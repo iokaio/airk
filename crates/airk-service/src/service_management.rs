@@ -1121,7 +1121,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ArbiterCardModel { .. }
         | ControlMethod::ArbiterScoreCards { .. }
         | ControlMethod::ArbiterFocusBatch { .. }
-        | ControlMethod::ArbiterImport { .. }
         | ControlMethod::ArbiterImportDevice { .. }
         | ControlMethod::Resources
         | ControlMethod::Workers { .. }

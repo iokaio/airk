@@ -16,34 +16,6 @@ fn historical_budget() -> crate::arbiter::Budget {
 }
 
 #[test]
-fn retained_disabled_configuration_bytes_are_independent_and_identity_bound() -> Result<()> {
-    let bytes = include_bytes!("../../../../fixtures/arbiter/configuration-disabled-v2.json");
-    let installation = Sha256Digest::from_bytes([1; 32]);
-    let catalog = Incarnation::from_bytes([2; 16]);
-    assert!(Configuration::decode(bytes, installation, catalog).is_err());
-    let configuration = Configuration::disabled(installation, catalog);
-    assert!(!configuration.focus.enabled && !configuration.context.enabled);
-    let current = configuration.canonical_bytes()?;
-    assert_eq!(
-        Configuration::decode(&current, installation, catalog)?,
-        configuration
-    );
-    assert!(Configuration::decode(&current, Sha256Digest::from_bytes([3; 32]), catalog).is_err());
-    assert!(
-        Configuration::decode(&current, installation, Incarnation::from_bytes([3; 16])).is_err()
-    );
-    assert!(
-        Configuration::decode(
-            include_bytes!("../../../../fixtures/arbiter/configuration-disabled-v1.json"),
-            installation,
-            catalog
-        )
-        .is_err()
-    );
-    Ok(())
-}
-
-#[test]
 fn enablement_never_enrolls_new_or_recreated_indexes() -> Result<()> {
     let mut configuration = Configuration::disabled(
         Sha256Digest::from_bytes([1; 32]),
@@ -70,25 +42,31 @@ fn enablement_never_enrolls_new_or_recreated_indexes() -> Result<()> {
 
 #[test]
 fn noncanonical_unknown_and_duplicate_enrollment_state_refuses() -> Result<()> {
+    use device::{DeviceCatalogBinding, DeviceConfiguration};
     let installation = Sha256Digest::from_bytes([1; 32]);
     let catalog = Incarnation::from_bytes([2; 16]);
-    let bytes = Configuration::disabled(installation, catalog).canonical_bytes()?;
+    let binding = DeviceCatalogBinding {
+        catalog: Sha256Digest::from_bytes([10; 32]),
+        source: Sha256Digest::from_bytes([11; 32]),
+    };
+    let current = DeviceConfiguration::disabled(installation, catalog, binding.clone());
+    let bytes = current.canonical_bytes()?;
     let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
     value["download_on_read"] = true.into();
-    assert!(Configuration::decode(&serde_json::to_vec(&value)?, installation, catalog).is_err());
     assert!(
-        Configuration::decode(
-            &serde_json::to_vec_pretty(&Configuration::disabled(installation, catalog))?,
-            installation,
-            catalog
-        )
-        .is_err()
+        DeviceConfiguration::decode(&serde_json::to_vec(&value)?, installation, catalog, &binding)
+            .is_err()
+    );
+    assert!(
+        DeviceConfiguration::decode(&serde_json::to_vec_pretty(&current)?, installation, catalog, &binding)
+            .is_err()
     );
     let enrollment = Enrollment {
         index_id: IndexId::from_identity(Incarnation::from_bytes([3; 16])),
         tasks: BTreeSet::from([Task::ContextAction]),
     };
-    let mut configuration = Configuration::disabled(installation, catalog);
+
+    let mut configuration = current;
     configuration.context.indexes = vec![enrollment.clone(), enrollment];
     assert!(configuration.validate().is_err());
     Ok(())

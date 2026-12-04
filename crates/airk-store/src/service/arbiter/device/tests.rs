@@ -50,112 +50,13 @@ fn profile() -> Result<Profile> {
     value.validate()?;
     Ok(value)
 }
-fn enabled(store: &ConfigurationStore) -> Result<Configuration> {
-    let mut value = store.load()?;
-    value.revision += 1;
-    value.focus.enabled = true;
-    value.focus.selected_profile = Some(Sha256Digest::from_bytes([3; 32]));
-    value.focus.indexes = vec![Enrollment {
-        index_id: airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes(
-            [4; 16],
-        )),
-        tasks: std::collections::BTreeSet::from([Task::FocusRank]),
-    }];
-    store.apply(value.revision - 1, &value)
-}
 #[test]
 fn absent_device_load_is_disabled_without_creating_state() -> Result<()> {
     let (root, store) = fixture()?;
-    let StoredConfiguration::Device(value) = store.device(binding()).load()? else {
-        panic!("unexpected legacy");
-    };
+    let value = store.device(binding()).load()?;
     assert!(!value.focus.enabled);
     assert_eq!(value.focus.device_policy, DevicePolicy::Auto);
     assert!(!root.path().join(DIRECTORY).exists());
-    Ok(())
-}
-#[test]
-fn auto_migration_archives_exact_three_bytes_and_legacy_manager_refuses_four() -> Result<()> {
-    let (root, store) = fixture()?;
-    let old = enabled(&store)?;
-    let raw = old.canonical_bytes()?;
-    let profile = profile()?;
-    let migrated = store.device(binding()).load_or_migrate(
-        |pin| (pin == profile.manifest).then_some(&profile),
-        || Ok(()),
-    )?;
-    assert!(migrated.focus.enabled);
-    assert_eq!(migrated.focus.selected_model, Some(SelectedModel::Focus));
-    assert_eq!(migrated.focus.device_policy, DevicePolicy::Auto);
-    assert_eq!(
-        serde_json::to_value(&migrated.focus.indexes)?,
-        serde_json::to_value(&old.focus.indexes)?
-    );
-    assert_eq!(
-        std::fs::read(
-            root.path()
-                .join(DIRECTORY)
-                .join(format!("configuration-v3-{}.retained", digest(&raw)))
-        )?,
-        raw
-    );
-    assert!(store.load().is_err());
-    assert!(store.apply(old.revision, &old).is_err());
-    assert_eq!(
-        store.device(binding()).migrate_checked(
-            old.revision,
-            digest(&raw),
-            |pin| (pin == profile.manifest).then_some(&profile),
-            || Ok(())
-        )?,
-        migrated
-    );
-    Ok(())
-}
-#[test]
-fn wrong_hash_expiry_and_conflicting_archive_preserve_active_legacy_bytes() -> Result<()> {
-    let (root, store) = fixture()?;
-    let old = enabled(&store)?;
-    let raw = old.canonical_bytes()?;
-    let profile = profile()?;
-    assert!(
-        store
-            .device(binding())
-            .migrate_checked(
-                old.revision,
-                Sha256Digest::from_bytes([99; 32]),
-                |_| Some(&profile),
-                || Ok(())
-            )
-            .is_err()
-    );
-    assert!(
-        store
-            .device(binding())
-            .migrate_checked(
-                old.revision,
-                digest(&raw),
-                |_| Some(&profile),
-                || anyhow::bail!("original deadline expired")
-            )
-            .is_err()
-    );
-    let archive = root
-        .path()
-        .join(DIRECTORY)
-        .join(format!("configuration-v3-{}.retained", digest(&raw)));
-    std::fs::write(&archive, b"conflicting retained bytes")?;
-    assert!(
-        store
-            .device(binding())
-            .migrate_checked(old.revision, digest(&raw), |_| Some(&profile), || Ok(()))
-            .is_err()
-    );
-    assert_eq!(
-        std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?,
-        raw
-    );
-    assert_eq!(std::fs::read(archive)?, b"conflicting retained bytes");
     Ok(())
 }
 #[test]
@@ -213,179 +114,50 @@ fn old_v2_initialization_remains_explicit_disabled_and_preserves_bytes() -> Resu
 }
 
 #[test]
-fn expiry_after_synced_archive_and_staged_four_keeps_three_then_explicit_recovery() -> Result<()> {
+fn recovered_current_configuration_stage_requires_fsync_and_preserves_custody() -> Result<()> {
     use std::cell::Cell;
     let (root, store) = fixture()?;
-    let old = enabled(&store)?;
-    let raw = old.canonical_bytes()?;
-    let profile = profile()?;
-    let calls = Cell::new(0u32);
-    let expired = || {
-        calls.set(calls.get() + 1);
-        if calls.get() == 6 {
-            anyhow::bail!("original management clock expired before publish");
-        }
-        Ok(())
-    };
-    assert!(
-        store
-            .device(binding())
-            .migrate_checked(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                expired
-            )
-            .is_err()
-    );
-    assert_eq!(calls.get(), 6);
-    assert_eq!(
-        std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?,
-        raw
-    );
-    assert_eq!(
-        std::fs::read(
-            root.path()
-                .join(DIRECTORY)
-                .join(format!("configuration-v3-{}.retained", digest(&raw)))
-        )?,
-        raw
-    );
-    let current = store.device(binding()).migrate_checked(
-        old.revision,
-        digest(&raw),
-        |pin| (pin == profile.manifest).then_some(&profile),
-        || Ok(()),
-    )?;
-    assert_eq!(current.revision, old.revision + 1);
-    assert!(current.focus.enabled);
-    Ok(())
-}
-
-#[test]
-fn recovered_archive_and_stage_require_real_fsync_and_preserve_original_custody() -> Result<()> {
-    use std::cell::Cell;
-    let (root, store) = fixture()?;
-    let old = enabled(&store)?;
-    let raw = old.canonical_bytes()?;
-    let profile = profile()?;
+    let device = store.device(binding());
+    let original = device.initialize_checked(None, || Ok(()))?;
+    let raw = original.canonical_bytes()?;
+    let mut candidate = original.clone();
+    candidate.revision += 1;
+    candidate.focus.device_policy = DevicePolicy::Cpu;
     let directory = store.root.open_dir(OsStr::new(DIRECTORY))?;
-    let archive_name = format!("configuration-v3-{}.retained", digest(&raw));
-    let stage_name = format!("device-configuration-{}.part", old.revision + 1);
+    let prior = directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read)?;
+    let stage_name = format!("device-configuration-{}.part", candidate.revision);
     let calls = Cell::new(0u64);
-    let fail_archive = |_: &File| -> Result<()> {
+    let fail_sync = |_: &File| -> Result<()> {
         calls.set(calls.get() + 1);
-        anyhow::bail!("injected fsync failure after complete bytes");
+        anyhow::bail!("injected stage fsync failure")
+    };
+    let staged_identity = {
+        assert!(
+            device
+                .publish_synced(&directory, &candidate, Some(&prior), &|| Ok(()), &fail_sync)
+                .is_err()
+        );
+        assert_eq!(calls.get(), 1);
+        let stage = directory.open_file(OsStr::new(&stage_name), SetupFileMode::Read)?;
+        assert_eq!(bounded(&stage)?, candidate.canonical_bytes()?);
+        crate::store_fs::file_identity(&stage)?
     };
     assert!(
-        store
-            .device(binding())
-            .migrate_synced(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                || Ok(()),
-                &fail_archive
-            )
+        device
+            .publish_synced(&directory, &candidate, Some(&prior), &|| Ok(()), &fail_sync)
             .is_err()
     );
-    assert_eq!(calls.get(), 1);
-    assert_eq!(
-        std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?,
-        raw
-    );
-    let archive = directory.open_file(OsStr::new(&archive_name), SetupFileMode::Read)?;
-    let archive_id = crate::store_fs::file_identity(&archive)?;
-    assert_eq!(bounded(&archive)?, raw);
-    drop(archive);
-    let calls = Cell::new(0u64);
-    let fail_stage = |file: &File| -> Result<()> {
-        calls.set(calls.get() + 1);
-        if calls.get() == 2 {
-            anyhow::bail!("injected stage fsync failure");
-        }
-        file.sync_all()?;
-        Ok(())
-    };
-    assert!(
-        store
-            .device(binding())
-            .migrate_synced(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                || Ok(()),
-                &fail_stage
-            )
-            .is_err()
-    );
-    assert_eq!(calls.get(), 2);
+    assert_eq!(calls.get(), 2, "reopening a complete stage must retry fsync");
+    assert_eq!(std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?, raw);
     let stage = directory.open_file(OsStr::new(&stage_name), SetupFileMode::Read)?;
-    let stage_id = crate::store_fs::file_identity(&stage)?;
-    let stage_bytes = bounded(&stage)?;
+    assert_eq!(crate::store_fs::file_identity(&stage)?, staged_identity);
     drop(stage);
-    // Both branches now recover matching complete files. A fake bytes==durable
-    // implementation would skip these sync callbacks and publish incorrectly.
-    let calls = Cell::new(0u64);
-    let fail_recovered_archive = |_: &File| -> Result<()> {
-        calls.set(calls.get() + 1);
-        anyhow::bail!("recovered archive is not durable");
-    };
-    assert!(
-        store
-            .device(binding())
-            .migrate_synced(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                || Ok(()),
-                &fail_recovered_archive
-            )
-            .is_err()
-    );
-    assert_eq!(calls.get(), 1);
-    let calls = Cell::new(0u64);
-    let fail_recovered_stage = |file: &File| -> Result<()> {
-        calls.set(calls.get() + 1);
-        if calls.get() == 2 {
-            anyhow::bail!("recovered stage is not durable");
-        }
-        file.sync_all()?;
-        Ok(())
-    };
-    assert!(
-        store
-            .device(binding())
-            .migrate_synced(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                || Ok(()),
-                &fail_recovered_stage
-            )
-            .is_err()
-    );
-    assert_eq!(calls.get(), 2);
     assert_eq!(
-        std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?,
-        raw
+        device.publish(&directory, &candidate, Some(&prior), &|| Ok(()))?,
+        candidate
     );
-    let archive = directory.open_file(OsStr::new(&archive_name), SetupFileMode::Read)?;
-    assert_eq!(crate::store_fs::file_identity(&archive)?, archive_id);
-    drop(archive);
-    let stage = directory.open_file(OsStr::new(&stage_name), SetupFileMode::Read)?;
-    assert_eq!(crate::store_fs::file_identity(&stage)?, stage_id);
-    assert_eq!(bounded(&stage)?, stage_bytes);
-    drop(stage);
-    let current = store.device(binding()).migrate_checked(
-        old.revision,
-        digest(&raw),
-        |pin| (pin == profile.manifest).then_some(&profile),
-        || Ok(()),
-    )?;
-    assert_eq!(current.revision, old.revision + 1);
     let published = directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read)?;
-    assert_eq!(crate::store_fs::file_identity(&published)?, stage_id);
+    assert_eq!(crate::store_fs::file_identity(&published)?, staged_identity);
     Ok(())
 }
 
@@ -579,53 +351,11 @@ fn native_four_to_four_rebind_preserves_settings_and_rejects_unknown_or_stale_au
             .rebind_checked(request(), || Ok(()))
             .is_err()
     );
-    let StoredConfiguration::Device(reloaded) = store.device(new_binding).load()? else {
-        panic!("expected current4");
-    };
+    let reloaded = store.device(new_binding).load()?;
     assert_eq!(reloaded, current);
     Ok(())
 }
 
-#[test]
-fn idempotent_migration_rechecks_liveness_after_all_retained_reads() -> Result<()> {
-    use std::cell::Cell;
-    let (root, store) = fixture()?;
-    let old = enabled(&store)?;
-    let raw = old.canonical_bytes()?;
-    let profile = profile()?;
-    store.device(binding()).migrate_checked(
-        old.revision,
-        digest(&raw),
-        |pin| (pin == profile.manifest).then_some(&profile),
-        || Ok(()),
-    )?;
-    let before = std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?;
-    let checks = Cell::new(0u32);
-    let revoke = || {
-        checks.set(checks.get() + 1);
-        if checks.get() == 3 {
-            anyhow::bail!("original authority revoked after idempotent retained reads");
-        }
-        Ok(())
-    };
-    assert!(
-        store
-            .device(binding())
-            .migrate_checked(
-                old.revision,
-                digest(&raw),
-                |pin| (pin == profile.manifest).then_some(&profile),
-                revoke
-            )
-            .is_err()
-    );
-    assert_eq!(checks.get(), 3);
-    assert_eq!(
-        std::fs::read(root.path().join(DIRECTORY).join(CONFIGURATION))?,
-        before
-    );
-    Ok(())
-}
 #[test]
 fn already_initialized_device_read_rechecks_liveness_before_success() -> Result<()> {
     use std::cell::Cell;
@@ -719,28 +449,46 @@ fn ambiguous_legacy_or_revoked_initialization_observation_refuses() -> Result<()
 }
 
 #[test]
-fn configuration4_is_refused_without_publishing_or_archiving_it() -> Result<()> {
-    let (root, store) = fixture()?;
-    let directory = root.path().join("arbiter-v3");
-    std::fs::create_dir(&directory)?;
-    let configuration = directory.join("configuration.json");
-    let mut obsolete = DeviceConfiguration::disabled(store.installation, store.catalog, binding());
-    obsolete.schema = "airk.arbiter.configuration/4".into();
-    let mut raw = serde_json::to_vec(&obsolete)?;
-    raw.push(b'\n');
-    std::fs::write(&configuration, &raw)?;
+fn obsolete_configuration_schemas_are_refused_without_publication_or_archiving() -> Result<()> {
+    for schema in ["airk.arbiter.configuration/3", "airk.arbiter.configuration/4"] {
+        let (root, store) = fixture()?;
+        let directory = root.path().join(DIRECTORY);
+        let device = store.device(binding());
+        let current = device.initialize_checked(None, || Ok(()))?;
+        assert_eq!(device.load()?, current);
+        assert!(device.inspect_device_binding()?.is_some());
+        let configuration = directory.join(CONFIGURATION);
+        let raw = if schema.ends_with("/3") {
+            Configuration::disabled(current.installation, current.catalog).canonical_bytes()?
+        } else {
+            let mut obsolete = serde_json::to_value(&current)?;
+            obsolete["schema"] = schema.into();
+            serde_json::to_vec(&obsolete)?
+        };
+        std::fs::write(&configuration, &raw)?;
 
-    let device = store.device(binding());
-    assert!(device.load().is_err());
-    assert!(device.inspect_device_binding().is_err());
-    assert!(device.load_or_migrate(|_| None, || Ok(())).is_err());
-    assert!(device.initialize_checked(None, || Ok(())).is_err());
-    assert_eq!(std::fs::read(configuration)?, raw);
-    assert!(
-        std::fs::read_dir(&directory)?
-            .collect::<std::io::Result<Vec<_>>>()?
-            .iter()
-            .all(|entry| !entry.file_name().to_string_lossy().starts_with("configuration-v4-"))
-    );
+        let error = "unknown Arbiter configuration schema; original bytes preserved";
+        assert_eq!(device.load().unwrap_err().to_string(), error);
+        assert_eq!(device.inspect_device_binding().unwrap_err().to_string(), error);
+        assert_eq!(device.initialize_checked(None, || Ok(())).unwrap_err().to_string(), error);
+        let mut proposed = current;
+        proposed.revision += 1;
+        assert_eq!(
+            device.apply_checked(1, &proposed, || Ok(())).unwrap_err().to_string(),
+            error
+        );
+        assert_eq!(
+            device.with_current::<()>(|| Ok(()), |_| panic!("obsolete state reached delivery"))
+                .unwrap_err().to_string(),
+            error
+        );
+        assert_eq!(std::fs::read(configuration)?, raw);
+        assert!(
+            std::fs::read_dir(&directory)?
+                .collect::<std::io::Result<Vec<_>>>()?
+                .iter()
+                .all(|entry| !entry.file_name().to_string_lossy().ends_with(".retained"))
+        );
+    }
     Ok(())
 }

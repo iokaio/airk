@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Private same-owner restart proof; no service/catalog/database is copied.
 use super::*;
+use airk_core::arbiter::device::{DeviceConfiguration, DeviceStatus};
 
 /// Change set 1 restarts this installation with catalog-only extra profiles.
 pub(super) mod change_set;
@@ -24,7 +25,7 @@ struct Request {
 #[serde(deny_unknown_fields)]
 pub(super) struct Saved {
     pub control: PathBuf,
-    pub configuration: airk_core::arbiter::Configuration,
+    pub configuration: DeviceConfiguration,
     prior_instance: airk_core::identity::Incarnation,
 }
 #[derive(Deserialize)]
@@ -44,7 +45,7 @@ fn read(pin: &Pinned) -> Result<Vec<u8>> {
     ensure!(sha(&bytes) == pin.sha256, "Restart proof bytes changed");
     Ok(bytes)
 }
-fn settled(ready: &Ready, closed: &Closed, status: &airk_core::arbiter::Status) -> bool {
+fn settled(ready: &Ready, closed: &Closed, status: &DeviceStatus) -> bool {
     closed_matches(ready.health.instance, &ready.control_root, closed)
         && status.initialization.is_none()
         && [&status.focus, &status.context]
@@ -54,94 +55,6 @@ fn settled(ready: &Ready, closed: &Closed, status: &airk_core::arbiter::Status) 
             .health
             .catalog_clock
             .is_some_and(|clock| clock.namespace == status.configuration.catalog)
-}
-/// One-time, recorded exceptions to [`settled`]'s idle-stage rule (Answer evaluation, 22 November
-/// 2026; the primary agent's decision under the user's authorization). Each entry names one prior
-/// lifetime, the SHA-256 of its pinned final-status receipt and of its own `fixture/closed.json`.
-/// L38-cs2a2 was stopped while one Focus rank read from a no-session Search replay was still in
-/// flight, so its final status shows Focus running 1; everything else closed. No other lifetime,
-/// digest or stage state is accepted, and [`settled`] itself is unchanged.
-const UNIDLE_CLOSE_EXCEPTIONS: &[(&str, &str, &str)] = &[(
-    "L38-cs2a2",
-    "cbde25ff97d41ad3fbf043042742dcac8b30696c1e14a0d2415399972a6997ea",
-    "f8bacf1cd2c7a24248b4f9052b66ef4cdf7c1cc31d7f992b83e79e4311083830",
-)];
-/// The recorded exception admits exactly: the named lifetime with both digests, its own closure
-/// complete (shutdown completed, lease reacquired, same control root), Focus queued 0 and running at
-/// most 1, Context idle. Restart blockers are refused separately by `verify_restart_settled`.
-#[allow(clippy::too_many_arguments)]
-fn unidle_exception_accepts(
-    table: &[(&str, &str, &str)],
-    lifetime: &str,
-    status_sha256: &Sha256Digest,
-    lifetime_closed_sha256: &Sha256Digest,
-    lifetime_closed: &Closed,
-    control: &Path,
-    focus: (usize, usize),
-    context: (usize, usize),
-) -> bool {
-    table.iter().any(|(name, status, closed)| {
-        *name == lifetime
-            && status
-                .parse::<Sha256Digest>()
-                .is_ok_and(|d| &d == status_sha256)
-            && closed
-                .parse::<Sha256Digest>()
-                .is_ok_and(|d| &d == lifetime_closed_sha256)
-    }) && lifetime_closed.schema == "airk.private-arbiter-fixture-closed/1"
-        && lifetime_closed.evaluation
-        && !lifetime_closed.release_qualified
-        && lifetime_closed.shutdown_completed
-        && lifetime_closed.service_lease_reacquired
-        && lifetime_closed.control_root == control
-        && focus.0 == 0
-        && focus.1 <= 1
-        && context == (0, 0)
-}
-/// Reads the named prior lifetime's own closure (`<lifetime>/fixture/closed.json`, beside the pinned
-/// `<lifetime>/commands/...final-status` receipt) and applies [`unidle_exception_accepts`].
-fn unidle_exception(
-    request: &Request,
-    ready: &Ready,
-    closed: &Closed,
-    status: &airk_core::arbiter::Status,
-) -> Result<bool> {
-    let Some(lifetime_dir) = request.status.path.parent().and_then(Path::parent) else {
-        return Ok(false);
-    };
-    let Some(lifetime) = lifetime_dir.file_name().and_then(OsStr::to_str) else {
-        return Ok(false);
-    };
-    if !UNIDLE_CLOSE_EXCEPTIONS
-        .iter()
-        .any(|(name, ..)| *name == lifetime)
-    {
-        return Ok(false);
-    }
-    let (_, mut file) = source_file(
-        &lifetime_dir.join("fixture").join("closed.json"),
-        &artifact_root()?,
-    )?;
-    let bytes = bounded(&mut file)?;
-    let lifetime_closed: Closed = serde_json::from_slice(&bytes)?;
-    Ok(
-        closed_matches(ready.health.instance, &ready.control_root, closed)
-            && status.initialization.is_none()
-            && ready
-                .health
-                .catalog_clock
-                .is_some_and(|clock| clock.namespace == status.configuration.catalog)
-            && unidle_exception_accepts(
-                UNIDLE_CLOSE_EXCEPTIONS,
-                lifetime,
-                &request.status.sha256,
-                &sha(&bytes),
-                &lifetime_closed,
-                &ready.control_root,
-                (status.focus.queued, status.focus.running),
-                (status.context.queued, status.context.running),
-            ),
-    )
 }
 fn closed_matches(
     instance: airk_core::identity::Incarnation,
@@ -189,92 +102,6 @@ fn same_owner_restart_requires_actual_complete_closure_and_original_identity() {
     ));
 }
 
-#[test]
-fn unidle_close_exception_admits_only_the_recorded_lifetime_digests_and_one_focus_read() {
-    let control = PathBuf::from("original-control");
-    let closed = Closed {
-        schema: "airk.private-arbiter-fixture-closed/1".into(),
-        evaluation: true,
-        release_qualified: false,
-        control_root: control.clone(),
-        instance: airk_core::identity::Incarnation::from_bytes([86; 16]),
-        shutdown_completed: true,
-        service_lease_reacquired: true,
-    };
-    let status: Sha256Digest = "1111111111111111111111111111111111111111111111111111111111111111"
-        .parse()
-        .unwrap();
-    let own: Sha256Digest = "2222222222222222222222222222222222222222222222222222222222222222"
-        .parse()
-        .unwrap();
-    let other: Sha256Digest = "3333333333333333333333333333333333333333333333333333333333333333"
-        .parse()
-        .unwrap();
-    let table: &[(&str, &str, &str)] = &[(
-        "L38-cs2a2",
-        "1111111111111111111111111111111111111111111111111111111111111111",
-        "2222222222222222222222222222222222222222222222222222222222222222",
-    )];
-    let accepts =
-        |lifetime: &str, s: &Sha256Digest, c: &Sha256Digest, closed: &Closed, focus, context| {
-            unidle_exception_accepts(table, lifetime, s, c, closed, &control, focus, context)
-        };
-    assert!(accepts("L38-cs2a2", &status, &own, &closed, (0, 1), (0, 0)));
-    assert!(accepts("L38-cs2a2", &status, &own, &closed, (0, 0), (0, 0)));
-    assert!(
-        !accepts("L37-cs2b", &status, &own, &closed, (0, 1), (0, 0)),
-        "another lifetime"
-    );
-    assert!(
-        !accepts("L38-cs2a2", &other, &own, &closed, (0, 1), (0, 0)),
-        "another status digest"
-    );
-    assert!(
-        !accepts("L38-cs2a2", &status, &other, &closed, (0, 1), (0, 0)),
-        "another closed.json"
-    );
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &closed, (0, 2), (0, 0)),
-        "Focus running 2"
-    );
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &closed, (1, 1), (0, 0)),
-        "Focus queued"
-    );
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &closed, (0, 1), (0, 1)),
-        "Context running"
-    );
-    let mut broken = Closed {
-        shutdown_completed: false,
-        ..closed
-    };
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &broken, (0, 1), (0, 0)),
-        "shutdown incomplete"
-    );
-    broken.shutdown_completed = true;
-    broken.service_lease_reacquired = false;
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &broken, (0, 1), (0, 0)),
-        "lease not reacquired"
-    );
-    broken.service_lease_reacquired = true;
-    broken.control_root = PathBuf::from("foreign-control");
-    assert!(
-        !accepts("L38-cs2a2", &status, &own, &broken, (0, 1), (0, 0)),
-        "foreign control"
-    );
-    // The shipped table holds exactly the one recorded entry with full digests.
-    assert_eq!(UNIDLE_CLOSE_EXCEPTIONS.len(), 1);
-    assert!(
-        UNIDLE_CLOSE_EXCEPTIONS
-            .iter()
-            .all(|(name, s, c)| *name == "L38-cs2a2"
-                && s.parse::<Sha256Digest>().is_ok()
-                && c.parse::<Sha256Digest>().is_ok())
-    );
-}
 #[test]
 fn work_accepted_between_preflight_and_actual_startup_is_refused() -> Result<()> {
     use airk_core::service::{JobKind, ProjectRegistration, RequestKey};
@@ -403,7 +230,8 @@ fn verify_admitted_after_stationary_restart_does_not_refuse_reopen() -> Result<(
     )?;
     let binding = airk_endpoint::http_endpoint::installation_binding(lease.root(), namespace)?;
     let config = ConfigurationStore::open(lease.clone(), binding.installation, namespace)?;
-    let saved = config.initialize_checked(None, || Ok(()))?;
+    let device = config.device(crate::service_runtime::arbiter::device_management::binding()?);
+    let saved = device.initialize_checked(None, || Ok(()))?;
     // Reviewed setup requests ModelSetup and Index even with source watching
     // off. Withdraw these unadmitted intents through the native fixture lease.
     assert!(registry.project_setup_pending(registration.binding)?);
@@ -482,7 +310,7 @@ fn verify_admitted_after_stationary_restart_does_not_refuse_reopen() -> Result<(
 
     let mut changed = saved.clone();
     changed.revision += 1;
-    config.apply(saved.revision, &changed)?;
+    device.apply_checked(saved.revision, &changed, || Ok(()))?;
     let Err(wrong_configuration) =
         EvaluationOwner::reopen_same_configuration(lease, gate, vec![profile], for_changed_config)
     else {
@@ -517,7 +345,7 @@ pub(super) fn from_env(expected: Sha256Digest, prepared: &[Prepared]) -> Result<
 fn cpu_restart(request: &Request, expected: Sha256Digest, prepared: &[Prepared]) -> Result<Saved> {
     let ready: Ready = serde_json::from_slice(&read(&request.ready)?)?;
     let closed: Closed = serde_json::from_slice(&read(&request.closed)?)?;
-    let status: airk_core::arbiter::Status = serde_json::from_slice(&read(&request.status)?)?;
+    let status: DeviceStatus = serde_json::from_slice(&read(&request.status)?)?;
     status.validate()?;
     let prior_work = request
         .ready
@@ -546,8 +374,7 @@ fn cpu_restart(request: &Request, expected: Sha256Digest, prepared: &[Prepared])
                 .all(|(old, current)| old.manifest == current.profile.manifest
                     && old.model == current.profile.model
                     && old.profile_sha256 == current.sha256)
-            && (settled(&ready, &closed, &status)
-                || unidle_exception(request, &ready, &closed, &status)?),
+            && settled(&ready, &closed, &status),
         "Restart closure, profiles or saved configuration differ"
     );
     // Actual exclusion is acquired again by normal serve_owned. No caller proof replaces it.
@@ -565,7 +392,11 @@ fn cpu_restart(request: &Request, expected: Sha256Digest, prepared: &[Prepared])
 mod cuda_restart {
     use super::*;
     use airk_core::{
-        arbiter::{Availability, Configuration, Stage, StageStatus, Status, device::GpuBackend},
+        arbiter::{
+            Availability, Stage,
+            device::{DeviceCatalogBinding, DevicePolicy, DeviceStageConfiguration, DeviceStageStatus, GpuBackend,
+                GpuPrecisionPreference, SelectedModel},
+        },
         catalog_management::{CatalogEntity, CatalogItem},
         identity::Incarnation,
         index_catalog::SourceImportState,
@@ -706,7 +537,7 @@ mod cuda_restart {
     fn linked_configuration(
         saved: &Saved,
         prior_instance: Incarnation,
-        configuration: &Configuration,
+        configuration: &DeviceConfiguration,
         minimum_revision: u64,
     ) -> bool {
         saved.prior_instance == prior_instance
@@ -721,7 +552,7 @@ mod cuda_restart {
         prior: &Ready,
         successor: &Ready,
         saved: &Saved,
-        configuration: &Configuration,
+        configuration: &DeviceConfiguration,
         minimum_revision: u64,
     ) -> bool {
         let catalog = Some(configuration.catalog);
@@ -738,8 +569,8 @@ mod cuda_restart {
     }
 
     fn disabled_idle(
-        stage: &airk_core::arbiter::StageConfiguration,
-        observed: &StageStatus,
+        stage: &DeviceStageConfiguration,
+        observed: &DeviceStageStatus,
     ) -> bool {
         !stage.enabled
             && observed.availability == Availability::Disabled
@@ -769,7 +600,7 @@ mod cuda_restart {
     }
 
     fn profiles_compatible(
-        status: &Status,
+        status: &DeviceStatus,
         cpu: &[Prepared],
         cuda: &[Prepared],
         historical: &BTreeMap<Sha256Digest, (Profile, Sha256Digest)>,
@@ -784,7 +615,9 @@ mod cuda_restart {
                 disabled_idle(configuration, observed),
                 "CUDA predecessor stages must be disabled, inactive and idle"
             );
-            let Some(selected) = configuration.selected_profile else {
+            let Some(selected) = observed.selection.as_ref()
+                .and_then(|selection| selection.selected.as_ref())
+                .map(|selected| selected.manifest) else {
                 continue;
             };
             if let Some((old, old_sha)) = historical.get(&selected) {
@@ -832,7 +665,7 @@ mod cuda_restart {
                 && ready.health.user == crate::local_ipc::current_user()?,
             "CUDA restart requires the original private control root and stable owner"
         );
-        let status: Status = serde_json::from_slice(&read(&request.status)?)?;
+        let status: DeviceStatus = serde_json::from_slice(&read(&request.status)?)?;
         status.validate()?;
         let configuration = &status.configuration;
         ensure!(
@@ -890,7 +723,7 @@ mod cuda_restart {
             configuration.catalog,
         )?;
         ensure!(
-            store.load()? == *configuration,
+            store.device(crate::service_runtime::arbiter::device_management::binding()?).load()? == *configuration,
             "CUDA restart saved configuration has changed on disk"
         );
         Ok(Saved {
@@ -935,15 +768,18 @@ mod cuda_restart {
 
     #[test]
     fn cuda_restart_refuses_draining_active_and_enabled_predecessors() {
-        let mut stage = airk_core::arbiter::StageConfiguration::default();
-        let mut observed = StageStatus {
-            selected_profile: None,
+        let mut stage = DeviceStageConfiguration::disabled();
+        let mut observed = DeviceStageStatus {
+            selected_model: None,
+            device_policy: DevicePolicy::Auto,
+            gpu_precision: GpuPrecisionPreference::Auto,
             active_profile: None,
             availability: Availability::Disabled,
             reason: "test".into(),
             queued: 0,
             running: 0,
-            profiles: vec![],
+            selection: None,
+            models: vec![],
         };
         assert!(disabled_idle(&stage, &observed));
         observed.running = 1;
@@ -964,7 +800,8 @@ mod cuda_restart {
         let prior = Incarnation::from_bytes([14; 16]);
         let next = Incarnation::from_bytes([15; 16]);
         let installation = Sha256Digest::from_bytes([16; 32]);
-        let mut current = Configuration::disabled(installation, prior);
+        let binding = DeviceCatalogBinding { catalog: installation, source: installation };
+        let mut current = DeviceConfiguration::disabled(installation, prior, binding);
         current.revision = 4;
         let mut saved = Saved {
             control: "original-control".into(),
@@ -973,7 +810,7 @@ mod cuda_restart {
         };
         assert!(linked_configuration(&saved, prior, &current, 3));
         assert!(!linked_configuration(&saved, next, &current, 3));
-        saved.configuration.focus.selected_profile = Some(installation);
+        saved.configuration.focus.selected_model = Some(SelectedModel::Focus);
         assert!(!linked_configuration(&saved, prior, &current, 3));
         saved.configuration.revision = 3;
         assert!(linked_configuration(&saved, prior, &current, 3));
@@ -1007,7 +844,7 @@ mod cuda_restart {
 
     pub(in crate::service_runtime::evaluation_fixture_tests) fn verify_cuda_enrollments(
         lease: &ServiceLease,
-        configuration: &Configuration,
+        configuration: &DeviceConfiguration,
     ) -> Result<()> {
         let mut registry = ServiceRegistry::open_saved(lease.root())?;
         let catalog = registry

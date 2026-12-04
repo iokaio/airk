@@ -2,7 +2,10 @@
 //! Ignored native controls for a separately owned public matched-runtime journey.
 use super::*;
 use airk_core::{
-    arbiter::{Enrollment, ManagementRequest, ModelChoice, Stage, StageConfiguration, Task},
+    arbiter::{
+        Enrollment, ManagementRequest, ModelChoice, Stage, Task,
+        device::{DevicePolicy, DeviceStageConfiguration, DeviceStatus, GpuPrecisionPreference, SelectedModel},
+    },
     identity::{Incarnation, Sha256Digest},
     index_catalog::IndexId,
     service_resources::{ResourceConfiguration, ResourcePreset},
@@ -56,14 +59,15 @@ enum ConfigureMode {
 }
 fn focus_request(
     revision: u64,
-    selected: Sha256Digest,
     index: IndexId,
     mode: ConfigureMode,
 ) -> Result<ManagementRequest> {
     ensure!(revision > 0, "public Configure revision must be positive");
-    let stage = StageConfiguration {
+    let configuration = DeviceStageConfiguration {
         enabled: matches!(mode, ConfigureMode::Enable),
-        selected_profile: Some(selected),
+        selected_model: Some(SelectedModel::Focus),
+        device_policy: DevicePolicy::Cpu,
+        gpu_precision: GpuPrecisionPreference::Auto,
         indexes: if matches!(mode, ConfigureMode::Unenroll) {
             vec![]
         } else {
@@ -73,13 +77,11 @@ fn focus_request(
             }]
         },
     };
-    stage.validate(Stage::Focus)?;
-    Ok(ManagementRequest::Configure {
+    configuration.validate(Stage::Focus)?;
+    Ok(ManagementRequest::ConfigureDevice {
         expected_revision: revision,
         stage: Stage::Focus,
-        enabled: stage.enabled,
-        selected_profile: stage.selected_profile,
-        indexes: stage.indexes,
+        configuration,
     })
 }
 fn fixture_resources() -> Result<ResourceConfiguration> {
@@ -129,18 +131,18 @@ fn bound_index(control: &Path, health: &ServiceHealth) -> Result<IndexId> {
     );
     Ok(expected)
 }
-async fn status(control: &Path, instance: Incarnation) -> Result<airk_core::arbiter::Status> {
+async fn status(control: &Path, instance: Incarnation) -> Result<DeviceStatus> {
     match crate::ipc::control::request_once(
         control,
         ControlMethod::Arbiter {
-            request: ManagementRequest::Status,
+            request: ManagementRequest::StatusDevice,
         },
         env!("CARGO_PKG_VERSION"),
         Some(instance),
     )
     .await?
     {
-        ControlResponse::Arbiter { observation } => {
+        ControlResponse::ArbiterDevice { observation } => {
             observation.validate()?;
             Ok(*observation)
         }
@@ -228,12 +230,12 @@ async fn actual_public_arbiter_control() -> Result<()> {
             ControlMethod::ConfigureResources { configuration: fixture_resources()? }
         } else if operation == "initialize" {
             ensure!(observed.initialization.is_some(), "public state already initialized");
-            ControlMethod::Arbiter { request: ManagementRequest::Initialize {
+            ControlMethod::Arbiter { request: ManagementRequest::InitializeDevice {
                 expected_legacy_configuration: observed.initialization.as_ref()
                     .and_then(|value| value.actual_legacy_digest),
             } }
         } else if operation == "status" {
-            ControlMethod::Arbiter { request: ManagementRequest::Status }
+            ControlMethod::Arbiter { request: ManagementRequest::StatusDevice }
         } else {
             let selected: Sha256Digest = input("PROFILE")?.parse()?;
             let profile = airk_retrieval::arbiter::runtime::catalog_profiles()?.into_iter()
@@ -242,7 +244,8 @@ async fn actual_public_arbiter_control() -> Result<()> {
                 .context("public Focus is outside compiled catalog")?;
             ensure!(profile.max_tokens == 512
                 && profile.tasks == BTreeSet::from([Task::FocusRank])
-                && observed.focus.profiles.iter().any(|row| row.profile == Some(selected)),
+                && observed.focus.models.iter().flat_map(|model| &model.variants)
+                    .any(|row| row.manifest == selected && row.backend.is_none()),
                 "actual product does not advertise exact compiled512 Focus profile");
             let revision = observed.configuration.revision;
             match operation.as_str() {
@@ -257,7 +260,7 @@ async fn actual_public_arbiter_control() -> Result<()> {
                         revision.checked_sub(1).filter(|value| *value > 0)
                             .context("no positive stale revision exists")?
                     } else { revision };
-                    ControlMethod::Arbiter { request: focus_request(revision, selected, index, mode)? }
+                    ControlMethod::Arbiter { request: focus_request(revision, index, mode)? }
                 }
                 "import" => {
                     let directory = PathBuf::from(input("IMPORT_DIRECTORY")?);
@@ -266,15 +269,15 @@ async fn actual_public_arbiter_control() -> Result<()> {
                         directory: directory.to_str().context("native import directory encoding")?.into(),
                     };
                     request.validate()?;
-                    ControlMethod::ArbiterImport { request: Box::new(request) }
+                    ControlMethod::ArbiterImportDevice { request: Box::new(request) }
                 }
                 "provision" => {
                     ensure!(input("DOWNLOAD_CONSENT")? == "true", "explicit public download consent missing");
-                    ControlMethod::Arbiter { request: ManagementRequest::Provision { expected_revision:revision,profile:selected } }
+                    ControlMethod::Arbiter { request: ManagementRequest::ProvisionDevice { expected_revision:revision,profile:selected } }
                 }
-                "remove" => ControlMethod::Arbiter { request: ManagementRequest::Remove { expected_revision:revision,profile:selected } },
-                "cancel" => ControlMethod::Arbiter { request: ManagementRequest::Cancel { expected_revision:revision,stage:Stage::Focus } },
-                "recover" => ControlMethod::Arbiter { request: ManagementRequest::Recover { expected_revision:revision,stage:Stage::Focus } },
+                "remove" => ControlMethod::Arbiter { request: ManagementRequest::RemoveDevice { expected_revision:revision,profile:selected } },
+                "cancel" => ControlMethod::Arbiter { request: ManagementRequest::CancelDevice { expected_revision:revision,stage:Stage::Focus } },
+                "recover" => ControlMethod::Arbiter { request: ManagementRequest::RecoverDevice { expected_revision:revision,stage:Stage::Focus } },
                 _ => bail!("unsupported explicit public control operation"),
             }
         };
@@ -283,8 +286,7 @@ async fn actual_public_arbiter_control() -> Result<()> {
             &control, request, env!("CARGO_PKG_VERSION"), Some(expected_instance),
         ).await?;
         receipt["response"] = serde_json::to_value(&response)?;
-        let accepted = matches!(response,ControlResponse::Arbiter { .. }
-            | ControlResponse::ArbiterImport { .. } | ControlResponse::Resources { configuration_error:false,.. });
+        let accepted = matches!(response,ControlResponse::ArbiterDevice { .. } | ControlResponse::Resources { configuration_error:false,.. });
         if operation == "stale-configure" {
             ensure!(matches!(&response,ControlResponse::Failure { code } if code == "arbiter_unavailable"), "stale public Configure lacked actual native refusal");
             let after = status(&control, expected_instance).await?;
@@ -322,19 +324,22 @@ async fn actual_public_arbiter_control() -> Result<()> {
 #[test]
 fn public_focus_control_uses_exact_enrollment_and_explicit_off_states() -> Result<()> {
     let index = IndexId::from_identity(Incarnation::from_bytes([37; 16]));
-    let profile = Sha256Digest::from_bytes([91; 32]);
     for (mode, enabled, count) in [
         (ConfigureMode::Enable, true, 1),
         (ConfigureMode::Disable, false, 1),
         (ConfigureMode::Unenroll, false, 0),
     ] {
-        let request = focus_request(7, profile, index, mode)?;
-        let ManagementRequest::Configure {
+        let request = focus_request(7, index, mode)?;
+        let ManagementRequest::ConfigureDevice {
             expected_revision,
             stage,
-            enabled: actual,
-            selected_profile,
-            indexes,
+            configuration: DeviceStageConfiguration {
+                enabled: actual,
+                selected_model,
+                device_policy,
+                indexes,
+                ..
+            },
         } = request
         else {
             bail!("not Configure")
@@ -342,14 +347,15 @@ fn public_focus_control_uses_exact_enrollment_and_explicit_off_states() -> Resul
         assert_eq!(expected_revision, 7);
         assert_eq!(stage, Stage::Focus);
         assert_eq!(actual, enabled);
-        assert_eq!(selected_profile, Some(profile));
+        assert_eq!(selected_model, Some(SelectedModel::Focus));
+        assert_eq!(device_policy, DevicePolicy::Cpu);
         assert_eq!(indexes.len(), count);
         if count == 1 {
             assert_eq!(indexes[0].index_id, index);
             assert_eq!(indexes[0].tasks, BTreeSet::from([Task::FocusRank]));
         }
     }
-    assert!(focus_request(0, profile, index, ConfigureMode::Enable).is_err());
+    assert!(focus_request(0, index, ConfigureMode::Enable).is_err());
     let resource = fixture_resources()?;
     assert_eq!(resource.memory_bytes, Some(68719476736));
     assert_eq!(resource.inference_threads, Some(4));

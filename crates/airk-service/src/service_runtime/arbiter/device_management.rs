@@ -15,25 +15,6 @@ use {
     tokio_util::sync::CancellationToken,
 };
 
-pub(in crate::service_runtime) fn current_request(request: &ManagementRequest) -> bool {
-    match request {
-        ManagementRequest::StatusDevice
-        | ManagementRequest::InitializeDevice { .. }
-        | ManagementRequest::MigrateDevice { .. }
-        | ManagementRequest::ConfigureDevice { .. }
-        | ManagementRequest::ProvisionDevice { .. }
-        | ManagementRequest::CancelDevice { .. }
-        | ManagementRequest::RemoveDevice { .. }
-        | ManagementRequest::RecoverDevice { .. } => true,
-        ManagementRequest::Status
-        | ManagementRequest::Initialize { .. }
-        | ManagementRequest::Configure { .. }
-        | ManagementRequest::Provision { .. }
-        | ManagementRequest::Cancel { .. }
-        | ManagementRequest::Remove { .. }
-        | ManagementRequest::Recover { .. } => false,
-    }
-}
 pub(super) struct Readiness {
     pub availability: Availability,
     #[cfg(feature = "local-inference")]
@@ -355,14 +336,14 @@ fn other(stage: Stage) -> Stage {
     }
 }
 #[cfg(feature = "local-inference")]
-pub(super) fn binding() -> Result<DeviceCatalogBinding> {
+pub(in crate::service_runtime) fn binding() -> Result<DeviceCatalogBinding> {
     let catalog = runtime::device_catalog()?;
     let profiles = runtime::catalog_profiles()?;
     catalog.binding(runtime::catalog_source_digest(), |id| {
         profiles.iter().find(|p| p.manifest == id)
     })
 }
-/// The Context stage reason after a migration retired a Large selection.
+/// Reason stored by the current configuration when a Large selection was retired.
 #[cfg(feature = "local-inference")]
 pub(super) const RETIRED_LARGE_REASON: &str = "The Large Context model was retired, so this stage was turned off and its selection cleared; its index enrollments are kept. Select Arbiter to use the Context stage again.";
 #[cfg(feature = "local-inference")]
@@ -371,17 +352,7 @@ fn load_policy(
     shared: &Shared,
     binding: &DeviceCatalogBinding,
 ) -> Result<NativeConfiguration> {
-    if let Ok(legacy) = store.load() {
-        return Ok(NativeConfiguration::Legacy(legacy));
-    }
-    match store.device(binding.clone()).load()? {
-        airk_store::service::arbiter::device::StoredConfiguration::Device(current) => {
-            shared.policy(current)
-        }
-        airk_store::service::arbiter::device::StoredConfiguration::Legacy(legacy) => {
-            Ok(NativeConfiguration::Legacy(legacy))
-        }
-    }
+    shared.policy(store.device(binding.clone()).load()?)
 }
 impl StageOwner {
     pub(super) fn read_configuration(&self) -> Result<NativeConfiguration> {
@@ -677,18 +648,6 @@ impl Owner {
                     },
                 )?;
             }
-            ManagementRequest::MigrateDevice {
-                expected_revision,
-                expected_configuration,
-            } => {
-                let profiles = runtime::catalog_profiles()?;
-                store.migrate_checked(
-                    expected_revision,
-                    expected_configuration,
-                    |id| profiles.iter().find(|p| p.manifest == id),
-                    || catalog_live(&self.context, effect.as_ref()),
-                )?;
-            }
             ManagementRequest::ConfigureDevice {
                 expected_revision,
                 stage,
@@ -860,15 +819,6 @@ impl Owner {
                     current
                 };
                 owner.launch_device(current, supervisor, effect, DeviceAction::Remove(profile))?;
-            }
-            ManagementRequest::Status
-            | ManagementRequest::Initialize { .. }
-            | ManagementRequest::Configure { .. }
-            | ManagementRequest::Provision { .. }
-            | ManagementRequest::Cancel { .. }
-            | ManagementRequest::Remove { .. }
-            | ManagementRequest::Recover { .. } => {
-                anyhow::bail!("legacy operation cannot mutate current device state")
             }
         }
         self.device_status()
@@ -1225,11 +1175,7 @@ impl Launch {
                 .is_some_and(|clock| clock.namespace == self.document.catalog),
             airk_core::scoped_reads::ScopeReadRefused
         );
-        let airk_store::service::arbiter::device::StoredConfiguration::Device(current) =
-            self.configuration.device(self.binding.clone()).load()?
-        else {
-            anyhow::bail!("device state replaced by legacy document")
-        };
+        let current = self.configuration.device(self.binding.clone()).load()?;
         ensure!(
             current == self.document,
             "original device lifecycle configuration changed"
@@ -1647,6 +1593,84 @@ impl Launch {
     }
 }
 
+#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
+struct WarmObservation {
+    observer: super::warm_observer::Observer,
+    record: super::warm_observer::Record,
+    guard: super::warm_observer::Guard,
+}
+
+#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
+impl WarmObservation {
+    fn capture(launch: &Launch, profile: airk_core::identity::Sha256Digest, serial: u64) -> Option<Self> {
+        use super::warm_observer::{ActivationPath, Outcome, Record};
+        let state = launch.lifecycle.lock().ok()?;
+        let observer = state.warm_observer.clone()?;
+        let accepted = state.accepted_configure_revision;
+        drop(state);
+        let guard = observer.begin()?;
+        // The private journal's expected stage view contains the exact variant
+        // admitted by the current selector. It has no configuration authority.
+        let mut expected = Configuration::disabled(launch.document.installation, launch.document.catalog);
+        expected.revision = launch.document.revision;
+        for stage in [Stage::Focus, Stage::Context] {
+            let requested = launch.document.stage(stage);
+            let view = expected.stage_mut(stage);
+            view.enabled = requested.enabled;
+            view.indexes.clone_from(&requested.indexes);
+        }
+        expected.stage_mut(launch.stage).selected_profile = Some(profile);
+        Some(Self {
+            record: Record {
+                schema: "airk.private.arbiter-warm-completion/1".into(),
+                observer_id: observer.id(),
+                sequence: 0,
+                observed_unix_ms: 0,
+                stage: launch.stage,
+                profile_manifest: profile,
+                expected_configuration: expected,
+                activation_path: ActivationPath::NotAdmitted,
+                lifecycle_serial: serial,
+                current_lifecycle_serial: serial,
+                accepted_configure_revision: accepted,
+                captured_configure_revision: accepted,
+                phase: Availability::Requested,
+                active_profile: None,
+                native_configuration_revision: None,
+                canceled: false,
+                operation_succeeded: false,
+                outcome: Outcome::Failed,
+                error: None,
+                released_prior: None,
+                release_ms: None,
+            },
+            observer,
+            guard,
+        })
+    }
+
+    fn finish(mut self, launch: &Launch, handle: &Handle, cancel: &CancellationToken, result: &Result<()>) {
+        let Ok(state) = launch.lifecycle.try_lock() else { return };
+        self.record.current_lifecycle_serial = state.serial;
+        self.record.accepted_configure_revision = state.accepted_configure_revision;
+        self.record.phase = state.phase;
+        drop(state);
+        let Ok(actual) = handle.observation_for(self.record.stage) else { return };
+        let Some(observed_ms) = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok()) else { return };
+        self.record.observed_unix_ms = observed_ms;
+        self.record.active_profile = actual.active_profile;
+        self.record.native_configuration_revision = actual.configuration_revision;
+        self.record.canceled = cancel.is_cancelled();
+        self.record.operation_succeeded = result.is_ok();
+        self.record.error = result.as_ref().err()
+            .map(|error| format!("{error:#}").chars().take(1024).collect());
+        self.observer.emit(self.record);
+        self.guard.complete();
+    }
+}
+
 #[cfg(feature = "local-inference")]
 impl Launch {
     async fn execute(
@@ -1694,12 +1718,17 @@ impl Launch {
                     Availability::Downloading,
                     "Downloading exact native compiled variant assets; no enablement or enrollment is added.",
                 )?;
+                let source_log = self
+                    .lifecycle
+                    .lock()
+                    .ok()
+                    .and_then(|state| state.source_log.clone());
                 super::assets::provision(
                     &profile,
                     &self.assets,
                     self.document.revision,
                     cancel,
-                    None,
+                    source_log.as_ref(),
                 )
                 .await?;
             }
@@ -1717,12 +1746,7 @@ impl Launch {
                             Instant::now() < deadline && !token.is_cancelled(),
                             "original import deadline/cancellation expired"
                         );
-                        let airk_store::service::arbiter::device::StoredConfiguration::Device(
-                            current,
-                        ) = configuration.device(binding.clone()).load()?
-                        else {
-                            anyhow::bail!("device import state replaced")
-                        };
+                        let current = configuration.device(binding.clone()).load()?;
                         ensure!(current == expected, "device import configuration changed");
                         Ok(())
                     };
@@ -1943,7 +1967,7 @@ impl Launch {
             let deadline = self.deadline;
             Arc::new(move || {
                 Instant::now()<deadline&&!token.is_cancelled()&&gate.catalog_clock().is_some_and(|clock|clock.namespace==expected.catalog)
-                &&configuration.device(binding.clone()).load().is_ok_and(|value|matches!(value,airk_store::service::arbiter::device::StoredConfiguration::Device(current) if current==expected))
+                &&configuration.device(binding.clone()).load().is_ok_and(|current| current == expected)
             }) as Arc<dyn Fn() -> bool + Send + Sync>
         };
         let catalog = runtime::catalog_profiles()?;
@@ -2252,6 +2276,8 @@ impl Launch {
             );
             // Core writes the stage reason from this typed selection.
             let active = disclosure(&selection);
+            #[cfg(all(test, feature = "test-support"))]
+            let mut warm_observation = WarmObservation::capture(self, profile.manifest, serial);
             let retained_device = {
                 let state = self
                     .devices
@@ -2321,21 +2347,33 @@ impl Launch {
                     self.current(Some(cancel))?;
                 }
                 self.finish_resident_activation(handle, &profile, cancel)?;
-                // The exact resident and its original peak charge were retained:
-                // no second model load or reservation was created.
-                return super::lifecycle::phase(
+                // Retained residency keeps its original native peak charge.
+                let result = super::lifecycle::phase(
                     &self.lifecycle,
                     serial,
                     Availability::Ready,
                     &active,
                 );
+                #[cfg(all(test, feature = "test-support"))]
+                if let Some(mut observed) = warm_observation {
+                    observed.record.activation_path = super::warm_observer::ActivationPath::RetainedResident;
+                    observed.finish(self, handle, cancel, &result);
+                }
+                return result;
             }
             let observation = handle.observation_for(self.stage)?;
             for old in [observation.active_profile, observation.warming_profile]
                 .into_iter()
                 .flatten()
             {
+                #[cfg(all(test, feature = "test-support"))]
+                let began = Instant::now();
                 self.drain(handle, old).await?;
+                #[cfg(all(test, feature = "test-support"))]
+                if let Some(observed) = warm_observation.as_mut() && old != profile.manifest {
+                    observed.record.released_prior = Some(old);
+                    observed.record.release_ms = u64::try_from(began.elapsed().as_millis()).ok();
+                }
             }
             self.current(Some(cancel))?;
             self.require_open_retained_population(handle, cancel)?;
@@ -2405,6 +2443,10 @@ impl Launch {
                 self.deadline,
                 probe_live.clone(),
             )?;
+            #[cfg(all(test, feature = "test-support"))]
+            if let Some(observed) = warm_observation.as_mut() {
+                observed.record.activation_path = super::warm_observer::ActivationPath::NativeWarmAdmitted;
+            }
             let loaded =
                 tokio::time::timeout_at(tokio::time::Instant::from_std(self.deadline), receive)
                     .await;
@@ -2424,12 +2466,17 @@ impl Launch {
                         "device epoch changed after native load"
                     );
                     self.finish_resident_activation(handle, &profile, cancel)?;
-                    return super::lifecycle::phase(
+                    let result = super::lifecycle::phase(
                         &self.lifecycle,
                         serial,
                         Availability::Ready,
                         &active,
                     );
+                    #[cfg(all(test, feature = "test-support"))]
+                    if let Some(observed) = warm_observation {
+                        observed.finish(self, handle, cancel, &result);
+                    }
+                    return result;
                 }
                 failure => {
                     let error = match failure {
@@ -2579,6 +2626,32 @@ pub(super) struct Delivery {
 }
 #[cfg(feature = "local-inference")]
 impl Delivery {
+    #[cfg(test)]
+    pub(super) fn cpu_fixture(
+        document: DeviceConfiguration,
+        profiles: Vec<Profile>,
+    ) -> Result<Self> {
+        let binding = document.device_catalog.clone();
+        let policy = NativeConfiguration::device(document.clone(), profiles)?;
+        let NativeConfiguration::Device { selected, .. } = &policy else {
+            unreachable!("fixture needs current device policy");
+        };
+        let shared = Arc::new(Shared::default());
+        {
+            let mut state = shared.state.lock().unwrap();
+            state.document = Some(document);
+            state.selected = selected.clone();
+        }
+        Ok(Self {
+            binding,
+            policy,
+            shared,
+            generation: 0,
+            devices: vec![],
+            eligibilities: BTreeMap::new(),
+        })
+    }
+
     pub fn live(&self) -> Result<()> {
         ensure!(
             self.devices.is_empty() || self.shared.gpu_allowed(),
@@ -2712,28 +2785,6 @@ impl StageOwner {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct CurrentDeviceRequired;
-impl std::fmt::Display for CurrentDeviceRequired {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("configuration4 requires typed device operations/status3")
-    }
-}
-impl std::error::Error for CurrentDeviceRequired {}
-impl StageOwner {
-    pub(super) fn require_legacy_operation(&self) -> Result<()> {
-        #[cfg(feature = "local-inference")]
-        ensure!(
-            self.configuration
-                .device(binding()?)
-                .inspect_device_binding()?
-                .is_none(),
-            CurrentDeviceRequired
-        );
-        Ok(())
-    }
-}
-
 /// The phase of a stage whose order ended with nothing selected. Assets that
 /// are not installed are a missing download, never an unsupported system.
 #[cfg(any(feature = "local-inference", test))]
@@ -2787,34 +2838,16 @@ mod tests;
 impl StageOwner {
     /// The current device configuration from this stage's store.
     pub(super) fn current_device_configuration(&self) -> Result<DeviceConfiguration> {
-        let profiles = runtime::catalog_profiles()?;
-        let binding = binding()?;
-        if let Some(observed) = self
-            .configuration
-            .device(binding.clone())
-            .inspect_device_binding()?
-        {
-            ensure!(
-                observed.binding == binding,
-                "configuration5 requires an exact authenticated compiled catalog transition; no unknown source rebind is authorized"
-            );
-        }
-        self.configuration.device(binding).load_or_migrate(
-            |id| profiles.iter().find(|p| p.manifest == id),
-            || catalog_live(self, None),
-        )
+        catalog_live(self, None)?;
+        let current = self.configuration.device(binding()?).load()?;
+        catalog_live(self, None)?;
+        Ok(current)
     }
-    /// Starts the reload after an idle unload through the same route a
-    /// service start uses: the private evaluation's verified restore, or the
-    /// device-configured warm of the current document.
+    /// Starts the reload after an idle unload from the current device configuration.
     pub(super) async fn reload_after_idle(
         &self,
         supervisor: &airk_supervisor::project_supervisor::Supervisor,
     ) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        if self.evaluation.is_some() {
-            return self.try_restore_verified(supervisor).await;
-        }
         let document = self.current_device_configuration()?;
         if !document.stage(self.stage).enabled {
             return Ok(());

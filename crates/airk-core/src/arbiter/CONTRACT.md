@@ -550,7 +550,7 @@ envelopes and foreign combined-member index bindings mark the inventory
 incomplete. Existing combined-read member traversal reuses this owner recursively.
 Request arguments, assessment/paragraph prose and arbitrary JSON fields are not
 locators. No source-free verification claim substitutes for retained records.
-## Independent Focus / Context foundation (15 November 2026)
+## Historical Focus / Context foundation (15 November 2026)
 
 Primary recorded the new current-version decision before dependent behavior,
 SHA-256 `6bd58ec8d78a6bb9adb189efdbcdbaa397d1b709e65ff86b03174c6a8509c698`.
@@ -1003,25 +1003,31 @@ the source/output identities. Other environment values do not authorize a write.
 The terminal budget/source/acceptance emitters remain separately explicit and
 never confer model or publication qualification.
 
-## D08 current configuration4/status3 and device variants
+## Current device configuration and variants
 
-Core device contracts preserve Profile CPUbytes by omitted device_execution=None. GPU variants have distinct manifest/execution identities, Float32/Float16 only with TF32off and exact graph/math/runtime/capacity bindings. DevicePolicy Auto/Cpu and GpuPrecisionPreference Auto/Fp32/Fp16 are independent. Auto tries admitted fitting FP32 GPU, then admitted fitting FP16 GPU of the SAME selected model, then the existing admitted CPU path; explicit GPUprecision restricts GPU variants without relabeling CPU fallback. FP32 actual native execution precedes FP16 efficient-attention work. MiniLM CPUINT8/vector identity remains unchanged. Pure advisory selection never grants compute/source/qualification authority. Scope-wide authority/deadline/unknown-settlement failures stop the whole operation.
+Configuration/5 binds the service installation, its source catalog namespace
+and the exact compiled DeviceCatalog/2 identity. It carries independent Focus
+and Context stage settings and a common monotonic revision. Each stage carries
+enablement, model, device policy, GPU precision and index enrollments. New
+settings default both policies to Auto. Unknown schemas, fields and catalog
+bindings are refused, including configuration/3 and /4.
 
-DeviceCatalog/1 is exactly three slots Focus/Compact/Large containing distinct exact native Profile manifest/execution references. Materialization resolves each unique descriptor once and returns the SAME checked reference. DeviceCatalogBinding is separate from Configuration.catalog: the latter is the native SOURCE registry catalog namespace, preserved by migration. The new binding contains a framed digest of exact validated DeviceCatalog bytes plus its authenticated compiled source identity. Configuration4 decoding/CAS requires that exact expected device-catalog/source binding; no ambient or client manifest supplies it. Existing catalog2 and CPU Profile schemas/digests remain identifiable.
+Profiles with device execution bind exact GPU runtime, math, graph and capacity
+identities. Auto attempts admitted fitting FP32 and FP16 GPU variants of the
+selected model before CPU. An explicit precision applies to GPU candidates.
+Authority, deadline and unknown settlement failures stop selection.
 
-Configuration4 fields are schema, installation, catalog, revision, device_catalog, focus/context DeviceStageConfiguration {enabled,selected_model,device_policy,gpu_precision,indexes}. New disabled settings default both policies Auto. Native upgrade resolves exact selected CPU profile into the same model slot, preserves enablement, consent/enrollment and source namespace, increments revision once and chooses Auto/Auto. Configuration3 has no explicit CPU device preference. Existing explicit configuration4 Cpu/precision survives load/save. Unsupported legacy schemas, mismatched original/source/devicecatalog identities, unknown fields and noncanonical bytes refuse. Configuration3/raw receipts remain retained evidence, never active parallel authority after4 publication.
+Status/3 includes the complete configuration/5 document and independent stage
+observations of actual readiness, selection, variants and work in flight.
+Native ModelAdmissionStatus distinguishes release qualification from local
+candidates and unavailable variants. GPU Ready requires device-specific resource
+and numerical evidence tied to the actual execution identity.
 
-Status3 contains its exact Configuration4, optional disabled initialization facts, and independent DeviceStageStatus. Each stage contains requested model/device/precision, active profile, availability/reason/queue counts, actual selection record and exactly the appropriate model slots with variant status. ModelAdmissionStatus distinguishes qualified model/task from disclosed version-scoped local candidate and unavailable. GPU Ready additionally requires exact device numerical/resource/placement evidence bound to the actual execution identity; those descriptive hashes are not a capability. Existing1.8 native CPU localcandidate allowance is retained under its owner/version and honest modelstatus, not promoted to final1.9 model/trio/task/CAL acceptance. Failed Large CPU device evidence remains an Auto refusal. Status3 never projects GPU into Status2 CPU identity; legacy management must refuse when it cannot represent active4.
-
-ManagementRequest adds StatusDevice, InitializeDevice, MigrateDevice, ConfigureDevice, ProvisionDevice, CancelDevice, RemoveDevice, RecoverDevice; old variants/payloads remain unchanged CPU semantics. Current private ArbiterImportDevice carries the SAME owner-only NativeOfflineImportRequest as legacy, with identical private role/metadata-relay refusal and frame budgets, returning ArbiterDevice(Box<DeviceStatus3>). Existing legacy replies retain Status2. Private local paths are absent from public management/schema. Shared Rust schema producer emits current types alongside legacy roots; generated clients must consume complete native fields and Rust-emitted semantic cases, not handwritten DTOs.
-
-DeviceMemory required_peak/required_joint_peak fields are declarations, not invented measurements. GpuProbeReservation/1 is separate unqualified host/device/120s request bounds and cannot mint a DeviceExecution or resource pass. Authentic native owner/capacity/synchronization and final-device evidence are still required before production Auto dispatch. G1/config/store code alone does not implement the GPU runtime or relax any existing final promotion/scientific gate.
-
-## Device catalog/source upgrades within configuration4
-
-Ordinary configuration4 decode stays strictly bound to the expected compiled DeviceCatalogBinding; it never accepts arbitrary source/catalog changes. A native-only upgrade may rebind4->4 using authenticated expected OLD and NEW compiled catalog snapshots/descriptor resolvers, exact original raw configurationSHA/revision, unchanged installation and SOURCE catalognamespace, and the live owning authorization predicate. Both catalogs must independently validate their exact manifest/execution references and bound source; unknown ancestors/rows or changed bindings refuse. The transition clones all stage settings (model, enabled state, enrollment/consent, device policy and GPU precision), changes only device_catalog and revision+1, and uses the same existing writer/mutex/OSlock and prior-HANDLE CAS. Prior exact4 bytes are create-new retained and fsynced before atomic replace; no profile/device/task promotion is inferred. No public request accepts old/new catalog objects or an authorization predicate. Native StatusDevice startup must use the owning compiled transition inventory automatically, otherwise return explicit unsupported-upgrade rather than reinterpret stale configuration or require routine manual selection.
-
-ConfigurationBindingObservation is diagnostic metadata only for locating an authenticated old compatibility snapshot. It is not active configuration, source permission or device/model qualification. Native caller must authenticate the old/new snapshots independently before CatalogRebindRequest/rebind_checked; ordinary load stays strict and an unknown snapshot refuses. Once4 publishes, stale expected revision/binding cannot overwrite later settings. Already-committed rebind is observed by loading the new expected binding, not replaying the old CAS.
+ManagementRequest includes StatusDevice, InitializeDevice, ConfigureDevice,
+ProvisionDevice, CancelDevice, RemoveDevice and RecoverDevice. The private
+ArbiterImportDevice carries the owner-only NativeOfflineImportRequest and
+returns Status/3 under the same frame and role limits. Rust owns the schema and
+semantic cases for management and status.
 
 ## GPU receipt execution tags and full device status parity
 
@@ -1038,7 +1044,7 @@ profile, calibration and qualification receipts under their original pins.
 
 DeviceVariantStatus preserves every prior ProfileStatus datum: cpu_fit, qualified_targets, tasks, download_bytes and memory_reservation_bytes, in addition to exact manifest/execution/backend/precision/lifecycle/admission/device-evidence fields. from_description is descriptive copying only: exact immutable native Profile metadata, checked sum of logical asset bytes, no inferred permission or qualification. Per-model summary retains availability/reason/tasks even with no variants. Native owner sets model Requested only for admitted enable-intent without an actual Ready variant, Ready only for an actual Ready variant, Unqualified if none admitted; transient runtime/assets/fit failures remain in variants/stage. This is a UI affordance observation, never an execution permit. Frontends never invent task, fit, target, byte or admission facts.
 
-Rust-native semantic cases cover independent stages, all three model slots, requested vs actual FP32/FP16/CPU fallback, typed refusals, local candidate vs qualification, every lifecycle availability, eight current management operations, twelve disabled configuration combinations and exact legacy raw-SHA/revision migration input. All fixture cases explicitly qualification=false; synthetic evidence hashes do not qualify hardware/models. Actual absence is ordinary disabled configurable state without InitializationStatus; retained v1/v2 may have a positively proven non-writable initialization observation. Ambiguous/corrupt/unresolved current state is typed failure, never fake disabled current revision1.
+Rust-native semantic cases cover independent stages, all three model slots, requested vs actual FP32/FP16/CPU fallback, typed refusals, local candidate vs qualification, every lifecycle availability, seven device management operations and twelve disabled configuration combinations. All fixture cases explicitly qualification=false; synthetic evidence hashes do not qualify hardware/models. Actual absence is ordinary disabled configurable state without InitializationStatus; retained v1/v2 may have a positively proven non-writable initialization observation. Ambiguous/corrupt/unresolved current state is typed failure, never fake disabled current revision1.
 
 Empty-variant model summaries retain Rust-owned supported model-family task roles (FocusRank or ContextAction), even when availability remains Unqualified. SelectedModel::supported_tasks is descriptive only, never model/device admission. Frontend enrollment controls consume native metadata; they never infer roles from labels. Nonempty variants retain the union of actual immutable descriptions.
 
@@ -2405,8 +2411,7 @@ remaining one Arbiter (change-log entries 56 and 62).
 - **Configuration.** `airk.arbiter.configuration/5` has the Focus and Arbiter
   model values and an optional `context_retired` marker. The current decoder
   authenticates the /5 schema and exact installation, source and device catalog
-  bindings. It refuses configuration/4. A /3 document that selected the Large
-  CPU profile can still produce the retirement marker through its migration.
+  bindings. It refuses configuration/3 and /4.
   The marker requires a disabled Context stage with no model. The next Context
   configuration clears it.
 - **Device status.** The Context stage lists one model, `arbiter`. Status

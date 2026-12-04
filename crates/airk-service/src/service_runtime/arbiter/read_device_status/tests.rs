@@ -16,9 +16,10 @@ fn strict_diagnostic_configuration_reads_never_initialize_migrate_or_repair_byte
     };
     assert!(strict_current_configuration(&store.device(binding.clone()))?.is_none());
     assert!(!root.path().join("arbiter-v3").exists());
-    store.initialize_checked(None, || Ok(()))?;
     let path = root.path().join("arbiter-v3/configuration.json");
-    let old = std::fs::read(&path)?;
+    std::fs::create_dir(path.parent().unwrap())?;
+    let old = br#"{"schema":"airk.arbiter.configuration/3"}"#.to_vec();
+    std::fs::write(&path, &old)?;
     let files = || -> Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>> {
         std::fs::read_dir(path.parent().unwrap())?
             .map(|row| {
@@ -28,18 +29,10 @@ fn strict_diagnostic_configuration_reads_never_initialize_migrate_or_repair_byte
             })
             .collect()
     };
-    // Explicit management initialization owns both files before any evidence read.
-    let initialized = files()?;
-    assert_eq!(
-        initialized,
-        std::collections::BTreeMap::from([
-            (std::ffi::OsString::from("configuration.json"), old.clone()),
-            (std::ffi::OsString::from("configuration.lock"), Vec::new()),
-        ])
-    );
-    assert!(strict_current_configuration(&store.device(binding.clone()))?.is_none());
+    let before = files()?;
+    assert!(strict_current_configuration(&store.device(binding.clone())).is_err());
     assert_eq!(std::fs::read(&path)?, old);
-    assert_eq!(files()?, initialized);
+    assert_eq!(files()?, before);
     std::fs::write(&path, b"original corrupt current document")?;
     let corrupt = files()?;
     assert!(strict_current_configuration(&store.device(binding)).is_err());
@@ -94,7 +87,7 @@ fn diagnostic_clock_refuses_expiry_wrong_clock_and_oversized_parent() -> Result<
 }
 
 #[test]
-fn strict_diagnostic_current4_requires_a_real_file_and_exact_binding_without_recreating_missing_file()
+fn strict_diagnostic_current_requires_a_real_file_and_exact_binding_without_recreating_missing_file()
 -> Result<()> {
     let root = tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?;
     let lease = Arc::new(airk_store::service::ServiceLease::acquire(root.path())?);

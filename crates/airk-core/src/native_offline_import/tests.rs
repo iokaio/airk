@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::{
-    arbiter::{Availability, ManagementRequest},
+    arbiter::ManagementRequest,
     service::{ControlMethod, ControlResponse},
 };
 use serde_json::json;
@@ -77,7 +77,7 @@ fn offline_import_is_private_native_control_and_absent_from_public_management_sc
 {
     let value = request();
     value.validate()?;
-    let method = ControlMethod::ArbiterImport {
+    let method = ControlMethod::ArbiterImportDevice {
         request: Box::new(value.clone()),
     };
     assert_eq!(
@@ -115,11 +115,14 @@ fn offline_import_closed_request_and_required_nonnullable_response_refuse_unknow
         raw.as_object_mut().unwrap().remove(name);
         assert!(serde_json::from_value::<NativeOfflineImportRequest>(raw).is_err());
     }
-    let status = crate::arbiter::stage_tests::status(
-        crate::arbiter::stage_tests::configuration(false, false),
-        Availability::Disabled,
-    );
-    let response = ControlResponse::ArbiterImport {
+    let cases: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/split/arbiter/device_cases.json"
+    ))?;
+    let sample = cases["cases"].as_array().unwrap().iter()
+        .find(|case| case["id"] == "both_disabled_auto")
+        .expect("disabled device status case missing");
+    let status = serde_json::from_value(sample["status"].clone())?;
+    let response = ControlResponse::ArbiterDevice {
         observation: Box::new(status),
     };
     let mut raw = serde_json::to_value(response)?;
@@ -134,7 +137,7 @@ fn offline_import_closed_request_and_required_nonnullable_response_refuse_unknow
 fn native_offline_import_fixture_emitter() -> Result<()> {
     let request = request();
     request.validate()?;
-    let method = ControlMethod::ArbiterImport {
+    let method = ControlMethod::ArbiterImportDevice {
         request: Box::new(request.clone()),
     };
     let document = json!({"schema":"airk.native-offline-import-cases/1","qualification":false,

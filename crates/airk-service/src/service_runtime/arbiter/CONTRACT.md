@@ -131,30 +131,27 @@ While an accepted lifecycle operation drains, Configure retains at most one repl
 
 The private goal template is serialized from Core ContextRequest plus the owning MCP ResponseArgs (Full and include_status=true), then deserialized through actual AnswerArgs. It preserves the independently frozen default budget while retaining the complete native answer packet; no Python request or response-policy DTO is introduced.
 
-The same owning catalog/index enrollment admission is checked at lifecycle entry, after asynchronous reservation/readiness waits, immediately before native warm and before Ready delivery, including exact-resident reuse and rollback. Persisted configuration is rechecked on both sides. An incomplete native drain cannot admit a pending cached continuation or rollback warm; it remains an explicit refusal until observed recovery. The cheap event-barrier regression injects revocation without changing configuration and proves no warm/Ready stage follows it; actual catalog deletion remains an integration boundary.
+The owning catalog and index enrollment are checked before lifecycle entry,
+after asynchronous readiness waits, before current native activation and before
+Ready delivery. Pending commands recheck the current configuration and their
+original authorization. An incomplete drain retains its native custody and
+prevents replacement activation.
 
 Configure serializes its persisted CAS and cancellation/pending-intent invalidation under the lifecycle mutex, then the ConfigurationStore writer lock, with no await held. This prevents an earlier accepted handler that is scheduled later from canceling a newer committed selection. Native handle configuration remains monotonic; cached continuation rechecks the exact current configuration before admission. Startup and shutdown failures in the private fixture retain and observe the actual spawned service task, with ordinary shutdown attempted and no task-detach, abort or fabricated successful closure.
 
 
 ## Independent stages and Focus native execution
 
-Configuration/3 and Status/2 are the actual Core/Rust owners. Focus and Context
-have separate enabled, selected-profile and explicit immutable-index enrollment
-sets, independent lifecycle serial/cancellation/pending state, and one shared
-monotonic revision and Store custody. Focus is Qwen3-Reranker-0.6B. Context offers
-Qwen3 Compact (1.7B) and Large (4B), with one Context resident. The existing
-bounded inference lane may retain one resident per stage; every resident keeps
-its exact native source pins and memory charge through actual teardown. Neither
-readiness nor consent on one stage grants authority to the other.
+Configuration/5 and Status/3 are the Core contracts. Focus and Context have
+independent enablement, model choice, device policy, precision, index enrollment
+and lifecycle state. They share one monotonic configuration revision and native
+store custody. The supported model choices are Focus (Qwen3-Reranker-0.6B)
+and Arbiter (Qwen3-1.7B). Each resident retains its exact native source pins and
+memory charge through actual teardown.
 
-Management may complete under an unrelated other-stage revision only while its
-own StageConfiguration, installation, catalog, operation serial, cancellation
-and original admission still match. A warm uses a refreshed complete snapshot;
-all native inference, advice and outer delivery require the exact full revision.
-A warm invalidated solely by an unrelated stage revision must actually drain
-before at most one cached-only continuation with new complete configuration.
-It never redownloads, renews cancellation, or retries unchanged failed inputs.
-Rollback restores only its own stage into the current monotonic configuration.
+The device owner rechecks the full current document, exact catalog binding
+and original operation limits before activation. Model advice and outer
+delivery require the exact current revision and actual selected execution.
 
 Private Focus application/rank I1 callbacks retain the original read-attempt
 identity, absolute expiry, parent budget and native source authority. Admission
@@ -184,7 +181,7 @@ owned by Core, while Focus bindings carry explicit stage. No metadata scan,
 caller profile claim or public receipt replaces actual native admission.
 
 
-Private I1 ArbiterImport accepts Core NativeOfflineImportRequest only from the
+Private I1 ArbiterImportDevice accepts Core NativeOfflineImportRequest only from the
 owner pipe. The supplied original absolute native directory is not canonicalized
 by CLI, sent through Admin/HTTP, placed in public management schemas, or admitted
 by generic metadata forwarding. The actual compiled release execution profile
@@ -1090,24 +1087,14 @@ entry 35.
 - **Checks.** The device management tests preserve the retired selection's
   status text. The store tests refusal of /4 before publishing any configuration.
 
-## An unresolvable configuration/3 is a typed migration refusal (24 November 2026)
+## Prior device configuration refusal
 
-- **Case.** A configuration/3 saved by a legacy Configure (`airk arbiter
-  configure --legacy`) may name a selected profile that the compiled
-  catalog cannot resolve, such as the evaluation fixture's private CUDA
-  profile. The device operations migrate /3 to the device configuration
-  first (`current_device_configuration`, Store `load_or_migrate`), and Core
-  `DeviceConfiguration::migrate_legacy` cannot resolve that profile.
-- **Refusal kept.** Nothing is migrated and the saved /3 bytes stay as they
-  are; StatusDevice and every other device operation refuse.
-- **Typed code.** The refusal is Core's typed `LegacyProfileUnresolved`,
-  rendered by `failure()` as `arbiter_configuration_migration_refused`, the
-  code Core's Rust-emitted case `initialization_unresolved_current3`
-  already names (`fixtures/split/arbiter/device_cases.json`), not the
-  catch-all `arbiter_unavailable`. No new wire code. Its message says the
-  saved configuration/3 cannot be migrated and to read it with
-  `airk arbiter status-legacy` (the retained Status/2 read). Other migration failures keep `arbiter_unavailable`.
-- **Holds:** `failure_tests::status_device_of_an_unresolvable_configuration3_is_the_typed_migration_refusal`
-  (writes a /3 naming an unresolvable profile, calls the StatusDevice reply
-  `device_status`, asserts the code and that the saved bytes are unchanged;
-  it failed before the change with `arbiter_unavailable`).
+StatusDevice, startup activation, ConfigureDevice and explicit initialization
+use the current configuration decoder. Configuration/3 and /4 at the current
+path yield the native `arbiter_unavailable` failure. Both versions retain their
+original bytes. Missing state follows the current disabled initialization
+contract.
+
+`failure_tests::device_status_refuses_ambiguous_retained_or_invalid_save_without_changing_bytes`
+checks the native refusal code and verifies the original documents after status
+and initialization attempts.

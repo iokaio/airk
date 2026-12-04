@@ -981,27 +981,9 @@ fn canonical_control(
                 state.supervisor.stop_embedding(worker, force).await
             }
             ControlMethod::SourceStatus => state.sources.status(),
-            ControlMethod::Arbiter { request }
-                if arbiter::device_management::current_request(&request) =>
-            {
-                match &state.arbiter {
-                    Some(owner) => match owner
-                        .manage_device(request, &state.supervisor, effect_check.clone())
-                        .await
-                    {
-                        Ok(observation) => ControlResponse::ArbiterDevice {
-                            observation: Box::new(observation),
-                        },
-                        Err(error) => arbiter::failure(error),
-                    },
-                    None => ControlResponse::Failure {
-                        code: "scoring_profile_retired".into(),
-                    },
-                }
-            }
-            ControlMethod::ArbiterImportDevice { request } => match &state.arbiter {
+            ControlMethod::Arbiter { request } => match &state.arbiter {
                 Some(owner) => match owner
-                    .import_device(*request, &state.supervisor, effect_check.clone())
+                    .manage_device(request, &state.supervisor, effect_check.clone())
                     .await
                 {
                     Ok(observation) => ControlResponse::ArbiterDevice {
@@ -1013,23 +995,12 @@ fn canonical_control(
                     code: "scoring_profile_retired".into(),
                 },
             },
-            ControlMethod::Arbiter { request } => match &state.arbiter {
+            ControlMethod::ArbiterImportDevice { request } => match &state.arbiter {
                 Some(owner) => match owner
-                    .manage(request, &state.supervisor, effect_check.clone())
+                    .import_device(*request, &state.supervisor, effect_check.clone())
                     .await
                 {
-                    Ok(observation) => ControlResponse::Arbiter {
-                        observation: Box::new(observation),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "scoring_profile_retired".into(),
-                },
-            },
-            ControlMethod::ArbiterImport { request } => match &state.arbiter {
-                Some(owner) => match owner.import(*request, &state.supervisor).await {
-                    Ok(observation) => ControlResponse::ArbiterImport {
+                    Ok(observation) => ControlResponse::ArbiterDevice {
                         observation: Box::new(observation),
                     },
                     Err(error) => arbiter::failure(error),

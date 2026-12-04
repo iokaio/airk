@@ -1,40 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+#[cfg(feature = "local-inference")]
 use airk_core::{
-    arbiter::Enrollment,
+    arbiter::{
+        Enrollment,
+        device::{DeviceConfiguration, DevicePolicy, SelectedModel},
+    },
     identity::{Incarnation, RevisionToken},
     index_catalog::IndexId,
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
+#[cfg(feature = "local-inference")]
 use airk_store::service::{ServiceLease, arbiter::ConfigurationStore};
 
-fn fixture() -> Result<(
-    tempfile::TempDir,
-    Arc<ConfigurationStore>,
-    ContextDeliveryBinding,
-)> {
+#[cfg(feature = "local-inference")]
+fn cpu_profile(model: SelectedModel) -> Result<Profile> {
+    airk_retrieval::arbiter::runtime::catalog_profiles()?
+        .into_iter()
+        .find(|profile| profile.model == model.model() && profile.device_execution.is_none())
+        .context("compiled CPU fixture profile missing")
+}
+
+#[cfg(feature = "local-inference")]
+struct Fixture {
+    _root: tempfile::TempDir,
+    store: Arc<ConfigurationStore>,
+    document: DeviceConfiguration,
+    profile: Profile,
+    binding: ContextDeliveryBinding,
+}
+
+#[cfg(feature = "local-inference")]
+fn fixture() -> Result<Fixture> {
     let root = tempfile::tempdir()?;
     let installation = Sha256Digest::from_bytes([1; 32]);
     let catalog = Incarnation::from_bytes([2; 16]);
     let index = IndexId::from_identity(Incarnation::from_bytes([3; 16]));
-    let profile = Sha256Digest::from_bytes([7; 32]);
+    let profile = cpu_profile(SelectedModel::Arbiter)?;
+    let binding = super::super::device_management::binding()?;
     let store = Arc::new(ConfigurationStore::open(
         Arc::new(ServiceLease::acquire(root.path())?),
         installation,
         catalog,
     )?);
-    let mut current = Configuration::disabled(installation, catalog);
+    let mut current = DeviceConfiguration::disabled(installation, catalog, binding.clone());
     current.context.enabled = true;
     current.revision = 2;
-    current.context.selected_profile = Some(profile);
+    current.context.selected_model = Some(SelectedModel::Arbiter);
     current.context.indexes = vec![Enrollment {
         index_id: index,
         tasks: BTreeSet::from([Task::ContextAction]),
     }];
-    store.apply(1, &current)?;
-    let binding = ContextDeliveryBinding {
+    store.device(binding).apply_checked(1, &current, || Ok(()))?;
+    let delivery = ContextDeliveryBinding {
         stage: Stage::Context,
-        profile: Some(profile),
+        profile: Some(profile.manifest),
         scope: ScopeBinding {
             installation,
             catalog,
@@ -51,53 +71,73 @@ fn fixture() -> Result<(
             ),
         },
     };
-    Ok((root, store, binding))
+    Ok(Fixture {
+        _root: root,
+        store,
+        document: current,
+        profile,
+        binding: delivery,
+    })
 }
-fn guard(store: Arc<ConfigurationStore>, binding: ContextDeliveryBinding) -> PolicyDelivery {
-    PolicyDelivery {
-        #[cfg(feature = "local-inference")]
-        device: None,
-        configuration: Some(store),
-        expected: vec![binding],
+
+#[cfg(feature = "local-inference")]
+fn guard(fixture: &Fixture) -> Result<PolicyDelivery> {
+    Ok(PolicyDelivery {
+        device: Some(super::super::device_management::Delivery::cpu_fixture(
+            fixture.document.clone(),
+            vec![fixture.profile.clone()],
+        )?),
+        configuration: Some(fixture.store.clone()),
+        expected: vec![fixture.binding.clone()],
         digest: Sha256Digest::from_bytes([9; 32]),
         deadline: Instant::now() + Duration::from_secs(5),
         cancellation: Default::default(),
         service_live: Arc::new(|| true),
-    }
+    })
 }
+
+#[cfg(feature = "local-inference")]
 #[test]
-fn both_stages_may_bind_one_index_but_each_requires_its_actual_stage_profile_and_task() -> Result<()>
-{
-    let (_root, store, context) = fixture()?;
-    let mut current = store.load()?;
+fn both_stages_may_bind_one_index_but_each_requires_its_actual_stage_profile_and_task()
+-> Result<()> {
+    use airk_kernel::arbiter::device_runtime::NativeConfiguration;
+
+    let fixture = fixture()?;
+    let focus_profile = cpu_profile(SelectedModel::Focus)?;
+    let mut current = fixture.document.clone();
     current.revision += 1;
     current.focus.enabled = true;
-    current.focus.selected_profile = Some(Sha256Digest::from_bytes([8; 32]));
+    current.focus.selected_model = Some(SelectedModel::Focus);
     current.focus.indexes = vec![Enrollment {
-        index_id: context.scope.index_id,
+        index_id: fixture.binding.scope.index_id,
         tasks: BTreeSet::from([Task::FocusRank]),
     }];
-    let current = store.apply(2, &current)?;
-    let mut context = context;
+    let mut context = fixture.binding;
     context.scope.configuration_revision = current.revision;
     let focus = ContextDeliveryBinding {
         stage: Stage::Focus,
-        profile: current.focus.selected_profile,
+        profile: Some(focus_profile.manifest),
         scope: context.scope.clone(),
     };
-    validate_policy(&current, &[context.clone(), focus.clone()])?;
-    assert!(validate_policy(&current, &[focus.clone(), focus.clone()]).is_err());
-    let mut changed = current.clone();
-    changed.focus.indexes[0].tasks = BTreeSet::from([Task::ContextAction]);
-    assert!(validate_policy(&changed, &[context.clone(), focus]).is_err());
-    validate_policy(&changed, &[context])?;
+    let native = NativeConfiguration::device(
+        current.clone(),
+        vec![fixture.profile.clone(), focus_profile],
+    )?;
+    validate_native_policy(&native, &[context.clone(), focus.clone()])?;
+    assert!(validate_native_policy(&native, &[focus.clone(), focus.clone()]).is_err());
+    current.focus.enabled = false;
+    let changed = NativeConfiguration::device(current, vec![fixture.profile])?;
+    assert!(validate_native_policy(&changed, &[context.clone(), focus]).is_err());
+    validate_native_policy(&changed, &[context])?;
     Ok(())
 }
+
+#[cfg(feature = "local-inference")]
 #[test]
 fn disable_or_switch_while_another_member_is_pending_refuses_cached_advice() -> Result<()> {
     for switch in [false, true] {
-        let (_root, store, binding) = fixture()?;
-        let policy = guard(store.clone(), binding);
+        let fixture = fixture()?;
+        let policy = guard(&fixture)?;
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let pending = std::thread::spawn(move || {
@@ -111,14 +151,14 @@ fn disable_or_switch_while_another_member_is_pending_refuses_cached_advice() -> 
             (result, polls)
         });
         entered_rx.recv_timeout(Duration::from_secs(5))?;
-        let mut changed = store.load()?;
+        let mut changed = fixture.document;
         changed.revision += 1;
         if switch {
-            changed.context.selected_profile = Some(Sha256Digest::from_bytes([8; 32]));
+            changed.context.device_policy = DevicePolicy::Cpu;
         } else {
             changed.context.enabled = false;
         }
-        store.apply(2, &changed)?;
+        fixture.store.device(changed.device_catalog.clone()).apply_checked(2, &changed, || Ok(()))?;
         release_tx.send(())?;
         let (result, polls) = pending.join().unwrap();
         assert!(matches!(result, Poll::Ready(Err(_))));
@@ -126,14 +166,16 @@ fn disable_or_switch_while_another_member_is_pending_refuses_cached_advice() -> 
     }
     Ok(())
 }
+
+#[cfg(feature = "local-inference")]
 #[tokio::test]
 async fn actual_outer_pipe_partial_write_closes_after_policy_revocation_without_fallback()
 -> Result<()> {
     use tokio::io::AsyncReadExt;
-    let (_root, store, binding) = fixture()?;
+    let fixture = fixture()?;
     let context =
         ReadAttemptContext::new(Instant::now() + Duration::from_secs(5), Default::default());
-    context.retain_delivery_guard(Arc::new(guard(store.clone(), binding)))?;
+    context.retain_delivery_guard(Arc::new(guard(&fixture)?))?;
     let (mut reader, mut raw) = tokio::io::duplex(1);
     let writing = tokio::spawn(async move {
         let mut writer = crate::service_runtime::policy_writer::PolicyWriter {
@@ -151,10 +193,10 @@ async fn actual_outer_pipe_partial_write_closes_after_policy_revocation_without_
     });
     let mut first = [0u8; 1];
     reader.read_exact(&mut first).await?;
-    let mut changed = store.load()?;
+    let mut changed = fixture.document;
     changed.revision += 1;
     changed.context.enabled = false;
-    store.apply(2, &changed)?;
+    fixture.store.device(changed.device_catalog.clone()).apply_checked(2, &changed, || Ok(()))?;
     let mut remainder = Vec::new();
     reader.read_to_end(&mut remainder).await?;
     assert!(writing.await?.is_err());
@@ -164,12 +206,14 @@ async fn actual_outer_pipe_partial_write_closes_after_policy_revocation_without_
     );
     Ok(())
 }
+
 #[test]
 fn original_cancel_or_expiry_refuses_even_without_model_or_optional_state() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut policy = PolicyDelivery {
         #[cfg(feature = "local-inference")]
         device: None,
+        #[cfg(feature = "local-inference")]
         configuration: None,
         expected: Vec::new(),
         digest: Sha256Digest::from_bytes([9; 32]),

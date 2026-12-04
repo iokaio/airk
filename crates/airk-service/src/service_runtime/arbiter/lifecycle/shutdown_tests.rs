@@ -90,23 +90,17 @@ async fn shutdown_refuses_unknown_native_drain_instead_of_claiming_service_compl
 }
 
 #[test]
-fn shutdown_fence_clears_pending_and_refuses_late_continuation_or_restoration() -> Result<()> {
+fn shutdown_fence_refuses_late_native_admission() -> Result<()> {
     let shared = Arc::new(Mutex::new(State::default()));
-    let profile = Sha256Digest::from_bytes([3; 32]);
-    let (serial, original_cancel) = start(&shared, profile, None)?;
-    shared.lock().unwrap().pending = Some(super::tests::pending_fixture(2, 4)?);
-    begin_shutdown(&shared, Stage::Context)?;
-    assert!(original_cancel.is_cancelled());
-    assert!(shared.lock().unwrap().pending.is_none());
-    assert!(start(&shared, profile, None).is_err());
-    // A continuation prepared before the fence cannot be admitted afterward.
-    shared.lock().unwrap().pending = Some(super::tests::pending_fixture(2, 4)?);
-    assert!(next_pending(&shared, serial)?.is_none());
-    let mut state = shared.lock().unwrap();
-    assert!(state.pending.is_none());
-    assert!(!state.busy);
+    let first = Sha256Digest::from_bytes([1; 32]);
+    let (serial, cancel) = start(&shared, first, None)?;
+    let _shutdown = begin_shutdown(&shared, Stage::Focus)?;
+    assert!(cancel.is_cancelled());
+    complete(&shared, serial, &Err(anyhow::anyhow!("shutdown")));
+    assert!(start(&shared, Sha256Digest::from_bytes([2; 32]), None).is_err());
+    let state = shared.lock().unwrap();
+    assert!(state.stopping);
     assert_eq!(state.serial, serial);
-    assert!(restore_cancellation(&mut state, serial, 0, profile).is_err());
     Ok(())
 }
 

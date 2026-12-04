@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed private evaluation seam. No wire value attaches this catalog.
 use super::*;
+use airk_core::arbiter::device::DeviceConfiguration;
 use airk_core::identity::Sha256Digest;
 use std::{
     fs::File,
@@ -160,24 +161,6 @@ fn release_private_gpu(owner: &StageOwner, stage: Stage) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
-pub(super) fn private_gpu_grant(
-    devices: &std::sync::Weak<super::device_management::Shared>,
-) -> Result<Arc<dyn Fn() -> bool + Send + Sync>> {
-    use std::sync::atomic::Ordering;
-    let owner = devices
-        .upgrade()
-        .context("private CUDA Answer service stopped")?;
-    let generation = owner.generation.load(Ordering::Acquire);
-    ensure!(owner.gpu_allowed(), "service GPU use is disabled");
-    let devices = devices.clone();
-    Ok(Arc::new(move || {
-        devices.upgrade().is_some_and(|current| {
-            current.gpu_allowed() && current.generation.load(Ordering::Acquire) == generation
-        })
-    }))
-}
-
 #[cfg(test)]
 type FixtureDescriptorSource<'a> = &'a mut (dyn FnMut(&Asset) -> Result<File> + 'a);
 
@@ -223,13 +206,9 @@ pub struct EvaluationOwner {
     feature = "gpu-cuda"
 ))]
 pub(super) struct CudaAnswerEvaluation {
-    pub(super) devices: std::sync::Weak<super::device_management::Shared>,
-    pub(super) lease: Arc<airk_store::service::ServiceLease>,
-    pub(super) gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-    pub(super) manifest: Sha256Digest,
-    pub(super) adapter: [u8; 16],
-    pub(super) assets: CudaAnswerAssets,
-    pub(super) route: PrivateGpuRoute,
+    // Holding these descriptors also holds the original fixture lease.
+    _lease: Arc<airk_store::service::ServiceLease>,
+    _assets: CudaAnswerAssets,
 }
 
 /// How a private CUDA entry opens. A Context entry opens its reviewed Answer
@@ -318,8 +297,9 @@ pub struct PrivateGpuEntry<'a> {
 }
 
 #[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
-#[derive(Clone)]
-pub(super) struct CudaAnswerAssets(Arc<Mutex<std::collections::BTreeMap<String, (Asset, File)>>>);
+struct CudaAnswerAssets {
+    _files: std::collections::BTreeMap<String, File>,
+}
 
 #[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
 impl CudaAnswerAssets {
@@ -357,43 +337,18 @@ impl CudaAnswerAssets {
                     && Sha256Digest::from_bytes(digest.finalize().into()) == asset.sha256,
                 "private CUDA asset bytes changed"
             );
-            files.insert(asset.name.clone(), (asset.clone(), file));
+            files.insert(asset.name.clone(), file);
         }
-        Ok(Self(Arc::new(Mutex::new(files))))
+        Ok(Self { _files: files })
     }
 }
 
-#[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
-impl airk_retrieval::arbiter::runtime::AssetSource for CudaAnswerAssets {
-    fn read_asset(&self, asset: &Asset) -> Result<Vec<u8>> {
-        let mut files = self
-            .0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("private CUDA asset descriptors unavailable"))?;
-        let (declared, file) = files
-            .get_mut(&asset.name)
-            .context("private CUDA asset missing")?;
-        ensure!(declared == asset, "private CUDA asset declaration changed");
-        let length = usize::try_from(asset.bytes)?;
-        let limit = asset
-            .bytes
-            .checked_add(1)
-            .context("private CUDA asset size overflow")?;
-        file.seek(SeekFrom::Start(0))?;
-        let mut bytes = Vec::new();
-        bytes.try_reserve_exact(length)?;
-        file.take(limit).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() == length, "private CUDA asset length changed");
-        // Scorer independently checks the exact SHA and graph it consumes.
-        Ok(bytes)
-    }
-}
 /// In-process proof of the stationary restart check under the actual service lease.
 pub struct EvaluationRestartSettlement {
     #[cfg(test)]
     ownership: Arc<airk_store::service::ServiceLease>,
     #[cfg(test)]
-    configuration: Configuration,
+    configuration: DeviceConfiguration,
     #[cfg(not(test))]
     _private: std::convert::Infallible,
 }
@@ -433,7 +388,7 @@ impl EvaluationOwner {
     #[cfg(test)]
     pub(in crate::service_runtime) fn stationary_restart(
         ownership: &Arc<airk_store::service::ServiceLease>,
-        expected: &Configuration,
+        expected: &DeviceConfiguration,
     ) -> Result<EvaluationRestartSettlement> {
         use airk_store::service::{arbiter::ConfigurationStore, registry::ServiceRegistry};
         Self::verify_restart_settled(ownership)?;
@@ -448,7 +403,7 @@ impl EvaluationOwner {
         let store =
             ConfigurationStore::open(ownership.clone(), expected.installation, expected.catalog)?;
         ensure!(
-            store.load()? == *expected,
+            store.device(super::device_management::binding()?).load()? == *expected,
             "Restart configuration changed before supervisor startup"
         );
         Ok(EvaluationRestartSettlement {
@@ -491,12 +446,12 @@ impl EvaluationOwner {
         ownership: Arc<airk_store::service::ServiceLease>,
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
         profiles: Vec<Profile>,
-        expected: Option<&Configuration>,
+        expected: Option<&DeviceConfiguration>,
     ) -> Result<Self> {
         let catalog =
             airk_kernel::inference_owner::evaluation_catalog(ownership.clone(), profiles)?;
         let mut owner = Owner::new(ownership, gate)?;
-        let configuration = owner.configuration()?;
+        let configuration = owner.current_device_configuration()?;
         ensure!(
             expected.is_some_and(|saved| saved == &configuration)
                 || (expected.is_none()
@@ -504,7 +459,7 @@ impl EvaluationOwner {
                         .into_iter()
                         .any(|stage| stage.enabled
                             || !stage.indexes.is_empty()
-                            || stage.selected_profile.is_some())),
+                            || stage.selected_model.is_some())),
             "Private evaluation requires an unconfigured owner or exact saved restart configuration"
         );
         owner.focus.evaluation = Some(catalog.clone());
@@ -587,13 +542,8 @@ impl EvaluationOwner {
                 entry.route.expires(),
             )?;
             let prepared = Arc::new(CudaAnswerEvaluation {
-                devices: Arc::downgrade(&owner.devices),
-                lease: self.owner.ownership.clone(),
-                gate: self.owner.gate.clone(),
-                manifest: entry.manifest,
-                adapter: entry.adapter,
-                assets,
-                route: entry.route,
+                _lease: self.owner.ownership.clone(),
+                _assets: assets,
             });
             match stage {
                 Stage::Focus => focus.insert(entry.manifest, prepared),
@@ -676,8 +626,8 @@ impl EvaluationOwner {
         self.owner.context.set_idle_unload(context)?;
         Ok(self)
     }
-    pub fn configuration(&self) -> Result<EvaluationResult<Configuration>> {
-        Ok(EvaluationResult::new(self.owner.configuration()?))
+    pub fn configuration(&self) -> Result<EvaluationResult<DeviceConfiguration>> {
+        Ok(EvaluationResult::new(self.owner.current_device_configuration()?))
     }
     /// The fixture supplies retained read descriptors for its approved model
     /// assets. No path/URL supplied by a client is opened, and source files are
@@ -693,7 +643,7 @@ impl EvaluationOwner {
             "Private seed requires an opaque evaluation capability"
         );
         let profile = execution.description();
-        let configuration = self.owner.configuration()?;
+        let configuration = self.owner.current_device_configuration()?;
         let transaction = self.owner.assets.begin(profile, configuration.revision)?;
         let mut buffer = [0_u8; 65536];
         for asset in &profile.assets {
@@ -756,8 +706,8 @@ impl EvaluationOwner {
         &self,
         request: ManagementRequest,
         supervisor: &airk_supervisor::project_supervisor::Supervisor,
-    ) -> Result<EvaluationResult<Status>> {
-        let mut status = self.owner.manage(request, supervisor, None).await?;
+    ) -> Result<EvaluationResult<airk_core::arbiter::device::DeviceStatus>> {
+        let mut status = self.owner.manage_device(request, supervisor, None).await?;
         for stage in [&mut status.focus, &mut status.context] {
             stage.reason = bounded_reason(format!(
                 "Private evaluation only; candidate is not release-qualified. {}",
@@ -831,31 +781,6 @@ mod execution_observer_tests {
         let focus = PrivateGpuRoute::Focus { expires };
         assert_eq!(focus.stage(), Stage::Focus);
         assert_eq!(focus.expires(), expires);
-    }
-
-    #[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
-    #[test]
-    fn private_gpu_grant_expires_without_retaining_service_or_reauthorizing_old_generation()
-    -> Result<()> {
-        let owner = Arc::new(super::super::device_management::Shared::default());
-        let weak = Arc::downgrade(&owner);
-        // The device layer starts closed: no grant exists until the service
-        // applies a configuration with GPU use on.
-        assert!(private_gpu_grant(&weak).is_err());
-        assert!(owner.apply_gpu_allowed(true));
-        let original = private_gpu_grant(&weak)?;
-        assert!(original());
-        assert_eq!(Arc::strong_count(&owner), 1);
-        owner
-            .generation
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        assert!(!original());
-        let current = private_gpu_grant(&weak)?;
-        assert!(current());
-        drop(owner);
-        assert!(!current());
-        assert!(private_gpu_grant(&weak).is_err());
-        Ok(())
     }
 
     #[test]

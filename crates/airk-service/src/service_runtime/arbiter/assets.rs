@@ -57,45 +57,7 @@ impl StageOwner {
         }
         airk_retrieval::arbiter::runtime::catalog_profiles()
     }
-    pub(super) fn asset_source(
-        &self,
-        manifest: airk_core::identity::Sha256Digest,
-    ) -> Result<Box<dyn AssetSource + Send>> {
-        let profile = self.execution_profile(manifest)?;
-        // Private evaluation only: a catalog-only profile reads the original
-        // descriptors its fixture authenticated for this exact service lease.
-        #[cfg(feature = "test-support")]
-        if self.evaluation.is_some()
-            && let Some(held) = super::catalog_only::lookup(manifest, &self.ownership)?
-        {
-            return Ok(Box::new(held));
-        }
-        #[cfg(all(
-            windows,
-            target_arch = "x86_64",
-            feature = "test-support",
-            feature = "gpu-cuda"
-        ))]
-        if let Some(answer) = self
-            .lifecycle
-            .lock()
-            .map_err(|_| anyhow::anyhow!("private CUDA Answer lifecycle unavailable"))?
-            .private_gpu
-            .get(&manifest)
-            .cloned()
-        {
-            ensure!(
-                Instant::now() < answer.route.expires(),
-                "private CUDA Answer fixture expired"
-            );
-            return Ok(Box::new(answer.assets.clone()));
-        }
-        Ok(Box::new(Source {
-            store: self.assets.clone(),
-            profile: profile.description().clone(),
-            pinned: Mutex::new(None),
-        }))
-    }
+
 }
 /// One joined owner runs explicit asset I/O and whole-file verification away
 /// from the service control executor. It retains the actual Store/ServiceLease

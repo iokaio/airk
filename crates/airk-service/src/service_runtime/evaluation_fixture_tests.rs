@@ -1612,7 +1612,10 @@ fn external_source_roots_need_the_pinned_scope_and_an_exact_read_only_declaratio
 #[tokio::test]
 #[ignore = "private actual evaluation control instance emitter; explicit running fixture and scope pins required"]
 async fn emit_private_arbiter_configuration() -> Result<()> {
-    use airk_core::arbiter::{Enrollment, ManagementRequest, Task};
+    use airk_core::arbiter::{
+        Enrollment, ManagementRequest, Stage, Task,
+        device::{DevicePolicy, DeviceStageConfiguration, GpuPrecisionPreference, SelectedModel},
+    };
     let work = PathBuf::from(
         std::env::var_os("AIRK_ARBITER_EVALUATION_WORK")
             .context("AIRK_ARBITER_EVALUATION_WORK missing")?,
@@ -1884,13 +1887,13 @@ async fn emit_private_arbiter_configuration() -> Result<()> {
     let state = crate::ipc::control::request_once(
         &ready.control_root,
         ControlMethod::Arbiter {
-            request: ManagementRequest::Status,
+            request: ManagementRequest::StatusDevice,
         },
         env!("CARGO_PKG_VERSION"),
         Some(ready.health.instance),
     )
     .await?;
-    let ControlResponse::Arbiter {
+    let ControlResponse::ArbiterDevice {
         observation: status,
     } = state
     else {
@@ -1901,18 +1904,38 @@ async fn emit_private_arbiter_configuration() -> Result<()> {
         "actual private configuration namespace changed"
     );
     let enrollment = stage_enrollment(stage, &profile.tasks)?;
-    let request = ManagementRequest::Configure {
+    let model = match profile.model {
+        ModelChoice::FocusQwenReranker06B => SelectedModel::Focus,
+        ModelChoice::ContextQwenCompact => SelectedModel::Arbiter,
+        _ => bail!("private profile has no current device model slot"),
+    };
+    let variants = status.configuration.device_catalog.clone();
+    ensure!(
+        arbiter::device_management::binding()? == variants,
+        "private configuration catalog changed",
+    );
+    let stage_status = if stage == Stage::Focus { &status.focus } else { &status.context };
+    ensure!(
+        stage_status.models.iter().flat_map(|model| &model.variants)
+            .any(|variant| variant.manifest == selected),
+        "private profile is outside the current device catalog",
+    );
+    let request = ManagementRequest::ConfigureDevice {
         expected_revision: status.configuration.revision,
         stage,
-        enabled,
-        selected_profile: Some(selected),
-        indexes: bindings
-            .values()
-            .map(|binding| Enrollment {
-                index_id: binding.index_id,
-                tasks: enrollment.clone(),
-            })
-            .collect(),
+        configuration: DeviceStageConfiguration {
+            enabled,
+            selected_model: Some(model),
+            device_policy: DevicePolicy::Cpu,
+            gpu_precision: GpuPrecisionPreference::Auto,
+            indexes: bindings
+                .values()
+                .map(|binding| Enrollment {
+                    index_id: binding.index_id,
+                    tasks: enrollment.clone(),
+                })
+                .collect(),
+        },
     };
 
     if std::env::var("AIRK_SELECTED_MEMBERSHIP_REVOKE")

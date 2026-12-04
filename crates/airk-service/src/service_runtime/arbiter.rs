@@ -64,7 +64,7 @@ pub(super) struct Shutdown {
     deadline: Instant,
 }
 impl Owner {
-    #[cfg(any(test, all(feature = "local-inference", feature = "test-support")))]
+    #[cfg(all(feature = "local-inference", any(test, feature = "test-support")))]
     pub(super) fn new(
         ownership: Arc<airk_store::service::ServiceLease>,
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -96,6 +96,7 @@ impl Owner {
             gate: gate.clone(),
             installation: context.installation,
             namespace: context.namespace,
+            #[cfg(feature = "local-inference")]
             ownership: ownership.clone(),
         };
         Ok(Self {
@@ -189,104 +190,12 @@ impl Owner {
             && !(yield_busy && (running > 0 || queued > 0)))
             .then_some((selected, cpu))
     }
+    #[cfg(feature = "local-inference")]
     fn stage(&self, stage: Stage) -> &StageOwner {
         match stage {
             Stage::Focus => &self.focus,
             Stage::Context => &self.context,
         }
-    }
-    fn configuration(&self) -> Result<Configuration> {
-        self.context.configuration()
-    }
-    fn status(&self) -> Result<Status> {
-        // A positively observed current device configuration routes to the
-        // typed device status. Any other failure to observe it (unreadable or
-        // malformed bytes) is not that observation: the read stays
-        // nonwritable and reports the failure, exactly as an unreadable
-        // legacy configuration does, and leaves the bytes untouched.
-        let configuration = match self.context.require_legacy_operation() {
-            Err(error) if error.is::<device_management::CurrentDeviceRequired>() => {
-                return Err(error);
-            }
-            Err(error) => Err(error.context("Device configuration observation is unavailable")),
-            Ok(()) => self.configuration(),
-        };
-        let configuration = match configuration {
-            Ok(configuration) => configuration,
-            Err(error) => {
-                let (digest, digest_reason) = match self.configuration.legacy_configuration_digest() {
-                    Ok(Some(digest)) => (Some(digest), "A retained legacy configuration digest was positively observed.".to_owned()),
-                    Ok(None) => (None, "No legacy configuration file was observed; existing current-state corruption still refuses initialization.".to_owned()),
-                    Err(error) => (None, format!("Legacy digest observation is unavailable; initialization remains subject to native refusal: {error:#}.")),
-                };
-                let reason = bounded_reason(format!(
-                    "Optional stage configuration is unavailable. {digest_reason} Explicit disabled initialization requires native verification. Native configuration failure: {error:#}"
-                ));
-                let unavailable = |stage| -> Result<StageStatus> {
-                    #[cfg(feature = "local-inference")]
-                    {
-                        self.stage(stage).unavailable_status(&reason)
-                    }
-                    #[cfg(not(feature = "local-inference"))]
-                    {
-                        Ok(StageStatus {
-                            selected_profile: None,
-                            active_profile: None,
-                            availability: Availability::Failed,
-                            reason: reason.clone(),
-                            queued: 0,
-                            running: 0,
-                            profiles: stage_models(stage)
-                                .into_iter()
-                                .map(|model| ProfileStatus {
-                                    cpu_fit: None,
-                                    qualified_targets: vec![],
-                                    model,
-                                    profile: None,
-                                    availability: Availability::Unqualified,
-                                    reason:
-                                        "No stage was enabled or initialized by this status read."
-                                            .into(),
-                                    tasks: Default::default(),
-                                    download_bytes: None,
-                                    memory_reservation_bytes: None,
-                                })
-                                .collect(),
-                        })
-                    }
-                };
-                let status = Status {
-                    schema: STATUS_SCHEMA.into(),
-                    initialization: Some(InitializationStatus {
-                        actual_legacy_digest: digest,
-                        reason: reason.clone(),
-                    }),
-                    configuration: Configuration::disabled(
-                        self.context.installation,
-                        self.context.namespace,
-                    ),
-                    focus: unavailable(Stage::Focus)?,
-                    context: unavailable(Stage::Context)?,
-                };
-                status.validate()?;
-                return Ok(status);
-            }
-        };
-        let focus = self.focus.status()?;
-        let context = self.context.status()?;
-        ensure!(
-            self.configuration()? == configuration,
-            "Arbiter configuration changed while assembling stage status"
-        );
-        let status = Status {
-            schema: STATUS_SCHEMA.into(),
-            initialization: None,
-            configuration,
-            focus,
-            context,
-        };
-        status.validate()?;
-        Ok(status)
     }
     pub(super) fn application(
         &self,
@@ -399,115 +308,6 @@ impl Owner {
             Ok(None)
         }
     }
-    pub(in crate::service_runtime) async fn import(
-        &self,
-        request: airk_core::native_offline_import::NativeOfflineImportRequest,
-        supervisor: &airk_supervisor::project_supervisor::Supervisor,
-    ) -> Result<Status> {
-        request.validate()?;
-        let configuration = self.configuration()?;
-        ensure!(
-            configuration.revision == request.expected_revision,
-            "Offline import configuration revision changed"
-        );
-        #[cfg(feature = "local-inference")]
-        {
-            let execution = self.context.execution_profile(request.profile)?;
-            ensure!(
-                execution.release_qualified(),
-                "Offline import requires an actual compiled qualified release profile"
-            );
-            let stage = execution
-                .description()
-                .declared_stage()
-                .context("Offline import stage missing")?;
-            self.stage(stage).launch_import(
-                configuration,
-                request.profile,
-                std::path::PathBuf::from(request.directory),
-                supervisor.arbiter_management(),
-            )?;
-            self.status()
-        }
-        #[cfg(not(feature = "local-inference"))]
-        {
-            let _ = supervisor;
-            anyhow::bail!("Native optional inference is unavailable in this image")
-        }
-    }
-    pub(super) async fn manage(
-        &self,
-        request: ManagementRequest,
-        supervisor: &airk_supervisor::project_supervisor::Supervisor,
-        effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
-    ) -> Result<Status> {
-        self.context.require_legacy_operation()?;
-        let target = match &request {
-            ManagementRequest::StatusDevice
-            | ManagementRequest::InitializeDevice { .. }
-            | ManagementRequest::MigrateDevice { .. }
-            | ManagementRequest::ConfigureDevice { .. }
-            | ManagementRequest::ProvisionDevice { .. }
-            | ManagementRequest::CancelDevice { .. }
-            | ManagementRequest::RemoveDevice { .. }
-            | ManagementRequest::RecoverDevice { .. } => {
-                anyhow::bail!("current device operation requires typed status3 native owner")
-            }
-            ManagementRequest::Status => return self.status(),
-            ManagementRequest::Initialize {
-                expected_legacy_configuration,
-            } => {
-                self.configuration
-                    .initialize_checked(*expected_legacy_configuration, || {
-                        ensure!(
-                            self.context
-                                .gate
-                                .catalog_clock()
-                                .is_some_and(|clock| clock.namespace == self.context.namespace),
-                            airk_core::scoped_reads::ScopeReadRefused
-                        );
-                        super::native_admin::check_effect(effect_check.as_ref())
-                    })?;
-                return self.status();
-            }
-            ManagementRequest::Configure { stage, .. }
-            | ManagementRequest::Cancel { stage, .. }
-            | ManagementRequest::Recover { stage, .. } => *stage,
-            ManagementRequest::Provision { profile, .. }
-            | ManagementRequest::Remove { profile, .. } => {
-                #[cfg(feature = "local-inference")]
-                {
-                    self.context
-                        .execution_profile(*profile)
-                        .ok()
-                        .and_then(|profile| profile.description().declared_stage())
-                        .or_else(|| {
-                            self.assets
-                                .owned_observation(*profile)
-                                .ok()
-                                .flatten()
-                                .map(|observed| observed.stage)
-                        })
-                        .context(
-                            "Profile has no admitted stage identity or original cleanup custody",
-                        )?
-                }
-                #[cfg(not(feature = "local-inference"))]
-                {
-                    let _ = profile;
-                    anyhow::bail!("Native optional inference is unavailable in this image");
-                }
-            }
-        };
-        self.stage(target)
-            .manage(request, supervisor, effect_check)
-            .await?;
-        #[cfg(feature = "local-inference")]
-        if let Ok(handle) = supervisor.arbiter_management().existing().await {
-            handle.configure(self.configuration()?)?;
-        }
-        self.status()
-    }
     pub(in crate::service_runtime) async fn next_read(
         &self,
         request: NativeNextReadRequest,
@@ -527,11 +327,6 @@ impl Owner {
         &self,
         supervisor: &airk_supervisor::project_supervisor::Supervisor,
     ) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        if self.context.evaluation.is_some() {
-            self.focus.restore_verified(supervisor).await?;
-            return self.context.restore_verified(supervisor).await;
-        }
         match self.current_device_configuration() {
             Ok(document) => {
                 for stage in [Stage::Focus, Stage::Context] {
@@ -594,10 +389,11 @@ struct StageOwner {
     gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
     installation: airk_core::identity::Sha256Digest,
     namespace: airk_core::identity::Incarnation,
+    #[cfg(feature = "local-inference")]
     ownership: Arc<airk_store::service::ServiceLease>,
 }
 impl StageOwner {
-    #[cfg(any(test, all(feature = "local-inference", feature = "test-support")))]
+    #[cfg(all(feature = "local-inference", any(test, feature = "test-support")))]
     pub(super) fn new(
         ownership: Arc<airk_store::service::ServiceLease>,
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
@@ -631,6 +427,7 @@ impl StageOwner {
             execution_observer: None,
             #[cfg(all(test, feature = "local-inference", feature = "test-support"))]
             card_capture: None,
+            #[cfg(feature = "local-inference")]
             ownership: ownership.clone(),
             configuration: Arc::new(configuration),
             #[cfg(feature = "local-inference")]
@@ -686,15 +483,6 @@ impl StageOwner {
         self.gate
             .check_scope_issue(ticket, worker, authority)
             .map_err(|_| airk_core::scoped_reads::ScopeReadRefused.into())
-    }
-    fn validate_enrollments(&self, configuration: &Configuration) -> Result<()> {
-        validate_configuration_enrollments(
-            &self.gate,
-            &self.ownership,
-            self.namespace,
-            configuration,
-            self.stage,
-        )
     }
 
     pub(super) fn application(
@@ -809,95 +597,6 @@ impl StageOwner {
             availability,reason:if configuration.stage(self.stage).enabled {"No qualified native Arbiter session is active."} else {"Optional local Arbiter is disabled."}.into(),
             queued:0,running:0,profiles:stage_models(self.stage).into_iter().map(|model| ProfileStatus {cpu_fit:None,qualified_targets:vec![],model,profile:None,availability:Availability::Unqualified,reason:"This candidate requires retained native task, resource and quality qualification.".into(),tasks:Default::default(),download_bytes:None,memory_reservation_bytes:None}).collect()})
     }
-    #[cfg(not(feature = "local-inference"))]
-    pub(super) async fn manage(
-        &self,
-        request: ManagementRequest,
-        supervisor: &airk_supervisor::project_supervisor::Supervisor,
-        effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
-    ) -> Result<StageStatus> {
-        match request {
-            ManagementRequest::StatusDevice
-            | ManagementRequest::InitializeDevice { .. }
-            | ManagementRequest::MigrateDevice { .. }
-            | ManagementRequest::ConfigureDevice { .. }
-            | ManagementRequest::ProvisionDevice { .. }
-            | ManagementRequest::CancelDevice { .. }
-            | ManagementRequest::RemoveDevice { .. }
-            | ManagementRequest::RecoverDevice { .. } => {
-                anyhow::bail!("current device operation requires typed status3 native owner")
-            }
-            ManagementRequest::Status => {}
-            ManagementRequest::Initialize { .. } => {
-                anyhow::bail!("Initialization belongs to common native owner")
-            }
-            ManagementRequest::Configure {
-                stage,
-                expected_revision,
-                enabled,
-                selected_profile,
-                indexes,
-            } => {
-                ensure!(stage == self.stage, "Arbiter configuration stage differs");
-                let mut configuration = self.configuration()?;
-                ensure!(
-                    configuration.revision == expected_revision,
-                    "Arbiter configuration revision changed"
-                );
-                configuration.revision = expected_revision
-                    .checked_add(1)
-                    .context("Arbiter revision exhausted")?;
-                configuration.stage_mut(self.stage).enabled = enabled;
-                configuration.stage_mut(self.stage).selected_profile = selected_profile;
-                configuration.stage_mut(self.stage).indexes = indexes;
-                configuration.validate()?;
-                self.validate_enrollments(&configuration)?;
-                #[cfg(feature = "local-inference")]
-                if enabled {
-                    let _ = airk_retrieval::arbiter::runtime::ExecutionProfile::from_release(
-                        selected_profile.context("Arbiter profile missing")?,
-                    )?;
-                }
-                #[cfg(not(feature = "local-inference"))]
-                ensure!(
-                    !enabled,
-                    "Arbiter native inference is unavailable in this image"
-                );
-                let configuration =
-                    self.configuration
-                        .apply_checked(expected_revision, &configuration, || {
-                            super::native_admin::check_effect(effect_check.as_ref())
-                        })?;
-                #[cfg(feature = "local-inference")]
-                if let Ok(handle) = supervisor.arbiter().await {
-                    handle.configure(configuration)?;
-                }
-                #[cfg(not(feature = "local-inference"))]
-                let _ = (configuration, supervisor);
-            }
-            ManagementRequest::Provision {
-                expected_revision, ..
-            }
-            | ManagementRequest::Cancel {
-                expected_revision, ..
-            }
-            | ManagementRequest::Remove {
-                expected_revision, ..
-            }
-            | ManagementRequest::Recover {
-                expected_revision, ..
-            } => {
-                ensure!(
-                    self.configuration()?.revision == expected_revision,
-                    "Arbiter configuration revision changed"
-                );
-                anyhow::bail!(
-                    "Arbiter profile has no release-qualified provisionable asset closure"
-                );
-            }
-        }
-        self.status()
-    }
 }
 
 #[cfg(test)]
@@ -960,62 +659,13 @@ fn supports_stage_task(
 pub(super) fn failure(error: anyhow::Error) -> ControlResponse {
     ControlResponse::Failure {
         code: if error
-            .downcast_ref::<device_management::CurrentDeviceRequired>()
-            .is_some()
-        {
-            "arbiter_device_contract_required"
-        } else if error
             .downcast_ref::<airk_core::scoped_reads::ScopeReadRefused>()
             .is_some()
         {
             "scoped_read_unavailable"
-        } else if error
-            .downcast_ref::<airk_core::arbiter::device::LegacyProfileUnresolved>()
-            .is_some()
-        {
-            // Core's `initialization_unresolved_current3` case.
-            "arbiter_configuration_migration_refused"
         } else {
             "arbiter_unavailable"
         }
         .into(),
     }
-}
-
-fn validate_configuration_enrollments(
-    gate: &airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-    ownership: &airk_store::service::ServiceLease,
-    namespace: airk_core::identity::Incarnation,
-    configuration: &Configuration,
-    stage: Stage,
-) -> Result<()> {
-    configuration.validate()?;
-    let clock = gate
-        .catalog_clock()
-        .context("Arbiter catalog clock unavailable")?;
-    ensure!(
-        clock.namespace == namespace,
-        "Arbiter catalog identity changed"
-    );
-    let mut registry =
-        airk_store::service::registry::ServiceRegistry::open_saved(ownership.root())?;
-    for enrollment in &configuration.stage(stage).indexes {
-        let detail = registry.catalog_detail(
-            &airk_core::catalog_management::CatalogEntity::Index {
-                id: enrollment.index_id,
-            },
-            Some(clock.revision),
-        )?;
-        ensure!(
-            matches!(detail.item, Some(airk_core::catalog_management::CatalogItem::Index(ref index)) if !index.tombstone && index.source_import == airk_core::index_catalog::SourceImportState::Complete),
-            "Arbiter enrollment requires a current immutable index"
-        );
-    }
-    ensure!(
-        gate.catalog_clock()
-            .is_some_and(|current| current.namespace == clock.namespace
-                && current.revision == clock.revision),
-        "Arbiter enrollment catalog changed"
-    );
-    Ok(())
 }

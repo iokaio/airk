@@ -6,11 +6,14 @@ use airk_core::{
     identity::{Sha256Digest, framed_digest},
 };
 use airk_mcp::read_attempt::{ReadDeliveryGuard, ReadDeliveryGuardFactory};
-use std::{collections::BTreeSet, task::Poll};
+#[cfg(feature = "local-inference")]
+use std::collections::BTreeSet;
+use std::task::Poll;
 
 struct PolicyDelivery {
     #[cfg(feature = "local-inference")]
     device: Option<super::device_management::Delivery>,
+    #[cfg(feature = "local-inference")]
     configuration: Option<Arc<airk_store::service::arbiter::ConfigurationStore>>,
     expected: Vec<ContextDeliveryBinding>,
     digest: Sha256Digest,
@@ -63,6 +66,7 @@ impl ReadDeliveryGuard for PolicyDelivery {
                 Err(_) => refused(),
             };
         }
+        #[cfg(feature = "local-inference")]
         let Some(configuration) = &self.configuration else {
             return refused();
         };
@@ -82,26 +86,10 @@ impl ReadDeliveryGuard for PolicyDelivery {
                 )
                 .unwrap_or_else(|_| refused());
         }
-        configuration
-            .with_current(
-                || self.live(),
-                |current| {
-                    validate_policy(current, &self.expected)?;
-                    self.live()?;
-                    // Store is held before EVERY outer native/credential/source poll.
-                    // No callback here may enter lifecycle/application/status.
-                    Ok(effect())
-                },
-            )
-            .unwrap_or_else(|_| refused())
+        refused()
     }
 }
-fn validate_policy(current: &Configuration, expected: &[ContextDeliveryBinding]) -> Result<()> {
-    validate_native_policy(
-        &airk_kernel::arbiter::device_runtime::NativeConfiguration::Legacy(current.clone()),
-        expected,
-    )
-}
+#[cfg(feature = "local-inference")]
 fn validate_native_policy(
     current: &airk_kernel::arbiter::device_runtime::NativeConfiguration,
     expected: &[ContextDeliveryBinding],
@@ -181,6 +169,7 @@ pub(in crate::service_runtime) fn factory(
         Ok(Arc::new(PolicyDelivery {
             #[cfg(feature = "local-inference")]
             device,
+            #[cfg(feature = "local-inference")]
             configuration,
             expected: expected.to_vec(),
             digest,

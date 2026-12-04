@@ -165,9 +165,6 @@ pub enum ControlMethod {
     ArbiterFocusBatch {
         request: Box<crate::native_loop::NativeFocusRequestV3>,
     },
-    ArbiterImport {
-        request: Box<crate::native_offline_import::NativeOfflineImportRequest>,
-    },
     ArbiterImportDevice {
         request: Box<crate::native_offline_import::NativeOfflineImportRequest>,
     },
@@ -746,7 +743,6 @@ impl ControlMethod {
             | Self::ArbiterCardModel { .. }
             | Self::ArbiterScoreCards { .. }
             | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImport { .. }
             | Self::ArbiterImportDevice { .. } => {
                 return Some("console_private_setup_forbidden");
             }
@@ -1178,7 +1174,6 @@ impl ControlMethod {
             | Self::ArbiterCardModel { .. }
             | Self::ArbiterScoreCards { .. }
             | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImport { .. }
             | Self::ArbiterImportDevice { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
@@ -1209,7 +1204,6 @@ impl ControlMethod {
             | Self::ArbiterCardModel { .. }
             | Self::ArbiterScoreCards { .. }
             | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImport { .. }
             | Self::ArbiterImportDevice { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
@@ -1308,9 +1302,6 @@ pub enum ControlResponse {
     },
     AdminNativeCancelled {},
     AdminNativeClosed {},
-    Arbiter {
-        observation: Box<crate::arbiter::Status>,
-    },
     ArbiterDeviceRead {
         observation: Box<crate::arbiter::device::ScopedDeviceStatus>,
     },
@@ -1343,9 +1334,6 @@ pub enum ControlResponse {
     ArbiterFocusBatch {
         #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
         response: Option<Box<crate::native_loop::NativeFocusResponseV3>>,
-    },
-    ArbiterImport {
-        observation: Box<crate::arbiter::Status>,
     },
     ArbiterDevice {
         observation: Box<crate::arbiter::device::DeviceStatus>,

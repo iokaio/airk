@@ -736,27 +736,6 @@
    ]
   },
   {
-   "operation": "arbiter.status_legacy",
-   "method": "Arbiter.Status",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
    "operation": "jobs.get",
    "method": "Job",
    "plane": "management",
@@ -1227,27 +1206,6 @@
    ]
   },
   {
-   "operation": "arbiter.migrate",
-   "method": "Arbiter.MigrateDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
    "operation": "arbiter.initialize",
    "method": "Arbiter.InitializeDevice",
    "plane": "management",
@@ -1355,132 +1313,6 @@
   {
    "operation": "arbiter.recover",
    "method": "Arbiter.RecoverDevice",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.initialize_legacy",
-   "method": "Arbiter.Initialize",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.configure_legacy",
-   "method": "Arbiter.Configure",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.provision_legacy",
-   "method": "Arbiter.Provision",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.cancel_legacy",
-   "method": "Arbiter.Cancel",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.remove_legacy",
-   "method": "Arbiter.Remove",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "natural",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5"
-   ]
-  },
-  {
-   "operation": "arbiter.recover_legacy",
-   "method": "Arbiter.Recover",
    "plane": "management",
    "surfaces": [
     "pipe",

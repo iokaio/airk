@@ -61,87 +61,15 @@ fn gpu_precision_only_restricts_gpu_and_auto_orders_fp32_then_fp16_then_cpu() {
     );
 }
 #[test]
-fn current_and_legacy_management_routes_are_distinct_and_import_never_changes_consent() {
-    assert!(current_request(&ManagementRequest::StatusDevice));
-    assert!(!current_request(&ManagementRequest::Status));
-    assert!(current_request(&ManagementRequest::ConfigureDevice {
-        expected_revision: 1,
-        stage: Stage::Context,
-        configuration: DeviceStageConfiguration::disabled()
-    }));
-    assert!(!current_request(&ManagementRequest::Cancel {
-        expected_revision: 1,
-        stage: Stage::Focus
-    }));
-}
-#[cfg(feature = "local-inference")]
-fn document() -> DeviceConfiguration {
-    DeviceConfiguration::disabled(
-        airk_core::identity::Sha256Digest::from_bytes([1; 32]),
-        airk_core::identity::Incarnation::from_bytes([2; 16]),
-        DeviceCatalogBinding {
-            catalog: airk_core::identity::Sha256Digest::from_bytes([3; 32]),
-            source: airk_core::identity::Sha256Digest::from_bytes([4; 32]),
-        },
-    )
-}
-#[cfg(feature = "local-inference")]
-#[test]
-fn final_device_delivery_refuses_generation_revision_and_compiled_source_binding_changes()
--> Result<()> {
-    let document = document();
-    let shared = Arc::new(Shared::default());
-    shared.install(
-        document.clone(),
-        Stage::Context,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )?;
-    let generation = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-    let delivery = Delivery {
-        binding: document.device_catalog.clone(),
-        policy: NativeConfiguration::device(document.clone(), vec![])?,
-        shared: shared.clone(),
-        generation,
-        devices: vec![],
-        eligibilities: BTreeMap::new(),
-    };
-    delivery.current(&document)?;
-    let mut changed = document.clone();
-    changed.revision += 1;
-    assert!(delivery.current(&changed).is_err());
-    let mut changed = document.clone();
-    changed.device_catalog.source = airk_core::identity::Sha256Digest::from_bytes([5; 32]);
-    assert!(delivery.current(&changed).is_err());
-    shared
-        .generation
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    assert!(delivery.current(&document).is_err());
-    Ok(())
-}
-#[cfg(feature = "local-inference")]
-#[test]
-fn changed_device_document_does_not_reuse_cached_native_selection_as_authority() -> Result<()> {
-    let shared = Shared::default();
-    let document = document();
-    let first = shared.install(document.clone(), Stage::Focus, None, None, None, None, None)?;
-    assert!(first.same_document(&shared.policy(document.clone())?));
-    let generation = shared.generation.load(std::sync::atomic::Ordering::Acquire);
-    let mut current = document;
-    current.revision += 1;
-    current.context.device_policy = DevicePolicy::Cpu;
-    let next = shared.policy(current.clone())?;
-    assert!(!first.same_document(&next));
-    assert!(next.selected_profile(Stage::Focus).is_none());
-    shared.install(current, Stage::Context, None, None, None, None, None)?;
-    assert_eq!(
-        shared.generation.load(std::sync::atomic::Ordering::Acquire),
-        generation + 1
-    );
-    Ok(())
+fn current_management_routes_reject_legacy_operation_names() {
+    for operation in ["status", "initialize", "configure", "migrate_device", "cancel"] {
+        assert!(
+            serde_json::from_value::<ManagementRequest>(serde_json::json!({
+                "operation": operation
+            }))
+            .is_err()
+        );
+    }
 }
 
 #[cfg(feature = "local-inference")]
@@ -693,6 +621,18 @@ fn device_layer_starts_with_gpu_use_off_until_the_service_applies_its_configurat
     assert!(!owner.focus.devices.gpu_allowed());
     assert!(Arc::ptr_eq(&owner.context.devices, &owner.focus.devices));
     Ok(())
+}
+
+#[cfg(feature = "local-inference")]
+fn document() -> DeviceConfiguration {
+    DeviceConfiguration::disabled(
+        airk_core::identity::Sha256Digest::from_bytes([1; 32]),
+        airk_core::identity::Incarnation::from_bytes([2; 16]),
+        DeviceCatalogBinding {
+            catalog: airk_core::identity::Sha256Digest::from_bytes([3; 32]),
+            source: airk_core::identity::Sha256Digest::from_bytes([4; 32]),
+        },
+    )
 }
 
 #[cfg(feature = "local-inference")]

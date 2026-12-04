@@ -97,12 +97,10 @@ The baseline has different routes for legacy M3 registration selection, W4 windo
 | `arbiter configure` | `arbiter configure` | Stays |  |
 | `arbiter import` | `arbiter import` | Stays |  |
 | `arbiter initialize` | `arbiter initialize` | Stays |  |
-| `arbiter migrate` | `arbiter migrate` | Stays |  |
 | `arbiter provision` | `arbiter provision` | Stays |  |
 | `arbiter recover` | `arbiter recover` | Stays |  |
 | `arbiter remove` | `arbiter remove` | Stays |  |
 | `arbiter status` | `arbiter status` | Stays |  |
-| `arbiter status-legacy` | `arbiter status-legacy` | Stays |  |
 | `explorer` | `explorer` | Stays |  |
 | `explorer draft-plan` | `explorer draft-plan` | Stays |  |
 | `explorer draft-search` | `explorer draft-search` | Stays |  |

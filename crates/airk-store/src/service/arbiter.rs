@@ -6,11 +6,10 @@ use airk_core::{
     arbiter::Configuration,
     identity::{Incarnation, Sha256Digest},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     ffi::OsStr,
-    fs::File,
-    io::{Read, Write},
+    io::Read,
     sync::{Arc, Mutex},
 };
 
@@ -53,50 +52,23 @@ impl ConfigurationStore {
         })
     }
 
-    fn read(&self, directory: &SetupDirectory) -> Result<(Configuration, Option<File>)> {
-        let file = match directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read) {
-            Ok(file) => file,
-            Err(error) if missing(&error) => {
-                return Ok((
-                    Configuration::disabled(self.installation, self.catalog),
-                    None,
-                ));
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            file.metadata()?.len() <= airk_core::arbiter::MAX_CONFIGURATION_BYTES as u64,
-            "Arbiter configuration byte limit"
-        );
-        let mut bytes = Vec::new();
-        (&file)
-            .take(airk_core::arbiter::MAX_CONFIGURATION_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        let value = Configuration::decode(&bytes, self.installation, self.catalog)?;
-        Ok((value, Some(file)))
-    }
-    fn read_current(&self, directory: &SetupDirectory) -> Result<(Configuration, Option<File>)> {
-        let observed = self.read(directory)?;
-        ensure!(
-            observed.1.is_some() || !self.has_legacy_state()?,
-            "Retained Arbiter state requires explicit disabled v3 initialization; a directory or interrupted lock file is not initialization"
-        );
-        Ok(observed)
-    }
-
-    /// Absence is disabled and performs no writes, directory creation or downloads.
+    /// Disabled in-memory policy when no saved device configuration exists.
+    /// Active configuration is read through the typed device owner.
     pub fn load(&self) -> Result<Configuration> {
         match self.root.open_dir(OsStr::new(DIRECTORY)) {
-            Ok(directory) => self.read_current(&directory).map(|(value, _)| value),
-            Err(error) if missing(&error) => {
-                ensure!(
-                    !self.has_legacy_state()?,
-                    "Retained Arbiter state requires explicit disabled v3 initialization; prior consent is not migrated"
-                );
-                Ok(Configuration::disabled(self.installation, self.catalog))
-            }
-            Err(error) => Err(error),
+            Ok(directory) => match directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read) {
+                Ok(_) => anyhow::bail!("saved Arbiter state requires current device configuration"),
+                Err(error) if missing(&error) => {}
+                Err(error) => return Err(error),
+            },
+            Err(error) if missing(&error) => {}
+            Err(error) => return Err(error),
         }
+        ensure!(
+            !self.has_legacy_state()?,
+            "old Arbiter state requires fresh device initialization"
+        );
+        Ok(Configuration::disabled(self.installation, self.catalog))
     }
 
     fn has_legacy_state(&self) -> Result<bool> {
@@ -147,238 +119,24 @@ impl ConfigurationStore {
         Ok(observed)
     }
 
-    /// Explicitly create NEW disabled state. Every prior root and byte remains
-    /// untouched; this operation never adopts old enrollment, profile or assets.
-    pub fn initialize_checked(
-        &self,
-        expected_legacy_configuration: Option<Sha256Digest>,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<Configuration> {
-        let _writer = self
-            .writer
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Arbiter state writer poisoned"))?;
-        check()?;
-        ensure!(
-            self.legacy_configuration_digest()? == expected_legacy_configuration,
-            "Retained Arbiter configuration changed before initialization"
-        );
-        let directory = self.root.create_dir(OsStr::new(DIRECTORY))?;
-        let lock = match directory
-            .open_file(OsStr::new("configuration.lock"), SetupFileMode::CreateNew)
-        {
-            Ok(lock) => lock,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                directory.open_file(OsStr::new("configuration.lock"), SetupFileMode::ReadWrite)?
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            lock.metadata()?.len() == 0,
-            "invalid Arbiter state ownership file"
-        );
-        lock.try_lock()
-            .context("another Arbiter state writer owns initialization")?;
-        let (current, existing) = self.read(&directory)?;
-        if existing.is_some() {
-            return Ok(current);
-        }
-        check()?;
-        ensure!(
-            self.legacy_configuration_digest()? == expected_legacy_configuration,
-            "Retained Arbiter configuration changed during initialization"
-        );
-        let disabled = Configuration::disabled(self.installation, self.catalog);
-        let bytes = disabled.canonical_bytes()?;
-        let stage_name = OsStr::new("configuration-initialize.part");
-        let stage = match directory.open_file(stage_name, SetupFileMode::CreateNew) {
-            Ok(mut stage) => {
-                stage.write_all(&bytes)?;
-                stage.sync_all()?;
-                stage
-            }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                let stage = directory.open_file(stage_name, SetupFileMode::Read)?;
-                let mut retained = Vec::new();
-                (&stage)
-                    .take(bytes.len() as u64 + 1)
-                    .read_to_end(&mut retained)?;
-                ensure!(
-                    retained == bytes,
-                    "Conflicting Arbiter initialization is preserved"
-                );
-                stage
-            }
-            Err(error) => return Err(error),
-        };
-        check()?;
-        directory.publish_no_replace(stage_name, &stage, &directory, OsStr::new(CONFIGURATION))?;
-        directory.sync()?;
-        let (published, _) = self.read(&directory)?;
-        ensure!(
-            published == disabled,
-            "Arbiter initialization publication changed"
-        );
-        Ok(published)
-    }
-
-    /// Read-only final-delivery cut. The same writer and existing OS lock as
-    /// apply_checked fence configuration publication through the synchronous
-    /// effect. Admission never waits; caller cancellation/deadline is checked
-    /// before and after bounded metadata I/O. Never await or acquire lifecycle
-    /// locks inside effect. The owning native gate is acquired AFTER Store.
-    pub fn with_current<T>(
-        &self,
-        live: impl Fn() -> Result<()>,
-        effect: impl FnOnce(&Configuration) -> Result<T>,
-    ) -> Result<T> {
-        live()?;
-        let _writer = self
-            .writer
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("Arbiter delivery configuration busy"))?;
-        live()?;
-        let directory = self.root.open_dir(OsStr::new(DIRECTORY))?;
-        let lock =
-            directory.open_file(OsStr::new("configuration.lock"), SetupFileMode::ReadWrite)?;
-        ensure!(
-            lock.metadata()?.len() == 0,
-            "invalid Arbiter state ownership file"
-        );
-        lock.try_lock_shared()
-            .context("Arbiter delivery configuration writer active")?;
-        live()?;
-        let (current, _) = self.read_current(&directory)?;
-        live()?;
-        effect(&current)
-    }
-
-    /// The caller validates management authority and index/catalog membership
-    /// before this CAS. Store rechecks exact immutable installation/catalog IDs.
-    pub fn apply(
-        &self,
-        expected_revision: u64,
-        candidate: &Configuration,
-    ) -> Result<Configuration> {
-        self.apply_checked(expected_revision, candidate, || Ok(()))
-    }
-    /// The native management adapter supplies a pure liveness check. It runs
-    /// after writer admission immediately before the first persisted effect.
-    pub fn apply_checked(
-        &self,
-        expected_revision: u64,
-        candidate: &Configuration,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<Configuration> {
-        candidate.validate()?;
-        ensure!(
-            candidate.installation == self.installation && candidate.catalog == self.catalog,
-            "foreign Arbiter configuration"
-        );
-        ensure!(
-            expected_revision.checked_add(1) == Some(candidate.revision),
-            "Arbiter configuration revision must advance once"
-        );
-        let bytes = candidate.canonical_bytes()?;
-        let _writer = self
-            .writer
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Arbiter state writer poisoned"))?;
-        check()?;
-        ensure!(
-            self.load()?.revision == expected_revision,
-            "Arbiter configuration revision changed"
-        );
-        let directory = self.root.create_dir(OsStr::new(DIRECTORY))?;
-        let lock_name = OsStr::new("configuration.lock");
-        let lock = match directory.open_file(lock_name, SetupFileMode::CreateNew) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                directory.open_file(lock_name, SetupFileMode::ReadWrite)?
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            lock.metadata()?.len() == 0,
-            "invalid Arbiter state ownership file"
-        );
-        lock.try_lock()
-            .context("another Arbiter state writer owns this revision")?;
-        let (current, prior) = self.read_current(&directory)?;
-        ensure!(
-            current.revision == expected_revision,
-            "Arbiter configuration revision changed"
-        );
-        check()?;
-        let stage_name = format!("configuration-{}.part", candidate.revision);
-        let stage_name = OsStr::new(&stage_name);
-        let mut stage = match directory.open_file(stage_name, SetupFileMode::CreateNew) {
-            Ok(mut file) => {
-                file.write_all(&bytes)?;
-                file.sync_all()?;
-                file
-            }
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
-            {
-                let file = directory.open_file(stage_name, SetupFileMode::Read)?;
-                ensure!(
-                    file.metadata()?.len() == bytes.len() as u64,
-                    "conflicting Arbiter state staging file"
-                );
-                let mut retained = Vec::new();
-                (&file)
-                    .take(bytes.len() as u64 + 1)
-                    .read_to_end(&mut retained)?;
-                ensure!(retained == bytes, "conflicting Arbiter state staging bytes");
-                file
-            }
-            Err(error) => return Err(error),
-        };
-        stage.flush()?;
-        if let Some(prior) = prior {
-            directory.replace_file(stage_name, &stage, OsStr::new(CONFIGURATION), &prior)?;
-        } else {
-            directory.publish_no_replace(
-                stage_name,
-                &stage,
-                &directory,
-                OsStr::new(CONFIGURATION),
-            )?;
-        }
-        directory.sync()?;
-        let (published, _) = self.read(&directory)?;
-        ensure!(
-            published == *candidate,
-            "Arbiter published configuration changed"
-        );
-        Ok(published)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use airk_core::{
-        arbiter::{Enrollment, Task},
+        arbiter::{Enrollment, Task, device::{DeviceCatalogBinding, DeviceConfiguration, SelectedModel}},
         identity::Sha256Digest,
         index_catalog::IndexId,
     };
     use std::collections::BTreeSet;
+
+    fn binding() -> DeviceCatalogBinding {
+        DeviceCatalogBinding {
+            catalog: Sha256Digest::from_bytes([11; 32]),
+            source: Sha256Digest::from_bytes([12; 32]),
+        }
+    }
 
     fn fixture() -> Result<(tempfile::TempDir, ConfigurationStore)> {
         let owner = tempfile::tempdir()?;
@@ -390,11 +148,11 @@ mod tests {
         )?;
         Ok((owner, store))
     }
-    fn enabled(store: &ConfigurationStore) -> Result<Configuration> {
-        let mut value = store.load()?;
+    fn enabled(store: &ConfigurationStore) -> Result<DeviceConfiguration> {
+        let mut value = store.device(binding()).load()?;
         value.revision += 1;
         value.context.enabled = true;
-        value.context.selected_profile = Some(Sha256Digest::from_bytes([3; 32]));
+        value.context.selected_model = Some(SelectedModel::Arbiter);
         value.context.indexes = vec![Enrollment {
             index_id: IndexId::from_identity(Incarnation::from_bytes([4; 16])),
             tasks: BTreeSet::from([Task::ContextAction]),
@@ -405,7 +163,7 @@ mod tests {
     #[test]
     fn disabled_load_does_not_create_optional_state() -> Result<()> {
         let (owner, store) = fixture()?;
-        assert!(!store.load()?.context.enabled && !store.load()?.focus.enabled);
+        assert!(!store.device(binding()).load()?.context.enabled && !store.device(binding()).load()?.focus.enabled);
         assert!(!owner.path().join(DIRECTORY).exists());
         Ok(())
     }
@@ -422,20 +180,20 @@ mod tests {
             legacy.join("assets/retained/operation.json"),
             b"original unfinished custody",
         )?;
-        assert!(store.load().is_err());
+        assert!(store.device(binding()).load().is_err());
         assert!(!owner.path().join(DIRECTORY).exists());
         let digest = Sha256Digest::from_bytes(Sha256::digest(bytes).into());
         assert_eq!(store.legacy_configuration_digest()?, Some(digest));
         assert!(
-            store
+            store.device(binding())
                 .initialize_checked(Some(Sha256Digest::from_bytes([9; 32])), || Ok(()))
                 .is_err()
         );
         assert!(!owner.path().join(DIRECTORY).exists());
-        let current = store.initialize_checked(Some(digest), || Ok(()))?;
+        let current = store.device(binding()).initialize_checked(Some(digest), || Ok(()))?;
         assert_eq!(
             current,
-            Configuration::disabled(store.installation, store.catalog)
+            DeviceConfiguration::disabled(store.installation, store.catalog, binding())
         );
         assert!(!current.focus.enabled && !current.context.enabled);
         assert!(current.focus.indexes.is_empty() && current.context.indexes.is_empty());
@@ -444,15 +202,15 @@ mod tests {
             std::fs::read(legacy.join("assets/retained/operation.json"))?,
             b"original unfinished custody"
         );
-        // Existing v3 is authoritative, without adopting retained v2 consent.
-        assert_eq!(store.load()?, current);
+        // The new device configuration is authoritative.
+        assert_eq!(store.device(binding()).load()?, current);
         Ok(())
     }
     #[test]
     fn initialization_refuses_expired_authority_before_any_new_optional_state() -> Result<()> {
         let (owner, store) = fixture()?;
         assert!(
-            store
+            store.device(binding())
                 .initialize_checked(None, || anyhow::bail!(
                     "original management deadline expired"
                 ))
@@ -460,8 +218,8 @@ mod tests {
         );
         assert!(!owner.path().join(DIRECTORY).exists());
         assert_eq!(
-            store.load()?,
-            Configuration::disabled(store.installation, store.catalog)
+            store.device(binding()).load()?,
+            DeviceConfiguration::disabled(store.installation, store.catalog, binding())
         );
         Ok(())
     }
@@ -471,7 +229,7 @@ mod tests {
         let candidate = enabled(&store)?;
         std::fs::create_dir(owner.path().join("arbiter-v2"))?;
         std::fs::write(owner.path().join("arbiter-v2/retained.bin"), b"must remain")?;
-        assert!(store.apply(1, &candidate).is_err());
+        assert!(store.device(binding()).apply_checked(1, &candidate, || Ok(())).is_err());
         assert!(!owner.path().join(DIRECTORY).exists());
         assert_eq!(
             std::fs::read(owner.path().join("arbiter-v2/retained.bin"))?,
@@ -494,7 +252,7 @@ mod tests {
             if interrupted_initialize {
                 let checks = std::cell::Cell::new(0usize);
                 assert!(
-                    store
+                    store.device(binding())
                         .initialize_checked(Some(digest), || {
                             checks.set(checks.get() + 1);
                             ensure!(
@@ -512,11 +270,11 @@ mod tests {
             }
             assert!(owner.path().join(DIRECTORY).is_dir());
             assert!(!owner.path().join(DIRECTORY).join(CONFIGURATION).exists());
-            assert!(store.load().is_err());
-            assert!(store.apply(1, &candidate).is_err());
+            assert!(store.device(binding()).load().is_err());
+            assert!(store.device(binding()).apply_checked(1, &candidate, || Ok(())).is_err());
             let entered = std::cell::Cell::new(false);
             assert!(
-                store
+                store.device(binding())
                     .with_current(
                         || Ok(()),
                         |_| {
@@ -529,12 +287,12 @@ mod tests {
             assert!(!entered.get());
             assert!(!owner.path().join(DIRECTORY).join(CONFIGURATION).exists());
             assert_eq!(std::fs::read(legacy.join(CONFIGURATION))?, bytes);
-            let initialized = store.initialize_checked(Some(digest), || Ok(()))?;
+            let initialized = store.device(binding()).initialize_checked(Some(digest), || Ok(()))?;
             assert_eq!(
                 initialized,
-                Configuration::disabled(store.installation, store.catalog)
+                DeviceConfiguration::disabled(store.installation, store.catalog, binding())
             );
-            assert_eq!(store.load()?, initialized);
+            assert_eq!(store.device(binding()).load()?, initialized);
             assert_eq!(std::fs::read(legacy.join(CONFIGURATION))?, bytes);
         }
         Ok(())
@@ -542,45 +300,45 @@ mod tests {
     #[test]
     fn independent_focus_consent_survives_reopen_without_enabling_context() -> Result<()> {
         let (_owner, store) = fixture()?;
-        let mut selected = Configuration::disabled(store.installation, store.catalog);
+        let mut selected = DeviceConfiguration::disabled(store.installation, store.catalog, binding());
         selected.revision = 2;
         selected.focus.enabled = true;
-        selected.focus.selected_profile = Some(Sha256Digest::from_bytes([3; 32]));
+        selected.focus.selected_model = Some(SelectedModel::Focus);
         selected.focus.indexes = vec![Enrollment {
             index_id: IndexId::from_identity(Incarnation::from_bytes([4; 16])),
             tasks: BTreeSet::from([Task::FocusRank]),
         }];
-        assert_eq!(store.apply(1, &selected)?, selected);
-        assert_eq!(store.load()?, selected);
-        assert!(!store.load()?.context.enabled);
-        assert!(store.load()?.context.indexes.is_empty());
+        assert_eq!(store.device(binding()).apply_checked(1, &selected, || Ok(()))?, selected);
+        assert_eq!(store.device(binding()).load()?, selected);
+        assert!(!store.device(binding()).load()?.context.enabled);
+        assert!(store.device(binding()).load()?.context.indexes.is_empty());
         Ok(())
     }
     #[test]
     fn explicit_enrollment_cas_survives_reopen_and_stale_write_refuses() -> Result<()> {
         let (_owner, store) = fixture()?;
         let selected = enabled(&store)?;
-        assert_eq!(store.apply(1, &selected)?, selected);
-        assert_eq!(store.load()?, selected);
-        assert!(store.apply(1, &selected).is_err());
-        assert_eq!(store.load()?, selected);
+        assert_eq!(store.device(binding()).apply_checked(1, &selected, || Ok(()))?, selected);
+        assert_eq!(store.device(binding()).load()?, selected);
+        assert!(store.device(binding()).apply_checked(1, &selected, || Ok(())).is_err());
+        assert_eq!(store.device(binding()).load()?, selected);
         let other = ConfigurationStore::open(
             store._ownership.clone(),
             store.installation,
             Incarnation::from_bytes([9; 16]),
         )?;
-        assert!(other.load().is_err());
+        assert!(other.device(binding()).load().is_err());
         Ok(())
     }
     #[test]
     fn interrupted_conflicting_staging_is_preserved_without_publishing() -> Result<()> {
         let (owner, store) = fixture()?;
         std::fs::create_dir(owner.path().join(DIRECTORY))?;
-        let stage = owner.path().join(DIRECTORY).join("configuration-2.part");
+        let stage = owner.path().join(DIRECTORY).join("device-configuration-2.part");
         std::fs::write(&stage, b"conflicting interrupted state")?;
-        assert!(store.apply(1, &enabled(&store)?).is_err());
+        assert!(store.device(binding()).apply_checked(1, &enabled(&store)?, || Ok(())).is_err());
         assert_eq!(std::fs::read(stage)?, b"conflicting interrupted state");
-        assert!(!store.load()?.context.enabled && !store.load()?.focus.enabled);
+        assert!(!store.device(binding()).load()?.context.enabled && !store.device(binding()).load()?.focus.enabled);
         Ok(())
     }
     #[cfg(unix)]
@@ -589,16 +347,15 @@ mod tests {
         let (owner, store) = fixture()?;
         let outside = tempfile::tempdir()?;
         std::os::unix::fs::symlink(outside.path(), owner.path().join(DIRECTORY))?;
-        assert!(store.load().is_err());
+        assert!(store.device(binding()).load().is_err());
         assert!(
-            store
-                .apply(
+            store.device(binding())
+                .apply_checked(
                     1,
-                    &Configuration {
+                    &DeviceConfiguration {
                         revision: 2,
-                        ..Configuration::disabled(store.installation, store.catalog)
-                    }
-                )
+                        ..DeviceConfiguration::disabled(store.installation, store.catalog, binding())
+                    }, || Ok(()))
                 .is_err()
         );
         assert!(std::fs::read_dir(outside.path())?.next().is_none());
@@ -621,7 +378,7 @@ mod tests {
         let child_live = live.clone();
         let task = std::thread::spawn(move || {
             child_entered.wait();
-            child_store.apply_checked(1, &candidate, || {
+            child_store.device(binding()).apply_checked(1, &candidate, || {
                 ensure!(
                     child_live.load(Ordering::Acquire),
                     "management request expired"
@@ -634,7 +391,7 @@ mod tests {
         drop(held);
         assert!(task.join().unwrap().is_err());
         assert!(!owner.path().join(DIRECTORY).exists());
-        assert!(!store.load()?.context.enabled && !store.load()?.focus.enabled);
+        assert!(!store.device(binding()).load()?.context.enabled && !store.device(binding()).load()?.focus.enabled);
         Ok(())
     }
     #[test]
@@ -642,11 +399,11 @@ mod tests {
     {
         let (_root, store) = fixture()?;
         let current = enabled(&store)?;
-        store.apply(1, &current)?;
+        store.device(binding()).apply_checked(1, &current, || Ok(()))?;
         let _held = store.writer.lock().unwrap();
         let mut effect = false;
         assert!(
-            store
+            store.device(binding())
                 .with_current(
                     || Ok(()),
                     |_| {
@@ -663,19 +420,19 @@ mod tests {
     fn final_delivery_shared_file_lock_fences_another_configuration_adapter() -> Result<()> {
         let (_root, store) = fixture()?;
         let current = enabled(&store)?;
-        store.apply(1, &current)?;
+        store.device(binding()).apply_checked(1, &current, || Ok(()))?;
         let other =
             ConfigurationStore::open(store._ownership.clone(), store.installation, store.catalog)?;
         let mut disabled = current.clone();
         disabled.revision += 1;
         disabled.context.enabled = false;
-        store.with_current(||Ok(()),|observed| {
+        store.device(binding()).with_current(||Ok(()),|observed| {
             assert_eq!(*observed,current);
-            assert!(other.apply(2,&disabled).is_err(),"another adapter cannot publish while actual delivery poll owns shared policy lock");
+            assert!(other.device(binding()).apply_checked(2,&disabled, || Ok(())).is_err(),"another adapter cannot publish while actual delivery poll owns shared policy lock");
             Ok(())
         })?;
-        assert_eq!(other.apply(2, &disabled)?, disabled);
-        assert_eq!(store.load()?, disabled);
+        assert_eq!(other.device(binding()).apply_checked(2, &disabled, || Ok(()))?, disabled);
+        assert_eq!(store.device(binding()).load()?, disabled);
         Ok(())
     }
 }

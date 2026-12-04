@@ -569,29 +569,35 @@ fn native_stage_semantic_fixture_emitter() -> Result<()> {
         cases.push(json!({"id":id,"status":observed,"configuration_writable":false}));
     }
     let commands = [
-        ManagementRequest::Configure {
+        ManagementRequest::ConfigureDevice {
             expected_revision: 1,
             stage: Stage::Focus,
-            enabled: true,
-            selected_profile: Some(digest(7)),
-            indexes: configured.focus.indexes.clone(),
+            configuration: device::DeviceStageConfiguration {
+                enabled: true,
+                selected_model: Some(device::SelectedModel::Focus),
+                indexes: configured.focus.indexes.clone(),
+                ..device::DeviceStageConfiguration::disabled()
+            },
         },
-        ManagementRequest::Configure {
+        ManagementRequest::ConfigureDevice {
             expected_revision: 1,
             stage: Stage::Context,
-            enabled: true,
-            selected_profile: Some(digest(8)),
-            indexes: configured.context.indexes.clone(),
+            configuration: device::DeviceStageConfiguration {
+                enabled: true,
+                selected_model: Some(device::SelectedModel::Arbiter),
+                indexes: configured.context.indexes.clone(),
+                ..device::DeviceStageConfiguration::disabled()
+            },
         },
-        ManagementRequest::Cancel {
+        ManagementRequest::CancelDevice {
             expected_revision: 1,
             stage: Stage::Focus,
         },
-        ManagementRequest::Recover {
+        ManagementRequest::RecoverDevice {
             expected_revision: 1,
             stage: Stage::Context,
         },
-        ManagementRequest::Initialize {
+        ManagementRequest::InitializeDevice {
             expected_legacy_configuration: None,
         },
     ];

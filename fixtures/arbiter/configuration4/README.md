@@ -5,8 +5,7 @@ release catalog (branch `loop/lh` on `feat/arbiter-final` `9d63df97`, after
 LH commit 2), by the ignored emitter
 `service_runtime::arbiter::device_management::retained_tests::emit_retained_configuration4`
 (`airk-service`, all features), into a fresh folder, then copied here
-unchanged. They let the `configuration/4` -> `/5` migration be tested
-against bytes an installation of that build could hold.
+unchanged. The former fixtures tested upgrade of prior-release state. The table records their provenance and hashes. The files are available in repository history.
 
 | File | What | SHA-256 |
 | --- | --- | --- |
@@ -18,5 +17,4 @@ against bytes an installation of that build could hold.
 | `device-status.json` | `DeviceStatus` of a real owner with an empty store under that binding | e48caa928005657aa35c4d2d0fda701c73d4ace241c7f13552bab3186fef283f |
 
 Installation `01…01`, source catalog incarnation `02…02` and the
-enrollment index `idx_1f…1f` are test values. Never edit these files; a
-later state contract adds new fixtures beside them.
+enrollment index idx_1f…1f were test values.

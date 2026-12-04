@@ -125,51 +125,28 @@ mod arbiter_tests {
     use super::*;
     #[test]
     fn arbiter_rows_match_only_the_typed_nested_management_operation() {
-        for action in [
-            "Status",
-            "Initialize",
+        let actions = [
             "StatusDevice",
             "InitializeDevice",
             "ConfigureDevice",
-            "MigrateDevice",
             "ProvisionDevice",
             "CancelDevice",
             "RemoveDevice",
             "RecoverDevice",
-            "Configure",
-            "Provision",
-            "Cancel",
-            "Remove",
-            "Recover",
-        ] {
+        ];
+        for action in actions {
             let body = serde_json::json!({"arbiter":{"request":{"operation":snake(action)}}});
             assert!(names(&format!("Arbiter.{action}"), &body));
-            for other in [
-                "Status",
-                "Initialize",
-                "StatusDevice",
-                "InitializeDevice",
-                "ConfigureDevice",
-                "MigrateDevice",
-                "ProvisionDevice",
-                "CancelDevice",
-                "RemoveDevice",
-                "RecoverDevice",
-                "Configure",
-                "Provision",
-                "Cancel",
-                "Remove",
-                "Recover",
-            ] {
+            for other in actions {
                 assert_eq!(names(&format!("Arbiter.{other}"), &body), action == other);
             }
         }
         assert!(!names(
-            "Arbiter.Status",
+            "Arbiter.StatusDevice",
             &serde_json::json!({"arbiter":{"action":"status"}})
         ));
         assert!(!names(
-            "Arbiter.Status",
+            "Arbiter.StatusDevice",
             &serde_json::json!({"arbiter_next_read":{}})
         ));
         let table = table().unwrap();
@@ -179,7 +156,6 @@ mod arbiter_tests {
         assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_application":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_rank":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_resident_focus_rank":{}})));
-        assert!(table.never_over_http(&serde_json::json!({"arbiter_import":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_import_device":{}})));
     }
 }
@@ -193,7 +169,6 @@ mod device_operation_tests {
             DeviceStageConfiguration, GpuPrecisionPreference, SelectedModel,
         };
         use airk_core::arbiter::{ManagementRequest, Stage};
-        use airk_core::identity::Sha256Digest;
         let mut configuration = DeviceStageConfiguration::disabled();
         configuration.selected_model = Some(SelectedModel::Arbiter);
         configuration.gpu_precision = GpuPrecisionPreference::Fp16;
@@ -222,15 +197,6 @@ mod device_operation_tests {
                 },
                 "Arbiter.Configure",
             ),
-            (
-                "arbiter.migrate",
-                "Arbiter.MigrateDevice",
-                ManagementRequest::MigrateDevice {
-                    expected_revision: 7,
-                    expected_configuration: Sha256Digest::from_bytes([17; 32]),
-                },
-                "Arbiter.Configure",
-            ),
         ] {
             let value =
                 serde_json::to_value(airk_core::service::ControlMethod::Arbiter { request })
@@ -254,23 +220,24 @@ mod device_operation_tests {
 mod full_device_lifecycle_rows {
     use super::*;
     #[test]
-    fn current_lifecycle_and_retained_cpu_rows_are_disjoint_exact_native_operations() {
-        for (operation, current, old) in [
-            ("provision", "ProvisionDevice", "Provision"),
-            ("cancel", "CancelDevice", "Cancel"),
-            ("remove", "RemoveDevice", "Remove"),
-            ("recover", "RecoverDevice", "Recover"),
+    fn current_lifecycle_rows_are_exact_and_legacy_names_refuse() {
+        for (operation, current) in [
+            ("provision", "ProvisionDevice"),
+            ("cancel", "CancelDevice"),
+            ("remove", "RemoveDevice"),
+            ("recover", "RecoverDevice"),
         ] {
             let row = table()
                 .unwrap()
                 .admin_row(&format!("arbiter.{operation}"))
                 .unwrap();
             assert_eq!(row.method, format!("Arbiter.{current}"));
-            let legacy = table()
-                .unwrap()
-                .admin_row(&format!("arbiter.{operation}_legacy"))
-                .unwrap();
-            assert_eq!(legacy.method, format!("Arbiter.{old}"));
+            assert!(
+                table()
+                    .unwrap()
+                    .admin_row(&format!("arbiter.{operation}_legacy"))
+                    .is_none()
+            );
             let mut request = serde_json::json!({"operation":snake(current),"expected_revision":7});
             if matches!(operation, "cancel" | "recover") {
                 request["stage"] = serde_json::json!("focus");
@@ -284,7 +251,6 @@ mod full_device_lifecycle_rows {
                 serde_json::from_value(body.clone()).unwrap();
             assert_eq!(serde_json::to_value(typed).unwrap(), body);
             assert!(names(&row.method, &body));
-            assert!(!names(&legacy.method, &body));
         }
         assert!(
             table()

@@ -155,22 +155,6 @@ impl Configuration {
         );
         Ok(bytes)
     }
-    pub fn decode(bytes: &[u8], installation: Sha256Digest, catalog: Incarnation) -> Result<Self> {
-        ensure!(
-            bytes.len() <= MAX_CONFIGURATION_BYTES,
-            "Arbiter configuration byte limit"
-        );
-        let value: Self = serde_json::from_slice(bytes)?;
-        ensure!(
-            value.installation == installation && value.catalog == catalog,
-            "Arbiter configuration belongs to another installation or catalog"
-        );
-        ensure!(
-            value.canonical_bytes()? == bytes,
-            "noncanonical Arbiter configuration"
-        );
-        Ok(value)
-    }
 }
 
 impl Profile {

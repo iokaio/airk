@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Actual private asset work; no public acquisition or release authority.
 use super::*;
+use airk_core::arbiter::device::DeviceConfiguration;
+use airk_store::service::arbiter_assets::AssetStore;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -15,7 +17,7 @@ pub(in crate::service_runtime) struct AcquisitionFixture {
     configuration: Arc<airk_store::service::arbiter::ConfigurationStore>,
     shared: Arc<Mutex<State>>,
     profile: Profile,
-    expected: Configuration,
+    expected: DeviceConfiguration,
     sources: Option<BTreeMap<String, File>>,
 }
 #[derive(serde::Serialize)]
@@ -55,12 +57,25 @@ fn report_result(
     Ok(())
 }
 impl AcquisitionFixture {
+    fn current(&self, cancel: &CancellationToken) -> Result<()> {
+        ensure!(!cancel.is_cancelled(), "Arbiter operation canceled");
+        let current = self.configuration.device(self.expected.device_catalog.clone()).load()?;
+        ensure!(
+            current.installation == self.expected.installation
+                && current.catalog == self.expected.catalog
+                && current.revision >= self.expected.revision
+                && current.context == self.expected.context,
+            "Arbiter stage configuration changed during operation"
+        );
+        Ok(())
+    }
+
     pub(in crate::service_runtime::arbiter) fn capture(
         stage: &StageOwner,
         profile: Profile,
         sources: Option<BTreeMap<String, File>>,
     ) -> Result<Self> {
-        let expected = stage.configuration()?;
+        let expected = stage.current_device_configuration()?;
         ensure!(
             stage.stage == Stage::Context && !expected.context.enabled,
             "actual acquisition fixture must keep Context disabled"
@@ -90,7 +105,7 @@ impl AcquisitionFixture {
         })
     }
     pub(in crate::service_runtime) async fn run(
-        self,
+        mut self,
         prepared: oneshot::Sender<CancellationToken>,
         release: oneshot::Receiver<()>,
         entered: oneshot::Sender<airk_store::service::arbiter_assets::hash_observer::HashEvent>,
@@ -100,8 +115,8 @@ impl AcquisitionFixture {
         let (serial, cancel) = start(&self.shared, self.profile.manifest, None)?;
         let shared = self.shared.clone();
         let result = super::super::assets::owned_asset_operation(async move {
-            current(&self.configuration, &self.expected, Stage::Context, &cancel)?;
-            let transaction = if let Some(mut sources) = self.sources {
+            self.current(&cancel)?;
+            let transaction = if let Some(mut sources) = self.sources.take() {
                 phase(
                     &self.shared,
                     serial,
@@ -111,7 +126,7 @@ impl AcquisitionFixture {
                 let transaction = self.store.begin(&self.profile, self.expected.revision)?;
                 let mut buffer = [0_u8; 65536];
                 for asset in &self.profile.assets {
-                    current(&self.configuration, &self.expected, Stage::Context, &cancel)?;
+                    self.current(&cancel)?;
                     let mut writer = transaction
                         .asset(asset)?
                         .context("fresh acquisition fixture reused a published object")?;
@@ -125,7 +140,7 @@ impl AcquisitionFixture {
                     input.seek(SeekFrom::Start(0))?;
                     let mut remaining = asset.bytes;
                     while remaining > 0 {
-                        current(&self.configuration, &self.expected, Stage::Context, &cancel)?;
+                        self.current(&cancel)?;
                         let limit = usize::try_from(remaining.min(buffer.len() as u64))?;
                         let read = input.read(&mut buffer[..limit])?;
                         ensure!(read > 0, "private source shortened");
@@ -153,7 +168,7 @@ impl AcquisitionFixture {
             release
                 .await
                 .context("actual acquisition entry gate closed")?;
-            current(&self.configuration, &self.expected, Stage::Context, &cancel)?;
+            self.current(&cancel)?;
             use airk_store::service::arbiter_assets::hash_observer::{
                 HashPhase, Observer, with_observer,
             };
@@ -202,7 +217,7 @@ impl AcquisitionFixture {
             )?;
             // Storage can become Ready after a cancellation during its synchronous
             // hash. That authentic storage result never authorizes activation.
-            current(&self.configuration, &self.expected, Stage::Context, &cancel)
+            self.current(&cancel)
         })
         .await;
         complete(&shared, serial, &result);

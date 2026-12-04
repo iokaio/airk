@@ -294,8 +294,8 @@ ledger before optional dispatch. A profile hash, typed request or receipt alone
 grants no read authority, resident charge or permission to tokenize another index.
 
 
-Private ArbiterImport carries Core NativeOfflineImportRequest on the owner pipe
-only; its required nonnull ArbiterImport observation uses actual native Status/2.
+Private ArbiterImportDevice carries Core NativeOfflineImportRequest on the
+owner pipe and returns a required native ArbiterDevice Status/3 observation.
 It is forbidden to metadata relays, generic forwarding and HTTP management. The
 native original directory is retained verbatim for backend nofollow/local-volume
 checks. Structural decode grants neither profile qualification nor filesystem
@@ -329,31 +329,16 @@ not qualification at the larger shipping default. Core's
 the additive fixture and unchanged graph/publication requirements.
 
 
-## D08 additive device-management values
+## Native device management
 
-ControlMethod::Arbiter retains its native Core request wrapper. StatusDevice,
-InitializeDevice, ConfigureDevice and MigrateDevice are additive typed operations
-and return required nonnull ControlResponse::ArbiterDevice with native Status/3.
-The original Arbiter observation remains Status/2; old status/configure bytes
-retain exact CPU semantics and cannot decode a GPU outcome as CPU. The existing
-request/response frame caps, same-user owner admission, unknown-outcome rules
-and original operation deadline/settlement obligations apply unchanged.
-No serialized profile, device choice, precision or receipt grants execution.
-I1 remains fixtures-only; device views are generated from the owning Core schema.
-
-The complete current family also includes ProvisionDevice, CancelDevice,
-RemoveDevice and RecoverDevice, preserving their original revision/profile/stage
-payload fields. Current private ArbiterImportDevice retains the exact native
-offline-directory input and returns ArbiterDevice Status/3; it is forbidden over
-HTTP. Ordinary CLI/I3 operations use current device variants. Explicit CLI
---legacy (status-legacy for reads) and I3 *_legacy operations retain old CPU
-requests only. After device configuration/4 is active, those old operations
-require an updated client and cannot write or project a GPU result into CPU
-Status/2. Versioned configuration migration creates and fsyncs an exact archived
-configuration/3 before atomic replacement; no read/missing-state inspection
-performs migration or model acquisition. Core/Store own the migration, actual
-DeviceCatalog/source binding and assets/4 plus partial/4 custody.
-
+ControlMethod::Arbiter carries the seven Core management operations
+StatusDevice, InitializeDevice, ConfigureDevice, ProvisionDevice, CancelDevice,
+RemoveDevice and RecoverDevice. The native response is ArbiterDevice Status/3
+with configuration/5 and actual per-stage observations. Request and response
+frame caps, same-user owner admission, uncertainty handling and original
+deadline and settlement obligations apply. Device views are generated from
+the owning Core schema. The store refuses configuration/3 and /4 documents
+with their bytes intact.
 
 ## G4 scoped device diagnostics (additive read contract)
 

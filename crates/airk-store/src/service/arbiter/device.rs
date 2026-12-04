@@ -6,12 +6,9 @@ use airk_core::arbiter::{
     Profile,
     device::{DeviceCatalog, DeviceCatalogBinding, DeviceConfiguration},
 };
+use anyhow::Context;
 use sha2::{Digest, Sha256};
-#[derive(Clone, Debug)]
-pub enum StoredConfiguration {
-    Legacy(Configuration),
-    Device(DeviceConfiguration),
-}
+use std::{fs::File, io::Write};
 #[derive(Clone, Debug)]
 pub struct ConfigurationBindingObservation {
     pub binding: DeviceCatalogBinding,
@@ -59,6 +56,19 @@ fn bounded(file: &File) -> Result<Vec<u8>> {
     );
     Ok(bytes)
 }
+fn require_current_schema(bytes: &[u8]) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        schema: String,
+    }
+    let header: Header = serde_json::from_slice(bytes)?;
+    ensure!(
+        header.schema == airk_core::arbiter::device::DEVICE_CONFIGURATION_SCHEMA,
+        "unknown Arbiter configuration schema; original bytes preserved"
+    );
+    Ok(())
+}
+
 impl DeviceConfigurationStore<'_> {
     fn disabled(&self) -> DeviceConfiguration {
         DeviceConfiguration::disabled(
@@ -70,7 +80,7 @@ impl DeviceConfigurationStore<'_> {
     fn read(
         &self,
         directory: &SetupDirectory,
-    ) -> Result<(StoredConfiguration, Option<File>, Vec<u8>)> {
+    ) -> Result<(DeviceConfiguration, Option<File>, Vec<u8>)> {
         let file = match directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read) {
             Ok(file) => file,
             Err(error) if missing(&error) => {
@@ -78,35 +88,18 @@ impl DeviceConfigurationStore<'_> {
                     !self.owner.has_legacy_state()?,
                     "retained v1/v2 requires explicit disabled initialization"
                 );
-                return Ok((
-                    StoredConfiguration::Device(self.disabled()),
-                    None,
-                    Vec::new(),
-                ));
+                return Ok((self.disabled(), None, Vec::new()));
             }
             Err(error) => return Err(error),
         };
         let bytes = bounded(&file)?;
-        #[derive(serde::Deserialize)]
-        struct Header {
-            schema: String,
-        }
-        let header: Header = serde_json::from_slice(&bytes)?;
-        // Direct typed parse from ORIGINAL bytes preserves duplicate/unknown-key refusal.
-        let value = match header.schema.as_str() {
-            airk_core::arbiter::CONFIGURATION_SCHEMA => StoredConfiguration::Legacy(
-                Configuration::decode(&bytes, self.owner.installation, self.owner.catalog)?,
-            ),
-            airk_core::arbiter::device::DEVICE_CONFIGURATION_SCHEMA => {
-                StoredConfiguration::Device(DeviceConfiguration::decode(
-                    &bytes,
-                    self.owner.installation,
-                    self.owner.catalog,
-                    &self.binding,
-                )?)
-            }
-            _ => anyhow::bail!("unknown Arbiter configuration schema; original bytes preserved"),
-        };
+        require_current_schema(&bytes)?;
+        let value = DeviceConfiguration::decode(
+            &bytes,
+            self.owner.installation,
+            self.owner.catalog,
+            &self.binding,
+        )?;
         Ok((value, Some(file), bytes))
     }
     /// Diagnostic metadata ONLY. It chooses no catalog and returns no active
@@ -124,14 +117,7 @@ impl DeviceConfigurationStore<'_> {
             Err(error) => return Err(error),
         };
         let raw = bounded(&file)?;
-        #[derive(serde::Deserialize)]
-        struct Header {
-            schema: String,
-        }
-        let header: Header = serde_json::from_slice(&raw)?;
-        if header.schema == airk_core::arbiter::CONFIGURATION_SCHEMA {
-            return Ok(None);
-        }
+        require_current_schema(&raw)?;
         let value: DeviceConfiguration = serde_json::from_slice(&raw)?;
         value.validate()?;
         ensure!(
@@ -182,8 +168,8 @@ impl DeviceConfigurationStore<'_> {
         Ok(Some(airk_core::arbiter::InitializationStatus {actual_legacy_digest,
             reason:"Retained v1/v2 state requires explicit new disabled configuration; prior consent is not adopted".into()}))
     }
-    /// Read-only inspection, including an unmigrated exact config3 CPU document.
-    pub fn load(&self) -> Result<StoredConfiguration> {
+    /// Reads current configuration and never changes the stored document.
+    pub fn load(&self) -> Result<DeviceConfiguration> {
         match self.owner.root.open_dir(OsStr::new(DIRECTORY)) {
             Ok(directory) => Ok(self.read(&directory)?.0),
             Err(error) if missing(&error) => {
@@ -191,7 +177,7 @@ impl DeviceConfigurationStore<'_> {
                     !self.owner.has_legacy_state()?,
                     "retained v1/v2 requires explicit disabled initialization"
                 );
-                Ok(StoredConfiguration::Device(self.disabled()))
+                Ok(self.disabled())
             }
             Err(error) => Err(error),
         }
@@ -285,108 +271,12 @@ impl DeviceConfigurationStore<'_> {
             )?;
         }
         directory.sync()?;
-        let (StoredConfiguration::Device(observed), _, _) = self.read(directory)? else {
-            anyhow::bail!("device publication remained legacy");
-        };
+        let (observed, _, _) = self.read(directory)?;
         ensure!(
             observed == *value,
             "device configuration changed during publication"
         );
         Ok(observed)
-    }
-    /// Automatic native upgrade calls this after authenticated descriptor lookup.
-    /// No user interaction is required, but original liveness/source checks remain.
-    pub fn load_or_migrate<'p>(
-        &self,
-        resolve: impl Fn(Sha256Digest) -> Option<&'p Profile>,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<DeviceConfiguration> {
-        check()?;
-        match self.load()? {
-            StoredConfiguration::Device(value) => {
-                check()?;
-                Ok(value)
-            }
-            StoredConfiguration::Legacy(old) => {
-                let bytes = old.canonical_bytes()?;
-                self.migrate_checked(old.revision, digest(&bytes), resolve, check)
-            }
-        }
-    }
-    pub fn migrate_checked<'p>(
-        &self,
-        expected_revision: u64,
-        expected_configuration: Sha256Digest,
-        resolve: impl Fn(Sha256Digest) -> Option<&'p Profile>,
-        check: impl Fn() -> Result<()>,
-    ) -> Result<DeviceConfiguration> {
-        self.migrate_synced(
-            expected_revision,
-            expected_configuration,
-            resolve,
-            check,
-            &Self::sync_retained,
-        )
-    }
-    fn migrate_synced<'p>(
-        &self,
-        expected_revision: u64,
-        expected_configuration: Sha256Digest,
-        resolve: impl Fn(Sha256Digest) -> Option<&'p Profile>,
-        check: impl Fn() -> Result<()>,
-        retention_sync: &impl Fn(&File) -> Result<()>,
-    ) -> Result<DeviceConfiguration> {
-        let _writer = self
-            .owner
-            .writer
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Arbiter writer poisoned"))?;
-        check()?;
-        let directory = self.owner.root.open_dir(OsStr::new(DIRECTORY))?;
-        let _lock = Self::lock(&directory)?;
-        check()?;
-        let (document, prior, raw) = self.read(&directory)?;
-        let archive_name = format!("configuration-v3-{expected_configuration}.retained");
-        let old = match document {
-            StoredConfiguration::Legacy(old) => {
-                ensure!(
-                    old.revision == expected_revision && digest(&raw) == expected_configuration,
-                    "legacy configuration changed before migration"
-                );
-                old
-            }
-            StoredConfiguration::Device(current) => {
-                let archive =
-                    directory.open_file(OsStr::new(&archive_name), SetupFileMode::Read)?;
-                let bytes = bounded(&archive)?;
-                ensure!(
-                    digest(&bytes) == expected_configuration,
-                    "retained migration bytes differ"
-                );
-                let old =
-                    Configuration::decode(&bytes, self.owner.installation, self.owner.catalog)?;
-                ensure!(
-                    old.revision == expected_revision,
-                    "retained migration revision differs"
-                );
-                let expected =
-                    DeviceConfiguration::migrate_legacy(&old, self.binding.clone(), resolve)?;
-                ensure!(
-                    current == expected,
-                    "current config4 already advanced; migration refuses overwrite"
-                );
-                check()?;
-                return Ok(current);
-            }
-        };
-        let value = DeviceConfiguration::migrate_legacy(&old, self.binding.clone(), resolve)?;
-        check()?;
-        // Create-new exact3 archive is synced BEFORE atomic replacement. Existing
-        // archive must reopen through the same no-follow owner-private guard.
-        let _archive = Self::retain(&directory, OsStr::new(&archive_name), &raw, retention_sync)?;
-        directory.sync()?;
-        check()?;
-        self.publish_synced(&directory, &value, prior.as_ref(), &check, retention_sync)
     }
     /// Native automatic-upgrade only. Old/new catalog objects and descriptor
     /// resolvers must come from the authenticated compiled compatibility owner;
@@ -417,10 +307,7 @@ impl DeviceConfigurationStore<'_> {
         let _lock = Self::lock(&directory)?;
         check()?;
         let source = self.owner.device(expected_old.clone());
-        let (document, prior, raw) = source.read(&directory)?;
-        let StoredConfiguration::Device(current) = document else {
-            anyhow::bail!("catalog rebind requires canonical configuration4");
-        };
+        let (current, prior, raw) = source.read(&directory)?;
         ensure!(
             prior.is_some()
                 && current.revision == expected_revision
@@ -471,16 +358,9 @@ impl DeviceConfigurationStore<'_> {
         let _lock = Self::lock(&directory)?;
         match directory.open_file(OsStr::new(CONFIGURATION), SetupFileMode::Read) {
             Ok(_) => {
-                let (document, _, _) = self.read(&directory)?;
-                return match document {
-                    StoredConfiguration::Device(value) => {
-                        check()?;
-                        Ok(value)
-                    }
-                    StoredConfiguration::Legacy(_) => anyhow::bail!(
-                        "valid config3 requires native migration, not disabled initialization"
-                    ),
-                };
+                let (value, _, _) = self.read(&directory)?;
+                check()?;
+                return Ok(value);
             }
             Err(error) if missing(&error) => {}
             Err(error) => return Err(error),
@@ -512,12 +392,19 @@ impl DeviceConfigurationStore<'_> {
             .lock()
             .map_err(|_| anyhow::anyhow!("Arbiter writer poisoned"))?;
         check()?;
-        let directory = self.owner.root.create_dir(OsStr::new(DIRECTORY))?;
-        let _lock = Self::lock(&directory)?;
-        let (document, prior, _) = self.read(&directory)?;
-        let StoredConfiguration::Device(current) = document else {
-            anyhow::bail!("config3 requires native migration before device mutation");
+        let directory = match self.owner.root.open_dir(OsStr::new(DIRECTORY)) {
+            Ok(directory) => directory,
+            Err(error) if missing(&error) => {
+                ensure!(
+                    !self.owner.has_legacy_state()?,
+                    "retained Arbiter state requires explicit disabled initialization"
+                );
+                self.owner.root.create_dir(OsStr::new(DIRECTORY))?
+            }
+            Err(error) => return Err(error),
         };
+        let _lock = Self::lock(&directory)?;
+        let (current, prior, _) = self.read(&directory)?;
         ensure!(
             current.revision == expected_revision,
             "device configuration revision changed"
@@ -547,10 +434,7 @@ impl DeviceConfigurationStore<'_> {
         lock.try_lock_shared()
             .context("device delivery writer active")?;
         live()?;
-        let (document, _, _) = self.read(&directory)?;
-        let StoredConfiguration::Device(current) = document else {
-            anyhow::bail!("device delivery requires migrated configuration");
-        };
+        let (current, _, _) = self.read(&directory)?;
         live()?;
         effect(&current)
     }

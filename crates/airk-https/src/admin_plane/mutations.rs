@@ -583,7 +583,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::HandoffPublished { .. }
         | ControlResponse::ExplorerHandoff { .. }
         | ControlResponse::ExplorerOffline { .. }
-        | ControlResponse::Arbiter { .. }
         | ControlResponse::ArbiterDevice { .. }
         | ControlResponse::ArbiterDeviceRead { .. }
         | ControlResponse::ArbiterApplication { .. }
@@ -594,7 +593,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::ArbiterCardModel { .. }
         | ControlResponse::ArbiterCardAdvice { .. }
         | ControlResponse::ArbiterFocusBatch { .. }
-        | ControlResponse::ArbiterImport { .. }
         | ControlResponse::ModelCatalog { .. }
         | ControlResponse::UsageDocument { .. }
         | ControlResponse::ConfigurationPrepared { .. }

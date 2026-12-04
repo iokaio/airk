@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only current4 device diagnostics; never an acquisition or migration path.
+//! Read-only diagnostics of the current device configuration.
 use super::*;
 use airk_core::{
     arbiter::device::*,
@@ -52,15 +52,15 @@ impl Owner {
     }
     #[cfg(feature = "local-inference")]
     fn read_current_device_snapshot(&self, scope: ScopeBinding) -> Result<ScopedDeviceStatus> {
-        // load is a read-only strict decoder. NEVER call load_or_migrate or the
-        // management current_device_configuration accessor on an evidence read.
+        // Evidence requires an actual file and its exact binding. Missing-state
+        // defaults for management must not appear in this diagnostic.
         let store = self.configuration.device(device_management::binding()?);
         let document = match strict_current_configuration(&store) {
             Ok(Some(document)) => document,
             Ok(None) | Err(_) => {
                 return ScopedDeviceStatus::unavailable(
                     scope,
-                    "Current device configuration is absent, retained, awaiting migration, or unavailable; no migration was performed.",
+                    "Current device configuration is absent or unavailable.",
                 );
             }
         };
@@ -105,16 +105,13 @@ impl Owner {
 fn strict_current_configuration(
     store: &airk_store::service::arbiter::device::DeviceConfigurationStore<'_>,
 ) -> Result<Option<DeviceConfiguration>> {
-    use airk_store::service::arbiter::device::StoredConfiguration;
     use sha2::{Digest, Sha256};
     // Management load intentionally synthesizes disabled current state on absence.
     // Evidence must first prove an actual canonical current4 file exists.
     let Some(before) = store.inspect_device_binding()? else {
         return Ok(None);
     };
-    let StoredConfiguration::Device(value) = store.load()? else {
-        return Ok(None);
-    };
+    let value = store.load()?;
     let raw_sha = airk_core::identity::Sha256Digest::from_bytes(
         Sha256::digest(value.canonical_bytes()?).into(),
     );

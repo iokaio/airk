@@ -58,6 +58,7 @@ fn native_reason_limits_are_utf8_byte_bounds_without_breaking_scalars() {
     assert!(!bounded_reason("").is_empty());
 }
 
+#[cfg(feature = "local-inference")]
 fn status_owner_fixture() -> Result<(tempfile::TempDir, Owner)> {
     let root = tempfile::tempdir()?;
     let namespace = airk_core::identity::Incarnation::from_bytes([44; 16]);
@@ -73,172 +74,83 @@ fn status_owner_fixture() -> Result<(tempfile::TempDir, Owner)> {
     )?;
     Ok((root, owner))
 }
+#[cfg(feature = "local-inference")]
 #[test]
-fn native_initialization_status_marks_only_unwritable_configuration_and_preserves_legacy_bytes()
--> Result<()> {
+fn explicit_device_initialization_requires_exact_retained_digest_and_preserves_bytes() -> Result<()> {
     use sha2::{Digest, Sha256};
     let (root, owner) = status_owner_fixture()?;
-    let normal = owner.status()?;
+    let normal = owner.device_status()?;
     normal.validate()?;
     assert!(normal.initialization.is_none());
     assert!(!root.path().join("arbiter-v3").exists());
-    let legacy = include_bytes!("../../../../../fixtures/arbiter/configuration-disabled-v2.json");
-    let expected = airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(legacy).into());
+
+    let retained = include_bytes!("../../../../../fixtures/arbiter/configuration-disabled-v2.json");
+    let expected = airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(retained).into());
     let directory = root.path().join("arbiter-v2");
     std::fs::create_dir(&directory)?;
-    std::fs::write(directory.join("configuration.json"), legacy)?;
-    let legacy_status = owner.status()?;
-    legacy_status.validate()?;
-    assert_eq!(
-        legacy_status
-            .initialization
-            .as_ref()
-            .unwrap()
-            .actual_legacy_digest,
-        Some(expected)
-    );
-    assert!(
-        !legacy_status.configuration.focus.enabled && !legacy_status.configuration.context.enabled
-    );
+    let original = directory.join("configuration.json");
+    std::fs::write(&original, retained)?;
+    let read_marker = || -> Result<()> {
+        let status = owner.device_status()?;
+        status.validate()?;
+        assert_eq!(status.initialization.unwrap().actual_legacy_digest, Some(expected));
+        assert!(!status.configuration.focus.enabled && !status.configuration.context.enabled);
+        Ok(())
+    };
+    read_marker()?;
     assert!(!root.path().join("arbiter-v3").exists());
+
+    let store = owner.configuration.device(device_management::binding()?);
+    assert!(store.initialize_checked(None, || Ok(())).is_err());
+    let checks = std::cell::Cell::new(0);
     assert!(
-        owner
-            .configuration
-            .initialize_checked(None, || Ok(()))
-            .is_err()
-    );
-    let checks = std::cell::Cell::new(0usize);
-    assert!(
-        owner
-            .configuration
-            .initialize_checked(Some(expected), || {
-                checks.set(checks.get() + 1);
-                ensure!(
-                    checks.get() < 2,
-                    "liveness ended after initialization directory creation"
-                );
-                Ok(())
-            })
-            .is_err()
+        store.initialize_checked(Some(expected), || {
+            checks.set(checks.get() + 1);
+            ensure!(checks.get() < 2, "liveness ended after initialization directory creation");
+            Ok(())
+        }).is_err()
     );
     assert_eq!(checks.get(), 2);
-    let interrupted = owner.status()?;
-    interrupted.validate()?;
-    assert_eq!(
-        interrupted
-            .initialization
-            .as_ref()
-            .unwrap()
-            .actual_legacy_digest,
-        Some(expected)
-    );
+    read_marker()?;
     assert!(!root.path().join("arbiter-v3/configuration.json").exists());
-    owner
-        .configuration
-        .initialize_checked(Some(expected), || Ok(()))?;
-    let initialized = owner.status()?;
-    initialized.validate()?;
-    assert!(initialized.initialization.is_none());
-    assert_eq!(std::fs::read(directory.join("configuration.json"))?, legacy);
+    let initialized = store.initialize_checked(Some(expected), || Ok(()))?;
+    let status = owner.device_status()?;
+    status.validate()?;
+    assert!(status.initialization.is_none());
+    assert_eq!(status.configuration, initialized);
+    assert_eq!(std::fs::read(original)?, retained);
     Ok(())
 }
+
+#[cfg(feature = "local-inference")]
 #[test]
-fn ambiguous_or_corrupt_configuration_status_never_invents_a_legacy_digest_or_writable_config()
--> Result<()> {
-    for ambiguous in [false, true] {
+fn device_status_refuses_ambiguous_retained_or_invalid_save_without_changing_bytes() -> Result<()> {
+    for documents in [
+        vec![("arbiter-v1", b"old state".as_slice()), ("arbiter-v2", b"other old state")],
+        vec![("arbiter-v3", b"malformed active document")],
+        vec![("arbiter-v3", br#"{"schema":"airk.arbiter.configuration/3"}"#)],
+        vec![("arbiter-v3", br#"{"schema":"airk.arbiter.configuration/4"}"#)],
+    ] {
         let (root, owner) = status_owner_fixture()?;
-        let original = b"original malformed state, never adopted";
-        if ambiguous {
-            for name in ["arbiter-v1", "arbiter-v2"] {
-                std::fs::create_dir(root.path().join(name))?;
-                std::fs::write(root.path().join(name).join("configuration.json"), original)?;
-            }
-        } else {
-            std::fs::create_dir(root.path().join("arbiter-v3"))?;
-            std::fs::write(root.path().join("arbiter-v3/configuration.json"), original)?;
+        for &(directory, bytes) in &documents {
+            let directory = root.path().join(directory);
+            std::fs::create_dir(&directory)?;
+            std::fs::write(directory.join("configuration.json"), bytes)?;
         }
-        let observed = owner.status()?;
-        observed.validate()?;
-        let initialization = observed
-            .initialization
-            .context("missing nonwritable marker")?;
-        assert!(initialization.actual_legacy_digest.is_none());
-        assert!(!initialization.reason.is_empty() && initialization.reason.len() <= 1024);
-        assert_eq!(observed.focus.availability, Availability::Failed);
-        assert_eq!(observed.context.availability, Availability::Failed);
-        assert!(
-            owner
-                .configuration
-                .initialize_checked(None, || Ok(()))
-                .is_err()
-        );
-        let preserved = if ambiguous {
-            "arbiter-v2/configuration.json"
-        } else {
-            "arbiter-v3/configuration.json"
+        let refused = owner.device_status().expect_err("unusable configuration");
+        let ControlResponse::Failure { code } = failure(refused) else {
+            panic!("expected exact native failure variant");
         };
-        assert_eq!(std::fs::read(root.path().join(preserved))?, original);
+        assert_eq!(code, "arbiter_unavailable");
+        let store = owner.configuration.device(device_management::binding()?);
+        assert!(store.initialize_checked(None, || Ok(())).is_err());
+        for (directory, bytes) in documents {
+            assert_eq!(std::fs::read(root.path().join(directory).join("configuration.json"))?, bytes);
+        }
     }
     Ok(())
 }
-#[cfg(feature = "local-inference")]
-#[test]
-fn legacy_status_still_routes_a_valid_current_device_configuration_to_device_status() -> Result<()>
-{
-    let (root, owner) = status_owner_fixture()?;
-    owner
-        .configuration
-        .device(device_management::binding()?)
-        .initialize_checked(None, || Ok(()))?;
-    let written = std::fs::read(root.path().join("arbiter-v3/configuration.json"))?;
-    let refused = owner
-        .status()
-        .expect_err("a current device configuration needs the typed device status");
-    assert!(
-        refused
-            .downcast_ref::<device_management::CurrentDeviceRequired>()
-            .is_some(),
-        "unexpected refusal: {refused:#}"
-    );
-    assert_eq!(
-        std::fs::read(root.path().join("arbiter-v3/configuration.json"))?,
-        written
-    );
-    Ok(())
-}
-/// A configuration/3 saved by a legacy Configure that names a profile the
-/// release catalog cannot resolve (the shakedown's evaluation-only CUDA
-/// profile) cannot be migrated to the device configuration. StatusDevice
-/// keeps refusing, and leaves the saved bytes as they are, but the refusal is
-/// the typed `arbiter_configuration_migration_refused` of Core's
-/// `initialization_unresolved_current3` case, not the catch-all
-/// `arbiter_unavailable`; `airk arbiter status-legacy` reads that state.
-#[cfg(feature = "local-inference")]
-#[test]
-fn status_device_of_an_unresolvable_configuration3_is_the_typed_migration_refusal() -> Result<()> {
-    let (root, owner) = status_owner_fixture()?;
-    let current = owner.configuration.initialize_checked(None, || Ok(()))?;
-    let mut legacy = current.clone();
-    legacy.revision = current.revision + 1;
-    legacy.context.selected_profile =
-        Some(airk_core::identity::Sha256Digest::from_bytes([0x5a; 32]));
-    owner.configuration.apply(current.revision, &legacy)?;
-    let saved = std::fs::read(root.path().join("arbiter-v3/configuration.json"))?;
-    // The StatusDevice route: `manage_device_native` answers it with
-    // `device_status`, and the control plane renders errors with `failure`.
-    let refused = owner
-        .device_status()
-        .expect_err("an unresolvable configuration/3 is not migrated");
-    let ControlResponse::Failure { code } = failure(refused) else {
-        panic!("expected exact native failure variant");
-    };
-    assert_eq!(code, "arbiter_configuration_migration_refused");
-    assert_eq!(
-        std::fs::read(root.path().join("arbiter-v3/configuration.json"))?,
-        saved
-    );
-    Ok(())
-}
+
 #[test]
 fn answer_application_requires_joint_task_in_actual_enrollment_and_profile() {
     use std::collections::BTreeSet;

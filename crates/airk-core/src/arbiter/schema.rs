@@ -39,9 +39,6 @@ pub fn document() -> serde_json::Value {
     root::<device::DeviceCatalog>(&mut generator, &mut roots);
     root::<device::DeviceSelection>(&mut generator, &mut roots);
     root::<device::GpuProbeReservation>(&mut generator, &mut roots);
-    root::<Configuration>(&mut generator, &mut roots);
-    root::<StageConfiguration>(&mut generator, &mut roots);
-    root::<StageStatus>(&mut generator, &mut roots);
     root::<FocusApplicationReceipt>(&mut generator, &mut roots);
     root::<FocusObservation>(&mut generator, &mut roots);
     root::<FocusApplication>(&mut generator, &mut roots);
@@ -52,7 +49,6 @@ pub fn document() -> serde_json::Value {
     root::<ContextResponse>(&mut generator, &mut roots);
     root::<Advice>(&mut generator, &mut roots);
     root::<ManagementRequest>(&mut generator, &mut roots);
-    root::<Status>(&mut generator, &mut roots);
     root::<context_action::ContextRequestV2>(&mut generator, &mut roots);
     root::<context_action::ContextResponseV2>(&mut generator, &mut roots);
     root::<context_action::ContextActionRoster>(&mut generator, &mut roots);

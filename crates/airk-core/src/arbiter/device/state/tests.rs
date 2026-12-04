@@ -95,7 +95,6 @@ fn config4_canonical_identity_and_catalog_binding_are_exact() -> Result<()> {
     let mut json = serde_json::to_value(&value)?;
     json["configuration_schema"] = serde_json::json!("claimed-extra");
     assert!(serde_json::from_value::<DeviceConfiguration>(json).is_err());
-    assert!(Configuration::decode(&bytes, value.installation, value.catalog).is_err());
     Ok(())
 }
 #[test]
@@ -132,10 +131,7 @@ fn management_current_and_legacy_fields_do_not_cross_decode() -> Result<()> {
     let wrong = current.replace("configure_device", "configure");
     assert!(serde_json::from_str::<ManagementRequest>(&wrong).is_err());
     let legacy = r#"{"operation":"configure","stage":"context","expected_revision":1,"enabled":false,"selected_profile":null,"indexes":[]}"#;
-    assert!(matches!(
-        serde_json::from_str::<ManagementRequest>(legacy)?,
-        ManagementRequest::Configure { .. }
-    ));
+    assert!(serde_json::from_str::<ManagementRequest>(legacy).is_err());
     assert!(
         serde_json::from_str::<ManagementRequest>(&legacy.replace("configure", "configure_device"))
             .is_err()
@@ -544,7 +540,6 @@ fn requested_and_actual_device_precision_views_are_independent_and_truthful() ->
 }
 #[test]
 fn current_device_semantic_case_emitter() -> Result<()> {
-    use sha2::{Digest, Sha256};
     let mut cases = vec![serde_json::json!({"id":"both_disabled_auto","status":status()})];
     let specifications = [
         (
@@ -662,22 +657,12 @@ fn current_device_semantic_case_emitter() -> Result<()> {
     ] {
         cases.push(serde_json::json!({"id":format!("lifecycle_{name}"),"status":semantic_status(SelectedModel::Arbiter,DevicePolicy::Auto,GpuPrecisionPreference::Auto,if availability==Availability::Ready {Some((None,None))}else{None},ModelAdmissionStatus::LocalCandidate,availability,None)?}));
     }
-    let legacy = crate::arbiter::stage_tests::configuration(true, true);
-    let raw = legacy.canonical_bytes()?;
-    let old_sha = Sha256Digest::from_bytes(Sha256::digest(&raw).into());
     let commands = [
         ("status_device", ManagementRequest::StatusDevice),
         (
             "initialize_device",
             ManagementRequest::InitializeDevice {
                 expected_legacy_configuration: None,
-            },
-        ),
-        (
-            "migrate_device",
-            ManagementRequest::MigrateDevice {
-                expected_revision: legacy.revision,
-                expected_configuration: old_sha,
             },
         ),
         (
@@ -736,7 +721,7 @@ fn current_device_semantic_case_emitter() -> Result<()> {
                 ("fp32", GpuPrecisionPreference::Fp32),
                 ("fp16", GpuPrecisionPreference::Fp16),
             ] {
-                cases.push(serde_json::json!({"id":format!("configure_{stage_name}_{policy_name}_{precision_name}"),"request":ManagementRequest::ConfigureDevice {expected_revision:1,stage:which,configuration:DeviceStageConfiguration {enabled:false,selected_model:Some(model),device_policy:policy,gpu_precision:precision,indexes:legacy.stage(which).indexes.clone()}}}));
+                cases.push(serde_json::json!({"id":format!("configure_{stage_name}_{policy_name}_{precision_name}"),"request":ManagementRequest::ConfigureDevice {expected_revision:1,stage:which,configuration:DeviceStageConfiguration {enabled:false,selected_model:Some(model),device_policy:policy,gpu_precision:precision,indexes:crate::arbiter::stage_tests::configuration(true, true).stage(which).indexes.clone()}}}));
             }
         }
     }
@@ -756,7 +741,6 @@ fn current_device_semantic_case_emitter() -> Result<()> {
     cases.push(serde_json::json!({"id":"initialization_legacy","status":retained}));
     cases.push(serde_json::json!({"id":"initialization_ambiguous","failure":crate::service::ControlResponse::Failure {code:"arbiter_legacy_configuration_ambiguous".into()}}));
     cases.push(serde_json::json!({"id":"initialization_corrupt","failure":crate::service::ControlResponse::Failure {code:"arbiter_current_configuration_invalid".into()}}));
-    cases.push(serde_json::json!({"id":"initialization_unresolved_current3","failure":crate::service::ControlResponse::Failure {code:"arbiter_configuration_migration_refused".into()}}));
     // Route-order cases are appended after every earlier case, so the
     // positions that other suites read stay fixed.
     for (id, reason) in [
@@ -818,7 +802,7 @@ fn current_device_semantic_case_emitter() -> Result<()> {
         .operation_failure = Some(SelectionReason::DeadlineExpired);
     stopped.validate()?;
     cases.push(serde_json::json!({"id":"arbiter_deadline_operation_failure","status":stopped}));
-    let document = serde_json::json!({"schema":"airk.arbiter.device-semantic-cases/1","qualification":false,"scope":"Synthetic Rust-native transport/UI conformance only; NO actual GPU/model qualification", "cases":cases,"legacy_migration":{"configuration":legacy,"canonical_sha256":old_sha}});
+    let document = serde_json::json!({"schema":"airk.arbiter.device-semantic-cases/1","qualification":false,"scope":"Synthetic Rust-native transport/UI conformance only; NO actual GPU/model qualification", "cases":cases});
     if let Some(path) = std::env::var_os("AIRK_WRITE_ARBITER_DEVICE_CASES") {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new()

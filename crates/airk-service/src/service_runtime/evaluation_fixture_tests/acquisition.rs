@@ -82,7 +82,7 @@ async fn actual_large_finalization_and_cached_verification_keep_native_control_a
     let manifest = large.profile.manifest;
     let lease = airk_store::service::ServiceLease::acquire(&control_root)?;
     drop(first_start::ensure_catalog(lease)?);
-    let mut saved: Option<airk_core::arbiter::Configuration> = None;
+    let mut saved: Option<airk_core::arbiter::device::DeviceConfiguration> = None;
     for (ordinal, finalize) in [true, false].into_iter().enumerate() {
         let phase_name = if finalize { "finalize" } else { "cached-pin" };
         let phase_root = work.join(phase_name);
@@ -184,8 +184,8 @@ async fn actual_large_finalization_and_cached_verification_keep_native_control_a
             ensure!(matches!(reply, ControlResponse::Health { .. }) && active.load(Ordering::Acquire), "actual Health did not complete during full Store hashing");
             retained["health_overlap_elapsed_us"] = u64::try_from(began.elapsed().as_micros())?.into();
             ensure!(airk_store::service::ServiceLease::acquire(&control_root).is_err(), "actual lease escaped during hashing");
-            let canceled = control(&control_root, instance, ControlMethod::Arbiter { request:airk_core::arbiter::ManagementRequest::Cancel { expected_revision:configuration.revision,stage:airk_core::arbiter::Stage::Context } }, &phase_root, "cancel-during").await?;
-            ensure!(matches!(canceled, ControlResponse::Arbiter { .. }) && cancellation.is_cancelled() && active.load(Ordering::Acquire), "actual cancellation did not overlap real native hashing");
+            let canceled = control(&control_root, instance, ControlMethod::Arbiter { request:airk_core::arbiter::ManagementRequest::CancelDevice { expected_revision:configuration.revision,stage:airk_core::arbiter::Stage::Context } }, &phase_root, "cancel-during").await?;
+            ensure!(matches!(canceled, ControlResponse::ArbiterDevice { .. }) && cancellation.is_cancelled() && active.load(Ordering::Acquire), "actual cancellation did not overlap real native hashing");
             ensure!(!worker.as_ref().context("worker missing")?.is_finished(), "Cancel fabricated worker settlement");
             ensure!(airk_store::service::ServiceLease::acquire(&control_root).is_err(), "Cancel released actual lease");
             // Native service Draining captures its existing absolute30s cutoff.

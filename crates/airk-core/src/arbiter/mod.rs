@@ -362,10 +362,6 @@ pub enum ManagementRequest {
     InitializeDevice {
         expected_legacy_configuration: Option<Sha256Digest>,
     },
-    MigrateDevice {
-        expected_revision: u64,
-        expected_configuration: Sha256Digest,
-    },
     ConfigureDevice {
         expected_revision: u64,
         stage: Stage,
@@ -384,33 +380,6 @@ pub enum ManagementRequest {
         profile: Sha256Digest,
     },
     RecoverDevice {
-        expected_revision: u64,
-        stage: Stage,
-    },
-    Status,
-    Initialize {
-        expected_legacy_configuration: Option<Sha256Digest>,
-    },
-    Configure {
-        expected_revision: u64,
-        stage: Stage,
-        enabled: bool,
-        selected_profile: Option<Sha256Digest>,
-        indexes: Vec<Enrollment>,
-    },
-    Provision {
-        expected_revision: u64,
-        profile: Sha256Digest,
-    },
-    Cancel {
-        expected_revision: u64,
-        stage: Stage,
-    },
-    Remove {
-        expected_revision: u64,
-        profile: Sha256Digest,
-    },
-    Recover {
         expected_revision: u64,
         stage: Stage,
     },

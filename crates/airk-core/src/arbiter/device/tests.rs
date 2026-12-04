@@ -313,7 +313,7 @@ fn capacity_unknown_race_and_unified_accounting_are_explicit() -> Result<()> {
     Ok(())
 }
 #[test]
-fn cpu_profile_omission_roundtrip_and_explicit_disabled_migration() -> Result<()> {
+fn cpu_profile_omission_roundtrip_and_current_disabled_policy() -> Result<()> {
     let profile: Profile = serde_json::from_slice(include_bytes!(
         "../../../../../fixtures/arbiter/profile-downloads.json"
     ))?;
@@ -329,16 +329,14 @@ fn cpu_profile_omission_roundtrip_and_explicit_disabled_migration() -> Result<()
             .unwrap_or_default()
             .runtime_identity()?
     );
-    let legacy: Configuration = serde_json::from_str(
-        r#"{"schema":"airk.arbiter.configuration/3","installation":"0101010101010101010101010101010101010101010101010101010101010101","catalog":"02020202020202020202020202020202","revision":1,"focus":{"enabled":false,"selected_profile":null,"indexes":[]},"context":{"enabled":false,"selected_profile":null,"indexes":[]}}"#,
-    )?;
-    let before = legacy.canonical_bytes()?;
-    let migrated = DeviceConfiguration::migrate_legacy(&legacy, test_binding(), |_| None)?;
-    assert_eq!(migrated.focus.device_policy, DevicePolicy::Auto);
-    assert_eq!(migrated.context.device_policy, DevicePolicy::Auto);
-    assert!(!migrated.focus.enabled && !migrated.context.enabled);
-    assert_eq!(migrated.revision, legacy.revision + 1);
-    assert_eq!(legacy.canonical_bytes()?, before);
+    let fresh = DeviceConfiguration::disabled(
+        Sha256Digest::from_bytes([1; 32]),
+        Incarnation::from_bytes([2; 16]),
+        test_binding(),
+    );
+    assert_eq!(fresh.focus.device_policy, DevicePolicy::Auto);
+    assert_eq!(fresh.context.device_policy, DevicePolicy::Auto);
+    assert!(!fresh.focus.enabled && !fresh.context.enabled);
     assert_eq!(
         DeviceStageConfiguration::disabled().device_policy,
         DevicePolicy::Auto
@@ -535,47 +533,25 @@ fn exact_two_slots_materialize_distinct_cpu_gpu_and_refuse_cross_model() -> Resu
     Ok(())
 }
 #[test]
-fn enabled_legacy_migrates_auto_without_changing_model_enrollment_or_consent() -> Result<()> {
-    let focus = literal_profile(SelectedModel::Focus, 7, false)?;
-    let compact = literal_profile(SelectedModel::Arbiter, 8, false)?;
-    let legacy = crate::arbiter::stage_tests::configuration(true, true);
-    let before = legacy.canonical_bytes()?;
-    let migrated = DeviceConfiguration::migrate_legacy(&legacy, test_binding(), |pin| {
-        if pin == focus.manifest {
-            Some(&focus)
-        } else if pin == compact.manifest {
-            Some(&compact)
-        } else {
-            None
-        }
-    })?;
-    assert!(migrated.focus.enabled && migrated.context.enabled);
-    assert_eq!(migrated.focus.selected_model, Some(SelectedModel::Focus));
-    assert_eq!(
-        migrated.context.selected_model,
-        Some(SelectedModel::Arbiter)
-    );
-    assert_eq!(migrated.focus.device_policy, DevicePolicy::Auto);
-    assert_eq!(migrated.context.device_policy, DevicePolicy::Auto);
-    assert_eq!(
-        serde_json::to_value(&migrated.focus.indexes)?,
-        serde_json::to_value(&legacy.focus.indexes)?
-    );
-    assert_eq!(
-        serde_json::to_value(&migrated.context.indexes)?,
-        serde_json::to_value(&legacy.context.indexes)?
-    );
-    assert_eq!(legacy.canonical_bytes()?, before);
-    let mut explicit_cpu = migrated.clone();
-    explicit_cpu.context.device_policy = DevicePolicy::Cpu;
+fn current_cpu_consent_round_trips_without_changing_model_or_enrollment() -> Result<()> {
+    let installation = Sha256Digest::from_bytes([1; 32]);
+    let catalog = Incarnation::from_bytes([2; 16]);
+    let binding = test_binding();
+    let mut explicit_cpu = DeviceConfiguration::disabled(installation, catalog, binding.clone());
+    let index = IndexId::from_identity(Incarnation::from_bytes([7; 16]));
+    explicit_cpu.context = DeviceStageConfiguration {
+        enabled: true,
+        selected_model: Some(SelectedModel::Arbiter),
+        device_policy: DevicePolicy::Cpu,
+        gpu_precision: GpuPrecisionPreference::Auto,
+        indexes: vec![Enrollment {
+            index_id: index,
+            tasks: BTreeSet::from([Task::ContextAction]),
+        }],
+    };
     let bytes = explicit_cpu.canonical_bytes()?;
-    let decoded: DeviceConfiguration = serde_json::from_slice(&bytes)?;
-    assert_eq!(decoded.context.device_policy, DevicePolicy::Cpu);
-    assert_eq!(decoded.canonical_bytes()?, bytes);
-    assert!(DeviceConfiguration::migrate_legacy(&legacy, test_binding(), |_| None).is_err());
-    assert!(
-        DeviceConfiguration::migrate_legacy(&legacy, test_binding(), |_| Some(&compact)).is_err()
-    );
+    let decoded = DeviceConfiguration::decode(&bytes, installation, catalog, &binding)?;
+    assert_eq!(decoded, explicit_cpu);
     Ok(())
 }
 #[test]
