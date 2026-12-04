@@ -433,6 +433,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
 }, async t => {
   const path = projectBase + '/workbench/search';
   const reads = [], watchReads=[];
+  let refuseWatch = true, foreignPublication = false;
   let currentRevision = revision;
   let refuseCapture = false;
   let held;
@@ -458,6 +459,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       data.detail.revision = currentRevision;
     } else if(operation==='search.call' && args.method.tools_call.tool==='airk_query_scope') {
       watchReads.push(args);
+      if (refuseWatch) data.result.structuredContent.items[0].index_id = indexes[2].id;
     } else if (operation === 'search.call') {
       reads.push(args);
       const response = data.result.structuredContent;
@@ -470,6 +472,11 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
         member.result.structuredContent.files=[path];
         response.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/files/0',
           origin:{index_id:index.id,project_ids:[project],source_root_id:index.rootId,source_relative_path:path,publication_ref:{member:0}}}];
+        if (foreignPublication) {
+          const origin = response.ranking[0].origin;
+          delete origin.publication_ref;
+          origin.publication = indexes[1].publication;
+        }
         if (more) {
           delete response.cursor;
           member.result.structuredContent.truncated=true;
@@ -574,6 +581,22 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.equal(watchReads[0].method.tools_call.arguments.include_watch,true);
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
+  await browser.observed('document.querySelector("[data-tree-watch-problem]")');
+  refuseWatch = false;
+  await browser.evaluate(button('Refresh project') + '.click()');
+  await browser.observed('!document.querySelector("[data-tree-watch-problem]")');
+
+  foreignPublication = true;
+  await browser.call('Page.navigate', { url: origin + path });
+  const indexNode = 'document.querySelector(".wk-project-tree > .wk-tree-node > summary")';
+  await browser.observed(indexNode);
+  await browser.evaluate(indexNode + '.click()');
+  const rootNode = 'document.querySelector(".wk-tree-node .wk-tree-node > summary")';
+  await browser.observed(rootNode);
+  await browser.evaluate(rootNode + '.click()');
+  await browser.observed(tree + '.innerText.includes("An indexed file has a different origin")');
+  await browser.observed(tree + '.innerText.includes("Not watching")');
+  assert.ok(!(await browser.evaluate(tree + '.innerText')).includes('first.rs'));
 });
 
 const page = disclosure => ({

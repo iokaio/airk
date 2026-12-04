@@ -197,6 +197,12 @@ test('a file search keeps the index, root, path and issuing publication on the n
   assert.equal(args.source_root_id,index.rootId);
   assert.equal(args.origin_publication,index.publication.token);
   await assert.rejects(port.search('date',undefined,unchanged,indexes[1].id,'passages',tree),/Select the tree item again/);
+  const search = selection => port.search('date', undefined, unchanged, index.id, 'passages', selection);
+  await assert.rejects(search({ ...tree, file: undefined, root: indexes[1].rootId }), /source root is unavailable/);
+  for (const change of [{ index_id: indexes[1].id }, { source_root_id: indexes[1].rootId },
+    { project_ids: [] }, { source_relative_path: 'another.rs' }]) {
+    await assert.rejects(search({ ...tree, file: { ...tree.file, origin: { ...origin, ...change } } }), /does not belong/);
+  }
   assert.equal(reads.length,1);
 });
 
@@ -220,6 +226,10 @@ test('a tree excerpt requires the same file, root and publication as the listing
       origin:{index_id:index.id,project_ids:[project],source_relative_path:relative,source_root_id:index.rootId,publication_ref:{member:0}}}];
     return ok(operation,reply);
   });
+  const noRead = browserWorkbenchSearch(space, async () => assert.fail('unexpected catalog read'),
+    async () => assert.fail('unexpected citation read'));
+  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, project_ids: [project, 'prj_' + 'ab'.repeat(16)] } }, unchanged), /outside this project/);
+  await assert.rejects(noRead.treeExcerpt({ ...file, origin: { ...origin, source_root_id: indexes[1].rootId } }, unchanged), /outside this project/);
   const excerpt=await port.treeExcerpt(file,unchanged);
   assert.equal(excerpt.text,'Verified first line');
   assert.deepEqual(excerpt.origin,origin);

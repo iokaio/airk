@@ -27,6 +27,13 @@ type WorkbenchScope = {
   excluded: SearchCoverage[];
 };
 
+function fileMatchesBranch(file: TreeFile, project: string, index: string, root: string | undefined): boolean {
+  const origin = file.origin;
+  return origin.index_id === index && origin.project_ids.length === 1 && origin.project_ids[0] === project
+    && root !== undefined && origin.source_root_id === root && !!relativePath(file.path) && file.path === origin.source_relative_path
+    && !!relativePath(file.indexedPath);
+}
+
 function failure(result: CallResult): string {
   switch (result.kind) {
     case 'failed': return result.envelope.error.code;
@@ -347,7 +354,13 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
 
     async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' | 'passages' = 'code', tree?:TreeSearch): Promise<WorkbenchSearchResult> {
       if(tree && (tree.index!==selectedIndex || kind!=='passages')) throw Error('Select the tree item again.');
+      if (tree?.file && !fileMatchesBranch(tree.file, project.id, tree.index, tree.root)) {
+        throw Error('The listed file does not belong to the selected tree item. Refresh the tree.');
+      }
       const scope = await catalog(port, project, check, selectedIndex);
+      if (tree?.root && scope.indexes.length && !scope.indexes.find(index => index.id === tree.index)?.roots.has(tree.root)) {
+        throw Error('The selected source root is unavailable. Refresh the tree.');
+      }
       const result: WorkbenchSearchResult = {
         query, citations: [], coverage: [...scope.excluded], missing: [], native: [], notices: [],
         partial: project.state === 'partial' || project.truncated || scope.excluded.length > 0,
@@ -444,6 +457,11 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
 
     async treeExcerpt(file:TreeFile, check:CheckCurrent) {
       const {origin}=file;
+      const member = project.members.find(item => item.id === origin.index_id);
+      if (!fileMatchesBranch(file, project.id, origin.index_id, origin.source_root_id)
+        || !member?.roots.some(root => !root.missing && root.id === origin.source_root_id)) {
+        throw Error('The listed file is outside this project. Refresh the tree.');
+      }
       const citation={indexId:origin.index_id,rootId:origin.source_root_id,path:file.indexedPath,relative:file.path,
         revision:origin.publication.token,projects:origin.project_ids,range:{start:1,end:1}};
       const input=citationRead({path:citation.path,revision:citation.revision,start:1,end:1});

@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Drive the running application through its own user controls in a disposable I4 project.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { browserHarness } from '../../packages/ui/test/browserHarness.mjs';
 import { projectFixtureLabels } from './projection.mjs';
@@ -135,7 +138,7 @@ async function searchBoard(id, client, member, role, sources, query, currentSour
 async function editorialBoard(flow,stage,code) {
   const architect=flow==='architecture', deciding=stage==='decision';
   await projectPage(manuscript);
-  await configureClient(architect && deciding?'codex':'claude',1,architect?'Conflict investigation':'Writer');
+  await configureClient(architect?'codex':'claude',1,architect?'Conflict investigation':'Writer');
   await useRole(architect?'Architect':'Writer');
   async function indexed(name,query,path,kind) {
     const member=await read('[...document.querySelector("#wb-search-index").options].find(row=>row.textContent==='+q(name)+').value');
@@ -266,10 +269,18 @@ async function publishFixtureIndex(name) {
   await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Progress").click()');
   const job=response.output.envelope.result.job;
   assert.ok(job?.id,'Expected the submitted index job');
-  const progress=panel+'?.querySelector(".progress-panel .complete details pre")?.textContent';
-  await until('(()=>{const text='+progress+';if(!text)return false;const job=JSON.parse(text).envelope?.result?.observation?.job;return job?.id==='+q(job.id)+' && ["succeeded","failed","canceled"].includes(job.state)})()');
-  const observation=JSON.parse(await read(progress)).envelope.result.observation;
-  assert.equal(observation.job.state,'succeeded','Index publication failed: '+JSON.stringify(observation));
+  await until(panel+'?.querySelector(".progress-panel [role=status]")?.textContent.includes("No job is running or waiting")');
+  // Progress can already show a later verification. Read the submitted job from the same disposable service.
+  const runtime=await realpath(path.join(installation,'state'));
+  const relative=path.relative(await realpath(tmpdir()),runtime);
+  assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+    && path.basename(path.dirname(runtime))==='i4' && path.basename(runtime)==='state','Expected the private I4 service');
+  const cli=process.env.AIRK_TEST_I4_AIRKCTL;
+  assert.ok(cli && path.isAbsolute(cli),'Missing the matching fixture CLI');
+  const {stdout}=await promisify(execFile)(cli,['--service-runtime-dir',runtime,'--output','json','jobs','get',job.id],{windowsHide:true,timeout:5000});
+  const observed=JSON.parse(stdout);
+  assert.equal(observed.job?.id,job.id);
+  assert.equal(observed.job.state,'succeeded','Index publication failed: '+JSON.stringify(observed.job));
   await click('[data-help-action=return-to-project]');
 }
 async function indexedSource(name,query,file,kind) {

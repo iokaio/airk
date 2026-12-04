@@ -164,17 +164,20 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     treeProject.current=project;
     serial.current++;sequence.current++;loads.current.clear();
     if(command?.tree)issue({sequence:sequence.current,activity:'Search',destination:'Search'});
-    setPages({});setSource(undefined);setWatch({});setOpenedIndexes(new Set());
+    setPages({});setSource(undefined);setWatch({});setWatchError('');setOpenedIndexes(new Set());
   },[project]);
   useEffect(()=>{
     if(!openedIndexes.size || props.setup || !currentSession())return;
     const check=currentCheck();
     let active=true;
     setWatchError('');
-    void port.treeWatch(check).then(states=>{check();if(active)setWatch(states);}).catch(error=>{
+    void port.treeWatch(check).then(states => {
+      check();
+      if (active) setWatch(Object.fromEntries(Object.entries(states).map(([id, label]) => [pageKey(id), label])));
+    }).catch(error=>{
       try {check();} catch {return;}
       if(active){
-        setWatch(Object.fromEntries(project.members.map(member=>[member.id,'Watch unavailable'])));
+        setWatch(Object.fromEntries(project.members.map(member => [pageKey(member.id), 'Watch unavailable'])));
         setWatchError(error instanceof Error ? error.message : 'Watch status unavailable.');
       }
     });
@@ -211,6 +214,10 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       const rows = combinedRows(payload);
       if (!rows) throw Error('The service omitted the indexed origins.');
       const publication = JSON.stringify(payload.publication_vector);
+      const vectorMembers = array(fields(payload.publication_vector).members);
+      const vectorMember = fields(vectorMembers[0]);
+      const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
+        ? fields(vectorMember.publication).token : undefined;
       if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');
       const files = new Map<string,IndexedFile>();
       for (const file of more ? previous.files : []) files.set(JSON.stringify([file.origin.source_root_id,file.path]),file);
@@ -218,7 +225,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
         const path = relativePath(origin.source_relative_path);
         const indexedPath = relativePath(row.path ?? fields(row.citation).path);
         const member=project.members.find(item=>item.id===indexId);
-        if (!path || !indexedPath || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
+        if (!path || !indexedPath || typeof token !== 'string' || origin.publication.token !== token
+          || origin.index_id!==indexId || origin.project_ids.length!==1 || origin.project_ids[0]!==project.id
           || !member?.roots.some(root=>!root.missing && root.id===origin.source_root_id)) throw Error('An indexed file has a different origin.');
         files.set(JSON.stringify([origin.source_root_id,path]),{path,indexedPath,origin});
       }
@@ -254,7 +262,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       if (ticket === sequence.current) setSource({title:file.path,text:cause instanceof Error ? cause.message : 'File unavailable'});
     }
   }
-  const {nodes,branches} = browserTreeNodes(project,access,index=>pages[pageKey(index)],watch,openedIndexes);
+  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes);
   const rendered = currentCheck();
   const branch = (id:string) => {
     try { rendered(); } catch { return; }

@@ -15,7 +15,7 @@ export function watchLabel(state:unknown) {
   return typeof state==='string' && Object.hasOwn(watchLabels,state) ? watchLabels[state as IndexWatchState] : undefined;
 }
 
-export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watch:Readonly<Record<string,string>>, opened:ReadonlySet<string>) {
+export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watchFor:(index:string)=>string|undefined, opened:ReadonlySet<string>) {
   const branches=new Map<string,TreeBranch>();
   const nodes:ProjectTreeNode[]=project.members.map(member=>{
     branches.set(member.id,{index:member.id,label:member.name,missing:member.state==='missing'});
@@ -37,7 +37,7 @@ export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor
     const states=new Set(member.roots.filter(root=>!root.missing).map(root=>rootWriteAccess(root.path,access)));
     const status=states.size===1?[...states][0]:states.has('writable') || states.has('partly writable')?'partly writable':member.state;
     const path=children.length===1 && !member.roots[0].missing?children[0].path:undefined;
-    const observation=watch[member.id] ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
+    const observation=watchFor(member.id) ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
     return {id:member.id,kind:'index',label:member.name,path,status:path?member.state:status,
       watchLabel:opened.has(member.id) ? observation : undefined,
       children:opened.has(member.id) ? children : undefined};

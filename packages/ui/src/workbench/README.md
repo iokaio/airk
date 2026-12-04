@@ -42,4 +42,4 @@ for that run and records the name supplied by the reviewer. From Local records,
 note or linked receipt to inspect its contents. [Case contract](../../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
 
 
-The browser and editor rails both render `projectTree.ts`. Browser nodes and their action handles come from the bookmarked project, root roster, verified file listing and native watch observation in `packages/admin/src/browserProjectTree.ts`. The generic renderer forwards actions to the current host. File search and Add to context retain the originating index and publication.
+The browser and editor rails both render `projectTree.ts`. Browser nodes and their action handles come from the bookmarked project, root roster, verified file listing and native watch observation in `packages/admin/src/browserProjectTree.ts`. The generic renderer forwards actions to the current host. File search and Add to context retain the originating project, index, source root and publication. The browser checks each listed file against the publication vector for its page and scopes watch labels to the current project observation.
