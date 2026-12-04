@@ -194,7 +194,7 @@ export function discoveryFollowupPlan(envelope:Value,step:string,target:string,p
 /** Rich native plan records retain their complete citation and original location. */
 export function evidenceRows(envelope:Value):Value[] {
     if(isAnswerEnvelope(envelope))return answerEvidenceRows(envelope);
-    if(Array.isArray(envelope.evidence))return envelope.evidence.map(object);
+    if(envelope.schema!=='airk.combined-read/1' && Array.isArray(envelope.evidence))return envelope.evidence.map(object);
     const pointer=(root:Value,path:unknown):unknown=>{
         if(typeof path!=='string'||path.length>4096||!path.startsWith('/'))return;
         let value:unknown=root;
@@ -212,7 +212,8 @@ export function evidenceRows(envelope:Value):Value[] {
             const rank=object(raw),selected=pointer(value,rank.result_pointer),row=typeof selected==='string'?{path:selected}:object(selected),origin=object(rank.origin);
             const memberPath=typeof rank.result_pointer==='string'?/^\/members\/(0|[1-9][0-9]*)\/result(?:\/structuredContent)?(?:\/|$)/.exec(rank.result_pointer):undefined;
             const member=memberPath&&Array.isArray(value.members)?object(value.members[Number(memberPath[1])]):undefined;
-            if(!member||member.index_id!==rank.index_id||member.outcome!=='complete')return [];
+            if(!member||member.index_id!==rank.index_id||member.outcome!=='complete'
+                || !(typeof selected==='string' || selected && typeof selected==='object' && !Array.isArray(selected)))return [];
             if(typeof origin.index_id!=='string'||!/^idx_[0-9a-f]{32}$/.test(origin.index_id)||origin.index_id!==rank.index_id
                 ||!Array.isArray(origin.project_ids)||origin.project_ids.length>32
                 ||origin.project_ids.some(id=>typeof id!=='string'||!/^prj_[0-9a-f]{32}$/.test(id)))return [];

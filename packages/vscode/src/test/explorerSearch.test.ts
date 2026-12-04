@@ -152,6 +152,32 @@ test('local scoring retains the original passages and toggles order without anot
     assert.throws(() => scoredSearch(meta, original, capture), failure('EVIDENCE_MISMATCH'));
 });
 
+test('combined Find Code validates the scoped member selected by its native result pointer', () => {
+    const index = 'idx_' + '1'.repeat(32), project = 'prj_' + '2'.repeat(32), root = 'src_' + '3'.repeat(32);
+    const identity = '4'.repeat(64), stamp = { owner: 'window', scope_identity: identity, catalog_revision: 8 };
+    const expected = { owner: 'window' as const, identity, revision: 8, projects: [project], indexes: [index] };
+    const scope = { selection: stamp, members: [{ index_id: index, source_root_ids: [root], memberships: [{ project_id: project }] }] };
+    const child = { scope_observation: scope, results: [{ path: 'src/payout.rs' }] };
+    const native = { schema: 'airk.combined-read/1',
+        selection: { selection: stamp, project_ids: [project], index_ids: [index] },
+        members: [{ index_id: index, outcome: 'complete', result: { structuredContent: child } }],
+        ranking: [{ index_id: index, result_pointer: '/members/0/result/structuredContent/results/0',
+            origin: { index_id: index, source_root_id: root, project_ids: [project],
+                source_relative_path: 'src/payout.rs', publication: { token: 'revision' } } }] };
+    assert.equal(scoredSearch(undefined, native, expected), undefined);
+    const directRank = { ...native.ranking[0], result_pointer:'/members/0/result/results/0' };
+    const direct = { ...native, ranking:[directRank], members:[{...native.members[0],result:child}] };
+    assert.equal(scoredSearch(undefined,direct,expected),undefined);
+    const split = { ...direct, members:[{...native.members[0],result:{results:child.results,
+        content:[], structuredContent:child, scope_observation:{...scope,selection:{...stamp,catalog_revision:9}}}}] };
+    assert.throws(()=>scoredSearch(undefined,split,expected),failure('EVIDENCE_MISMATCH'));
+    assert.throws(()=>scoredSearch(undefined,{...native,ranking:[{...directRank,result_pointer:'/members/0/result/missing'}]},expected),failure('EVIDENCE_MISMATCH'));
+    child.scope_observation = { ...scope, members: [{ ...scope.members[0], source_root_ids: ['src_' + '5'.repeat(32)] }] };
+    assert.throws(() => scoredSearch(undefined, native, expected), failure('EVIDENCE_MISMATCH'));
+    child.scope_observation = { ...scope, selection: { ...stamp, catalog_revision: 9 } };
+    assert.throws(() => scoredSearch(undefined, native, expected), failure('EVIDENCE_MISMATCH'));
+});
+
 test('host-memory fallback is visible and keeps every ordinary passage in order', () => {
     const index = 'idx_' + '1'.repeat(32), scope = { owner: 'admin', catalog_revision: 9, scope_identity: 'c'.repeat(64) };
     const projection = { hits: payload.hits, scope_observation: {

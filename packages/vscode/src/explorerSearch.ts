@@ -127,11 +127,16 @@ export function combinedRows(payload: Value): { row: Value; origin: QualifiedOri
             || typeof origin.source_relative_path !== 'string' || typeof obj(origin.publication).token !== 'string') {
             throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The combined citation has no complete originating member identity.'));
         }
-        const member = members.find(member => member.index_id === origin.index_id);
-        if (!member || member.is_error === true || member.outcome === 'failed' || member.outcome === 'unqueried') {
+        const address = typeof row.result_pointer === 'string'
+            ? /^\/members\/(0|[1-9][0-9]*)\/result(\/structuredContent)?(?:\/|$)/.exec(row.result_pointer) : null;
+        const member = address && members[Number(address[1])];
+        if (!member || member.index_id !== origin.index_id || member.is_error === true || member.outcome === 'failed' || member.outcome === 'unqueried') {
             throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The combined citation does not belong to a usable selected member.'));
         }
-        const body = readResultBody(member.result), evidence = obj(body.evidence);
+        // Find Code may omit the duplicate MCP text and keep only structuredContent.
+        // Authenticate the citation against the body selected by its native rank pointer.
+        const body = address[2] ? obj(obj(member.result).structuredContent) : obj(member.result);
+        const evidence = obj(body.evidence);
         const table = Object.keys(obj(body.minimal)).length ? obj(body.minimal) : Object.keys(evidence).length ? evidence : body;
         if (!row.citation && Array.isArray(table.files)) {
             const file = obj(table.files[typeof row.file === 'number' ? row.file : 0]), lines = Array.isArray(row.lines) ? row.lines : [];
