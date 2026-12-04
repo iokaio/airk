@@ -84,11 +84,11 @@ def require_campaign_producer(producer):
             raise ValueError("Campaign requires its explicit full campaign producer")
 
 
-def candidate(directory, *, schema=None):
+def candidate(directory, *, schema):
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Missing or linked candidate directory")
     receipt = extension.read_receipt(directory / "manifest.json")
-    if schema is not None and receipt.get("schema") != schema:
+    if receipt.get("schema") != schema:
         raise ValueError(f"Candidate receipt requires {schema}")
     name = receipt["archive"]
     extension.package.safe_name(name)
@@ -305,10 +305,12 @@ def producer_fingerprint(producer):
 
 def write_source_record(output, directory, producer, target, commit, *, verified=None):
     raw = (directory / "manifest.json").read_bytes().decode("utf-8")
-    if verified is not None and json.loads(raw) != verified:
+    manifest = json.loads(raw)
+    receipts.validate_native_candidate(manifest)
+    if verified is not None and manifest != verified:
         raise ValueError("Tested native candidate changed after archive verification")
     # The verified candidate's own version selects the producer catalog it must belong to.
-    producers.validate_record(producer, commit, **producers.catalog_args(json.loads(raw).get("version")))
+    producers.validate_record(producer, commit, **producers.catalog_args(manifest["version"]))
     name = producers.native_artifact(producer, target)
     record = {"schema": "airk-release-source/1", "commit": commit, "target": target,
               "producer_sha256": producer_fingerprint(producer), "artifact": producer["artifacts"][name],

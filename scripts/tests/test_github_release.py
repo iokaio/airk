@@ -834,6 +834,10 @@ class GithubReleaseContracts(MainReleaseFixture):
                     manifest.write_bytes(original)
                     with self.assertRaisesRegex(ValueError, "requires airk-native-candidate/3"):
                         release.verify_native(directory, target, COMMIT, SPLIT, False)
+                    output = directory / "source"
+                    with self.assertRaisesRegex(ValueError, "schema_mismatch"):
+                        release.write_source_record(output, directory, split_producer(), target, COMMIT)
+                    self.assertFalse(output.exists())
                     self.assertEqual(manifest.read_bytes(), original)
 
     def assemble_current(self, root, channel="preview"):
