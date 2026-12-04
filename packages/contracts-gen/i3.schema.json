@@ -5527,8 +5527,7 @@
       "enum": [
         "unavailable",
         "unverified",
-        "qualified",
-        "qualified_with_noted_gap"
+        "verified"
       ],
       "type": "string"
     },

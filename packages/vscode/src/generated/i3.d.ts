@@ -1440,7 +1440,7 @@ export type WorkbenchRecordingAddress = {
 
 export type WorkbenchReplayStart = "retained" | "current";
 
-export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "qualified" | "qualified_with_noted_gap";
+export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verified";
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
