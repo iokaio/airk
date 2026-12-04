@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Windows VERSIONINFO for `airksvc.exe` (Explorer Properties > Details, support
-//! diagnostics). Values come from this package's Cargo metadata, so every
-//! version bump updates them. Other targets get nothing: macOS reads the
-//! bundle's Info.plist and Linux ELF has no standard version resource.
+//! Shared build script for the service and command-line client.
+//! Windows VERSIONINFO comes from the Cargo package version and is linked into
+//! the respective executable. The service also declares Linux CUDA exports.
+
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
-        && std::env::var_os("CARGO_FEATURE_GPU_CUDA").is_some()
+    println!("cargo:rerun-if-changed=../airk-cli/build.rs");
+    let is_service = env::var("CARGO_PKG_NAME").as_deref() == Ok("airk-cli");
+    let target = env::var("TARGET").expect("TARGET");
+    if is_service
+        && target == "x86_64-unknown-linux-gnu"
+        && env::var_os("CARGO_FEATURE_GPU_CUDA").is_some()
     {
         println!("cargo:rerun-if-env-changed=AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256");
         println!("cargo:rerun-if-env-changed=AIRK_STATIC_LINUX_CUDA_BUILD_SHA256");
-        if std::env::var_os("AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256").is_some()
-            && std::env::var_os("AIRK_STATIC_LINUX_CUDA_BUILD_SHA256").is_some()
+        if env::var_os("AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256").is_some()
+            && env::var_os("AIRK_STATIC_LINUX_CUDA_BUILD_SHA256").is_some()
         {
             for name in [
                 "OrtGetApiBase",
@@ -26,16 +30,86 @@ fn main() {
             }
         }
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let output = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
-    let script = output.join("airksvc-version.rc");
-    std::fs::write(&script, version_resource("airksvc.exe", "AIRK Service"))
-        .expect("write the Windows version resource script");
-    embed_resource::compile(&script, embed_resource::NONE)
-        .manifest_optional()
-        .expect("compile the Windows version resource");
+
+    let (bin, description) = if is_service {
+        ("airksvc", "AIRK Service")
+    } else {
+        ("airk", "AIRK command-line client")
+    };
+    let compiler = resource_compiler(&target).expect(
+        "Windows SDK resource compiler rc.exe not found. Install the Windows SDK and use a Visual Studio Developer Command Prompt, or set RC to its full path.",
+    );
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let script = output.join(format!("{bin}-version.rc"));
+    let resource = output.join(format!("{bin}-version.res"));
+    fs::write(
+        &script,
+        version_resource(&format!("{bin}.exe"), description),
+    )
+    .expect("write the Windows version resource script");
+
+    let result = Command::new(&compiler)
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&resource)
+        .arg(&script)
+        .output()
+        .unwrap_or_else(|error| {
+            panic!("could not run Windows resource compiler {compiler:?}: {error}")
+        });
+    assert!(
+        result.status.success() && resource.is_file(),
+        "Windows resource compiler {compiler:?} did not produce {} ({}):\n{}{}",
+        resource.display(),
+        result.status,
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    println!("cargo:rustc-link-arg-bin={bin}={}", resource.display());
+}
+
+fn resource_compiler(target: &str) -> Option<PathBuf> {
+    let settings = [
+        format!("RC_{target}"),
+        format!("RC_{}", target.replace('-', "_")),
+        "RC".into(),
+    ];
+    for name in
+        settings
+            .iter()
+            .map(String::as_str)
+            .chain(["PATH", "WindowsSdkDir", "WindowsSDKVersion"])
+    {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    if let Some(compiler) = settings.iter().find_map(env::var_os) {
+        return Some(compiler.into());
+    }
+
+    let path = env::var_os("PATH").unwrap_or_default();
+    let compiler_in_path = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("rc.exe"))
+        .find(|file| file.is_file());
+    compiler_in_path.or_else(sdk_resource_compiler)
+}
+
+#[cfg(windows)]
+fn sdk_resource_compiler() -> Option<PathBuf> {
+    let host = env::var("HOST").expect("HOST");
+    let arch = host.split('-').next().expect("host architecture");
+    let sdk = find_msvc_tools::find_windows_sdk(arch)?;
+    sdk.path()
+        .map(|dir| dir.join("rc.exe"))
+        .find(|file| file.is_file())
+}
+
+#[cfg(not(windows))]
+fn sdk_resource_compiler() -> Option<PathBuf> {
+    None
 }
 
 /// A VERSIONINFO script for one executable of the workspace version.

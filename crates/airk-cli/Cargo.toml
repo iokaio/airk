@@ -23,8 +23,8 @@ parser-training = []
 name = "airksvc"
 path = "src/main.rs"
 
-[build-dependencies]
-embed-resource.workspace = true
+[target.'cfg(windows)'.build-dependencies]
+find-msvc-tools.workspace = true
 
 [dependencies]
 airk-service.workspace = true

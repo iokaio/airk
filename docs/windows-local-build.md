@@ -58,6 +58,18 @@ cannot substitute for that compilation, and the wrapper adds no duplicate compil
 
 Model assets, tokenizers, metadata and licenses are embedded in the main executable. Indexing still requires reviewed setup and accepted work; opening a workspace does not start indexing. Opt-out, Pause and manual-indexing choices remain authoritative.
 
+## Verify Windows executable version properties
+
+Cargo compiles the version resources for `airk.exe` and `airksvc.exe` with the
+Windows SDK's `rc.exe`. Use the Visual Studio developer environment to select
+the SDK, or set `RC` to the full compiler path when needed. To read the
+built executables' version fields as Windows exposes them in Properties,
+run this check with the Cargo workspace version and the build output directory.
+
+```powershell
+pwsh -NoProfile -File scripts/tests/test-windows-version-resource.ps1 -RuntimeDir <build-output> -Version <workspace-version>
+```
+
 ## Developer prerequisites
 
 - Windows x64 and PowerShell 7.

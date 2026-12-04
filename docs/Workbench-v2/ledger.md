@@ -888,3 +888,11 @@ The dependency source guard refuses 45 locked registry identities. Integration c
 | Real-corpora receipt decoding | Benchmark harness owner | Verify current C7 pair and install receipts through the owning validators. Exercise both executable probes, digest refusal and the semantic benchmark's current split receipt admission. [Corpus harness](../../scripts/benchmark-real-corpora.py) · [Semantic benchmark](../../scripts/benchmark-service.py) |
 
 Full Windows discovery on `b3a32a6dd91434563a507bb045ccd351fa8f118f` reported 2,396 tests, six failures, five errors and 48 skips in 328 seconds wall time. The six classifier, three installed-image and one raw campaign failure instances from the approved baseline cleared. The remaining 11 instances all reproduce earlier dependency, research, CUDA or container/support closure findings. The producer receipt is `temp/prebuild-tests/qualification-python-full.log`. The script checks establish fixture behavior. Live I4 qualification requires a reviewed installer.
+
+## 4 December 2026 · Windows executable version resources
+
+The Windows build compiles the existing VERSIONINFO template with the SDK's `rc.exe` and links it into `airk.exe` and `airksvc.exe`. The lockfile drops `embed-resource`, `vswhom`, `vswhom-sys`, and `winreg`. Both executables expose the expected 1.8.213 fields through Windows FileVersionInfo, and comparing with resources compiled from the prior template gave byte-for-byte matches.
+
+Validation on the Workbench integration base `dd1f421c8` passed scoped Windows Clippy with `airk-cli/test-i4-fixture`, the full Windows workspace debug build, the executable property check, and `check-repo`. The 216 packaging tests produced the same 11 failures, 10 errors, and 11 skips on both trees. The source guard declined 45 entries on the base and 41 with the change. Those 41 entries remain with dependency review.
+
+Execution used `TYAI\tdotn`, SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. The worker's `wb-version-resource/temp/version-resource/validation` directory retains the commands, timings, artifact hashes, and comparison logs. The local signed commit is ready for coordinator review.
