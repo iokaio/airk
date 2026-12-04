@@ -9,6 +9,7 @@ import sys
 import time
 import traceback
 
+import psutil
 import win32con
 import win32console
 
@@ -32,6 +33,8 @@ def exercise(client, control, source, rendezvous):
     lane_path = rendezvous / "native.jsonl"
     folders = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
     environment = {key: value for key, value in os.environ.items() if key.upper() in folders}
+    stdin = win32console.GetStdHandle(win32console.STD_INPUT_HANDLE)
+    saved_modes = stdin.GetConsoleMode(), screen.GetConsoleMode()
     with lane_path.open("wb") as lane:
         child = subprocess.Popen(
             [client, "--service-runtime-dir", control, "--root", source, "workbench",
@@ -89,7 +92,31 @@ def exercise(client, control, source, rendezvous):
         run("/search settlement", "Indexed passages")
         run("/draft Inspect the settlement evidence.", "Outgoing preview")
         run("/evidence add 1", "Outgoing preview")
-        first = await_receipt(ready, "Expected a ready preview with indexed evidence")
+        before_drop = await_receipt(ready, "Expected a ready preview with indexed evidence")
+        key(ord("X"), "x")
+        wait_for(child, 120, "> x")
+        # Only terminate the isolated owner under this driver’s own foreground client.
+        image = Path(client).resolve(strict=True)
+        assert image.parent.name == "program" and image.parent.parent.name == "i4"
+        assert image.parent.parent.resolve() == Path(control).resolve().parent
+        peers = [p for p in psutil.Process(child.pid).children() if
+                 Path(p.exe()).samefile(image) and p.cmdline()[1:] == ["workbench", "owner-stdio"]]
+        assert len(peers) == 1
+        peers[0].kill()
+        peers[0].wait(timeout=10)
+        frame = wait_for(child, 120, "Press F5 to review the draft.")
+        assert "> x" in frame
+        key(win32con.VK_BACK)
+        run("/send", "Review a native preview before Send.")
+        assert any(r.get("code") == "workbench_preview_required" for r in documents())
+        assert not any(r.get("status") == "turn" for r in documents())
+        new_epoch = len(documents())
+        key(win32con.VK_F5)
+        wait_for(child, 120, "Outgoing preview")
+        first = await_receipt(lambda rows: ready(rows[new_epoch:]), "A new preview was required after reconnect")
+        assert first["packet_id"] != before_drop["packet_id"]
+        assert first["prompt"] == before_drop["prompt"]
+        assert first["attachment_utf8"] == before_drop["attachment_utf8"]
         run(confirm_line(), None)
         turn = await_settlement(first["packet_id"])
         assert turn["receipt"]["packet_id"] == first["packet_id"]
@@ -133,14 +160,15 @@ def exercise(client, control, source, rendezvous):
         run("/more", "Search before selecting a passage")
         rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
         failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
-        expected = ["workbench_search_revision_changed", "workbench_search_unavailable",
+        expected = ["workbench_preview_required", "workbench_search_revision_changed", "workbench_search_unavailable",
                     "scoped_read_unavailable", "workbench_search_unavailable"]
         if failures != expected:
             raise ValueError("Unexpected refusal codes " + repr(failures))
-        (rendezvous / "scope-refusal.txt").write_text(failures[2], encoding="utf-8")
+        (rendezvous / "scope-refusal.txt").write_text(failures[3], encoding="utf-8")
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")
+        assert saved_modes == (stdin.GetConsoleMode(), screen.GetConsoleMode())
     except Exception:
         # The fixture removes the private JSON lane at teardown. Retain the typed
         # refusal and publication observations, without copying packet or agent text.

@@ -180,6 +180,7 @@ pub async fn renew(control: &Path, window: &Window) -> Result<()> {
     let renewed = airk_cli::service_runtime::request(
         control,
         ControlMethod::WindowRenew {
+            connection_class: None,
             window_id: window.window_id,
             lease: window.lease.clone(),
         },

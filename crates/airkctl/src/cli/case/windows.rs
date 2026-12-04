@@ -157,6 +157,7 @@ fn with_live_window<T>(
                 let response = crate::service::request_fenced(
                     control,
                     ControlMethod::WindowRenew {
+                        connection_class: None,
                         window_id,
                         lease: lease.clone(),
                     },

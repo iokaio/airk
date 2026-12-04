@@ -341,3 +341,7 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   (`publish_descriptor` accepts that predecessor). The old CA and TLS files
   are not touched here: setup's `retire_legacy_trust` step owns them, in the
   user's session.
+
+### Authenticated window renewal diagnostics
+
+Decision 70 permits a terminal to report a closed connection class on W2. The window plane validates the existing window and lease first. The service writer records `ConnectionFailed` with only the enum's wire name. The three classes have independent service-wide rate limits of one report per window TTL. The advisory field has no effect on opening, renewal, grants, authorization or deadlines. The ordinary renewal omits it. The generated schema and wire examples live in [the I1 fixture](../../../../fixtures/split/i1/window_connection.json). Regenerate with the `window_renew_contract` Rust test and `AIRK_WINDOW_RENEW_VECTOR_OUTPUT` pointing to that fixture.

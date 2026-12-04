@@ -56,28 +56,36 @@ pub fn request_fenced(
                     "The AIRK service is another version, protocol or user than this airk.",
                 );
             }
-            let missing = error.chain().any(|cause| {
-                cause.downcast_ref::<std::io::Error>().is_some_and(|io| {
-                    matches!(
-                        io.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-                    )
-                })
-            });
-            if missing {
-                ErrorLine::new(
+            use std::io::ErrorKind;
+            match error.chain().find_map(|cause| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .map(std::io::Error::kind)
+            }) {
+                Some(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => ErrorLine::new(
                     ExitClass::ServiceMissing,
                     "service_unavailable",
                     true,
                     "The AIRK service is not running for this runtime directory.",
-                )
-            } else {
-                ErrorLine::new(
+                ),
+                Some(
+                    ErrorKind::UnexpectedEof
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::NotConnected,
+                ) => ErrorLine::new(
+                    ExitClass::ServiceMissing,
+                    "service_channel_disconnected",
+                    true,
+                    "The AIRK service connection closed before it answered.",
+                ),
+                _ => ErrorLine::new(
                     ExitClass::Internal,
                     "service_transport",
                     false,
                     &format!("The AIRK service request failed: {error:#}"),
-                )
+                ),
             }
         })
 }

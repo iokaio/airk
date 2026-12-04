@@ -1137,6 +1137,7 @@ fn open(shared: &Shared, service: &dyn Service, instance: Incarnation) -> Option
 
 fn renew(window: &Window) -> ControlMethod {
     ControlMethod::WindowRenew {
+        connection_class: None,
         window_id: window.id,
         lease: window.lease.clone(),
     }

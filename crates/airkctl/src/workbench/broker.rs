@@ -48,8 +48,11 @@ const DEADLINE: Duration = Duration::from_secs(4);
 // Observation and reap allowance around the host's 10 s + 30 s delivery.
 const FEEDBACK_REPLY_BUDGET: Duration = Duration::from_secs(50);
 const MAX_CLICKS: usize = 64;
+const MAX_PENDING_REPLIES: usize = 64;
+pub(crate) const CAPACITY: &str = "workbench_admission_capacity";
 const MISMATCH: &str = "workbench_packet_binding_mismatch";
 const LOST: &str = "workbench_owner_closed";
+pub(crate) const BUSY: &str = "workbench_owner_busy";
 type Key = (Incarnation, Incarnation);
 type WindowRequest<'a> =
     dyn Fn(ControlMethod) -> Result<ControlResponse, crate::contract::ErrorLine> + 'a;
@@ -259,15 +262,13 @@ impl Broker {
                 let mut host = self
                     .launch(kind)
                     .map_err(|_| "workbench_owner_unverified")?;
-                let hello = host
-                    .exchange(
-                        Request::Hello {
-                            protocol: 1,
-                            owner_kind: kind,
-                        },
-                        deadline,
-                    )
-                    .map_err(|_| LOST)?;
+                let hello = host.exchange(
+                    Request::Hello {
+                        protocol: 1,
+                        owner_kind: kind,
+                    },
+                    Instant::now() + DEADLINE,
+                )?;
                 if let Outcome::Hello {
                     protocol: 1,
                     owner_id,
@@ -305,7 +306,9 @@ impl Broker {
                         }
                     };
                 request.preview_binding = Some(Box::new(binding.clone()));
-                let outcome = self.relay(Request::PrepareTurn(request), deadline)?;
+                // The window observation has its own budget. Start the owner reply clock at relay.
+                let outcome =
+                    self.relay(Request::PrepareTurn(request), Instant::now() + DEADLINE)?;
                 if let Outcome::TurnPrepared { result, .. } = &outcome
                     && let TurnOutcome::Ready { request, .. } = &result.outcome
                 {
@@ -355,7 +358,7 @@ impl Broker {
                         return Err(MISMATCH);
                     }
                     if self.spent.len() >= MAX_CLICKS {
-                        return Err("workbench_admission_capacity");
+                        return Err(CAPACITY);
                     }
                     let coordinates = prepared_authorization(key, preview.packet)?;
                     let packet = preview.packet;
@@ -368,6 +371,7 @@ impl Broker {
                             return Err(code);
                         }
                     };
+                    let deadline = Instant::now() + DEADLINE;
                     let held = self.relay(
                         Request::WorkbenchAdmissionClaim(Box::new(
                             WorkbenchAdmissionControl::Prepared {
@@ -531,10 +535,11 @@ impl Broker {
         }
         match self.host.as_mut().ok_or(LOST)?.exchange(request, deadline) {
             Ok(outcome) => Ok(outcome),
-            Err(_) => {
+            Err(LOST) => {
                 self.close();
                 Err(LOST)
             }
+            Err(code) => Err(code),
         }
     }
 
@@ -615,7 +620,7 @@ fn authorize(
 pub(crate) fn refused(code: &str) -> Outcome {
     Outcome::Refused {
         code: code.into(),
-        retryable: code == PUBLICATION_UNVERIFIED,
+        retryable: matches!(code, PUBLICATION_UNVERIFIED | BUSY),
     }
 }
 
@@ -756,9 +761,14 @@ impl Host {
         Ok(FeedbackReply { answer, until })
     }
 
-    fn exchange(&mut self, request: Request, deadline: Instant) -> anyhow::Result<Outcome> {
-        let pending = self.write(request, None).map_err(anyhow::Error::msg)?;
-        Ok(pending.recv_timeout(deadline.saturating_duration_since(Instant::now()))?)
+    fn exchange(&mut self, request: Request, deadline: Instant) -> Result<Outcome, &'static str> {
+        let pending = self.write(request, None)?;
+        pending
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => BUSY,
+                mpsc::RecvTimeoutError::Disconnected => LOST,
+            })
     }
 
     fn write(
@@ -766,21 +776,35 @@ impl Host {
         request: Request,
         feedback: Option<Instant>,
     ) -> Result<mpsc::Receiver<Outcome>, &'static str> {
-        let id = super::protocol::new_id().map_err(|_| LOST)?;
-        let request = serde_json::value::to_raw_value(&request).map_err(|_| LOST)?;
-        let mut routes = self.output.lock().map_err(|_| LOST)?;
-        if routes.closed || routes.pending.contains_key(&id) {
+        let id = super::protocol::new_id().map_err(|_| "workbench_owner_unverified")?;
+        let request =
+            serde_json::value::to_raw_value(&request).map_err(|_| "workbench_protocol_mismatch")?;
+        let mut routes = self
+            .output
+            .lock()
+            .map_err(|_| "workbench_owner_unverified")?;
+        if routes.closed {
             return Err(LOST);
+        }
+        if routes.pending.contains_key(&id) {
+            return Err("workbench_owner_unverified");
         }
         if feedback.is_some() && routes.feedback.is_some() {
             return Err("feedback_submission_in_progress");
+        }
+        // Keep timed-out routes until their own framed replies arrive. Bound that state.
+        if routes.pending.len() >= MAX_PENDING_REPLIES {
+            return Err(CAPACITY);
         }
         let (sender, pending) = mpsc::sync_channel(1);
         self.input
             .as_ref()
             .ok_or(LOST)?
             .try_send(WorkbenchOwnerRequestFrame { id, request })
-            .map_err(|_| LOST)?;
+            .map_err(|error| match error {
+                mpsc::TrySendError::Full(_) => CAPACITY,
+                mpsc::TrySendError::Disconnected(_) => LOST,
+            })?;
         routes.pending.insert(id, sender);
         if let Some(until) = feedback {
             routes.feedback = Some((id, until));

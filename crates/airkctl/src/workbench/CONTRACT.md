@@ -844,3 +844,9 @@ Under decision 62, an explicit read of a turn may return recording_address in th
 ### Private parent-process observations (decision 65)
 
 For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed while draining the exact process. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
+
+### Owner reply deadline and terminal reconnection
+
+Prepare observes publications before handing its request to the owner relay. The relay has four seconds from handoff to return a reply. A late reply stays tied to its original request. On timeout the broker returns the retryable `workbench_owner_busy` and retains the owner session. A disconnected owner or service channel starts console recovery. The console opens the same project through window admission and checks its live grant and destination before restoring local query, selected evidence, draft and input. The new session requires a fresh preview. A turn interrupted during Send has an unknown outcome. Recovery never repeats a Send, save or permission decision.
+
+The console makes three admission attempts with short backoffs. After exhaustion R starts another group, and Ctrl+C or F10 exits through normal terminal restoration. A renewal on a validated lease may report the closed connection class under decision 70. The service rate-limits that advisory independently of admission.

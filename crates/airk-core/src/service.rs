@@ -670,6 +670,8 @@ pub enum ControlMethod {
     WindowRenew {
         window_id: Incarnation,
         lease: WindowLease,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connection_class: Option<WindowConnectionClass>,
     },
     /// W3: close a window; drops its queue, handoffs and scope grant.
     WindowClose {
@@ -2005,3 +2007,24 @@ impl std::fmt::Display for AdmissionError {
 }
 
 impl std::error::Error for AdmissionError {}
+
+/// Content-free client observation reported with an authenticated window renewal.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowConnectionClass {
+    OwnerReplyTimeout,
+    OwnerChannelDisconnected,
+    ServiceChannelDisconnected,
+}
+
+impl WindowConnectionClass {
+    pub const fn log_code(self) -> &'static str {
+        match self {
+            Self::OwnerReplyTimeout => "owner_reply_timeout",
+            Self::OwnerChannelDisconnected => "owner_channel_disconnected",
+            Self::ServiceChannelDisconnected => "service_channel_disconnected",
+        }
+    }
+}

@@ -179,6 +179,7 @@ impl TerminalWorkbenchOwner {
     /// Renew W1 and advance the active Workbench owner lease together.
     pub fn renew(&mut self) -> Result<WorkbenchOwnerOutcome, ErrorLine> {
         match self.native(ControlMethod::WindowRenew {
+            connection_class: None,
             window_id: self.id,
             lease: self.lease.clone(),
         }) {

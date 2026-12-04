@@ -8,6 +8,7 @@ mod index_setup;
 mod link;
 mod permissions;
 mod project;
+mod reconnect;
 mod scope;
 mod search;
 mod terminal;
@@ -171,7 +172,23 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
             return Ok(());
         };
         let initial_mode = options.edit_mode;
-        let mut chat = Chat::open(control, &selection, project, options, None)?;
+        let project_id = project.id;
+        let mut chat = match Chat::open(control.clone(), &selection, project, options.clone(), None)
+        {
+            Ok(chat) => chat,
+            Err(error) if reconnect::drop_class(&error).is_some() => {
+                let Some(mut fresh) = reconnect::reconnect(&mut terminal, false, || {
+                    let project = project::selected(&control, project_id, None)?;
+                    Chat::open(control.clone(), &selection, project, options.clone(), None)
+                })?
+                else {
+                    return Ok(());
+                };
+                let _ = fresh.scope.report_connection(reconnect::drop_class(&error));
+                fresh
+            }
+            Err(error) => return Err(error),
+        };
         chat.run(cx, &mut terminal, &selection, initial_mode)
     })();
     match outcome {
@@ -259,14 +276,15 @@ impl Chat {
         })
     }
 
-    fn run(
+    fn connected(
         &mut self,
         cx: &mut Context,
         terminal: &mut Terminal,
         selection: &Selection,
         initial_mode: Option<crate::workbench::ConsoleEditMode>,
+        input: &mut String,
+        reconnected: Option<bool>,
     ) -> Result<(), ErrorLine> {
-        let mut input = String::new();
         let mut view = "Projects and scope";
         let mut detail = self.introduction(false);
         let initial_binding = self.scope.search_binding()?;
@@ -276,6 +294,23 @@ impl Chat {
             side: Some(("Index coverage", initial_binding.coverage())),
             ..Panels::default()
         };
+        if let Some(unknown_outcome) = reconnected {
+            view = "Reconnected";
+            detail =
+                "Connection restored. Preview again before Send. Press F5 to review the draft."
+                    .into();
+            if unknown_outcome {
+                detail.push_str(
+                    "\nThe interrupted turn outcome is unknown. Check it before sending again.",
+                );
+            }
+            panels = Panels {
+                label: "Draft kept",
+                body: detail.clone(),
+                footer: Some("F5 Preview draft  F1 Actions  F10 Exit"),
+                ..Panels::default()
+            };
+        }
         let mut observed_binding = Some(initial_binding);
         let mut selected = 0usize;
         let mut raw = false;
@@ -286,9 +321,23 @@ impl Chat {
         let mut follow = true;
         loop {
             let refresh = self.scope.renewal_due();
-            self.renew()?;
-            let (events, observed) = capture(cx, |cx| self.read_active(cx));
-            observed.map_err(|error| unknown_if_active(error, self.active.is_some()))?;
+            let (events, observed) = capture(cx, |cx| {
+                self.renew()?;
+                self.read_active(cx)
+            });
+            if let Err(error) = observed {
+                match error.code.as_str() {
+                    crate::workbench::broker::BUSY => self.scope.report_busy(),
+                    crate::workbench::broker::CAPACITY => {}
+                    _ => return Err(unknown_if_active(error, self.active.is_some())),
+                }
+                if cx.output == Output::Json {
+                    check_output(json_line(cx, &error))?;
+                }
+                view = "Workbench response";
+                detail = error.message;
+                panels = Panels::default();
+            }
             append_activity(&mut activity, &events);
             if !events.is_empty() {
                 match (view, panels.label) {
@@ -342,7 +391,7 @@ impl Chat {
             }
             let (page, offset) = terminal.paint(
                 &screen,
-                filter.as_deref().unwrap_or(&input),
+                filter.as_deref().unwrap_or(input),
                 if view == "Activity" && follow && filter.is_none() {
                     usize::MAX
                 } else {
@@ -366,6 +415,11 @@ impl Chat {
                 )
             {
                 let current = self.scope.search_binding();
+                if let Err(error) = &current
+                    && reconnect::drop_class(error).is_some()
+                {
+                    return Err(error.clone());
+                }
                 let changed = observed_binding.as_ref().and_then(|old| match &current {
                     Ok(new) => old.verify_scope(new).err(),
                     Err(err)
@@ -426,7 +480,7 @@ impl Chat {
                     }
                     Input::Enter => {
                         if let Some(item) = display.choices.get(selected) {
-                            input = format!("{} ", item.command);
+                            *input = format!("{} ", item.command);
                             filter = None;
                             selected = 0;
                         }
@@ -444,11 +498,11 @@ impl Chat {
             {
                 match key {
                     Input::Character('s' | 'S') if !armed => {
-                        input = "/review save".into();
+                        *input = "/review save".into();
                         Input::Command
                     }
                     Input::Command if armed => {
-                        input = format!("/review confirm {decision}");
+                        *input = format!("/review confirm {decision}");
                         Input::Command
                     }
                     Input::Clear if armed => {
@@ -493,7 +547,7 @@ impl Chat {
                     }
                     Input::Command if input.trim().is_empty() => continue,
                     Input::Command => {
-                        input = format!("/case accept {decision} Local QA | {}", input.trim());
+                        *input = format!("/case accept {decision} Local QA | {}", input.trim());
                         case_note = None;
                     }
                     Input::Character(_)
@@ -586,7 +640,7 @@ impl Chat {
                 }
                 Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
                     panels = Panels::default();
-                    let answer = scoring_choice(&key, std::mem::take(&mut input));
+                    let answer = scoring_choice(&key, std::mem::take(input));
                     let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
                     result?;
                     view = "Local scoring";
@@ -606,7 +660,7 @@ impl Chat {
                     selected = 0;
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
-                        command = std::mem::take(&mut input);
+                        command = std::mem::take(input);
                     } else if matches!(key, Input::Send) && input.is_empty() {
                         command.push_str("/send");
                     } else if matches!(key, Input::Stop) {
@@ -635,6 +689,9 @@ impl Chat {
                                 }
                                 Ok(false) => return Ok(()),
                                 Err(error) => {
+                                    if reconnect::drop_class(&error).is_some() {
+                                        return Err(error);
+                                    }
                                     if cx.output == Output::Json {
                                         check_output(json_line(cx, &error))?;
                                     }
@@ -647,8 +704,9 @@ impl Chat {
                         }
                         "/feedback" if self.confirmation.is_none() => {
                             terminal.suspend();
-                            self.line(cx, command, feedback::run)?;
+                            let result = self.line(cx, command, feedback::run);
                             terminal.resume()?;
+                            result?;
                             continue;
                         }
                         _ => {}
@@ -663,7 +721,7 @@ impl Chat {
                             if input.is_empty() {
                                 self.prepare(cx)
                             } else {
-                                self.draft.prompt = std::mem::take(&mut input);
+                                self.draft.prompt = std::mem::take(input);
                                 self.edit(cx)
                             }
                         }
@@ -702,16 +760,19 @@ impl Chat {
                         }
                     });
                     if let Err(error) = result {
-                        if matches!(
-                            error.code.as_str(),
-                            "workbench_terminal_owner_lost"
-                                | "workbench_send_outcome_unknown"
-                                | "workbench_terminal_output"
-                        ) {
+                        if reconnect::drop_class(&error).is_some()
+                            || matches!(
+                                error.code.as_str(),
+                                "workbench_terminal_owner_unverified" | "workbench_terminal_output"
+                            )
+                        {
                             return Err(error);
                         }
                         if cx.output == Output::Json {
                             check_output(json_line(cx, &error))?;
+                        }
+                        if error.code == crate::workbench::broker::BUSY {
+                            self.scope.report_busy();
                         }
                         detail = format!("{}\n{text}", error.message);
                         view = "Workbench response";
@@ -970,7 +1031,7 @@ impl Chat {
                     Outcome::SkillRefused { skill_error } => {
                         Err(crate::agents::skills::error_line(skill_error))
                     }
-                    _ => Err(owner_lost()),
+                    _ => Err(invalid_owner_reply()),
                 }
             }
             "/clients" if arg.is_empty() => show_value(cx, &crate::workbench::client_routes()),
@@ -1342,7 +1403,7 @@ impl Chat {
             ..
         } = self.exchange(request)?
         else {
-            return Err(owner_lost());
+            return Err(invalid_owner_reply());
         };
         if cx.output == Output::Json {
             check_output(json_line(
@@ -1428,7 +1489,7 @@ impl Chat {
         })?;
         let click = id()?;
         let packet = review.packet.packet_id();
-        let request = to_raw_value(&review.packet).map_err(|_| owner_lost())?;
+        let request = to_raw_value(&review.packet).map_err(|_| invalid_owner_reply())?;
         let claim =
             Request::WorkbenchAdmissionClaim(Box::new(WorkbenchAdmissionControl::Prepared {
                 conversation_id: self.conversation,
@@ -1465,7 +1526,7 @@ impl Chat {
                     "/send to send anyway, or /preview to refresh preview."
                 ));
             }
-            _ => return Err(owner_lost()),
+            _ => return Err(invalid_owner_reply()),
         }
         let recording_gap = self.owner.take_recording_refusal();
         let Outcome::Turn { turn } = self
@@ -1479,9 +1540,14 @@ impl Chat {
                 edit_mode: review.binding.effective_edit_mode,
                 allow_subagents: review.allow_subagents,
             })))
-            .map_err(|error| unknown_if_active(error, true))?
+            .map_err(|mut error| {
+                if error.code == crate::workbench::broker::BUSY {
+                    error.message = "The Workbench service is busy. Send may have started. Check the turn before sending again.".into();
+                }
+                unknown_if_active(error, true)
+            })?
         else {
-            return Err(unknown_if_active(owner_lost(), true));
+            return Err(unknown_if_active(invalid_owner_reply(), true));
         };
         self.pending.clear();
         self.children.clear();
@@ -1542,7 +1608,7 @@ impl Chat {
                 self.children.insert(child.child_id, (*child).clone());
                 show_value(cx, &child)
             }
-            _ => Err(owner_lost()),
+            _ => Err(invalid_owner_reply()),
         }
     }
 
@@ -1574,7 +1640,7 @@ impl Chat {
         })?;
         if !matches!(&reply, Outcome::PermissionRelayed { permission_id } if *permission_id == permission)
         {
-            return Err(owner_lost());
+            return Err(invalid_owner_reply());
         }
         self.pending.remove(&permission);
         if cx.output == Output::Json {
@@ -1584,13 +1650,13 @@ impl Chat {
     }
 
     fn check_turn(&self, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
-        let active = self.active.as_ref().ok_or_else(owner_lost)?;
+        let active = self.active.as_ref().ok_or_else(invalid_owner_reply)?;
         if Some(turn.receipt.owner_id) != self.owner_id()
             || turn.receipt.conversation_id != self.conversation
             || turn.receipt.click_id != active.click
             || turn.receipt.packet_id != active.packet
         {
-            return Err(owner_lost());
+            return Err(invalid_owner_reply());
         }
         Ok(())
     }
@@ -1611,7 +1677,7 @@ impl Chat {
             gap,
         } = &reply
         else {
-            return Err(owner_lost());
+            return Err(invalid_owner_reply());
         };
         self.check_turn(turn)?;
         if let Some(activity) = &mut self.turn_activity {
@@ -1680,7 +1746,7 @@ impl Chat {
             self.exchange(Request::WorkbenchAdmissionClaim(Box::new(request)))?,
             Outcome::WorkbenchAdmissionRevoked {}
         ) {
-            return Err(owner_lost());
+            return Err(invalid_owner_reply());
         }
         self.search.invalidate();
         self.turn_activity = None;
@@ -2075,7 +2141,8 @@ fn render_preview(
         "Local omissions: {}",
         serde_json::to_string(&receipt.omissions).map_err(|_| output_error())?
     ))?;
-    let attachment = std::str::from_utf8(request.attachment_bytes()).map_err(|_| owner_lost())?;
+    let attachment =
+        std::str::from_utf8(request.attachment_bytes()).map_err(|_| invalid_owner_reply())?;
     console_write(writeln!(
         output,
         "Attachment ({} of {} UTF-8 bytes, SHA-256 {}):\n{}\nUse /send to confirm this preview.",
@@ -2242,7 +2309,14 @@ fn owner_error(code: &str, message: &str) -> ErrorLine {
     ErrorLine::new(ExitClass::Refused, code, false, message)
 }
 
-fn owner_lost() -> ErrorLine {
+fn invalid_owner_reply() -> ErrorLine {
+    owner_error(
+        "workbench_terminal_owner_unverified",
+        "The reply did not match the verified terminal owner or request.",
+    )
+}
+
+fn channel_lost() -> ErrorLine {
     owner_error(
         "workbench_terminal_owner_lost",
         "The verified terminal owner channel closed.",

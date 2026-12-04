@@ -93,6 +93,8 @@ The same-user local transport between `airk` and its clients:
   control, query and session protocols.
 - `control`: one framed I1 control request per connection with bounded
   deadlines, the `registry_busy` retry window and the Health identity check.
+  EOF before the control response carries `UnexpectedEof` so callers can
+  distinguish a disconnected service from an invalid response or identity.
   The request is written and the response read under the method's own
   frame budgets (`ControlMethod::request_frame_budget` and
   `response_frame_budget`, contracts §2.8; 64 KiB unless the method declares

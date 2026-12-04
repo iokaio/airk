@@ -103,6 +103,23 @@ async fn console_refuses_stale_passages_after_live_publication_and_catalog_chang
         Ok(())
     }
     ready(&mut terminal, &exchange, "publication").await?;
+    let ControlResponse::Logs { page } =
+        request(&fixture.control, ControlMethod::Logs { limit: 32 }).await?
+    else {
+        anyhow::bail!("disposable service connection diagnostics unavailable")
+    };
+    let owner_drops: Vec<_> = page
+        .records
+        .iter()
+        .filter(|row| {
+            row.kind == airk_core::service_logs::LogKind::ConnectionFailed
+                && row.code.as_deref() == Some("owner_channel_disconnected")
+        })
+        .collect();
+    ensure!(
+        matches!(owner_drops.as_slice(), [row] if row.count == 1 && row.job.is_none() && row.project.is_none()),
+        "expected one content-free owner disconnect diagnostic"
+    );
     let project = fixture.registrations[2].binding;
     let response = request(
         &fixture.control,

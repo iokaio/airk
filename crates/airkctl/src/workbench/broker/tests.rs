@@ -351,3 +351,104 @@ fn window_observation_must_match_digest_revision_and_member_sets() {
     other.selection.owner = SelectionOwnerKind::Admin;
     assert!(!grant.matches(&other));
 }
+
+#[test]
+fn delayed_prepare_is_busy_and_a_disconnected_owner_is_lost() {
+    use airk_core::workbench_owner::WorkbenchPrepareTurn;
+    let (grant, captured_scope) = scope();
+    let prepare = Request::PrepareTurn(Box::new(WorkbenchPrepareTurn {
+        conversation_id: id(11),
+        viewed_revision: id(4),
+        captured_scope,
+        preview_binding: None,
+        adapter_id: "codex".into(),
+        working_directory: ".".into(),
+        history: History::Fresh,
+        turn_kind: TurnKind::Work,
+        edit_mode: EditMode::ReadOnly,
+        permission_revision: None,
+        draft: TurnDraft {
+            revision: id(4),
+            read_scope_id: grant.identity,
+            destination: "fixture".into(),
+            prompt: "review".into(),
+            context_enabled: false,
+            attachment_budget_bytes: None,
+            history: Vec::new(),
+            skill: None,
+            evidence: Vec::new(),
+        },
+    }));
+    let (input, requests) = mpsc::sync_channel(2);
+    let output = Arc::new(Mutex::new(Replies::default()));
+    let mut broker = Broker {
+        host: Some(Host {
+            child: None,
+            input: Some(input),
+            output: output.clone(),
+        }),
+        owner: Some(id(7)),
+        ..Default::default()
+    };
+    assert!(matches!(broker.relay(prepare, Instant::now()), Err(BUSY)));
+    assert!(matches!(
+        refused(BUSY),
+        Outcome::Refused {
+            retryable: true,
+            ..
+        }
+    ));
+    assert_eq!(broker.owner, Some(id(7)));
+    let late = requests.try_recv().expect("Prepare reached the same relay");
+    // An undelivered request is a capacity refusal, never a reply timeout or disconnect.
+    let host = broker.host.as_ref().unwrap();
+    let first = host.write(Request::RenewOwner {}, None).unwrap();
+    let second = host.write(Request::RenewOwner {}, None).unwrap();
+    assert!(matches!(
+        host.write(Request::RenewOwner {}, None),
+        Err(CAPACITY)
+    ));
+    for receiver in [first, second] {
+        let frame = requests.try_recv().unwrap();
+        output
+            .lock()
+            .unwrap()
+            .pending
+            .remove(&frame.id)
+            .unwrap()
+            .send(Outcome::OwnerRenewed { lease_ms: 30_000 })
+            .unwrap();
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Outcome::OwnerRenewed { .. })
+        ));
+    }
+    let route = output
+        .lock()
+        .unwrap()
+        .pending
+        .remove(&late.id)
+        .expect("late reply retains its own route");
+    assert!(route.send(refused("fixture_late_reply")).is_err());
+    let peer = std::thread::spawn(move || {
+        let renew = requests.recv().unwrap();
+        output
+            .lock()
+            .unwrap()
+            .pending
+            .remove(&renew.id)
+            .unwrap()
+            .send(Outcome::OwnerRenewed { lease_ms: 30_000 })
+            .unwrap();
+    });
+    assert!(matches!(
+        broker.relay(Request::RenewOwner {}, Instant::now() + DEADLINE),
+        Ok(Outcome::OwnerRenewed { .. })
+    ));
+    peer.join().unwrap();
+    assert!(matches!(
+        broker.relay(Request::RenewOwner {}, Instant::now() + DEADLINE),
+        Err(LOST)
+    ));
+    assert!(broker.host.is_none() && broker.owner.is_none());
+}

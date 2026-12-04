@@ -304,3 +304,31 @@ fn current_private_import_preserves_directory_and_cannot_become_public_managemen
     assert!(serde_json::from_value::<airk_core::arbiter::ManagementRequest>(serde_json::json!({"operation":"import_device","expected_revision":7,"profile":"1111111111111111111111111111111111111111111111111111111111111111","directory":directory})).is_err());
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_service_response_preserves_the_disconnect_class() -> Result<()> {
+    let (mut client, mut peer) = tokio::io::duplex(4096);
+    let read = tokio::spawn(async move {
+        exchange_once(
+            &mut client,
+            &request(),
+            65536,
+            65536,
+            Duration::from_secs(5),
+            None,
+        )
+        .await
+    });
+    let received: Option<ControlRequest> =
+        local_ipc::read_message(&mut peer, Duration::from_secs(1)).await?;
+    assert!(matches!(received.unwrap().method, ControlMethod::Resources));
+    drop(peer);
+    let Err(error) = read.await? else {
+        anyhow::bail!("a closed peer returned a control response");
+    };
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+    Ok(())
+}

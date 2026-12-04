@@ -1225,7 +1225,14 @@ fn canonical_control(
             | ControlMethod::HandoffPublish { .. }
             | ControlMethod::ExplorerHandoff { .. }) => {
                 let dispatched = match state.windows.lock() {
-                    Ok(mut windows) => windows.dispatch(&method),
+                    Ok(mut windows) => windows.dispatch_reporting(&method, |class| {
+                        state.log.record_code(
+                            airk_core::service_logs::LogKind::ConnectionFailed,
+                            None,
+                            None,
+                            Some(class.log_code()),
+                        );
+                    }),
                     Err(_) => None,
                 };
                 match dispatched {

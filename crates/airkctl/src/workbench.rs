@@ -57,6 +57,8 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         airk_core::workbench_admission::PUBLICATION_UNVERIFIED => {
             "Could not confirm the selected indexes are current. Try again."
         }
+        broker::BUSY => "The Workbench service is busy. Try again.",
+        broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
         "workbench_codex_startup_unavailable" => {
             "Codex did not finish starting. Check the CLI before sending again."
@@ -678,7 +680,7 @@ impl SettingsRecordClass {
     }
 }
 
-#[derive(clap::Args)]
+#[derive(Clone, clap::Args)]
 pub(crate) struct ConsoleOptions {
     /// Explicitly open the interactive terminal console.
     #[arg(long, conflicts_with = "web")]

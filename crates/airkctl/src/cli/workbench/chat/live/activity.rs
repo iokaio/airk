@@ -49,7 +49,7 @@ impl TurnActivity {
             || receipt.read_scope_id != review.read_binding.scope.selection.scope_identity
             || receipt.read_scope_id != review.packet.read_scope_id()
         {
-            return Err(super::owner_lost());
+            return Err(super::invalid_owner_reply());
         }
         let context = packet_summary(&review.packet, review.receipt.included_item_ids.len())?;
         Ok(Self {
@@ -69,7 +69,7 @@ impl TurnActivity {
         if snapshot.receipt != self.snapshot.receipt
             || snapshot.receipt.packet_sha256 != self.digest
         {
-            return Err(super::owner_lost());
+            return Err(super::invalid_owner_reply());
         }
         (*self.snapshot).clone_from(snapshot);
         Ok(())
@@ -295,17 +295,17 @@ impl TurnActivity {
 fn packet_summary(packet: &super::TurnRequest, count: usize) -> Result<String, ErrorLine> {
     let mut names = Vec::new();
     if !packet.attachment_bytes().is_empty() {
-        let attachment: serde_json::Value =
-            serde_json::from_slice(packet.attachment_bytes()).map_err(|_| super::owner_lost())?;
+        let attachment: serde_json::Value = serde_json::from_slice(packet.attachment_bytes())
+            .map_err(|_| super::invalid_owner_reply())?;
         let items = attachment["items"]
             .as_array()
-            .ok_or_else(super::owner_lost)?;
+            .ok_or_else(super::invalid_owner_reply)?;
         if items.len() != count {
-            return Err(super::owner_lost());
+            return Err(super::invalid_owner_reply());
         }
         for item in items {
-            let origin: EvidenceOrigin =
-                serde_json::from_value(item["origin"].clone()).map_err(|_| super::owner_lost())?;
+            let origin: EvidenceOrigin = serde_json::from_value(item["origin"].clone())
+                .map_err(|_| super::invalid_owner_reply())?;
             names.push(match origin {
                 EvidenceOrigin::Source(source) => source
                     .source_relative_path
@@ -317,7 +317,7 @@ fn packet_summary(packet: &super::TurnRequest, count: usize) -> Result<String, E
             });
         }
     } else if count != 0 {
-        return Err(super::owner_lost());
+        return Err(super::invalid_owner_reply());
     }
     let suffix = if names.is_empty() {
         String::new()

@@ -186,6 +186,7 @@ pub(super) struct WindowPlane {
     registrar: Option<SelectionRegistrar>,
     /// Open windows in opening order (W5 lists them in this order).
     windows: Vec<Window>,
+    last_report: std::collections::BTreeMap<airk_core::service::WindowConnectionClass, u64>,
 }
 
 impl WindowPlane {
@@ -213,6 +214,7 @@ impl WindowPlane {
             }),
             registrar: None,
             windows: Vec::new(),
+            last_report: Default::default(),
         }
     }
 
@@ -233,6 +235,32 @@ impl WindowPlane {
     #[cfg(test)]
     pub(super) fn handle(&mut self, method: &ControlMethod) -> Option<ControlResponse> {
         self.dispatch(method).map(|(response, _dropped)| response)
+    }
+
+    /// A diagnostic never participates in lease validation or grant decisions.
+    pub(super) fn dispatch_reporting(
+        &mut self,
+        method: &ControlMethod,
+        record: impl FnOnce(airk_core::service::WindowConnectionClass),
+    ) -> Option<(ControlResponse, Dropped)> {
+        let outcome = self.dispatch(method)?;
+        if let ControlMethod::WindowRenew {
+            connection_class: Some(class),
+            ..
+        } = method
+            && matches!(outcome.0, ControlResponse::WindowRenewed { .. })
+        {
+            let now = (self.clock)();
+            if self
+                .last_report
+                .get(class)
+                .is_none_or(|at| now.saturating_sub(*at) >= TTL_MS)
+            {
+                self.last_report.insert(*class, now);
+                record(*class);
+            }
+        }
+        Some(outcome)
     }
 
     /// Answers the ten window-plane methods; `None` for every other method.
@@ -265,7 +293,9 @@ impl WindowPlane {
                 label,
                 owner_pid: _,
             } => self.open(label, now),
-            M::WindowRenew { window_id, lease } => self.renew(window_id, lease, now),
+            M::WindowRenew {
+                window_id, lease, ..
+            } => self.renew(window_id, lease, now),
             M::WindowClose { window_id, lease } => self.close(window_id, lease, now, &mut dropped),
             M::WindowScopeGrant {
                 window_id,
@@ -1005,6 +1035,7 @@ mod tests {
         call(
             plane,
             ControlMethod::WindowRenew {
+                connection_class: None,
                 window_id: window.0,
                 lease: window.1,
             },
@@ -1065,6 +1096,71 @@ mod tests {
         let clock = Arc::new(AtomicU64::new(0));
         let plane = fixture_plane(INSTANCE_1, &clock);
         (clock, plane)
+    }
+
+    #[test]
+    fn connection_reporting_requires_a_valid_live_lease_and_is_rate_limited() {
+        use airk_core::service::WindowConnectionClass as Class;
+        let (clock, mut plane) = new_plane();
+        let (id, lease) = open(&mut plane, "test");
+        let mut recorded = Vec::new();
+        let mut renew = |id, lease, connection_class| {
+            plane
+                .dispatch_reporting(
+                    &ControlMethod::WindowRenew {
+                        window_id: id,
+                        lease,
+                        connection_class,
+                    },
+                    |class| recorded.push(class),
+                )
+                .unwrap()
+                .0
+        };
+        assert!(matches!(
+            renew(
+                id,
+                WindowLease::from_bytes([0; 32]),
+                Some(Class::OwnerReplyTimeout)
+            ),
+            ControlResponse::Failure { .. }
+        ));
+        assert!(matches!(
+            renew(
+                Incarnation::from_bytes([0; 16]),
+                lease.clone(),
+                Some(Class::OwnerReplyTimeout)
+            ),
+            ControlResponse::Failure { .. }
+        ));
+        assert!(matches!(
+            renew(id, lease.clone(), None),
+            ControlResponse::WindowRenewed { .. }
+        ));
+        for class in [
+            Class::OwnerReplyTimeout,
+            Class::OwnerReplyTimeout,
+            Class::OwnerChannelDisconnected,
+            Class::ServiceChannelDisconnected,
+        ] {
+            assert!(matches!(
+                renew(id, lease.clone(), Some(class)),
+                ControlResponse::WindowRenewed { .. }
+            ));
+        }
+        clock.store(TTL_MS + 1, Ordering::SeqCst);
+        assert!(matches!(
+            renew(id, lease, Some(Class::OwnerReplyTimeout)),
+            ControlResponse::Failure { .. }
+        ));
+        assert_eq!(
+            recorded,
+            [
+                Class::OwnerReplyTimeout,
+                Class::OwnerChannelDisconnected,
+                Class::ServiceChannelDisconnected
+            ]
+        );
     }
 
     #[test]

@@ -27,6 +27,7 @@ pub(super) struct Scope {
     grant: Option<GrantedScope>,
     selection_arguments: Map<String, Value>,
     renew_at: Instant,
+    last_busy_report: Option<Instant>,
 }
 
 impl Scope {
@@ -40,6 +41,7 @@ impl Scope {
             grant: None,
             selection_arguments: Map::new(),
             renew_at,
+            last_busy_report: None,
         }
     }
 
@@ -119,6 +121,7 @@ impl Scope {
                 ("member_availability".into(), "report".into()),
             ]),
             renew_at: next_renew(ttl_ms),
+            last_busy_report: None,
         };
         let response = scope.request(ControlMethod::WindowScopeGrant {
             window_id,
@@ -311,6 +314,41 @@ impl Scope {
         Ok(binding)
     }
 
+    pub(super) fn live_reconnect_scope(
+        &self,
+        control: &std::path::Path,
+    ) -> Result<Option<SelectedScopeObservation>, ErrorLine> {
+        let health = crate::service::request(control, ControlMethod::Health, VERSION)?;
+        let ControlResponse::Health { observation } = health else {
+            return Err(crate::service::refusal(&health));
+        };
+        if observation.instance != self.instance {
+            return Ok(None);
+        }
+        match self.request(ControlMethod::WindowRenew {
+            window_id: self.window,
+            lease: self.lease.clone(),
+            connection_class: None,
+        })? {
+            ControlResponse::WindowRenewed { .. } => self.observe().map(Some),
+            ControlResponse::Failure { code } if code == "window_unknown" => Ok(None),
+            other => Err(crate::service::refusal(&other)),
+        }
+    }
+
+    pub(super) fn report_busy(&mut self) {
+        let now = Instant::now();
+        if self
+            .last_busy_report
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(30))
+        {
+            self.last_busy_report = Some(now);
+            let _ = self.report_connection(Some(
+                airk_core::service::WindowConnectionClass::OwnerReplyTimeout,
+            ));
+        }
+    }
+
     pub fn renewal_due(&self) -> bool {
         Instant::now() >= self.renew_at
     }
@@ -319,9 +357,17 @@ impl Scope {
         if Instant::now() < self.renew_at {
             return Ok(());
         }
+        self.report_connection(None)
+    }
+
+    pub(super) fn report_connection(
+        &mut self,
+        connection_class: Option<airk_core::service::WindowConnectionClass>,
+    ) -> Result<(), ErrorLine> {
         let response = self.request(ControlMethod::WindowRenew {
             window_id: self.window,
             lease: self.lease.clone(),
+            connection_class,
         })?;
         let ControlResponse::WindowRenewed { ttl_ms } = response else {
             return Err(crate::service::refusal(&response));

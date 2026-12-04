@@ -490,3 +490,48 @@ fn scoring_download_requires_run_after_entering_the_offer_answer() {
         "Download"
     );
 }
+
+#[test]
+fn reconnect_restores_only_local_composer_in_the_newly_admitted_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let ident = |byte| Incarnation::from_bytes([byte; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: ident(1),
+        conversation_id: ident(2),
+        click_id: ident(3),
+        sequence: 1,
+    };
+    let mut old = console_with_active_turn(temp.path(), &cursor, ident(4));
+    let mut fresh = console_with_active_turn(temp.path(), &cursor, ident(5));
+    fresh.active = None;
+    fresh.conversation = ident(6);
+    fresh.draft.revision = ident(7);
+    old.confirmation = Some(ident(8));
+    old.search.query = "contract clause".into();
+    old.draft.prompt = "a typed draft".into();
+    let sources: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-core/tests/fixtures/workbench_packet/cases-v1.json"
+    )))
+    .unwrap();
+    let item: EvidenceDraft = serde_json::from_value(
+        serde_json::json!({"id":ident(9),"origin":sources["origin"],"lines":null,
+        "original_text":"retained excerpt","edit":"original","removed":false,"pinned":true}),
+    )
+    .unwrap();
+    old.draft.evidence.push(item);
+    let correct = fresh.draft.read_scope_id;
+    fresh.draft.read_scope_id = "ff".repeat(32).parse().unwrap();
+    assert!(old.restore_local(&mut fresh).is_err());
+    assert!(fresh.draft.evidence.is_empty());
+    fresh.draft.read_scope_id = correct;
+    old.restore_local(&mut fresh).unwrap();
+    assert_eq!(fresh.search.query, "contract clause");
+    assert_eq!(fresh.draft.prompt, "a typed draft");
+    assert_eq!(fresh.draft.evidence[0].id, ident(9));
+    assert!(fresh.draft.evidence[0].pinned);
+    assert_eq!(fresh.draft.revision, ident(7));
+    assert_eq!(fresh.conversation, ident(6));
+    assert!(fresh.review.is_none() && fresh.confirmation.is_none() && fresh.active.is_none());
+    assert!(fresh.search.binding.is_none() && fresh.pending.is_empty());
+}

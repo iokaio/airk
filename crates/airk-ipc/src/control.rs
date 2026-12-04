@@ -408,7 +408,13 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         };
         local_ipc::read_message_limited(stream, read_budget, response_budget)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("service disconnected before control response"))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "service disconnected before control response",
+                )
+                .into()
+            })
     };
     if let Some(deadline) = original_deadline {
         tokio::time::timeout_at(deadline, exchange)
