@@ -155,6 +155,7 @@ struct Chat {
     turn_activity: Option<activity::TurnActivity>,
     decision: decisions::DecisionReview,
     search: search::SearchPage,
+    unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     screen: Option<EvidenceDraft>,
     working_directory: String,
     folder_name: Option<String>,
@@ -274,6 +275,7 @@ impl Chat {
             turn_activity: None,
             decision: Default::default(),
             search: search::SearchPage::default(),
+            unverified: Default::default(),
             screen: None,
             working_directory,
             folder_name,
@@ -321,6 +323,7 @@ impl Chat {
             };
         }
         let mut observed_binding = Some(initial_binding);
+        let mut reported_grant_refusal = None;
         let mut selected = 0usize;
         let mut raw = false;
         let mut filter: Option<String> = None;
@@ -356,7 +359,20 @@ impl Chat {
                 }
             }
             let palette = filter.as_deref().map(Panels::palette);
-            let display = palette.as_ref().unwrap_or(&panels);
+            let observed_panels = match view {
+                "Search" if self.search.binding.is_some() => {
+                    Some(Panels::search(&self.search, &self.unverified))
+                }
+                "Turn activity" => self
+                    .turn_activity
+                    .as_ref()
+                    .map(activity::TurnActivity::panels),
+                _ => None,
+            };
+            let display = palette
+                .as_ref()
+                .or(observed_panels.as_ref())
+                .unwrap_or(&panels);
             selected = selected.min(display.choices.len().saturating_sub(1));
             let rows;
             let body = if palette.is_some() || (!raw && !display.label.is_empty()) {
@@ -429,15 +445,31 @@ impl Chat {
                 {
                     return Err(error.clone());
                 }
-                let changed = observed_binding.as_ref().and_then(|old| match &current {
-                    Ok(new) => old.verify_scope(new).err(),
+                let changed = match &current {
+                    Ok(new) => observed_binding
+                        .as_ref()
+                        .and_then(|old| old.verify_scope(new).err()),
                     Err(err)
                         if err.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
                     {
-                        None
+                        self.scope.live_read_grant().err()
                     }
                     Err(err) => Some(err.clone()),
-                });
+                };
+                // A revoked window stays unusable. Report the transition once so the
+                // person can still operate local commands or explicitly reopen the project.
+                let changed = match changed {
+                    Some(error) if reported_grant_refusal.as_ref() == Some(&error.code) => None,
+                    Some(error) => {
+                        reported_grant_refusal = Some(error.code.clone());
+                        Some(error)
+                    }
+                    None => {
+                        reported_grant_refusal = None;
+                        self.observe_read_status(current.as_ref().ok());
+                        None
+                    }
+                };
                 observed_binding = current.ok();
                 if let Some(error) = changed {
                     // Closing an active owner also settles its children and pending permissions.
@@ -789,7 +821,7 @@ impl Chat {
                     } else {
                         panels = match next {
                             "Search" if self.search.binding.is_some() => {
-                                Panels::search(&self.search)
+                                Panels::search(&self.search, &self.unverified)
                             }
                             "Outgoing preview" if terminal::color_mode() => Panels::preview(self),
                             "Turn activity" => self
@@ -1243,7 +1275,22 @@ impl Chat {
                 _ => return Err(evidence_usage()),
             }
         }
-        self.edit(cx)
+        match self.edit(cx) {
+            Err(error)
+                if verb == "add"
+                    && self.search.passage(data).is_some()
+                    && error.code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED =>
+            {
+                self.check_search_scope()?;
+                self.observe_read_status(None);
+                self.confirmation = None;
+                console_write(writeln!(
+                    cx.io.stderr,
+                    "Evidence added with its recorded revision. Could not verify sources. Press F5 to preview."
+                ))
+            }
+            outcome => outcome,
+        }
     }
 
     fn read_records(&self, cx: &mut Context, cursor: &str) -> Result<(), ErrorLine> {
@@ -1770,6 +1817,7 @@ impl Chat {
         self.cases = Default::default();
         self.decision = Default::default();
         self.folder_name = self.scope.folder_name(&self.working_directory);
+        self.unverified.clear();
         self.screen = None;
         self.review = None;
         self.confirmation = None;
@@ -1788,6 +1836,23 @@ impl Chat {
         Ok(())
     }
 
+    fn observe_read_status(&mut self, current: Option<&search::SearchBinding>) {
+        self.unverified = current.map_or_else(
+            || {
+                self.scope
+                    .authority()
+                    .scope
+                    .into_iter()
+                    .flat_map(|g| g.selection.index_ids.iter().copied())
+                    .collect()
+            },
+            search::SearchBinding::unverified_members,
+        );
+        if let Some(activity) = &mut self.turn_activity {
+            activity.unverified.clone_from(&self.unverified);
+        }
+    }
+
     fn check_search_scope(&mut self) -> Result<(), ErrorLine> {
         let Some(binding) = &self.search.binding else {
             return Err(owner_error(
@@ -1795,10 +1860,7 @@ impl Chat {
                 "Search before selecting a passage.",
             ));
         };
-        let check = self
-            .scope
-            .search_binding()
-            .and_then(|current| binding.verify(&current));
+        let check = self.scope.confirm_read_scope(binding, &[]);
         if check.is_err() {
             self.search.invalidate();
         }
@@ -1827,7 +1889,7 @@ impl Chat {
                     )
                 })?;
             let binding = page.binding.as_ref().expect("read binds the search page");
-            binding.verify_page(&self.scope.search_binding()?)?;
+            self.scope.confirm_read_scope(binding, &page.passages)?;
             if continuing && let Some(previous) = previous {
                 previous.verify(binding)?;
             }

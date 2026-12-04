@@ -264,6 +264,108 @@ impl Scope {
         Ok(grant.selection.clone())
     }
 
+    /// Read the live W4 catalog, which does not open member publications.
+    fn grant_page(
+        &self,
+        grant: &GrantedScope,
+        cursor: Option<&str>,
+        expected: Option<&super::search::SearchBinding>,
+    ) -> Result<Value, ErrorLine> {
+        let [project] = grant.selection.project_ids.as_slice() else {
+            return Err(return_changed());
+        };
+        let mut args = serde_json::json!({"view":"indexes","project_id":project,"limit":32});
+        // Singleton discovery ordinarily returns the index's frozen observation.
+        // The indexes view with watch state reads the live catalog for singleton windows too.
+        if grant.selection.index_ids.len() == 1 {
+            args["include_watch"] = true.into();
+        }
+        if let Some(cursor) = cursor {
+            args["cursor"] = cursor.into();
+        }
+        let response = self.tool("airk_query_scope", super::native_arguments(args)?)?;
+        let ControlResponse::ToolResult { result } = response else {
+            return Err(crate::service::refusal(&response));
+        };
+        let body = super::super::super::native_body(&result);
+        if result["isError"] == true {
+            return Err(super::super::super::native_read_failure(&body));
+        }
+        let selected: SelectedScopeObservation =
+            serde_json::from_value(body["selection"].clone()).map_err(|_| scope_unavailable())?;
+        if body["schema"] != "airk.query-scope/1"
+            || body["view"] != "indexes"
+            || !grant.matches(&selected)
+            || expected.is_some_and(|binding| {
+                selected != binding.scope
+                    || body["scope_identity"] != serde_json::json!(binding.authority())
+            })
+        {
+            return Err(return_changed());
+        }
+        Ok(body.into_owned())
+    }
+
+    pub(super) fn confirm_read_scope(
+        &self,
+        binding: &super::search::SearchBinding,
+        passages: &[super::search::Passage],
+    ) -> Result<(), ErrorLine> {
+        let grant = self
+            .grant
+            .as_ref()
+            .filter(|g| g.matches(&binding.scope))
+            .ok_or_else(return_changed)?;
+        let mut pending: Vec<_> = passages.iter().collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor = None;
+        loop {
+            let page = self.grant_page(grant, cursor.as_deref(), Some(binding))?;
+            if pending.is_empty() {
+                return Ok(());
+            }
+            for row in page["items"].as_array().ok_or_else(scope_unavailable)? {
+                let member: airk_core::index_catalog::Membership =
+                    serde_json::from_value(row["membership"]["membership"].clone())
+                        .map_err(|_| scope_unavailable())?;
+                if row["index_id"] != serde_json::json!(member.index_id)
+                    || !grant.selection.project_ids.contains(&member.project_id)
+                    || !grant.selection.index_ids.contains(&member.index_id)
+                    || member.validate().is_err()
+                {
+                    return Err(scope_unavailable());
+                }
+                for passage in pending
+                    .iter()
+                    .filter(|p| p.origin.index_id == member.index_id)
+                {
+                    if !member.scope.iter().any(|atom| {
+                        atom.matches_canonical(
+                            passage.origin.source_root_id,
+                            &passage.origin.source_relative_path,
+                        )
+                    }) {
+                        return Err(outside_read_scope());
+                    }
+                }
+                pending.retain(|p| p.origin.index_id != member.index_id);
+            }
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let next = page["cursor"]
+                .as_str()
+                .filter(|s| seen.insert((*s).to_owned()))
+                .ok_or_else(outside_read_scope)?;
+            cursor = Some(next.to_owned());
+        }
+    }
+
+    pub(super) fn live_read_grant(&self) -> Result<(), ErrorLine> {
+        let grant = self.grant.as_ref().ok_or_else(return_changed)?;
+        self.grant_page(grant, None, None).map(drop)
+    }
+
     pub fn observe(&self) -> Result<SelectedScopeObservation, ErrorLine> {
         self.search_binding().map(|binding| binding.scope)
     }
@@ -394,6 +496,13 @@ pub(super) fn return_changed() -> ErrorLine {
     owner_error(
         "workbench_scope_changed",
         "The original window scope is no longer current. Reopen the project and select its indexes before searching again.",
+    )
+}
+
+fn outside_read_scope() -> ErrorLine {
+    owner_error(
+        "workbench_search_out_of_scope",
+        "The returned source is outside the live window grant.",
     )
 }
 

@@ -28,7 +28,8 @@ pub(super) struct TurnActivity {
     snapshot: Box<WorkbenchTurnSnapshot>,
     context: String,
     reply: String,
-    rows: Vec<PanelLine>,
+    rows: Vec<(Option<airk_core::index_catalog::IndexId>, PanelLine)>,
+    pub(super) unverified: std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
     pub revision_notice: Option<&'static str>,
     observed_page: bool,
     pub notices: String,
@@ -61,6 +62,7 @@ impl TurnActivity {
             revision_notice: None,
             reply: String::new(),
             rows: Vec::new(),
+            unverified: chat.unverified.clone(),
             notices: String::new(),
         })
     }
@@ -99,7 +101,11 @@ impl TurnActivity {
         if let Some(notice) = self.revision_notice {
             lines.push(PanelLine::text(notice));
         }
-        lines.extend(self.rows.iter().cloned());
+        lines.extend(self.rows.iter().map(|(index, row)| {
+            let mut row = row.clone();
+            row.could_not_verify |= index.is_some_and(|id| self.unverified.contains(&id));
+            row
+        }));
         if self.rows.is_empty() {
             lines.push(PanelLine::text(if self.observed_page {
                 "No recorded activity"
@@ -231,7 +237,10 @@ impl TurnActivity {
                     event
                 }
             };
-            rows.push(PanelLine::tagged(witness, summary));
+            let mut line = PanelLine::tagged(witness, summary);
+            line.could_not_verify = item.snapshot_status
+                == Some(airk_core::workbench_records::SnapshotStatus::CouldNotVerify);
+            rows.push((row.event.locator().map(|source| source.index_id), line));
             notices.extend(
                 row.gaps
                     .iter()
@@ -351,7 +360,7 @@ impl Chat {
         activity.notices.clear();
         activity.revision_notice = None;
         activity.observed_page = false;
-        activity.binding.verify(&self.scope.search_binding()?)?;
+        self.scope.confirm_read_scope(&activity.binding, &[])?;
         let Some(address) = &activity.snapshot.recording_address else {
             activity.notices = "Recording unavailable for this turn".into();
             return show_value(cx, &activity.notices);
@@ -378,7 +387,7 @@ impl Chat {
         let TrailQueryOutcome::Page(page) = result.result else {
             return Err(unavailable());
         };
-        activity.binding.verify(&self.scope.search_binding()?)?;
+        self.scope.confirm_read_scope(&activity.binding, &[])?;
         let result = activity.project(&page)?;
         show_value(cx, &result)
     }

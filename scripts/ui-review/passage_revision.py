@@ -159,9 +159,19 @@ def exercise(client, control, source, rendezvous):
         assert [row["status"] for row in refreshed_preview["evidence_warnings"]] == ["changed"]
         assert refreshed_preview["result"]["outcome"]["request"]["attachment_utf8"] == second["attachment_utf8"]
         wait_for(child, 120, "May be out of date", heading="Outgoing preview")
-        run("/excerpt 1", "Search again")
-        run("/evidence add 1", "Search before selecting a passage")
-        # A fresh canonical search can reuse only the retained query after invalidation.
+        recorded = json.loads(second["attachment_utf8"])["items"][0]
+        before_open = len(documents())
+        run("/excerpt 1", None)
+        reopened = await_receipt(
+            lambda rows: next((row for row in rows[before_open:] if "hit" in row and "origin" in row), None),
+            "The returned passage did not reopen after publication",
+        )
+        assert reopened["origin"] == recorded["origin"] and reopened["hit"]["text"] == recorded["text"]
+        before_add = len(documents())
+        run("/evidence add 1", None)
+        attached = await_receipt(lambda rows: ready(rows[before_add:]), "The returned passage was not added")
+        assert json.loads(attached["attachment_utf8"])["items"] == [recorded, recorded]
+        # Fresh Search may replace these retained rows only with a new native reply.
         refreshed = run("/search", "Indexed passages")
         if "Query: settlement" not in refreshed:
             raise ValueError("The original query was not retained across publication invalidation")
@@ -170,11 +180,10 @@ def exercise(client, control, source, rendezvous):
         run("/more", "Search before selecting a passage")
         rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
         failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
-        expected = ["workbench_preview_required", "workbench_search_revision_changed", "workbench_search_unavailable",
-                    "scoped_read_unavailable", "workbench_search_unavailable"]
+        expected = ["workbench_preview_required", "scoped_read_unavailable", "workbench_search_unavailable"]
         if failures != expected:
             raise ValueError("Unexpected refusal codes " + repr(failures))
-        (rendezvous / "scope-refusal.txt").write_text(failures[3], encoding="utf-8")
+        (rendezvous / "scope-refusal.txt").write_text(failures[1], encoding="utf-8")
         key(win32con.VK_F10)
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")

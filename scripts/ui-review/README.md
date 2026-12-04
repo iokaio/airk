@@ -28,7 +28,7 @@ For the search result and composer routes, the Edge capture stores the served HT
 
 ## Console publication and scope regression
 
-With the same paired CLI, run the I4 test named console_refuses_stale_passages_after_live_publication_and_catalog_changes. Its Win32 driver, passage_revision.py, confirms Send with the disposable fixture vendor and compares the received attachment and admission receipt to the frozen preview. A second confirmation waits for a new publication and must refuse without admitting a turn. Later actions also check that publication and catalog changes invalidate the prior Search selection. Three non-ignored console tests also exercise Search, excerpt, attachment and continuation through an I1 endpoint with controlled observations.
+With the same paired CLI, run the I4 test named console_refuses_stale_passages_after_live_publication_and_catalog_changes. Its Win32 driver, passage_revision.py, confirms Send with the disposable fixture vendor and compares the received attachment and admission receipt to the frozen preview. A second confirmation waits for a new publication, checks the snapshot warning and sends exactly the reviewed bytes after Send anyway. The driver reopens and attaches the original passage at its recorded revision, then checks that a revoked grant invalidates the Search selection. The I1 tests cover status deadlines, foreign roots, publication substitution and scope revocation.
 
 ## Workbench web role boards
 

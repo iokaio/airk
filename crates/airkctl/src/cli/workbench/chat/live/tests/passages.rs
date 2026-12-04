@@ -26,6 +26,17 @@ enum Change {
 const PROJECT: &str = "prj_11111111111111111111111111111111";
 const INDEX: &str = "idx_22222222222222222222222222222222";
 
+fn scope_listing(change: Change, arguments: &serde_json::Map<String, Value>) -> Value {
+    let selection = observation(change)["selection"].take();
+    let root = "src_33333333333333333333333333333333";
+    assert_eq!(arguments["view"], "indexes");
+    assert_eq!(arguments["project_id"], PROJECT);
+    assert_eq!(arguments["include_watch"], true);
+    json!({"schema":"airk.query-scope/1","view":"indexes","scope_identity":"ad".repeat(32),
+        "selection":selection,"items":[{"index_id":INDEX,"membership":{"membership":{
+            "index_id":INDEX,"project_id":PROJECT,"revision":1,"scope":[{"source_root_id":root,"kind":"subtree","path":"api"}]}}}],"cursor":null})
+}
+
 fn observation(change: Change) -> Value {
     let changed_scope = matches!(change, Change::Scope);
     let generation = if matches!(change, Change::Publication) {
@@ -50,7 +61,7 @@ fn observation(change: Change) -> Value {
     let member = match change {
         Change::Unobserved => json!({"index_id":INDEX,"state":"unobserved"}),
         Change::Unpublished => json!({"index_id":INDEX,"state":"unpublished"}),
-        _ => json!({"index_id":INDEX,"publication":publication}),
+        _ => json!({"index_id":INDEX,"state":"published","publication":publication}),
     };
     json!({"schema":"airk.combined-read/1","selection":{"identity":"ad".repeat(32),"project_ids":[PROJECT],
         "index_ids":[INDEX],"member_availability":"report","selection":{"owner":"window",
@@ -124,6 +135,17 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 } => {
                     assert!(matches!(selection, ToolSelection::Window { window_id, .. }
                         if window_id == Incarnation::from_bytes([2;16])));
+                    if tool == "airk_query_scope" {
+                        let state = *live.lock().unwrap();
+                        let result = if command == "/revoked" && matches!(state, Change::Scope) {
+                            json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
+                        } else {
+                            json!({"isError":false,"structuredContent":scope_listing(state, &arguments)})
+                        };
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
+                    }
                     assert_eq!(arguments["project_ids"], json!([PROJECT]));
                     assert_eq!(arguments["index_ids"], json!([INDEX]));
                     assert_eq!(arguments["member_availability"], "report");
@@ -132,7 +154,38 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                     } else {
                         assert_eq!(tool, "airk_status");
                     }
-                    json!({"isError":false,"structuredContent":observation(*live.lock().unwrap())})
+                    if command == "/timeout"
+                        && tool == "airk_status"
+                        && matches!(*live.lock().unwrap(), Change::Unobserved)
+                    {
+                        let result = json!({"isError":true,"structuredContent":{"error":{
+                            "code":"member_deadline_exhausted","retryable":true}}});
+                        write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
+                            .await?;
+                        continue;
+                    }
+                    let mut body = observation(*live.lock().unwrap());
+                    if matches!(command, "/alias" | "/wrong-alias") && tool == "airk_search" {
+                        let alias = if command == "/alias" {
+                            "shared"
+                        } else {
+                            "other"
+                        };
+                        body["members"][0]["result"]["hits"][0]["citation"]["path"] =
+                            json!(format!("@{alias}/api/relationship.ts"));
+                        body["members"][0]["result"]["source_verification"] = json!({
+                            "references":[{"result_pointer":"/hits/0/citation","source_id":"source-1"}],
+                            "sources":[{"id":"source-1","path":"@shared/api/relationship.ts",
+                                "source_relative_path":"api/relationship.ts","source_root_id":"src_33333333333333333333333333333333"}]});
+                    }
+                    if command == "/wrong-binding" && tool == "airk_search" {
+                        body["publication_vector"]["authority"] = json!("ce".repeat(32));
+                    }
+                    if command == "/foreign" && tool == "airk_search" {
+                        body["ranking"][0]["origin"]["source_root_id"] =
+                            json!("src_44444444444444444444444444444444");
+                    }
+                    json!({"isError":false,"structuredContent":body})
                 }
                 ControlMethod::WorkbenchScoring { .. } | ControlMethod::WindowClose { .. } => {
                     Value::Null
@@ -182,8 +235,23 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             output: Output::Json,
             io: &mut streams,
         };
-        chat.line(&mut cx, "/search settlement".into(), |_| unreachable!())
-            .unwrap();
+        let initial = chat.line(&mut cx, "/search settlement".into(), |_| unreachable!());
+        if command == "/wrong-binding" {
+            assert_eq!(initial.unwrap_err().code, "workbench_scope_changed");
+            assert!(chat.search.passages.is_empty());
+            return;
+        }
+        if command == "/wrong-alias" {
+            assert_eq!(initial.unwrap_err().code, "workbench_search_unavailable");
+            assert!(chat.search.passages.is_empty());
+            return;
+        }
+        if command == "/foreign" {
+            assert_eq!(initial.unwrap_err().code, "workbench_search_out_of_scope");
+            assert!(chat.search.passages.is_empty() && chat.draft.evidence.is_empty());
+            return;
+        }
+        initial.unwrap();
         assert_eq!(chat.search.passages.len(), 1);
         assert!(chat.search.binding.is_some() && chat.search.cursor.is_some());
         assert_eq!(chat.search.query, "settlement");
@@ -218,15 +286,61 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             return;
         }
         *head.lock().unwrap() = change;
-        if matches!(change, Change::None) {
+        if command == "/revoked" {
+            let revoked = chat
+                .line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(revoked.code, "scoped_read_unavailable");
+            assert!(chat.search.passages.is_empty() && chat.draft.evidence.is_empty());
+            return;
+        }
+        if command == "/retain" {
+            let observation = search::SearchBinding::read(&observation(change)).unwrap();
+            chat.observe_read_status(Some(&observation));
+            if matches!(change, Change::Unobserved) {
+                assert!(
+                    chat.search
+                        .coverage_with(&chat.unverified)
+                        .contains("Contracts · could not verify")
+                );
+            }
+            // A whole status deadline marks the member, and the catalog owner still verifies the grant.
+            chat.observe_read_status(None);
+            assert!(
+                chat.search
+                    .coverage_with(&chat.unverified)
+                    .contains("Contracts · could not verify")
+            );
+        }
+        if command == "/timeout" {
+            chat.active = None;
+            let Err(deadline) = chat.scope.search_binding() else {
+                panic!("expected a status deadline")
+            };
+            assert_eq!(
+                deadline.code,
+                airk_core::workbench_admission::PUBLICATION_UNVERIFIED
+            );
+            chat.scope.live_read_grant().unwrap();
+            chat.observe_read_status(None);
+        }
+        if matches!(change, Change::None) || matches!(command, "/retain" | "/timeout") {
             chat.line(&mut cx, "/excerpt 1".into(), |_| unreachable!())
                 .unwrap();
             chat.line(&mut cx, "/evidence add 1".into(), |_| unreachable!())
                 .unwrap();
+            if command == "/timeout" {
+                assert!(chat.review.is_none() && chat.confirmation.is_none());
+                assert!(
+                    chat.search
+                        .coverage_with(&chat.unverified)
+                        .contains("could not verify")
+                );
+            }
             let item = &chat.draft.evidence[0];
             assert_eq!(
                 serde_json::to_value(&item.origin).unwrap(),
-                observation(change)["ranking"][0]["origin"]
+                observation(Change::None)["ranking"][0]["origin"]
             );
             assert_eq!(item.original_text, "ledger.lookup('settlement')");
             assert_eq!(item.lines.as_ref().unwrap().first, 1);
@@ -279,6 +393,23 @@ fn ranked_origins_must_belong_to_the_selected_project_and_member_publication() {
     let mut stale = observation(Change::None);
     stale["publication_vector"] = observation(Change::Publication)["publication_vector"].take();
     assert!(search::SearchPage::read("settlement", &stale).is_none());
+    let mut substituted = observation(Change::None);
+    substituted["members"][0]["result"]["hits"][0]["citation"]["path"] = json!("api/other.ts");
+    assert!(search::SearchPage::read("settlement", &substituted).is_none());
+}
+
+#[test]
+fn an_unobserved_status_overrides_an_earlier_observed_absence_in_coverage() {
+    let mut absent = observation(Change::Unpublished);
+    absent["ranking"] = json!([]);
+    absent["members"][0]["is_error"] = json!(true);
+    absent["members"][0]["result"] = json!({"error":{"code":"read_failed"}});
+    let page = search::SearchPage::read("settlement", &absent).unwrap();
+    assert!(page.coverage.contains("Contracts · unpublished"));
+    let current = search::SearchBinding::read(&observation(Change::Unobserved)).unwrap();
+    let shown = page.coverage_with(&current.unverified_members());
+    assert!(shown.contains("Contracts · could not verify"));
+    assert!(!shown.contains("unpublished"));
 }
 
 #[test]
@@ -309,11 +440,21 @@ async fn changed_scope_disposes_of_every_cached_search_action() -> anyhow::Resul
 }
 
 #[tokio::test]
-async fn republishing_an_index_disposes_of_every_cached_search_action() -> anyhow::Result<()> {
-    for command in ["/excerpt 1", "/evidence add 1", "/more"] {
-        exercise(Change::Publication, command).await?;
-    }
-    Ok(())
+async fn retained_passages_keep_their_provenance_but_continuations_cannot_substitute_a_publication()
+-> anyhow::Result<()> {
+    exercise(Change::Publication, "/retain").await?;
+    exercise(Change::Unobserved, "/retain").await?;
+    exercise(Change::Unobserved, "/timeout").await?;
+    exercise(Change::Publication, "/more").await
+}
+
+#[tokio::test]
+async fn revoked_grants_and_foreign_roots_refuse_cached_evidence() -> anyhow::Result<()> {
+    exercise(Change::Scope, "/revoked").await?;
+    exercise(Change::None, "/foreign").await?;
+    exercise(Change::None, "/wrong-alias").await?;
+    exercise(Change::None, "/wrong-binding").await?;
+    exercise(Change::None, "/alias").await
 }
 
 fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, change: Change) {
@@ -598,8 +739,7 @@ async fn management_return_refuses_narrower_grant_before_window_or_query_replay(
 #[test]
 fn transient_member_failure_refuses_the_binding_and_names_the_observed_reason() {
     let published = observation(Change::None);
-    let mut unavailable = published.clone();
-    unavailable["publication_vector"]["members"][0]["publication"] = Value::Null;
+    let mut unavailable = observation(Change::Unobserved);
     unavailable["members"][0]["result"] = json!({"structuredContent":{
         "error":{"code":"member_deadline_exhausted","message":"private detail"}}});
     let before = super::super::search::SearchBinding::read(&published).unwrap();
@@ -672,6 +812,41 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         assert!(lines.iter().all(|line| line.badge.is_none()));
         assert_eq!(&lines[1].text, "Recorded tool activity");
         assert_eq!(&lines[2].text, "No recorded activity");
+    }
+    let publication =
+        observation(Change::None)["ranking"][0]["origin"]["publication"]["token"].clone();
+    let row = json!({"schema":"airk.workbench.trail-event/1","id":packet_id,"index_id":INDEX,
+        "session_id":owner,"turn_id":click,"sequence":1,"observed_at_ms":1,"saved_at_ms":1,
+        "witness":{"kind":"client_hook","client":"codex","observation_id":null},
+        "status":"observed","capture":"outline","publication":publication,"gaps":[],
+        "retention":{"mode":"until_removed","expires_at_ms":null},
+        "event":{"kind":"file_action","action":"read","source":{"index_id":INDEX,
+            "source_root_id":"src_33333333333333333333333333333333","source_relative_path":"api/relationship.ts",
+            "publication":publication,"content_sha256":null,"lines":null}}});
+    page["status"] = json!("found");
+    page["unavailable"] = json!([]);
+    page["next_cursor"] = Value::Null;
+    for (native, advisory, badge) in [
+        ("current", "idx_44444444444444444444444444444444", false),
+        (
+            "could_not_verify",
+            "idx_44444444444444444444444444444444",
+            true,
+        ),
+        ("current", INDEX, true),
+    ] {
+        page["events"] = json!([{"row":row,"disclosed_capture":"outline","withheld_text":false,"snapshot_status":native}]);
+        activity.unverified = [advisory.parse().unwrap()].into();
+        let projected = activity
+            .project(&serde_json::from_value(page.clone()).unwrap())
+            .unwrap();
+        assert_eq!(projected["events"], page["events"]);
+        let lines = activity.panel_lines();
+        let witnessed: Vec<_> = lines.iter().filter(|line| line.badge.is_some()).collect();
+        assert_eq!(witnessed.len(), 1);
+        assert_eq!(witnessed[0].badge, Some("Client reported"));
+        assert!(witnessed[0].text.contains("api/relationship.ts"));
+        assert_eq!(witnessed[0].could_not_verify, badge);
     }
     for (field, value) in [
         ("owner_id", json!(packet_id)),

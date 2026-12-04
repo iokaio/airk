@@ -186,6 +186,9 @@ fn card_rows(label: &str, lines: &[super::super::views::PanelLine], cols: usize)
             };
             start = row.badge(start, badge, ink);
         }
+        if line.could_not_verify {
+            start = row.badge(start, "Could not verify", WARN);
+        }
         // The label and summary share a row. A long locator continues at full width.
         for (n, paragraph) in line.text.split('\n').enumerate() {
             if n > 0 {

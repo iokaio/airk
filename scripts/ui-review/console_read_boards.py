@@ -25,13 +25,20 @@ def run_board(run, board):
         run.command("/search settlement date", "Query: settlement date")
         hit = next(n for n, value in run.ranked_hits() if value["citation"]["path"] == "src/csv.rs")
         frame = choose(run, hit, "PARTIAL COVERAGE")
-        if not all(value in frame for value in ("Payments spec", "unavailable", "Exporter", "Importer")):
-            raise ValueError("Missing native partial result or publication refusal")
+        member_states = ("Payments spec · unpublished", "Payments spec · could not verify")
+        if sum(label in frame for label in member_states) != 1:
+            raise ValueError("Missing the Payments coverage disclosure")
+        if not all(value in frame for value in ("Exporter", "Importer")):
+            raise ValueError("Missing roots from the native partial result")
         if "read failed" not in frame or "read_failed" in frame:
             raise ValueError("Search did not translate the unavailable member reason")
         result = next(row["structuredContent"] for row in reversed(run.documents())
                       if isinstance(row, dict) and "ranking" in row.get("structuredContent", {}))
-        if "read_failed" not in json.dumps(result["members"]):
+        member = next(row for row in result["members"] if row["index_name"] == "Payments spec")
+        observed = next(row for row in result["publication_vector"]["members"] if row["index_id"] == member["index_id"])
+        if observed["state"] != "unpublished" or "publication" in observed:
+            raise ValueError("The Payments fixture must have a confirmed absent publication")
+        if "read_failed" not in json.dumps(member):
             raise ValueError("Full native Search no longer retains the refusal code")
         return frame
 

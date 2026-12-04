@@ -147,26 +147,21 @@ impl SearchBinding {
         Ok(())
     }
 
-    /// A partial page supplies no citations for its unobserved members. Check every
-    /// observation that actually supplied data before exposing its read-only results.
-    pub fn verify_page(&self, current: &Self) -> Result<(), super::ErrorLine> {
-        if self.scope == current.scope
-            && self.publications.authority == current.publications.authority
-            && self
-                .publications
-                .members
-                .iter()
-                .zip(&current.publications.members)
-                .all(|(read, fresh)| {
-                    read.index_id == fresh.index_id
-                        && (read == fresh
-                            || read.state
-                                == airk_core::combined_reads::PublicationObservation::Unobserved)
-                })
-        {
-            return Ok(());
-        }
-        self.verify(current)
+    pub fn authority(&self) -> airk_core::identity::Sha256Digest {
+        self.publications.authority
+    }
+
+    pub fn unverified_members(
+        &self,
+    ) -> std::collections::BTreeSet<airk_core::index_catalog::IndexId> {
+        self.publications
+            .members
+            .iter()
+            .filter(|member| {
+                member.state == airk_core::combined_reads::PublicationObservation::Unobserved
+            })
+            .map(|member| member.index_id)
+            .collect()
     }
 
     pub fn published(&self) -> (usize, usize) {
@@ -239,6 +234,7 @@ pub(super) struct SearchPage {
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
+    pub coverage_members: Vec<(std::ops::Range<usize>, airk_core::index_catalog::IndexId)>,
     pub setup_targets: Vec<airk_core::index_catalog::IndexId>,
     pub partial: bool,
     pub truncated: bool,
@@ -291,6 +287,18 @@ impl SearchPage {
                 }
                 let hit: Hit =
                     serde_json::from_value(materialized.pointer(pointer)?.clone()).ok()?;
+                let path = &hit.citation.path;
+                if *path != origin.source_relative_path
+                    && !path
+                        .strip_prefix('@')
+                        .and_then(|p| p.split_once('/'))
+                        .is_some_and(|(_, relative)| relative == origin.source_relative_path)
+                {
+                    return None;
+                }
+                if !matches_recorded_source(selected, pointer, &origin, &hit) {
+                    return None;
+                }
                 let index_name = selected["index_name"]
                     .as_str()
                     .map(str::to_owned)
@@ -304,6 +312,7 @@ impl SearchPage {
             .collect::<Option<Vec<_>>>()?;
         let mut coverage = String::new();
         let mut setup_targets = Vec::new();
+        let mut coverage_members = Vec::new();
         if body["partial"] == true {
             coverage.push_str("Partial coverage\n");
         }
@@ -353,7 +362,9 @@ impl SearchPage {
                 .filter(|_| rich)
                 .map(|publication| format!(" @ {:.8}", publication.revision.to_string()))
                 .unwrap_or_default();
+            let start = coverage.len();
             let _ = writeln!(coverage, "{name}{rev} · {}", state.replace('_', " "));
+            coverage_members.push((start..coverage.len(), observation?.index_id));
             if let Some(code) = error {
                 let _ = writeln!(coverage, "{}", code.replace('_', " "));
             }
@@ -384,6 +395,7 @@ impl SearchPage {
         Some(Self {
             coverage,
             setup_targets,
+            coverage_members,
             partial: body["partial"] == true
                 || materialized["members"]
                     .as_array()?
@@ -395,6 +407,24 @@ impl SearchPage {
             cursor: body["cursor"].as_str().map(str::to_owned),
             passages,
         })
+    }
+
+    pub fn coverage_with(
+        &self,
+        unverified: &std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
+    ) -> String {
+        let mut coverage = self.coverage.clone();
+        if let Some(binding) = &self.binding {
+            for (range, index) in self.coverage_members.iter().rev() {
+                if unverified.contains(index) {
+                    coverage.replace_range(
+                        range.clone(),
+                        &format!("{} · could not verify\n", binding.name(*index)),
+                    );
+                }
+            }
+        }
+        coverage
     }
 
     pub fn passage(&self, number: &str) -> Option<&Passage> {
@@ -436,6 +466,46 @@ impl SearchPage {
         }
         output
     }
+}
+
+/// When the originating reply includes a verification reference for this exact
+/// citation, its recorded locator and hash must agree with the ranked hit.
+fn matches_recorded_source(
+    member: &Value,
+    pointer: &str,
+    origin: &QualifiedOrigin,
+    hit: &Hit,
+) -> bool {
+    let result = &member["result"];
+    let proof = &result.get("structuredContent").unwrap_or(result)["source_verification"];
+    let (Some(references), Some(sources)) =
+        (proof["references"].as_array(), proof["sources"].as_array())
+    else {
+        return true;
+    };
+    let Some((_, number)) = pointer.rsplit_once("/hits/") else {
+        return false;
+    };
+    let citation = format!("/hits/{number}/citation");
+    let root = origin.source_root_id.to_string();
+    references
+        .iter()
+        .filter(|r| r["result_pointer"] == citation)
+        .all(|r| {
+            sources
+                .iter()
+                .filter(|s| s["id"].is_string() && s["id"] == r["source_id"])
+                .all(|s| {
+                    s["path"].as_str().is_none_or(|p| p == hit.citation.path)
+                        && s["source_relative_path"]
+                            .as_str()
+                            .is_none_or(|p| p == origin.source_relative_path)
+                        && s["source_root_id"].as_str().is_none_or(|id| id == root)
+                        && s["expected_hash"]
+                            .as_str()
+                            .is_none_or(|hash| hash == hit.citation.content_hash)
+                })
+        })
 }
 
 fn hit_member(pointer: &str) -> Option<usize> {

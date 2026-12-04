@@ -22,6 +22,7 @@ pub(super) struct Panels {
 #[derive(Clone)]
 pub(super) struct PanelLine {
     pub badge: Option<&'static str>,
+    pub could_not_verify: bool,
     pub text: String,
 }
 
@@ -30,6 +31,7 @@ impl PanelLine {
         Self {
             badge: None,
             text: text.into(),
+            could_not_verify: false,
         }
     }
 
@@ -37,6 +39,7 @@ impl PanelLine {
         Self {
             badge: Some(badge),
             text: text.into(),
+            could_not_verify: false,
         }
     }
 
@@ -44,6 +47,9 @@ impl PanelLine {
         lines
             .iter()
             .map(|line| match line.badge {
+                Some(badge) if line.could_not_verify => {
+                    format!("{badge} · Could not verify · {}", line.text)
+                }
                 Some(badge) => format!("{badge} · {}", line.text),
                 None => line.text.clone(),
             })
@@ -271,7 +277,10 @@ impl Panels {
         }
     }
 
-    pub fn search(page: &SearchPage) -> Self {
+    pub fn search(
+        page: &SearchPage,
+        unverified: &std::collections::BTreeSet<airk_core::index_catalog::IndexId>,
+    ) -> Self {
         let mut body = format!(
             "Query: {}\n{} selectable passages",
             page.query,
@@ -315,7 +324,7 @@ impl Panels {
             label: "Indexed passages",
             body,
             choices,
-            side: Some(("Search scope", page.coverage.clone())),
+            side: Some(("Search scope", page.coverage_with(unverified))),
             footer: Some(
                 "Up/Down Select  Enter Open  F2 Run  F3 Full result  F1 Actions  PgUp/PgDn",
             ),
@@ -462,7 +471,11 @@ impl Panels {
                     .iter()
                     .find(|warning| warning.item_id == *id)
                     .and_then(|warning| super::case::snapshot_notice(warning.status));
-                lines.push(PanelLine { badge: notice, text: label });
+                lines.push(PanelLine {
+                    badge: notice,
+                    text: label,
+                    could_not_verify: false,
+                });
             }
         }
         let mut omissions = format!("\nLocal omissions: {}", receipt.omissions.len());
