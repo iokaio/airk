@@ -321,6 +321,7 @@ struct FixtureTopology {
 }
 
 struct AgentParitySession {
+    greeting: Value,
     stream: std::net::TcpStream,
     thread: Option<std::thread::JoinHandle<u8>>,
     next: u32,
@@ -368,6 +369,7 @@ impl AgentParitySession {
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
         let thread = std::thread::spawn(move || serve(reader, server, options));
         let mut session = Self {
+            greeting: Value::Null,
             stream,
             thread: Some(thread),
             next: 1,
@@ -375,6 +377,7 @@ impl AgentParitySession {
         let hello = session.call(json!({"hello":{"protocol":SESSION_PROTOCOL,
             "client":{"name":"wb-agent-parity","version":"1"},"i2_contracts":[I2_CONTRACT]}}))?;
         ensure!(hello["status"] == "hello", "I2 hello refused: {hello}");
+        session.greeting = hello;
         Ok(session)
     }
 

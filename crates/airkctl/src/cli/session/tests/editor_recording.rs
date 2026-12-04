@@ -15,7 +15,7 @@ fn pinned_editor_recording_session() -> Result<()> {
     let installed = fixture.verified()?;
     let mut options = Options::new(
         env!("CARGO_PKG_VERSION"),
-        installed.record.executables.airk.sha256.to_string(),
+        installed.record.executables.airkctl.sha256.to_string(),
     );
     options.control_root = Some(fixture.control().to_owned());
     options.label = "Workbench editor review".into();

@@ -656,6 +656,11 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
                     )
                 },
             )?;
+            assert_eq!(
+                editor.greeting["executable_sha256"],
+                airk_cli::runtime_pair::digest_file(&installed)?
+            );
+            assert_eq!(editor.greeting["version"], env!("CARGO_PKG_VERSION"));
             let clock = super::super::common::block_on(pipe::clock(&f.control))?;
             let project = f.projects[0];
             let index = f.indexes[0];
