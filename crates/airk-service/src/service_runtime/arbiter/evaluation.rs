@@ -161,9 +161,6 @@ fn release_private_gpu(owner: &StageOwner, stage: Stage) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-type FixtureDescriptorSource<'a> = &'a mut (dyn FnMut(&Asset) -> Result<File> + 'a);
-
 /// Native test-support observation only. The sink is attached before exact
 /// same-lease/same-gate fixture composition; no wire value attaches it.
 pub type ContextObservationSink = Arc<
@@ -343,16 +340,6 @@ impl CudaAnswerAssets {
     }
 }
 
-/// In-process proof of the stationary restart check under the actual service lease.
-pub struct EvaluationRestartSettlement {
-    #[cfg(test)]
-    ownership: Arc<airk_store::service::ServiceLease>,
-    #[cfg(test)]
-    configuration: DeviceConfiguration,
-    #[cfg(not(test))]
-    _private: std::convert::Infallible,
-}
-
 impl EvaluationOwner {
     pub(in crate::service_runtime) fn into_owner_for(
         self,
@@ -370,97 +357,17 @@ impl EvaluationOwner {
         gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
         profiles: Vec<Profile>,
     ) -> Result<Self> {
-        Self::new_bound(ownership, gate, profiles, None)
-    }
-    #[cfg(test)]
-    pub(in crate::service_runtime) fn reopen_same_configuration(
-        ownership: Arc<airk_store::service::ServiceLease>,
-        gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-        profiles: Vec<Profile>,
-        settlement: EvaluationRestartSettlement,
-    ) -> Result<Self> {
-        ensure!(
-            Arc::ptr_eq(&ownership, &settlement.ownership),
-            "Restart settlement belongs to another service lease"
-        );
-        Self::new_bound(ownership, gate, profiles, Some(&settlement.configuration))
-    }
-    #[cfg(test)]
-    pub(in crate::service_runtime) fn stationary_restart(
-        ownership: &Arc<airk_store::service::ServiceLease>,
-        expected: &DeviceConfiguration,
-    ) -> Result<EvaluationRestartSettlement> {
-        use airk_store::service::{arbiter::ConfigurationStore, registry::ServiceRegistry};
-        Self::verify_restart_settled(ownership)?;
-        let registry = ServiceRegistry::open_saved(ownership.root())?;
-        let catalog = registry
-            .catalog_state()?
-            .context("Restart catalog missing before startup")?;
-        ensure!(
-            catalog.activated && catalog.namespace == expected.catalog,
-            "Restart catalog identity changed before supervisor startup"
-        );
-        let store =
-            ConfigurationStore::open(ownership.clone(), expected.installation, expected.catalog)?;
-        ensure!(
-            store.device(super::device_management::binding()?).load()? == *expected,
-            "Restart configuration changed before supervisor startup"
-        );
-        Ok(EvaluationRestartSettlement {
-            ownership: ownership.clone(),
-            configuration: expected.clone(),
-        })
-    }
-    #[cfg(test)]
-    pub(in crate::service_runtime) fn verify_restart_settled(
-        lease: &airk_store::service::ServiceLease,
-    ) -> Result<()> {
-        let mut registry =
-            airk_store::service::registry::ServiceRegistry::open_saved(lease.root())?;
-        ensure!(
-            registry.pending_projects(1)?.is_empty(),
-            "Restart has native pending/running work"
-        );
-        let mut after = None;
-        let mut revision = None;
-        loop {
-            let page = registry.list(after, revision, 32)?;
-            revision = Some(page.revision);
-            for project in page.projects {
-                let binding = project.registration.binding;
-                ensure!(
-                    registry.pending_job_observation(binding)?.is_none()
-                        && !registry.has_unsettled_configuration(binding)?,
-                    "Restart has paused queued work or unfinished configuration"
-                );
-            }
-            after = page.after;
-            if after.is_none() {
-                break;
-            }
-        }
-        drop(registry);
-        Ok(())
-    }
-    fn new_bound(
-        ownership: Arc<airk_store::service::ServiceLease>,
-        gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-        profiles: Vec<Profile>,
-        expected: Option<&DeviceConfiguration>,
-    ) -> Result<Self> {
         let catalog =
             airk_kernel::inference_owner::evaluation_catalog(ownership.clone(), profiles)?;
         let mut owner = Owner::new(ownership, gate)?;
         let configuration = owner.current_device_configuration()?;
         ensure!(
-            expected.is_some_and(|saved| saved == &configuration)
-                || (expected.is_none()
-                    && ![&configuration.focus, &configuration.context]
-                        .into_iter()
-                        .any(|stage| stage.enabled
-                            || !stage.indexes.is_empty()
-                            || stage.selected_model.is_some())),
-            "Private evaluation requires an unconfigured owner or exact saved restart configuration"
+            ![&configuration.focus, &configuration.context]
+                .into_iter()
+                .any(|stage| stage.enabled
+                    || !stage.indexes.is_empty()
+                    || stage.selected_model.is_some()),
+            "Private evaluation requires an unconfigured owner"
         );
         owner.focus.evaluation = Some(catalog.clone());
         owner.context.evaluation = Some(catalog);
@@ -606,15 +513,6 @@ impl EvaluationOwner {
         self.owner.context.card_capture = Some(observer);
         Ok(self)
     }
-    #[cfg(test)]
-    pub(in crate::service_runtime) fn observe_warm(
-        self,
-        observer: super::warm_observer::Observer,
-    ) -> Result<Self> {
-        super::lifecycle::observe_warm(&self.owner.focus.lifecycle, observer.clone())?;
-        super::lifecycle::observe_warm(&self.owner.context.lifecycle, observer)?;
-        Ok(self)
-    }
     /// Sets the idle unload time of each stage for this private lifetime
     /// (plan 12.5; default 30 minutes, `None` or zero never unloads).
     pub fn with_idle_unload(
@@ -627,7 +525,9 @@ impl EvaluationOwner {
         Ok(self)
     }
     pub fn configuration(&self) -> Result<EvaluationResult<DeviceConfiguration>> {
-        Ok(EvaluationResult::new(self.owner.current_device_configuration()?))
+        Ok(EvaluationResult::new(
+            self.owner.current_device_configuration()?,
+        ))
     }
     /// The fixture supplies retained read descriptors for its approved model
     /// assets. No path/URL supplied by a client is opened, and source files are
@@ -672,35 +572,6 @@ impl EvaluationOwner {
         }
         transaction.finish()?;
         Ok(EvaluationResult::new(()))
-    }
-    /// Native ignored regression only. The opaque owner supplies the SAME
-    /// private execution capability, lease and stage state as the live service.
-    #[cfg(test)]
-    pub(in crate::service_runtime) fn actual_acquisition_fixture(
-        &self,
-        manifest: Sha256Digest,
-        source: Option<FixtureDescriptorSource<'_>>,
-    ) -> Result<super::lifecycle::acquisition_fixture::AcquisitionFixture> {
-        let execution = self.owner.context.execution_profile(manifest)?;
-        ensure!(
-            execution.evaluation() && !execution.release_qualified(),
-            "actual acquisition regression requires an opaque private evaluation capability"
-        );
-        let profile = execution.description().clone();
-        let sources = if let Some(source) = source {
-            let mut files = std::collections::BTreeMap::new();
-            for asset in &profile.assets {
-                files.insert(asset.name.clone(), source(asset)?);
-            }
-            Some(files)
-        } else {
-            None
-        };
-        super::lifecycle::acquisition_fixture::AcquisitionFixture::capture(
-            &self.owner.context,
-            profile,
-            sources,
-        )
     }
     pub async fn manage(
         &self,

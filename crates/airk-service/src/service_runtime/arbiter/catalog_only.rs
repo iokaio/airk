@@ -60,47 +60,6 @@ fn authenticated(asset: &Asset, file: &mut File) -> Result<()> {
     Ok(())
 }
 
-/// Authenticate and hold every asset of `profile` for `lease`. One profile is
-/// registered once per lease; a different lease replaces a dead registration.
-/// Only the ignored private fixture registers.
-#[cfg(test)]
-pub(in crate::service_runtime) fn register(
-    lease: &Arc<airk_store::service::ServiceLease>,
-    profile: &Profile,
-    mut source: impl FnMut(&Asset) -> Result<File>,
-) -> Result<()> {
-    profile.validate()?;
-    ensure!(
-        profile.qualification.is_none()
-            && profile.downloads.is_empty()
-            && profile.profile_id.starts_with("private-")
-            && profile.device_execution.is_none(),
-        "catalog-only assets are for unqualified private CPU evaluation profiles"
-    );
-    let mut files = BTreeMap::new();
-    for asset in &profile.assets {
-        let mut file = source(asset)?;
-        authenticated(asset, &mut file)?;
-        files.insert(asset.name.clone(), (asset.clone(), file));
-    }
-    let mut registry = REGISTRY
-        .lock()
-        .map_err(|_| anyhow::anyhow!("catalog-only registry unavailable"))?;
-    prune(&mut registry);
-    ensure!(
-        !registry.contains_key(&profile.manifest),
-        "catalog-only profile is already held for a live lease"
-    );
-    registry.insert(
-        profile.manifest,
-        (
-            Arc::downgrade(lease),
-            CatalogOnlyAssets(Arc::new(Mutex::new(files))),
-        ),
-    );
-    Ok(())
-}
-
 /// The held descriptors for `manifest`, only for the lease that registered them.
 pub(in crate::service_runtime) fn lookup(
     manifest: airk_core::identity::Sha256Digest,

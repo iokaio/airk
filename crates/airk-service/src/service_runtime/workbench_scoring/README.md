@@ -42,3 +42,16 @@ checks the compiler tensors against the frozen independent witness, exercises
 cold and warm scoring, and records the selected provider and its kernel
 assignments. The D3D12 test uses the private NVIDIA force selector and the smoke observer matches process allocations to the physical NVIDIA adapter.
 [Build and smoke inputs](../../../../../scripts/workbench-scoring/README.md)
+
+## Pair compiler and downloads
+
+Retrieval owns the fixed Workbench query-and-passage prompt and the 1,024-token
+tensors emitted by the pinned tokenizer. The source text is quoted before
+tokenization and has no template authority. The exact compiler asset retains
+its reviewed format marker, field order and bytes. The independent reference
+fixture checks every token, mask and position through frozen tensor digests.
+
+Core owns the immutable model asset URLs, lengths and SHA-256 digests. The
+service verifies each response's exact Content-Length and streamed bytes. It
+enforces the original shared redirect and time budgets across a source
+fallback. Acquisition verifies the whole asset before publishing it.

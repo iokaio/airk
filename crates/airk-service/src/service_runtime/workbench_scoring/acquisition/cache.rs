@@ -2,9 +2,8 @@
 //! Rooted storage for explicit Workbench model acquisition.
 
 use airk_core::{
-    arbiter::Asset,
     identity::Sha256Digest,
-    workbench_scoring::{AcquisitionSource, Profile},
+    workbench_scoring::{AcquisitionSource, Asset, Profile},
 };
 use airk_ipc::{endpoint, private_record};
 use airk_process::directory::{OpenedDirectory, validate_child_name};
@@ -271,7 +270,7 @@ fn verify_file(file: File, asset: &Asset, cancel: &CancellationToken) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airk_core::{arbiter::AssetRole, workbench_scoring::raw_digest};
+    use airk_core::workbench_scoring::{AssetRole, raw_digest};
     use std::io::{Seek, SeekFrom};
 
     #[test]

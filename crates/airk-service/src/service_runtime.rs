@@ -21,7 +21,7 @@ mod agents;
 mod arbiter;
 mod browser_workbench;
 #[cfg(all(feature = "local-inference", feature = "test-support"))]
-pub use arbiter::evaluation::{EvaluationOwner, EvaluationRestartSettlement, EvaluationResult};
+pub use arbiter::evaluation::{EvaluationOwner, EvaluationResult};
 mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
@@ -34,6 +34,8 @@ mod i4_fixture;
 mod journal;
 mod lifecycle;
 mod login;
+#[cfg(feature = "local-inference")]
+mod model_download;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
@@ -1700,39 +1702,19 @@ pub type EvaluationFactory = Box<
     dyn FnOnce(
             Arc<airk_store::service::ServiceLease>,
             airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-            Option<EvaluationRestartSettlement>,
         ) -> Result<EvaluationOwner>
-        + Send,
->;
-#[cfg(all(feature = "local-inference", feature = "test-support"))]
-type EvaluationStartupGuard = Box<
-    dyn FnOnce(&Arc<airk_store::service::ServiceLease>) -> Result<EvaluationRestartSettlement>
         + Send,
 >;
 enum OwnerFactory {
     Product,
     #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    Evaluation(EvaluationFactory, Option<EvaluationStartupGuard>),
+    Evaluation(EvaluationFactory),
 }
 /// Private native fixture only. Startup still acquires the actual single-instance
 /// lease, baseline admission, catalog gate, workers and canonical transports.
 #[cfg(all(feature = "local-inference", feature = "test-support"))]
 pub async fn serve_evaluation_fixture(root: &Path, factory: EvaluationFactory) -> Result<()> {
-    serve_owned(root, None, None, OwnerFactory::Evaluation(factory, None)).await
-}
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-async fn serve_restarted_evaluation_fixture(
-    root: &Path,
-    factory: EvaluationFactory,
-    guard: EvaluationStartupGuard,
-) -> Result<()> {
-    serve_owned(
-        root,
-        None,
-        None,
-        OwnerFactory::Evaluation(factory, Some(guard)),
-    )
-    .await
+    serve_owned(root, None, None, OwnerFactory::Evaluation(factory)).await
 }
 async fn serve_with_admission(
     root: &Path,
@@ -1784,14 +1766,6 @@ async fn serve_owned(
         }
     }
     let _ownership = Arc::new(lease);
-    #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    let mut owner_factory = owner_factory;
-    #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    let restart_settlement = if let OwnerFactory::Evaluation(_, guard) = &mut owner_factory {
-        guard.take().map(|guard| guard(&_ownership)).transpose()?
-    } else {
-        None
-    };
     _ownership.prepare_control_endpoint()?;
     local_ipc::prepare_control_endpoint(_ownership.root())?;
     let instance = new_instance_id()?;
@@ -1944,11 +1918,11 @@ async fn serve_owned(
         // profile configuration, assets, or runtime state.
         OwnerFactory::Product => None,
         #[cfg(all(feature = "local-inference", feature = "test-support"))]
-        OwnerFactory::Evaluation(factory, _) => {
+        OwnerFactory::Evaluation(factory) => {
             let gate = catalog_gate.clone().ok_or_else(|| {
                 anyhow::anyhow!("private evaluation requires the actual activated native catalog")
             })?;
-            let owner = factory(_ownership.clone(), gate.clone(), restart_settlement)?;
+            let owner = factory(_ownership.clone(), gate.clone())?;
             Some(owner.into_owner_for(&_ownership, &gate)?)
         }
     };

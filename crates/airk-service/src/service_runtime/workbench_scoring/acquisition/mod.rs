@@ -5,11 +5,10 @@ mod cache;
 
 use airk_core::{
     agent_assist::settings::store,
-    arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
     workbench_scoring::{
-        AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Profile,
-        Request, raw_digest,
+        AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Asset,
+        AssetRole, Profile, Request, raw_digest,
     },
 };
 use airk_process::directory::OpenedDirectory;
@@ -24,7 +23,7 @@ use std::{
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use super::super::arbiter::download::{self, Failure, PartBudget};
+use super::super::model_download::{self as download, Failure, PartBudget};
 
 #[derive(Default)]
 pub(in crate::service_runtime) struct Owner {
@@ -337,9 +336,8 @@ fn import_asset(
                 .map_err(|_| AcquisitionFailure::ImportRefused)?;
             let mut bytes = Vec::new();
             copy_pinned(file, tokenizer, &mut bytes, cancel).map_err(asset_error)?;
-            let compiler =
-                airk_retrieval::arbiter::compiler::focus::workbench_compiler_profile(&bytes)
-                    .map_err(|_| invalid())?;
+            let compiler = airk_retrieval::workbench_scoring::workbench_compiler_profile(&bytes)
+                .map_err(|_| invalid())?;
             if cancel.is_cancelled()
                 || compiler.len() as u64 != asset.bytes
                 || raw_digest(&compiler) != asset.sha256

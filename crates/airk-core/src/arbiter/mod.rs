@@ -124,44 +124,6 @@ pub struct ScoreAbi {
     pub output: TensorContract,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AssetRole {
-    Model,
-    ExternalWeights,
-    Tokenizer,
-    Compiler,
-    Calibration,
-    Notice,
-    Fixture,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Asset {
-    pub name: String,
-    pub role: AssetRole,
-    pub bytes: u64,
-    pub sha256: Sha256Digest,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AssetPart {
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 2))]
-    pub backup_urls: Vec<String>,
-    pub bytes: u64,
-    pub sha256: Sha256Digest,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AssetDownload {
-    pub asset_name: String,
-    pub parts: Vec<AssetPart>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -937,8 +899,11 @@ impl ContextResponse {
     }
 }
 
+#[cfg(test)]
 mod downloads;
-pub use downloads::{DownloadOrigin, download_origin};
+pub use crate::workbench_scoring::{
+    Asset, AssetDownload, AssetPart, AssetRole, DownloadOrigin, download_origin,
+};
 
 pub mod answer_loop;
 pub mod context_action;

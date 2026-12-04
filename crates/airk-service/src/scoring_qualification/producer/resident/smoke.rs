@@ -7,7 +7,7 @@ use airk_core::{
     identity::Sha256Digest,
     workbench_scoring::{Limits, raw_digest},
 };
-use airk_retrieval::arbiter::compiler::Candidate;
+use airk_retrieval::workbench_scoring::Candidate;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 

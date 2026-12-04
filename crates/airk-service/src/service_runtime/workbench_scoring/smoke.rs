@@ -3,11 +3,12 @@
 
 use super::{Route, force_profile, probe, selected_offer};
 use airk_core::{
-    arbiter::CompilerProfile,
     identity::Sha256Digest,
     workbench_scoring::{Backend, Target, Vendor},
 };
-use airk_retrieval::arbiter::compiler::{Candidate, Compiler, focus::compiler_profile};
+use airk_retrieval::workbench_scoring::{
+    Candidate, Compiler, PAIR_WIDTH as WIDTH, workbench_compiler_profile,
+};
 use anyhow::{Context, Result, ensure};
 use ort::{
     execution_providers::{
@@ -32,7 +33,6 @@ use std::{
 #[link(name = "dxguid")]
 unsafe extern "system" {}
 
-const WIDTH: usize = 1024;
 const PAIRS: &str = include_str!("../../../../../scripts/workbench-scoring/smoke-pairs.json");
 const WITNESS: &str = include_str!("../../../../../scripts/workbench-scoring/smoke-tensors.json");
 
@@ -232,9 +232,7 @@ fn score_frozen_pairs_in_service() -> Result<()> {
         "Frozen scoring witness binding differs"
     );
     let mut expected = witness.rows.iter();
-    let mut profile: CompilerProfile = serde_json::from_slice(&compiler_profile(&tokenizer)?)?;
-    profile.max_tokens = WIDTH;
-    let profile = serde_json::to_vec(&profile)?;
+    let profile = workbench_compiler_profile(&tokenizer)?;
     let compiler = Compiler::from_verified(&profile, &tokenizer)?;
     let mut ids = Vec::new();
     let mut mask = Vec::new();
@@ -250,7 +248,7 @@ fn score_frozen_pairs_in_service() -> Result<()> {
                 row.id == candidate.id,
                 "Scoring tensor witness order differs"
             );
-            let input = compiler.compile("", &pair.question, &[candidate])?;
+            let input = compiler.compile_pair(&pair.question, &candidate)?;
             let mut hash = Sha256::new();
             for value in input
                 .input_ids

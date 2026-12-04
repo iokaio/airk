@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-independent Workbench Qwen profiles and pinned model manifests.
 
-use crate::{
-    arbiter::{Asset, AssetDownload, AssetPart, AssetRole},
-    identity::{Sha256Digest, framed_digest},
-};
+use crate::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt};
 
+mod assets;
 mod control;
 mod proof;
+pub use assets::{Asset, AssetDownload, AssetPart, AssetRole, DownloadOrigin, download_origin};
 pub use control::{
     AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Availability,
     CONTEXT_KEY, DownloadOffer, MODEL_NAME, ReadRefusal, Request, RouteStatus, SEARCH_KEY,

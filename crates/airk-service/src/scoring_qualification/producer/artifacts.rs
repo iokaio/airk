@@ -2,12 +2,11 @@
 
 use super::{HeldFile, ReleaseLock, read};
 use airk_core::{
-    arbiter::AssetRole,
     identity::Sha256Digest,
     runtime_metadata::{SPLIT_INSTALL_MANIFEST_SCHEMA, SplitRuntimeMetadata},
     workbench_scoring::{
-        Backend, Catalog, FilePin, PUBLISHER, PackageBinding, Profile, SOURCE_REVISION, Target,
-        raw_digest,
+        AssetRole, Backend, Catalog, FilePin, PUBLISHER, PackageBinding, Profile, SOURCE_REVISION,
+        Target, raw_digest,
     },
 };
 use airk_installer::runtime_install::InstallManifest;
@@ -563,7 +562,7 @@ pub(super) fn verify_release_parts(catalog: &Catalog) -> Result<()> {
 fn primary_part(url: &str) -> bool {
     url.starts_with("https://huggingface.co/iokaio/airk-arbiter-models/resolve/")
         && matches!(
-            airk_core::arbiter::download_origin(url),
+            airk_core::workbench_scoring::download_origin(url),
             Ok(airk_core::arbiter::DownloadOrigin::HuggingFace)
         )
 }
@@ -571,7 +570,7 @@ fn primary_part(url: &str) -> bool {
 fn release_part(url: &str, release: &str) -> bool {
     url.starts_with(release)
         && matches!(
-            airk_core::arbiter::download_origin(url),
+            airk_core::workbench_scoring::download_origin(url),
             Ok(airk_core::arbiter::DownloadOrigin::GitHubRelease)
         )
 }

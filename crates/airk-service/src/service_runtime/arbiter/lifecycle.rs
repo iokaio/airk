@@ -7,9 +7,6 @@ use airk_store::service::arbiter_assets::Phase;
 use airk_supervisor::project_supervisor::Supervisor;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(all(test, feature = "test-support"))]
-pub(in crate::service_runtime) mod acquisition_fixture;
-
 pub(super) struct State {
     pub(super) serial: u64,
     pub(super) device_tasks: usize,
@@ -814,17 +811,6 @@ impl Drop for StageOwner {
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
-pub(super) fn observe_warm(
-    shared: &Arc<Mutex<State>>,
-    observer: super::warm_observer::Observer,
-) -> Result<()> {
-    shared
-        .lock()
-        .map_err(|_| anyhow::anyhow!("warm observer lifecycle unavailable"))?
-        .warm_observer = Some(observer);
-    Ok(())
-}
 #[cfg(test)]
 mod tests {
     use super::*;

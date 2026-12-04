@@ -27,7 +27,7 @@ use airk_process::{
     directory::OpenedDirectory,
     signature::{self, Claim, Verdict},
 };
-use airk_retrieval::arbiter::compiler::Candidate;
+use airk_retrieval::workbench_scoring::Candidate;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use std::io::Write;

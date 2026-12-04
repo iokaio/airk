@@ -7,12 +7,13 @@ use super::{
 };
 use crate::scoring_qualification::image::HeldFile;
 use airk_core::{
-    arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
-    workbench_scoring::{AdapterFit, Backend, FilePin, Limits, MemoryClass, Profile, ReadRefusal},
+    workbench_scoring::{
+        AdapterFit, Asset, AssetRole, Backend, FilePin, Limits, MemoryClass, Profile, ReadRefusal,
+    },
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::arbiter::compiler::{Candidate, Compiler};
+use airk_retrieval::workbench_scoring::{Candidate, Compiler};
 use anyhow::{Context, Result, ensure};
 use ort::{
     execution_providers::{
@@ -34,7 +35,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const WIDTH: usize = 1024;
+pub(super) use airk_retrieval::workbench_scoring::PAIR_WIDTH as WIDTH;
 
 pub(super) struct AssetSet {
     root: PathBuf,
@@ -174,9 +175,7 @@ impl AssetSet {
             prompt_sha256: Vec::with_capacity(passages.len()),
         };
         for passage in passages {
-            let row = self
-                .compiler
-                .compile("", query, std::slice::from_ref(passage))?;
+            let row = self.compiler.compile_pair(query, passage)?;
             ensure!(
                 row.input_ids.len() == WIDTH
                     && row.attention_mask.len() == WIDTH

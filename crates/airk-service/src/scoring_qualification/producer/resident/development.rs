@@ -6,12 +6,11 @@ use super::{
     smoke, write_receipt,
 };
 use airk_core::{
-    arbiter::{Asset, AssetRole},
     identity::Sha256Digest,
-    workbench_scoring::{AdapterFit, Backend, Limits, Vendor, raw_digest},
+    workbench_scoring::{AdapterFit, Asset, AssetRole, Backend, Limits, Vendor, raw_digest},
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::arbiter::compiler::{Candidate, focus::workbench_compiler_profile};
+use airk_retrieval::workbench_scoring::{Candidate, workbench_compiler_profile};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
