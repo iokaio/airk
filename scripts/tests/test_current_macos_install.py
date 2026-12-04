@@ -36,7 +36,7 @@ class CurrentMacInstallTests(unittest.TestCase):
     def test_native_pointer_and_bundle_paths_use_current_i4(self):
         home = Path("/Users/human")
         self.assertEqual(DRIVER.pointer_path(home), home / "Library/Application Support/AIRK/install-pointer/current.json")
-        self.assertEqual(DRIVER.IMAGE, "AIRK.app/Contents/MacOS/airk")
+        self.assertEqual(DRIVER.IMAGE, "AIRK.app/Contents/MacOS/airksvc")
         self.assertEqual(DRIVER.CLI, "AIRK.app/Contents/MacOS/airk")
         with self.assertRaises(ValueError):
             DRIVER.version_tuple("1.08.207")
@@ -94,7 +94,7 @@ class CurrentMacInstallTests(unittest.TestCase):
         census=DRIVER.process_census(text,501)
         self.assertEqual([row['pid'] for row in census['same_user_airk']],list(range(201,209)))
         self.assertEqual(census['same_user_airk'][0]['executable'],
-            '/Users/Some Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk')
+            '/Users/Some Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airksvc')
         self.assertEqual(census['other_user_airk'],[])
 
     def test_other_uid_airk_rows_are_preserved_without_blocking_or_claiming_cleanup(self):
@@ -106,7 +106,7 @@ class CurrentMacInstallTests(unittest.TestCase):
         self.assertEqual(census['same_user_airk'],[])
         self.assertEqual(census['other_user_rows'],2)
         self.assertEqual(census['other_user_airk'],[{'pid':301,'uid':502,
-            'executable':'/Users/Other Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airk'}])
+            'executable':'/Users/Other Human/Library/Application Support/AIRK/program/AIRK.app/Contents/MacOS/airksvc'}])
         self.assertIn('no cleanup authority',census['scope'])
 
     def test_unknown_pid_uid_census_never_establishes_absence(self):
@@ -161,8 +161,12 @@ class CurrentMacInstallTests(unittest.TestCase):
         files = {DRIVER.IMAGE: "a" * 64, DRIVER.CLI: "b" * 64}
         mac = SimpleNamespace(TEAM="5PX7D99PXA", verify_image_signature=Mock(return_value={"team_id": "5PX7D99PXA"}),
             module=Mock(return_value=SimpleNamespace(layout_names=Mock(return_value={name:name for name in files}))))
-        package = SimpleNamespace(bounded_json=Mock(side_effect=lambda p,*_:manifest if p==args.manifest else {"schema":3,"source":source}),
-            runtime_builder=Mock(return_value=SimpleNamespace(source_identity=Mock(return_value=source))),
+        metadata = {args.manifest: manifest, args.runtime_dir / "airk-build.json": {"schema": 3, "source": source},
+                    args.runtime_dir / "airk-runtime.json": {"schema": 4}}
+        runtime_builder = SimpleNamespace(source_identity=Mock(return_value=source),
+                                          split_receipts=Mock(return_value=SimpleNamespace(PAIR_METADATA=4)))
+        package = SimpleNamespace(bounded_json=Mock(side_effect=lambda path, _limit: metadata[path]),
+            runtime_builder=Mock(return_value=runtime_builder),
             validate_runtime=Mock(return_value=(files,(DRIVER.IMAGE,DRIVER.CLI))),capture=Mock(return_value="c" * 40),
             tomllib=SimpleNamespace(loads=Mock(return_value={"workspace":{"package":{"version":"1.8.207"}}})))
         signer = SimpleNamespace(read_verified_pair=Mock(return_value=(placed,signing)),stapled_app_ticket=Mock(return_value=True))

@@ -228,7 +228,11 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertTrue(prepare < uninstaller < build < installer < record < logout)
         self.assertIn("files: artifacts/standalone/${{ matrix.target }}/uninstaller.exe", workflow)
         self.assertIn("files: artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe", workflow)
-        self.assertEqual(workflow.count("certificate-profile-name: WritingForgePro"), 3)
+        profile = "certificate-profile-name: WritingForgePro"
+        self.assertEqual(workflow[uninstaller:build].count(profile), 1)
+        self.assertEqual(workflow[installer:record].count(profile), 1)
+        # The native pair and standalone runtime signing steps also use this profile.
+        self.assertEqual(workflow.count(profile), 4)
 
     def test_attestations_bind_final_validated_bytes_without_changing_release_asset_inventory(self):
         workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text()
@@ -236,8 +240,16 @@ class WindowsInstallerContracts(unittest.TestCase):
         vsix = workflow.index("Attest the final GitHub-hosted VSIX bytes", verify)
         linux = workflow.index("Attest the final standalone Linux installer bytes", vsix)
         self.assertTrue(verify < vsix < linux)
-        self.assertEqual(workflow.count("actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"), 2)
-        self.assertIn("subject-path: artifacts/github-release/*.vsix", workflow)
+        attest = "actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"
+        qualification = workflow.index("Attest only the exact native qualification proof")
+        release_bundles = workflow.index("Retain the verification bundles separately", linux)
+        self.assertEqual(workflow.count(attest), 3)
+        self.assertIn("subject-name: scoring-qualification.json", workflow[qualification:verify])
+        self.assertIn(attest, workflow[vsix:linux])
+        self.assertIn(attest, workflow[linux:release_bundles])
+        self.assertIn("subject-path: artifacts/github-release/*.vsix", workflow[vsix:linux])
+        self.assertIn("subject-path: artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-"
+                      "x86_64-unknown-linux-gnu-installer.tar.gz", workflow[linux:release_bundles])
         self.assertIn("attestations: write", workflow)
         self.assertIn("airk-release-attestations-", workflow)
         self.assertNotIn("artifacts/github-release/attestation", workflow)
@@ -246,7 +258,7 @@ class WindowsInstallerContracts(unittest.TestCase):
 class SplitWindowsInstaller(unittest.TestCase):
     """Split versions stage the §9.5 layout from the signed pair and compile airk-service.iss."""
     # Reviewed, checked-in expectations (split plan §9.5; scripts/signing-identity.json).
-    LAYOUT = {"bin/airk.exe", "service/airk.exe", "notices/LICENSE", "notices/NOTICE",
+    LAYOUT = {"bin/airk.exe", "service/airksvc.exe", "notices/LICENSE", "notices/NOTICE",
               "notices/THIRD_PARTY_NOTICES.md", "notices/inventory.json", "notices/dep-1.0/LICENSE",
               "notices/inno-setup/LICENSE.txt", "payload-inventory.json"}
     SIGNING = {"platform": "windows", "publisher": "CN=Ioka LLC, O=Ioka LLC, L=Mapleton, S=Utah, C=US",
@@ -255,7 +267,7 @@ class SplitWindowsInstaller(unittest.TestCase):
 
     def fixture(self, root):
         runtime = root / "runtime"
-        files = {"airk.exe": b"MZ fictional signed service", "airk.exe": b"MZ fictional signed CLI",
+        files = {"airksvc.exe": b"MZ fictional signed service", "airk.exe": b"MZ fictional signed CLI",
                  "LICENSE": b"license", "NOTICE": b"notice", "THIRD_PARTY_NOTICES.md": b"third party",
                  "notices/inventory.json": b"[]", "notices/dep-1.0/LICENSE": b"dependency license",
                  "airk-install.json": b"{}", "airk-runtime.json": b"{}", "airk-build.json": b"{}"}
@@ -312,7 +324,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             context = json.loads((output / "inputs.json").read_text())
             layout = Path(context["layout"])
             self.assertEqual(set(windows.package.inventory(layout)), self.LAYOUT)
-            self.assertEqual((layout / "service/airk.exe").read_bytes(), (runtime / "airk.exe").read_bytes())
+            self.assertEqual((layout / "service/airksvc.exe").read_bytes(), (runtime / "airksvc.exe").read_bytes())
             self.assertEqual((layout / "bin/airk.exe").read_bytes(), (runtime / "airk.exe").read_bytes())
             self.assertEqual((layout / "notices/inno-setup/LICENSE.txt").read_text(), "Fictional compiler license")
             self.assertEqual(context["installer_source_sha256"],
@@ -321,10 +333,10 @@ class SplitWindowsInstaller(unittest.TestCase):
             self.assertEqual({key: value for key, value in inventory.items() if key != "files"},
                              {"schema": "airk-service-payload/1", "version": "1.8.24", "channel": "stable",
                               "target": "x86_64-pc-windows-msvc",
-                              "executables": {"airkctl": "bin/airk.exe", "airk": "service/airk.exe"},
+                              "executables": {"airkctl": "bin/airk.exe", "airk": "service/airksvc.exe"},
                               "admin_assets": self.ADMIN, "signing": self.SIGNING})
             self.assertEqual(set(inventory["files"]), self.LAYOUT - {"payload-inventory.json"})
-            self.assertEqual(inventory["files"]["service/airk.exe"]["sha256"], native["payload"]["airk.exe"])
+            self.assertEqual(inventory["files"]["service/airksvc.exe"]["sha256"], native["payload"]["airksvc.exe"])
             self.assertNotIn(b"\r\n", (layout / "payload-inventory.json").read_bytes())
 
     def test_compiler_receives_the_layout_and_pinned_digests_of_the_service_script(self):
@@ -343,7 +355,7 @@ class SplitWindowsInstaller(unittest.TestCase):
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
                 f"/DAirkInventorySHA={files['payload-inventory.json']}",
-                f"/DAirkBinarySHA={files['service/airk.exe']}", f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"})
+                f"/DAirkBinarySHA={files['service/airksvc.exe']}", f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"})
 
     def test_record_publishes_the_payload_roster_and_refuses_a_changed_layout(self):
         with tempfile.TemporaryDirectory() as temporary:

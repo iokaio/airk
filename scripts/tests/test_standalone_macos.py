@@ -239,7 +239,7 @@ class SplitServiceMacInstaller(unittest.TestCase):
             legal = {"notices/" + name for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")}
             notices = {name for name in files if name.startswith("notices/")}
             self.assertEqual(set(inventory["files"]), bundle | legal | notices)
-            self.assertEqual(inventory["executables"], {"airk": "AIRK.app/Contents/MacOS/airk",
+            self.assertEqual(inventory["executables"], {"airk": "AIRK.app/Contents/MacOS/airksvc",
                                                         "airkctl": "AIRK.app/Contents/MacOS/airk"})
             self.assertEqual(inventory["signing"], {"platform": "macos", "team_id": "5PX7D99PXA"})
             self.assertEqual((inventory["schema"], inventory["target"]), ("airk-service-payload/1", target))
@@ -251,7 +251,9 @@ class SplitServiceMacInstaller(unittest.TestCase):
             self.assertIn(f"inventory_sha256='{hashlib.sha256(placed.read_bytes()).hexdigest()}'", script)
             self.assertIn(f"file_count='{len(inventory['files']) + 1}'", script)
             if os.name != "nt":
-                self.assertEqual((contents / "payload/AIRK.app/Contents/MacOS/airk").stat().st_mode & 0o777, 0o755)
+                for name in ("airk", "airksvc"):
+                    executable = contents / "payload/AIRK.app/Contents/MacOS" / name
+                    self.assertEqual(executable.stat().st_mode & 0o777, 0o755, name)
             with self.assertRaisesRegex(ValueError, "outside the service layout"):
                 package.service_layout(runtime.resolve(), {"airk-embed": "0" * 64}, base / "refused")
 

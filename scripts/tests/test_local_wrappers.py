@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -193,6 +194,11 @@ class LocalVsixWrapper(unittest.TestCase):
 
 
 class LocalServiceInstallerWrapper(unittest.TestCase):
+    ISCC = "toolchain/ISCC.exe"
+
+    def setUp(self):
+        self.inno = SimpleNamespace(compiler_identity=lambda _path: {"sha256": "c" * 64})
+
     def test_missing_prerequisites_fail_before_any_step(self):
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(service.sys, "platform", "win32"), \
@@ -222,14 +228,14 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
             pass
 
         scripts = {"sign-native": Signer, "build-admin-assets": Admin, "build-service-runtime": Runtime,
-                   "split_receipts": fixtures.package.receipts, "package-native": native_options}
+                   "split_receipts": fixtures.package.receipts, "package-native": native_options, "inno_setup": self.inno}
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(service, "OUTPUT", Path(temporary)), \
                 patch.object(service, "prerequisites", lambda iscc: None), \
                 patch.object(service, "load_script", lambda name: scripts[name]), \
                 patch.object(service.tomllib, "loads", lambda text: {"workspace": {"package": {"version": fixtures.SPLIT}}}), \
                 patch.object(service, "compile_installer", lambda *args, **kwargs: calls.append("iscc")), \
-                patch("sys.argv", ["build-local-service-installer.py", "--force-build", "--unsigned"]), \
+                patch("sys.argv", ["build-local-service-installer.py", "--force-build", "--iscc", self.ISCC, "--unsigned"]), \
                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(service.main(), 1)
             receipt, = Path(temporary).glob("*/receipt.json")
@@ -278,7 +284,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 raise RuntimeError("Azure CLI sign-in required")
 
         scripts = {"build-admin-assets": Admin, "build-service-runtime": Runtime,
-                   "local_signing": LocalSigning, "split_receipts": fixtures.package.receipts, "package-native": native_options}
+                   "local_signing": LocalSigning, "split_receipts": fixtures.package.receipts, "package-native": native_options, "inno_setup": self.inno}
         with tempfile.TemporaryDirectory() as temporary, \
                 patch.object(service, "OUTPUT", Path(temporary)), \
                 patch.object(service, "prerequisites", lambda iscc: None), \
@@ -287,7 +293,7 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
                 patch.object(service, "stage", lambda *args: calls.append("stage")), \
                 patch.object(service.tomllib, "loads", lambda text: {"workspace": {"package": {"version": fixtures.SPLIT}}}), \
                 patch.object(service, "compile_installer", lambda *args, **kwargs: calls.append("iscc")), \
-                patch("sys.argv", ["build-local-service-installer.py", "--force-build"]), \
+                patch("sys.argv", ["build-local-service-installer.py", "--force-build", "--iscc", self.ISCC]), \
                 redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
             self.assertEqual(service.main(), 1)
             receipt, = Path(temporary).glob("*/receipt.json")
@@ -302,12 +308,12 @@ class LocalServiceInstallerWrapper(unittest.TestCase):
         self.assertIn("FAILED", err.getvalue())
 
     def test_pre_split_versions_stop(self):
-        class Signer:
-            pass
+        scripts = {"package-native": native_options, "split_receipts": fixtures.package.receipts,
+                   "inno_setup": self.inno}
         with patch.object(service, "prerequisites", lambda iscc: None), \
-                patch.object(service, "load_script", lambda name: native_options if name == "package-native" else Signer if name == "sign-native" else fixtures.package.receipts), \
+                patch.object(service, "load_script", lambda name: scripts[name]), \
                 patch.object(service.tomllib, "loads", lambda text: {"workspace": {"package": {"version": "1.8.23"}}}), \
-                patch("sys.argv", ["build-local-service-installer.py", "--force-build", "--unsigned"]):
+                patch("sys.argv", ["build-local-service-installer.py", "--force-build", "--iscc", self.ISCC, "--unsigned"]):
             with self.assertRaisesRegex(SystemExit, "predates the split"):
                 service.main()
 
