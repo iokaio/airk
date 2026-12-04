@@ -2433,50 +2433,54 @@ mod tests {
         Ok(())
     }
 
+    /// Place a plain-store reader before its first configuration publication.
+    fn plain_genesis(admin: &Kernel) -> Result<airk_store::current::CurrentScope> {
+        use airk_store::{
+            current::{CurrentScope, plain_writer::SCOPE_KEY},
+            index::{DATABASE_FILE, IndexWriter},
+        };
+
+        let scope = CurrentScope {
+            root: admin.root_id(),
+            collection: admin.collection.clone(),
+            incarnation: Incarnation::from_bytes([11; 16]),
+        };
+        let _lock = admin.store.lock()?;
+        drop(IndexWriter::create(admin.store.directory())?);
+        // A normal plain publication writes the scope and state in one batch.
+        // Seed the scope without advancing generation zero to exercise the
+        // reader's admission of authenticated, yet unpublished roots.
+        let connection = rusqlite::Connection::open_with_flags(
+            admin.store.directory().join(DATABASE_FILE),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        connection.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)",
+            rusqlite::params![SCOPE_KEY, serde_json::to_vec(&scope)?],
+        )?;
+        Ok(scope)
+    }
+
     #[test]
     fn authenticated_genesis_waits_for_configuration_without_weakening_scope() -> Result<()> {
         use airk_core::{
-            graph_storage::{GraphHead, GraphScope},
             scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
             service_resources::WaitReason,
         };
-        use airk_store::current::{CurrentHead, CurrentScope, collection::CollectionConfiguration};
+        use airk_store::{
+            current::{
+                collection::{CollectionConfiguration, CollectionState},
+                plain_writer::COLLECTION_STATE_KEY,
+            },
+            index::{Batch, IndexWriter},
+        };
 
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("source");
         std::fs::create_dir(&source)?;
         let admin = Kernel::open(&source, Some(directory.path().join("data")))?;
         admin.configure_vectors(false)?;
-        let scope = CurrentScope {
-            root: admin.root_id(),
-            collection: admin.collection.clone(),
-            incarnation: Incarnation::from_bytes([11; 16]),
-        };
-        let lexical = airk_store::current::lexical::LexicalManifest::empty()?;
-        let head = CurrentHead {
-            version: 2,
-            scope: scope.clone(),
-            sequence: 0,
-            artifact_root: airk_store::current::map::empty_root(&scope)?,
-            lexical_sequence: 0,
-            lexical_commit: lexical.digest()?,
-            graph_head: GraphHead::empty(GraphScope {
-                root: scope.root.clone(),
-                collection: scope.collection.clone(),
-                incarnation: scope.incarnation,
-                graph_instance: Incarnation::from_bytes([12; 16]),
-                specification: Sha256Digest::from_bytes([13; 32]),
-                record_bytes: 16,
-            })?,
-        };
-        let quota = admin.collection_quota()?;
-        {
-            let lock = admin.store.lock()?;
-            let mut current = admin.store.current_write(&lock, &quota, &scope, 16 << 20)?;
-            current.initialize(head.clone())?;
-            current
-                .install_initial_lexical_manifest(&head.token()?, &lexical.canonical_bytes()?)?;
-        }
+        let scope = plain_genesis(&admin)?;
         {
             let raw = admin.store.current_read(&scope)?;
             assert_eq!(raw.head().sequence, 0);
@@ -2559,9 +2563,16 @@ mod tests {
             model: None,
         };
         {
-            let lock = admin.store.lock()?;
-            let mut current = admin.store.current_write(&lock, &quota, &scope, 16 << 20)?;
-            current.initialize_collection(&head.token()?, &configuration)?;
+            let _lock = admin.store.lock()?;
+            let state = CollectionState {
+                version: 1,
+                configuration,
+                counts: Default::default(),
+            };
+            IndexWriter::open(admin.store.directory())?.apply(Batch {
+                meta: vec![(COLLECTION_STATE_KEY.into(), state.canonical_bytes()?)],
+                ..Default::default()
+            })?;
         }
         let status = selected.status_summary()?;
         assert_eq!(status["index_state"], "available");
@@ -2837,41 +2848,10 @@ mod tests {
     /// still a definite refusal.
     #[test]
     fn genesis_multi_root_scope_with_configured_roots_is_pending() -> Result<()> {
-        use airk_core::graph_storage::{GraphHead, GraphScope};
-        use airk_store::current::{CurrentHead, CurrentScope};
         let roots = two_roots()?;
         let admin = &roots.admin;
         admin.add_root("docs", &roots.external)?;
-        let scope = CurrentScope {
-            root: admin.root_id(),
-            collection: admin.collection.clone(),
-            incarnation: Incarnation::from_bytes([11; 16]),
-        };
-        let lexical = airk_store::current::lexical::LexicalManifest::empty()?;
-        let head = CurrentHead {
-            version: 2,
-            scope: scope.clone(),
-            sequence: 0,
-            artifact_root: airk_store::current::map::empty_root(&scope)?,
-            lexical_sequence: 0,
-            lexical_commit: lexical.digest()?,
-            graph_head: GraphHead::empty(GraphScope {
-                root: scope.root.clone(),
-                collection: scope.collection.clone(),
-                incarnation: scope.incarnation,
-                graph_instance: Incarnation::from_bytes([12; 16]),
-                specification: Sha256Digest::from_bytes([13; 32]),
-                record_bytes: 16,
-            })?,
-        };
-        let quota = admin.collection_quota()?;
-        {
-            let lock = admin.store.lock()?;
-            let mut current = admin.store.current_write(&lock, &quota, &scope, 16 << 20)?;
-            current.initialize(head.clone())?;
-            current
-                .install_initial_lexical_manifest(&head.token()?, &lexical.canonical_bytes()?)?;
-        }
+        plain_genesis(admin)?;
         let configured = admin.configured_roots()?["docs"].clone();
         let multi = admin.with_selection_reads(with_external(admin, configured)?)?;
         let error = multi.status_summary().unwrap_err();
