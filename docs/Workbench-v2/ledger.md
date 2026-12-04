@@ -721,3 +721,11 @@ Board 11 runs the fixture's patched Manuscript DOCX writer under the installed W
 
 
 The earlier QA worksheet now distinguishes a failed assertion with a red status chip. Compact agent and indexed-log SHA-256 values retain the full digest in a focusable tooltip. The report projection admits only a completed non-Help click in the same scope, and long turn activity keeps its header and disclosure notices in view.
+
+### VS Code Workbench tree and editor selection review, 4 December 2026
+
+The coordinator accepted the six installed editor pairs for boards 01, 04, 05, 06, 09 and 12. Board 04 used the Payout CSV fixture with Payments spec unpublished. The actual editor retained the selected writer, reported two of three searched indexes, opened Management for Payments spec and returned to the query. Decisions 57–59 and 62 also apply to the remaining eight role screens. Their editor pairs and security review remain open.
+
+The shared UI test harness owner tracks an Edge job-drain follow-up in packages/ui/test/browserHarness.mjs. Two parallel Edge profiles timed out while draining background helpers in the Admin browser suite. Independent review traced the contention to the existing harness. The editor, Admin and shared UI qualification runs use serialized Edge DOM tests. Review closed all five editor shell findings. The signed adoption of native watch state, 0ab1472f5, landed as 65cfa4c86.
+
+One-index source discovery uses an existing scoped read plan with a single query_scope step. The native step, publication and live WindowScope each retain their own identities. The four-transport suite with the added real editor check passed one test with 97 filtered. Index readiness, search coverage, focused Management and this source-read path are security-review files. The seat retains its 42 GiB reservation and the 100 GiB C: free-space floor.

@@ -146,6 +146,23 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
         } else {
             None
         };
+        if std::env::var_os("AIRK_TEST_UI_EDITOR_BOARDS").is_some() {
+            let status = Command::new(&node)
+                .creation_flags(0x0800_0000)
+                .current_dir(&repo)
+                .arg("scripts/ui-review/capture-editor-boards.mjs")
+                .arg(projects[0].0)
+                .arg(projects[1].0)
+                .arg(fixture.owner.path())
+                .arg(&installed.control)
+                .arg(std::env::current_exe()?)
+                .args((0..SOURCES.len()).map(|source| &fixture.registrations[slot(source)].root))
+                .env("AIRK_TEST_WB_SCOPE_HOST_IMAGE", &installed.airkctl)
+                .env("AIRK_UI_REVIEW_UNPUBLISHED", if unpublished_payments { "1" } else { "0" })
+                .status()?;
+            ensure!(status.success(), "Editor role capture failed with {status}");
+            return Ok(());
+        }
         let mut helpers = Vec::new();
         for (n, (id, _)) in projects.iter().enumerate() {
             if !boards.is_empty()
@@ -212,4 +229,49 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     })();
     service.shutdown()?;
     result
+}
+
+/// The development-host capture uses the real framed I2 parser and W4 broker. Its
+/// control root must belong to this run's disposable I4 install under TEMP.
+#[test]
+#[ignore = "framed child of the isolated editor role-board capture"]
+fn editor_role_session() -> Result<()> {
+    let control = PathBuf::from(
+        std::env::var_os("AIRK_TEST_UI_EDITOR_CONTROL")
+            .context("missing isolated editor control")?,
+    )
+    .canonicalize()?;
+    let temp = std::env::temp_dir().canonicalize()?;
+    ensure!(
+        control.starts_with(&temp)
+            && control.ends_with("i4/state")
+            && control.join("service-1.4.sqlite3").is_file(),
+        "expected a disposable I4 control root inside the capture TEMP"
+    );
+    let digest = airk_cli::runtime_pair::digest_file(&std::env::current_exe()?)?;
+    let mut options = airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), digest);
+    options.control_root = Some(control.clone());
+    options.full_responses = true;
+    options.label = "Workbench editor review".into();
+    options.capabilities = [
+        "session/2",
+        "tools/1",
+        "window-scope/1",
+        "admin-management/1",
+    ]
+    .map(String::from)
+    .to_vec();
+    let owner = super::scope_host::fixture_command()?
+        .env_remove("AIRK_TEST_SCOPE_BROWSER_CONTROL")
+        .env("AIRK_TEST_SCOPE_EDITOR_CONTROL", control)
+        .env("AIRK_TEST_UI_PARITY_PERMISSIONS", "1")
+        .spawn()?;
+    let code = airkctl::cli::session::serve_scope_fixture(
+        std::io::stdin(),
+        std::io::stderr(),
+        options,
+        owner,
+    );
+    ensure!(code == 0, "isolated editor session exit {code}");
+    Ok(())
 }

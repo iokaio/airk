@@ -2028,15 +2028,19 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     let mut host =
         Host::with_channel(channel, &pending_packet_owner).map_err(anyhow::Error::msg)?;
     let scratch = tempfile::tempdir()?;
+    let graphical_root = browser_root
+        .clone()
+        .or_else(|| std::env::var_os("AIRK_TEST_SCOPE_EDITOR_CONTROL").map(PathBuf::from));
     host.help_root = Some(
-        browser_root
+        graphical_root
             .clone()
             .unwrap_or_else(|| scratch.path().to_owned()),
     );
     host.permission_reader = if std::env::var_os("AIRK_TEST_UI_PARITY_PERMISSIONS").is_some() {
+        let root = graphical_root.as_ref().ok_or_else(|| anyhow::anyhow!("a graphical fixture needs its isolated service"))?.canonicalize()?;
         anyhow::ensure!(
-            browser_root.is_some(),
-            "a graphical fixture needs its isolated service"
+            root.starts_with(std::env::temp_dir().canonicalize()?) && root.ends_with("i4/state"),
+            "graphical permission reader requires the disposable I4 service"
         );
         PermissionContext::read_owner_permission
     } else {
