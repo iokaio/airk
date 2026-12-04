@@ -521,6 +521,11 @@ version = "0.4.3"
 criteria = "safe-to-deploy"
 notes = "Existing locked dependency baseline recorded mechanically on 2026-11-03; unreviewed, not a security audit. New versions/revisions require review, not automatic exemption regeneration."
 
+[[exemptions.glob]]
+version = "0.3.3"
+criteria = "safe-to-deploy"
+notes = "Reviewed limited exact-version exception for ort-sys webgpu build-time library lookup; source review 2026-12-04. Official rust-lang/glob crate (22.9 KB, zero unsafe, no build script), build-only and not shipped in runtime binaries. Not a full audit or publisher trust."
+
 [[exemptions.globset]]
 version = "0.4.20"
 criteria = "safe-to-deploy"

@@ -904,3 +904,11 @@ Decision 71 removes the Sigstore qualification bundle, verifier and release publ
 Security review covers the build inputs, origin and cache verification, status projections, release workflow and dependency removal. Cargo's all-feature, all-target workspace tree dropped 39 locked packages, including all 38 named in the decision and the now-unused pem crate.
 
 Windows scoring Clippy passed with warnings denied. The native and console selection passed 104 cases with two failures in unchanged settings-digest and legacy Arbiter Focus-policy tests. The isolated I4 run downloaded 571,843,209 exact bytes through each origin, observed zero pre-opt-in requests and reported Verified after each download. Shared UI passed 250, VS Code passed 1,157, and packaging passed 100. The Admin scoring regression passed. The full Admin run passed 286 cases and recorded one Edge cache-removal error in an Agent Settings teardown. The source guard still flags seven Windows resource dependency identities inherited from the integration head. Repository checks passed.
+
+## 4 December 2026 · Retained source review after Decision 71
+
+The 4 December dependency review admits the exact `glob 0.3.3` crates.io checksum and a limited Cargo Vet exemption. `ort-sys 2.0.0-rc.10` uses `glob` for build-time WebGPU library lookup. The reviewer recorded the dual MIT and Apache-2.0 licensing, matching registry and archive digests, and the advisory result for the locked release.
+
+An isolated replay of Decision 71 commit `2bc2a92d3` on the version-resource commit `1c273818e`, followed by Cargo lockfile resolution, left `glob` as the only source requiring this review. The combined graph pruned `rustc_version` and `semver` after both originating dependency paths were removed. The scoring lander owns the lockfile refresh on the combined manifests. Retain the Windows resource commit, the refreshed scoring dependency removal, and this policy update together before qualification.
+
+The combined source guard accepted all 417 external identities with zero rejections. Frozen Cargo Vet 0.10.3 passed, and the source-policy suite ran 11 tests with one Windows symlink-permission skip. The verified Windows shell used `TYAI\tdotn` with SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. Evidence is in `wb-version-resource/temp/dependency-review/validation`.
