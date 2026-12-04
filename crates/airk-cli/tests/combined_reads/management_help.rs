@@ -330,7 +330,8 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 "related_code",
                 "airk_help",
                 "trail_query",
-                "read_work"
+                "read_work",
+                "read_document"
             ]
             .into_iter()
             .collect()
