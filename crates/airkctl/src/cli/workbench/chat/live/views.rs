@@ -272,3 +272,94 @@ impl Panels {
         }
     }
 }
+
+impl Chat {
+    pub(super) fn disclosures(
+        &self,
+        view: &str,
+        selected: usize,
+        current: Option<&super::search::SearchBinding>,
+    ) -> String {
+        let recording = match &self.active {
+            None => "Recording idle",
+            Some(turn) if turn.recorded => "Recording active",
+            Some(_) => "Recording unavailable",
+        };
+        let mut out = format!(
+            "Permission: {} · {recording} · Pending requests: {}",
+            self.edit_mode_label(),
+            self.pending.len()
+        );
+        if self.confirmation.is_some() {
+            out.push_str(" · Confirm Send");
+        }
+        if view == "Projects and scope"
+            && let Some(current) = current
+        {
+            let (ready, total) = current.published();
+            let _ = write!(out, "\nIndex coverage: {ready} of {total} published");
+        }
+        if view == "Draft evidence"
+            && let Some(item) = self.draft.evidence.get(selected)
+        {
+            let _ = write!(
+                out,
+                "\nSelected evidence {} of {}",
+                selected + 1,
+                self.draft.evidence.len()
+            );
+            if let airk_core::workbench_packet::EvidenceOrigin::Source(source) = &item.origin {
+                let _ = write!(
+                    out,
+                    " · Indexed revision {:.8}",
+                    source.publication.revision.to_string()
+                );
+            }
+        }
+        if view == "Search" && self.search.binding.is_some() {
+            let page = &self.search;
+            let total = page.passages.len();
+            let start = selected.saturating_sub(1);
+            let end = (start + 4).min(total);
+            let _ = write!(
+                out,
+                "\nCoverage: {} · Showing {}–{} of {}",
+                if page.partial { "partial" } else { "complete" },
+                if total == 0 { 0 } else { start + 1 },
+                end,
+                total
+            );
+            if page.truncated {
+                out.push_str(" · Results truncated");
+            }
+            if page.cursor.is_some() {
+                out.push_str(" · More available");
+            }
+            if let Some(item) = page.passages.get(selected) {
+                let _ = write!(
+                    out,
+                    " · Selected revision {:.8}",
+                    item.origin.publication.revision.to_string()
+                );
+                if item.hit.truncated {
+                    out.push_str(" · Excerpt truncated");
+                }
+            }
+        }
+        if matches!(view, "Outgoing preview" | "Draft evidence") || self.confirmation.is_some() {
+            let _ = write!(out, "\nDestination: {}", self.draft.destination);
+            if let Some(ready) = &self.review {
+                let _ = write!(
+                    out,
+                    " · {} / {} attachment bytes · {} omitted",
+                    ready.receipt.attachment_bytes,
+                    ready.receipt.attachment_budget_bytes,
+                    ready.receipt.omissions.len()
+                );
+            } else {
+                out.push_str(" · No ready preview");
+            }
+        }
+        out
+    }
+}

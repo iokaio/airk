@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Linux and macOS terminal I/O.
 use super::{
-    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame, keys::Keys, output_error, owner_error,
+    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame,
+    keys::{Keys, PasteReview},
+    output_error, owner_error,
 };
 use std::{
     collections::VecDeque,
@@ -14,8 +16,10 @@ const PASTE_OFF: &str = "\x1b[?2004l";
 
 pub(in super::super) struct Terminal {
     saved: libc::termios,
+    signals: Option<super::signals::Signals>,
     entered: bool,
     keys: Keys,
+    review: Option<PasteReview>,
     bytes: VecDeque<u8>,
     last_size: (usize, usize),
     last_frame: String,
@@ -38,8 +42,10 @@ impl Terminal {
         }
         let mut terminal = Self {
             saved: unsafe { saved.assume_init() },
+            signals: None,
             entered: false,
             keys: Keys::default(),
+            review: None,
             bytes: VecDeque::new(),
             last_size: (0, 0),
             last_frame: String::new(),
@@ -50,6 +56,7 @@ impl Terminal {
 
     pub(in super::super) fn resume(&mut self) -> Result<(), ErrorLine> {
         require_foreground()?;
+        self.signals = Some(super::signals::Signals::install().map_err(input_error)?);
         let mut raw = self.saved;
         // SAFETY: raw is a copy of the modes from the same terminal.
         unsafe { libc::cfmakeraw(&mut raw) };
@@ -74,9 +81,36 @@ impl Terminal {
             unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &self.saved) };
             self.entered = false;
         }
+        self.signals.take();
     }
 
     pub(in super::super) fn read(&mut self) -> Result<Option<Input>, ErrorLine> {
+        if self
+            .signals
+            .as_ref()
+            .is_some_and(super::signals::Signals::exiting)
+        {
+            self.suspend();
+            return Ok(Some(Input::Quit));
+        }
+        let Some(key) = self.raw_key()? else {
+            return Ok(None);
+        };
+        if let Input::Paste { limited, .. } = &key {
+            let code = super::super::challenge_text(&super::super::id()?);
+            self.review = Some(PasteReview::new(code, *limited));
+            return Ok(Some(key));
+        }
+        if let Some(review) = &mut self.review {
+            if review.accept(key) {
+                self.review = None;
+            }
+            return Ok(None);
+        }
+        Ok(Some(key))
+    }
+
+    fn raw_key(&mut self) -> Result<Option<Input>, ErrorLine> {
         while let Some(byte) = self.bytes.pop_front() {
             if let Some(key) = self.keys.push(byte) {
                 return Ok(Some(key));
@@ -131,6 +165,10 @@ impl Terminal {
             self.last_size = size;
             self.last_frame.clear();
         }
+        let input = self
+            .review
+            .as_ref()
+            .map_or(input, |review| review.prompt.as_str());
         let (frame, page, start) = frame(screen, input, offset, size.0, size.1);
         if frame != self.last_frame {
             write(&frame)?;

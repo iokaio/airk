@@ -45,7 +45,10 @@ def exercise(client, control, source, rendezvous):
         observe(child, rendezvous, "publication")
         run("/excerpt 1", "An index publication changed")
         run("/evidence add 1", "Search before selecting a passage")
-        run("/search settlement", "Indexed passages")
+        # A fresh canonical search can reuse only the retained query after invalidation.
+        refreshed = run("/search", "Indexed passages")
+        if "Query: settlement" not in refreshed:
+            raise ValueError("The original query was not retained across publication invalidation")
         observe(child, rendezvous, "scope")
         run("/excerpt 1", "Workbench response")
         run("/more", "Search before selecting a passage")

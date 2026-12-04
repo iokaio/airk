@@ -54,6 +54,17 @@ impl SearchBinding {
         Ok(())
     }
 
+    pub fn published(&self) -> (usize, usize) {
+        (
+            self.publications
+                .members
+                .iter()
+                .filter(|m| m.publication.is_some())
+                .count(),
+            self.publications.members.len(),
+        )
+    }
+
     pub fn coverage(&self) -> String {
         let mut out = format!("{} selected indexes\n", self.publications.members.len());
         for member in &self.publications.members {
@@ -84,6 +95,8 @@ pub(super) struct SearchPage {
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
+    pub partial: bool,
+    pub truncated: bool,
     pub cursor: Option<String>,
     pub passages: Vec<Passage>,
 }
@@ -103,6 +116,14 @@ impl Passage {
 }
 
 impl SearchPage {
+    pub fn invalidate(&mut self) {
+        let query = std::mem::take(&mut self.query);
+        *self = Self {
+            query,
+            ..Self::default()
+        };
+    }
+
     pub fn read(query: &str, body: &Value) -> Option<Self> {
         let materialized = materialize_combined_read(body).ok()?;
         let binding = SearchBinding::read(&materialized)?;
@@ -165,6 +186,12 @@ impl SearchPage {
         }
         Some(Self {
             coverage,
+            partial: body["partial"] == true
+                || materialized["members"]
+                    .as_array()?
+                    .iter()
+                    .any(|m| m["is_error"] == true || m["outcome"] != "complete"),
+            truncated: body["truncated"] == true,
             binding: Some(binding),
             query: query.to_owned(),
             cursor: body["cursor"].as_str().map(str::to_owned),

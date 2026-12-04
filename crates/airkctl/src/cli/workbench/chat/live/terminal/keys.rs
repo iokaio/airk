@@ -6,19 +6,114 @@ use super::Input;
 pub(super) struct Keys {
     escape: Vec<u8>,
     utf8: Vec<u8>,
-    pasted: bool,
+    paste: Option<Paste>,
+}
+
+const END: &[u8] = b"\x1b[201~";
+
+#[derive(Default)]
+struct Paste {
+    bytes: Vec<u8>,
+    matched: usize,
+    ended: bool,
+    limited: bool,
+}
+
+impl Paste {
+    fn push(&mut self, byte: u8) {
+        self.ended = false;
+        if self.bytes.len() < super::super::INPUT_LIMIT + END.len() {
+            self.bytes.push(byte);
+        } else {
+            self.limited = true;
+        }
+        self.matched = if byte == END[self.matched] {
+            self.matched + 1
+        } else {
+            usize::from(byte == END[0])
+        };
+        if self.matched == END.len() {
+            self.ended = true;
+            self.matched = 0;
+        }
+    }
+
+    fn finish(mut self) -> Input {
+        if !self.limited {
+            self.bytes.truncate(self.bytes.len() - END.len());
+        }
+        self.bytes.truncate(super::super::INPUT_LIMIT);
+        let mut text = String::from_utf8_lossy(&self.bytes).into_owned();
+        if text.len() > super::super::INPUT_LIMIT {
+            text.truncate(text.floor_char_boundary(super::super::INPUT_LIMIT));
+            self.limited = true;
+        }
+        Input::Paste {
+            text,
+            limited: self.limited,
+        }
+    }
+}
+
+/// A POSIX tty reports a byte stream without physical-key provenance. After a paste,
+/// only a fresh, displayed challenge restores action keys. Unlocking never dispatches.
+pub(super) struct PasteReview {
+    pub(super) prompt: String,
+    code: String,
+    entry: String,
+}
+impl PasteReview {
+    pub(super) fn new(code: String, limited: bool) -> Self {
+        let label = if limited {
+            "Paste limited"
+        } else {
+            "Pasted text"
+        };
+        let prompt = format!("{label} · Type {code} and Enter to resume keyboard actions");
+        Self {
+            prompt,
+            code,
+            entry: String::new(),
+        }
+    }
+    pub(super) fn accept(&mut self, key: Input) -> bool {
+        match key {
+            Input::Character(ch)
+                if ch.is_ascii_hexdigit() && self.entry.len() < self.code.len() =>
+            {
+                self.entry.push(ch)
+            }
+            Input::Backspace => {
+                self.entry.pop();
+            }
+            Input::Enter => {
+                let ok = self.entry == self.code;
+                self.entry.clear();
+                return ok;
+            }
+            _ => self.entry.clear(),
+        }
+        false
+    }
 }
 
 impl Keys {
     pub(super) fn expire_escape(&mut self) -> Option<Input> {
+        if self.paste.as_ref().is_some_and(|paste| paste.ended) {
+            return self.paste.take().map(Paste::finish);
+        }
         if self.escape == b"\x1b" {
             self.escape.clear();
-            return (!self.pasted).then_some(Input::Clear);
+            return Some(Input::Clear);
         }
         None
     }
 
     pub(super) fn push(&mut self, byte: u8) -> Option<Input> {
+        if let Some(paste) = &mut self.paste {
+            paste.push(byte);
+            return None;
+        }
         if byte == b'\x1b' {
             self.utf8.clear();
             self.escape.clear();
@@ -31,11 +126,10 @@ impl Keys {
         if byte.is_ascii() {
             self.utf8.clear();
             return Some(match byte {
-                b'\r' | b'\n' if self.pasted => Input::Newline,
                 b'\r' => Input::Enter,
                 b'\n' => Input::Newline,
-                3 if !self.pasted => Input::Stop,
-                8 | 127 if !self.pasted => Input::Backspace,
+                3 => Input::Stop,
+                8 | 127 => Input::Backspace,
                 b' '..=b'~' => Input::Character(char::from(byte)),
                 _ => return None,
             });
@@ -68,14 +162,9 @@ impl Keys {
         }
         let key = match self.escape.as_slice() {
             b"\x1b[200~" => {
-                self.pasted = true;
+                self.paste = Some(Paste::default());
                 None
             }
-            b"\x1b[201~" => {
-                self.pasted = false;
-                None
-            }
-            _ if self.pasted => None,
             b"\x1bOP" | b"\x1b[11~" | b"\x1b[[A" => Some(Input::Commands),
             b"\x1bOQ" | b"\x1b[12~" | b"\x1b[[B" => Some(Input::Command),
             b"\x1bOR" | b"\x1b[13~" | b"\x1b[[C" => Some(Input::Full),
@@ -102,6 +191,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn workbench_console_paste_size_and_fresh_keyboard_review() {
+        let mut keys = Keys::default();
+        for &b in b"\x1b[200~" {
+            assert_eq!(keys.push(b), None);
+        }
+        for _ in 0..super::super::super::INPUT_LIMIT + 20 {
+            assert_eq!(keys.push(b'x'), None);
+        }
+        assert_eq!(keys.expire_escape(), None);
+        for &b in END {
+            assert_eq!(keys.push(b), None);
+        }
+        assert!(
+            matches!(keys.expire_escape(),Some(Input::Paste{text,limited:true}) if text.len()==super::super::super::INPUT_LIMIT)
+        );
+        let mut gate = PasteReview::new("12ab34cd".into(), true);
+        assert!(gate.prompt.starts_with("Paste limited"));
+        for key in [Input::Command, Input::Send, Input::Stop, Input::Enter] {
+            assert!(!gate.accept(key));
+        }
+        for ch in "12ab34cd".chars() {
+            assert!(!gate.accept(Input::Character(ch)));
+        }
+        assert!(gate.accept(Input::Enter));
+    }
+
+    #[test]
     fn unix_terminal_keys_decode_fragmented_input_and_suppress_paste_actions() {
         let mut keys = Keys::default();
         let mut input = |bytes: &[u8]| {
@@ -119,14 +235,17 @@ mod tests {
             input(b"\x1b[A\x1bOB\x1bOR"),
             [Input::Up, Input::Down, Input::Full]
         );
-        assert_eq!(
-            input(b"\x1b[200~\x1bOQ\x1b[17~\x1b[A\x1bOR\r\x03"),
-            [Input::Newline]
-        );
         assert_eq!(input("é".as_bytes()), [Input::Character('é')]);
-        assert_eq!(
-            input(b"\x1b[201~\x1b[19~\x1b[21~"),
-            [Input::Stop, Input::Quit]
+        assert_eq!(input(b"\x1b[19~\x1b[21~"), [Input::Stop, Input::Quit]);
+        assert!(input(b"\x1b[200~").is_empty());
+        let text = "draft é\r\u{1b}OQ";
+        assert!(input(text.as_bytes()).is_empty());
+        assert!(input(END).is_empty());
+        assert!(input(b"more text").is_empty());
+        assert!(input(END).is_empty());
+        assert!(
+            matches!(keys.expire_escape(),Some(Input::Paste {text:literal,limited:false})
+            if literal == format!("{text}{}more text",String::from_utf8_lossy(END)))
         );
         assert_eq!(keys.push(b'\x1b'), None);
         assert_eq!(keys.expire_escape(), Some(Input::Clear));

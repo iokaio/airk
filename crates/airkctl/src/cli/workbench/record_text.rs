@@ -327,7 +327,9 @@ fn render_locator(out: &mut dyn Write, locator: &SourceLocator) -> io::Result<()
 // Prose keeps its visual lines. Escaping other control characters keeps record
 // text and metadata from acting as terminal commands.
 pub(super) fn safe(value: &str, multiline: bool) -> Cow<'_, str> {
-    let allowed = |ch: char| !ch.is_control() || (multiline && matches!(ch, '\n' | '\t'));
+    let bidi = |ch: char| matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}');
+    let allowed =
+        |ch: char| (!ch.is_control() && !bidi(ch)) || (multiline && matches!(ch, '\n' | '\t'));
     if value.chars().all(allowed) {
         return Cow::Borrowed(value);
     }
@@ -341,7 +343,11 @@ pub(super) fn safe(value: &str, multiline: bool) -> Cow<'_, str> {
         if allowed(ch) {
             rendered.push(ch);
         } else {
-            rendered.extend(ch.escape_debug());
+            if bidi(ch) {
+                rendered.extend(ch.escape_unicode());
+            } else {
+                rendered.extend(ch.escape_debug());
+            }
         }
     }
     Cow::Owned(rendered)

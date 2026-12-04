@@ -68,3 +68,5 @@ The console uses the native catalog, scoped tools, record and scoring operations
 | Writer | Scoped passage Search for the disputed guide wording. | Host owner supplies the redline turn. Shared interface and records owners supply claim-level citation and a reopenable editorial disposition. |
 
 In the console, `/search` lists numbered passages, their index and publication even when the project has a single read index. Use `/excerpt 1` to inspect the first hit and `/evidence add 1` to attach it. Numbered reads, attachments and continuations recheck the full window observation and the publication of each selected index. If either changes, the console discards the entire ranked page and its continuation. Search again to select a current passage.
+
+On Unix a bracketed paste stages bounded text in the composer. The terminal shows a fresh code to type before keyboard actions resume. Entering that code only unlocks the keyboard. A changed scope or publication clears bound results, evidence and the ready preview. The query remains available to run again with `/search`. Permission, recording and relevant result or attachment disclosures remain above paged content.

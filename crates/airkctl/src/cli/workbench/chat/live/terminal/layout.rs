@@ -12,6 +12,7 @@ pub(in super::super) struct Region<'a> {
 pub(in super::super) struct Screen<'a> {
     pub title: &'a str,
     pub scope: &'a str,
+    pub disclosures: String,
     pub main: Region<'a>,
     pub side: Option<Region<'a>>,
     pub detail: Option<Region<'a>>,
@@ -23,6 +24,7 @@ impl<'a> Screen<'a> {
         Self {
             title,
             scope,
+            disclosures: String::new(),
             main: Region { label, text },
             side: None,
             detail: None,
@@ -132,7 +134,19 @@ pub(super) fn frame(
         let _ = write!(buf, "\r\n{}", fit("Enlarge terminal. F10 exits.", room));
         return (buf, 1, 0);
     }
-    let page = rows - 8;
+    let pinned = if screen.disclosures.is_empty() {
+        Vec::new()
+    } else {
+        wrapped(&screen.disclosures, room)
+    };
+    if rows <= 8 + pinned.len() {
+        buf.push_str("\r\nEnlarge terminal to see all disclosures.");
+        for line in pinned {
+            let _ = write!(buf, "\r\n{line}");
+        }
+        return (buf, 1, 0);
+    }
+    let page = rows - 8 - pinned.len();
     let (mut left, right, split) = if let Some(side) = &screen.side {
         if columns >= 120 && !plain {
             let split = room * 63 / 100;
@@ -172,6 +186,9 @@ pub(super) fn frame(
         fit(nav, room),
         fit(screen.scope, room)
     );
+    for line in pinned {
+        let _ = write!(buf, "{line}\r\n");
+    }
     if total > page {
         let _ = write!(buf, "Rows {}–{} of {} · PgUp/PgDn", start + 1, end, total);
     }

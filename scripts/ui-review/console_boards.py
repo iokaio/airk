@@ -103,9 +103,10 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         for index in indexes[:3]:
             command.extend(["--index", index])
         lane = directory / "raw" / f"events-{board}-{width}.jsonl"
-        # Render the color profile in this capture console. Normal invocations inherit NO_COLOR.
-        environment = os.environ.copy()
-        environment.pop("NO_COLOR", None)
+        # The role client receives Windows runtime folders and its isolated TEMP.
+        # Provider credentials, profile selectors and per-user discovery paths stay out.
+        allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"}
+        environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
         with lane.open("wb") as stream:
             child = subprocess.Popen(command, stdout=stream, env=environment)
         run = Journey(child, width, lane)

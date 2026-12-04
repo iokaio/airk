@@ -54,7 +54,53 @@ pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 // The debug I4 example installs itself as the local vendor stand-in. There is
 // no command-line or environment selector for this library-only test hook.
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-static CONSOLE_FIXTURE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static CONSOLE_FIXTURE: std::sync::OnceLock<(PathBuf, BTreeMap<String, String>)> =
+    std::sync::OnceLock::new();
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+fn console_fixture_environment(
+    profile: &Path,
+    inherited: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let profile_text = profile
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("invalid private profile"))?;
+    let mut result = BTreeMap::new();
+    for (key, value) in inherited {
+        let key = key.to_string_lossy().to_ascii_uppercase();
+        match key.as_str() {
+            "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "COPILOT_HOME" => {
+                anyhow::ensure!(
+                    Path::new(&value) == profile,
+                    "external vendor profile selector refused"
+                );
+            }
+            "SYSTEMROOT" | "WINDIR" => {
+                result.insert(
+                    key,
+                    value
+                        .into_string()
+                        .map_err(|_| anyhow::anyhow!("invalid Windows folder"))?,
+                );
+            }
+            _ => {}
+        }
+    }
+    for key in [
+        "TEMP",
+        "TMP",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "COPILOT_HOME",
+    ] {
+        result.insert(key.to_owned(), profile_text.to_owned());
+    }
+    Ok(result)
+}
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
@@ -74,15 +120,18 @@ pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
                 == Path::new(&install.record.locations.state).canonicalize()?,
         "console fixture requires its installed image and private service"
     );
+    let profile = root.join("tmp").canonicalize()?;
+    anyhow::ensure!(profile.parent() == Some(root), "private profile escaped I4");
+    let environment = console_fixture_environment(&profile, std::env::vars_os())?;
     CONSOLE_FIXTURE
-        .set(exe)
+        .set((exe, environment))
         .map_err(|_| anyhow::anyhow!("fixture already bound"))
 }
 
 #[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     #[cfg(all(debug_assertions, feature = "test-support"))]
-    if let Some(exe) = CONSOLE_FIXTURE.get() {
+    if let Some((exe, _)) = CONSOLE_FIXTURE.get() {
         return matches!(id, "claude" | "codex").then(|| exe.clone());
     }
     use KnownFolder::{LocalAppData, Profile, RoamingAppData};
@@ -204,6 +253,10 @@ pub(super) fn native_launch(
 pub(super) fn client_environment(
     adapter: &str,
 ) -> Result<BTreeMap<String, String>, super::claims::Refusal> {
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    if let Some((_, environment)) = CONSOLE_FIXTURE.get() {
+        return Ok(environment.clone());
+    }
     let mut environment: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
@@ -808,6 +861,36 @@ pub(super) fn permission_reply(request_id: &str, input: &Value, allow: bool) -> 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    #[test]
+    fn workbench_console_fixture_pins_profiles_and_omits_provider_credentials() {
+        use super::console_fixture_environment;
+        let folder = tempfile::tempdir().unwrap();
+        let private = folder.path().join("private");
+        let outside = folder.path().join("other");
+        for dir in [&private, &outside] {
+            airk_ipc::endpoint::create_root(dir).unwrap();
+        }
+        assert!(super::checked_profile(&outside).is_ok());
+        let private = private.canonicalize().unwrap();
+        assert!(
+            console_fixture_environment(
+                &private,
+                [("CODEX_HOME".into(), outside.into_os_string())].into_iter()
+            )
+            .is_err()
+        );
+        let vars = [
+            ("CLAUDE_CONFIG_DIR".into(), private.clone().into_os_string()),
+            ("ANTHROPIC_API_KEY".into(), "fixture-only".into()),
+            ("OPENAI_API_KEY".into(), "fixture-only".into()),
+        ];
+        let env = console_fixture_environment(&private, vars.into_iter()).unwrap();
+        assert_eq!(env["CODEX_HOME"], private.to_str().unwrap());
+        assert_eq!(env["CLAUDE_CONFIG_DIR"], env["USERPROFILE"]);
+        assert!(!env.contains_key("OPENAI_API_KEY") && !env.contains_key("ANTHROPIC_API_KEY"));
+    }
+
     use super::*;
 
     fn base_launch(acp: Option<acp::Client>) -> Launch {

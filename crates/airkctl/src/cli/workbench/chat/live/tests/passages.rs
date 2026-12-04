@@ -188,7 +188,12 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 }
             );
             assert!(chat.search.binding.is_none() && chat.search.cursor.is_none());
-            assert!(chat.search.query.is_empty() && chat.search.passages.is_empty());
+            assert_eq!(chat.search.query, "settlement");
+            assert!(chat.search.passages.is_empty());
+            assert_eq!(
+                chat.check_search_scope().unwrap_err().code,
+                "workbench_search_unavailable"
+            );
             assert!(chat.draft.evidence.is_empty());
         }
     });

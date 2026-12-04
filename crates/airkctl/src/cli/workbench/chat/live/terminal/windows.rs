@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Win32 terminal input and alternate-screen presentation.
 use super::{ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame, output_error, owner_error};
-use std::{io, mem::zeroed, ptr::null_mut};
+use std::{
+    io,
+    mem::zeroed,
+    ptr::null_mut,
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
+};
 use windows_sys::Win32::{
     Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::{
-            CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS,
-            ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
-            ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_INPUT,
-            ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, GetConsoleMode,
-            GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW,
-            SHIFT_PRESSED, STD_ERROR_HANDLE, STD_INPUT_HANDLE, SetConsoleMode,
-            WINDOW_BUFFER_SIZE_EVENT, WriteConsoleW,
+            CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT,
+            CTRL_CLOSE_EVENT, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT,
+            ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE,
+            ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
+            GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
+            ReadConsoleInputW, SHIFT_PRESSED, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            SetConsoleCtrlHandler, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT, WriteConsoleA,
+            WriteConsoleW,
         },
         Threading::WaitForSingleObject,
     },
@@ -21,6 +27,40 @@ use windows_sys::Win32::{
         VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_UP,
     },
 };
+
+static EXIT: AtomicBool = AtomicBool::new(false);
+static INPUT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static OUTPUT: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+static INPUT_MODE: AtomicU32 = AtomicU32::new(0);
+static OUTPUT_MODE: AtomicU32 = AtomicU32::new(0);
+
+unsafe extern "system" fn console_control(event: u32) -> i32 {
+    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT | CTRL_CLOSE_EVENT) {
+        return 0;
+    }
+    let input = INPUT.load(Ordering::Acquire);
+    if input.is_null() {
+        return 0;
+    }
+    let output = OUTPUT.load(Ordering::Relaxed);
+    let mut count = 0;
+    // SAFETY: These borrowed standard handles and original modes are published
+    // before registration. Console close can end the process as soon as this
+    // callback returns, so restore directly without waiting for Rust destructors.
+    unsafe {
+        WriteConsoleA(
+            output,
+            LEAVE.as_ptr(),
+            LEAVE.len() as u32,
+            &mut count,
+            null_mut(),
+        );
+        SetConsoleMode(input, INPUT_MODE.load(Ordering::Relaxed));
+        SetConsoleMode(output, OUTPUT_MODE.load(Ordering::Relaxed));
+    }
+    EXIT.store(true, Ordering::Release);
+    1
+}
 
 pub(in super::super) struct Terminal {
     input: HANDLE,
@@ -75,15 +115,28 @@ impl Terminal {
             | ENABLE_WINDOW_INPUT;
         let output =
             self.output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-        // SAFETY: the stored standard handles were verified by GetConsoleMode.
-        if unsafe { SetConsoleMode(self.output, output) } == 0 {
-            return Err(output_error());
-        }
-        if unsafe { SetConsoleMode(self.input, input) } == 0 {
-            unsafe { SetConsoleMode(self.output, self.output_mode) };
+        self.entered = true;
+        OUTPUT.store(self.output, Ordering::Relaxed);
+        INPUT_MODE.store(self.input_mode, Ordering::Relaxed);
+        OUTPUT_MODE.store(self.output_mode, Ordering::Relaxed);
+        EXIT.store(false, Ordering::Relaxed);
+        INPUT.store(self.input, Ordering::Release);
+        // SAFETY: The callback is static and retains only borrowed process standard handles.
+        if unsafe { SetConsoleCtrlHandler(Some(console_control), 1) } == 0 {
+            self.suspend();
             return Err(input_error());
         }
-        self.entered = true;
+        // SAFETY: the stored standard handles were verified by GetConsoleMode.
+        if unsafe { SetConsoleMode(self.output, output) } == 0 {
+            let error = output_error();
+            self.suspend();
+            return Err(error);
+        }
+        if unsafe { SetConsoleMode(self.input, input) } == 0 {
+            let error = input_error();
+            self.suspend();
+            return Err(error);
+        }
         self.high_surrogate = None;
         self.last_frame.clear();
         self.write(ENTER)
@@ -91,17 +144,25 @@ impl Terminal {
 
     pub(in super::super) fn suspend(&mut self) {
         if self.entered {
-            let _ = self.write(LEAVE);
+            if !EXIT.load(Ordering::Acquire) {
+                let _ = self.write(LEAVE);
+            }
             // SAFETY: restoring the modes read from the same live handles.
             unsafe {
                 SetConsoleMode(self.input, self.input_mode);
                 SetConsoleMode(self.output, self.output_mode);
             }
+            INPUT.store(null_mut(), Ordering::Release);
+            unsafe { SetConsoleCtrlHandler(Some(console_control), 0) };
             self.entered = false;
         }
     }
 
     pub(in super::super) fn read(&mut self) -> Result<Option<Input>, ErrorLine> {
+        if EXIT.load(Ordering::Acquire) {
+            self.suspend();
+            return Ok(Some(Input::Quit));
+        }
         // SAFETY: wait and read use the borrowed input handle and one valid
         // INPUT_RECORD. Only read the union after checking its event tag.
         match unsafe { WaitForSingleObject(self.input, TICK.as_millis() as u32) } {
@@ -214,6 +275,12 @@ impl Drop for Terminal {
     fn drop(&mut self) {
         self.suspend();
     }
+}
+
+#[cfg(test)]
+pub(super) fn simulate_close_for_test() {
+    // SAFETY: called by the isolated callback fixture with its own verified console.
+    assert_eq!(unsafe { console_control(CTRL_CLOSE_EVENT) }, 1);
 }
 
 fn input_error() -> ErrorLine {

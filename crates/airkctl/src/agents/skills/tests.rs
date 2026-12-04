@@ -15,7 +15,13 @@ impl Fixture {
         let home = dir.path().join("profile");
         let state = dir.path().join("state");
         for path in [&home, &state] {
+            #[cfg(windows)]
             airk_ipc::endpoint::create_root(path).unwrap();
+            #[cfg(unix)]
+            {
+                let root = airk_process::directory::OpenedDirectory::open(dir.path()).unwrap();
+                airk_ipc::endpoint::create_root_at(&root, path.file_name().unwrap()).unwrap();
+            }
         }
         Self {
             _dir: dir,

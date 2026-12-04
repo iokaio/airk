@@ -257,30 +257,15 @@ impl Chat {
             } else {
                 &detail
             };
-            let header = format!(
-                "{} · {} · {} · {} · Requests {}{}",
-                self.project.name,
-                self.adapter,
-                self.edit_mode_label(),
-                match &self.active {
-                    None => "Recording idle",
-                    Some(turn) if turn.recorded => "Recording active",
-                    Some(_) => "Recording unavailable",
-                },
-                self.pending.len(),
-                if self.confirmation.is_some() {
-                    " · Confirm Send"
-                } else {
-                    ""
-                },
-            );
-            let screen = if palette.is_some() {
+            let header = format!("{} · {}", self.project.name, self.adapter,);
+            let mut screen = if palette.is_some() {
                 display.screen("Commands", &header, body, selected)
             } else if raw || display.label.is_empty() {
                 Screen::new(view, &header, if raw { "Full result" } else { view }, body)
             } else {
                 display.screen(view, &header, body, selected)
             };
+            screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
             let (page, offset) = terminal.paint(
                 &screen,
                 filter.as_deref().unwrap_or(&input),
@@ -322,13 +307,21 @@ impl Chat {
                         check_output(json_line(cx, &error))?;
                     }
                     panels = Panels::default();
-                    input.clear();
+                    if !input.starts_with("/search ") {
+                        input.clear();
+                    }
                     filter = None;
                     activity.clear();
                     selected = 0;
                     scroll = 0;
                     view = "Workbench response";
                     detail = error.message;
+                    if !self.search.query.is_empty() {
+                        detail.push_str(&format!(
+                            "\nQuery: {}\nRun /search to refresh this query.",
+                            self.search.query
+                        ));
+                    }
                     continue;
                 }
             }
@@ -395,6 +388,17 @@ impl Chat {
                 Input::Resize => {}
                 Input::Character(ch) => {
                     if input.len() + ch.len_utf8() <= INPUT_LIMIT {
+                        input.push(ch);
+                    }
+                }
+                #[cfg(any(unix, test))]
+                Input::Paste { text, .. } => {
+                    self.confirmation = None;
+                    self.scoring_confirmation = None;
+                    for ch in text.chars() {
+                        if input.len() + ch.len_utf8() > INPUT_LIMIT {
+                            break;
+                        }
                         input.push(ch);
                     }
                 }
@@ -648,6 +652,9 @@ impl Chat {
                 },
             ),
             "/search" if !arg.is_empty() => self.search(cx, arg.into(), None),
+            "/search" if !self.search.query.is_empty() => {
+                self.search(cx, self.search.query.clone(), None)
+            }
             "/more" if arg.is_empty() => {
                 self.check_search_scope()?;
                 let cursor = self.search.cursor.clone().ok_or_else(|| {
@@ -1362,7 +1369,7 @@ impl Chat {
         ) {
             return Err(owner_lost());
         }
-        self.search = search::SearchPage::default();
+        self.search.invalidate();
         self.screen = None;
         self.review = None;
         self.confirmation = None;
@@ -1393,7 +1400,7 @@ impl Chat {
             .search_binding()
             .and_then(|current| binding.verify(&current));
         if check.is_err() {
-            self.search = search::SearchPage::default();
+            self.search.invalidate();
         }
         check
     }
@@ -1405,7 +1412,8 @@ impl Chat {
         cursor: Option<String>,
     ) -> Result<(), ErrorLine> {
         let previous = self.search.binding.take();
-        self.search = search::SearchPage::default();
+        self.search.invalidate();
+        self.search.query.clone_from(&query);
         let continuing = cursor.is_some();
         let response = self.scope.search(&query, cursor)?;
         if let ControlResponse::ToolResult { result } = &response
