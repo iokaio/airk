@@ -262,10 +262,15 @@ pub(super) fn scoring(
         {
             Some(Ok(status)) => match cx.output {
                 Output::Json => json_line(cx, &status),
-                Output::Text => match serde_json::to_value(status) {
-                    Ok(value) => print_json(cx, &value),
-                    Err(error) => fail(cx, &crate::registration::failed(&error.to_string())),
-                },
+                Output::Text => {
+                    if let Err(error) = scoring_console_status(cx, &status) {
+                        return fail(cx, &error);
+                    }
+                    match serde_json::to_value(status) {
+                        Ok(value) => print_json(cx, &value),
+                        Err(error) => fail(cx, &crate::registration::failed(&error.to_string())),
+                    }
+                }
             },
             Some(Err(error)) => fail(cx, &error),
             None => unreachable!("interactive scoring handled above"),
@@ -406,7 +411,7 @@ fn scoring_console_status(
     cx: &mut Context,
     status: &airk_core::workbench_scoring::Status,
 ) -> Result<(), crate::contract::ErrorLine> {
-    use airk_core::workbench_scoring::AcquisitionPhase;
+    use airk_core::workbench_scoring::{AcquisitionPhase, Availability};
     let label = if !status.search_enabled && !status.screen_context_enabled {
         "Local scoring is off."
     } else {
@@ -414,7 +419,7 @@ fn scoring_console_status(
             Some(AcquisitionPhase::Running) => {
                 "Downloading local scoring. Search uses ordinary results until the model is ready."
             }
-            Some(AcquisitionPhase::Ready) => "The local scoring model is ready.",
+            Some(AcquisitionPhase::Ready) => Availability::Verified.label(),
             Some(AcquisitionPhase::Failed) => {
                 "The local scoring download failed. Search uses ordinary results."
             }
@@ -898,7 +903,6 @@ fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
             scored,
             ..
         } => {
-            let label = serde_json::to_value(availability).unwrap_or(Value::Null);
             let rows = scored
                 .iter()
                 .map(|row| format!("{} ({:.3})", row.ordinary_rank, row.score))
@@ -907,7 +911,7 @@ fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
             format!(
                 "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. The complete ordinary result follows.",
                 scored.len(),
-                label.as_str().unwrap_or("unverified"),
+                availability.label(),
             )
         }
     };

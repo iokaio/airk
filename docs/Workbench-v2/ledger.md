@@ -896,3 +896,11 @@ The Windows build compiles the existing VERSIONINFO template with the SDK's `rc.
 Validation on the Workbench integration base `dd1f421c8` passed scoped Windows Clippy with `airk-cli/test-i4-fixture`, the full Windows workspace debug build, the executable property check, and `check-repo`. The 216 packaging tests produced the same 11 failures, 10 errors, and 11 skips on both trees. The source guard declined 45 entries on the base and 41 with the change. Those 41 entries remain with dependency review.
 
 Execution used `TYAI\tdotn`, SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. The worker's `wb-version-resource/temp/version-resource/validation` directory retains the commands, timings, artifact hashes, and comparison logs. The local signed commit is ready for coordinator review.
+
+## 4 December 2026 · Scoring model fingerprints
+
+Decision 71 removes the Sigstore qualification bundle, verifier and release publication. The code-signed service embeds a manifest with exact lengths and SHA-256 values for model files, parts and the manifest itself. Verified means the model matches this build's pinned fingerprints. Hardware eligibility and user opt-in follow decision 36.
+
+Security review covers the build inputs, origin and cache verification, status projections, release workflow and dependency removal. Cargo's all-feature, all-target workspace tree dropped 39 locked packages, including all 38 named in the decision and the now-unused pem crate.
+
+Windows scoring Clippy passed with warnings denied. The native and console selection passed 104 cases with two failures in unchanged settings-digest and legacy Arbiter Focus-policy tests. The isolated I4 run downloaded 571,843,209 exact bytes through each origin, observed zero pre-opt-in requests and reported Verified after each download. Shared UI passed 250, VS Code passed 1,157, and packaging passed 100. The Admin scoring regression passed. The full Admin run passed 286 cases and recorded one Edge cache-removal error in an Agent Settings teardown. The source guard still flags seven Windows resource dependency identities inherited from the integration head. Repository checks passed.

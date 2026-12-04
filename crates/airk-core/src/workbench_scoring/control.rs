@@ -98,8 +98,17 @@ impl Request {
 pub enum Availability {
     Unavailable,
     Unverified,
-    Qualified,
-    QualifiedWithNotedGap,
+    Verified,
+}
+
+impl Availability {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unavailable => "Unavailable",
+            Self::Unverified => "Unverified",
+            Self::Verified => "Verified · Matches this build's pinned fingerprints",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

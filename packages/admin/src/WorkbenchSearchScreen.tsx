@@ -8,7 +8,7 @@ import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { callProject, observeBrowserScoring } from './api';
-import { orderSearchHits, scoringMessage } from '../../vscode/src/explorerSearch';
+import { orderSearchHits, scoringMessage, VERIFIED_SCORING_LABEL } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -475,7 +475,9 @@ export function WorkbenchSearchScreen(props: {
       </div> : null;
   const resultOptions = (result || localModel) && <div class="wk-scoring-status">
       {scoringStatus && !scoringStatus.download && <span role="status">{scoringStatus.search_enabled ? 'Local scoring is on' : 'Local scoring is off'}</span>}
-      {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}{scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
+      {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}
+      {scoringStatus?.acquisition?.phase === 'ready' && <p role="status">{VERIFIED_SCORING_LABEL}</p>}
+      {scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
       {scoringStatus?.download && !scoringStatus.search_enabled && <>
         <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Improve ranking with local scoring</button>
         <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Local scoring is off</button>

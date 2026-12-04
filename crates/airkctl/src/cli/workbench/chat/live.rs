@@ -1122,7 +1122,11 @@ impl Chat {
     }
 
     fn scoring(&self, cx: &mut Context) -> Result<(), ErrorLine> {
-        show_value(cx, &self.scoring_request(ScoringRequest::Status)?)
+        let status = self.scoring_request(ScoringRequest::Status)?;
+        if cx.output != Output::Json {
+            super::super::scoring_console_status(cx, &status)?;
+        }
+        show_value(cx, &status)
     }
 
     fn scoring_request(&self, request: ScoringRequest) -> Result<ScoringStatus, ErrorLine> {

@@ -299,11 +299,6 @@ impl Search {
             let profile = crate::windows_scoring_candidate::admitted_profile(profile_digest)
                 .map_err(|_| ReadRefusal::Integrity)?
                 .ok_or(ReadRefusal::Unsupported)?;
-            let availability = routes
-                .iter()
-                .find(|route| route.offer == Some(profile_digest))
-                .ok_or(ReadRefusal::Unsupported)?
-                .availability;
             let inputs: Vec<_> = passages
                 .into_iter()
                 .take(profile.limits.max_candidates.into())
@@ -326,7 +321,7 @@ impl Search {
             }
             Ok(SearchScoring::Scored {
                 scope: self.scope.observation(),
-                availability,
+                availability: airk_core::workbench_scoring::Availability::Verified,
                 profile_sha256: profile_digest,
                 ordinary_count: _count,
                 scored: order(logits),

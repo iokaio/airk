@@ -5,13 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.mjs';
 
-test('Workbench shows the exact scoring offer, Cancel sends no mutation, and Download starts progress', { skip: !browserAvailable }, async () => {
+test('Workbench shows the exact scoring offer, Cancel sends no mutation, and Download reaches verified readiness', { skip: !browserAvailable }, async () => {
   const browser = await browserHarness();
   try {
     const root = fileURLToPath(new URL('../', import.meta.url));
     const stubs = {
       './session': 'export const currentSession=()=>window.fixtureSession;export const onSessionChange=()=>()=>{};',
-      './api': `export const observeBrowserScoring=async()=>{window.calls.push("status");return window.fixtureStatus;};
+      './api': `export const observeBrowserScoring=async()=>{window.calls.push("status");return structuredClone(window.fixtureStatus);};
         export const callProject=async(project,op,body)=>{
           window.calls.push({project,op,body});
           const data=window.fixtureStatus.envelope.result.scoring;
@@ -62,6 +62,11 @@ test('Workbench shows the exact scoring offer, Cancel sends no mutation, and Dow
     assert.deepEqual(await browser.evaluate("window.calls.filter(call=>call.op==='workbench.scoring.download')"), [
       { project: 'prj_fixture', op: 'workbench.scoring.download', body: { profile_id: 'catalog-cuda-test', confirmed: true } },
     ]);
+    await browser.evaluate(`Object.assign(window.fixtureStatus.envelope.result.scoring, {
+      acquisition: {phase: 'ready', source: 'hugging_face'},
+      routes: [{vendor: 'nvidia', backend: 'cuda', availability: 'verified'}],
+    })`);
+    await browser.observed("document.body.textContent.includes(\"Verified · Matches this build's pinned fingerprints\")");
   } finally {
     await browser.close();
   }

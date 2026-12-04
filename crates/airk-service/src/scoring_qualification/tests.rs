@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::*;
+use super::image::HeldFile;
 use airk_core::workbench_scoring::{FilePin, raw_digest};
+use airk_process::directory::OpenedDirectory;
+use anyhow::Result;
+use std::path::Path;
 
 #[test]
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -55,6 +58,30 @@ fn native_image_requires_rooted_name_and_exact_digest() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn scoring_file_matches_the_pinned_bytes_and_refuses_length_or_digest_changes() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let name = Path::new("model.onnx");
+    let path = fixture.path().join(name);
+    std::fs::write(&path, b"pinned")?;
+    let root = OpenedDirectory::open(fixture.path())?;
+    let pin = FilePin {
+        bytes: 6,
+        sha256: raw_digest(b"pinned"),
+    };
+    HeldFile::open(&root, name, false)?.authenticate(&pin, false)?;
+
+    for altered in [b"short".as_slice(), b"edited"] {
+        std::fs::write(&path, altered)?;
+        assert!(
+            HeldFile::open(&root, name, false)?
+                .authenticate(&pin, false)
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn held_windows_image_denies_ordinary_write_and_delete_opens() -> Result<()> {
@@ -72,105 +99,5 @@ fn held_windows_image_denies_ordinary_write_and_delete_opens() -> Result<()> {
     let denied = std::fs::remove_file(&path).unwrap_err();
     assert_eq!(denied.raw_os_error(), Some(32));
     image.recheck(&root, name, true)?;
-    Ok(())
-}
-
-#[cfg(all(windows, target_arch = "x86_64"))]
-#[test]
-#[ignore = "requires the reviewed release pair and downloaded production proof"]
-fn verify_downloaded_windows_qualification() -> Result<()> {
-    use std::{env, fs};
-
-    fn input(key: &str) -> Result<PathBuf> {
-        env::var_os(key)
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow::anyhow!("missing {key}"))
-    }
-
-    let runtime = input("AIRK_SCORING_VERIFY_RUNTIME")?;
-    let binding: PackageBinding =
-        serde_json::from_slice(&fs::read(input("AIRK_SCORING_VERIFY_BINDING")?)?)?;
-    let catalog = fs::read(input("AIRK_SCORING_VERIFY_CATALOG")?)?;
-    verify_staged(Package {
-        runtime: &runtime,
-        service: Path::new("airksvc.exe"),
-        client: Path::new("airk.exe"),
-        catalog: &catalog,
-        binding: &binding,
-    })?;
-    Ok(())
-}
-
-#[cfg(all(windows, target_arch = "x86_64"))]
-#[test]
-fn verified_fit_needs_the_running_image_and_fixed_trust() -> Result<()> {
-    use std::fs;
-
-    let fixture: serde_json::Value = serde_json::from_str(include_str!("fixtures/resident.json"))?;
-    let catalog = Catalog::decode(&serde_json::to_vec(&fixture["catalog"])?)?;
-    let catalog_bytes = serde_json::to_vec(&catalog)?;
-    let proof = Qualification::decode(&serde_json::to_vec(&fixture["proof"])?)?;
-    let proof_bytes = serde_json::to_vec(&proof)?;
-    let directory = tempfile::tempdir()?;
-    fs::create_dir(directory.path().join("proofs"))?;
-    fs::write(
-        directory.path().join("service"),
-        b"synthetic signed service",
-    )?;
-    fs::write(directory.path().join("client"), b"synthetic signed client")?;
-    fs::write(directory.path().join(PROOF), &proof_bytes)?;
-    let signed = serde_json::to_vec(&fixture[bundle::resident_fixture_branch()])?;
-    fs::write(directory.path().join(BUNDLE), signed)?;
-    let package = || Package {
-        runtime: directory.path(),
-        service: Path::new("service"),
-        client: Path::new("client"),
-        catalog: &catalog_bytes,
-        binding: &proof.binding,
-    };
-    let test_auth = |bytes: &[u8], signed: &[u8], expected: &PackageBinding| {
-        bundle::authenticate_resident_fixture(bytes, signed, expected, &fixture)
-    };
-    assert!(
-        verify_installed(package()).is_err(),
-        "production trust refuses the synthetic signer"
-    );
-    let error = verify(package(), true, test_auth)
-        .err()
-        .expect("fictional image must not map");
-    assert!(
-        error.to_string().contains("Windows image mapping"),
-        "{error:#}"
-    );
-
-    let fitted = &catalog.profiles[0].fit;
-    let mut staged = verify(package(), false, test_auth)?;
-    assert!(staged.offer_for(fitted).is_err());
-    // The earlier assertion covers the real running-image fence. Exercise
-    // exact offer matching separately against this cryptographically verified roster.
-    staged.running = true;
-    assert_eq!(staged.offer_for(fitted)?, Some(&catalog.profiles[0]));
-    let mut wrong = fitted.clone();
-    wrong.driver = "another-driver".into();
-    assert!(staged.offer_for(&wrong)?.is_none());
-    wrong = fitted.clone();
-    wrong.device_id = "another-device".into();
-    assert!(staged.offer_for(&wrong)?.is_none());
-    wrong = fitted.clone();
-    wrong.unified = true;
-    assert!(staged.offer_for(&wrong)?.is_none());
-    wrong = fitted.clone();
-    wrong.vendor = airk_core::workbench_scoring::Vendor::Intel;
-    assert!(staged.offer_for(&wrong)?.is_none());
-    drop(staged);
-
-    let mut noncanonical = proof_bytes;
-    noncanonical.push(b'\n');
-    fs::write(directory.path().join(PROOF), &noncanonical)?;
-    let authentic_noncanonical = |_: &[u8], _: &[u8], _: &PackageBinding| Ok(());
-    let error = verify(package(), false, authentic_noncanonical)
-        .err()
-        .expect("canonical proof required");
-    assert!(error.to_string().contains("canonical"), "{error:#}");
     Ok(())
 }

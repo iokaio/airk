@@ -1,52 +1,9 @@
-# Workbench scoring qualification
+# Workbench scoring hardware evidence
 
-`verify_staged` checks the signed proof against a staged native package.
-`verify_installed` adds the operating system's running-image check. Both take
-a runtime root, a package binding and catalog from the native owner. They
-hold the verified files through admission. Callers recheck custody when
-reading the returned proof.
-
-The verifier uses the exact public-good Sigstore root already pinned by
-VSIX bootstrap. The verifier checksum-checks the embedded root before use.
-It uses no network, system trust store or helper process. The Windows build
-can use the assembly objects distributed with the locked AWS-LC dependency
-when NASM is unavailable.
-
-Tests inject a separate synthetic root into private verifier code. To
-regenerate the fixtures, run `python -B fixtures/generate.py fixtures` from
-this directory with Python's `cryptography` installed. Regeneration uses
-ephemeral keys and retains only public certificates, signatures and proofs.
-It needs no network. Tests consume the checked-in fixture bytes.
-
-## Downloaded Windows proof
-
-With the exact reviewed Authenticode-signed pair staged as `airksvc.exe` and
-`airk.exe`, put the downloaded proof and bundle in the runtime root's
-`proofs/` directory. Pass that root in `AIRK_SCORING_VERIFY_RUNTIME`. Pass
-the release producer's independently recorded package binding and exact
-catalog byte paths in `AIRK_SCORING_VERIFY_BINDING` and
-`AIRK_SCORING_VERIFY_CATALOG`. Use the producer's binding to check the
-download against the candidate selected for admission.
-
-Run the ignored Windows `verify_downloaded_windows_qualification` test to
-exercise the native staged verifier against the embedded root. Running-image
-admission is a separate installed-service check.
-
-## Windows staging handoff
-
-The staging workflow splits product build, hosted Authenticode signing,
-native qualification and hosted proof signing. The Windows build adapter
-must stage a production scoring runtime at the requested runtime directory
-for the existing CI transfer verifier. The qualification adapter consumes
-the final signed runtime and the hosted signing receipt digest. It verifies
-the exact Windows image and runtime custody before running the reviewed
-native qualification suite. Keep private inputs and raw evidence on that host.
-
-The qualification job transfers the compact admission descriptor, catalog,
-Windows evidence and two export receipts. The admitted files and SHA-256
-are the inputs to the native scoring qualification producer. The same run
-and attempt must supply the source-bound pair, evidence and proof. The
-proof job checks producer output before requesting a Sigstore signature.
+The Windows staging workflow runs the native GPU measurements on the signed
+runtime and retains compact evidence. The reader validates the independent
+build, catalog and evidence digests for the same staged images. Workbench
+model verification uses the asset fingerprints compiled into the service.
 
 ## Windows qualification producer
 
@@ -62,7 +19,7 @@ checks the bound files and signer-policy fields and does not substitute its
 own platform trust check during assembly.
 
 ```text
-cargo run --locked -p airk-service --example scoring_qualification -- --signed-dir SIGNED --evidence-dir EVIDENCE --admission-sha256 DIGEST --signing-sha256 SIGNING_DIGEST --build-sha256 BUILD_DIGEST --catalog-sha256 CATALOG_DIGEST --release-lock-sha256 LOCK_DIGEST --source-commit COMMIT --source-tree TREE --run-id RUN --run-attempt ATTEMPT --output RUNNER_TEMP/airk-scoring-qualification/proofs/scoring-qualification.json
+cargo run --locked -p airk-service --example scoring_qualification -- --signed-dir SIGNED --evidence-dir EVIDENCE --admission-sha256 DIGEST --signing-sha256 SIGNING_DIGEST --build-sha256 BUILD_DIGEST --catalog-sha256 CATALOG_DIGEST --release-lock-sha256 LOCK_DIGEST --source-commit COMMIT --source-tree TREE --run-id RUN --run-attempt ATTEMPT --output RUNNER_TEMP/airk-scoring-evidence-review/review.json
 ```
 
 Use absolute directories. SIGNED contains signing.json from
@@ -97,7 +54,7 @@ live in profile-specific directories.
 Repository results are ordered ServiceWire, askthefiles, munarium. The
 measurements are ppm for proportions and thousandths for first useful ranks.
 CUDA and WebGPU use the same ordinary controls. Head-to-head deltas are
-case-weighted, with division truncated toward zero. The signed row includes
+case-weighted, with division truncated toward zero. The review row includes
 its disposition, comparison metrics and thresholds for WebGPU, and the
 measured discrete or shared-memory class. Shared-memory certification
 requires the adapter's available shared system budget, system RAM headroom
@@ -115,13 +72,10 @@ the independently frozen cases, raw results and review; the build-only
 example checks the compact reviewed input closure. It does not run
 inference or produce those observations.
 
-A successful example writes the unsigned canonical Rust proof. The workflow
-adds its own detached Sigstore attestation. A staged package check cannot
-authorize a live offer. The installed verifier checks the running image and
-can resolve an authenticated profile only for an exact observed adapter and
-driver under the current backend policy. Production acquisition and
-presentation still need the actual resident scorer, installer wiring and
-reviewed workbench evidence.
+A successful example writes a canonical review record for the measured
+hardware and the staged package. At runtime the resident scorer determines
+which profiles the linked providers and local hardware can run. Downloaded
+files are verified against the fingerprints compiled into the build.
 
 ## Windows resident qualification entry
 

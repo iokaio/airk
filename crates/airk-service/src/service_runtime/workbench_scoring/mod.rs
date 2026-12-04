@@ -85,11 +85,11 @@ fn routes(target: Option<Target>, detected: &[Vendor]) -> Vec<Route> {
     let mut routes: Vec<Route> = Vec::new();
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     if let Ok(profiles) = crate::windows_scoring_candidate::available_profiles() {
-        routes.extend(profiles.into_iter().filter_map(|(profile, availability)| {
+        routes.extend(profiles.into_iter().filter_map(|profile| {
             Some(Route {
                 vendor: profile.fit.vendor,
                 backend: profile.runtime.backend,
-                availability,
+                availability: Availability::Unverified,
                 shared: profile.fit.unified,
                 offer: Some(profile.digest().ok()?),
             })
@@ -304,6 +304,17 @@ pub(super) fn response(
             "scoring_offer_unavailable"
         });
     }
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    let acquisition = profile.as_ref().and_then(|profile| {
+        _state
+            .scoring_acquisition
+            .observation(&_state.control_root, profile)
+    });
+    #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
+    let acquisition: Option<airk_core::workbench_scoring::AcquisitionStatus> = None;
+    let verified = acquisition.is_some_and(|status| {
+        status.phase == airk_core::workbench_scoring::AcquisitionPhase::Ready
+    });
     ControlResponse::WorkbenchScoring {
         scoring: Status {
             schema: "airk.workbench.scoring-status/1".into(),
@@ -316,7 +327,11 @@ pub(super) fn response(
                 .map(|route| RouteStatus {
                     vendor: route.vendor,
                     backend: route.backend,
-                    availability: route.availability,
+                    availability: if verified && offer.is_some() && route.offer == offer {
+                        Availability::Verified
+                    } else {
+                        route.availability
+                    },
                 })
                 .collect(),
             offer,
@@ -350,18 +365,7 @@ pub(super) fn response(
                 feature = "workbench-scoring-windows"
             )))]
             download: None,
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-            acquisition: profile.as_ref().and_then(|profile| {
-                _state
-                    .scoring_acquisition
-                    .observation(&_state.control_root, profile)
-            }),
-            #[cfg(not(all(
-                windows,
-                target_arch = "x86_64",
-                feature = "workbench-scoring-windows"
-            )))]
-            acquisition: None,
+            acquisition,
         },
     }
 }
@@ -447,7 +451,7 @@ mod tests {
             shared: true,
             offer: Some(digest),
         };
-        for availability in [Availability::Unverified, Availability::Qualified] {
+        for availability in [Availability::Unverified, Availability::Verified] {
             assert_eq!(
                 selected_offer(
                     target,

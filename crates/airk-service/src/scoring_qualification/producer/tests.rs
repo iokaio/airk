@@ -4,7 +4,7 @@ use super::*;
 use std::fs;
 
 #[test]
-fn reviewed_inputs_are_required_before_a_proof_can_be_produced() -> Result<()> {
+fn reviewed_inputs_are_required_for_a_hardware_review() -> Result<()> {
     let signed = tempfile::tempdir()?;
     let evidence = tempfile::tempdir()?;
     let invocation = || Invocation {
@@ -67,6 +67,6 @@ fn reviewed_inputs_are_required_before_a_proof_can_be_produced() -> Result<()> {
             .to_string()
             .contains("input pin differs")
     );
-    assert!(!evidence.path().join("scoring-qualification.json").exists());
+    assert!(!evidence.path().join("review.json").exists());
     Ok(())
 }

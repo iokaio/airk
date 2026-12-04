@@ -230,8 +230,7 @@ impl Run {
     }
 }
 
-pub(crate) fn catalog_for_offers(compiled_catalog: &[u8]) -> Result<Catalog> {
-    let catalog = Catalog::decode(compiled_catalog)?;
+pub(crate) fn catalog_for_offers(catalog: Catalog) -> Result<Catalog> {
     ensure!(
         catalog.target == Target::WindowsX64
             && catalog.release_tag == concat!("v", env!("CARGO_PKG_VERSION")),

@@ -452,7 +452,7 @@ async fn work(
             drop(writer);
             check(expected, cancel)?;
             cache
-                .publish(&stage, &item.asset, cancel)
+                .publish(&stage, &item.asset.name, profile, cancel)
                 .map_err(asset_error)
         }
         .await;

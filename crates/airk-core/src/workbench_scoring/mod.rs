@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Model-independent Workbench Qwen profile and release-proof contracts.
+//! Model-independent Workbench Qwen profiles and pinned model manifests.
 
 use crate::{
     arbiter::{Asset, AssetDownload, AssetPart, AssetRole},
@@ -411,6 +411,13 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn asset(&self, name: &str) -> Result<&ScoringAsset> {
+        self.assets
+            .binary_search_by(|entry| entry.asset.name.as_str().cmp(name))
+            .map(|index| &self.assets[index])
+            .map_err(|_| anyhow::anyhow!("scoring file is absent from the build manifest"))
+    }
+
     pub fn id(target: Target, provider: Backend, adapter_class: &str) -> String {
         match provider {
             Backend::Cpu => {
@@ -558,6 +565,14 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub fn decode_pinned(bytes: &[u8], manifest: &FilePin) -> Result<Self> {
+        ensure!(
+            bytes.len() as u64 == manifest.bytes && raw_digest(bytes) == manifest.sha256,
+            "scoring manifest differs from the build fingerprint"
+        );
+        Self::decode(bytes)
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         ensure!(
             bytes.len() <= 2 * 1024 * 1024,

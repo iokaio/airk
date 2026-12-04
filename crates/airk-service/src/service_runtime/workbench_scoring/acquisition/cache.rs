@@ -202,9 +202,14 @@ impl Cache {
     pub(super) fn publish(
         &self,
         stage: &str,
-        asset: &Asset,
+        name: &str,
+        profile: &Profile,
         cancel: &CancellationToken,
     ) -> Result<(), AssetFailure> {
+        let asset = &profile
+            .asset(name)
+            .map_err(|_| AssetFailure::Integrity)?
+            .asset;
         let file = self
             .open_asset(stage)
             .and_then(|file| file.context("staged scoring asset missing"))
@@ -288,13 +293,31 @@ mod tests {
             sha256: raw_digest(b"pinned"),
         };
         let cancel = CancellationToken::new();
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../scoring_qualification/fixtures/resident.json"
+        ))?;
+        let mut profile: Profile =
+            serde_json::from_value(fixture["catalog"]["profiles"][0].clone())?;
+        profile.assets = vec![airk_core::workbench_scoring::ScoringAsset {
+            asset: pin.clone(),
+            parts: Vec::new(),
+        }];
         let stage = staged_name(0);
+        let mut incoming = cache.create_stage(&stage)?;
+        incoming.write_all(b"short")?;
+        incoming.sync_all()?;
+        drop(incoming);
+        assert!(matches!(
+            cache.publish(&stage, &pin.name, &profile, &cancel),
+            Err(AssetFailure::Integrity)
+        ));
+        cache.remove(&stage)?;
         let mut incoming = cache.create_stage(&stage)?;
         incoming.write_all(b"edited")?;
         incoming.sync_all()?;
         drop(incoming);
         assert!(matches!(
-            cache.publish(&stage, &pin, &cancel),
+            cache.publish(&stage, &pin.name, &profile, &cancel),
             Err(AssetFailure::Integrity)
         ));
         assert_eq!(cache.verify(&pin, &cancel).ok(), Some(false));
@@ -305,15 +328,19 @@ mod tests {
         incoming.write_all(b"pinned")?;
         incoming.sync_all()?;
         drop(incoming);
+        assert!(matches!(
+            cache.publish(&stage, "unknown.onnx", &profile, &cancel),
+            Err(AssetFailure::Integrity)
+        ));
         let canceled = CancellationToken::new();
         canceled.cancel();
         assert!(matches!(
-            cache.publish(&stage, &pin, &canceled),
+            cache.publish(&stage, &pin.name, &profile, &canceled),
             Err(AssetFailure::Canceled)
         ));
         assert_eq!(cache.verify(&pin, &cancel).ok(), Some(false));
         cache
-            .publish(&stage, &pin, &cancel)
+            .publish(&stage, &pin.name, &profile, &cancel)
             .expect("pinned stage publishes");
         assert_eq!(cache.verify(&pin, &cancel).ok(), Some(true));
         assert_eq!(cache.source()?, None);

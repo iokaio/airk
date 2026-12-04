@@ -43,7 +43,7 @@ fn main() -> Result<()> {
         run_id: args.run_id,
         run_attempt: args.run_attempt,
     };
-    let proof = produce_windows(
+    let review = produce_windows(
         &args.signed_dir,
         &args.evidence_dir,
         args.admission_sha256,
@@ -55,17 +55,17 @@ fn main() -> Result<()> {
             release_lock: args.release_lock_sha256,
         },
     )?;
-    let bytes = serde_json::to_vec(&proof)?;
+    let bytes = serde_json::to_vec(&review)?;
     ensure!(
         !bytes.is_empty() && bytes.len() <= 2 * 1024 * 1024,
         "qualification exceeds byte limit"
     );
-    let name = OsStr::new("scoring-qualification.json");
+    let name = OsStr::new("review.json");
     ensure!(
         args.output.file_name() == Some(name),
-        "unexpected proof file name"
+        "unexpected review file name"
     );
-    let directory = OpenedDirectory::open(args.output.parent().context("proof output parent")?)?;
+    let directory = OpenedDirectory::open(args.output.parent().context("review output parent")?)?;
     let mut output = directory.create_file(name)?;
     output.write_all(&bytes)?;
     output.sync_all()?;

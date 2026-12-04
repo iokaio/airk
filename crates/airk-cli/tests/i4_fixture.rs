@@ -20,7 +20,8 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
         agent_assist::settings::{SettingChange, SettingsApply},
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            AcquisitionPhase, AcquisitionSource, Catalog, Request, SEARCH_KEY, ScoringUse, Status,
+            AcquisitionPhase, AcquisitionSource, Availability, Catalog, Request, SEARCH_KEY,
+            ScoringUse, Status,
         },
     };
     use anyhow::{Context, ensure};
@@ -83,6 +84,12 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
                 assert!(!fresh.search_enabled && !fresh.screen_context_enabled);
                 assert_eq!(fresh.acquisition.unwrap().phase, AcquisitionPhase::Absent);
                 assert!(
+                    fresh
+                        .routes
+                        .iter()
+                        .all(|route| route.availability != Availability::Verified)
+                );
+                assert!(
                     !attempt_file.try_exists()?,
                     "fresh install made a model request"
                 );
@@ -119,6 +126,14 @@ fn first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallbac
                     let observed = status.acquisition.context("missing acquisition state")?;
                     if observed.phase == AcquisitionPhase::Ready {
                         assert_eq!(observed.source, Some(source));
+                        assert!(
+                            status
+                                .routes
+                                .iter()
+                                .any(|route| route.backend == profile.runtime.backend
+                                    && route.vendor == profile.fit.vendor
+                                    && route.availability == Availability::Verified)
+                        );
                         break;
                     }
                     ensure!(

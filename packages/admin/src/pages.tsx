@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { VerificationPlan } from './verificationPlan';
+import { VERIFIED_SCORING_LABEL } from '../../vscode/src/explorerSearch';
 // Admin pages (split plan §7.3). Each page calls only admin-surface operations and
 // shows complete native results as text.
 import type { JSX } from 'preact';
@@ -516,7 +517,7 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
         <li>Screen-context selection {status.screen_context_enabled ? 'requested' : 'off'}</li>
         <li>Target {status.target ?? 'unavailable'}</li>
         {status.routes.map(route => <li key={route.vendor + route.backend}>
-          {route.vendor} · {route.backend} · {route.availability}
+          {route.vendor} · {route.backend} · {route.availability === 'verified' ? VERIFIED_SCORING_LABEL : route.availability}
         </li>)}
       </ul>
       <p>{status.download ? <>{status.download.model} · {status.download.bytes.toLocaleString()} bytes · {status.download.adapter}. Local scoring may use your GPU.</>

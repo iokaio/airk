@@ -20,7 +20,6 @@ OWN_NOTICES = ("LICENSE", "NOTICE")
 PAIR_RECEIPTS = ("airk-runtime.json", "airk-build.json", "airk-install.json", MANIFEST)
 EVIDENCE = ("admission.json", "catalog.json", "windows-evidence.json", "export-cuda.json",
             "export-d3d12.json", "release-lock.json")
-PROOF = ("scoring-qualification.json", "scoring-qualification.sigstore.json")
 
 
 def exact_files(root, names):
@@ -288,14 +287,13 @@ def main():
     reassemble.add_argument("--catalog-sha256", type=sha)
     reassemble.add_argument("--signtool", type=Path, required=True)
     audit = commands.add_parser("audit-json")
-    audit.add_argument("kind", choices=("evidence", "proof"))
+    audit.add_argument("kind", choices=("evidence",))
     audit.add_argument("root", type=Path)
     args = parser.parse_args()
     if args.command == "audit-json":
         root = args.root.absolute()
-        names = EVIDENCE if args.kind == "evidence" else PROOF
-        exact_files(root, names)
-        for name in names:
+        exact_files(root, EVIDENCE)
+        for name in EVIDENCE:
             document(root / name)
         return
 

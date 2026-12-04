@@ -23,9 +23,8 @@ lets the user confirm Download in the browser Workbench opened by the native
 helper. The project-scoped call carries only the profile ID and affirmative
 confirmation. The helper checks the reviewed profile, byte count, digest and
 settings revision against a fresh owner-channel read before enabling Search.
-Browser Management shows read-only status and download progress. Model
-availability and the opt-in do not
-depend on verification. Ordinary Search stays available during downloads.
+Browser Management shows read-only status and download progress. The
+resident offers eligible profiles before their files are downloaded. Ordinary Search stays available during downloads.
 Disable returns ordinary results and leaves cache removal as a separate choice.
 
 ## Target scoring profiles
@@ -66,11 +65,11 @@ offer. [Core origin and part validation](../../crates/airk-core/src/arbiter/down
 
 **Shared scoring contract.** Every target serves the same
 `airk.workbench.passage-relevance/1` task and `qwen_no_yes_logits/1` readout.
-Each qualified combination of OS/architecture, execution provider, backend and
-hardware fit has a distinct profile ID, graph/asset closure and proof. The same
-publisher checkpoint underlies every export. Identical asset bytes may share
-content-addressed storage after verification. Qualification stays with the exact
-target profile.
+Each combination of OS/architecture, execution provider, backend and
+hardware fit has a distinct profile ID and asset roster. The same publisher
+checkpoint underlies every export. Identical asset bytes may share
+content-addressed storage after verification. Hardware measurements apply
+to the exact target profile.
 
 | Route | Profile ID pattern | Runtime and execution provider |
 | --- | --- | --- |
@@ -165,15 +164,15 @@ canonical fixtures and refusal cases at review before wiring consumers.
 | --- | --- |
 | Task policy | `airk.workbench.scoring-policy/1` over LF-canonical owning compiler and ranking/selection policy bytes in declared order, including the exact wrapper, escaping, tokenizer handling, tie, overflow and omission rules. |
 | Profile | `airk.workbench.scoring-profile/1` over one canonical descriptor with fields in order: profile ID, publisher and revision, ordered source pins, quantization/exporter identity, tokenizer/compiler IDs and pins, target OS/architecture and adapter/fit class, runtime/provider/backend and ABI, task and readout IDs, policy SHA, operating limits, ordered logical file/part pins and source locations, license/notice pins. The profile digest itself and target qualification are outside this descriptor. |
-| Catalog and qualification | Raw SHA-256 of embedded scoring catalog bytes binds the release tag and ordered, unique target/profile digest rows or explicit absence. Versioned native qualification binds the same catalog SHA and a separate evidence row for every offered profile, including target/fit, provider/backend/build, task, numeric reference, exact service/client images, source/build inputs and the evidence pins below. The detached qualification and its digest stay outside the embedded catalog so qualification can observe the same bytes that ship. |
+| Catalog and hardware measurements | The compiled manifest pins its own exact length and SHA-256 and lists the release tag, target, profiles, and each file's length and SHA-256. The staging hardware measurements record the same catalog hash and a separate evidence row for each measured profile, together with the exact service/client images and reviewed inputs. |
 | Scoring attempt | `airk.workbench.scoring-attempt/1` binds purpose, exact scope/publication and authorization snapshot, configuration revision, profile/policy, request budgets, ordinary order and the ordered native candidate IDs and original windows. A compiled-input identity also binds the exact tokenizer/compiler, transformed text, tensor axes/bytes, and readout. Both stay in native custody. |
 
 ### Target detection, selection and fit
 
 Only the resident service probes targets and loads model sessions. It first
 checks the operation's scoring setting, existing service-wide GPU opt-in,
-the installed proof, and native build and OS/architecture. Status may report
-verified capability and device observations without loading weights. Use the
+the native build, and OS/architecture. Status can report eligible profiles and
+device observations before it loads weights. Use the
 native adapter inventory and the provider's device enumeration in the service.
 Capture vendor/device and stable adapter identity (PCI/UUID or OS registry
 identity as applicable), backend and driver/build, hardware versus software
@@ -335,231 +334,45 @@ ranks, scores and omissions. Ordinary returns the base result and the reason
 when optional scoring was requested. Keep native source records and opaque
 continuations intact. Generate shared interface types and semantic cases from
 Rust at review. The browser uses the service's local scope and peer checks.
-Under decisions 20 and 21, changing either scoring toggle, acquiring a model,
-provisioning, importing, removing, and all cache management including cancel
-and recovery require the authenticated I1 owner channel from the CLI or VS Code.
-The service refuses these mutations on the cookieless browser and Admin web
-surface, including same-account calls and attempts to invoke the older model
-management route. Scoring-related browser views may only read status and
-availability and consume scoped ordinary or scored results under the current
-owner settings. CLI and the VSIX's I2/Workbench host use the private service
-route. The same scoped native path owns ordering and selection across
-surfaces. Client fallback on unsupported capability is the ordinary operation.
-[Decisions 20 and 21](decisions.md)
+Decisions 20, 21 and 51 keep acquisition and cache changes on the authenticated
+owner channel. CLI and VS Code use the native owner. Browser Workbench confirms
+the reviewed offer through its native helper. Admin Management reads status
+and links to the project Workbench. The service refuses direct web mutations.
+All surfaces use the service's scoring and ordinary retrieval results.
+## Build-pinned model verification
 
-## Unverified scoring and release integrity
+Verified means the model matches this build's pinned fingerprints. The
+code-signed AIRK service embeds the scoring manifest, its exact byte length
+and its SHA-256. The manifest records lengths and SHA-256 values for every
+logical model asset and each ordered download part. It also pins the
+tokenizer, compiler and notices. The service reads these fingerprints from
+its own build. Settings, offers and downloaded metadata supply no authority
+to replace them.
 
-Decisions 35 and 36 separate model integrity from qualification. Windows
-ships with CUDA scoring available on eligible discrete NVIDIA adapters
-before the staging proof. macOS, Radeon WebGPU and Windows shared-memory
-GPU routes can also run while unverified. Use the same Search and Screen
-context settings and defaults for every route. Show the unverified label
-in capability and status and across the browser, VS Code and CLI.
+Use the immutable Hugging Face source first and the GitHub Release fallback
+on a source failure. A wrong length, wrong digest or filename outside the
+manifest refuses the affected acquisition. The cache publishes a readiness
+record after checking all model assets. Before loading a model, the service
+rechecks its exact bytes under held file custody.
 
-The service admits identical model pins and resource bounds in either
-state. A reviewed release lock or an authenticated Windows qualification
-proof binds the pinned part roster. Only the two approved origins may
-supply those bytes. Reject any digest mismatch. Disabled settings keep the
-ordinary retrieval contract. Missing model bytes, a memory fit refusal or
-a runtime error yields ordinary retrieval with its typed reason.
-Qualification evidence upgrades the label only after the exact route has
-passed. Do not require a staging proof for the Windows manual-test
-installer. macOS qualification and Radeon testing follow the full release.
-
-Decision 40 records the D3D12 A6000 maximum-batch diagnostic as a resource
-gap. It measured 10,428 ms cold p95, 6,135 ms warm p95, 6,087,561,216
-dedicated GPU bytes and 6,548,602,880 host bytes. This evidence leaves the
-WebGPU route unverified and does not block shipping it. The service still
-checks model integrity and live memory fit and returns ordinary results on
-an actual scoring failure.
+Verification status does not gate scoring eligibility or add an opt-in
+under decision 36. Scoring starts off under decision 49. A missing model,
+integrity failure, insufficient memory or runtime failure returns ordinary
+results with its typed reason. Windows staging can retain hardware and
+quality measurements for the signed native candidate. Those measurements
+describe the tested provider, fit and behavior independently of the model
+fingerprint status.
 
 ## Service package and editor bootstrap
 
-### Detached qualification and offline verification
+The native service and its exact model manifest travel as part of the
+platform package. Installer and VSIX bootstrap continue using their native
+payload trust and placement checks. The VSIX retains
+`extension/out/help-manifest.json` as its single published Help payload. It
+and the service Help index use the same validated release corpus.
 
-The proof is detached from the service image so it can name the bytes that ship.
-The native producer records `proofs/scoring-qualification.json` in canonical
-Rust form under schema `airk.workbench.scoring-qualification/1`. It binds
-release tag, source commit/tree, producer run/attempt, package target triple,
-exact final service/client SHA-256 and lengths, build receipt and catalog.
-For that package target it includes the complete ordered, unique offered
-profile rows. Each row binds its profile digest, provider/backend/build,
-hardware/driver fit, task, policies, complete asset closure and passing
-evidence and review pins. The same proof format covers a package with both
-CUDA and WebGPU rows. The rows retain separate qualification identities.
-On Windows and macOS, measure and hash the final signed pair. Produce the
-proof after pair signing and qualification and before wrapper assembly,
-outer signing or notarization. The proof and the attestation stay outside
-the image digest. The release inventory binds the completed wrapper bytes.
-
-Decision 29 assigns the Windows GPU qualification job to the interactive
-RTX A6000 workstation. Admit only the staging release workflow and the
-approved qualification attempt through a workflow-restricted ephemeral
-runner group. The Windows product build uses a separate ephemeral runner
-registration and an exclusive build label. The same A6000 host can run the
-two jobs in sequence under that staging-only group. Keep the
-signed pair's exact-image binding, local GPU evidence and hosted Sigstore
-signer gates in the same dispatch attempt.
-
-Decision 35 restricts the Actions signing transfers to the two AIRK-built
-executables, AIRK's notices and digest receipts. The A6000 retains the NVIDIA
-and Microsoft SDK files and reassembles the exact signed pair with those
-local inputs. The qualification proof binds the provider manifest through
-the build receipt. The installer inventory includes every staged vendor
-file. Apply the upstream toolchain and license requirements locally.
-
-The approved release workflow attests the raw SHA-256 of the proof file as
-the only subject, named `scoring-qualification.json`. Retain the full
-`proofs/scoring-qualification.sigstore.json` bundle, with media type
-`application/vnd.dev.sigstore.bundle.v0.3+json`, one DSSE signature, payload
-type `application/vnd.in-toto+json` and an in-toto Statement v1 with exact
-predicate type
-`https://github.com/iokaio/airk/attestations/scoring-qualification/v1`.
-The predicate also binds the release tag, package target, source commit/tree and
-release workflow invocation. Packaging binds the verified qualification
-producer to the authorized source/run lineage. A local test fixture cannot
-supply the production signer. [Sigstore bundle format](https://docs.sigstore.dev/about/bundle/) ·
-[GitHub attestation action](https://github.com/actions/attest/tree/59d89421af93a897026c735860bf21b6eb4f7b26)
-
-Embed the same public-good Sigstore root in the resident and native setup
-roles of the service image. The initial pin is the existing TUF-verified
-bootstrap root's canonical UTF-8 JSON, 5,747 bytes, SHA-256
-`844a1c6de3986c9f02070266b25e0d1a2fa99ceccc89f6b9ad90aae47b62a16e`.
-Use its Fulcio, CT, Rekor and timestamp authority material. Verify the
-chain, DSSE signature, SCT, Rekor inclusion proof and signed checkpoint, and
-authenticated signing timestamp against the embedded keys and signing-time
-validity. Require at least one valid proof of each kind. Verification reads
-only the held local proof and bundle and compiled policy. It performs zero
-network, OS trust-store discovery or helper-process calls.
-
-Pin GitHub's OIDC issuer `https://token.actions.githubusercontent.com` and
-Fulcio workflow SAN `https://github.com/iokaio/airk/.github/workflows/github-release.yml@refs/heads/staging`.
-Check certificate repository ID `1418150478`, repository owner ID `152147161`,
-`github-hosted` runner, `workflow_dispatch` event, source commit and invocation
-URI against the signed predicate and approved producer binding. The user
-approved the staging signing ref on 2 December 2026. Require active
-repository rules on staging that limit ref creation and updates to repository
-administrators, prevent force pushes and deletion, and require linear
-history. Use a direct admin push and verify every new commit's human DCO
-sign-off locally before pushing. Reject agent trailers. Reserve this ref's
-manual release workflow for the Windows qualification pipeline. Keep the
-workflow path and
-require a recorded policy update before another ref can sign Workbench
-scoring qualification. Missing root material, an
-unknown or mismatched signer, proof from another publisher/run, or any
-fallback to bundle-supplied trust refuses. [Pinned public-good root](../../packages/vscode/src/airkctl/bootstrap/provenanceTrust.ts) ·
-[Existing bootstrap provenance policy](../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md#publisher-provenance)
-
-Each route carries the same two entries at the relative paths above in
-the verifier-owned runtime payload. The native setup role verifies both files
-from held, no-follow payload handles and checks the installed pair bytes and
-target through the existing setup inventory. Bound the proof and bundle at
-2 MiB each and accept exactly one of each fixed inventory entry. It preserves both entries
-through placement and rechecks the placed handles before reporting completion.
-Standalone wrapper signature verification and official archive provenance
-remain independent entry checks.
-
-| Route | Offline proof placement and admission |
-| --- | --- |
-| Windows EXE | Include both entries in the signed Inno payload inventory. After wrapper signature admission, native setup verifies the proof and the staged Authenticode-signed service/client pair before committing placement. |
-| Windows ZIP | Place both entries in the portable ZIP's `runtime/` C7 payload and seal them in the portable inventory. Portable native setup verifies the proof and the held signed pair under the extracted runtime root. |
-| macOS DMG, both architectures | Include both entries in the DMG's native runtime payload inventory at `payload/proofs/`, beside `AIRK.app`. Keep the sealed app bytes untouched. Native setup verifies the proof against the exact Developer ID–signed pair after existing DMG signature/notarization admission. |
-| macOS ZIP, both architectures | Place both entries in the portable ZIP's `runtime/proofs/`, beside `runtime/AIRK.app`. Portable native setup verifies the proof and exact signed pair and enforces the existing macOS package trust policy. |
-| Linux tarball | Include both entries in the standalone tarball's native runtime payload inventory. Native setup checks the Linux target and installed pair against the Sigstore proof offline, including where the native pair itself carries no OS signature. |
-| Linux ZIP | Place both entries in the portable ZIP's `runtime/` C7 payload. Portable native setup verifies them against the promoted Linux pair. The locally supplied ZIP or its checksum list cannot authorize scoring on its own. |
-
-The resident service independently re-verifies the installed proof and
-bundle before it publishes an offer. It resolves the owned runtime root,
-opens the expected service image without following links, binds the held
-file to the running image and streams the exact on-disk executable bytes
-and length from that file object. On Windows, qualify the
-`NtQueryInformationProcess(ProcessImageFileMapping)` handle comparison
-against the current process on every supported Windows build and filesystem.
-Open the file with read and execute access and deny write/delete sharing
-while comparing and hashing. This native information class requires
-target evidence and must fail closed if unavailable. On macOS, compare
-device/inode from `proc_pidinfo(PROC_PIDREGIONPATHINFO)` at the main
-Mach-O mapping with the held file's identity and recheck after hashing.
-On Linux, open the kernel's `/proc/self/exe` and require its device/inode to
-equal the descriptor-relative installed file before hashing it. A path
-string, a previous startup digest or a setup receipt is insufficient.
-Recheck held/rooted file, proof and inventory identity before publishing
-availability, and invalidate the offer on mismatch or replacement. Compare
-the measured image digest/length and embedded release, catalog and complete
-package-target profile roster to the authenticated proof. Select a live offer
-only from those verified rows. Failure yields a typed
-unavailable scoring state and ordinary reads. [Windows native API status](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntqueryinformationprocess) ·
-[macOS mapped vnode data](https://github.com/apple/darwin-xnu/blob/main/bsd/sys/proc_info.h) ·
-[Linux executable descriptor](https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html) ·
-[Installer wrapper contract](../../installers/CONTRACT.md)
-
-A private test entry exercises the same execution path before qualification
-and grants no public offer, download or publication authority. A candidate
-route can claim an offer only after the exact offline checks above pass.
-
-### Final packaging and the VSIX
-
-The native release producer obtains a versioned build-only projection of the
-embedded capability from the exact service image. The projection identifies
-the release tag, catalog and either explicit scoring absence or the exact
-offered profile rows for the package target, with provider/backend, hardware
-fit, task and complete asset roster. The final package gate compares this
-native projection and all detached evidence rows against the actual images,
-build receipt and every offer-bearing inventory. Require one complete proof
-row per offered profile, with equal profile digest, runtime and target/fit.
-Reject extra, duplicate, missing or cross-target rows. An otherwise complete
-CUDA proof cannot authorize WebGPU and a valid WebGPU row cannot rescue a
-missing CUDA row in the same advertised package. Shared model parts are
-included once only when names, bytes and SHA-256 pins agree across all rows.
-The package and release record must report the actual qualification
-disposition for each offered route. Under decision 36, an unverified row
-can advertise the same download inventory as a qualified row when the
-embedded release lock authenticates its complete model roster and fit.
-Only native evidence authorizes a qualified label.
-
-Apply the gate before distributable output in the direct native packager,
-standalone installers, portable/container lanes with an offer, and signed
-release assembly and readback. Independently compare what the service projects
-with what package manifests and release metadata advertise. Refuse a claimed
-qualification for absent, wrong-schema, stale, incomplete or failing proof,
-mismatched tag, image, source/build, catalog, profile, policy or evidence.
-Refuse any offer with an unsupported target or unapproved provenance,
-profile, task, policy or file/part pin. The same refusal applies when
-outer metadata has been resealed. A genuine qualification for an older
-release or different image cannot be reused, even with identical weights and
-scoring policy. Require the current tag, exact service/client bytes, source,
-approved producer lineage and native profile. An edited legacy selected-slot
-count or renamed Focus/Context profile cannot satisfy the new gate. Validate
-schema, model/task/readout identity and evidence closure before interpreting
-a qualification. Base-only output requires an explicit absence in the
-native projection and a packaging policy that permits it, with no model
-download parts or offer in its inventory. Deliver scoring weights only as
-separate authenticated optional assets.
-Keep model bytes out of the native installer and VSIX. [Native packager](../../scripts/package-native.py) ·
-[Release assembler](../../scripts/github-release.py) ·
-[Published readback](../../scripts/verify-published-release.py)
-
-The universal VSIX verifies the supported versioned bootstrap and operation
-ranges, the complete installer/bootstrap artifact inventory, exact installer
-digest, platform signature/notarization and GitHub/Sigstore publisher
-authority. The build verifies its deterministic bootstrap source and shipped UI
-bundle identity. The successor release record binds the native proof and
-installer inventory. The VSIX consumes the bootstrap projection and delegates
-model offer, status, acquisition and runtime validation to the installed
-service. Decision 13 puts the IDE UI in the VSIX and the browser UI in the
-service. Retain the existing strict decoder and sealed roster for any supported
-predecessor release pairing. Current publication `/3` remains subject to the
-legacy capture and full selected-profile check. Record the complete successor
-schema, downgrade rules and producer/consumer fixtures before removing that
-dependency from successor extension, container, downloads and release paths.
-The VSIX retains `extension/out/help-manifest.json` as its single published
-Help payload. It and the service Help index use the same validated release
-corpus. Downloads and the hosted Help verifier keep extracting the exact
-entry from the authenticated VSIX. Qualify packaged extraction, topic and
-provenance parity, and offline Help. [Approved Help
-plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contract](../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md) ·
-[Publication producer](../../crates/airk-retrieval/src/arbiter/publication.rs)
-
+[Approved Help plan](help-plan.md#release-packaging-and-static-help) ·
+[Bootstrap trust contract](../../packages/vscode/src/airkctl/bootstrap/CONTRACT.md)
 ## Qualification and release disposition
 
 1. After contract approval, use the published pins and maintained exporter to
@@ -592,17 +405,10 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
    export. Bind the frozen limits, per-case results, per-repository and
    aggregate comparisons, and exact run identities into the qualification
    receipt. Missing comparisons or limits leave qualification incomplete.
-   If an export exceeds a degradation ceiling or falls below an agreement
-   floor against either reference, offer it as `qualified-with-noted-gap`
-   once it meets the ordinary-retrieval floor, native W4 parity and other
-   qualification requirements. The recorded reference gap permits the
-   WebGPU offer and release. Surface the affected metrics, measured values,
-   limits and reference identities in capability, status, release notes
-   and Help. Bind the disposition and measured gap to the offered profile
-   in the signed release record. Address native per-platform improvements
-   in a later release. Qualify any revised quantizer or recipe from a fresh
-   frozen step 2.
-
+   Record any degradation beyond the frozen limits and the measured provider
+   fit in the hardware evidence. Track native per-platform improvements
+   separately from the model fingerprint status. Qualify a revised
+   quantizer or recipe against a fresh frozen comparison suite.
 3. On each offered target, qualify the exact signed service where applicable,
    provider stack and fit row. For CUDA, compare native prompt, tensors,
    logits, tie behavior and ranking against the pinned independent publisher
@@ -621,37 +427,17 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
    width/batch, limits, warm sharing across matching transports and all-off
    load/network counts. Apply the policy ceilings and verify the lightweight
    client's dependency and packaged-image roster.
-4. Exercise the real direct native packaging and signed assembly gates with
-   independent refusal cases. Reuse a genuine older-release proof against the
-   current candidate, then a genuine same-tag proof for a different image.
-   Reseal the outer metadata in both cases. Edit the legacy profile count and
-   test a one-row legacy capture, including a renamed legacy profile. All
-   must fail before distributable output. On a mixed-provider target, test a
-   fully qualified roster and refuse a missing, duplicate or extra row, a
-   CUDA proof substituted for WebGPU, D3D12 substituted for Vulkan, wrong
-   adapter/driver fit, and any conflicting shared-part pins. Exercise a
-   complete `qualified-with-noted-gap` offer and check measured-gap agreement
-   across capability, status, the release record, release notes and Help.
-   Refuse an offer with a missing comparison or a mismatched gap claim.
-   Verify that an unverified Radeon entry has the same offer and scoring behavior as a qualified entry with the same approved assets and fit, and that its label still reports unverified. Check each
-   offering installation route offline with the valid bundle and refuse altered images, same-path
-   replacements, missing or invalid bundle material, wrong signed subject,
-   foreign signer and unsupported running-image identity. For every supported
-   base-only route, confirm that it stages no scoring offer. Drive one
-   real qualified installed service/profile through explicit authenticated
-   acquisition and both scoring uses. Check clean absence, corrupt/partial
-   state, disabled switches independently, stale offer/configuration and
-   unsupported fit. Confirm base order, original source bytes and locators,
-   manual edits, expected network/load counts, and teardown. Exercise the real
-   packaged VSIX's supported/unsupported bootstrap metadata and unauthorized
-   native payload refusals and the supported predecessor routes. Exercise
-   both setting changes and each model/cache mutation through authenticated
-   I1, then submit each directly to Workbench and Admin web routes as the
-   same OS account. Assert a native refusal before settings, cache,
-   provisioning or network effects, including through retained aliases.
-   Compare full responses through CLI text/JSON, VS Code and browser native paths, with the
-   canonical read surfaces exercising ordinary behavior where scoring does
-   not apply. [Phase 5 and 6 plan](implementation-plan.md) ·
+4. Verify the compiled manifest length and SHA-256. Acquire the matching
+   bytes by the primary and fallback routes. Refuse a wrong length, wrong
+   digest or unlisted filename. Check empty and partially acquired caches,
+   independent settings switches, stale offer and configuration, and
+   unsupported fit. Compare exact model and status results across CLI,
+   VS Code and browser Workbench. Verify that a matching model is labeled
+   Verified and that the opt-in and typed fallback behave the same for
+   offers without a verified acquisition. Check original result bytes and
+   order, expected network and load counts, and teardown. Exercise the
+   existing native package and VSIX bootstrap trust checks.
+   [Phase 5 and 6 plan](implementation-plan.md) ·
    [Read interface parity](../read-interface-parity.md)
 5. The build and qualification owner runs a separate native batch for each
    offered target/backend and hardware fit. A Windows result grants no Linux
@@ -682,16 +468,10 @@ plan](help-plan.md#release-packaging-and-static-help) · [Bootstrap trust contra
 
 ### Deferred Radeon qualification on Azure
 
-Radeon support uses only the native WebGPU profile, with an explicit
-`unverified` disposition until native evidence qualifies an exact row. On
-matching hardware, capability and status show **Radeon WebGPU — unverified**.
-The release record repeats that disposition for the relevant package targets.
-An unverified row uses the same scoring offer, defaults, settings and artifact
-checks as a qualified row. Status separately reports whether ordinary
-retrieval is in use because scoring is off or an actual failure occurred.
-The service identifies the backend without loading weights. Qualified entries
-carry proof.
-
+Radeon uses the native WebGPU profile. Workbench offers the same opt-in and
+asset checks for an eligible adapter as it does on the other supported
+routes. Hardware measurements describe the exact Radeon backend, driver
+and fit covered by that run.
 Run the rehearsed Radeon harness after the full release, following the other native qualification batches.
 Use one hourly rented Azure NGads V620-series VM at a time with the AMD
 Radeon PRO V620. Use separate Windows D3D12 and Linux Vulkan batches for any
@@ -728,9 +508,7 @@ Radeon classes keep the unverified label until independently covered.
    frozen expected results and reviewed test fixtures. Execute the same
    per-target provider-placement, numeric and ranking/selection comparisons,
    cold/warm latency and resource limits, owner-channel, fallback,
-   concurrency and installed-package checks. No run promotes public offers
-   through the private candidate entry. Only the independently verified
-   release proof promotes a row.
+   concurrency and installed-package checks. Retain the hardware observations for the exact candidate.
 4. On success, failure or interruption, stop guest writers, preserve small
    receipts off the VM where available, deallocate the owned VM and delete
    the dedicated run resource group. Reconcile all created and in-flight
@@ -752,7 +530,7 @@ Radeon classes keep the unverified label until independently covered.
 5. Retain the authorized spend ceiling and runtime, sanitized commands,
    source/asset/image and provider/driver pins, exact guest and GPU fit,
    per-case counts and timings, model-free and native comparison results,
-   peak resource observations, release proof disposition, Azure operation IDs
+   peak resource observations, measured hardware disposition, Azure operation IDs
    and timestamps for deallocation and deletion, final resource census, and
    observed billing/settlement. Keep credentials and indexed content out
    of receipts. A failed or interrupted test retains its evidence and

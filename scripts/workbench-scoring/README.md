@@ -156,6 +156,6 @@ The test requires finite cold and warm scores, checks relevance ordering,
 records observed kernel placement and matches the service process to the
 physical NVIDIA adapter through the Windows GPU process counters. An unsigned test image can exercise
 the compiled service scorer and its GPU provider. Installed admission,
-authenticated acquisition and release qualification require the
-release-workflow proof for the exact signed images.
+authenticated acquisition uses the manifest compiled into the service. Its
+exact asset and part lengths and SHA-256 values control download verification.
 [Scoring contract](../../docs/Workbench-v2/scoring-contract.md)

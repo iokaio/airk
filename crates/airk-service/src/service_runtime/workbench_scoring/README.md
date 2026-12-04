@@ -1,9 +1,10 @@
 # Workbench scoring service
 
 The service observes supported hardware without starting inference. On
-Windows, the resident's embedded and validated release catalog can offer its
-exact pinned profile with an unverified label. A verified proof can update
-the label. Provision and import require the authenticated owner channel, the
+Windows, the resident offers eligible profiles from its build-pinned scoring
+manifest. The build script embeds the manifest bytes, their length and their
+SHA-256. Verified means the acquired model matches this build's pinned
+fingerprints. Provision and import require the authenticated owner channel, the
 current settings revision and the selected digest.
 
 The owner keeps one cancellable acquisition in flight. The private

@@ -20,6 +20,7 @@ export type SearchReadScope = {
 };
 
 export const SEARCH_SCORING_META = 'airk.workbench.search-scoring/1';
+export const VERIFIED_SCORING_LABEL = "Verified · Matches this build's pinned fingerprints";
 const matchingIds = (observed: unknown, expected: readonly string[]) =>
     Array.isArray(observed) && observed.length === expected.length
     && new Set(observed).size === expected.length && observed.every(id => expected.includes(id));
@@ -70,7 +71,7 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     const hits = combined ? payload.ranking : payload.hits;
     const rows = Array.isArray(value.scored) ? value.scored.map(obj) : [];
     if (value.state !== 'scored' || !Array.isArray(hits) || value.ordinary_count !== hits.length || rows.length === 0
-        || rows.length > Math.min(8, hits.length) || !['qualified', 'qualified_with_noted_gap', 'unverified'].includes(String(value.availability))
+        || rows.length > Math.min(8, hits.length) || !['verified', 'unverified'].includes(String(value.availability))
         || typeof value.profile_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.profile_sha256)
         || new Set(rows.map(row => row.ordinary_rank)).size !== rows.length
         || rows.some((row, index) => typeof row.ordinary_rank !== 'number' || !Number.isSafeInteger(row.ordinary_rank)
@@ -81,7 +82,8 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
 
 export function scoringMessage(scoring: WorkbenchSearchScoring): string {
     if (scoring.state === 'scored') {
-        return 'Local scoring · ' + scoring.availability.replaceAll('_', ' ') + ' · '
+        const label = scoring.availability === 'verified' ? VERIFIED_SCORING_LABEL : scoring.availability;
+        return 'Local scoring · ' + label + ' · '
             + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.';
     }
     return scoring.reason === 'insufficient_host_memory'

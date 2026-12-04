@@ -60,8 +60,8 @@ on:
       - crates/airk-cli/admin-assets/**
   workflow_dispatch:
     inputs:
-      scoring_qualification_sha:
-        description: Scoring bundle only - exact reviewed staging commit for Windows x64 qualification
+      scoring_review_sha:
+        description: Scoring only - exact reviewed staging commit for Windows x64 measurements
         type: string
         default: ''
       scoring_runtime_sha256:
@@ -149,9 +149,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require the exact reviewed source and bundle-only inputs
+      - name: Require the exact reviewed source and scoring inputs
         env:
-          EXPECTED_SHA: ${{ inputs.scoring_qualification_sha }}
+          EXPECTED_SHA: ${{ inputs.scoring_review_sha }}
           RUNTIME_SHA: ${{ inputs.scoring_runtime_sha256 }}
           CATALOG_SHA: ${{ inputs.scoring_catalog_sha256 }}
           RELEASE_LOCK_SHA: ${{ inputs.scoring_release_lock_sha256 }}
@@ -391,15 +391,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  scoring-qualification:
+  scoring-evidence-review:
     needs: [scoring-windows-sign, scoring-windows-qualify]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
       actions: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -413,7 +411,7 @@ jobs:
         with:
           name: scoring-evidence-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/airk-scoring-evidence
-      - name: Produce canonical proof for the qualified pair and this attempt
+      - name: Review the native measurements for the staged pair
         env:
           SIGNING_SHA256: ${{ needs.scoring-windows-sign.outputs.signing_sha256 }}
           ADMISSION_SHA256: ${{ needs.scoring-windows-qualify.outputs.admission_sha256 }}
@@ -425,8 +423,8 @@ jobs:
           evidence="$RUNNER_TEMP/airk-scoring-evidence"
           read -r signed_digest _ < <(sha256sum "$signed/signing.json")
           test "$signed_digest" = "$SIGNING_SHA256"
-          proof_dir="$RUNNER_TEMP/airk-scoring-qualification/proofs"
-          mkdir -p "$proof_dir"
+          review_dir="$RUNNER_TEMP/airk-scoring-evidence-review"
+          mkdir -p "$review_dir"
           cargo run --locked -p airk-service --example scoring_qualification -- \
             --signed-dir "$signed" --evidence-dir "$evidence" \
             --admission-sha256 "$ADMISSION_SHA256" \
@@ -434,66 +432,10 @@ jobs:
             --catalog-sha256 "$CATALOG_SHA256" --release-lock-sha256 "$RELEASE_LOCK_SHA256" \
             --source-commit "$GITHUB_SHA" --source-tree "$(git rev-parse 'HEAD^{tree}')" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
-            --output "$proof_dir/scoring-qualification.json"
-      - name: Bind the native proof to this workflow invocation
-        id: proof
-        env:
-          PROOF_DIR: ${{ runner.temp }}/airk-scoring-qualification
-        run: |
-          proof="$PROOF_DIR/proofs/scoring-qualification.json"
-          test -f "$proof"
-          test ! -L "$proof"
-          size="$(wc -c < "$proof")"
-          test "$size" -gt 0
-          test "$size" -le 2097152
-          tree="$(git rev-parse 'HEAD^{tree}')"
-          invocation="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          jq -e \
-            --arg sha "$GITHUB_SHA" --arg tree "$tree" \
-            --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '
-            .binding.source_commit == $sha and .binding.source_tree == $tree and
-            (.binding.run_id | tostring) == $run and (.binding.run_attempt | tostring) == $attempt and
-            .binding.target == "x86_64-pc-windows-msvc" and
-            (.binding.release_tag | type == "string" and length > 0)
-          ' "$proof" > /dev/null
-          jq --arg uri "$invocation" '.binding | {
-            releaseTag: .release_tag, target: .target,
-            sourceCommit: .source_commit, sourceTree: .source_tree, invocationId: $uri
-          }' "$proof" > "$PROOF_DIR/predicate.json"
-          digest="$(sha256sum "$proof")"
-          printf 'digest=sha256:%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
-      - name: Attest only the exact native qualification proof
-        id: attest
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
-        with:
-          subject-name: scoring-qualification.json
-          subject-digest: ${{ steps.proof.outputs.digest }}
-          predicate-type: https://github.com/iokaio/airk/attestations/scoring-qualification/v1
-          predicate-path: ${{ runner.temp }}/airk-scoring-qualification/predicate.json
-          push-to-registry: false
-          create-storage-record: false
-      - name: Retain the raw Sigstore bundle for offline verification
-        env:
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
-          PROOF_DIR: ${{ runner.temp }}/airk-scoring-qualification
-        run: |
-          test "$(wc -c < "$BUNDLE")" -le 2097152
-          jq -e '.mediaType == "application/vnd.dev.sigstore.bundle.v0.3+json" and
-            .dsseEnvelope.payloadType == "application/vnd.in-toto+json" and
-            (.dsseEnvelope.signatures | length) == 1' "$BUNDLE" > /dev/null
-          cp -- "$BUNDLE" "$PROOF_DIR/proofs/scoring-qualification.sigstore.json"
-          python3 -B scripts/workbench-scoring/signing_transfer.py audit-json proof "$PROOF_DIR/proofs"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: airk-scoring-qualification-x86_64-pc-windows-msvc-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/airk-scoring-qualification/proofs/scoring-qualification.json
-            ${{ runner.temp }}/airk-scoring-qualification/proofs/scoring-qualification.sigstore.json
-          if-no-files-found: error
-          retention-days: 7
+            --output "$review_dir/review.json"
 
   preflight:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/staging' && inputs.scoring_qualification_sha == '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/staging' && inputs.scoring_review_sha == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

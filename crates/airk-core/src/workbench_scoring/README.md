@@ -1,8 +1,7 @@
 # Workbench scoring contracts
 
-This module owns the model-independent Qwen profile, catalog and qualification
-bindings. Inputs are the frozen native profile and detached qualification
-records. Outputs are canonical profile digests and structural proof validation.
-Run the scoped Core tests with the repository's agent command reference.
-A release owner must authenticate the detached signature and match the exact
-running and packaged images in addition to these checks.
+This module owns the model-independent Qwen profile, build-pinned manifest
+and native scoring status. It validates the manifest fingerprint, the exact
+logical-asset and origin-part rosters, and the canonical profile digest.
+Separate hardware evidence types support the Windows staging measurements.
+Run the scoped Core tests using the repository's agent command reference.

@@ -825,7 +825,7 @@ Native report windows are 1..30 days; a 31-day request refuses rather than silen
 title: What stays on my machine?
 words: privacy, local, cloud, data leaves, telemetry, offline, private, upload, api key, what is sent
 
-Indexing, search and the bundled models run locally. AIRK adds no cloud provider, external database or telemetry service and needs no API key. Downloading model weights is explicit, verified and separate from using them; a read never downloads anything.
+Indexing, search and the bundled models run locally. AIRK adds no cloud provider, external database or telemetry service and needs no API key. Model downloads require confirmation. AIRK checks each file's length and SHA-256 against this build's pinned fingerprints. A read never downloads weights.
 
 What AIRK returns to your agent goes to that agent's provider under its own policies. Review exports, diagnostics and logs before sharing: they can hold excerpts, paths and error values.
 
@@ -925,7 +925,7 @@ Both scoring policies start off. Enabled scoring uses only the bounded candidate
 title: What determines whether the local Qwen scorer is available?
 words: model requirements, ram, memory, gpu, device, provider, offline import, scoring qualification
 
-Read Local scoring status for the exact verified model and provider, resource requirements, configuration revision, readiness and refusal details. A visible setting can be enabled while the model is absent or the device is unsupported. Match the displayed offer and configuration revision before acquiring or importing a model. If scoring is unavailable, ordinary retrieval stays available. Review original passage citations for correctness.
+Read Local scoring status for the model and provider, resource requirements, configuration revision, readiness and refusal details. Verified means the model matches this build's pinned fingerprints. A visible setting can be enabled while the model is absent or the device is unsupported. Match the displayed offer and configuration revision before acquiring or importing a model. If scoring is unavailable, ordinary retrieval stays available. Review original passage citations for correctness.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1448,7 +1448,7 @@ In the terminal, run `airk scoring on` for Search or add `--screen-context` for 
 
 In browser Admin, Local scoring shows the installed model status. Choose a project under the status panel to reach its Workbench opt-in and review any available download.
 
-Use `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. An unverified label describes the available evidence. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
+Use `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. Verified means the model matches this build's pinned fingerprints. AIRK checks exact file lengths and SHA-256. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
 
 ### Manage the local scoring model
 

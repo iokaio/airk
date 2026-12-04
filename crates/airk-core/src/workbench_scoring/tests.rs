@@ -132,6 +132,36 @@ fn target_profile_names_and_routes_are_distinct() -> Result<()> {
 }
 
 #[test]
+fn scoring_manifest_requires_the_exact_build_fingerprint_and_known_files() -> Result<()> {
+    let catalog = Catalog {
+        schema: CATALOG_SCHEMA.into(),
+        release_tag: "v1.9.0".into(),
+        target: Target::WindowsX64,
+        profiles: vec![profile(Target::WindowsX64, Vendor::Nvidia)],
+        unverified_radeon: true,
+        unverified_shared_memory: true,
+    };
+    let bytes = serde_json::to_vec(&catalog)?;
+    let manifest = FilePin {
+        bytes: bytes.len() as u64,
+        sha256: raw_digest(&bytes),
+    };
+    let pinned = Catalog::decode_pinned(&bytes, &manifest)?;
+    let model = pinned.profiles[0].asset("model.onnx")?;
+    assert_eq!(model.asset.bytes, 1);
+    assert_eq!(model.asset.sha256, Sha256Digest::from_bytes([1; 32]));
+    assert!(pinned.profiles[0].asset("extra.onnx").is_err());
+
+    let mut wrong_length = manifest.clone();
+    wrong_length.bytes += 1;
+    assert!(Catalog::decode_pinned(&bytes, &wrong_length).is_err());
+    let mut wrong_hash = manifest;
+    wrong_hash.sha256 = Sha256Digest::from_bytes([2; 32]);
+    assert!(Catalog::decode_pinned(&bytes, &wrong_hash).is_err());
+    Ok(())
+}
+
+#[test]
 fn qualification_refuses_mismatched_and_edited_rosters() -> Result<()> {
     let target = Target::WindowsX64;
     let catalog = Catalog {

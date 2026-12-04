@@ -148,11 +148,9 @@ impl Admission {
     }
 }
 
-/// The admission digest must come from the independent, authenticated native
-/// qualification job. This command assembles an unsigned proof; only the
-/// approved workflow can authorize it. It does not sign an image or validate
-/// Authenticode on the portable signing runner. It checks the exact bytes
-/// against the reviewed output of the existing Windows signing owner.
+/// The admission digest comes from the independently reviewed native
+/// qualification job. This command records the reviewed measurements and checks
+/// the staged bytes against the output of the Windows signing owner.
 pub fn produce_windows(
     signed_dir: &Path,
     evidence_dir: &Path,
