@@ -21,11 +21,11 @@
   "hf_primary_actual_same_byte_hf_backup": {
     "part": {
       "backup_urls": [
-        "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/LICENSE"
+        "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/6e9e69830b95c52b5fd889b7690dda3329508de3/config.json"
       ],
-      "bytes": 11343,
-      "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
-      "url": "https://huggingface.co/Qwen/Qwen3-0.6B-Base/resolve/da87bfb608c14b7cf20ba1ce41287e8de496c0cd/LICENSE"
+      "bytes": 727,
+      "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0",
+      "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/config.json"
     },
     "public_metadata_identity_only": true,
     "source_count": 2
@@ -35,9 +35,9 @@
       "backup_urls": [
         "https://github.com/iokaio/airk/releases/download/v1.9.0/model.bin"
       ],
-      "bytes": 11343,
-      "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
-      "url": "https://huggingface.co/Qwen/Qwen3-0.6B-Base/resolve/da87bfb608c14b7cf20ba1ce41287e8de496c0cd/LICENSE"
+      "bytes": 727,
+      "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0",
+      "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/config.json"
     },
     "source_count": 2,
     "working_gh_backup_asserted": false
@@ -45,9 +45,9 @@
   "hf_primary_no_backup": {
     "origin": "hugging_face",
     "part": {
-      "bytes": 11343,
-      "sha256": "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e",
-      "url": "https://huggingface.co/Qwen/Qwen3-0.6B-Base/resolve/da87bfb608c14b7cf20ba1ce41287e8de496c0cd/LICENSE"
+      "bytes": 727,
+      "sha256": "d479c427a9ca5295218063d4f9aca4f297ab4ac27487cca7af42c84643d51ef0",
+      "url": "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/config.json"
     },
     "public_metadata_identity_only": true,
     "source_count": 1

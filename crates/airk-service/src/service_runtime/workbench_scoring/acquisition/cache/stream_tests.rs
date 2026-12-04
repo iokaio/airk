@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::service_runtime::model_download::{Failure, PartBudget, consume, consume_checked};
-use airk_core::workbench_scoring::{AssetPart, AssetRole, raw_digest};
+use airk_core::workbench_scoring::{AssetPart, AssetRole, ScoringAsset, raw_digest};
 use bytes::Bytes;
 use http_body_util::Full;
 use std::time::Duration;
@@ -86,6 +86,20 @@ async fn streamed_part_failures_never_publish_scoring_asset() -> Result<()> {
         bytes: whole.bytes,
         sha256: whole.sha256,
     };
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../scoring_qualification/fixtures/resident.json"
+    ))?;
+    let mut profile: Profile = serde_json::from_value(fixture["catalog"]["profiles"][0].clone())?;
+    profile.assets = ["model.onnx", "stalled.onnx", "wrong.onnx"]
+        .into_iter()
+        .map(|name| ScoringAsset {
+            asset: Asset {
+                name: name.into(),
+                ..good.clone()
+            },
+            parts: Vec::new(),
+        })
+        .collect();
     let stage = staged_name(0);
     let mut writer = cache.create_stage(&stage)?;
     consume(Full::new(Bytes::from_static(b"hello")), &first, &mut writer).await?;
@@ -98,7 +112,7 @@ async fn streamed_part_failures_never_publish_scoring_asset() -> Result<()> {
     writer.sync_all()?;
     drop(writer);
     cache
-        .publish(&stage, &good, &cancel)
+        .publish(&stage, &good.name, &profile, &cancel)
         .expect("matching parts publish");
 
     let stage = staged_name(1);
@@ -114,12 +128,8 @@ async fn streamed_part_failures_never_publish_scoring_asset() -> Result<()> {
         Err(Failure::Integrity(_))
     ));
     drop(writer);
-    let wrong = Asset {
-        name: "wrong.onnx".into(),
-        ..good.clone()
-    };
     assert!(matches!(
-        cache.publish(&stage, &wrong, &cancel),
+        cache.publish(&stage, "wrong.onnx", &profile, &cancel),
         Err(AssetFailure::Integrity)
     ));
     cache.remove(&stage)?;
@@ -168,12 +178,8 @@ async fn streamed_part_failures_never_publish_scoring_asset() -> Result<()> {
     assert_eq!(idle_started.elapsed(), Duration::from_secs(30));
     assert_eq!(writer.metadata()?.len(), 5);
     drop(writer);
-    let stalled = Asset {
-        name: "stalled.onnx".into(),
-        ..good.clone()
-    };
     assert!(matches!(
-        cache.publish(&stage, &stalled, &cancel),
+        cache.publish(&stage, "stalled.onnx", &profile, &cancel),
         Err(AssetFailure::Integrity)
     ));
     cache.remove(&stage)?;

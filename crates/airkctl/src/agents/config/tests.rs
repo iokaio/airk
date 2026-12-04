@@ -1113,7 +1113,7 @@ fn canonical_manual_entries_match_native_writer_for_every_supported_client_scope
 }
 
 #[test]
-fn a_healthy_codex_entry_below_answers_ceiling_is_found_for_repair() {
+fn a_healthy_codex_entry_below_general_read_budget_is_found_for_repair() {
     let target = Target {
         container_path: vec!["mcp_servers".into()],
         server_key: "airk".into(),
@@ -1126,8 +1126,9 @@ fn a_healthy_codex_entry_below_answers_ceiling_is_found_for_repair() {
     for (timeout, short) in [
         ("", true),
         ("tool_timeout_sec = 60", true),
-        ("tool_timeout_sec = 604.9", true),
+        ("tool_timeout_sec = 124.9", true),
         ("tool_timeout_sec = 125", false),
+        ("tool_timeout_sec = 125.1", false),
         ("tool_timeout_sec = 900", false),
     ] {
         assert_eq!(

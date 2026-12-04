@@ -64,8 +64,7 @@ async fn actual_outer_write_checks_live_nonce_even_when_native_generation_did_no
 }
 
 #[tokio::test]
-async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result()
--> Result<()> {
+async fn ordinary_search_outer_write_refuses_revocation_without_replacing_result() -> Result<()> {
     use tokio::io::AsyncReadExt;
     for mode in ["nonce", "mutation", "cancellation"] {
         let service = Incarnation::from_bytes([31; 16]);

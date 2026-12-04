@@ -139,6 +139,7 @@ mod retired_scoring_tests {
             assert!(table.admin_row(route).is_none(), "{route}");
         }
         let request = serde_json::json!({"arbiter": {"request": {"operation": "status_device"}}});
-        assert!(table.never_over_http(&request));
+        assert!(!table.never_over_http(&request));
+        assert!(serde_json::from_value::<airk_core::service::ControlMethod>(request).is_err());
     }
 }
