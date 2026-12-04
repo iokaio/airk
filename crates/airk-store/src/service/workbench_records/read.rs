@@ -53,6 +53,22 @@ impl ReadSnapshot<'_> {
             .map_or(row, |settings| settings.apply(class, row)))
     }
 
+    pub fn write_folder_outside_project(
+        &self,
+        scope: &RecordScope,
+        session: WorkbenchId,
+    ) -> Result<bool> {
+        let Some(db) = self.db else {
+            return Ok(false);
+        };
+        let id = airk_core::workbench_records::outside_folder_observation_id(session)?;
+        Ok(rows::event(db, scope.index, id)?.is_some_and(|row| {
+            row.session_id == session
+                && !row.retention.expired_at(self.now_ms)
+                && row.is_outside_folder_observation()
+        }))
+    }
+
     pub fn sequence_head(&self, scope: &RecordScope, session: WorkbenchId) -> Result<Option<u64>> {
         let Some(db) = self.db else {
             return Ok(None);
@@ -98,7 +114,7 @@ impl ReadSnapshot<'_> {
             let sequence: i64 = sql.get(1)?;
             let bytes: Vec<u8> = sql.get(2)?;
             let digest: Vec<u8> = sql.get(3)?;
-            let row = rows::decode_event(&bytes, &digest)?;
+            let row = rows::decode_project_event(&bytes, &digest)?;
             ensure!(
                 row.index_id == scope.index
                     && row.session_id == session

@@ -28,6 +28,8 @@ export type Capture = "outline" | "full_text";
 
 export type CaptureState = "complete" | "missing" | "truncated" | "unknown";
 
+export type CitationRefusal = "out_of_scope" | "publication_unavailable" | "stale_publication" | "missing" | "expired";
+
 export type CitationRelation = "reference" | "correction";
 
 export type Client = "claude_code" | "codex" | "copilot" | "grok" | "antigravity";
@@ -64,11 +66,6 @@ export type IndexId = string;
 export type LeadBasis = "related_open_not_witnessed";
 
 export type LeadCoverage = "complete" | "partial" | "unavailable";
-
-export type LineRange = {
-    first: number;
-    last: number;
-};
 
 export type ListedStatus = "found";
 
@@ -187,6 +184,11 @@ export type RecipeMutation = {
 };
 
 export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
+
+export type RecordLineRange = {
+    first: number;
+    last: number;
+};
 
 export type RecordReference = {
     class: RecordClass;
@@ -330,7 +332,7 @@ export type Sha256Digest = string;
 export type SourceLocator = {
     content_sha256: Sha256Digest | null;
     index_id: IndexId;
-    lines: LineRange | null;
+    lines: RecordLineRange | null;
     publication: RevisionToken;
     source_relative_path: string;
     source_root_id: SourceRootId;
@@ -402,6 +404,8 @@ export type TrailPage = {
     status: TrailStatus;
     summary: TrailSummary;
     supported_capture: Capture | null;
+    unavailable?: Array<UnavailableTrailRow>;
+    write_folder_outside_project?: boolean;
 };
 
 export type TrailQuery = {
@@ -411,6 +415,10 @@ export type TrailQuery = {
     limit?: number | null;
     max_bytes?: number | null;
     path?: ReadPath | null;
+    /**
+     * An owning index selects storage only; the current grant admits all evidence.
+     */
+    recording_index?: IndexId | null;
     session?: SessionSelector | null;
     since?: number | null;
     since_seq?: number | null;
@@ -447,6 +455,15 @@ export type TurnComparison = {
     executions: Array<ExecutionComparison>;
     observed_event_ids: Array<WorkbenchId>;
     turn_id: WorkbenchId;
+};
+
+/**
+ * A withheld event identifies its position and turn in the admitted session and the reason.
+ */
+export type UnavailableTrailRow = {
+    reason: CitationRefusal;
+    sequence: number;
+    turn_id?: WorkbenchId | null;
 };
 
 export type VerificationMode = "off" | "report" | "require";

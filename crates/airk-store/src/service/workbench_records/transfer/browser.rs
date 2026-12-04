@@ -103,9 +103,25 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         id: WorkbenchId,
         expected: Sha256Digest,
     ) -> Result<Bundle> {
-        ensure!(detail_available(class), "browser_record_class_unavailable");
         self.read_snapshot(|snapshot| {
             let db = snapshot.db.ok_or(Refusal::PreviewChanged)?;
+            if class == RecordClass::Activity {
+                let row =
+                    native::project_event(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
+                let digest = airk_core::workbench_records::payload_digest(
+                    airk_core::workbench_records::TRAIL_SCHEMA,
+                    &serde_json::to_vec(&row)?,
+                );
+                ensure!(
+                    !row.retention.expired_at(snapshot.now_ms) && digest == expected,
+                    Refusal::PreviewChanged
+                );
+                ensure!(
+                    !row.has_foreign_evidence(),
+                    Refusal::MultiIndexExportUnavailable
+                );
+            }
+            ensure!(detail_available(class), "browser_record_class_unavailable");
             let row =
                 native::enumerated_record(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
             ensure!(

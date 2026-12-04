@@ -69,8 +69,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                         ensure!(row.index_id == scope.index && row.id == id.parse()? && row.body.class() == *class,
                             "Workbench export storage key mismatch");
                         if row.is_multi_index_disposition() {
-                            ensure!(selection.items.len() + selection.omissions.len() < MAX_ITEMS, Refusal::BundleLimit);
-                            selection.omissions.push(Omission { key: None, reason: OmissionReason::OutsideScope });
+                            selection.omit_outside_scope()?;
                             continue;
                         }
                         let item = Item::from_record(origin.origin_scope, &row)?;
@@ -182,6 +181,18 @@ impl Selection {
         Ok(())
     }
 
+    fn omit_outside_scope(&mut self) -> Result<()> {
+        ensure!(
+            self.items.len() + self.omissions.len() < MAX_ITEMS,
+            Refusal::BundleLimit
+        );
+        self.omissions.push(Omission {
+            key: None,
+            reason: OmissionReason::OutsideScope,
+        });
+        Ok(())
+    }
+
     fn add_events(
         &mut self,
         db: &Connection,
@@ -196,11 +207,15 @@ impl Selection {
             let id: String = candidate.get(0)?;
             let bytes: Vec<u8> = candidate.get(1)?;
             let digest: Vec<u8> = candidate.get(2)?;
-            let row = native::decode_event(&bytes, &digest)?;
+            let row = native::decode_project_event(&bytes, &digest)?;
             ensure!(
                 row.index_id == scope.index && row.id == id.parse()?,
                 "Workbench trail export storage key mismatch"
             );
+            if row.has_foreign_evidence() {
+                self.omit_outside_scope()?;
+                continue;
+            }
             let in_scope = row
                 .event
                 .locator()

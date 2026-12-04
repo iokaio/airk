@@ -52,6 +52,46 @@ impl DispositionPublication {
         })
     }
 
+    /// Resolve a citation through the already admitted index's enabled roots.
+    pub fn locate<'a>(
+        backing: &ProjectRegistration,
+        roots: impl Iterator<Item = &'a airk_core::catalog_management::CatalogSource> + Clone,
+        source: &SourceLocator,
+    ) -> Result<(&'a str, String), CitationUnavailable> {
+        let root = roots
+            .clone()
+            .find(|root| {
+                root.index_id == source.index_id && root.id == source.source_root_id && root.enabled
+            })
+            .ok_or(CitationUnavailable::OutOfScope)?;
+        let aliases = roots
+            .filter(|other| other.index_id == source.index_id && other.enabled)
+            .flat_map(|other| {
+                other
+                    .aliases
+                    .iter()
+                    .map(move |alias| (alias.clone(), other.canonical_path.clone()))
+            })
+            .collect();
+        let virtual_path = if root.owner {
+            source.source_relative_path.clone()
+        } else {
+            let alias = root
+                .aliases
+                .first()
+                .ok_or(CitationUnavailable::OutOfScope)?;
+            format!("@{alias}/{}", source.source_relative_path)
+        };
+        let resolved = crate::roots::source_location(&backing.root, &aliases, &virtual_path)
+            .map_err(|_| CitationUnavailable::OutOfScope)?;
+        if resolved.root != root.canonical_path
+            || resolved.relative_path != source.source_relative_path
+        {
+            return Err(CitationUnavailable::OutOfScope);
+        }
+        Ok((&root.canonical_path, virtual_path))
+    }
+
     /// The caller has checked this exact root and relative path against the live project.
     pub fn check(
         &self,

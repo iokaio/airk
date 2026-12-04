@@ -105,6 +105,23 @@ pub(super) fn event(
     index: IndexId,
     id: WorkbenchId,
 ) -> Result<Option<TrailEvent>> {
+    event_with(db, index, id, decode_event)
+}
+
+pub(super) fn project_event(
+    db: &Connection,
+    index: IndexId,
+    id: WorkbenchId,
+) -> Result<Option<TrailEvent>> {
+    event_with(db, index, id, decode_project_event)
+}
+
+fn event_with(
+    db: &Connection,
+    index: IndexId,
+    id: WorkbenchId,
+    decode: impl FnOnce(&[u8], &[u8]) -> Result<TrailEvent>,
+) -> Result<Option<TrailEvent>> {
     let found = db
         .query_row(
             "SELECT session_id, sequence, payload_json, payload_sha256 FROM wb_trail_event
@@ -123,7 +140,7 @@ pub(super) fn event(
     let Some((session, sequence, bytes, digest)) = found else {
         return Ok(None);
     };
-    let row = decode_event(&bytes, &digest)?;
+    let row = decode(&bytes, &digest)?;
     ensure!(
         row.index_id == index
             && row.id == id
@@ -137,6 +154,11 @@ pub(super) fn event(
 pub(super) fn decode_event(bytes: &[u8], digest: &[u8]) -> Result<TrailEvent> {
     verify(bytes, digest, TRAIL_SCHEMA)?;
     Ok(TrailEvent::decode(bytes)?)
+}
+
+pub(super) fn decode_project_event(bytes: &[u8], digest: &[u8]) -> Result<TrailEvent> {
+    verify(bytes, digest, TRAIL_SCHEMA)?;
+    Ok(TrailEvent::decode_project(bytes)?)
 }
 
 pub(super) fn insert_record(db: &Connection, row: &WorkRecord) -> Result<()> {

@@ -26,10 +26,10 @@ export function TurnActivity({project,address,refresh}:{project:KnownSpace;addre
       const recording=turn.recording_address;
       if(!recording){setNotice('Recording is off or unavailable in the current scope.');return;}
       if(!composerIndexes(project).some(member=>member.id===recording.index_id))throw Error('Recording unavailable in the current scope.');
-      const selection=projectSelection(project,[recording.index_id]);
+      const selection=projectSelection(project,composerIndexes(project).map(member=>member.id).sort());
       if(await api.scopeIdentity(selection)!==turn.receipt.read_scope_id)throw Error('The turn belongs to a different scope.');
       if(!current())return;
-      const method=body.searchCall('trail_query',{session:recording.session_id,capture:'outline'},'full');
+      const method=body.searchCall('trail_query',{session:recording.session_id,recording_index:recording.index_id,capture:'outline'},'full');
       const response=searchBody(browserResult(await callProject(project.id,'search.call',{selection,method})));
       if(!current())return;
       if(response.schema!=='airk.workbench.trail-query/1')throw Error('The trail read was unavailable.');

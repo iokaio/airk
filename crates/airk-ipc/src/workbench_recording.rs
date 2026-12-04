@@ -155,6 +155,8 @@ pub enum Reply {
         session_id: WorkbenchId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recording_index: Option<airk_core::index_catalog::IndexId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        write_folder_outside_project: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
     },
@@ -267,6 +269,8 @@ pub enum Authorization {
 pub struct Admitted {
     pub client: Client,
     pub working_directory: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only_turn: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub capture_child_policy: bool,
     #[serde(deserialize_with = "nullable")]

@@ -445,3 +445,9 @@ Windows FILETIME and macOS process start microseconds remain opaque within
 the same-host connection.
 
 Decision 62 allows the authenticated host to ask its original recording connection for the index and session of a registered click through ReadTurn. The lookup binds the connection, conversation, click and process owner. The registry retains its original live grant and the admission-time recording state, and checks the current activity policy again. A completed click is inspectable only while the original owner and grant remain live. Trail access still requires its own admitted index, project scope and disclosure. A session ID grants no access.
+
+### Decision 63. Multi-index recording
+
+The native window owner and the private browser helper admit the exact selected indexes and their whole enabled roots at the reviewed catalog revision. The service computes the recording owner from the registered process’s canonical working directory and the read-only state of the held turn. It resolves the admitted root identities before checking the working directory’s ancestors, nearest first. An unreadable root refuses registration because the service cannot establish ownership. Project defaults set the order of matching members, followed by the remaining selected indexes in index-ID order. The first member owns a read-only turn and a writable turn outside all indexed roots. The latter records the factual admission gap “Write folder is outside the indexed project”. The turn reader publishes this condition alongside the eligible recording address.
+
+Each located row keeps its evidence index. Registration, write scope, activity policy, retention and the final read grant are checked independently. Native writers use the project append path only with admitted index/root pairs. A user disabling activity recording prevents new rows. CLI/console, editor and browser use this same private recorder.

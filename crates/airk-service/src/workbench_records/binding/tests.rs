@@ -27,6 +27,8 @@ fn binding(root: PathBuf) -> TurnBinding {
             [8; 16],
         ))]
         .into(),
+        other_indexes: BTreeMap::new(),
+        write_folder_outside_project: false,
         cwd: root,
         client: Client::ClaudeCode,
         expected_vendor_session: Some("fixture-vendor".into()),
@@ -356,8 +358,10 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
         },
     )?;
     assert!(registry.recording_address(turn)?.is_none());
+    let record_scope = RecordScope::new(binding.index, binding.roots.iter().copied());
     let off = registry.register(
         TurnBinding {
+            write_folder_outside_project: true,
             click: id(19),
             process_owner: Incarnation::from_bytes([20; 16]),
             ..binding
@@ -369,6 +373,12 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
         ClassPolicy::default_for(RecordClass::Activity),
     )?;
     assert!(registry.recording_address(off)?.is_none());
+    assert_eq!(
+        registry
+            .repo
+            .read_snapshot(|snapshot| snapshot.sequence_head(&record_scope, off.session()))?,
+        None
+    );
     assert!(registry.recording_address(turn)?.is_some());
     live.store(false, Ordering::SeqCst);
     assert!(registry.recording_address(turn)?.is_none());

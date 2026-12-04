@@ -182,3 +182,9 @@ when a transport consumes them.
 ## Project dispositions
 
 A saved ReviewNote with one of the four dispositions can refer to evidence from multiple indexes through the project-admitted operation in decisions 57 and 58. The note retains its owning index. Each SelectedEvidence record belongs to the index in its SourceLocator. The project-only record decoder validates each referenced locator against its explicit index. The ordinary WorkRecord decoder and SourceLocator validator still require the owning index. Both paths retain the original record schema and payload digest inputs.
+
+### Decision 63. Evidence index in a recorded turn
+
+A trail event’s index owns its session. For a project-admitted observation with a source or output locator, the locator identifies the evidence index and publication. The single-index validator still requires matching indexes. The project validator accepts the locator’s separately admitted index. The JSON fields, native bytes and retained v1 fixture use the same encoding.
+
+For an observed writable folder outside the project, the registry writes one ordinary host-witnessed gap with the existing `out_of_root` reason and the existing no-publication gap. Its stable event key uses the existing event-identity derivation with the session, the domain `write-folder-outside-indexed-project`, and empty producer input. The trail reader checks that specific gap and its retention before returning the outside-folder notice. The row carries no folder path.

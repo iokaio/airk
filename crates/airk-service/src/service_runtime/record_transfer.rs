@@ -317,6 +317,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 roots: roots.into_iter().map(|(id, _)| id).collect(),
                 current: None,
                 list_project: None,
+                trail_members: Default::default(),
             };
             serde_json::to_value(state.workbench_reads.trail_sessions(
                 &state.control_root,

@@ -128,6 +128,8 @@ pub struct WorkbenchTurnSnapshot {
 pub struct WorkbenchRecordingAddress {
     pub index_id: crate::index_catalog::IndexId,
     pub session_id: crate::workbench_records::WorkbenchId,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_folder_outside_project: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

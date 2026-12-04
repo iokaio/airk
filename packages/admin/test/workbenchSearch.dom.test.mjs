@@ -588,6 +588,8 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   const session = '81'.repeat(16);
   const trail = (cursor = null) => ({ schema: 'airk.workbench.trail-query/1', result: {
     status: 'found', client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
+    write_folder_outside_project: true,
+    unavailable: [{ sequence: 7, turn_id: session, reason: 'out_of_scope' }],
     gaps: [{ kind: 'completion_unknown', count: 1 }], next_cursor: cursor ? null : 'opaque-resume',
     events: [{ row: { sequence: cursor ? 2 : 1, id: session, status: 'observed',
       witness: { kind: 'typed_receipt' }, event: { kind: 'test_receipt', runner: 'cargo',
@@ -751,11 +753,14 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await browser.observed('!' + activity + '.querySelector("button").disabled');
   await click('Read trail');
   await browser.observed(activity + '.textContent.includes("cases::fails")');
-  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, capture: 'outline' });
-  assert.match(await browser.evaluate(activity + '.textContent'), /completion unknown · 1/);
+  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline' });
+  const activityText = await browser.evaluate(activity + '.textContent');
+  assert.match(activityText, /completion unknown · 1/);
+  assert.match(activityText, /Write folder is outside the indexed project/);
+  assert.match(activityText, /Activity 7 unavailable · out of scope/);
   await click('Read next trail page');
   await browser.observed(activity + '.querySelector("ol li")?.textContent.startsWith("2 ·")');
-  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, capture: 'outline', cursor: 'opaque-resume' });
+  assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { session, recording_index: indexes[0].id, capture: 'outline', cursor: 'opaque-resume' });
 
   const start = calls.length;
   const missingPath = '/admin/spaces/' + missing + '/manage/overview';

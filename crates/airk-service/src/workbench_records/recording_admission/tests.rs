@@ -40,8 +40,14 @@ fn claim(prepared: bool) -> Claim {
 
 fn grant(live: Arc<AtomicBool>) -> LiveGrant {
     LiveGrant {
-        index: IndexId::from_identity(id(40)),
-        roots: [SourceRootId::from_identity(id(41))].into(),
+        members: vec![(
+            IndexId::from_identity(id(40)),
+            [(
+                SourceRootId::from_identity(id(41)),
+                std::path::PathBuf::from("fixture"),
+            )]
+            .into(),
+        )],
         live: Box::new(move || live.load(Ordering::Acquire)),
     }
 }

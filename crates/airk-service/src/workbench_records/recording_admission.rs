@@ -91,8 +91,8 @@ impl ProcessIdentity {
 
 /// Resolved by the scope owner while pinning the lease, grant and catalog.
 pub(crate) struct LiveGrant {
-    pub index: IndexId,
-    pub roots: BTreeSet<SourceRootId>,
+    /// Canonical project order. Every entry is from the exact catalog revision.
+    pub members: Vec<(IndexId, BTreeMap<SourceRootId, std::path::PathBuf>)>,
     pub live: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
@@ -335,7 +335,10 @@ impl Admission {
             return Err(RecordingChallengeStale);
         }
         let grant = resolve(claim)?;
-        if grant.roots.is_empty() || !(grant.live)() {
+        if grant.members.is_empty()
+            || grant.members.iter().any(|(_, roots)| roots.is_empty())
+            || !(grant.live)()
+        {
             return Err(RecordingScopeStale);
         }
 

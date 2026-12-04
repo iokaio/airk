@@ -17,7 +17,7 @@ use airk_core::{
     },
     combined_reads::ResolvedSelection,
     identity::{Incarnation, Sha256Digest},
-    index_catalog::{CatalogRevision, IndexId, MAX_SELECTION, SourceRootId},
+    index_catalog::{CatalogRevision, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId},
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::WindowScopeSelection,
     workbench_records::{Client, WorkbenchId},
@@ -498,17 +498,12 @@ impl Recording {
         if grant.scope_identity != request.claim.read_scope_id {
             return Err(stale);
         }
-        let [index] = grant.selection.index_ids.as_slice() else {
-            return Err(stale);
-        };
-        let index = *index;
         let gate = state.catalog_gate.clone().ok_or(stale)?;
         let ticket = gate
             .begin_issue(grant.selection.namespace, grant.catalog_revision)
             .map_err(|_| stale)?;
-        let roots = read_recording_roots(
+        let members = read_recording_members(
             &state.control_root,
-            index,
             &grant.selection,
             grant.catalog_revision,
             deadline,
@@ -517,8 +512,7 @@ impl Recording {
         let lease = request.lease.clone();
         let window = request.window_id;
         Ok(LiveGrant {
-            index,
-            roots,
+            members,
             live: Box::new(move || {
                 issuer.is_live()
                     && state.upgrade().is_some_and(|state| {
@@ -550,7 +544,7 @@ impl Recording {
 
         let stale = Code::RecordingScopeStale;
         let state = self.state.upgrade().ok_or(stale)?;
-        let index = browser_recording_index(
+        check_browser_recording_scope(
             state.instance,
             helper.project,
             &scope.reference,
@@ -561,17 +555,15 @@ impl Recording {
         if !helper.live() || state.draining.load(Ordering::Acquire) || !scope.recording_live() {
             return Err(stale);
         }
-        let roots = read_recording_roots(
+        let members = read_recording_members(
             &state.control_root,
-            index,
             selection,
             scope.reference.catalog_revision,
             deadline,
         )?;
         let state = self.state.clone();
         Ok(LiveGrant {
-            index,
-            roots,
+            members,
             live: Box::new(move || {
                 helper.live()
                     && state.upgrade().is_some_and(|state| {
@@ -917,6 +909,14 @@ impl LiveConnection {
                 if !cwd.is_absolute() || cwd.canonicalize().ok().as_ref() != Some(&cwd) {
                     return Err(mismatch);
                 }
+                let (index, write_folder_outside_project) =
+                    recording_owner(&grant.members, &cwd, admitted.read_only_turn)?;
+                let mut roots_by_index: BTreeMap<_, BTreeSet<_>> = grant
+                    .members
+                    .into_iter()
+                    .map(|(index, roots)| (index, roots.into_keys().collect()))
+                    .collect();
+                let roots = roots_by_index.remove(&index).ok_or(mismatch)?;
                 let weak_owner = Arc::downgrade(&self.owner);
                 let process = Arc::clone(peer);
                 let connection = self.connection;
@@ -931,8 +931,10 @@ impl LiveConnection {
                             click: claim.click_id,
                             process_owner: process_owner_id,
                             scope: claim.read_scope_id,
-                            index: grant.index,
-                            roots: grant.roots,
+                            index,
+                            roots,
+                            other_indexes: roots_by_index,
+                            write_folder_outside_project,
                             cwd,
                             client: admitted.client,
                             expected_vendor_session: admitted.expected_vendor_session_id,
@@ -979,6 +981,7 @@ impl LiveConnection {
                 Ok(Reply::TurnRegistered {
                     session_id: handle.session(),
                     recording_index: None,
+                    write_folder_outside_project: false,
                     child_policy,
                 })
             }
@@ -1013,7 +1016,9 @@ impl LiveConnection {
                 // supplies an index for publication on the public turn read.
                 Ok(Reply::TurnRegistered {
                     session_id: handle.session(),
-                    recording_index: address.map(|bound| bound.index_id),
+                    recording_index: address.as_ref().map(|bound| bound.index_id),
+                    write_folder_outside_project: address
+                        .is_some_and(|bound| bound.write_folder_outside_project),
                     child_policy: active.and_then(|turn| turn.child_policy.clone()),
                 })
             }
@@ -1135,18 +1140,21 @@ fn hook_client(client: Client) -> Option<HookClient> {
     }
 }
 
-fn browser_recording_index(
+fn check_browser_recording_scope(
     instance: Incarnation,
     project: airk_core::index_catalog::QueryProjectId,
     reference: &SelectionScopeRef,
     resolved: &ResolvedSelection,
     selection: &WindowScopeSelection,
     read_scope: Sha256Digest,
-) -> Result<IndexId, Code> {
+) -> Result<(), Code> {
     let stale = Code::RecordingScopeStale;
-    let [index] = selection.index_ids.as_slice() else {
-        return Err(stale);
-    };
+    let selected: BTreeSet<_> = selection.index_ids.iter().copied().collect();
+    let resolved_indexes: BTreeSet<_> = resolved
+        .members
+        .iter()
+        .map(|member| member.index_id)
+        .collect();
     if reference.service_instance != instance
         || reference.owner != SelectionOwnerKind::Admin
         || reference.scope_identity != read_scope
@@ -1156,37 +1164,121 @@ fn browser_recording_index(
         || resolved.selection.catalog_revision != reference.catalog_revision
         || selection.project_ids != [project]
         || resolved.project_ids != [project]
-        || !matches!(resolved.members.as_slice(), [member] if member.index_id == *index)
+        || selected.is_empty()
+        || selected.len() != selection.index_ids.len()
+        || selected.len() != resolved.members.len()
+        || selected != resolved_indexes
     {
         return Err(stale);
     }
-    Ok(*index)
+    Ok(())
 }
 
-fn read_recording_roots(
+type RecordingMember = (IndexId, BTreeMap<SourceRootId, PathBuf>);
+
+fn recording_owner(
+    members: &[RecordingMember],
+    cwd: &Path,
+    read_only: bool,
+) -> Result<(IndexId, bool), Code> {
+    use airk_process::directory::OpenedDirectory;
+    let first = members.first().ok_or(Code::RecordingScopeStale)?.0;
+    if read_only {
+        return Ok((first, false));
+    }
+    // Compare directory identities once per root. A missing root cannot
+    // contain the live folder. An unreadable root gives no such proof.
+    let mut identities = Vec::new();
+    for (index, roots) in members {
+        for root in roots.values() {
+            match OpenedDirectory::open(root).and_then(|dir| dir.identity()) {
+                Ok(identity) => identities.push((*index, identity)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(Code::RecordingScopeStale),
+            }
+        }
+    }
+    for directory in cwd.ancestors() {
+        let identity = OpenedDirectory::open(directory)
+            .and_then(|dir| dir.identity())
+            .map_err(|_| Code::RecordingScopeStale)?;
+        if let Some((index, _)) = identities
+            .iter()
+            .find(|(_, candidate)| *candidate == identity)
+        {
+            return Ok((*index, false));
+        }
+    }
+    Ok((first, true))
+}
+
+fn ordered_recording_indexes(
+    selection: &WindowScopeSelection,
+    mut defaults: impl FnMut(QueryProjectId) -> Result<Vec<IndexId>>,
+) -> Result<Vec<IndexId>> {
+    let mut remaining: BTreeSet<_> = selection.index_ids.iter().copied().collect();
+    ensure!(
+        !remaining.is_empty() && remaining.len() == selection.index_ids.len(),
+        "invalid recording index selection"
+    );
+    let mut order = Vec::new();
+    for project in selection
+        .project_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+    {
+        for index in defaults(project)? {
+            if remaining.remove(&index) {
+                order.push(index);
+            }
+        }
+    }
+    order.extend(remaining);
+    Ok(order)
+}
+
+fn read_recording_members(
     control_root: &Path,
-    index: IndexId,
     selection: &WindowScopeSelection,
     revision: CatalogRevision,
     deadline: Instant,
-) -> Result<BTreeSet<SourceRootId>, Code> {
+) -> Result<Vec<RecordingMember>, Code> {
     airk_store::service::registry::ServiceRegistry::with_saved_before(
         control_root,
         Some(deadline),
         None,
         |registry| {
-            let page = registry.catalog_page(&CatalogPageRequest {
-                kind: CatalogKind::Sources,
-                index_id: Some(index),
-                project_id: None,
-                after: None,
-                expected_catalog_revision: Some(revision),
-                limit: MAX_SELECTION,
-                max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
+            let order = ordered_recording_indexes(selection, |project| {
+                let detail = registry
+                    .catalog_detail(&CatalogEntity::Project { id: project }, Some(revision))?;
+                ensure!(
+                    detail.revision == revision && detail.namespace == selection.namespace,
+                    "project revision changed"
+                );
+                let Some(CatalogItem::Project(record)) = detail.item else {
+                    anyhow::bail!("recording project unavailable");
+                };
+                Ok(record.default_indexes)
             })?;
-            recording_roots(index, selection, revision, page, |entity| {
-                registry.catalog_detail(entity, Some(revision))
-            })
+            order
+                .into_iter()
+                .map(|index| {
+                    let page = registry.catalog_page(&CatalogPageRequest {
+                        kind: CatalogKind::Sources,
+                        index_id: Some(index),
+                        project_id: None,
+                        after: None,
+                        expected_catalog_revision: Some(revision),
+                        limit: MAX_SELECTION,
+                        max_bytes: airk_core::catalog_management::MAX_PAGE_BYTES,
+                    })?;
+                    let roots = recording_roots(index, selection, revision, page, |entity| {
+                        registry.catalog_detail(entity, Some(revision))
+                    })?;
+                    Ok((index, roots))
+                })
+                .collect::<Result<Vec<_>>>()
         },
     )
     .map_err(|_| Code::RecordingScopeStale)
@@ -1198,7 +1290,7 @@ fn recording_roots(
     revision: CatalogRevision,
     page: CatalogPage,
     mut detail: impl FnMut(&CatalogEntity) -> Result<CatalogDetail>,
-) -> Result<BTreeSet<SourceRootId>> {
+) -> Result<BTreeMap<SourceRootId, PathBuf>> {
     ensure!(
         !selection.project_ids.is_empty()
             && page.namespace == selection.namespace
@@ -1227,14 +1319,14 @@ fn recording_roots(
         }
     }
     let whole = whole_membership_roots(index, &selection.project_ids, &memberships);
-    let roots: BTreeSet<_> = page
+    let roots: BTreeMap<_, _> = page
         .items
         .into_iter()
         .filter_map(|item| match item {
             CatalogItem::Source(source)
                 if source.enabled && source.index_id == index && whole.contains(&source.id) =>
             {
-                Some(source.id)
+                Some((source.id, PathBuf::from(source.canonical_path)))
             }
             _ => None,
         })

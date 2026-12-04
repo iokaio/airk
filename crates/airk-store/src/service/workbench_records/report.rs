@@ -141,7 +141,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                             let mut witnesses = Vec::new();
                             for reference in target.body.witnesses() {
                                 if let Some(event) =
-                                    rows::event(db, scope.index, reference.event_id)?
+                                    rows::project_event(db, scope.index, reference.event_id)?
                                     && !event.retention.expired_at(snapshot.now_ms)
                                     && event
                                         .event

@@ -35,7 +35,7 @@ export function dispositionMessage(code: string): string {
     case 'workbench_disposition_scope_changed': return 'The project scope changed. Reopen the record in the current scope.';
     case 'workbench_disposition_citation_missing': return 'The cited record or source is unavailable.';
     case 'workbench_disposition_citation_expired': return 'The cited record expired.';
-    case 'multi_index_export_unavailable': return 'This note cites more than one index. Portable download is unavailable. Reopen the note in its project to inspect its citations.';
+    case 'multi_index_export_unavailable': return 'This item cites evidence in another index. Portable download is unavailable. Reopen it in its project to inspect the evidence.';
     default: return code;
   }
 }

@@ -55,9 +55,7 @@ pub(super) async fn call(
     arguments: Map<String, Value>,
     context: ReadAttemptContext,
 ) -> Result<Value, SelectionRead> {
-    let [index] = admission.indexes else {
-        return Err(SelectionRead::Refused("workbench_single_index_required"));
-    };
+    let is_trail = airk_core::tool_names::operation(&tool) == "trail_query";
     if admission.listing.revision != Some(admission.revision) {
         return Err(SelectionRead::Refused("catalog_revision_changed"));
     }
@@ -74,6 +72,12 @@ pub(super) async fn call(
         .map_err(SelectionRead::Failed)?;
     gate.with_live_selection(issue, &selection, || ())
         .map_err(SelectionRead::Failed)?;
+    let query = is_trail
+        .then(|| serde_json::from_value::<TrailQuery>(Value::Object(arguments.clone())))
+        .transpose()
+        .map_err(|error| SelectionRead::Failed(error.into()))?;
+    let index = select_recording_index(state, &admission, query.as_ref()).await?;
+    let index = &index;
     let mut roots: BTreeSet<_> = admission
         .listing
         .sources
@@ -81,6 +85,9 @@ pub(super) async fn call(
         .filter(|source| source.index_id == *index && source.enabled)
         .map(|source| source.id)
         .collect();
+    if is_trail && roots.is_empty() {
+        return Err(SelectionRead::Refused("scoped_read_unavailable"));
+    }
     let list_project = if airk_core::tool_names::operation(&tool) == READ_WORK_TOOL
         && arguments.get("view").and_then(Value::as_str) == Some("list")
     {
@@ -120,7 +127,7 @@ pub(super) async fn call(
         );
         // Trail receipts and execution observations lack a root locator.
         // A session identifier cannot authorize them in a partial index.
-        if airk_core::tool_names::operation(&tool) == "trail_query" && !roots.is_subset(&whole) {
+        if is_trail && !roots.is_subset(&whole) {
             return Err(SelectionRead::Refused("scoped_read_unavailable"));
         }
         roots.retain(|root| whole.contains(root));
@@ -135,13 +142,52 @@ pub(super) async fn call(
         roots,
         current: None,
         list_project,
+        trail_members: if is_trail {
+            admission
+                .listing
+                .indexes
+                .iter()
+                .filter(|entry| admission.indexes.contains(&entry.id) && !entry.tombstone)
+                .map(|entry| {
+                    let whole = match &admission.related {
+                        RelatedScope::Private { grant, .. }
+                            if !grant.selection.project_ids.is_empty() =>
+                        {
+                            Some(whole_membership_roots(
+                                entry.id,
+                                &grant.selection.project_ids,
+                                &admission.listing.memberships,
+                            ))
+                        }
+                        _ => None,
+                    };
+                    let roots = admission
+                        .listing
+                        .sources
+                        .iter()
+                        .filter(|root| {
+                            root.index_id == entry.id
+                                && root.enabled
+                                && whole.as_ref().is_none_or(|set| set.contains(&root.id))
+                        })
+                        .cloned()
+                        .collect();
+                    (
+                        entry.id,
+                        crate::workbench_records::reads::TrailMember {
+                            backing: entry.backing.clone(),
+                            roots,
+                        },
+                    )
+                })
+                .collect()
+        } else {
+            Default::default()
+        },
     };
     let caller = admission.caller;
     let roots = scope.roots.clone();
-    let bounds = (airk_core::tool_names::operation(&tool) == "trail_query")
-        .then(|| serde_json::from_value::<TrailQuery>(Value::Object(arguments.clone())))
-        .transpose()
-        .map_err(|error| SelectionRead::Failed(error.into()))?
+    let bounds = query
         .map(|query| query.validate())
         .transpose()
         .map_err(SelectionRead::Failed)?
@@ -179,6 +225,80 @@ pub(super) async fn call(
     tools_call::require_live(&context).map_err(SelectionRead::Failed)?;
     gate.with_live_selection(issue, &selection, || airk_mcp::unified::success(result))
         .map_err(SelectionRead::Failed)
+}
+
+async fn select_recording_index(
+    state: &State,
+    admission: &Admission<'_>,
+    query: Option<&TrailQuery>,
+) -> Result<IndexId, SelectionRead> {
+    use airk_core::workbench_records::reads::SessionSelector;
+    use airk_store::service::workbench_records::RecordScope;
+    let unavailable = || SelectionRead::Refused("scoped_read_unavailable");
+    if let Some(hint) = query.and_then(|q| q.recording_index) {
+        return admission
+            .indexes
+            .contains(&hint)
+            .then_some(hint)
+            .ok_or_else(unavailable);
+    }
+    if let [index] = admission.indexes {
+        return Ok(*index);
+    }
+    let Some(query) = query else {
+        return Err(SelectionRead::Refused("workbench_single_index_required"));
+    };
+    let owners: Vec<_> = admission
+        .indexes
+        .iter()
+        .copied()
+        .filter(|&index| {
+            let enabled = admission
+                .listing
+                .sources
+                .iter()
+                .filter(|root| root.enabled && root.index_id == index);
+            if enabled.clone().next().is_none() {
+                return false;
+            }
+            if let RelatedScope::Private { grant, .. } = &admission.related
+                && !grant.selection.project_ids.is_empty()
+            {
+                let whole = whole_membership_roots(
+                    index,
+                    &grant.selection.project_ids,
+                    &admission.listing.memberships,
+                );
+                return enabled.map(|root| root.id).all(|id| whole.contains(&id));
+            }
+            true
+        })
+        .collect();
+    let first = owners.first().copied().ok_or_else(unavailable)?;
+    let Some(SessionSelector::Exact(session)) = query.session else {
+        return Ok(first);
+    };
+    let control = state.control_root.clone();
+    // A locator supplied by the caller never grants access to a storage index.
+    // Probe only the heads of the admitted, whole-index owners.
+    tokio::task::spawn_blocking(move || {
+        crate::workbench_records::bind(&control)?.read_snapshot(|snapshot| {
+            let mut found = None;
+            for index in owners {
+                if snapshot
+                    .sequence_head(&RecordScope::new(index, []), session)?
+                    .is_some()
+                {
+                    anyhow::ensure!(found.is_none(), "ambiguous recording session");
+                    found = Some(index);
+                }
+            }
+            Ok(found.unwrap_or(first))
+        })
+    })
+    .await
+    .map_err(|error| SelectionRead::Failed(error.into()))?
+    .map_err(SelectionRead::Failed)
 }
 
 fn admit_project(

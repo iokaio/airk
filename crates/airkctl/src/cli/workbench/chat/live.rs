@@ -1559,6 +1559,12 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
     };
     console_write(writeln!(cx.io.stderr, "\n{phase} · {settlement}."))?;
     if let Some(address) = &turn.recording_address {
+        if address.write_folder_outside_project {
+            console_write(writeln!(
+                cx.io.stderr,
+                "Write folder is outside the indexed project"
+            ))?;
+        }
         console_write(writeln!(
             cx.io.stderr,
             "Recorded activity · index {} · session {}",

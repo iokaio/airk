@@ -157,7 +157,7 @@ fn decode_scoped_row(sql: &rusqlite::Row<'_>, scope: &RecordScope) -> Result<Tra
     let sequence: i64 = sql.get(2)?;
     let bytes: Vec<u8> = sql.get(3)?;
     let digest: Vec<u8> = sql.get(4)?;
-    let row = rows::decode_event(&bytes, &digest)?;
+    let row = rows::decode_project_event(&bytes, &digest)?;
     ensure!(
         row.index_id == scope.index
             && row.session_id == session.parse()?

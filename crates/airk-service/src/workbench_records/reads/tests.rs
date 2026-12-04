@@ -18,6 +18,7 @@ fn admitted_scope() -> Scope {
         roots: ["src_0000000000000000000000000000000c".parse().unwrap()].into(),
         current: None,
         list_project: None,
+        trail_members: Default::default(),
     }
 }
 

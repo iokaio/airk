@@ -97,6 +97,16 @@
       ],
       "type": "string"
     },
+    "CitationRefusal": {
+      "enum": [
+        "out_of_scope",
+        "publication_unavailable",
+        "stale_publication",
+        "missing",
+        "expired"
+      ],
+      "type": "string"
+    },
     "CitationRelation": {
       "enum": [
         "reference",
@@ -251,26 +261,6 @@
         "unavailable"
       ],
       "type": "string"
-    },
-    "LineRange": {
-      "additionalProperties": false,
-      "properties": {
-        "first": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "last": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "first",
-        "last"
-      ],
-      "type": "object"
     },
     "ListedStatus": {
       "enum": [
@@ -848,6 +838,26 @@
         "reusable_read_plan"
       ],
       "type": "string"
+    },
+    "RecordLineRange": {
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
     },
     "RecordReference": {
       "additionalProperties": false,
@@ -1535,7 +1545,7 @@
         "lines": {
           "anyOf": [
             {
-              "$ref": "#/$defs/LineRange"
+              "$ref": "#/$defs/RecordLineRange"
             },
             {
               "type": "null"
@@ -1888,6 +1898,15 @@
               "type": "null"
             }
           ]
+        },
+        "unavailable": {
+          "items": {
+            "$ref": "#/$defs/UnavailableTrailRow"
+          },
+          "type": "array"
+        },
+        "write_folder_outside_project": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1962,6 +1981,17 @@
               "type": "null"
             }
           ]
+        },
+        "recording_index": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IndexId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An owning index selects storage only; the current grant admits all evidence."
         },
         "session": {
           "anyOf": [
@@ -2132,6 +2162,35 @@
         "asserted_event_ids",
         "observed_event_ids",
         "executions"
+      ],
+      "type": "object"
+    },
+    "UnavailableTrailRow": {
+      "additionalProperties": false,
+      "description": "A withheld event identifies its position and turn in the admitted session and the reason.",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/CitationRefusal"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sequence",
+        "reason"
       ],
       "type": "object"
     },

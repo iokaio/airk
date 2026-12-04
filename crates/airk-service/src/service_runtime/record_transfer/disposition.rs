@@ -153,34 +153,8 @@ impl CheckedCitations {
                     .sources
                     .iter()
                     .filter(|root| root.index_id == source.index_id && root.enabled);
-                let root = roots
-                    .clone()
-                    .find(|root| root.id == source.source_root_id)
-                    .ok_or(CitationRefusal::OutOfScope)?;
-                let aliases = roots
-                    .flat_map(|root| {
-                        root.aliases
-                            .iter()
-                            .map(move |alias| (alias.clone(), root.canonical_path.clone()))
-                    })
-                    .collect();
-                let virtual_path = if root.owner {
-                    source.source_relative_path.clone()
-                } else {
-                    let alias = root.aliases.first().ok_or(CitationRefusal::OutOfScope)?;
-                    format!("@{alias}/{}", source.source_relative_path)
-                };
-                let resolved = airk_store::roots::source_location(
-                    &index.backing.root,
-                    &aliases,
-                    &virtual_path,
-                )
-                .map_err(|_| CitationRefusal::OutOfScope)?;
-                if resolved.root != root.canonical_path
-                    || resolved.relative_path != source.source_relative_path
-                {
-                    return Err(CitationRefusal::OutOfScope);
-                }
+                let (root, virtual_path) =
+                    DispositionPublication::locate(&index.backing, roots, &source)?;
                 let publication = publications
                     .entry(index.id)
                     .or_insert_with(|| {
@@ -189,7 +163,7 @@ impl CheckedCitations {
                     })
                     .as_ref()
                     .map_err(|r| *r)?;
-                publication.check(&virtual_path, &root.canonical_path, &source)
+                publication.check(&virtual_path, root, &source)
             })();
             entries.push((source, state));
         }

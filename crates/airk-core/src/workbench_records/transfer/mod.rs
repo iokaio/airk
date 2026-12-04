@@ -21,7 +21,7 @@ pub const SCHEMA: &str = "airk.workbench.transfer/1";
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ITEMS: usize = 512;
 const MAX_ROOTS: usize = 2048;
-pub const MULTI_INDEX_EXPORT_MESSAGE: &str = "This note cites more than one index. Portable download is unavailable. Reopen the note in its project to inspect its citations.";
+pub const MULTI_INDEX_EXPORT_MESSAGE: &str = "This item cites evidence in another index. Portable download is unavailable. Reopen it in its project to inspect the evidence.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -275,6 +275,10 @@ impl Item {
     }
 
     pub fn from_event(origin: Sha256Digest, row: &TrailEvent) -> Checked<Self> {
+        require(
+            !row.has_foreign_evidence(),
+            Refusal::MultiIndexExportUnavailable,
+        )?;
         Self::from_native(origin, Kind::TrailEvent, row.id, super::TRAIL_SCHEMA, row)
     }
 

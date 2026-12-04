@@ -47,7 +47,17 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
     rows.push({id:row.id,witness,summary,gaps:row.gaps.map(gap=>gap.kind.replaceAll('_',' '))});
   }
   const notices=page.gaps.map(gap=>gap.kind.replaceAll('_',' '));
-  if(page.next_cursor) notices.push('More recorded activity available in Run activity.');
-  if(page.status==='not_indexed' || page.status==='no_session' || (page.events.length && !rows.length))throw Error('Recording unavailable for this turn.');
+  if (address.write_folder_outside_project || page.write_folder_outside_project) {
+    notices.push('Write folder is outside the indexed project');
+  }
+  const unavailable = (page.unavailable ?? []).filter(item => item.turn_id === turn.receipt.click_id);
+  for (const item of unavailable) {
+    notices.push('Activity ' + item.sequence + ' unavailable · ' + item.reason.replaceAll('_', ' '));
+  }
+  if (page.next_cursor) notices.push('More recorded activity available in Run activity.');
+  if (page.status === 'not_indexed' || page.status === 'no_session'
+    || (page.events.length && !rows.length && !unavailable.length)) {
+    throw Error('Recording unavailable for this turn.');
+  }
   return {rows,notices};
 }

@@ -5757,6 +5757,9 @@
         },
         "session_id": {
           "$ref": "#/$defs/WorkbenchId"
+        },
+        "write_folder_outside_project": {
+          "type": "boolean"
         }
       },
       "required": [

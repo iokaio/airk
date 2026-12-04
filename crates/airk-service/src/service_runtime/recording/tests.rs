@@ -119,7 +119,10 @@ fn recording_uses_only_whole_enabled_roots_of_granted_projects() -> Result<()> {
         },
     )?;
     assert_eq!(looked_up, [project(2), project(3)]);
-    assert_eq!(roots, BTreeSet::from([root(1), root(2)]));
+    assert_eq!(
+        roots.into_keys().collect::<BTreeSet<_>>(),
+        BTreeSet::from([root(1), root(2)])
+    );
     Ok(())
 }
 
@@ -168,7 +171,7 @@ fn recording_refuses_membership_from_another_catalog_revision() {
 }
 
 #[test]
-fn browser_recording_requires_one_index_and_the_exact_admin_project() {
+fn browser_recording_requires_the_exact_admitted_indexes_and_admin_project() {
     use airk_core::{
         combined_reads::{MemberAvailability, ResolvedMember},
         scoped_reads::ScopeSelectionObservation,
@@ -197,14 +200,13 @@ fn browser_recording_requires_one_index_and_the_exact_admin_project() {
         },
         member_availability: MemberAvailability::Report,
     };
-    let check =
-        |reference: &SelectionScopeRef, requested: &WindowScopeSelection, project_id, scope| {
-            browser_recording_index(instance, project_id, reference, &resolved, requested, scope)
-        };
-    assert_eq!(
-        check(&reference, &selection, project(2), digest),
-        Ok(index(1))
-    );
+    let check = |reference: &SelectionScopeRef,
+                 requested: &WindowScopeSelection,
+                 project_id,
+                 scope| {
+        check_browser_recording_scope(instance, project_id, reference, &resolved, requested, scope)
+    };
+    assert_eq!(check(&reference, &selection, project(2), digest), Ok(()));
     assert_eq!(
         check(&reference, &selection, project(3), digest),
         Err(Code::RecordingScopeStale)
@@ -242,4 +244,111 @@ fn browser_recording_requires_one_index_and_the_exact_admin_project() {
         check(&reference, &multi_index, project(2), digest),
         Err(Code::RecordingScopeStale)
     );
+    let mut both = resolved;
+    both.members.push(ResolvedMember {
+        index_id: index(2),
+        memberships: Vec::new(),
+        scope: Vec::new(),
+    });
+    assert_eq!(
+        check_browser_recording_scope(
+            instance,
+            project(2),
+            &reference,
+            &both,
+            &multi_index,
+            digest
+        ),
+        Ok(())
+    );
+    multi_index.index_ids.push(index(2));
+    assert_eq!(
+        check_browser_recording_scope(
+            instance,
+            project(2),
+            &reference,
+            &both,
+            &multi_index,
+            digest
+        ),
+        Err(Code::RecordingScopeStale)
+    );
+}
+
+#[test]
+fn multi_index_recording_binds_write_turn_to_nearest_root_and_read_only_to_project_order()
+-> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = ["documents", "workspace", "workspace/code"];
+    for name in paths {
+        std::fs::create_dir(temp.path().join(name))?;
+    }
+    let child = temp.path().join("workspace/code/src");
+    std::fs::create_dir(&child)?;
+    let members: Vec<RecordingMember> = paths
+        .into_iter()
+        .zip([3, 2, 1])
+        .map(|(name, n)| (index(n), [(root(n), temp.path().join(name))].into()))
+        .collect();
+    assert_eq!(
+        recording_owner(&members, &child, false),
+        Ok((index(1), false))
+    );
+    assert_eq!(
+        recording_owner(&members, &child, true),
+        Ok((index(3), false))
+    );
+    assert_eq!(
+        recording_owner(&members, temp.path(), false),
+        Ok((index(3), true))
+    );
+    Ok(())
+}
+
+#[test]
+fn recording_orders_project_defaults_before_remaining_selected_indexes() -> Result<()> {
+    let mut selected = selection(&[4, 2, 4]);
+    selected.index_ids = [5, 1, 3, 2].map(index).into();
+    let mut projects = Vec::new();
+    let ordered = ordered_recording_indexes(&selected, |id| {
+        projects.push(id);
+        Ok(if id == project(2) {
+            vec![index(3), index(9)]
+        } else {
+            vec![index(3), index(2)]
+        })
+    })?;
+    assert_eq!(projects, [project(2), project(4)]);
+    assert_eq!(ordered, [index(3), index(2), index(1), index(5)]);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_nested_root_refuses_a_readable_enclosing_recording_owner() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    let folder = tempfile::tempdir()?;
+    let outer = folder.path().canonicalize()?;
+    let nested = outer.join("nested");
+    std::fs::create_dir(&nested)?;
+    let members = [
+        (index(1), [(root(1), outer.clone())].into()),
+        (index(2), [(root(2), nested.clone())].into()),
+    ];
+    let exclusive = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&nested)?;
+    assert_eq!(
+        recording_owner(&members, &outer, false),
+        Err(Code::RecordingScopeStale)
+    );
+    drop(exclusive);
+    assert_eq!(
+        recording_owner(&members, &nested, false),
+        Ok((index(2), false))
+    );
+    Ok(())
 }

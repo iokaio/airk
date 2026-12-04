@@ -93,6 +93,9 @@ pub struct ReadPath {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrailQuery {
+    /// An owning index selects storage only; the current grant admits all evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_index: Option<IndexId>,
     pub session: Option<SessionSelector>,
     pub since: Option<u64>,
     pub until: Option<u64>,
@@ -360,7 +363,11 @@ pub struct TrailPage {
     #[schemars(required, schema_with = "nullable_schema::<Capture>")]
     pub supported_capture: Option<Capture>,
     pub disclosed_capture: Capture,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_folder_outside_project: bool,
     pub events: Vec<ProjectedEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<UnavailableTrailRow>,
     pub gaps: Vec<TrailReadGap>,
     pub summary: TrailSummary,
     pub comparisons: Vec<TurnComparison>,
@@ -369,6 +376,15 @@ pub struct TrailPage {
     #[serde(deserialize_with = "nullable")]
     #[schemars(required, schema_with = "nullable_schema::<String>")]
     pub next_cursor: Option<String>,
+}
+
+/// A withheld event identifies its position and turn in the admitted session and the reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnavailableTrailRow {
+    pub sequence: u64,
+    pub turn_id: Option<WorkbenchId>,
+    pub reason: super::CitationRefusal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

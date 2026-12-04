@@ -61,8 +61,14 @@ pub(crate) struct Scope {
     pub identity: Sha256Digest,
     pub index: IndexId,
     pub roots: BTreeSet<SourceRootId>,
+    pub trail_members: std::collections::BTreeMap<IndexId, TrailMember>,
     pub current: Option<LiveSession>,
     pub list_project: Option<WorkListProject>,
+}
+
+pub(crate) struct TrailMember {
+    pub backing: airk_core::service::ProjectRegistration,
+    pub roots: Vec<airk_core::catalog_management::CatalogSource>,
 }
 
 pub(crate) struct LiveSession {

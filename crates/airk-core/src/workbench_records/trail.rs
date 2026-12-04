@@ -178,6 +178,11 @@ pub struct TrailDraft {
 
 impl TrailDraft {
     pub fn validate(&self, capture: Capture) -> Checked<()> {
+        self.validate_evidence(capture, self.index_id)
+    }
+
+    /// Validate against the evidence index admitted by the project scope.
+    pub fn validate_evidence(&self, capture: Capture, evidence_index: IndexId) -> Checked<()> {
         if capture == Capture::Outline && self.event.text().is_some() {
             return Err(FormatRefusal::OutlineContainsTrailText);
         }
@@ -223,7 +228,7 @@ impl TrailDraft {
                 && (!has_gap(GapKind::OutOfRoot) || self.event.text().is_none()),
         )?;
         if let Some(locator) = self.event.locator() {
-            locator.validate(self.index_id)?;
+            locator.validate(evidence_index)?;
             require(self.publication == Some(locator.publication))?;
         }
         match &self.event {
@@ -271,7 +276,30 @@ pub struct TrailEvent {
     pub event: Observation,
 }
 
+/// Stable key for the registry's witnessed admission gap. No path is retained.
+pub fn outside_folder_observation_id(session: WorkbenchId) -> Checked<WorkbenchId> {
+    let digest = crate::identity::framed_digest(
+        b"airk.workbench.event-identity/1",
+        &[
+            crate::identity::Incarnation::from(session).as_bytes(),
+            b"write-folder-outside-indexed-project",
+            b"",
+        ],
+    );
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    crate::identity::Incarnation::from_bytes(bytes).try_into()
+}
+
 impl TrailEvent {
+    pub fn is_outside_folder_observation(&self) -> bool {
+        self.witness.kind == WitnessKind::WorkbenchHost
+            && self.status == Status::Observed
+            && self.event == Observation::Gap
+            && self.gaps.iter().any(|gap| gap.kind == GapKind::OutOfRoot)
+            && outside_folder_observation_id(self.session_id) == Ok(self.id)
+    }
+
     pub fn stamp(
         input: TrailDraft,
         sequence: u64,
@@ -279,7 +307,19 @@ impl TrailEvent {
         capture: Capture,
         retention: RetentionMode,
     ) -> Checked<Self> {
-        input.validate(capture)?;
+        let index = input.index_id;
+        Self::stamp_for_evidence(input, sequence, now_ms, capture, retention, index)
+    }
+
+    pub fn stamp_for_evidence(
+        input: TrailDraft,
+        sequence: u64,
+        now_ms: u64,
+        capture: Capture,
+        retention: RetentionMode,
+        evidence_index: IndexId,
+    ) -> Checked<Self> {
+        input.validate_evidence(capture, evidence_index)?;
         require((1..=MAX_JSON_INTEGER).contains(&sequence))?;
         Ok(Self {
             schema: TrailVersion::V1,
@@ -306,10 +346,31 @@ impl TrailEvent {
         Ok(row)
     }
 
+    pub fn has_foreign_evidence(&self) -> bool {
+        self.event
+            .locator()
+            .is_some_and(|source| source.index_id != self.index_id)
+    }
+
+    /// Check a stored project row's structure before applying current disclosure.
+    pub fn decode_project(bytes: &[u8]) -> Checked<Self> {
+        let row: Self = decode(bytes, TRAIL_SCHEMA, MAX_EVENT_BYTES)?;
+        let index = row
+            .event
+            .locator()
+            .map_or(row.index_id, |source| source.index_id);
+        row.validate_evidence(index)?;
+        Ok(row)
+    }
+
     pub(super) fn validate(&self) -> Checked<()> {
+        self.validate_evidence(self.index_id)
+    }
+
+    fn validate_evidence(&self, index: IndexId) -> Checked<()> {
         require((1..=MAX_JSON_INTEGER).contains(&self.sequence))?;
         self.retention.validate(self.saved_at_ms)?;
-        self.draft().validate(self.capture)
+        self.draft().validate_evidence(self.capture, index)
     }
 
     pub fn draft(&self) -> TrailDraft {
@@ -327,8 +388,17 @@ impl TrailEvent {
         }
     }
 
-    pub fn matches_retry(&self, mut input: TrailDraft, admitted: Capture) -> Checked<bool> {
-        input.validate(admitted)?;
+    pub fn matches_retry(&self, input: TrailDraft, admitted: Capture) -> Checked<bool> {
+        self.matches_evidence_retry(input, admitted, self.index_id)
+    }
+
+    pub fn matches_evidence_retry(
+        &self,
+        mut input: TrailDraft,
+        admitted: Capture,
+        evidence_index: IndexId,
+    ) -> Checked<bool> {
+        input.validate_evidence(admitted, evidence_index)?;
         let mut retained = self.draft();
         if self.capture.narrower(admitted) == Capture::Outline {
             input.event.clear_text();

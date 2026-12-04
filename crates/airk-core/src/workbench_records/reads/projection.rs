@@ -109,8 +109,22 @@ pub fn project_event(
     disclosure: &TrailDisclosure<'_>,
     now_ms: u64,
 ) -> Option<ProjectedEvent> {
+    project_event_with_source(row, disclosure, now_ms, |source| {
+        locator_in_scope(source, disclosure.index, disclosure.roots)
+    })
+}
+
+/// The caller verifies each located event against the live evidence index and publication.
+pub fn project_event_with_source(
+    row: &TrailEvent,
+    disclosure: &TrailDisclosure<'_>,
+    now_ms: u64,
+    source_in_scope: impl FnOnce(&SourceLocator) -> bool,
+) -> Option<ProjectedEvent> {
     if row.session_id != disclosure.session
-        || !trail_event_visible(row, disclosure.index, disclosure.roots, now_ms)
+        || row.index_id != disclosure.index
+        || row.retention.expired_at(now_ms)
+        || !row.event.locator().is_none_or(source_in_scope)
     {
         return None;
     }

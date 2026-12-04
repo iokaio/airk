@@ -528,6 +528,8 @@ fn assert_trail_envelope(fixture: &Value) -> Value {
             count: Some(1),
         }],
         events: vec![event],
+        unavailable: vec![],
+        write_folder_outside_project: false,
         summary: TrailSummary::default(),
         comparisons: vec![TurnComparison {
             turn_id,

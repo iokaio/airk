@@ -40,6 +40,8 @@ pub struct TurnBinding {
     pub scope: Sha256Digest,
     pub index: IndexId,
     pub roots: BTreeSet<SourceRootId>,
+    pub other_indexes: BTreeMap<IndexId, BTreeSet<SourceRootId>>,
+    pub write_folder_outside_project: bool,
     pub cwd: PathBuf,
     pub client: Client,
     pub expected_vendor_session: Option<String>,
@@ -135,6 +137,10 @@ impl Registry {
                 && binding.cwd.is_absolute()
                 && !binding.roots.is_empty()
                 && binding.roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS
+                && !binding.other_indexes.contains_key(&binding.index)
+                && binding.other_indexes.len() < airk_core::index_catalog::MAX_SELECTION
+                && binding.other_indexes.values().all(|roots| !roots.is_empty()
+                    && roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS)
                 && binding
                     .expected_vendor_session
                     .as_deref()
@@ -178,6 +184,28 @@ impl Registry {
                 .unwrap_or(false),
             closed: false,
         };
+        if turn.binding.write_folder_outside_project && turn.recording_on_at_admission {
+            let id = airk_core::workbench_records::outside_folder_observation_id(turn.session)?;
+            let time = self.repo.read_snapshot(|snapshot| Ok(snapshot.now_ms))?;
+            let notice = draft(
+                &turn,
+                Witness {
+                    kind: WitnessKind::WorkbenchHost,
+                    client: None,
+                    observation_id: None,
+                },
+                Status::Observed,
+                time,
+                None,
+                vec![Gap {
+                    kind: GapKind::OutOfRoot,
+                    count: None,
+                }],
+                Observation::Gap,
+                id,
+            );
+            append(&self.repo, &turn, notice)?;
+        }
         let admitted = handle(&turn);
         turns.insert(key, turn);
         Ok(admitted)
@@ -303,6 +331,7 @@ impl Registry {
                     WorkbenchRecordingAddress {
                         index_id: turn.binding.index,
                         session_id: turn.session,
+                        write_folder_outside_project: turn.binding.write_folder_outside_project,
                     },
                 ),
             )
@@ -497,9 +526,25 @@ fn append(
         !turn.closed && (turn.live)(),
         "Workbench recording binding expired"
     );
-    repo.append(
-        &RecordScope::new(turn.binding.index, turn.binding.roots.iter().copied()),
+    if !turn.recording_on_at_admission {
+        return Ok(WriteResult::RecordingOff);
+    }
+    let binding = &turn.binding;
+    repo.append_project_event(
+        &RecordScope::new(binding.index, binding.roots.iter().copied()),
         draft,
+        |source| {
+            let roots = if source.index_id == binding.index {
+                Some(&binding.roots)
+            } else {
+                binding.other_indexes.get(&source.index_id)
+            };
+            ensure!(
+                (turn.live)() && roots.is_some_and(|roots| roots.contains(&source.source_root_id)),
+                "Workbench trail source outside the live grant"
+            );
+            Ok(())
+        },
     )
 }
 

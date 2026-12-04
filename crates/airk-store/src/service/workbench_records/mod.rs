@@ -305,6 +305,17 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         scope: &RecordScope,
         input: TrailDraft,
     ) -> Result<WriteResult<TrailReceipt>> {
+        self.append_project_event(scope, input, |source| scope.locator(source))
+    }
+
+    /// The owner controls session storage. Each located event also needs its
+    /// own index, root and publication admitted for this click.
+    pub fn append_project_event(
+        &self,
+        scope: &RecordScope,
+        input: TrailDraft,
+        check: impl Fn(&SourceLocator) -> Result<()>,
+    ) -> Result<WriteResult<TrailReceipt>> {
         self.write(|db, now| {
             let policy =
                 effective_policy(db, RecordClass::Activity, self.admission.record_settings())?;
@@ -316,19 +327,31 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 "foreign Workbench trail scope"
             );
             let capture = policy.capture.context("missing Activity capture policy")?;
-            input.validate(capture)?;
+            let mut evidence_index = scope.index;
             if let Some(location) = input.event.locator() {
-                scope.locator(location)?;
+                check(location)?;
+                evidence_index = location.index_id;
             }
-            if let Some(original) = rows::event(db, scope.index, input.id)? {
+            input.validate_evidence(capture, evidence_index)?;
+            if let Some(original) = rows::project_event(db, scope.index, input.id)? {
+                if let Some(location) = original.event.locator() {
+                    check(location)?;
+                }
                 ensure!(
-                    original.matches_retry(input, capture)?,
+                    original.matches_evidence_retry(input, capture, evidence_index)?,
                     "Workbench event ID conflict"
                 );
                 return Ok(WriteResult::Accepted((&original).into()));
             }
             let sequence = rows::next_sequence(db, scope.index, input.session_id)?;
-            let event = TrailEvent::stamp(input, sequence, now, capture, policy.retention)?;
+            let event = TrailEvent::stamp_for_evidence(
+                input,
+                sequence,
+                now,
+                capture,
+                policy.retention,
+                evidence_index,
+            )?;
             rows::insert_event(db, &event)?;
             Ok(WriteResult::Accepted((&event).into()))
         })

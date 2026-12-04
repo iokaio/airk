@@ -1309,6 +1309,7 @@ export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved
 export type WorkbenchRecordingAddress = {
     index_id: IndexId;
     session_id: WorkbenchId;
+    write_folder_outside_project?: boolean;
 };
 
 export type WorkbenchReplayStart = "retained" | "current";

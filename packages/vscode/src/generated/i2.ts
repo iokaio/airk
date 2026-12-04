@@ -1351,6 +1351,7 @@ export type WorkbenchPrepareTurn = {
 export type WorkbenchRecordingAddress = {
     index_id: IndexId;
     session_id: WorkbenchId;
+    write_folder_outside_project?: boolean;
 };
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";

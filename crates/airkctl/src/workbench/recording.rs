@@ -236,6 +236,9 @@ impl Recorder {
         let admitted = wire::Admitted {
             client,
             working_directory: cwd.to_str().ok_or(unavailable)?.to_owned(),
+            read_only_turn: receipt.intended_write_folder.is_none()
+                || receipt.effective_edit_mode
+                    == airk_core::workbench_admission::EditMode::ReadOnly,
             capture_child_policy: receipt.allow_subagents,
             expected_vendor_session_id,
         };
@@ -649,11 +652,13 @@ impl State {
                     Reply::TurnRegistered {
                         session_id,
                         recording_index: Some(index_id),
+                        write_folder_outside_project,
                         ..
                     } => Some(
                         airk_core::service_events::workbench_lifecycle::WorkbenchRecordingAddress {
                             index_id,
                             session_id,
+                            write_folder_outside_project,
                         },
                     ),
                     _ => None,
@@ -934,6 +939,7 @@ mod tests {
             let admitted = || wire::Admitted {
                 client: Client::ClaudeCode,
                 working_directory: "fixture".into(),
+                read_only_turn: false,
                 capture_child_policy: false,
                 expected_vendor_session_id: None,
             };
@@ -960,6 +966,7 @@ mod tests {
                         Reply::TurnRegistered {
                             session_id: session,
                             recording_index: None,
+                            write_folder_outside_project: false,
                             child_policy: None,
                         },
                     ))
@@ -1006,7 +1013,7 @@ mod tests {
                 };
                 state.notices.insert(claim.key(), (value(9), claim.claim_id));
                 let admitted = wire::Admitted {
-                    client: Client::ClaudeCode, working_directory: "fixture".into(),
+                    client: Client::ClaudeCode, working_directory: "fixture".into(), read_only_turn: false,
                     capture_child_policy: true, expected_vendor_session_id: None,
                 };
                 let request = state.register(&mut client, claim, value(10), admitted);
@@ -1016,7 +1023,7 @@ mod tests {
                     };
                     assert!(matches!(register.request, Request::RegisterTurn { .. }));
                     let reply = if caution { Code::RecordingChildLimitCautionRequired.into() }
-                        else { Reply::TurnRegistered { session_id: session, child_policy: None, recording_index:None } };
+                        else { Reply::TurnRegistered { session_id: session, child_policy: None, recording_index:None, write_folder_outside_project:false } };
                     server.write(&ReplyFrame::new(register.id, reply)).await?;
                     if !caution {
                         let Some(Frame::Request(close)) = server.next().await? else {

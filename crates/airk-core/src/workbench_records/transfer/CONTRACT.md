@@ -220,3 +220,5 @@ equivalent Rust results during implementation.
 ## Multi-index disposition notes (decision 58)
 
 A portable v2 bundle represents one source index. Bulk export counts a disposition with a foreign-index citation as an anonymous `outside_scope` omission and continues with the eligible records. Single-record download refuses the matching reviewed snapshot with `multi_index_export_unavailable`. The bundle, digest and import formats are unchanged. Saved notes remain available through project-scoped reopen. [Known issue](../../../../../docs/Workbench-v2/known-issues.md)
+
+Decision 63 keeps portable v2’s single-origin locator encoding. An individual native event citing an index other than its session’s owning index refuses conversion with `multi_index_export_unavailable`. Bulk transfer counts it as one anonymous `outside_scope` omission. [Workbench known issues](../../../../../docs/Workbench-v2/known-issues.md)

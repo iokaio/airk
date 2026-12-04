@@ -38,11 +38,15 @@ pub(super) fn query(
             TrailQueryResult::from_page(page)
         });
     };
-    if query
-        .path
-        .as_ref()
-        .is_some_and(|path| !scope.roots.contains(&path.source_root_id))
-    {
+    if query.path.as_ref().is_some_and(|path| {
+        !scope.roots.contains(&path.source_root_id)
+            && !scope.trail_members.values().any(|member| {
+                member
+                    .roots
+                    .iter()
+                    .any(|root| root.id == path.source_root_id)
+            })
+    }) {
         anyhow::bail!("Workbench path outside admitted roots");
     }
     let roots: Vec<_> = scope.roots.iter().copied().collect();
@@ -58,6 +62,8 @@ pub(super) fn query(
     }
     let policy = snapshot.activity_policy()?;
     page.session_id = Some(session);
+    page.write_folder_outside_project =
+        snapshot.write_folder_outside_project(&admitted, session)?;
     page.recording = if !policy.enabled {
         Recording::Off
     } else if current.is_some() {
@@ -108,6 +114,26 @@ pub(super) fn query(
         full_text_safe: false,
         test_labels_safe: false,
     };
+    let mut publications = BTreeMap::new();
+    let mut check_source = |source: &airk_core::workbench_records::SourceLocator| {
+        use airk_core::workbench_records::CitationRefusal;
+        use airk_store::service::workbench_records::DispositionPublication;
+        let member = scope
+            .trail_members
+            .get(&source.index_id)
+            .ok_or(CitationRefusal::OutOfScope)?;
+        let (root, path) =
+            DispositionPublication::locate(&member.backing, member.roots.iter(), source)?;
+        let publication = publications
+            .entry(source.index_id)
+            .or_insert_with(|| {
+                DispositionPublication::open(&member.backing)
+                    .map_err(|_| CitationRefusal::PublicationUnavailable)
+            })
+            .as_ref()
+            .map_err(|reason| *reason)?;
+        publication.check(&path, root, source)
+    };
     let mut seen = 0;
     let mut processed = after;
     let mut omitted = 0;
@@ -117,33 +143,63 @@ pub(super) fn query(
     snapshot.scan_trail(&admitted, session, after, fence, |row| {
         live()?;
         seen += 1;
-        if row.retention.expired_at(snapshot.now_ms) || !query.matches(&row) {
+        if row.retention.expired_at(snapshot.now_ms) {
             processed = row.sequence;
             return Ok(true);
         }
-        disclosure.test_labels_safe = row.witness.kind == WitnessKind::TypedReceipt;
-        let Some(event) = project_event(&row, &disclosure, snapshot.now_ms) else {
-            omitted += 1;
+        // Preserve unavailable positions for every filter without testing
+        // a withheld path, observation kind or time against that filter.
+        let source = row.event.locator();
+        let project_row = row.has_foreign_evidence() || !scope.trail_members.is_empty();
+        let failure = if project_row {
+            source.and_then(|source| check_source(source).err())
+        } else {
+            None
+        };
+        if failure.is_none() && !query.matches(&row) {
             processed = row.sequence;
             return Ok(true);
-        };
-        if page.events.len() == usize::from(bounds.limit) {
+        }
+        let before = (page.events.len(), page.unavailable.len());
+        if before.0 + before.1 == usize::from(bounds.limit) {
             paused = true;
             return Ok(false);
         }
-        page.events.push(event);
+        disclosure.test_labels_safe = row.witness.kind == WitnessKind::TypedReceipt;
+        if let Some(reason) = failure {
+            page.unavailable.push(UnavailableTrailRow {
+                sequence: row.sequence,
+                turn_id: row.turn_id,
+                reason,
+            });
+        } else {
+            let projected = if project_row {
+                project_event_with_source(&row, &disclosure, snapshot.now_ms, |candidate| {
+                    source == Some(candidate) && failure.is_none()
+                })
+            } else {
+                project_event(&row, &disclosure, snapshot.now_ms)
+            };
+            let Some(event) = projected else {
+                omitted += 1;
+                processed = row.sequence;
+                return Ok(true);
+            };
+            page.events.push(event);
+        }
         page.next_cursor = continuation(codec, &binding, row.sequence, fence)?;
         enrich(&mut page, omitted, false);
         let size = wire_size(&page)?;
         if size > bounds.max_bytes {
-            if page.events.len() == 1 {
+            if before == (0, 0) {
                 prior = Some(size);
             }
-            page.events.pop();
+            page.events.truncate(before.0);
+            page.unavailable.truncate(before.1);
             paused = true;
             return Ok(false);
         }
-        checkpoints.push((processed, omitted));
+        checkpoints.push((processed, omitted, before));
         processed = row.sequence;
         Ok(true)
     })?;
@@ -165,15 +221,16 @@ pub(super) fn query(
         if size <= bounds.max_bytes {
             return Ok(TrailQueryResult::from_page(page));
         }
-        if page.events.len() < 2 {
+        if page.events.len() + page.unavailable.len() < 2 {
             return Ok(TrailQueryResult::new(TrailQueryOutcome::Refused(
                 ReadRefusal::ByteLimit {
                     required_bytes: Some(size),
                 },
             )));
         }
-        page.events.pop();
-        let (processed, omitted) = checkpoints.pop().expect("each event has a checkpoint");
+        let (processed, omitted, before) = checkpoints.pop().expect("each event has a checkpoint");
+        page.events.truncate(before.0);
+        page.unavailable.truncate(before.1);
         page.next_cursor = continuation(codec, &binding, processed, fence)?;
         enrich(&mut page, omitted, false);
     }
@@ -226,6 +283,8 @@ pub(super) fn empty_page(
         supported_capture: None,
         disclosed_capture: capture,
         events: Vec::new(),
+        unavailable: Vec::new(),
+        write_folder_outside_project: false,
         gaps: Vec::new(),
         summary: TrailSummary::default(),
         comparisons: Vec::new(),
@@ -258,7 +317,7 @@ fn enrich(page: &mut TrailPage, omitted: u32, scan_limited: bool) {
             recording: page.recording,
             client: page.client_coverage,
         },
-        !page.events.is_empty(),
+        !page.events.is_empty() || !page.unavailable.is_empty(),
     );
     page.summary = TrailSummary::default();
     page.comparisons.clear();

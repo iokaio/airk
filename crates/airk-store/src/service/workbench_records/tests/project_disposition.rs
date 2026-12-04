@@ -341,3 +341,89 @@ fn disabled_evidence_retry_refuses_a_replacement_for_an_out_of_scope_retained_ci
 fn disabled_evidence_retry_refuses_a_replacement_for_a_stale_retained_citation() {
     disabled_recording_retry(CitationUnavailable::StalePublication);
 }
+
+#[test]
+fn multi_index_trail_export_counts_each_foreign_row_and_preserves_eligible_activity() -> Result<()>
+{
+    use airk_core::workbench_records::transfer::{Item, Refusal};
+    let (_temp, control) = installation();
+    let repo = bind_fixture(&control);
+    let owner = scope();
+    let origin = transfer_origin(&owner);
+    let local = launch();
+    let session = local.session_id;
+    let local_id = local.id;
+    accepted(repo.append(&owner, local)?);
+    let mut located = TRAIL
+        .lines()
+        .map(|line| TrailEvent::decode(line.as_bytes()).unwrap())
+        .find(|row| row.event.locator().is_some())
+        .unwrap()
+        .draft();
+    located.session_id = session;
+    for byte in [31, 32] {
+        located.id = id(byte);
+        let foreign = IndexId::from_identity(Incarnation::from_bytes([byte; 16]));
+        let location = match &mut located.event {
+            Observation::OutputAssertion { output, .. } => output,
+            Observation::FileAction { source, .. } => source,
+            _ => unreachable!(),
+        };
+        location.index_id = foreign;
+        let root = location.source_root_id;
+        assert!(repo.append(&owner, located.clone()).is_err());
+        accepted(
+            repo.append_project_event(&owner, located.clone(), |source| {
+                ensure!(
+                    source.index_id == foreign && source.source_root_id == root,
+                    "outside_scope"
+                );
+                Ok(())
+            })?,
+        );
+        let db = repo.connect(false)?.unwrap().0;
+        let retained = rows::project_event(&db, owner.index, located.id)?.unwrap();
+        assert_eq!(retained.index_id, owner.index);
+        assert_eq!(retained.event.locator().unwrap().index_id, foreign);
+        let Err(reason) = Item::from_event(origin.origin_scope, &retained) else {
+            panic!("foreign row exported")
+        };
+        assert_eq!(reason, Refusal::MultiIndexExportUnavailable);
+        let digest = payload_digest(
+            airk_core::workbench_records::TRAIL_SCHEMA,
+            &serde_json::to_vec(&retained)?,
+        );
+        let download = |expected| {
+            repo.browser_transfer_detail(
+                &owner,
+                transfer_origin(&owner),
+                RecordClass::Activity,
+                located.id,
+                expected,
+            )
+            .err()
+            .unwrap()
+        };
+        assert_eq!(
+            download(digest).downcast_ref::<Refusal>(),
+            Some(&Refusal::MultiIndexExportUnavailable)
+        );
+        assert_eq!(
+            download(airk_core::identity::Sha256Digest::from_bytes([0; 32]))
+                .downcast_ref::<Refusal>(),
+            Some(&Refusal::PreviewChanged)
+        );
+    }
+    let result = repo.export_native(&owner, origin, vec![RecordClass::Activity])?;
+    assert_eq!(result.outside_scope_count(), 2);
+    assert!(result.omissions.iter().all(|item| item.key.is_none()));
+    assert_eq!(
+        result
+            .bundle
+            .items()
+            .map(|(item, _)| item.key().id)
+            .collect::<Vec<_>>(),
+        [local_id]
+    );
+    Ok(())
+}

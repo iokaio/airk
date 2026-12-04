@@ -5,6 +5,22 @@ use crate::common::i4_fixture::I4Fixture;
 
 #[test]
 fn project_disposition_returns_the_same_receipt_on_three_transports() -> Result<()> {
+    with_project(|fixture| common::block_on(compare(fixture)))
+}
+
+#[test]
+fn multi_index_recording_preserves_scoped_witnesses_on_three_transports() -> Result<()> {
+    with_project(|fixture| common::block_on(compare_trail(fixture)))
+}
+
+fn with_project(run: fn(&Fixture) -> Result<()>) -> Result<()> {
+    with_project_setup(|_| Ok(()), run)
+}
+
+fn with_project_setup(
+    prepare: fn(&Fixture) -> Result<()>,
+    run: fn(&Fixture) -> Result<()>,
+) -> Result<()> {
     let parent = std::env::temp_dir().canonicalize()?;
     let cli =
         std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the built CLI for isolated I4")?;
@@ -27,8 +43,9 @@ fn project_disposition_returns_the_same_receipt_on_three_transports() -> Result<
             whole_first_project: true,
         },
     )?;
+    prepare(&fixture)?;
     let service = install.start()?;
-    let result = common::block_on(compare(&fixture));
+    let result = run(&fixture);
     let stop = service.shutdown();
     result.and(stop)
 }
@@ -41,37 +58,7 @@ async fn compare(f: &Fixture) -> Result<()> {
     let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":selected});
     let native = McpSession::start_scope(f, http::Scope::indexes([selected[0]]))?;
     let endpoint = native.transport.endpoint.clone();
-    let mut evidence = Vec::new();
-    for n in indices {
-        let path = "api/policy.md";
-        let response = workbench_cli(
-            f,
-            Some(&f.indexes[n].to_string()),
-            "airk_file_info",
-            &json!({"path":path}),
-        )
-        .await?;
-        let member = if response["schema"] == "airk.combined-read/1" {
-            member_body(&response, &response["members"][0])?
-        } else {
-            response
-        };
-        let info = member
-            .get("content")
-            .filter(|body| body.is_object())
-            .unwrap_or(&member);
-        let revision = info
-            .pointer("/read/publication/token")
-            .or(info.pointer("/publication/token"))
-            .and_then(Value::as_str)
-            .context("native source publication")?;
-        let hash = info["content_hash"]
-            .as_str()
-            .context("native indexed file hash")?;
-        evidence.push(json!({"id":Incarnation::from_bytes([80+n as u8;16]),"locator":{
-            "index_id":f.indexes[n],"source_root_id":SourceRootId::from_identity(Incarnation::from_bytes([50+n as u8;16])),
-            "publication":revision,"source_relative_path":path,"content_sha256":hash,"lines":null}}));
-    }
+    let evidence = published_evidence(f, indices).await?;
     let note = Incarnation::from_bytes([75; 16]);
     let input = json!({"id":note,"index_id":selected[0],"selection":selection,"request":{
         "action":"save","disposition":"hold_sign_off","author":"QA reviewer","text":"Retest the archive output.","evidence":evidence}});
@@ -192,6 +179,241 @@ async fn compare(f: &Fixture) -> Result<()> {
             .to_string()
             .contains("workbench_disposition_stale_publication"),
         "{outcome:#}"
+    );
+    Ok(())
+}
+
+async fn published_evidence(f: &Fixture, indices: [usize; 3]) -> Result<Vec<Value>> {
+    let mut evidence = Vec::new();
+    for n in indices {
+        let path = "api/policy.md";
+        let response = workbench_cli(
+            f,
+            Some(&f.indexes[n].to_string()),
+            "airk_file_info",
+            &json!({"path":path}),
+        )
+        .await?;
+        let member = if response["schema"] == "airk.combined-read/1" {
+            member_body(&response, &response["members"][0])?
+        } else {
+            response
+        };
+        let info = member
+            .get("content")
+            .filter(|body| body.is_object())
+            .unwrap_or(&member);
+        let revision = info
+            .pointer("/read/publication/token")
+            .or(info.pointer("/publication/token"))
+            .and_then(Value::as_str)
+            .context("native source publication")?;
+        let hash = info["content_hash"]
+            .as_str()
+            .context("native indexed file hash")?;
+        evidence.push(json!({"id":Incarnation::from_bytes([80+n as u8;16]),"locator":{
+            "index_id":f.indexes[n],"source_root_id":SourceRootId::from_identity(Incarnation::from_bytes([50+n as u8;16])),
+            "publication":revision,"source_relative_path":path,"content_sha256":hash,"lines":null}}));
+    }
+    Ok(evidence)
+}
+
+async fn compare_trail(f: &Fixture) -> Result<()> {
+    use airk_core::workbench_records::{Action, Client, Observation, SourceLocator, WorkbenchId};
+    use airk_service::workbench_records::binding::{
+        HostObservation, Origin, Registry, TurnBinding,
+    };
+    let positions = [0, 1, 3];
+    let selected = positions.map(|n| f.indexes[n]);
+    let project = f.projects[0];
+    let clock = pipe::clock(&f.control).await?;
+    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[project],"index_ids":selected});
+    let sources: Vec<SourceLocator> = published_evidence(f, positions)
+        .await?
+        .into_iter()
+        .map(|item| serde_json::from_value(item["locator"].clone()))
+        .collect::<serde_json::Result<_>>()?;
+    let id = |value| WorkbenchId::try_from(Incarnation::from_bytes([value; 16])).unwrap();
+    let instance = Incarnation::from_bytes([20; 16]);
+    let registry = Registry::new(instance, &f.control)?;
+    let owner = sources[0].index_id;
+    let handle = registry.register(
+        TurnBinding {
+            service_instance: instance,
+            owner: Incarnation::from_bytes([21; 16]),
+            conversation: id(22),
+            click: id(23),
+            process_owner: Incarnation::from_bytes([24; 16]),
+            scope: Sha256Digest::from_bytes([25; 32]),
+            index: owner,
+            roots: [sources[0].source_root_id].into(),
+            other_indexes: sources[1..]
+                .iter()
+                .map(|source| (source.index_id, [source.source_root_id].into()))
+                .collect(),
+            write_folder_outside_project: true,
+            cwd: f.owner.path().canonicalize()?,
+            client: Client::ClaudeCode,
+            expected_vendor_session: None,
+        },
+        || true,
+    )?;
+    for (n, source) in sources.iter().enumerate() {
+        registry.append_host(
+            handle,
+            HostObservation {
+                id: id(n as u8 + 28),
+                at_ms: 100 + n as u64,
+                publication: Some(source.publication),
+                gaps: vec![],
+                event: Observation::FileAction {
+                    action: Action::Read,
+                    source: source.clone(),
+                },
+                origin: Origin::Host,
+                execution: None,
+            },
+        )?;
+    }
+    let native = McpSession::start_scope(f, http::Scope::indexes([owner]))?;
+    let endpoint = native.transport.endpoint.clone();
+    let query = json!({"recording_index":owner,"session":handle.session(),"capture":"outline"});
+    let full =
+        surface_closure::browser_read(f, &endpoint, project, &selection, "trail_query", &query)
+            .await?;
+    let page = &full["result"];
+    assert_eq!(page["write_folder_outside_project"], true, "{page}");
+    let locators: Vec<_> = page["events"]
+        .as_array()
+        .context("events")?
+        .iter()
+        .filter_map(|row| row.pointer("/row/event/source"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        locators,
+        serde_json::to_value(&sources)?.as_array().unwrap().clone()
+    );
+    let mut editor = AgentParitySession::start(f)?;
+    assert_eq!(
+        editor.call(json!({"scope_select":{"selection":selection}}))?["status"],
+        "scope"
+    );
+    assert_eq!(workbench_session(&mut editor, "trail_query", &query)?, full);
+    let args = query.to_string();
+    let indices = selected.map(|id| id.to_string());
+    let (code, out, err) = airkctl_full(
+        f,
+        &[
+            "tools",
+            "call",
+            "trail_query",
+            "--index",
+            &indices[0],
+            "--index",
+            &indices[1],
+            "--index",
+            &indices[2],
+            "--output",
+            "json",
+            "--args",
+            &args,
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(body(&serde_json::from_str(&out)?)?, full);
+    let mut narrow = selection.clone();
+    narrow["index_ids"] = json!([selected[0], selected[2]]);
+    let hidden =
+        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &query)
+            .await?;
+    let page = &hidden["result"];
+    assert_eq!(
+        page["unavailable"],
+        json!([{"sequence":3,"turn_id":id(23),"reason":"out_of_scope"}])
+    );
+    assert!(
+        !hidden
+            .to_string()
+            .contains(&sources[1].source_root_id.to_string())
+    );
+    let forged = json!({"session":id(90),"recording_index":owner,"capture":"outline"});
+    let miss =
+        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &forged)
+            .await?;
+    assert_eq!(miss["result"]["status"], "no_session");
+    assert!(miss["result"]["events"].as_array().unwrap().is_empty());
+    let foreign =
+        json!({"session":handle.session(),"recording_index":selected[1],"capture":"outline"});
+    let refusal =
+        surface_closure::browser_read(f, &endpoint, project, &narrow, "trail_query", &foreign)
+            .await
+            .unwrap_err();
+    assert!(
+        refusal.to_string().contains("scoped_read_unavailable"),
+        "{refusal:#}"
+    );
+    Ok(())
+}
+
+#[test]
+fn disabled_root_refuses_an_explicit_recording_owner_on_open_and_direct_index_reads() -> Result<()>
+{
+    with_project_setup(
+        |f| {
+            let db = Connection::open(f.control.join("service-1.4.sqlite3"))?;
+            assert_eq!(
+                db.execute(
+                    "UPDATE index_sources SET enabled=0 WHERE index_id=?1",
+                    [f.indexes[0].to_string()]
+                )?,
+                1
+            );
+            Ok(())
+        },
+        |f| common::block_on(disabled_recording_owner(f)),
+    )
+}
+
+async fn disabled_recording_owner(f: &Fixture) -> Result<()> {
+    let index = f.indexes[0];
+    let query = json!({"recording_index":index,"capture":"outline"});
+    let index_arg = index.to_string();
+    let args = query.to_string();
+    let (code, out, err) = airkctl_full(
+        f,
+        &[
+            "tools",
+            "call",
+            "trail_query",
+            "--index",
+            &index_arg,
+            "--output",
+            "json",
+            "--args",
+            &args,
+        ],
+    )
+    .await?;
+    assert_ne!(code, 0, "{out}");
+    let error: Value = serde_json::from_str(&err)?;
+    assert_eq!(error["code"], "scoped_read_unavailable", "{error}");
+
+    let mut editor = AgentParitySession::start(f)?;
+    let clock = pipe::clock(&f.control).await?;
+    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,"project_ids":[],"index_ids":[index]});
+    let granted = editor.call(json!({"scope_select":{"selection":selection}}))?;
+    assert_eq!(granted["status"], "scope", "{granted}");
+    let refused = editor.call(
+        json!({"invoke":{"argv":["tools","call","trail_query","--args",args],"deadline_ms":15000}}),
+    )?;
+    assert_eq!(refused["class"], "refused", "{refused}");
+    assert_eq!(refused["exit_code"], 1);
+    assert_eq!(refused["stdout"], "");
+    assert_eq!(
+        refused["stderr"].as_str().map(str::trim),
+        Some("airk: scoped_read_unavailable")
     );
     Ok(())
 }
