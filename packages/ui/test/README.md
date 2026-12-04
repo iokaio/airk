@@ -12,13 +12,13 @@ and waits for the kernel to report zero active processes before removing the
 profile. If a test worker exits abruptly, its launcher's input closes. The
 launcher terminates the job on EOF, and Windows also kills the job when its
 last handle closes. The existing job and launcher deadlines are 10 and 12
-seconds. After the last job member exits, the launcher checks whether Windows
-can open `CrashpadMetrics-active.pma` and `lockfile` in the leased profile with
-delete access. Both checks share the time left on the same job deadline. Only
-sharing, locking or mapped-file errors can wait. Each file has a regression
-that holds an exclusive handle across job drain and releases it after observing
-the blocked unlink. Companion regressions keep a delete-sharing handle open
-and verify unlink succeeds while its holder is still alive.
+seconds. After the last job member exits, the launcher walks the leased profile
+and probes each entry for delete access. The entire walk uses the time left on
+the job deadline. Only sharing, locking or mapped-file errors can wait. The walk
+probes reparse entries without descending into them. Regressions hold exclusive
+handles on root files and a nested database across job drain, verify that handles
+sharing delete access allow unlink, and keep a locked bystander intact behind a
+nested junction.
 
 Each profile has a sibling ownership marker bound to its UUID and the
 canonical test temp root. A per-worker named pipe identifies a live owner
@@ -31,10 +31,10 @@ The marker survives incomplete removal. Only Windows `EBUSY`, `EPERM` and
 `ENOTEMPTY` errors are retried, for at most seven retries within a two-second
 backoff budget.
 
-Run the focused job ownership, worker crash and removal controls from the
+Run the focused CDP, worker exit, job ownership and profile controls from the
 repository root:
 
-    node --test --test-concurrency=1 packages/ui/test/windowsBrowserJob.test.mjs packages/ui/test/browserProfileLifecycle.test.mjs
+    node --test --test-concurrency=1 packages/ui/test/browserCdp.test.mjs packages/ui/test/browserWorkerDiagnostics.test.mjs packages/ui/test/windowsBrowserJob.test.mjs packages/ui/test/browserProfileLifecycle.test.mjs
 
 For back-to-back qualification, install the regular Admin and editor test
 dependencies and compile the editor, then run:
@@ -49,11 +49,20 @@ against the Windows kernel and scans for remaining profiles and markers.
 For installer qualification, put the CI-pinned Node 24.15.0 first on `PATH`,
 compile the editor with it, select Microsoft Edge with `AIRK_BROWSER`, and run
 `node packages/ui/test/runEdgeSuitesTwice.mjs --runs=20`. The runner prints
-the resolved executables and runs one test file worker at a time. The first
-failed suite stops the series. A separate TAP file per suite and pass records
-individual test errors before the console reporter prints its final summary.
-Fatal errors reported by Node and uncaught
-exceptions can leave a diagnostic report in the printed private temp root.
-Reports exclude environment variables. A Windows fail-fast can end a worker
-before Node writes a report. Retain the original exit status and check the
-Windows Application event log for the run interval.
+the resolved executables and runs one test file worker at a time. It stops the
+series on the first failed suite. Each pass and suite has a TAP file, a startup
+journal and a worker-exit report. A qualification failure includes an exit
+before the worker emits its first result, even if the worker exits with code
+zero. The worker-exit report records the last startup step and the profile,
+marker and DevToolsActivePort state visible to the reporter.
+
+The harness enables page events before the first caller command. A navigation
+deadline or socket closure records the selected target, its attachment state
+at connection, the initial frame, the request sequence and the recent CDP
+events with timings. A load event and a navigation reply appear as separate
+entries.
+
+Node fatal errors and uncaught exceptions can leave a diagnostic report in
+the printed private temp root. Reports exclude environment variables. A
+Windows fail-fast can end a worker before Node writes a report. Retain the
+worker-exit report and original exit status for that run.

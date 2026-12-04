@@ -8,12 +8,15 @@ import { access, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
+import { attachPageCdp, cdpCall } from './browserCdp.mjs';
+import { logBrowserStartup } from './browserWorkerDiagnostics.mjs';
 import { createWindowsProfile, sweepWindowsProfiles } from './browserProfiles.mjs';
 export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 export const browserAvailable = await access(browserPath).then(() => true, () => false);
 let startupSweep;
 export async function browserHarness(onProtocolEvent) {
   let profile;
+  logBrowserStartup('creating isolated browser profile');
   if (process.platform === 'win32') {
     await (startupSweep ??= sweepWindowsProfiles());
     profile = await createWindowsProfile();
@@ -27,6 +30,11 @@ export async function browserHarness(onProtocolEvent) {
   const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
+  const startup = step => logBrowserStartup(step, {
+    profile: directory, marker: profile?.marker, job_id: profile?.id,
+    browser_pid: observation.pid, job_owner_pid: observation.job_owner_pid,
+  });
+  startup('launching browser in leased profile');
   const job = process.platform === 'win32' ? launchWindowsBrowserJob(browserPath, args, observation, profile) : undefined;
   const browser = job?.browser ?? spawn(browserPath, args, { stdio: 'ignore' });
   if (job) {
@@ -70,6 +78,10 @@ export async function browserHarness(onProtocolEvent) {
     }
   }
   try {
+    if (profile && process.env.AIRK_DOM_JOB_AUDIT === '1') {
+      await appendFile(join(profile.root, 'airk-dom-jobs.jsonl'), JSON.stringify(profile.id) + '\n');
+    }
+    startup('waiting for DevToolsActivePort');
     const portFile = join(directory, 'DevToolsActivePort'), watcher = watch(directory);
     try {
       await new Promise((ready, reject) => {
@@ -82,19 +94,23 @@ export async function browserHarness(onProtocolEvent) {
         void observe();
       });
     } finally { watcher.close(); }
+    startup('reading DevToolsActivePort');
     const [port, browserEndpoint] = (await readFile(portFile, 'utf8')).trim().split(/\r?\n/);
     assert.match(port, /^\d+$/);
     assert.match(browserEndpoint, /^\/devtools\/browser\/[0-9a-f-]+$/i);
+    startup('opening browser CDP socket');
     browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
     await once(browserSocket, 'open');
     browserCall = cdpCall(browserSocket, observation);
-    if (profile && process.env.AIRK_DOM_JOB_AUDIT === '1') {
-      await appendFile(join(profile.root, 'airk-dom-jobs.jsonl'), JSON.stringify(profile.id) + '\n');
-    }
+    startup('browser CDP connected, listing page targets');
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    socket = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
+    const target = targets.find(target => target.type === 'page');
+    assert.ok(target?.webSocketDebuggerUrl, 'No attachable browser page target');
+    startup('opening page CDP socket');
+    socket = new WebSocket(target.webSocketDebuggerUrl);
     await once(socket, 'open');
-    const call = cdpCall(socket, observation, onProtocolEvent);
+    startup('page CDP connected, enabling page events');
+    const call = await attachPageCdp(socket, observation, browserCall, target, onProtocolEvent);
     const evaluate = async expression => {
       const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
       assert.equal(result.exceptionDetails, undefined, result.exceptionDetails?.text);
@@ -102,26 +118,7 @@ export async function browserHarness(onProtocolEvent) {
     };
     const observed = condition => evaluate(`new Promise((resolve,reject)=>{const deadline=performance.now()+5000;const observe=()=>{
       if(${condition})return resolve(true);if(performance.now()>deadline)return reject(Error('DOM observation deadline'));requestAnimationFrame(observe);};observe();})`);
+    startup('browser harness ready');
     return { close, call, evaluate, observed, observation };
   } catch (error) { await close(); throw error; }
-}
-
-function cdpCall(socket, observation, onProtocolEvent) {
-  let sequence = 0;
-  const pending = new Map();
-  socket.addEventListener('message', event => {
-    const reply = JSON.parse(event.data), request = pending.get(reply.id);
-    if (!request) {
-      if (reply.method && onProtocolEvent) onProtocolEvent(reply.method,reply.params);
-      return;
-    }
-    pending.delete(reply.id); clearTimeout(request.deadline);
-    if (reply.error) request.reject(Error(JSON.stringify(reply.error))); else request.ready(reply.result);
-  });
-  return (method, params = {}) => new Promise((ready, reject) => {
-    const id = ++sequence;
-    Object.assign(observation, { last_cdp_method: method, last_cdp_id: id, last_cdp_at_utc: new Date().toISOString() });
-    const deadline = setTimeout(() => { pending.delete(id); reject(Error(`CDP deadline: ${method}`)); }, 10000);
-    pending.set(id, { ready, reject, deadline }); socket.send(JSON.stringify({ id, method, params }));
-  });
 }

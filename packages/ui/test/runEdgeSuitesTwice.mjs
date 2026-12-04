@@ -19,6 +19,7 @@ const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const root = await mkdtemp(join(await realpath(tmpdir()), 'airk-dom-two-runs-'));
 const env = { ...process.env, TMP: root, TEMP: root, AIRK_DOM_JOB_AUDIT: '1' };
 const audit = join(root, 'airk-dom-jobs.jsonl');
+const workerReporter = new URL('./browserWorkerDiagnostics.mjs', import.meta.url).href;
 console.log(`Node ${process.version} at ${process.execPath}; Edge at ${browserPath}; diagnostic root ${root}`);
 const diagnostics = ['--report-on-fatalerror', '--report-uncaught-exception', '--report-exclude-env', '--report-directory=' + root];
 for (let pass = 1; pass <= runs; pass++) {
@@ -30,12 +31,18 @@ for (let pass = 1; pass <= runs; pass++) {
   for (const [label, cwd, tests] of suites) {
     console.log(`Pass ${pass} ${label}`);
     const tap = join(root, `pass-${pass}-${label.replace(' ', '-')}.tap`);
+    const startupLog = tap.replace(/\.tap$/, '-startup.jsonl');
+    const workerExits = tap.replace(/\.tap$/, '-worker-exits.jsonl');
     const reporters = ['--test-reporter=spec', '--test-reporter-destination=stdout',
-      '--test-reporter=tap', `--test-reporter-destination=${tap}`];
+      '--test-reporter=tap', '--test-reporter-destination=' + tap,
+      '--test-reporter=' + workerReporter, '--test-reporter-destination=' + workerExits];
     const child = spawnSync(process.execPath, [...diagnostics, '--test', '--test-concurrency=1', ...reporters, ...tests],
-      { cwd, env, stdio: 'inherit' });
+      { cwd, env: { ...env, AIRK_DOM_STARTUP_LOG: startupLog }, stdio: 'inherit' });
     if (child.error) throw child.error;
-    assert.equal(child.status, 0, `${label} worker failed (${child.signal ?? child.status})`);
+    const abnormalExits = await readFile(workerExits, 'utf8');
+    if (abnormalExits) process.stderr.write(abnormalExits);
+    assert.equal(child.status, 0, label + ' suite failed (' + (child.signal ?? child.status) + '); TAP: ' + tap);
+    assert.equal(abnormalExits, '', label + ' recorded an unexpected test worker exit');
   }
   const ids = (await readFile(audit, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert.ok(ids.length > 0, 'No browser jobs observed');
