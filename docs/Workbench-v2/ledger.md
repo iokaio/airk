@@ -837,3 +837,9 @@ Back, Escape and a completed job share the same return path. The console reads t
 ### Management disclosures in a compact console
 
 The management target and retained query are declared on the management screen. Both renderers keep every declared row. The permission, recording and pending-request summary comes from typed status and no longer consumes a positional disclosure row. The height guard measures the rendered rows. Management supports paging in a disclosure-only view. The 80×12 and 120×12 regressions use the production management screen; an additional two-row viewport exercises every page.
+
+### Windows Workbench Known Folder fixture isolation
+
+The standalone Send admission test now resolves five fixture executables from temporary Known Folder directories, holds the prepared request and admits no agent turn. This retires the failure caused by discovery reading the Windows profile while the fixture supplied separate environment paths.
+
+On 4 December 2026, Windows scoped Clippy passed with and without test support on a2359118c. Nextest passed 8 discovery and admission tests with 383 filtered, and 41 console regressions with 462 filtered. The release airk.exe omitted both fixture override identifiers even with test support enabled. The debug control contained both. Serialized Edge suites passed 284 Admin, 245 shared UI and 1150 VS Code tests. The three suites reported 2, 1 and 2 skips respectively. Two Admin test workers exited with 0xc0000409 during the first run. Admin passed in a separate run after the release build, with the same test sources. Repository and whitespace checks passed.
