@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
-param([Parameter(Mandatory = $true)][string]$CaptureDirectory)
+param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards)
 $ErrorActionPreference = 'Stop'
 $batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
 $images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
 $frames = @(Get-ChildItem -LiteralPath $batch -File -Filter 'console-*.txt')
-if ($images.Count -ne 8 -or $frames.Count -ne 20) { throw 'Expected eight images and twenty console frames' }
+if ($Boards) {
+    if (!$images.Count -or $frames.Count -or ($images | Where-Object { $_.Name -notmatch '^(0[1-9]|1[0-4])-[a-z0-9-]+-(web|vscode)\.png$' })) {
+        throw 'Expected only named public Workbench board captures'
+    }
+} elseif ($images.Count -ne 8 -or $frames.Count -ne 20) { throw 'Expected eight images and twenty console frames' }
 
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]

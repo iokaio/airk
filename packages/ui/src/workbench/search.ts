@@ -56,6 +56,21 @@ export function rootContains(parent: string, child: string): boolean {
   return inner === outer || inner.startsWith(outer.endsWith(separator) ? outer : outer + separator);
 }
 
+export type WriteAccess = { folder: string; enforced: boolean; readOnly: boolean };
+
+export function nativeRoot(path: string): string | undefined {
+  return absoluteRoot(/^(?:[A-Za-z]:|\/\/)/.test(path) ? path.replaceAll('/', '\\') : path);
+}
+
+export function rootWriteAccess(path: string, mode: WriteAccess): string {
+  if (mode.readOnly) return 'read-only';
+  const folder = nativeRoot(mode.folder), root = nativeRoot(path);
+  if (!folder || !root) return 'indexed';
+  if (rootContains(folder, root)) return mode.enforced ? 'writable' : 'intended folder';
+  if (rootContains(root, folder)) return mode.enforced ? 'partly writable' : 'contains intended folder';
+  return mode.enforced ? 'read-only' : 'indexed';
+}
+
 export function directFolderPath(parent: string, name: string, value: unknown): string | undefined {
   const path = absoluteRoot(value);
   const separator = parent.startsWith('/') ? '/' : '\\';
@@ -98,6 +113,8 @@ export type SearchCitation = {
   sourceState: AgentLocation['source_state'] | 'document';
   text?: string;
   hash?: string;
+  excerpt?: string;
+  excerptLine?: number;
 };
 export type SearchCoverage = {
   indexId: string;
@@ -216,9 +233,9 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
         continue;
       }
       citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines, liveRange,
-        title: string(row.name) || path.relative, label: lineLabel(lines),
+        title: string(row.name) || path.relative.split('/').at(-1)!, label: lineLabel(lines),
         kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
-        sourceState, text: string(row.why) || string(row.signature) || undefined }));
+        sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
     }
     const state = invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
@@ -243,7 +260,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     let invalid = false;
     for (const row of visible) {
       const pointer = string(row.result_pointer);
-      const valid = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/facts/(?:0|[1-9][0-9]*)$').test(pointer);
+      const valid = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/(?:facts|items)/(?:0|[1-9][0-9]*)$').test(pointer);
       const fact = fields(valid ? pointerTarget(body, pointer) : undefined), native = fields(fact.citation);
       const origin = fields(row.origin), path = authorizedPath(origin, index, native.path);
       const revision = indexedRevision(body, origin.publication_ref, position, index);
@@ -254,13 +271,13 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
         continue;
       }
       citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-        title: string(fact.name) || path.relative, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
-        sourceState: 'document', hash }));
+        title: string(fact.name) || string(array(fields(fact.document).heading_path).at(-1)) || path.relative.split('/').at(-1)!, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
+        sourceState: 'document', hash, text: array(fields(fields(fact.document).table).cells).map(cell=>string(fields(cell).value)).filter(Boolean).join(' · ') || string(fact.name) }));
     }
     const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
     const incomplete = invalid || nativeBody.truncated === true || more
-      || visible.length < array(nativeBody.facts).length || !!cutoff;
+      || visible.length < array(nativeBody.facts ?? nativeBody.items).length || !!cutoff;
     const state = member.outcome === 'unqueried' ? 'unqueried'
       : member.outcome !== 'complete' || member.is_error === true ? 'unavailable'
         : incomplete ? 'partial' : 'complete';
@@ -273,7 +290,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
 
 /** Preserve the native global passage order, checking every displayed origin
  * against the roots and memberships resolved for this project. */
-export function projectPassages(body: Fields, indexes: readonly SearchIndex[]): SearchProjection {
+export function projectPassages(body: Fields, indexes: readonly SearchIndex[], query = ''): SearchProjection {
   const members = array(body.members).map(fields), ranking = array(body.ranking).map(fields);
   if (members.length !== indexes.length || !Array.isArray(body.ranking) || ranking.length > 100
       || new Set(members.map(row => row.index_id)).size !== members.length) throw Error('Passage coverage differs from the admitted index scope.');
@@ -302,12 +319,29 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[]): 
     if (!path || !revision || !lines || !/^[a-f0-9]{64}$/.test(hash) || typeof hit.text !== 'string') {
       throw Error('A passage does not match the granted root, indexed revision or locator.');
     }
+    const textLines = hit.text.split(/\r?\n/);
+    const terms = query.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
+    const literal = textLines.findIndex(line=>terms.length > 0 && terms.every(term=>line.toLowerCase().includes(term)));
+    const sheet = string(fields(fields(citation.location).WorksheetRow).sheet);
     const card = citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
-      title: path.relative, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash });
+      title: sheet || path.relative.split('/').at(-1)!, label: sourceLabel(hit, lines), kind: 'Passage', sourceState: 'document', text: hit.text, hash,
+      excerpt: literal >= 0 ? textLines[literal] : undefined,
+      excerptLine: literal >= 0 && textLines.length === lines.end-lines.start+1 ? lines.start+literal : undefined, });
     return { ...card, key: card.key + ':' + String(order + 1) };
   });
   return { citations, coverage, partial: body.partial === true || body.truncated === true
     || typeof body.cursor === 'string' || coverage.some(row => row.state !== 'complete') };
+}
+
+/** Optional native names must describe the same publication and source span. */
+export function passageTitle(hit: SearchCitation, facts: readonly SearchCitation[]): string {
+  const line = hit.excerptLine ?? hit.range.start;
+  const matching = facts.filter(fact=>fact.indexId===hit.indexId && fact.rootId===hit.rootId && fact.relative===hit.relative
+    && fact.revision===hit.revision && fact.hash===hit.hash && fact.range.start<=line);
+  const enclosing = matching.filter(fact=>fact.range.end>=line)
+    .sort((a,b)=>(a.range.end-a.range.start)-(b.range.end-b.range.start));
+  const heading = matching.filter(fact=>(fact.kind==='heading' || fact.kind==='section')).sort((a,b)=>b.range.start-a.range.start)[0];
+  return enclosing[0]?.title || heading?.title || hit.title;
 }
 
 /** Only text for the exact indexed publication, path and lines reaches the viewer. */

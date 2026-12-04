@@ -1766,6 +1766,9 @@ fn prepared_claim(preview: &Value, scope: &Value) -> Value {
 fn fixture_preview_binding(
     input: &WorkbenchPrepareTurn,
 ) -> Result<WorkbenchAdmissionBinding, Refusal> {
+    if !matches!(input.adapter_id.as_str(), "claude" | "codex") {
+        return Err("workbench_route_unavailable");
+    }
     let root = Path::new(&input.working_directory)
         .canonicalize()
         .map_err(|_| "workbench_route_unavailable")?;
@@ -1774,7 +1777,7 @@ fn fixture_preview_binding(
         .ok_or("workbench_route_unavailable")?
         .to_owned();
     Ok(WorkbenchAdmissionBinding {
-        adapter_id: "claude".into(),
+        adapter_id: input.adapter_id.clone(),
         adapter_version: "fixture/1".into(),
         executable: std::env::current_exe().unwrap().display().to_string(),
         destination: FIXTURE_ROUTE.into(),
@@ -1801,7 +1804,46 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     };
     let mut host =
         Host::with_channel(channel, &pending_packet_owner).map_err(anyhow::Error::msg)?;
-    host.permission_reader = fixture_permission;
+    let scratch = tempfile::tempdir()?;
+    host.help_root = Some(
+        browser_root
+            .clone()
+            .unwrap_or_else(|| scratch.path().to_owned()),
+    );
+    host.permission_reader = if std::env::var_os("AIRK_TEST_UI_PARITY_PERMISSIONS").is_some() {
+        anyhow::ensure!(
+            browser_root.is_some(),
+            "a graphical fixture needs its isolated service"
+        );
+        PermissionContext::read_owner_permission
+    } else {
+        fixture_permission
+    };
+
+    // This test owner never probes the user's installed clients or credentials.
+    host.picker = || {
+        ["claude", "codex"]
+            .into_iter()
+            .map(
+                |adapter| crate::contract::workbench_owner::WorkbenchClientCapability {
+                    permission: None,
+                    vendor_version: None,
+                    adapter_id: adapter.into(),
+                    adapter_version: "fixture/1".into(),
+                    destination: FIXTURE_ROUTE.into(),
+                    executable: std::env::current_exe()
+                        .ok()
+                        .map(|p| p.display().to_string()),
+                    available: true,
+                    edit_modes: vec![EditMode::AskBeforeEditing],
+                    status_label: Some("Isolated fixture".into()),
+                    write_root_enforced: false,
+                    children_available: false,
+                    billing: crate::contract::workbench_owner::WorkbenchBilling::Unknown,
+                },
+            )
+            .collect()
+    };
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| {
@@ -1823,6 +1865,7 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
     runtime.block_on(async {
         let health = airk_ipc::control::request_once(&root, ControlMethod::Health, env!("CARGO_PKG_VERSION"), None).await?;
         let ControlResponse::Health { observation } = health else { anyhow::bail!("fixture health refused") };
+        host.permission_instance = Some(observation.instance);
         let address = endpoint::endpoint(&root, "control")?;
         let mut stream = endpoint::connect(&address).await?;
         endpoint::write_message(&mut stream, &ControlRequest {

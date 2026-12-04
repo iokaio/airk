@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Graphical role journeys from the committed fictional workspace on an isolated I4 service.
+use super::super::*;
+use common::i4_fixture::I4Fixture;
+use std::os::windows::process::CommandExt;
+
+const SOURCES: &[(&str, &str, &[&str])] = &[
+    ("contracts", "Contracts", &["export-contract.docx"]),
+    (
+        "manuscript",
+        "Manuscript",
+        &["docs/compatibility.md", "src/docx_writer.rs"],
+    ),
+    (
+        "qa-exports",
+        "QA exports",
+        &[
+            "runs/qa-17.md",
+            "runs/qa-18.md",
+            "runs/retest-exit-zero.md",
+            "fixtures/two-scene.fixture.json",
+            "out/manuscript-old.docx",
+            "out/manuscript-patched.docx",
+        ],
+    ),
+    (
+        "exporter",
+        "Exporter",
+        &["docs/export.md", "src/csv.rs", "reviews/candidate-v2.rs"],
+    ),
+    ("importer", "Importer", &["tests/payout.rs"]),
+    (
+        "payments",
+        "Payments spec",
+        &["payments-spec.md", "Payments.xlsx"],
+    ),
+];
+
+#[test]
+#[ignore = "captures the accepted role boards with the private Windows I4 fixture"]
+fn capture_graphical_role_boards() -> Result<()> {
+    let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select review Node")?;
+    let client =
+        std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select verified worktree CLI")?;
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
+    let fixture = Fixture::prepare_topology(
+        RuntimeTopology {
+            dedicated_is_indexed: true,
+            count: SOURCES.len(),
+            helper: false,
+            removed_last_parent: None,
+            shared: false,
+            same_source_aliases: false,
+            agent_code: false,
+        },
+        Some((&install.airk, &install.control)),
+    )?;
+    let input = repo.join("fixtures/workbench-v2/workspace");
+    let mut catalog = Connection::open(install.control.join("service-1.4.sqlite3"))?;
+    let tx = catalog.transaction()?;
+    let projects = [
+        ("prj_70707070707070707070707070707070", "Manuscript exports"),
+        ("prj_71717171717171717171717171717171", "Payout CSV"),
+    ];
+    for (id, name) in projects {
+        tx.execute(
+            "INSERT INTO query_projects VALUES(?1,?2,1,1,1)",
+            params![id, name],
+        )?;
+    }
+    for (n, (directory, name, files)) in SOURCES.iter().enumerate() {
+        let registration = &fixture.registrations[n];
+        let root = Path::new(&registration.root);
+        for file in *files {
+            let destination = root.join(file);
+            fs::create_dir_all(destination.parent().context("fixture relative parent")?)?;
+            fs::copy(input.join(directory).join(file), destination)?;
+        }
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+        let index = fixture.indexes[n].to_string();
+        let project = projects[usize::from(n >= 3)].0;
+        tx.execute(
+            "UPDATE index_definitions SET name=?2 WHERE id=?1",
+            params![index, name],
+        )?;
+        tx.execute(
+            "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+            params![project, index],
+        )?;
+        ensure!(tx.execute("INSERT INTO project_index_scopes SELECT ?1,?2,id,'subtree','' FROM index_sources WHERE index_id=?2",
+            params![project,index])? == 1, "fixture requires one real root per index");
+    }
+    tx.commit()?;
+    drop(catalog);
+    let service = install.start()?;
+    let result = (|| -> Result<()> {
+        let installed = service.installation();
+        let mut helpers = Vec::new();
+        for (n, (id, _)) in projects.iter().enumerate() {
+            let mut command = super::scope_host::fixture_command()?;
+            command
+                .env("AIRK_TEST_UI_PARITY_PERMISSIONS", "1")
+                .env("AIRK_TEST_SCOPE_BROWSER_CONTROL", &installed.control)
+                .env("AIRK_TEST_SCOPE_BROWSER_PROJECT", id)
+                .env(
+                    "AIRK_TEST_SCOPE_BROWSER_FOLDER",
+                    &fixture.registrations[if n == 0 { 1 } else { 3 }].root,
+                );
+            let mut helper = OwnedProcess::start_with_process_limit(command, 5)?;
+            let mut line = String::new();
+            let stderr = helper
+                .child
+                .stderr
+                .take()
+                .context("fixture readiness stream")?;
+            let (send, recv) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                let _ = send.send(
+                    std::io::BufReader::new(stderr)
+                        .read_line(&mut line)
+                        .map(|_| line),
+                );
+            });
+            ensure!(
+                recv.recv_timeout(std::time::Duration::from_secs(8))??
+                    .trim_end()
+                    == "scope-browser-helper-ready",
+                "private parity helper did not register"
+            );
+            helpers.push(helper);
+        }
+        let entry = airkctl::admin::browser_entry_for_fixture(
+            &installed.control,
+            env!("CARGO_PKG_VERSION"),
+            "/admin/spaces/service/manage/index-library",
+        )
+        .map_err(|error| anyhow::anyhow!("Isolated browser launch refused: {}", error.code))?;
+        let status = Command::new(node)
+            .creation_flags(0x0800_0000)
+            .current_dir(repo)
+            .arg("scripts/ui-review/capture-parity.mjs")
+            .arg(projects[0].0)
+            .arg(projects[1].0)
+            .arg(fixture.owner.path())
+            .arg(installed.control.parent().context("fixture install")?)
+            .env("AIRK_UI_REVIEW_ENTRY", entry)
+            .status()?;
+        ensure!(status.success(), "Role capture failed with {status}");
+        Ok(())
+    })();
+    service.shutdown()?;
+    result
+}

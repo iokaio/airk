@@ -19,7 +19,7 @@ const app = (await build({ absWorkingDir: root, entryPoints: ['src/main.tsx'], b
   platform: 'browser', format: 'esm', jsx: 'automatic', jsxImportSource: 'preact' })).outputFiles[0].contents;
 const instrument = 'window.violations=[];window.detailResponses=0;addEventListener("securitypolicyviolation",e=>window.violations.push(e.violatedDirective));const original=window.fetch;window.fetch=async (...args)=>{const reply=await original(...args);if(String(args[0]).endsWith("workbench.record.details")){await reply.clone().text();window.detailResponses++;}return reply;};\n';
 const javascript = Buffer.concat([Buffer.from(instrument), app]);
-const stylesheet = (await build({ absWorkingDir: root, entryPoints: ['src/app.css'], bundle: true, write: false })).outputFiles[0].contents;
+const stylesheet = (await build({ absWorkingDir: root, entryPoints: ['src/browser.css'], bundle: true, write: false })).outputFiles[0].contents;
 const shell = (await readFile(new URL('../src/index.html', import.meta.url), 'utf8'))
   .replace('{{APP_CSS}}', '/admin/assets/test.css').replace('{{APP_CSS_SRI}}', digest(stylesheet))
   .replace('{{APP_JS}}', '/admin/assets/test.js').replace('{{APP_JS_SRI}}', digest(javascript));
@@ -204,6 +204,9 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
   };
 
+  await browser.evaluate('document.querySelector(".wk-search-options summary").focus()');
+  await key('Enter', 13);
+  await browser.observed('document.querySelector(".wk-search-options").open');
   await browser.evaluate('document.querySelector(".wb-guides summary").focus()');
   await key('Enter', 13);
   await browser.observed('document.querySelector(".wb-guides").open');
@@ -223,7 +226,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(await browser.evaluate('document.activeElement.type'), 'submit');
   assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
   await key('Enter', 13);
-  await browser.observed('document.querySelector(".wb-status").textContent.includes("Partial coverage")');
+  await browser.observed('document.querySelector(".wb-status[role=status]").innerText.includes("Partial coverage")');
   assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("#wb-missing+ul strong")].map(e=>e.textContent)'), ['payments']);
   assert.match(await browser.evaluate('document.querySelector(".wb-citations").textContent'), /write_payout_row[\s\S]*reads_v1_payout/);
   assert.match(await browser.evaluate('document.querySelector(".wb-citations").textContent'), /<img src=x/);
@@ -237,7 +240,8 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await browser.evaluate(`document.querySelector('.wb-export').open = true;
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: text => { window.copied = text; } } });
     URL.createObjectURL = blob => { void blob.text().then(text => { window.saved = text; }); return 'blob:fixture'; };
-    HTMLAnchorElement.prototype.click = function () { window.downloadName = this.download; };`);
+    const follow = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () { if (this.hasAttribute('download')) window.downloadName = this.download; else follow.call(this); };`);
   await click('Copy complete export');
   await browser.observed('typeof window.copied === "string"');
   assert.equal(await browser.evaluate('window.copied'), completeExport);
@@ -268,13 +272,14 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   indexed = true;
   await click('Return to project');
   await browser.observed('document.querySelector(".wb-project-coverage").textContent.includes("Payments")');
-  await browser.observed('document.querySelector("#wb-query")?.value===' + JSON.stringify(query));
+  await browser.observed('document.querySelector("#wb-query")?.value === '+JSON.stringify(query));
   await browser.evaluate('const kind=document.querySelector("#wb-search-kind"); kind.value="documents"; kind.dispatchEvent(new Event("change",{bubbles:true})); document.querySelector("#wb-query").focus()');
   await key('Enter', 13);
-  await browser.observed('document.querySelector(".wb-status").textContent.includes("Complete coverage")');
+  await browser.observed('document.querySelector(".wb-status[role=status]").innerText.includes("Complete coverage")');
   assert.equal(await browser.evaluate('document.querySelector("#wb-missing")'), null);
   await browser.evaluate('[...document.querySelectorAll(".wb-citation")].find(card=>card.textContent.includes("Payouts!D18")).querySelector("button").focus()');
   await key('Enter', 13);
+  await click('Inspect source →');
   await browser.observed('document.querySelector(".wb-viewer pre")?.textContent===' + JSON.stringify(settlement));
   assert.equal(await browser.evaluate('document.activeElement?.id'), 'wb-viewer-title');
   const lastRead = calls.filter(call => call.operation === 'search.call').at(-1).request.method.tools_call;
@@ -283,11 +288,12 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     start_line: 2, end_line: 2, follow_moves: false, max_bytes: 8192, known_hash: worksheet.citation.content_hash,
     verification: 'report', project_ids: [project], index_ids: [indexes[2].id], member_availability: 'report' });
   await key('Escape', 27);
-  await browser.observed('!document.querySelector(".wb-viewer") && document.activeElement.textContent==="Open citation"');
+  await browser.observed('!document.querySelector(".wb-viewer") && document.activeElement.matches(".wk-result-title")');
+  await browser.evaluate('[...document.querySelectorAll(".wk-result")].find(card=>card.textContent.includes("Payouts!D18")).querySelector(".wk-result-title").click()');
+  await browser.observed('document.querySelector("[data-help-action=graphical-add]")?.disabled===false');
   const beforeCuration = calls.length;
-  for (const label of ['Add to context', 'Pin to brief']) {
-    await browser.evaluate('[...document.querySelectorAll(".wb-citation")].find(card=>card.textContent.includes("Payouts!D18")).querySelectorAll("button")[' + (label === 'Add to context' ? 1 : 2) + '].click()');
-  }
+  await browser.evaluate('document.querySelector(".wk-source [data-help-action=graphical-add]").click()');
+  await browser.evaluate(buttons('Pin to brief','document.querySelector(".wk-source")')+'[0].click()');
   await click('Context');
   await browser.observed('document.querySelector(".wb-citations").textContent.includes("Payouts!D18")');
   await click('Brief');
@@ -346,10 +352,10 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await click('Add current result to context');
   await browser.observed(impact + '?.textContent.includes("Added to outgoing context.")');
   assert.equal(calls.some(call => call.operation === 'workbench.prepare_turn' || call.operation === 'workbench.admission.claim'), false);
-  const projectLink = label => browser.evaluate('{const anchor=[...document.querySelectorAll("header nav a")]'
-    + '.find(a=>a.textContent.trim()===' + JSON.stringify(label) + ');history.pushState(null,"",anchor.pathname);'
-    + 'dispatchEvent(new PopStateEvent("popstate"));}');
-  await projectLink('Agent chat');
+  const projectLink = label => browser.evaluate('[...document.querySelectorAll(".wk-rail nav a")]'
+    + '.find(a=>a.textContent.trim()===' + JSON.stringify(label) + ').click()');
+  await projectLink('Conversation');
+  await browser.evaluate('document.querySelector(".wk-agent-tabs button:nth-child(2)").click(); document.querySelector(".wk-edit-context>summary").click(); document.querySelector(".wk-composer details>summary").click()');
 
   const contextRow = '[...(document.querySelector("#wb-context-title")?.parentElement.querySelectorAll("details") ?? [])]'
     + '.find(row=>row.querySelector("summary").textContent.includes("Changed-file review"))';
@@ -368,12 +374,14 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.deepEqual(await browser.evaluate('[...' + included + '.querySelectorAll("code")].map(code=>code.textContent)'),
     ['review_changes', scopeIdentity]);
   assert.equal(calls.filter(call => call.operation === 'workbench.prepare_turn').length, 1);
-  await click('Trim excerpt');
+  const trimControl = buttons('Trim excerpt',contextRow)+'[0]';
+  await browser.observed(trimControl+' && !'+trimControl+'.disabled');
+  await browser.evaluate(trimControl+'.click()');
   await browser.observed(contextRow + '.querySelector("textarea")');
   await browser.evaluate(contextRow + '.querySelector("textarea").setSelectionRange(0,1)');
   await click('Keep selected text');
   await browser.observed(contextRow + '?.querySelector("summary").textContent.includes("Trimmed")');
-  await click('Remove item');
+  await browser.evaluate(buttons('Remove item',contextRow)+'[0].click()');
   await browser.observed(contextRow + '?.querySelector("summary").textContent.includes("Removed")');
   assert.equal(await browser.evaluate(included + ' === null'), true);
   assert.equal(calls.filter(call => call.operation === 'workbench.prepare_turn').length, 1);
@@ -411,6 +419,7 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   await click('Refresh project');
   await browser.observed('document.querySelector(".wb-project-coverage h2")?.textContent === "Refreshed Impact scope" && !' + impact);
   held.release.resolve();
+  await browser.observed(buttons('Impact and agent facts')+'.some(b=>b.getBoundingClientRect().width)');
   await click('Impact and agent facts');
   await browser.observed('window.impactReadsSettled === 1 && ' + impact + '?.querySelector("textarea")');
   assert.equal(await browser.evaluate(impact + '.querySelector("textarea").value'), '');
@@ -453,6 +462,20 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       response.selection.selection.catalog_revision = currentRevision;
       for (const member of response.members) member.result.structuredContent.scope_observation.selection.catalog_revision = currentRevision;
       response.cursor = 'fixture-cursor-' + reads.length;
+      if (args.method.tools_call.tool === 'airk_list_files') {
+        const member=response.members[0], index=indexes.find(index=>index.id===member.index_id);
+        const more=!!args.method.tools_call.arguments.cursor, path=more?'second.rs':'first.rs';
+        member.result.structuredContent.files=[path];
+        response.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/files/0',
+          origin:{index_id:index.id,project_ids:[project],source_root_id:index.rootId,source_relative_path:path,publication_ref:{member:0}}}];
+        if (more) {
+          delete response.cursor;
+          member.result.structuredContent.truncated=true;
+        } else {
+          response.page={cursor:response.cursor};
+          delete response.cursor;
+        }
+      }
       data.result.content[0].text = JSON.stringify(response);
       if (args.method.tools_call.arguments.cursor && held) {
         const page = held;
@@ -536,6 +559,16 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.deepEqual(reads.at(-1).selection.index_ids, indexes.slice(0, 2).map(index => index.id));
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
   assert.equal(reads.length, 6);
+  await browser.evaluate('document.querySelector(".wk-project-tree > .wk-tree-node > summary").click()');
+  await browser.evaluate('document.querySelector(".wk-tree-node .wk-tree-node > summary").click()');
+  const tree = 'document.querySelector(".wk-project-tree")';
+  await browser.observed(tree+'.innerText.includes("Truncated · more available")');
+  assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs/);
+  await browser.evaluate(button('Load more files')+'.click()');
+  await browser.observed(tree+'.innerText.includes("Partial listing · continuation unavailable")');
+  assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs[\s\S]*second\.rs/);
+  assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
+  assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
 });
 
 const page = disclosure => ({
@@ -657,12 +690,17 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await noProse();
   assert.equal(details().length, 0);
 
-  await browser.evaluate('[...document.querySelectorAll("button")].find(node=>node.textContent==="Refresh project").focus()');
+  await browser.evaluate('document.querySelector(".wk-project-actions>summary").click();document.querySelector("[data-help-action=refresh-project]").focus()');
   await browser.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  for (let steps = 0; steps < 12 && !await browser.evaluate('document.activeElement === document.querySelector(".wb-disclosure input")'); steps++) {
+    await browser.call('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
+    await browser.call('Input.dispatchKeyEvent', { type:'keyUp', key:'Tab', code:'Tab', windowsVirtualKeyCode:9 });
+  }
   assert.equal(await browser.evaluate('document.activeElement === document.querySelector(".wb-disclosure input")'), true);
   assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
-  assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
+  assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true,
+    await browser.evaluate('[...document.querySelectorAll("body *")].filter(node=>node.getBoundingClientRect().right>320).slice(0,12).map(node=>node.tagName+"."+node.className+" "+Math.round(node.getBoundingClientRect().x)+"/"+Math.round(node.getBoundingClientRect().width)).join(", ")'));
   const arrived = new Promise(resolve => { detailArrived = resolve; });
   await space();
   await Promise.race([arrived, once(server, 'close', { signal: AbortSignal.timeout(5000) })]);
@@ -944,8 +982,11 @@ test('browser composer starts on Send, answers a permission on click and stops i
   const press = label => browser.evaluate(button(label) + '.click()');
   const type = (selector, text) => browser.evaluate('{const area=document.querySelector(' + JSON.stringify(selector)
     + ');area.value=' + JSON.stringify(text) + ';area.dispatchEvent(new Event("input",{bubbles:true}));}');
-  const inspect = title => browser.evaluate('[...document.querySelectorAll(".wb-compose .wb-citation summary")].find(node=>node.textContent.includes('
-    + JSON.stringify(title) + ')).click()');
+  const inspect = async title => {
+    await browser.evaluate('[...document.querySelectorAll(".wk-agent-tabs button")].find(node=>node.textContent==="Context").click()');
+    await browser.evaluate('if(!document.querySelector(".wk-edit-context").open)document.querySelector(".wk-edit-context>summary").click()');
+    await browser.evaluate('[...document.querySelectorAll(".wb-compose .wb-citation summary")].find(node=>node.textContent.includes(' + JSON.stringify(title) + ')).click()');
+  };
   const key = async (name, code, text) => {
     await browser.call('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: name, code: name, windowsVirtualKeyCode: code,
       ...(text ? { text } : {}) });
@@ -960,13 +1001,14 @@ test('browser composer starts on Send, answers a permission on click and stops i
   await browser.evaluate('document.querySelector(".wb-form button[type=submit]").click()');
   await browser.observed('document.querySelector(".wb-citations")?.textContent.includes("reads_v1_payout")');
   for (const [name, action] of [['write_payout_row', 'Pin excerpt for chat'], ['reads_v1_payout', 'Add excerpt to chat']]) {
-    await browser.evaluate('[...document.querySelectorAll(".wb-citation")].find(node=>node.querySelector("h3").textContent==='
-      + JSON.stringify(name) + ').querySelector("button").click()');
+    await browser.evaluate('[...document.querySelectorAll(".wk-result-title")].find(node=>node.textContent==='+JSON.stringify(name)+').click()');
+    if (!await browser.evaluate('!!document.querySelector(".wb-viewer")')) await press('Inspect source →');
     await browser.observed(button(action));
     await press(action);
     await press('Close viewer');
   }
   await browser.evaluate('document.querySelector(' + JSON.stringify('a[href="' + composePath + '"]') + ').click()');
+  await browser.evaluate('document.querySelector(".wk-composer details>summary").click()');
   await browser.observed(button('Choose or refresh clients'));
   assert.equal(calls.filter(call => call.operation === 'workbench.capabilities').length, 0);
   await press('Choose or refresh clients');
@@ -1057,7 +1099,8 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.equal(prepared.edit_mode, 'ask_before_editing');
   const previewText = await browser.evaluate('document.querySelector(".wb-compose-preview").textContent');
   for (const text of ['fixture client', 'client.exe', indexes[0].root, 'Unknown', 'Omissions', 'Removed']) assert.ok(previewText.includes(text));
-  assert.equal(await browser.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
+  const overflowing = await browser.evaluate('[...document.querySelectorAll(".wk-main *")].filter(e=>e.getBoundingClientRect().right>document.documentElement.clientWidth+1).map(e=>e.tagName+"."+e.className).slice(0,16)');
+  assert.equal(await browser.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, JSON.stringify(overflowing));
 
   await browser.evaluate(button('Send') + '.focus()');
   assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
@@ -1083,7 +1126,7 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.equal(decisions().length, 0);
   advertisedGeneration = 'b5'.repeat(16);
   await press('Choose or refresh clients');
-  await browser.observed('document.querySelector(".wb-compose-controls select").textContent.includes("2.0")');
+  await browser.observed('document.querySelector(".wk-client-status")?.textContent.includes("2.0")');
   await browser.evaluate('window.dispatchEvent(new Event("pagehide"))');
   assert.equal(calls.filter(call => call.operation === 'workbench.turn.stop').length, 0);
   assert.equal(decisions().length, 0);
@@ -1106,6 +1149,25 @@ test('browser composer starts on Send, answers a permission on click and stops i
   assert.deepEqual(decisions().map(call => [call.url, call.request]), [[projectBase.replace('/admin/', '/admin/api/v1/')
     + '/call/workbench.permission.decide', { ...original, permission_id: permissionId, choice_id: 'allow' }]]);
   assert.equal(starts, 1);
+  advertisedGeneration = generation;
+  await press('Choose or refresh clients');
+  await browser.observed('document.querySelector(".wk-client-status")?.textContent.includes("1.1")');
+  await press('Curate messages');
+  const historyRows = '[...document.querySelectorAll(\'[aria-label="Curate messages"] input\')]';
+  await browser.observed(historyRows+'.length===2');
+  await browser.evaluate(historyRows+'.forEach(input=>input.click())');
+  const expectedHistory = [{role:'user',text:prompt},{role:'assistant',text:sentText+' Reply retained after reconnect.'}];
+  for (const includeContext of [true,false]) {
+    if (!includeContext) await browser.evaluate('document.querySelector("[data-help-action=include-context]").click()');
+    await press('Preview outgoing turn');
+    const section = 'document.querySelector(\'.wb-compose-preview [aria-label="Curated history"]\')';
+    await browser.observed(section+'?.querySelectorAll("pre").length===2');
+    assert.deepEqual(await browser.evaluate('[...'+section+'.querySelectorAll("div")].map(row=>({role:row.querySelector("strong").textContent,text:row.querySelector("pre").textContent}))'),expectedHistory);
+    assert.deepEqual(prepared.draft.history.map(row=>row.entry),expectedHistory);
+    assert.equal(prepared.draft.context_enabled,includeContext);
+    assert.match(await browser.evaluate('document.querySelector(".wk-history-count").innerText'),/2 messages/);
+    assert.equal(await browser.evaluate(button('Send')+'.disabled'),false);
+  }
   assert.deepEqual(await browser.evaluate('window.violations'), []);
 });
 

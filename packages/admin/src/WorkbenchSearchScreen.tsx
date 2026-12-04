@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
 import type { QualifiedOrigin, WorkbenchScoringConfirmation, WorkbenchScoringDownload, WorkbenchScoringStatus } from '../../contracts-gen/i3';
-import { contextItem, type ContextItem } from '../../ui/src/workbench/composeDraft';
+import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
 import { FolderPicker } from './folderPicker';
@@ -16,9 +16,13 @@ import { WorkbenchRecipes } from './WorkbenchRecipes';
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import { evidenceExportPages, WorkbenchEvidenceScreen } from './WorkbenchEvidenceScreen';
 import { BrowserImpact } from './impact/BrowserImpact';
+import type { Destination } from '../../ui/src/workbench/shell';
+import { workbench } from './graphicalWorkbench';
+import { indexedSourceLabel } from '../../ui/src/workbench/roleReview';
 
 type Activity = 'Search' | 'Evidence' | 'Context' | 'Brief' | 'Run activity' | 'Records';
 type Curation = 'Context' | 'Brief';
+export type SearchCommand = { sequence: number; activity: Activity; destination: Destination; query?: string };
 type Viewer = {
   citation: SearchCitation;
   status: 'loading' | 'ready' | 'error';
@@ -31,10 +35,19 @@ type Viewer = {
 
 export function WorkbenchSearchScreen(props: {
   project: KnownSpace;
+  command?: SearchCommand;
+  graphical?: boolean; role?: string;
+  chatItems?: readonly ContextItem[];
+  removeFromChat?(item: ContextItem):void;
+  onRole?(role: string):void;
   onIndexFolder(path: string): void;
   onIndexLibrary(): void;
   onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
+  const options = useRef<HTMLDetailsElement>(null);
+  const guide = useRef<HTMLDetailsElement>(null);
+  const localModel = props.command?.destination === 'Local model';
+  const [inspectSource,setInspectSource] = useState(false);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'code' | 'documents' | 'passages'>('code');
   const [workspace, setWorkspace] = useState<string>();
@@ -73,6 +86,7 @@ export function WorkbenchSearchScreen(props: {
     const reset = () => {
       serial.current++;
       session.current = currentSession();
+      setInspectSource(false);
       setViewer(undefined);
       setBusy(false);
       setResult(undefined);
@@ -90,7 +104,7 @@ export function WorkbenchSearchScreen(props: {
     };
     reset();
     return onSessionChange(reset);
-  }, [props.project, index]);
+  }, [impactScope, index]);
 
   useLayoutEffect(() => {
     scoringCall.current++;
@@ -101,6 +115,7 @@ export function WorkbenchSearchScreen(props: {
 
   useLayoutEffect(() => {
     if (!visible) {
+      setInspectSource(false);
       serial.current++;
       setBusy(false);
       setViewer(undefined);
@@ -113,11 +128,11 @@ export function WorkbenchSearchScreen(props: {
   }, [visible]);
 
   useLayoutEffect(() => {
-    if (viewer?.status === 'loading') viewerTitle.current?.focus();
-  }, [viewer?.citation.key, viewer?.status]);
+    if (viewer && (inspectSource || !props.graphical)) viewerTitle.current?.focus();
+  }, [viewer?.citation.key, inspectSource]);
 
   useLayoutEffect(() => {
-    if (!result || !visible || activity !== 'Search') return;
+    if ((!result && !localModel) || !visible || activity !== 'Search') return;
     const readSession = currentSession();
     const ticket = serial.current;
     let live = true;
@@ -139,7 +154,7 @@ export function WorkbenchSearchScreen(props: {
       enabled = next?.search_enabled;
       phase = next?.acquisition?.phase;
       if (phase === 'running') timer = setTimeout(() => { void refresh(); }, 1000);
-      if (ready && kind === 'passages' && !viewer && current(ticket) && result.query === searchQuery(query) && !result.scoring) {
+      if (ready && kind === 'passages' && !viewer && current(ticket) && result && result.query === searchQuery(query) && !result.scoring) {
         void search();
       }
     };
@@ -147,7 +162,7 @@ export function WorkbenchSearchScreen(props: {
     window.addEventListener('focus', focused);
     void refresh();
     return () => { live = false; clearTimeout(timer); window.removeEventListener('focus', focused); };
-  }, [result, visible, activity, props.project, index, workspace, kind, scoringRefresh]);
+  }, [result, localModel, visible, activity, impactScope, index, workspace, kind, scoringRefresh]);
 
   async function reviewScoring(): Promise<void> {
     const displayed = scoringStatus?.download;
@@ -189,9 +204,22 @@ export function WorkbenchSearchScreen(props: {
     if (!busy) serial.current++;
   }
 
-  async function search() {
+  useLayoutEffect(() => {
+    const command = props.command;
+    if (!command) return;
+    navigate(command.activity);
+    if (command.query) { setQuery(command.query); void search(command.query); }
+  }, [props.command]);
+  useLayoutEffect(() => {
+    if (props.command?.destination === 'Workflow guide' && activity === 'Search') {
+      if (options.current) options.current.open = true;
+      if (guide.current) guide.current.open = true;
+    }
+  }, [props.command,activity]);
+
+  async function search(supplied?: string) {
     if (busy || !active.current) return;
-    const requested = searchQuery(query);
+    const requested = searchQuery(supplied ?? query);
     if (!requested) {
       setProblem('Enter a search query of up to 4,096 bytes.');
       input.current?.focus();
@@ -214,7 +242,12 @@ export function WorkbenchSearchScreen(props: {
     }
   }
 
-  async function open(citation: SearchCitation, button: HTMLButtonElement) {
+  function retainedKey(citation: SearchCitation) {
+    return JSON.stringify([citation.indexId, citation.rootId, citation.relative, citation.revision,
+      citation.range.start, citation.range.end, citation.hash ?? null]);
+  }
+
+  async function open(citation: SearchCitation, button: HTMLButtonElement, collect = false) {
     if (!result || busy || viewer?.status === 'loading') return;
     const ticket = ++serial.current;
     const check = () => { if (!current(ticket)) throw Error('This viewer was closed.'); };
@@ -225,6 +258,12 @@ export function WorkbenchSearchScreen(props: {
       const next = await port.open(result, citation, check);
       if (current(ticket)) {
         setViewer({ citation, status: next.content ? 'ready' : 'error', ...next.content, error: next.error, native: next.native, origin: next.origin });
+        if (collect && next.content && next.origin && props.onChatContext) {
+          const item = contextItem(retainedKey(citation),citation.title,next.origin,next.content.text,
+            {first:citation.range.start,last:citation.range.end});
+          if (props.onChatContext({...item,excerpt:citation.excerpt})) setKept(previous=>({...previous,Context:[...previous.Context.filter(row=>row.key!==citation.key),citation]}));
+          else setChatNote('Agent chat context holds up to 128 items.');
+        }
       }
     } catch (error) {
       if (current(ticket)) setViewer({ citation, status: 'error', error: error instanceof Error ? error.message : 'The source viewer is unavailable.' });
@@ -234,14 +273,19 @@ export function WorkbenchSearchScreen(props: {
   function addToChat(pinned: boolean) {
     if (!viewer?.origin || viewer.text === undefined || !props.onChatContext) return;
     const { citation, text, origin } = viewer;
-    const kept = props.onChatContext(contextItem(citation.key, citation.title, origin, text,
-      { first: citation.range.start, last: citation.range.end }, pinned));
+    const kept = props.onChatContext({...contextItem(retainedKey(citation), citation.title, origin, text,
+      { first: citation.range.start, last: citation.range.end }, pinned),excerpt:citation.excerpt});
+    if (kept && props.graphical) {
+      const target: Curation = pinned ? 'Brief' : 'Context';
+      setKept(previous=>({...previous,[target]:[...previous[target].filter(row=>retainedKey(row)!==retainedKey(citation)),citation]}));
+    }
     setChatNote(kept ? (pinned ? 'Pinned in agent chat context.' : 'Added to agent chat context.') : 'Agent chat context holds up to 128 items.');
   }
 
   function closeViewer() {
     serial.current++;
     setViewer(undefined);
+    setInspectSource(false);
     if (opener.current?.isConnected) opener.current.focus();
   }
 
@@ -270,6 +314,24 @@ export function WorkbenchSearchScreen(props: {
     const ordinaryRank = result && found ? result.citations.indexOf(found) + 1 : 0;
     const score = !ordinaryOrder && result?.scoring?.state === 'scored'
       ? result.scoring.scored.find(row => row.ordinary_rank === ordinaryRank)?.score : undefined;
+    const compact = props.graphical && activity === 'Search';
+    const openCitation = <button type="button" class={compact ? 'wk-result-title' : 'secondary'} data-help-action="open-citation"
+      disabled={!found} aria-disabled={busy || viewer?.status==='loading' || undefined}
+      onClick={event=>{if(found)void open(found,event.currentTarget);}}>{compact ? citation.title : 'Open citation'}</button>;
+    if (compact) {
+      const collected = props.chatItems?.find(row=>row.key===retainedKey(citation) && !row.evidence.removed);
+      const ext = citation.relative.split('.').at(-1)?.toUpperCase() ?? citation.kind;
+      return <li class={'wb-citation wk-result'+(collected?' wk-in-context':'')} key={citation.key}>
+        <span class="wk-file-kind">{ext==='DOCX'?'DOC':ext}</span>
+        {openCitation}
+        {score!==undefined && <span class="wk-badge wk-score">Score {score.toFixed(2)} · ordinary rank {ordinaryRank}</span>}
+        <code class="wb-locator">{citation.indexName} · {citation.relative} · {citation.label}{['moved','indexed_only','unchecked'].includes(citation.sourceState) && ' · '+citation.sourceState.replaceAll('_',' ')}</code>
+        <button class="wk-result-add" type="button" aria-pressed={!!collected} disabled={!found || busy || viewer?.status==='loading'}
+          onClick={e=>{if(collected){props.removeFromChat?.(collected);setKept(prev=>({...prev,Context:prev.Context.filter(row=>row.key!==citation.key)}));}
+            else void open(citation,e.currentTarget,true);}}>{collected?'✓ In context':'+ Add to context'}</button>
+        <span class="wk-result-excerpt" title={citation.text}>{citation.excerpt || citation.text || citation.kind}</span>
+      </li>;
+    }
     return <li class="wb-citation" key={citation.key}>
       <h3>{citation.title}</h3>
       <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
@@ -277,8 +339,7 @@ export function WorkbenchSearchScreen(props: {
       {score !== undefined && <p class="wb-muted">Score {score.toFixed(3)} · ordinary rank {ordinaryRank}</p>}
       {citation.text ? <pre>{citation.text}</pre> : null}
       <div class="wb-actions">
-        <button type="button" class="secondary" disabled={!found} aria-disabled={busy || viewer?.status === 'loading' || undefined}
-          data-help-action="open-citation" onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>
+        {openCitation}
         <button type="button" class="secondary" aria-pressed={inContext} data-help-action="context" onClick={() => toggle('Context', citation)}>
           {inContext ? 'Remove from context' : 'Add to context'}
         </button>
@@ -290,41 +351,20 @@ export function WorkbenchSearchScreen(props: {
     </li>;
   }
 
-  return <section class="wb-search" aria-labelledby="wb-title">
-    <h1 id="wb-title">AIRK Workbench</h1>
+  const lastItem = props.chatItems?.filter(item=>!item.evidence.removed).at(-1);
+  const activityNav = <><h1 id="wb-title">AIRK Workbench</h1>
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
       {(['Search', 'Evidence', 'Context', 'Brief', 'Run activity', 'Records'] as const).map(label =>
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
           aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
-    </div>
-    {activity === 'Search' ? <>
-      <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
-        <label for="wb-query">Search project indexes</label>
-        <div class="wb-search-input">
-          <input id="wb-query" ref={input} type="search" autocomplete="off" value={query}
-            onInput={event => setQuery(event.currentTarget.value)} />
-          <button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
-        </div>
-        <label for="wb-search-kind">Search type</label>
-        <select id="wb-search-kind" value={kind} disabled={busy}
-          onChange={event => {
-            const value = event.currentTarget.value;
-            serial.current++;
-            setViewer(undefined); setResult(undefined); setOrdinaryOrder(false); setProblem('');
-            setKind(value === 'documents' || value === 'passages' ? value : 'code');
-          }}>
-          <option value="code">Code</option>
-          <option value="documents">Documents</option>
-          <option value="passages">Passages</option>
-        </select>
-      </form>
-      {visible && <WorkbenchRecipes project={props.project} query={query} />}
-      <details class="wb-guides">
+    </div></>;
+  const searchOptions = <>{visible && <WorkbenchRecipes project={props.project} query={query} />}
+      <details ref={guide} class="wb-guides">
         <summary>Role guide</summary>
         <ul>{ROLE_GUIDES.map(guide => <li key={guide.role}>
           <strong>{guide.role}</strong>
           <p>{guide.question}</p>
-          <button type="button" class="secondary" data-help-action="role-query" onClick={() => { setQuery(guide.query); input.current?.focus(); }}>
+          <button type="button" class="secondary" data-help-action="role-query" onClick={() => { props.onRole?.(guide.role); setQuery(guide.query); input.current?.focus(); }}>
             Use {guide.role} search
           </button>
         </li>)}</ul>
@@ -349,40 +389,15 @@ export function WorkbenchSearchScreen(props: {
           </button>
           <button type="button" class="secondary" data-help-action="index-library" onClick={props.onIndexLibrary}>Index library</button>
         </div>
-      </div>
-      {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
-        onClose={() => setPicker(false)} /> : null}
-      {problem ? <p role="alert" class="error">{problem}</p> : null}
-      <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
-        ? (result.partial ? 'Partial coverage' : 'Complete coverage') + ' · ' + result.citations.length + ' results for “' + result.query + '”'
-        : ''}</p>
-      {result ? <div class="wb-coverage">
-        {result.notices.map(notice => <p key={notice}>{notice}</p>)}
-        {result.missing.length ? <section aria-labelledby="wb-missing">
-          <h2 id="wb-missing">Missing indexes</h2>
-          <ul>{result.missing.map(folder => <li key={folder.path}>
-            <strong>{folder.name}</strong>
-            <button type="button" class="secondary" data-help-action="index-folder" onClick={() => {
-              if (active.current && session.current === currentSession()) props.onIndexFolder(folder.path);
-            }}>Index this folder</button>
-          </li>)}</ul>
-        </section> : null}
-        {result.coverage.length ? <details open={result.partial || undefined}>
-          <summary>Coverage by index</summary>
-          <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
-            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ') : ''}
-          </li>)}</ul>
-        </details> : null}
-      </div> : null}
-    </> : null}
-    {activity === 'Evidence' && visible ? <>
-      <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
-        Impact and agent facts
-      </button>
-      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} />}
-    </> : null}
-    {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} project={props.project} initialScreen="trail" onContext={props.onChatContext} /> : null}
-    {viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
+      </div></>;
+  const sourceStatus = viewer && <>
+      {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
+        ? <p>Working source moved to lines {viewer.citation.liveRange.start}–{viewer.citation.liveRange.end}.</p> : null}
+      {viewer.status === 'loading' ? <p role="status">Opening the cited revision…</p> : null}
+      {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
+      {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
+    </>;
+  const sourceView = viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); closeViewer(); }
     }}>
       <div class="wb-viewer-header">
@@ -390,12 +405,9 @@ export function WorkbenchSearchScreen(props: {
         <button type="button" class="secondary" data-help-action="close-viewer" onClick={closeViewer}>Close viewer</button>
       </div>
       <p class="wb-locator">{viewer.citation.indexName} · <code>{viewer.citation.relative}</code> · {viewer.citation.label}</p>
-      {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
-        ? <p>Working source moved to lines {viewer.citation.liveRange.start}–{viewer.citation.liveRange.end}.</p> : null}
-      {viewer.status === 'loading' ? <p role="status">Opening the cited revision…</p> : null}
-      {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
+      {!props.graphical && sourceStatus}
       {viewer.text !== undefined ? <pre>{viewer.text}</pre> : null}
-      {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
+
       {viewer.origin && props.onChatContext ? <div class="wb-actions">
         <button type="button" class="secondary" data-help-action="add-excerpt" onClick={() => addToChat(false)}>Add excerpt to chat</button>
         <button type="button" class="secondary" data-help-action="pin-excerpt" onClick={() => addToChat(true)}>Pin excerpt for chat</button>
@@ -407,10 +419,40 @@ export function WorkbenchSearchScreen(props: {
         <code class="wb-locator">{viewer.citation.revision}</code>
         {viewer.native ? <pre>{JSON.stringify(viewer.native, null, 2)}</pre> : null}
       </details>
-    </section> : null}
-    {activity === 'Search' && result ? <section aria-labelledby="wb-results">
-      <h2 id="wb-results">Search results</h2>
-      {scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
+    </section> : null;
+  const readKind = <><label for="wb-search-kind">Search type</label>
+        <select id="wb-search-kind" value={kind} disabled={busy}
+          onChange={event => {
+            const value = event.currentTarget.value;
+            serial.current++;
+            setViewer(undefined); setResult(undefined); setOrdinaryOrder(false); setProblem('');
+            setKind(value === 'documents' || value === 'passages' ? value : 'code');
+          }}>
+          <option value="code">Code</option>
+          <option value="documents">Documents</option>
+          <option value="passages">Passages</option>
+        </select></>;
+  const coverage = result ? <div class="wb-coverage">
+        {result.notices.map(notice => <p key={notice}>{notice}</p>)}
+        {result.missing.length ? <section aria-labelledby="wb-missing">
+          <h2 id="wb-missing">Missing indexes</h2>
+          <ul>{result.missing.map(folder => <li key={folder.path}>
+            <strong>{folder.name}</strong>
+            <button type="button" class="secondary" data-help-action="index-folder" onClick={() => {
+              if (active.current && session.current === currentSession()) props.onIndexFolder(folder.path);
+            }}>Index this folder</button>
+          </li>)}</ul>
+        </section> : null}
+        {result.coverage.length ? <details open={!props.graphical && result.partial || undefined}>
+          <summary>Coverage by index</summary>
+          <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
+            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ') : ''}
+          </li>)}</ul>
+        </details> : null}
+      </div> : null;
+  const resultOptions = (result || localModel) && <div class="wk-scoring-status">
+      {scoringStatus && !scoringStatus.download && <span role="status">{scoringStatus.search_enabled ? 'Local scoring is on' : 'Local scoring is off'}</span>}
+      {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}{scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
       {scoringStatus?.download && !scoringStatus.search_enabled && <>
         <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Improve ranking with local scoring</button>
         <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Local scoring is off</button>
@@ -423,11 +465,45 @@ export function WorkbenchSearchScreen(props: {
         </section>}
       </>}
       {scoringProblem && <p role="alert">{scoringProblem}</p>}
-      {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages} /> : null}
-      {result.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
-      {result.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
-        onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}
+      {result?.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
+      {result?.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
+        onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}</div>;
+  const searchContent = <section class="wb-search" aria-labelledby="wb-title">
+    {!props.graphical && activityNav}
+    {activity === 'Search' ? <>
+      <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
+        <label class={props.graphical ? "wk-sr" : undefined} for="wb-query">Search project indexes</label>
+        <div class="wb-search-input">
+          <input id="wb-query" placeholder="Search the index" ref={input} type="search" autocomplete="off" value={query}
+            onInput={event => setQuery(event.currentTarget.value)} />
+          {props.graphical && workbench.badge(result?.scoring?.state==="scored" && !ordinaryOrder ? "Locally scored" : "Index order")}<button type="submit" data-help-action="search" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
+        </div>
+        {!props.graphical && readKind}
+      </form>
+      {props.graphical ? <details ref={options} class="wk-search-options"><summary>Search options · scope and search tools</summary>{readKind}{searchOptions}{activityNav}</details> : searchOptions}
+      {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
+        onClose={() => setPicker(false)} /> : null}
+      {problem ? <p role="alert" class="error">{problem}</p> : null}
+      <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
+        ? (result.partial ? 'Partial coverage' : 'Complete coverage')+' · '+result.citations.length+' results from the index, across '+new Set(result.citations.map(hit=>hit.rootId)).size+' roots for “'+result.query+'”'
+        : ''}</p>
+      {coverage}
+      {resultOptions}
+    </> : null}
+    {props.graphical && activity !== 'Search' && <details class="wk-search-options" open><summary>Workbench activities</summary>{activityNav}</details>}
+    {activity === 'Evidence' && visible ? <>
+      <button type="button" class="secondary" aria-pressed={impact} onClick={() => setImpact(value => !value)}>
+        Impact and agent facts
+      </button>
+      {impact ? <BrowserImpact key={impactScope} project={props.project} onContext={props.onChatContext} /> : <WorkbenchEvidenceScreen port={port} project={props.project.id} />}
+    </> : null}
+    {activity === 'Run activity' && visible ? <BrowserImpact key={impactScope} project={props.project} initialScreen="trail" onContext={props.onChatContext} /> : null}
+    {!props.graphical && sourceView}
+    {activity === 'Search' && result ? <section aria-labelledby="wb-results">
+      <h2 id="wb-results" class={props.graphical ? "wk-sr" : undefined}>Search results</h2>
+      {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages}/> : null}
       {result.citations.length ? <ul class="wb-citations">{orderSearchHits(result.citations, result.scoring, ordinaryOrder).map(card)}</ul> : <p>No cited locations were returned.</p>}
+      {result.titleReads?.length ? <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(result.titleReads,null,2)}</pre></details> : null}
       {result.native.length ? <details><summary>Complete native search responses</summary>
         <pre>{JSON.stringify(result.native, null, 2)}</pre>
       </details> : null}
@@ -439,4 +515,16 @@ export function WorkbenchSearchScreen(props: {
         : <p>{activity === 'Brief' ? 'Pin a search result to keep it in this brief.' : 'Add a search result to keep it in this context.'}</p>}
     </section> : null}
   </section>;
+  return props.graphical ? <>
+    {workbench.Card(activity === 'Search' ? ({QA:'QA · find what the retest must show', Developer:'Developer · find the code to change', Writer:'Writer · find what the guide may claim', Architect:'Architect · find the governing requirement'}[props.role ?? ''] ?? 'Search the indexed project') : activity, searchContent)}
+    {workbench.Source(viewer?.citation.title ?? lastItem?.title ?? 'Select an indexed source',
+      <><p>{viewer ? viewer.citation.indexName+' · '+viewer.citation.relative+' · '+viewer.citation.label :
+        lastItem ? indexedSourceLabel(lastItem) : 'Open a search result to inspect its indexed revision.'}</p>{(viewer?.citation.excerpt || (!viewer && lastItem?.excerpt)) && <p class="wk-current-excerpt">{viewer?.citation.excerpt ?? lastItem?.excerpt}</p>}</>,
+      <>{sourceStatus}<div class="wk-source-actions"><button disabled={!viewer && !lastItem} onClick={()=>setInspectSource(!inspectSource)}>Inspect source →</button>
+        <button data-help-action="graphical-add" disabled={viewer ? !viewer.origin : !lastItem} onClick={()=>viewer?addToChat(false):lastItem && props.onChatContext?.(lastItem)}>+ Add to context</button>
+        <button disabled={viewer ? !viewer.origin : !lastItem} onClick={()=>viewer?addToChat(true):lastItem && props.onChatContext?.({...lastItem,evidence:{...lastItem.evidence,pinned:true}})}>Pin to brief</button>
+        {chatNote && <small role="status">{chatNote}</small>}</div>
+        {inspectSource && (sourceView ?? (lastItem && <pre>{evidenceText(lastItem.evidence)}</pre>))}</>,
+      viewer?.citation.indexName ?? (lastItem ? 'Indexed source' : undefined))}
+  </> : searchContent;
 }

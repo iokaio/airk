@@ -38,6 +38,13 @@ test('the developer guide, code leads and workbook cell follow the Workbench rol
   assert.equal(cell.label, 'Payouts!D18');
   assert.equal(cell.relative, 'Payments.xlsx');
   assert.equal(cell.revision, indexes[2].publication.token);
+  const currentWire = packet('document_facts',indexes);
+  for (const member of currentWire.members) {
+    member.result.structuredContent.items=member.result.structuredContent.facts;
+    delete member.result.structuredContent.facts;
+  }
+  currentWire.ranking[0].result_pointer=currentWire.ranking[0].result_pointer.replace('/facts/','/items/');
+  assert.deepEqual(owner.projectDocuments(currentWire,roots).citations,document.citations);
   const read = packet('read_file', [indexes[2]], { path: cell.path, start_line: 2, end_line: 2 });
   assert.deepEqual(owner.citedText(read, cell), { text: settlement, truncated: false });
   read.publication_vector.members[0].publication = indexes[1].publication;
@@ -81,6 +88,23 @@ test('code citations keep collisions distinct and reject foreign roots, traversa
   }
 });
 
+test('write badges follow the canonical root and the effective turn mode', () => {
+  const mode = { folder:'\\\\?\\C:\\Project\\Src',enforced:true,readOnly:false };
+  assert.equal(owner.rootWriteAccess('c:/project/src/child',mode),'writable');
+  assert.equal(owner.rootWriteAccess('C:\\PROJECT',mode),'partly writable');
+  assert.equal(owner.rootWriteAccess('C:\\Project\\SrcOther',mode),'read-only');
+  assert.equal(owner.rootWriteAccess('C:\\Project\\SrcOther',{...mode,enforced:false}),'indexed');
+  assert.equal(owner.rootWriteAccess('C:\\Project\\Src',{...mode,readOnly:true}),'read-only');
+  assert.equal(owner.rootWriteAccess('/module',{...mode,folder:''}),'indexed');
+});
+test('a passage title belongs to its actual file, revision and matching line', () => {
+  const hit = {indexId:'i',rootId:'r',relative:'src/csv.rs',revision:'a',hash:'h',range:{start:70,end:100},excerptLine:86,title:'csv.rs'};
+  const fact = {...hit,range:{start:81,end:97},title:'write_payout_row'};
+  assert.equal(owner.passageTitle(hit,[fact]),'write_payout_row');
+  for (const mismatch of [{revision:'b'},{hash:'b'},{rootId:'other'},{indexId:'other'},{relative:'other.rs'},{range:{start:31,end:69}}]) {
+    assert.equal(owner.passageTitle(hit,[{...fact,...mismatch}]),'csv.rs');
+  }
+});
 test('missing indexes can only select validated children of the confirmed workspace', () => {
   assert.equal(owner.absoluteRoot('\\\\?\\C:\\workbench-fixture'), workspace);
   for (const path of ['../payments', 'C:\\fixture\\..\\payments', '\\\\?\\GLOBALROOT\\Device', '/tmp/../fixture', 'C:\\fixture\\nul.txt']) {

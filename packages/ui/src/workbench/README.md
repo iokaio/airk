@@ -16,3 +16,5 @@ prepare its reusable plan against the newly selected index. Use **Preview
 removal** to inspect the exact recipe before deleting it.
 
 This directory projects scoped I3 code and document evidence into citations, coverage, and role prompts. The [Admin adapter](../../../admin/src/workbenchSearch.ts) sends the project's current catalog selection with each read and retains the complete indexed-evidence responses for inspection. The tests use the [Workbench role fixtures](../../../../fixtures/workbench-v2/README.md).
+
+The graphical shell, recursive project tree, cards and agent panel share the renderer in shell.ts and the styles in shell.css. roleReview.ts renders cited claims, selected context and the frozen packet view. Host adapters supply the current scope, native observations and action handlers.

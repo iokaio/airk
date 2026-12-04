@@ -62,6 +62,7 @@
     {"kind":"browser_action","id":"restore-item-text","topic":"workbench-context","section":"add-or-pin-a-result"},
     {"kind":"browser_action","id":"trim-item","topic":"workbench-context","section":"add-or-pin-a-result"},
     {"kind":"browser_action","id":"edit-item","topic":"workbench-context","section":"add-or-pin-a-result"},
+    {"kind":"browser_action","id":"graphical-add","topic":"workbench-evidence","section":"inspect-and-keep-an-excerpt"},
     {"kind":"browser_action","id":"add-excerpt","topic":"workbench-evidence","section":"inspect-and-keep-an-excerpt"},
     {"kind":"browser_action","id":"pin-excerpt","topic":"workbench-evidence","section":"inspect-and-keep-an-excerpt"},
     {"kind":"browser_action","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},
@@ -76,6 +77,7 @@
     {"kind":"browser_action","id":"stop-turn","topic":"workbench-conversation","section":"authorize-one-turn"},
     {"kind":"browser_action","id":"base-instruction","topic":"workbench-instructions","section":"choose-an-activity-skill"},
     {"kind":"browser_action","id":"activity-skill","topic":"workbench-instructions","section":"choose-an-activity-skill"},
+    {"kind":"browser_action","id":"open-packet","topic":"workbench-preview","section":"review-the-frozen-attachment"},
     {"kind":"browser_action","id":"prepare-turn","topic":"workbench-preview","section":"review-the-frozen-attachment"},
     {"kind":"browser_action","id":"open-record","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
     {"kind":"browser_action","id":"record-details","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
@@ -361,6 +363,7 @@
     "workbench-activity-skills": [
       "help-chat",
       "search",
+      "conflict-investigation",
       "context",
       "brief",
       "packet-preview",

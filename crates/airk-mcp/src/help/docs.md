@@ -1093,6 +1093,9 @@ Use AIRK release Help to answer the question and cite relevant topics.
 ### Search
 Check coverage before interpreting a hit. Preserve its root, relative location and indexed revision.
 
+### Conflict investigation
+Compare the governing passage, observed implementation and reproduced outcome. Keep each claim linked to its source and identify who can resolve the disagreement.
+
 ### Context
 Check each selected item against the current question. Keep its exact source and explain important omissions.
 

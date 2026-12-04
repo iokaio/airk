@@ -12,7 +12,7 @@ import { body, isCatalogId, OPS } from './operations';
 import { returnedSearchScopeMatches, searchBody, type ReturnedScopeBinding } from './SearchScreen';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
 import {
-  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, projectCode, projectDocuments, projectPassages,
+  absoluteRoot, array, browseChild, citedText, directFolderPath, fields, passageTitle, projectCode, projectDocuments, projectPassages,
   relativePath, rootContains, rootKey, string,
   type SearchCitation, type SearchCoverage, type SearchIndex, type SourceFolder, type SourceScope,
 } from '../../ui/src/workbench/search';
@@ -231,6 +231,7 @@ export type WorkbenchSearchResult = {
   missing: FolderCandidate[];
   partial: boolean;
   notices: string[];
+  titleReads?: NativePacket[];
   native: NativePacket[];
   selection?: Selection;
   scoring?: WorkbenchSearchScoring;
@@ -241,7 +242,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
 
   const read = async (selection: Selection, tool: string, args: Record<string, unknown>,
       check: CheckCurrent, retain: (packet: NativePacket) => void,
-      scoring?: (value: WorkbenchSearchScoring | undefined) => void) => {
+      scoring?: (value: WorkbenchSearchScoring | undefined) => void, materialized = false) => {
     check();
     // Explicit subset fields keep singleton reads on the combined owner too.
     const arguments_ = tool === 'airk_query_scope'
@@ -289,7 +290,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
     retain({ operation: tool, request, response: reply });
     // Project the original native JSON so that agent pointers and publication
     // references address exactly the bytes delivered by the service.
-    return raw;
+    return materialized ? verified : raw;
   };
 
   return {
@@ -297,14 +298,14 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       const scope = await catalog(port, project, check);
       if (!scope.indexes.length) throw Error('No readable indexes are available in this project.');
       const indexes = scope.indexes.map(({ id, name }) => ({ id, name }));
-      const readEvidence = async (input: EvidenceRequest, current: CheckCurrent, retain: (packet: NativePacket) => void): Promise<VerifiedRead> => {
+      const readEvidence = async (input: EvidenceRequest, current: CheckCurrent, retain: (packet: NativePacket) => void, materialized = false): Promise<VerifiedRead> => {
         let packet: NativePacket | undefined;
         const selection = projectSelection(project, selectedEvidenceIndexes(input, indexes.map(index => index.id)).sort());
         const { index_ids: _selected, ...arguments_ } = input.arguments;
         const payload = await read(selection, input.tool, arguments_, current, observed => {
           packet = observed;
           retain(observed);
-        });
+        }, undefined, materialized);
         if (!packet) throw Error('The service omitted the read receipt.');
         return { payload, observation: packet };
       };
@@ -335,12 +336,45 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         result.partial = true;
         return result;
       }
+      const discloseLimits = (raw: Record<string,unknown>) => {
+        const rows = [raw,...array(raw.members).flatMap(value=>{ const member=fields(value);return [member,fields(fields(member.result).structuredContent ?? member.result)]; })];
+        if (rows.some(row=>row.truncated === true || row.cutoff || row.cursor != null || fields(row.page).cursor != null || row.continuation_unavailable)) {
+          result.partial = true;
+          result.notices.push(raw.cursor || fields(raw.page).cursor ? 'Truncated · more results available' : 'Truncated · results are incomplete');
+        }
+      };
       const selection = projectSelection(project, scope.indexes.map(index => index.id).sort());
       result.selection = selection;
       if (kind === 'passages') {
         const raw = await read(selection, 'airk_search', { query, limit: 32, max_bytes: 65536 }, check,
           packet => result.native.push(packet), scoring => { result.scoring = scoring; });
-        const projected = projectPassages(raw, scope.indexes);
+        discloseLimits(raw);
+        const projected = projectPassages(raw, scope.indexes, query);
+        // A passage carries its indexed text and citation. Resolve optional names from
+        // the same file publication, once per file and only for this search.
+        const outlines = new Map<string,SearchCitation[]>();
+        result.titleReads = [];
+        for (const hit of projected.citations) {
+          const key = JSON.stringify([selection,hit.indexId,hit.rootId,hit.relative,hit.revision]);
+          let facts = outlines.get(key);
+          if (!facts) {
+            const index = scope.indexes.find(index=>index.id===hit.indexId)!;
+            try {
+              const outline = await read(projectSelection(project,[index.id]),'airk_outline',{
+                path:hit.path,origin_publication:hit.revision,compact:false,limit:100,max_bytes:16384,
+              },check,packet=>result.titleReads!.push(packet));
+              const names = projectDocuments(outline,[index]);
+              facts = names.citations;
+              if (names.partial) result.notices.push('Partial source outline · '+hit.relative);
+            } catch {
+              check();
+              facts = [];
+              result.notices.push('Source outline unavailable · '+hit.relative);
+            }
+            outlines.set(key,facts);
+          }
+          hit.title = passageTitle(hit,facts);
+        }
         result.citations = projected.citations;
         result.coverage.push(...projected.coverage);
         result.partial ||= projected.partial;
@@ -351,6 +385,7 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       const projectResults = kind === 'code' ? projectCode : projectDocuments;
       try {
         const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet));
+        discloseLimits(raw);
         const projected = projectResults(raw, scope.indexes);
         result.citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
         result.coverage.push(...projected.coverage);

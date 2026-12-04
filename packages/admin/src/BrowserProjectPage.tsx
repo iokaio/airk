@@ -3,6 +3,7 @@ import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { browserPath, parseBrowserPath, PICKER, type BrowserRoute } from './browserRoutes';
 import { BrowserFeedback } from './BrowserFeedback';
+import { BrowserWorkbench } from './BrowserWorkbench';
 import { BrowserComposer } from './BrowserComposer';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { describeProject, type ProjectSpace } from './projectSpace';
@@ -56,8 +57,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
     void describeProject(route.space).then(async project => {
       if (!live) return;
       const scope = project.state === 'not_found' ? project.id
-        : JSON.stringify([project.id, project.namespace, project.revision, project.members.map(member =>
-          [member.id, member.roots.map(root => [root.id, root.path])])]);
+        : JSON.stringify([project.id, project.namespace, project.revision, project.state, project.members, project.truncated]);
       if (scope !== lastScope.current) {
         lastScope.current = scope;
         setContext([]);
@@ -131,6 +131,37 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
   if (route.area === 'workbench' && route.view === 'compose') visitedCompose.current = route.record;
   const noScope = project?.state === 'unindexed' || project?.revision === null;
   const chooseIndex = (root?: string) => setSetup({ params: new URLSearchParams(root ? { root } : {}), seq: ++sequence.current });
+  const scopeNotice = project && <>{project.state === 'unindexed' ? <p role="status">This project is unindexed.</p> : null}
+          {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
+          {changed ? <p role="status">A project folder moved. Its current location is shown below.</p> : null}
+          {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}</>;
+  const projectCoverage = project && (<section aria-label="Project coverage" class="wb-project-coverage">
+          <h2>{project.name}</h2>
+          {scopeNotice}
+          {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
+            {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}
+            {member.roots.length ? <ul>{member.roots.map(root => <li key={root.id}>
+              <code>{root.path}</code>{root.missing ? ' · Folder missing' : ''}
+            </li>)}</ul> : null}
+          </li>)}</ul> : null}
+          <div class="wb-actions">
+            <button type="button" class="secondary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Open Index Library</button>
+            <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
+          </div>
+        </section>);
+  const setupView = setup ? <section aria-label="Index setup">
+          <div class="wb-actions">
+            <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
+            <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
+          </div>
+          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>
+            window.open(browserPath({ space: 'service', area: 'manage', view: 'activity' }), '_blank', 'noopener')} />
+        </section> : undefined;
+  if (route.area === 'workbench' && project) {
+    return <BrowserWorkbench key={project.id} scopeKey={lastScope.current!} notice={scopeNotice || undefined} route={route} project={project} projectTools={projectCoverage ?? undefined} items={context} onContext={keepExcerpt}
+      updateItem={item=>setContext(previous=>previous.map(row=>row.key===item.key?item:row))}
+      changeRoute={next=>{setSetup(undefined);setRoute(next);}} showIndexes={chooseIndex} setup={setupView}/>;
+  }
   return <div class="wb-project-shell">
     <header>
       <strong>AIRK</strong>
@@ -155,31 +186,8 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
       {problem ? <p role="alert">{problem}</p> : !observation ? <p role="status">Loading project…</p> : null}
       {problem ? <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload project</button> : null}
       {project ? <>
-        <section aria-label="Project coverage" class="wb-project-coverage">
-          <h2>{project.name}</h2>
-          {project.state === 'unindexed' ? <p role="status">This project is unindexed.</p> : null}
-          {project.state === 'partial' ? <p role="status">Partial project coverage.</p> : null}
-          {changed ? <p role="status">A project folder moved. Its current location is shown below.</p> : null}
-          {project.truncated ? <p>The service returned part of the project's index membership.</p> : null}
-          {project.members.length ? <ul>{project.members.map(member => <li key={member.id}>
-            {member.name}{member.state !== 'catalogued' ? ' · ' + member.state : ''}
-            {member.roots.length ? <ul>{member.roots.map(root => <li key={root.id}>
-              <code>{root.path}</code>{root.missing ? ' · Folder missing' : ''}
-            </li>)}</ul> : null}
-          </li>)}</ul> : null}
-          <div class="wb-actions">
-            <button type="button" class="secondary" data-help-action="project-index-library" onClick={() => chooseIndex()}>Open Index Library</button>
-            <button type="button" class="secondary" data-help-action="refresh-project" onClick={() => setReload(n => n + 1)}>Refresh project</button>
-          </div>
-        </section>
-        {setup ? <section aria-label="Index setup">
-          <div class="wb-actions">
-            <button type="button" class="secondary" data-help-action="return-to-project" onClick={() => { setSetup(undefined); setReload(n => n + 1); }}>Return to project</button>
-            <a href={browserPath({ space: 'service', area: 'manage', view: 'activity' })} target="_blank" rel="noopener">Indexing activity</a>
-          </div>
-          <IndexLibrary params={setup.params} seq={setup.seq} onActivity={() =>
-            window.open(browserPath({ space: 'service', area: 'manage', view: 'activity' }), '_blank', 'noopener')} />
-        </section> : null}
+        {projectCoverage}
+        {setupView}
         {visitedSearch.current && !noScope ? <div hidden={!showSearch || !!setup}><PageVisible.Provider value={showSearch && !setup}>
           <WorkbenchSearchScreen project={project} onIndexFolder={chooseIndex} onIndexLibrary={chooseIndex} onChatContext={keepExcerpt} />
         </PageVisible.Provider></div> : null}

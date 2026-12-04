@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { ContextItem } from './composeDraft';
+import { fields, string } from './search';
+import { evidenceText } from './composeDraft';
+
+export const CLAIM_ROLES = [
+  { id: 'policy', label: 'Documentation', badge: 'Policy' },
+  { id: 'implementation', label: 'Implementation', badge: 'Observed' },
+  { id: 'reproduction', label: 'QA reproduction', badge: 'Reproduced' },
+] as const;
+
+export type ClaimRole = typeof CLAIM_ROLES[number]['id'];
+export type ClaimSelection = Partial<Record<ClaimRole, string>>;
+
+export function selectedClaims(items: readonly ContextItem[], roles: ClaimSelection) {
+  return CLAIM_ROLES.map(role => {
+    const item = items.find(item => item.key === roles[role.id] && !item.evidence.removed);
+    return { role, item };
+  });
+}
+
+export function indexedSourceLabel(item: ContextItem): string {
+  const { origin, lines } = item.evidence;
+  if ('screen_context' in origin) return origin.screen_context.operation.replaceAll('_', ' ');
+  const span = lines ? ':' + lines.first + (lines.last !== lines.first ? '–' + lines.last : '') : '';
+  return origin.source_relative_path + span;
+}
+
+type Child<N> = N | string | null;
+type View<N> = (tag: string, props: Record<string, unknown> | null, ...children: Child<N>[]) => N;
+
+export function roleReviewComponents<N>(h: View<N>) {
+  function Claims(options: { items: readonly ContextItem[]; roles: ClaimSelection; statements: Partial<Record<ClaimRole,string>>;
+    origin(item: ContextItem): string; inspect(role: ClaimRole): void; selected: ClaimRole }): N {
+    return h('div', { class:'wk-claims' }, ...selectedClaims(options.items,options.roles).map(({role,item}) =>
+      h('button', { type:'button', class:'wk-claim wk-claim-'+role.id, key:role.id, onClick:()=>options.inspect(role.id) },
+        h('span',{class:'wk-eyebrow'},role.label),
+        h('strong',{class:'wk-claim-title'},item ? options.statements[role.id] || evidenceText(item.evidence).trim().split('\n')[0] : 'Select a cited claim'),
+        h('span',{class:'wk-badge'},role.badge),
+        h('small',null,item ? options.origin(item) : 'Choose a passage from this project'))),
+      h('h3',null,'Awaiting owner decision'),
+      h('p',null,'The governing passage, observed implementation and reproduced behavior support different claims.'),
+      h('button',{type:'button',class:'wk-retained',onClick:()=>options.inspect(options.selected)},'Open retained citation'));
+  }
+  function ContextItems(items: readonly ContextItem[], open: (item: ContextItem)=>void, root: (item: ContextItem)=>string): N {
+    return h('div',{class:'wk-context-items'},...items.filter(item=>!item.evidence.removed).map(item =>
+      h('button',{type:'button',key:item.key,class:'wk-context-item',onClick:()=>open(item)},
+        h('span',{class:'wk-badge'},'screen_context' in item.evidence.origin?'From screen':'From search'),
+        h('strong',null,item.title),h('code',null,root(item)+' · '+indexedSourceLabel(item)),
+        h('span',{class:'wk-context-excerpt'},item.evidence.edit==='original' && item.excerpt ? item.excerpt : evidenceText(item.evidence)))));
+  }
+  function Packet(title: string, attachment: string, digest: string, bytes: number, budget: number, included: number,
+      rootName: (index: string, root: string)=>string, edit: () => void): N {
+    const readable: N[] = [];
+    try {
+      const decoded = fields(JSON.parse(attachment || '{}'));
+      if (decoded.schema === 'airk.workbench.attachment/1' && Array.isArray(decoded.items)) {
+        for (const entry of decoded.items) {
+          const {origin: raw, lines: span, text} = fields(entry), origin = fields(raw), lines = fields(span);
+          if (typeof text !== 'string') break;
+          const screen = fields(origin.screen_context);
+          const coordinate = span ? ':'+String(lines.first)+'–'+String(lines.last) : '';
+          const source = origin.screen_context
+            ? [string(screen.operation),string(screen.read_scope_id)]
+            : [rootName(string(origin.index_id),string(origin.source_root_id)),string(origin.source_relative_path)+coordinate,string(fields(origin.publication).token)];
+          if (!source.every(Boolean)) break;
+          readable.push(h('div',null,h('code',null,source.join(' · ')),h('pre',{class:'wk-packet-text'},text)));
+        }
+        if (readable.length !== decoded.items.length) readable.length = 0;
+      }
+    } catch { /* Display exact text if its presentation cannot be decoded. */ }
+    return h('section',{class:'wk-card wk-task wk-packet','aria-label':'Exact evidence attachment'},
+      h('div',{class:'wk-eyebrow'},'Next turn'),h('h2',null,title),
+      h('div',{class:'wk-packet-meta'},h('h3',null,'Exact evidence attachment'),h('span',{class:'wk-badge'},bytes.toLocaleString()+' of '+budget.toLocaleString()+' bytes · UTF-8')),
+      ...readable, !attachment ? h('p',null,'Empty attachment') : null,
+      h('details',{class:'wk-packet-exact',open:attachment && !readable.length ? true : undefined},h('summary',null,'Exact bytes'),
+        h('pre',{class:'wk-packet-text',tabIndex:0},attachment)),
+      h('p',{class:'wk-packet-digest'},'SHA-256 · ',h('code',null,digest)),h('div',{class:'wk-source-actions'},
+        h('button',{type:'button',class:'wk-primary',onClick:edit},'Edit selection'),h('span',{class:'wk-badge'},included+' items kept')));
+  }
+  return {Claims,ContextItems,Packet};
+}

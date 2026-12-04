@@ -19,7 +19,7 @@ use std::{
 
 const OWNER_TEST: &str = "workbench::host::tests::scope_owner_subprocess";
 
-fn fixture_command() -> Result<Command> {
+pub(super) fn fixture_command() -> Result<Command> {
     let image = std::env::var_os("AIRK_TEST_WB_SCOPE_HOST_IMAGE")
         .map(PathBuf::from)
         .context("set AIRK_TEST_WB_SCOPE_HOST_IMAGE to the matching airk library test image")?;

@@ -9,6 +9,7 @@ export type ContextItem = {
   key: string;
   title: string;
   evidence: EvidenceDraft;
+  excerpt?: string;
 };
 
 export function browserId(): string {

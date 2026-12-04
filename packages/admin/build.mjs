@@ -84,7 +84,7 @@ async function bundle() {
     logLevel: 'warning',
   });
   const css = await esbuild.build({
-    entryPoints: [join(here, 'src', 'app.css')],
+    entryPoints: [join(here, 'src', 'browser.css')],
     bundle: true,
     banner: { css: SPDX },
     minify: true,

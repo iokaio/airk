@@ -131,12 +131,12 @@ export function composerApi(project: string, invoke: ComposerCall) {
     },
     async prepare(selection: WindowScopeSelection, conversation: string, revision: string, client: ComposerClient,
         folder: string, edit: EditMode, owner: string,
-        input: { permissionRevision?: string; prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null }, check: () => void) {
+        input: { permissionRevision?: string; prompt: string; context: boolean; evidence: EvidenceDraft[]; skill?: VisibleSkill | null; history?: TurnDraft['history'] }, check: () => void) {
       const readScope = await scopeIdentity(selection);
       check();
       const draft: TurnDraft = {
         revision, read_scope_id: readScope, destination: client.destination, prompt: input.prompt,
-        history: [], skill: input.skill ?? null, attachment_budget_bytes: null,
+        history: input.history ?? [], skill: input.skill ?? null, attachment_budget_bytes: null,
         context_enabled: input.context, evidence: input.context ? input.evidence : [],
       };
       const request: BrowserPrepareTurn = {
