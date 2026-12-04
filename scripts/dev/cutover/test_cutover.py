@@ -69,7 +69,6 @@ class CutoverRules(unittest.TestCase):
         windows = "installers/windows/airk-service.iss"
         self.assertEqual(current, plan_file(windows, old)[0])
         self.assertEqual((current, []), (plan_file(windows, current)[0], plan_file(windows, current)[2]))
-        self.assertEqual(old, plan_file("installers/windows/airk.iss", old)[0])
 
     def test_internal_identities_are_stable_beside_visible_argv(self):
         before = (b'use airkctl::cli;\nfn run_airkctl_fixture() {\n'

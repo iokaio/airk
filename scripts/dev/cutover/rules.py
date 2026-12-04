@@ -531,8 +531,6 @@ PREDECESSOR = (
     "packages/vscode/src/airkctl/agents/recognizer.ts",
     "crates/airk-installer/src/legacy_processes.rs",
     "fixtures/split/i4/i4_cases.py",
-    "installers/*/presplit/*",
-    "installers/windows/airk.iss",
     "crates/airk-installer/src/runtime_legacy_origin*",
     "crates/airk-installer/src/runtime_install/retirement*",
     "crates/airk-installer/src/runtime_install/clean_break_background*",

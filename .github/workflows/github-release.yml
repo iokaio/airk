@@ -656,7 +656,7 @@ jobs:
       # (build-service-runtime.py signing_names; airk-service-pair-signing/1 with both components and
       # schema-3 pair metadata); macOS signs the nested images, then seals and notarizes AIRK.app.
       # package-standalone-windows.py stages the §9.5 layout and compiles airk-service.iss in the same
-      # prepare/build/record order; earlier versions keep airk.iss and their single/legacy payloads.
+      # prepare/build/record order for the current service layout.
       - name: Stage Windows signing copy
         if: runner.os == 'Windows'
         run: python scripts/ci-windows-sign.py prepare --pair

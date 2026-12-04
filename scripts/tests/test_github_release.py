@@ -948,7 +948,8 @@ class SplitReleaseContracts(MainReleaseFixture):
                     elif mutation == "inventory":
                         wrong["payload_inventory_sha256"] = "0" * 64
                     elif mutation == "presplit_script":
-                        wrong["installer_source_sha256"] = release.digest(release.ROOT / "installers/windows/airk.iss")
+                        # SHA-256 of the historical Inno source at 0585e84d6.
+                        wrong["installer_source_sha256"] = "a05f437e9613e651851ceb250358c3406a14cec2aa64b307a7d5044330e7cd3e"
                     else:
                         wrong["payload"]["payload.sha256"] = "0" * 64
                     self.write_installer(output, wrong)
