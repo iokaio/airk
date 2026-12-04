@@ -19,7 +19,10 @@ export async function browserHarness(onProtocolEvent) {
     profile = await createWindowsProfile();
   }
   const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
+  // These tests load the Admin or editor bundle directly; a browser extension's
+  // background store is unrelated to the page and can outlive Browser.close.
   const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-component-extensions-with-background-pages',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'];
   const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,

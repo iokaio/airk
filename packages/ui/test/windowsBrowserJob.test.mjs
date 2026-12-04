@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { on, once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createWindowsProfile } from './browserProfiles.mjs';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 
 test('the Windows browser job drains a profile user that outlives its launcher',
@@ -98,3 +100,54 @@ test('terminating the Windows browser job closes an uncooperative descendant',
       finally { await new Promise(resolve => server.close(resolve)); }
     }
   });
+
+async function verifyProfileFileHandle(leaf, allowDelete) {
+  const profile = await createWindowsProfile();
+  const file = join(profile.directory, leaf);
+  const hold = [
+    "$ErrorActionPreference='Stop'",
+    "$file=[IO.File]::Open($env:AIRK_FIXTURE_LOCKED_FILE,'CreateNew','ReadWrite',$env:AIRK_FIXTURE_SHARE)",
+    "try { [Console]::WriteLine('locked'); [void][Console]::ReadLine() } finally { $file.Dispose() }",
+  ].join(';');
+  const holder = spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', hold],
+    { env: {...process.env, AIRK_FIXTURE_LOCKED_FILE: file, AIRK_FIXTURE_SHARE: allowDelete ? 'ReadWrite, Delete' : 'None'}, stdio: ['pipe','pipe','inherit'], windowsHide: true });
+  const ended = once(holder, 'exit');
+  const signal = AbortSignal.timeout(15000);
+  let job, drain;
+  try {
+    const [output] = await once(holder.stdout, 'data', {signal});
+    assert.equal(output.toString().trim(), 'locked');
+    const observation = {};
+    job = launchWindowsBrowserJob(process.execPath, ['-e', 'process.stdin.resume()'], observation, profile);
+    const lines = on(job.messages, 'line', {signal});
+    try {
+      drain = job.drain(true);
+      const pending = async () => {
+        let empty = false;
+        for await (const [line] of lines) {
+          if (line === 'active 0') empty = true;
+          if (line === 'pending ' + leaf) { assert.equal(empty, true); return; }
+        }
+        throw Error('Missing locked file observation for ' + leaf);
+      };
+      const first = await Promise.race([pending().then(() => 'pending'), drain.then(() => 'drained')]);
+      assert.equal(first, allowDelete ? 'drained' : 'pending');
+      if (allowDelete) await unlink(file);
+      else await assert.rejects(unlink(file), {code: 'EBUSY'});
+    } finally { await lines.return(); }
+  } finally {
+    holder.stdin.end('\n');
+    const [code] = await ended;
+    assert.equal(code, 0);
+    if (job) await (drain ?? job.drain(true));
+    await profile.remove();
+  }
+}
+
+for (const leaf of ['CrashpadMetrics-active.pma', 'lockfile']) {
+  test(`a drained job waits for the leased profile ${leaf} handle to release`,
+    { skip: process.platform !== 'win32', timeout: 20000 }, () => verifyProfileFileHandle(leaf, false));
+  test(`a drained job accepts a delete-sharing handle on ${leaf}`,
+    { skip: process.platform !== 'win32', timeout: 20000 }, () => verifyProfileFileHandle(leaf, true));
+}

@@ -45,6 +45,9 @@ test('a new DOM worker reclaims a crashed worker profile and preserves live and 
       await assert.rejects(verifyEmptyWindowsJobs([id]), /Browser job still active/);
       await freshWorker(`await (await import(${JSON.stringify(profiles)})).sweepWindowsProfiles()`);
       assert.ok((await lstat(profile)).isDirectory());
+      // This built-in Edge background store held a directory open after job drain.
+      await assert.rejects(lstat(join(profile, 'Default', 'Storage', 'ext', 'ihmafllikibpmigkcoadcmckbfhibefp')),
+        {code: 'ENOENT'});
       assert.ok(Number.isInteger(owner));
       worker.kill();
       await exit;

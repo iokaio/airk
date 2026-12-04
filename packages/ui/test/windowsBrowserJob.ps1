@@ -155,9 +155,8 @@ public static class BrowserProfileJob
         return accounting.ActiveProcesses;
     }
 
-    private static void WaitUntilEmpty(IntPtr job, IntPtr port)
+    private static void WaitUntilEmpty(IntPtr job, IntPtr port, Stopwatch time)
     {
-        var time = Stopwatch.StartNew();
         var active = ActiveCount(job);
         Console.WriteLine("active " + active);
         while (active != 0)
@@ -176,6 +175,36 @@ public static class BrowserProfileJob
             var current = ActiveCount(job);
             if (current != active) Console.WriteLine("active " + current);
             active = current;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    private static void WaitForProfileFileRelease(string profile, string leaf, Stopwatch time)
+    {
+        // Both callers supply a fixed file name under the leased test profile.
+        // Probe without changing the file or following a reparse point.
+        var path = System.IO.Path.Combine(profile, leaf);
+        bool reported = false;
+        while (true)
+        {
+            // Existing handles that already share deletion do not block cleanup.
+            var handle = CreateFileW(path, 0x00010000 /* DELETE */, 7 /* share read, write, delete */, IntPtr.Zero,
+                3 /* OPEN_EXISTING */, 0x00200000 /* OPEN_REPARSE_POINT */, IntPtr.Zero);
+            if (handle != new IntPtr(-1))
+            {
+                CloseHandle(handle);
+                return;
+            }
+            var error = Marshal.GetLastWin32Error();
+            if (error == 2) return; // File absent.
+            if (error != 32 && error != 33 && error != 1224) throw new Win32Exception(error);
+            if (!reported) { Console.WriteLine("pending " + leaf); reported = true; }
+            var remaining = 10000 - time.ElapsedMilliseconds;
+            if (remaining <= 0) throw new TimeoutException(leaf + " still locked after the browser job drained");
+            System.Threading.Thread.Sleep((int)Math.Min(remaining, 100));
         }
     }
 
@@ -207,7 +236,7 @@ public static class BrowserProfileJob
         finally { CloseHandle(job); }
     }
 
-    public static void Run(string[] arguments, Guid id)
+    public static void Run(string[] arguments, Guid id, string profile)
     {
         var job = CreateJobObjectW(IntPtr.Zero, id == Guid.Empty ? null : JobName(id));
         var existing = Marshal.GetLastWin32Error() == 183;
@@ -227,13 +256,19 @@ public static class BrowserProfileJob
             // its descendants outside the job. Breakaway is disabled.
             Console.WriteLine("started " + StartInJob(job, arguments));
             var request = Console.ReadLine();
+            var time = Stopwatch.StartNew();
             if (request == "terminate" || request == null)
             {
                 Console.WriteLine("active " + ActiveCount(job));
                 Check(TerminateJobObject(job, 1));
             }
             else if (request != "drain") throw new InvalidOperationException("No browser shutdown request");
-            WaitUntilEmpty(job, port);
+            WaitUntilEmpty(job, port, time);
+            if (profile != null)
+            {
+                WaitForProfileFileRelease(profile, "CrashpadMetrics-active.pma", time);
+                WaitForProfileFileRelease(profile, "lockfile", time);
+            }
         }
         finally
         {
@@ -248,7 +283,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Inspect') {
     return
 }
 $arguments = ConvertFrom-Json ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedArguments)))
-if (!$Marker) { [BrowserProfileJob]::Run([string[]]$arguments, [guid]::Empty); return }
+if (!$Marker) { [BrowserProfileJob]::Run([string[]]$arguments, [guid]::Empty, $null); return }
 # A stale sweep first renames this marker. A late launcher cannot open it, and
 # a running launcher's handle excludes rename until its entire job has closed.
 $lease = [IO.File]::Open($Marker, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
@@ -257,5 +292,5 @@ try {
     # Keep their scratch files under the same lease and removal boundary.
     $env:TEMP = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Marker), ('airk-shared-ui-dom-' + $Id.ToString('D')))
     $env:TMP = $env:TEMP
-    [BrowserProfileJob]::Run([string[]]$arguments, $Id)
+    [BrowserProfileJob]::Run([string[]]$arguments, $Id, $env:TEMP)
 } finally { $lease.Dispose() }

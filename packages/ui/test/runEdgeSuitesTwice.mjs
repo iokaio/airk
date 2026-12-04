@@ -5,17 +5,23 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, realpath, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { browserAvailable, browserPath } from './browserHarness.mjs';
 import { verifyEmptyWindowsJobs } from './windowsBrowserJob.mjs';
 
+const {values} = parseArgs({options: {runs: {type: 'string', default: '2'}}});
+const runs = Number(values.runs);
+assert.ok(Number.isSafeInteger(runs) && runs >= 2, 'Expected at least two consecutive runs');
 assert.equal(process.platform, 'win32', 'Windows Edge is required');
 assert.ok(browserAvailable && /(?:^|[\\/])msedge\.exe$/i.test(browserPath), 'Install or select Microsoft Edge');
 const repo = fileURLToPath(new URL('../../../', import.meta.url));
 const root = await mkdtemp(join(await realpath(tmpdir()), 'airk-dom-two-runs-'));
 const env = { ...process.env, TMP: root, TEMP: root, AIRK_DOM_JOB_AUDIT: '1' };
 const audit = join(root, 'airk-dom-jobs.jsonl');
-for (let pass = 1; pass <= 2; pass++) {
+console.log(`Node ${process.version} at ${process.execPath}; Edge at ${browserPath}; diagnostic root ${root}`);
+const diagnostics = ['--report-on-fatalerror', '--report-uncaught-exception', '--report-exclude-env', '--report-directory=' + root];
+for (let pass = 1; pass <= runs; pass++) {
   const suites = [
     ['Admin', repo, ['packages/admin/test/*.test.mjs']],
     ['shared UI', repo, ['packages/ui/test/*.test.mjs']],
@@ -23,7 +29,10 @@ for (let pass = 1; pass <= 2; pass++) {
   ];
   for (const [label, cwd, tests] of suites) {
     console.log(`Pass ${pass} ${label}`);
-    const child = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...tests],
+    const tap = join(root, `pass-${pass}-${label.replace(' ', '-')}.tap`);
+    const reporters = ['--test-reporter=spec', '--test-reporter-destination=stdout',
+      '--test-reporter=tap', `--test-reporter-destination=${tap}`];
+    const child = spawnSync(process.execPath, [...diagnostics, '--test', '--test-concurrency=1', ...reporters, ...tests],
       { cwd, env, stdio: 'inherit' });
     if (child.error) throw child.error;
     assert.equal(child.status, 0, `${label} worker failed (${child.signal ?? child.status})`);
