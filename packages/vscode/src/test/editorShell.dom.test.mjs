@@ -18,11 +18,13 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
       const initial = initialState();
       const state = {...initial,tree:{binding:'fixture',label:'Project',nodes:[{id:'p',kind:'project',label:'Project',
-        children:[{id:'i',kind:'index',label:'Manuscript'}],status:'Partial · continuation unavailable',partial:true}]}};
+        children:[{id:'i',kind:'index',label:'Manuscript',watchLabel:'Watch paused'}],status:'Partial · continuation unavailable',partial:true}]}};
       const present = async composer => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+
         JSON.stringify({type:'state',state:{...state,composer}})+'})); true');
       await present(initial.composer);
       await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("continuation unavailable")');
+      await browser.evaluate('document.querySelector(".wk-project-tree > details").open=true');
+      await browser.observed('[...document.querySelectorAll(".wk-project-tree summary")].some(row=>row.innerText.includes("Manuscript · Watch paused"))');
       const request = {packet_id:'fixture-packet',packet_sha256:'0'.repeat(64),destination:'Reviewed destination',prompt:'Review the contract',
         skill:{name:'Reviewed skill',text:'Cite the contract.'},history:[{role:'user',text:'Previously curated message'}],
         attachment_utf8:'',attachment_budget_bytes:4096,context_enabled:true};

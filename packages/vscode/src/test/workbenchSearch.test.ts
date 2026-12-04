@@ -150,7 +150,7 @@ test('tree search sends exact native node filters and refuses foreign hits befor
         const location={index_id:index,source_root_id:source,source_relative_path:file,project_ids:[project],publication:{token:'revision'}};
         const scope={selection:selection.selection,members:[{index_id:index,source_root_ids:[root,other],memberships:[{project_id:project}]}]};
         const body=tool==='airk_query_scope'?{schema:'airk.query-scope/1',view:args.view,selection,items:args.view==='indexes'?
-            [{index_id:index,membership:{membership:{index_id:index,project_id:project}}}]:
+            [{index_id:index,watch_state:'unavailable',membership:{membership:{index_id:index,project_id:project}}}]:
             [{index_id:index,project_id:project,source_root_id:root,original_root:roots[0].root,aliases:[]}]}:
             {schema:'airk.combined-read/1',selection,publication_vector:{members:[{index_id:index,publication:{token:'revision'}}]},
                 members:[{index_id:index,outcome:'complete',result:{scope_observation:scope,hits:[{path:file,citation:{path:file}}]}}],

@@ -113,6 +113,16 @@ type Branch = {
 const object = (v: unknown): EvidenceInput => v && typeof v === 'object' && !Array.isArray(v) ? v as EvidenceInput : {};
 const records = (v: unknown): EvidenceInput[] => Array.isArray(v) ? v.map(object) : [];
 const treeId = () => randomBytes(16).toString('hex');
+const watchLabels = {
+    watching: 'Watching', paused: 'Watch paused', not_watching: 'Not watching', unavailable: 'Watch unavailable',
+} satisfies Record<import('../generated/i2').IndexWatchState, string>;
+
+function indexWatchLabel(state: unknown): string {
+    if (typeof state !== 'string' || !Object.hasOwn(watchLabels, state)) {
+        throw Error('The scoped index read returned no recognized watch state.');
+    }
+    return watchLabels[state as keyof typeof watchLabels];
+}
 
 export class WindowProjectTree {
     private entries = new Map<string, Branch>();
@@ -197,7 +207,7 @@ export class WindowProjectTree {
             const {payload} = await readEditorEvidence(transport,node.kind==='root'
                 ? {tool:'airk_list_files',arguments:{prefix:branch.prefix ?? '',limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}}
                 : {tool:'airk_query_scope',arguments:{view:node.kind==='project'?'indexes':'sources',project_id:branch.project,
-                    ...(branch.index ? {index_id:branch.index} : {}),limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}},selection);
+                    ...(branch.index ? {index_id:branch.index} : {include_watch:true}),limit:32,max_bytes:32768,...(more ? {cursor:branch.cursor} : {})}},selection);
             if (this.branch(id)!==branch) return;
             const stamp = object(object(payload.selection).selection);
             if (stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity || stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision)
@@ -235,7 +245,7 @@ export class WindowProjectTree {
                     if (node.kind==='project') {
                         const membership=object(object(row.membership).membership);
                         if (membership.project_id!==branch.project || membership.index_id!==index) throw Error('The index is outside the selected project.');
-                        next.push({node:{id:treeId(),kind:'index',label:String(row.name ?? index)},project:branch.project,index});
+                        next.push({node:{id:treeId(),kind:'index',label:String(row.name ?? index),watchLabel:indexWatchLabel(row.watch_state)},project:branch.project,index});
                     }
                     else {
                         const path=typeof row.original_root==='string' ? displayPath(row.original_root) : '';

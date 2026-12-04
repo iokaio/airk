@@ -5,6 +5,7 @@ export interface ProjectTreeNode {
   kind: 'project' | 'index' | 'root' | 'file';
   label: string;
   status?: string;
+  watchLabel?: string;
   path?: string;
   children?: ProjectTreeNode[];
   more?: boolean;

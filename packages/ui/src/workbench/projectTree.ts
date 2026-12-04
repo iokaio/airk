@@ -29,7 +29,7 @@ export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAcce
         child('jobs', 'Jobs and logs', () => actions.manage(node.id, 'jobs')));
     }
     if (node.status && node.path) children.unshift(child('status', node.status));
-    const label = node.partial && node.path && node.status ? node.label+' · '+node.status : node.label;
+    const label = [node.label, node.watchLabel, node.partial && node.path ? node.status : undefined].filter(Boolean).join(' · ');
     return { id: node.id, label, title: node.path ?? node.label,
       state: node.path ? rootWriteAccess(node.path, access) : node.status, children,
       expand: node.kind !== 'file' && !node.children && !node.loading && !node.problem ? () => actions.expand(node.id, false) : undefined };

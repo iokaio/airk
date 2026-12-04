@@ -38,17 +38,24 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     });
     const catalog=(items:unknown[],view:string)=>({schema:'airk.query-scope/1',view,selection:selection(),items});
     const p=tree.snapshot()!.nodes[0];
-    answer=()=>({...catalog([{index_id:index,name:'Manuscript',membership:{membership:{index_id:index,project_id:project}}}],'indexes'),
-        truncated:true,cursor:'next-project-page'});
+    const indexRow={index_id:index,name:'Manuscript',membership:{membership:{index_id:index,project_id:project}}};
+    answer=args=>{
+        assert.equal(args.include_watch,true);
+        return {...catalog([{...indexRow,watch_state:'paused'}],'indexes'),truncated:true,cursor:'next-project-page'};
+    };
     await tree.expand(p.id,false);
     assert.equal(p.more,true);
     assert.equal(p.partial,true);
-    answer=args=>{assert.equal(args.cursor,'next-project-page');return {...catalog([],'indexes'),truncated:true,continuation_unavailable:'size'};};
+    answer=args=>{assert.equal(args.include_watch,true);assert.equal(args.cursor,'next-project-page');return {...catalog([],'indexes'),truncated:true,continuation_unavailable:'size'};};
     await tree.expand(p.id,true);
     assert.equal(p.more,false);
     assert.equal(p.status,'Partial · continuation unavailable');
     const i=p.children![0];
-    answer=()=>catalog([{project_id:project,index_id:index,source_root_id:root,original_root:path.resolve('/fixture'),aliases:[]}],'sources');
+    assert.equal(i.watchLabel,'Watch paused');
+    answer=args=>{
+        assert.equal(Object.hasOwn(args,'include_watch'),false);
+        return catalog([{project_id:project,index_id:index,source_root_id:root,original_root:path.resolve('/fixture'),aliases:[]}],'sources');
+    };
     await tree.expand(i.id,false);
     const source=i.children![0];
     answer=()=>({schema:'airk.combined-read/1',selection:selection(),ranking:[],
@@ -63,8 +70,26 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     assert.notEqual(current.id,p.id);
     await assert.rejects(tree.expand(source.id,true),/no longer current/);
     assert.equal(requests,4);
+    for (const watch_state of [undefined, null, 'unexpected', 'constructor']) {
+        answer=()=>catalog([{...indexRow,watch_state}],'indexes');
+        await tree.expand(current.id,false);
+        assert.equal(current.children,undefined);
+        assert.match(current.problem ?? '',/no recognized watch state/);
+    }
+    const watchStates = [
+        ['watching', 'Watching'], ['paused', 'Watch paused'],
+        ['not_watching', 'Not watching'], ['unavailable', 'Watch unavailable'],
+    ];
+    for (const [watch_state,label] of watchStates) {
+        const projectNode=tree.snapshot()!.nodes[0];
+        answer=()=>catalog([{...indexRow,watch_state}],'indexes');
+        await tree.expand(projectNode.id,false);
+        assert.equal(projectNode.children?.[0].watchLabel,label);
+        revision++;
+    }
+    const pending=tree.snapshot()!.nodes[0];
     answer=()=>{const result=catalog([],'indexes'); revision++; return result;};
-    await tree.expand(current.id,false);
-    assert.equal(current.children,undefined,'a late page must never become visible');
+    await tree.expand(pending.id,false);
+    assert.equal(pending.children,undefined,'a late page must never become visible');
     assert.equal(tree.snapshot()!.nodes[0].children,undefined);
 });

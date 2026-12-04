@@ -1,6 +1,6 @@
 # VS Code-native Workbench search
 
-This Phase 2 slice is a separate IDE-native implementation. The editor panel ships inside the VSIX, loads no UI from the AIRK service, and reads evidence through the existing `airk session` I2 helper.
+The editor panel ships the shared Workbench shell inside the VSIX and reads evidence through the window’s `airk session` I2 helper. The project tree requests watch state on each scoped index page. Each index shows the observed state alongside its canonical root badge.
 
 Search uses one combined `airk_find_code` request over the indexed roots that belong to this workspace. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
