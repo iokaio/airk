@@ -130,6 +130,9 @@ a one-use run ID and separate isolated session ID. Each command observes the
 original deadline. Cancellation and owner or scope loss retire the run.
 An accepted identical finish retry returns its original event and retention;
 different input refuses. A reconnect never claims an unfinished run.
+The same live recording selection guard used for turn activity takes the
+catalog permit before SQLite and holds it through every case append and
+commit, including finish retries.
 
 The case role uses three requests on its own connection.
 

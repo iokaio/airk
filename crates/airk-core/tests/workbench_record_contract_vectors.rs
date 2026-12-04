@@ -140,6 +140,15 @@ fn case_witness_v2_encoding_and_run_commitments() {
     let row = TrailEvent::decode(vector.as_bytes()).expect("decode retained v2 case witness");
     assert_eq!(row.schema(), CASE_TRAIL_SCHEMA);
     assert_eq!(serde_json::to_string(&row).unwrap(), vector);
+    assert_eq!(TrailEvent::decode_project(vector.as_bytes()).unwrap(), row);
+    use airk_core::{
+        identity::Sha256Digest,
+        workbench_records::transfer::{Item, Refusal},
+    };
+    assert!(matches!(
+        Item::from_event(Sha256Digest::from_bytes([1; 32]), &row),
+        Err(Refusal::UnsupportedPayloadVersion)
+    ));
     assert_eq!(
         payload_digest(CASE_TRAIL_SCHEMA, vector.as_bytes()).to_string(),
         "b98f1e23cec7da7394b0314fca6769923623facf1b5f7dee2113951d064a79dc",

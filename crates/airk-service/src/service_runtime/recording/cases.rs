@@ -52,7 +52,9 @@ mod guarded {
             open_reads, unix_ms,
             window_plane::WindowGrant,
         },
-        workbench_records::{RecordScope, TrailReceipt, WriteResult, bind},
+        workbench_records::{
+            RecordScope, TrailReceipt, WriteResult, bind, binding::RecordingSelection,
+        },
     };
     use airk_core::{
         agent_scope::CatalogListing,
@@ -199,6 +201,11 @@ mod guarded {
             let ticket = gate
                 .begin_issue(grant.selection.namespace, grant.catalog_revision)
                 .map_err(|_| CaseRefusal::Stale)?;
+            let selection = RecordingSelection {
+                gate,
+                ticket,
+                reference: grant.selection_ref,
+            };
             let case = begin
                 .declaration
                 .reviewed_case()
@@ -206,41 +213,42 @@ mod guarded {
             let id = random_run()?;
             let session = random_run()?;
             tokio::task::spawn_blocking(move || {
-                gate.with_live_selection(ticket, &grant.selection_ref, || {
-                    let repo =
-                        bind(&state.control_root).map_err(|_| CaseRefusal::NoWitnessedRun)?;
-                    let policy = repo
-                        .read_snapshot(|snapshot| snapshot.activity_policy())
-                        .map_err(|_| CaseRefusal::NoWitnessedRun)?;
-                    if !policy.enabled {
-                        return Err(CaseRefusal::NoWitnessedRun);
-                    }
-                    let inputs = checked_inputs(
-                        &listing,
-                        &resolved,
-                        case.project_id,
-                        begin.declaration.index_id,
-                        &case,
-                    )?;
-                    if Instant::now() >= deadline {
-                        return Err(CaseRefusal::Stale);
-                    }
-                    let reservation = reserve_output(&state.control_root, id)
-                        .map_err(|_| CaseRefusal::CustodyUnavailable)?;
-                    Ok((inputs.into(), reservation))
-                })
-                .map_err(|_| CaseRefusal::Stale)?
-                .map(|(inputs, reservation)| Run {
-                    recording: owner,
-                    _reservation: reservation,
-                    id,
-                    session,
-                    case,
-                    begin,
-                    grant,
-                    inputs,
-                    deadline,
-                })
+                selection
+                    .with_live(|| {
+                        let repo =
+                            bind(&state.control_root).map_err(|_| CaseRefusal::NoWitnessedRun)?;
+                        let policy = repo
+                            .read_snapshot(|snapshot| snapshot.activity_policy())
+                            .map_err(|_| CaseRefusal::NoWitnessedRun)?;
+                        if !policy.enabled {
+                            return Err(CaseRefusal::NoWitnessedRun);
+                        }
+                        let inputs = checked_inputs(
+                            &listing,
+                            &resolved,
+                            case.project_id,
+                            begin.declaration.index_id,
+                            &case,
+                        )?;
+                        if Instant::now() >= deadline {
+                            return Err(CaseRefusal::Stale);
+                        }
+                        let reservation = reserve_output(&state.control_root, id)
+                            .map_err(|_| CaseRefusal::CustodyUnavailable)?;
+                        Ok((inputs.into(), reservation))
+                    })
+                    .map_err(|_| CaseRefusal::Stale)?
+                    .map(|(inputs, reservation)| Run {
+                        recording: owner,
+                        _reservation: reservation,
+                        id,
+                        session,
+                        case,
+                        begin,
+                        grant,
+                        inputs,
+                        deadline,
+                    })
             })
             .await
             .map_err(|_| CaseRefusal::CustodyUnavailable)?
@@ -271,6 +279,11 @@ mod guarded {
             let ticket = gate
                 .begin_issue(current.selection.namespace, current.catalog_revision)
                 .map_err(|_| CaseRefusal::Stale)?;
+            let selection = RecordingSelection {
+                gate,
+                ticket,
+                reference: current.selection_ref,
+            };
             let index = self.begin.declaration.index_id;
             let case = self.case.clone();
             let checks = self.begin.declaration.assertions.clone();
@@ -282,84 +295,89 @@ mod guarded {
                 self.inputs.fixture.object_identity(),
             );
             tokio::task::spawn_blocking(move || {
-                gate.with_live_selection(ticket, &current.selection_ref, || {
-                    let held = checked_inputs(&listing, &resolved, case.project_id, index, &case)?;
-                    let expected_build = original.0.map_err(|_| CaseRefusal::CustodyUnavailable)?;
-                    let expected_fixture =
-                        original.1.map_err(|_| CaseRefusal::CustodyUnavailable)?;
-                    if held
-                        .build
-                        .object_identity()
-                        .map_err(|_| CaseRefusal::CustodyUnavailable)?
-                        != expected_build
-                    {
-                        return Err(CaseRefusal::BuildMismatch);
-                    }
-                    if held
-                        .fixture
-                        .object_identity()
-                        .map_err(|_| CaseRefusal::CustodyUnavailable)?
-                        != expected_fixture
-                    {
-                        return Err(CaseRefusal::FixtureChanged);
-                    }
-                    let output = output(&state.control_root, run)?;
-                    if Sha256Digest::from_bytes(Sha256::digest(&output.bytes).into())
-                        != observed.output_sha256
-                    {
-                        return Err(CaseRefusal::OutputNotFromRun);
-                    }
-                    let found = airk_kernel::extraction::docx_main_text_matches(
-                        &output.bytes,
-                        checks.each_ref().map(|check| check.literal.as_str()),
-                    )
-                    .map_err(|_| CaseRefusal::OutputNotFromRun)?;
-                    let outcomes = std::array::from_fn(|ordinal| {
-                        if found[ordinal] == (checks[ordinal].expect == CaseExpectation::Present) {
-                            AssertionOutcome::Passed
-                        } else {
-                            AssertionOutcome::Failed
+                selection
+                    .with_live(|| {
+                        let held =
+                            checked_inputs(&listing, &resolved, case.project_id, index, &case)?;
+                        let expected_build =
+                            original.0.map_err(|_| CaseRefusal::CustodyUnavailable)?;
+                        let expected_fixture =
+                            original.1.map_err(|_| CaseRefusal::CustodyUnavailable)?;
+                        if held
+                            .build
+                            .object_identity()
+                            .map_err(|_| CaseRefusal::CustodyUnavailable)?
+                            != expected_build
+                        {
+                            return Err(CaseRefusal::BuildMismatch);
                         }
-                    });
-                    let member = resolved.member(index).ok_or(CaseRefusal::OutOfScope)?;
-                    let owner = RecordScope::new(
-                        index,
-                        member.scope.iter().map(|atom| atom.source_root_id),
-                    );
-                    let witness = CaseWitness::new(run, case, observed.output_sha256, outcomes)
-                        .map_err(|_| CaseRefusal::OutputNotFromRun)?;
-                    let repo =
-                        bind(&state.control_root).map_err(|_| CaseRefusal::NoWitnessedRun)?;
-                    if Instant::now() >= deadline || state.draining.load(Ordering::Acquire) {
-                        return Err(CaseRefusal::Stale);
-                    }
-                    let saved = repo
-                        .append_case(
-                            &owner,
-                            TrailDraft {
-                                id: run,
-                                index_id: index,
-                                session_id: session,
-                                turn_id: None,
-                                observed_at_ms,
-                                witness: Witness {
-                                    kind: WitnessKind::WorkbenchHost,
-                                    client: None,
-                                    observation_id: Some(run),
-                                },
-                                status: Status::Observed,
-                                publication: Some(witness.fixture.publication),
-                                gaps: Vec::new(),
-                                event: Observation::CaseWitness(Box::new(witness)),
-                            },
+                        if held
+                            .fixture
+                            .object_identity()
+                            .map_err(|_| CaseRefusal::CustodyUnavailable)?
+                            != expected_fixture
+                        {
+                            return Err(CaseRefusal::FixtureChanged);
+                        }
+                        let output = output(&state.control_root, run)?;
+                        if Sha256Digest::from_bytes(Sha256::digest(&output.bytes).into())
+                            != observed.output_sha256
+                        {
+                            return Err(CaseRefusal::OutputNotFromRun);
+                        }
+                        let found = airk_kernel::extraction::docx_main_text_matches(
+                            &output.bytes,
+                            checks.each_ref().map(|check| check.literal.as_str()),
                         )
-                        .map_err(|_| CaseRefusal::NoWitnessedRun)?;
-                    match saved {
-                        WriteResult::Accepted(receipt) => Ok(receipt),
-                        WriteResult::RecordingOff => Err(CaseRefusal::NoWitnessedRun),
-                    }
-                })
-                .map_err(|_| CaseRefusal::Stale)?
+                        .map_err(|_| CaseRefusal::OutputNotFromRun)?;
+                        let outcomes = std::array::from_fn(|ordinal| {
+                            if found[ordinal]
+                                == (checks[ordinal].expect == CaseExpectation::Present)
+                            {
+                                AssertionOutcome::Passed
+                            } else {
+                                AssertionOutcome::Failed
+                            }
+                        });
+                        let member = resolved.member(index).ok_or(CaseRefusal::OutOfScope)?;
+                        let owner = RecordScope::new(
+                            index,
+                            member.scope.iter().map(|atom| atom.source_root_id),
+                        );
+                        let witness = CaseWitness::new(run, case, observed.output_sha256, outcomes)
+                            .map_err(|_| CaseRefusal::OutputNotFromRun)?;
+                        let repo =
+                            bind(&state.control_root).map_err(|_| CaseRefusal::NoWitnessedRun)?;
+                        if Instant::now() >= deadline || state.draining.load(Ordering::Acquire) {
+                            return Err(CaseRefusal::Stale);
+                        }
+                        let saved = repo
+                            .append_case(
+                                &owner,
+                                TrailDraft {
+                                    id: run,
+                                    index_id: index,
+                                    session_id: session,
+                                    turn_id: None,
+                                    observed_at_ms,
+                                    witness: Witness {
+                                        kind: WitnessKind::WorkbenchHost,
+                                        client: None,
+                                        observation_id: Some(run),
+                                    },
+                                    status: Status::Observed,
+                                    publication: Some(witness.fixture.publication),
+                                    gaps: Vec::new(),
+                                    event: Observation::CaseWitness(Box::new(witness)),
+                                },
+                            )
+                            .map_err(|_| CaseRefusal::NoWitnessedRun)?;
+                        match saved {
+                            WriteResult::Accepted(receipt) => Ok(receipt),
+                            WriteResult::RecordingOff => Err(CaseRefusal::NoWitnessedRun),
+                        }
+                    })
+                    .map_err(|_| CaseRefusal::Stale)?
             })
             .await
             .map_err(|_| CaseRefusal::CustodyUnavailable)?
