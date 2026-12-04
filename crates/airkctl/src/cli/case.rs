@@ -4,7 +4,6 @@ use super::{Context, ErrorLine, ExitClass, Output, Selection, fail, json_line};
 use airk_core::workbench_records::CaseRefusal;
 use clap::Subcommand;
 use serde_json::json;
-use std::io::Write;
 
 #[derive(Debug, Subcommand)]
 pub(super) enum Command {
@@ -12,9 +11,9 @@ pub(super) enum Command {
     Run,
 }
 
-pub(super) fn run(cx: &mut Context, _selection: Selection, action: Command) -> u8 {
+pub(super) fn run(cx: &mut Context, selection: Selection, action: Command) -> u8 {
     match action {
-        Command::Run => match execute(cx) {
+        Command::Run => match execute(cx, &selection) {
             Ok(run_id) if cx.output == Output::Json => {
                 json_line(cx, &json!({"status":"recorded","run_id":run_id}))
             }
@@ -46,13 +45,19 @@ fn detail(reason: CaseRefusal) -> &'static str {
 }
 
 #[cfg(not(windows))]
-fn execute(_: &mut Context) -> Result<airk_core::workbench_records::WorkbenchId, CaseRefusal> {
+fn execute(
+    _: &mut Context,
+    _: &Selection,
+) -> Result<airk_core::workbench_records::WorkbenchId, CaseRefusal> {
     Err(CaseRefusal::CustodyUnavailable)
 }
 
 #[cfg(windows)]
-fn execute(cx: &mut Context) -> Result<airk_core::workbench_records::WorkbenchId, CaseRefusal> {
-    windows::execute(cx)
+fn execute(
+    cx: &mut Context,
+    selection: &Selection,
+) -> Result<airk_core::workbench_records::WorkbenchId, CaseRefusal> {
+    windows::execute(cx, selection.control.as_deref())
 }
 
 #[cfg(windows)]

@@ -28,7 +28,103 @@ struct DrainState {
 #[cfg(not(windows))]
 pub struct ChildJob;
 
+/// One Job's private completion queue. Attach it before launching a process.
+#[cfg(windows)]
+pub struct JobSettlement<'a> {
+    job: &'a ChildJob,
+    completion: std::os::windows::io::OwnedHandle,
+}
+
+#[cfg(windows)]
+impl JobSettlement<'_> {
+    /// Windows can signal an exited process before retiring its Job accounting.
+    /// Wait for the original Job's kernel notifications, then check the count.
+    pub fn wait_empty(&self, deadline: std::time::Instant) -> Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::IO::GetQueuedCompletionStatus};
+        while self.job.active_process_count()? != 0 {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            anyhow::ensure!(
+                !remaining.is_zero(),
+                "Job still accounts for a live process"
+            );
+            let timeout = remaining
+                .as_millis()
+                .saturating_add(1)
+                .min(u128::from(u32::MAX - 1)) as u32;
+            let mut message = 0;
+            let mut key = 0;
+            let mut payload = std::ptr::null_mut();
+            // SAFETY: the unique completion port and all writable argument buffers are live.
+            if unsafe {
+                GetQueuedCompletionStatus(
+                    self.completion.as_raw_handle(),
+                    &mut message,
+                    &mut key,
+                    &mut payload,
+                    timeout,
+                )
+            } == 0
+            {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != Some(WAIT_TIMEOUT as i32) {
+                    return Err(error.into());
+                }
+            } else {
+                anyhow::ensure!(
+                    key == self.job.0.as_raw_handle() as usize,
+                    "unexpected Job completion key",
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ChildJob {
+    #[cfg(windows)]
+    pub fn watch_settlement(&self) -> Result<JobSettlement<'_>> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::{
+            Foundation::INVALID_HANDLE_VALUE,
+            System::{
+                IO::CreateIoCompletionPort,
+                JobObjects::{
+                    JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
+                    JobObjectAssociateCompletionPortInformation, SetInformationJobObject,
+                },
+            },
+        };
+        // SAFETY: an invalid file handle with a null existing port creates a fresh queue.
+        let port =
+            unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 1) };
+        if port.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        // SAFETY: creation returned a non-null, newly owned port.
+        let completion = unsafe { OwnedHandle::from_raw_handle(port) };
+        let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+            CompletionKey: self.0.as_raw_handle(),
+            CompletionPort: completion.as_raw_handle(),
+        };
+        // SAFETY: both handles remain owned and the native association has the expected size.
+        if unsafe {
+            SetInformationJobObject(
+                self.0.as_raw_handle(),
+                JobObjectAssociateCompletionPortInformation,
+                (&association as *const JOBOBJECT_ASSOCIATE_COMPLETION_PORT).cast(),
+                std::mem::size_of_val(&association) as u32,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(JobSettlement {
+            job: self,
+            completion,
+        })
+    }
+
     /// Test membership in this exact Job through a retained live process.
     #[cfg(windows)]
     pub fn contains_live_process(&self, process: std::os::windows::io::BorrowedHandle<'_>) -> bool {
@@ -44,6 +140,33 @@ impl ChildJob {
                 && member != 0
                 && WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT
         }
+    }
+
+    /// Count live processes in the retained Job. The PID roster can still
+    /// include an exited process. Use the kernel's accounting for liveness.
+    #[cfg(windows)]
+    fn active_process_count(&self) -> std::io::Result<u32> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+            QueryInformationJobObject,
+        };
+        // SAFETY: all-zero values are valid defaults for this native structure.
+        let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the Job handle is retained and the writable buffer matches the class.
+        if unsafe {
+            QueryInformationJobObject(
+                self.0.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                std::mem::size_of_val(&accounting) as u32,
+                std::ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(accounting.ActiveProcesses)
     }
 
     pub fn drain(&self) {
@@ -64,8 +187,7 @@ impl ChildJob {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::{
             IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
             JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
             TerminateJobObject,
         };
@@ -190,22 +312,7 @@ impl ChildJob {
             return Err(std::io::Error::last_os_error().into());
         }
         loop {
-            // SAFETY: this fixed-size native value is initialized by the query.
-            let mut accounting: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION =
-                unsafe { std::mem::zeroed() };
-            // SAFETY: live owned job, writable initialized output and matching size.
-            if unsafe {
-                QueryInformationJobObject(
-                    self.0.as_raw_handle(),
-                    JobObjectBasicAccountingInformation,
-                    (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-                    std::mem::size_of_val(&accounting) as u32,
-                    std::ptr::null_mut(),
-                )
-            } == 0
-            {
-                return Err(std::io::Error::last_os_error().into());
-            }
+            let active = self.active_process_count()?;
             let mut exited = true;
             for handle in drain.captured.as_ref().expect("job handles captured") {
                 match unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } {
@@ -214,7 +321,7 @@ impl ChildJob {
                     _ => return Err(std::io::Error::last_os_error().into()),
                 }
             }
-            if accounting.ActiveProcesses == 0 && exited {
+            if active == 0 && exited {
                 return Ok(());
             }
             anyhow::ensure!(

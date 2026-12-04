@@ -4,6 +4,7 @@ use super::{CaseRefusal as Refusal, Context};
 use crate::{install, workbench::broker::TerminalWorkbenchOwner};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
+    service::{ControlMethod, ControlResponse, WindowLease},
     workbench_records::{
         CASE_BUILD_LIMIT, CASE_FIXTURE_LIMIT, CASE_OUTPUT_LIMIT, CASE_TIMEOUT, CaseObservation,
         CaseRunDeclaration, MANUSCRIPT_DOCX, WorkbenchId, require_unique_json_keys,
@@ -16,7 +17,7 @@ use airk_ipc::{
         case_files::{DOCUMENT, OUTPUTS, PinnedInput, RECORDS, STAGING, digest, open_run_dir},
     },
 };
-use airk_process::child_job::ChildJob;
+use airk_process::child_job::{ChildJob, JobSettlement};
 use anyhow::{Context as _, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,10 +26,14 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::Instant,
+    sync::mpsc::{RecvTimeoutError, sync_channel},
+    time::{Duration, Instant},
 };
 
-pub(super) fn execute(cx: &mut Context) -> Result<WorkbenchId, Refusal> {
+pub(super) fn execute(
+    cx: &mut Context,
+    selected_control: Option<&Path>,
+) -> Result<WorkbenchId, Refusal> {
     let mut bytes = Vec::new();
     cx.io
         .stdin
@@ -50,6 +55,15 @@ pub(super) fn execute(cx: &mut Context) -> Result<WorkbenchId, Refusal> {
         return Err(Refusal::NoWitnessedRun);
     };
     let control = PathBuf::from(&installation.record.locations.state);
+    if let Some(selected) = selected_control
+        && !selected
+            .canonicalize()
+            .ok()
+            .zip(control.canonicalize().ok())
+            .is_some_and(|(selected, installed)| selected == installed)
+    {
+        return Err(Refusal::OutOfScope);
+    }
     let window = TerminalWorkbenchOwner::open_case(declaration.selection.clone())
         .map_err(|_| Refusal::Stale)?;
     let (expected_instance, window_id, lease) = window.case_credentials();
@@ -77,7 +91,7 @@ pub(super) fn execute(cx: &mut Context) -> Result<WorkbenchId, Refusal> {
                 expected_instance,
                 owner_generation: generation,
                 window_id,
-                lease,
+                lease: lease.clone(),
                 declaration: Box::new(declaration),
             },
             deadline,
@@ -92,15 +106,17 @@ pub(super) fn execute(cx: &mut Context) -> Result<WorkbenchId, Refusal> {
         else {
             return Err(refusal(reserved));
         };
-        let observed = match witness(
-            &control,
-            run_id,
-            &build,
-            &fixture,
-            expected_build,
-            expected_fixture,
-            deadline,
-        ) {
+        let observed = match with_live_window(&control, expected_instance, window_id, lease, || {
+            witness(
+                &control,
+                run_id,
+                &build,
+                &fixture,
+                expected_build,
+                expected_fixture,
+                deadline,
+            )
+        }) {
             Ok(observed) => observed,
             Err(reason) => {
                 let _ = exchange(
@@ -119,9 +135,44 @@ pub(super) fn execute(cx: &mut Context) -> Result<WorkbenchId, Refusal> {
         )
         .await?
         {
-            Reply::CaseWitnessRecorded { run_id: recorded } if recorded == run_id => Ok(recorded),
+            Reply::CaseWitnessRecorded {
+                run_id: recorded, ..
+            } if recorded == run_id => Ok(recorded),
             other => Err(refusal(other)),
         }
+    })
+}
+
+fn with_live_window<T>(
+    control: &Path,
+    instance: Incarnation,
+    window_id: Incarnation,
+    lease: WindowLease,
+    run: impl FnOnce() -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
+    let (close, live) = sync_channel(1);
+    std::thread::scope(|scope| {
+        let renewal = scope.spawn(move || {
+            while live.recv_timeout(Duration::from_secs(10)) == Err(RecvTimeoutError::Timeout) {
+                let response = crate::service::request_fenced(
+                    control,
+                    ControlMethod::WindowRenew {
+                        window_id,
+                        lease: lease.clone(),
+                    },
+                    env!("CARGO_PKG_VERSION"),
+                    Some(instance),
+                );
+                if !matches!(response, Ok(ControlResponse::WindowRenewed { .. })) {
+                    return Err(Refusal::Stale);
+                }
+            }
+            Ok(())
+        });
+        let result = run();
+        let _ = close.send(());
+        renewal.join().map_err(|_| Refusal::Stale)??;
+        result
     })
 }
 
@@ -191,6 +242,9 @@ fn witness(
         .map_err(|_| Refusal::CustodyUnavailable)?;
     let job =
         ChildJob::unassigned_with_process_limit(1).map_err(|_| Refusal::CustodyUnavailable)?;
+    let settlement = job
+        .watch_settlement()
+        .map_err(|_| Refusal::CustodyUnavailable)?;
     if Instant::now() >= deadline
         || !build
             .extension()
@@ -198,7 +252,7 @@ fn witness(
     {
         return Err(Refusal::CustodyUnavailable);
     }
-    let mut child = job
+    let child = job
         .spawn_admitted_command(
             build,
             &[MANUSCRIPT_DOCX.into()],
@@ -218,14 +272,14 @@ fn witness(
             },
         )
         .map_err(|_| Refusal::CustodyUnavailable)?;
-    let output_sha256 =
-        capture(&job, &mut child, stage, input, deadline).map_err(|_| Refusal::OutputNotFromRun)?;
+    let output_sha256 = capture(&job, &settlement, child, stage, input, deadline)
+        .map_err(|error| output_failure("capture", error))?;
     directory
         .publish_file(OsStr::new(STAGING), OsStr::new(DOCUMENT), false)
-        .map_err(|_| Refusal::OutputNotFromRun)?;
+        .map_err(|error| output_failure("publish", error))?;
     directory
         .sync_all()
-        .map_err(|_| Refusal::OutputNotFromRun)?;
+        .map_err(|error| output_failure("flush", error.into()))?;
     Ok(CaseObservation {
         build_sha256,
         fixture_sha256,
@@ -233,9 +287,17 @@ fn witness(
     })
 }
 
+fn output_failure(stage: &str, error: anyhow::Error) -> Refusal {
+    #[cfg(any(test, feature = "test-support"))]
+    eprintln!("Case witness {stage}: {error:#}");
+    let _ = (stage, error);
+    Refusal::OutputNotFromRun
+}
+
 fn capture(
     job: &ChildJob,
-    child: &mut airk_process::AtomicJobChild,
+    settlement: &JobSettlement<'_>,
+    mut child: airk_process::AtomicJobChild,
     stage: File,
     input: Vec<u8>,
     deadline: Instant,
@@ -260,13 +322,19 @@ fn capture(
         let discarded = discard
             .join()
             .map_err(|_| anyhow::anyhow!("case stderr worker failed"))?;
-        delivered?;
-        discarded?;
+        delivered.context("deliver case stdin")?;
+        discarded.context("drain case stderr")?;
+        let output = saved.context("save case stdout")?;
+        let exit = outcome.context("wait for case exit")?;
+        ensure!(exit.success(), "case executable returned {exit}");
+        settlement
+            .wait_empty(deadline)
+            .context("settle the case Job")?;
         ensure!(
-            outcome?.success() && job.member_pids()?.is_empty() && Instant::now() < deadline,
-            "case did not settle successfully within its deadline"
+            Instant::now() < deadline,
+            "case execution deadline expired after exit"
         );
-        saved
+        Ok(output)
     })
 }
 
@@ -280,4 +348,57 @@ fn spool(stdout: File, mut stage: File) -> Result<Sha256Digest> {
     );
     stage.sync_all()?;
     digest(&stage, CASE_OUTPUT_LIMIT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use airk_ipc::endpoint::{create_root, create_root_at};
+    use airk_process::directory::OpenedDirectory;
+
+    #[test]
+    fn case_native_capture_publishes_exact_stdout() -> Result<()> {
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("control");
+        create_root(&root)?;
+        let control = OpenedDirectory::open(&root)?;
+        let records = create_root_at(&control, OsStr::new(RECORDS))?;
+        let outputs = create_root_at(&records, OsStr::new(OUTPUTS))?;
+        let id = WorkbenchId::try_from(Incarnation::from_bytes([19; 16]))?;
+        create_root_at(&outputs, OsStr::new(&id.to_string()))?;
+        let build = owner.path().join("exporter.exe");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../airk-cli/tests/case_witness_fixture/exporter.rs");
+        let compiled = std::process::Command::new("rustc")
+            .args(["--edition", "2024"])
+            .arg(source)
+            .arg("-o")
+            .arg(&build)
+            .output()?;
+        ensure!(
+            compiled.status.success(),
+            "failed to build the fixture executable: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        let fixture = owner.path().join("fixture.txt");
+        std::fs::write(&fixture, b"BLUE HARBOR")?;
+        let build_sha = PinnedInput::open(&build, true)?.sha256(CASE_BUILD_LIMIT)?;
+        let fixture_sha = PinnedInput::open(&fixture, false)?.sha256(CASE_FIXTURE_LIMIT)?;
+        let observed = witness(
+            &root,
+            id,
+            &build,
+            &fixture,
+            build_sha,
+            fixture_sha,
+            Instant::now() + CASE_TIMEOUT,
+        )?;
+        let saved = open_run_dir(&root, id)?.open_regular_file(OsStr::new(DOCUMENT))?;
+        assert_eq!(digest(&saved, CASE_OUTPUT_LIMIT)?, observed.output_sha256);
+        assert_eq!(
+            (observed.build_sha256, observed.fixture_sha256),
+            (build_sha, fixture_sha)
+        );
+        Ok(())
+    }
 }

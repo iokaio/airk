@@ -14,6 +14,16 @@ data policy.
 The child receives exactly its redirected standard handles. It receives
 neither the job handle nor ambient handles. No path asks for breakaway.
 
+The native case runner uses a one-process Job and
+`spawn_admitted_command`. That entry keeps the primary thread suspended
+while the caller checks the mapped image and exact Job membership through
+retained handles. A failed admission terminates and reaps the suspended
+process. A successful admission resumes it once. The caller can wait on
+the retained process under a monotonic deadline, then verify the Job's
+kernel active-process count is zero. The assigned PID list may still name
+an exited process. When Windows signals exit before updating this count, the
+caller waits on the Job's private completion queue under the original deadline. [Case witness](../../../airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)
+
 A drained job requires proof from the retained native membership and waitable
 process handles. Do not signal a PID from an outside caller or release
 ownership and capacity after an unconfirmed drain. The Workbench owner
