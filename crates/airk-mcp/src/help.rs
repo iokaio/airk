@@ -406,6 +406,7 @@ mod tests {
             "airk_help",
             "trail_query",
             "read_work",
+            "read_document",
         ] {
             let expected = crate::open::agent_catalog()
                 .into_iter()

@@ -107,14 +107,12 @@ def production_roster(root, native):
                                    r'^pub const [A-Z_]+_SCHEMA: &str = "airk\.workbench\.([^"]+)/1";$')
     browser_events = rust_variants(root, "crates/airk-endpoint/src/admin_contract/workbench_events.rs",
                                    "WorkbenchEventSubscription")
-    mcp_list, = source_matches(root, "crates/airk-core/src/tool_names.rs",
-                               r"^pub const MCP_TOOLS: .*?= \[([\s\S]*?)\];")
-    public_mcp = re.findall(r'"([^"]+)"', mcp_list)
+    public_mcp = read_json(root, "fixtures/split/catalog/public_tool_names.json")["mcp_tools"]
     parser = read_json(root, "crates/airk-mcp/src/help/cli_commands.json")
     if native["cliCommands"] != parser:
         raise ValueError("Native Help command reference differs from the emitted client parser")
     workbench_cli_roots = {
-        "citation", "feedback", "find", "help", "index", "project", "records", "related",
+        "citation", "feedback", "find", "help", "index", "project", "read-document", "records", "related",
         "result", "scoring", "search", "settings", "trail", "workbench",
     }
     cli = [path for path in parser if path.split(" ", 1)[0] in workbench_cli_roots

@@ -2,7 +2,7 @@
 
 **Current source version: 1.8.213.** The service and extension manifests and lockfiles agree. This candidate fixes Windows setup when an alias PATH entry is inaccessible and carries absolute Claude Code hook registration and typed test receipts. The Cargo and .NET delivery gates are pending. Version 1.9.0 is reserved for final delivery. [1.8.213 source record](docs/releases/release-1.8.213.md) · [Bearing actor study](docs/Bearing/reports/actor-study-2026-12-01.md) · [1.9 candidate notes](docs/releases/release-1.9.0.md)
 
-**Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. These three names make up the candidate MCP catalog. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
+**Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. Use `read_document` for indexed Word, Excel and PDF text with original locators. `trail_query` and `read_work` read the Workbench trail and saved records. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 
 The Bearing source follow-up gives case authors shared developer request recognition and bounded working-tree verification of session evidence. Each case decides when to engage. [Hook contract](crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation)
 

@@ -101,7 +101,7 @@ turn supported by that screen.
 | `workbench-open-help` | `workbench-help` | Search or browse before setup, follow an exact guide citation, and use Help chat when its read-only policy is verified. Confirm whether any project scope was explicitly enabled. |
 | `workbench-cli` | — | Find CLI equivalents, text and JSON output, flags and refusal details. Include `airk workbench` and `airk workbench open` with its owner requirement. |
 | `workbench-terminal-chat` | — | Open `airk workbench`, choose the client, curate, preview, Send, stream, answer permission, control authorized children, Stop and save a decision. Only explicit Send starts the terminal turn, using the same host, evidence and receipts. |
-| `workbench-mcp` | — | Discover `find_code`, `related_code`, `airk_help`, `trail_query` and `read_work` by their actual release names. Open each exact schema and confirm the applicable connection, disclosure and scope. |
+| `workbench-mcp` | — | Discover `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work` and `read_document` by their actual release names. Open each exact schema and confirm the applicable connection, disclosure and scope. |
 
 For stage views in the [original gallery](design/ui-mocks.md#all-screens),
 bind their activities to the delivered role surfaces. If a distinct
@@ -303,7 +303,7 @@ guides cover `airk_outline`, `airk_symbols`, `airk_code_facts`,
 `airk_document_facts`. Search and workspace guides cover `airk_search`
 and `airk_query_scope`. Management covers `airk_status`,
 `airk_diagnostics` and `airk_capabilities`. On-demand map and test
-usage, native read-plan execution, and the five public MCP tools get
+usage, native read-plan execution, and the six public MCP tools get
 exact selector checks alongside their task guides. Keep catalog
 applicability, especially public MCP exposure, under its native owner.
 

@@ -2817,6 +2817,9 @@ fn evidence(cx: &mut Context, selection: Selection, mut command: EvidenceCommand
     let mut merged = match &mut command {
         EvidenceCommand::Search { input, .. } => Some(("airk_search", std::mem::take(input))),
         EvidenceCommand::Find { input, .. } => Some(("airk_find_code", std::mem::take(input))),
+        EvidenceCommand::ReadDocument { input, .. } => {
+            Some(("airk_read_document", std::mem::take(input)))
+        }
         EvidenceCommand::Related { input, .. } => {
             Some(("airk_related_code", std::mem::take(input)))
         }

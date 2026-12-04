@@ -113,7 +113,13 @@ impl TerminalWorkbenchOwner {
     ) -> Result<ControlResponse, ErrorLine> {
         if !matches!(
             airk_core::tool_names::operation(&tool),
-            "search" | "find_code" | "related_code" | "help" | "trail_query" | "read_work"
+            "search"
+                | "find_code"
+                | "related_code"
+                | "help"
+                | "trail_query"
+                | "read_work"
+                | "read_document"
         ) {
             return Err(unavailable(
                 "This operation does not use the Workbench read route.",

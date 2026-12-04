@@ -217,6 +217,32 @@ pub enum EvidenceCommand {
         #[arg(long)]
         detail: bool,
     },
+    /// Read one indexed document with its original location and current revision.
+    ReadDocument {
+        /// Exact indexed document path.
+        #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
+        path: Option<String>,
+        #[command(flatten)]
+        input: crate::workbench::ReadInput,
+        /// Narrow the admitted scope to one index by ID or unambiguous name.
+        #[arg(long)]
+        document_index: Option<String>,
+        #[arg(long)]
+        section: Option<String>,
+        #[arg(long)]
+        page: Option<usize>,
+        #[arg(long)]
+        sheet: Option<String>,
+        /// A1 cell or inclusive range within --sheet.
+        #[arg(long)]
+        range: Option<String>,
+        #[arg(long)]
+        phrase: Option<String>,
+        #[arg(long)]
+        detail: bool,
+        #[arg(long)]
+        continuation: Option<String>,
+    },
     /// What belongs with a target or a described change (`related_code`): definition, callers,
     /// callees, configuration and documents, each with a role and a reason, then covering tests.
     Related {
@@ -493,6 +519,7 @@ fn only_given(value: Value) -> Value {
 /// The tool and arguments one evidence read sends.
 pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
     let reply_detail = match &command {
+        EvidenceCommand::ReadDocument { .. } => None,
         EvidenceCommand::Tests { reply, .. }
         | EvidenceCommand::Find { reply, .. }
         | EvidenceCommand::Related { reply, .. }
@@ -546,6 +573,25 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             "airk_find_code",
             only_given(
                 json!({"query": query, "kind": kind, "path": path, "limit": limit, "detail": detail}),
+            ),
+        ),
+        EvidenceCommand::ReadDocument {
+            path,
+            document_index,
+            section,
+            page,
+            sheet,
+            range,
+            phrase,
+            detail,
+            continuation,
+            ..
+        } => (
+            "airk_read_document",
+            only_given(
+                json!({"path": path, "index": document_index, "section": section,
+                "page": page, "sheet": sheet, "range": range, "phrase": phrase,
+                "detail": detail, "continuation": continuation}),
             ),
         ),
         EvidenceCommand::Related {

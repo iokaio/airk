@@ -137,7 +137,19 @@ fn profile_skills_refuse_a_linked_stub_and_preserve_the_other_name() {
 
 #[test]
 fn profile_skills_roster_and_shared_readers_match_independent_release_expectations() {
-    let (_, rows) = catalog::catalog();
+    let (base, rows) = catalog::catalog();
+    assert!(base.contains("read_document"));
+    for guide in ["context", "brief", "briefs"] {
+        let stub = rows
+            .iter()
+            .find(|row| row.id == format!("airk-workbench-{guide}"))
+            .unwrap()
+            .stub();
+        assert!(
+            stub.contains("read_document"),
+            "document guidance missing from {guide}"
+        );
+    }
     let mut ids: Vec<_> = rows
         .iter()
         .map(|r| r.id.trim_start_matches("airk-workbench-"))
@@ -147,6 +159,7 @@ fn profile_skills_roster_and_shared_readers_match_independent_release_expectatio
         "help-chat",
         "search",
         "context",
+        "conflict-investigation",
         "brief",
         "packet-preview",
         "conversation",

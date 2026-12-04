@@ -17,10 +17,19 @@ pub(super) struct Activity {
 
 impl Activity {
     pub fn stub(&self) -> String {
-        format!(
+        let mut stub = format!(
             "---\nname: {}\ndescription: Use AIRK for the {} activity.\n---\n\nRead the installed guide with `airk help {}` before starting this activity.\n",
             self.id, self.name, self.topic
-        )
+        );
+        if self
+            .instruction
+            .contains(airk_core::tool_names::READ_DOCUMENT)
+        {
+            stub.push('\n');
+            stub.push_str(&self.instruction);
+            stub.push('\n');
+        }
+        stub
     }
 }
 

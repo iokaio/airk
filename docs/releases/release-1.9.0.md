@@ -1,5 +1,9 @@
 # AIRK 1.9.0 source candidate and historical development checkpoints
 
+## Workbench source, 3 December 2026
+
+Workbench decision 64 adds `read_document` to the six-tool agent MCP catalog. The tool returns indexed document text with original page, section, cell or paragraph locators and the checked revision. The terminal command is `airk read-document`. [Workbench decisions](../Workbench-v2/decisions.md)
+
 ## Windows source candidate, 28 November 2026
 
 The service and extension source manifests and lockfiles are at 1.8.209. The Windows machine used for this review has service and extension 1.8.206 installed. Candidate installation and qualification remain open. Version 1.9.0 is reserved for final delivery. [Windows acceptance plan](../arbiter/back-to-rust.md) · [Execution ledger](../simplify/one-process-ledger.md)

@@ -7927,6 +7927,7 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
             [
                 "airk_help",
                 "find_code",
+                "read_document",
                 "read_work",
                 "related_code",
                 "trail_query"
@@ -8887,6 +8888,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         [
             "airk_help",
             "find_code",
+            "read_document",
             "read_work",
             "related_code",
             "trail_query"
@@ -11788,6 +11790,7 @@ mod surface_closure {
             [
                 "airk_help",
                 "find_code",
+                "read_document",
                 "read_work",
                 "related_code",
                 "trail_query"

@@ -32,6 +32,7 @@ The baseline has different routes for legacy M3 registration selection, W4 windo
 | `feedback` | `feedback` | Stays |  |
 | `files` | `files` | Stays |  |
 | `find` | `find` | Merges | Keep query, kind, path, limit and detail. |
+| New in decision 64 | `read-document` | Adds | Read one indexed document. Keep section, page, sheet, cell range, phrase, document index, detail and continuation. |
 | `folders` | `folders` | Stays | Owner-side folder browser with cursor and path checks. |
 | `hook` | `hook` | Stays | Keep silent adapter ABI. Generate the verified new client path. |
 | `imports` | `imports` | Stays |  |

@@ -522,6 +522,221 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn read_document_preserves_native_cli_and_mcp_results_and_scope() -> Result<()> {
+    let parent = std::env::temp_dir().canonicalize()?;
+    let i4 = I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let fixture = Fixture::seed_catalog(
+        FixtureSeed {
+            owner: tempfile::tempdir_in(&parent)?,
+            candidate: i4.airk.clone(),
+            control: i4.control.clone(),
+            evidence_sources: false,
+            isolated_i4: None,
+        },
+        FixtureTopology {
+            dedicated_is_indexed: true,
+            count: 3,
+            removed_last_parent: None,
+            shared: false,
+            same_source_aliases: false,
+            agent_code: false,
+            whole_first_project: false,
+        },
+    )?;
+    let service = i4.start()?;
+    let result = common::block_on(compare_document_routes(&fixture));
+    let cleanup = service.shutdown();
+    result.and(cleanup)
+}
+
+async fn compare_document_routes(f: &Fixture) -> Result<()> {
+    let index = f.indexes[0].to_string();
+    let request = json!({"path":"api/policy.md","phrase":"Original isolated source."});
+    let mut mcp = McpSession::start_scope(f, http::Scope::indexes([f.indexes[0]]))?;
+    let public = workbench_mcp(&mut mcp, 2, "read_document", &request)?;
+    let native = body(&mcp.pipe(f, "airk_read_document", &request).await?)?;
+    let (status, stdout, stderr) = airkctl_full(
+        f,
+        &[
+            "read-document",
+            "api/policy.md",
+            "--phrase",
+            "Original isolated source.",
+            "--index",
+            &index,
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    assert_eq!(status, 0, "{stderr}");
+    let cli = body(&serde_json::from_str(&stdout)?)?;
+    let expected = stable(native)?;
+    assert_eq!(stable(body(&public)?)?, expected);
+    assert_eq!(stable(cli)?, expected);
+    assert_eq!(expected["schema"], "airk.agent.document/1");
+    assert_eq!(expected["path"], "api/policy.md");
+    assert!(
+        expected["locations"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Original isolated source."))))
+    );
+
+    let foreign = mcp.request(
+        3,
+        "tools/call",
+        json!({
+            "name":"read_document",
+            "arguments":{"path":"api/policy.md","index":f.indexes[2]}
+        }),
+    )?;
+    assert_eq!(
+        foreign["result"]["structuredContent"]["error"]["code"],
+        "scope_refused"
+    );
+    let listed = mcp.request(4, "tools/list", json!({}))?;
+    let mut names = listed_tools(&listed)?;
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "airk_help",
+            "find_code",
+            "read_document",
+            "read_work",
+            "related_code",
+            "trail_query"
+        ]
+    );
+    for (i, name) in [
+        "gather_context",
+        "search_passages",
+        "find_definition",
+        "find_identifier_occurrences",
+        "read_indexed_range",
+        "outline_file",
+        "list_indexed_files",
+        "airk_search",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let reply = mcp.request(
+            5 + i as u64,
+            "tools/call",
+            json!({"name":name, "arguments":{}}),
+        )?;
+        assert_eq!(
+            reply["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+            "{reply}"
+        );
+    }
+    let mut multiple =
+        McpSession::start_scope(f, http::Scope::indexes([f.indexes[0], f.indexes[1]]))?;
+    let ambiguous = multiple.request(
+        20,
+        "tools/call",
+        json!({"name":"read_document", "arguments":request}),
+    )?;
+    assert_eq!(
+        ambiguous["result"]["structuredContent"]["error"]["code"], "originating_index_required",
+        "{ambiguous}"
+    );
+    let mut narrowed = request;
+    narrowed["index"] = json!(f.indexes[0]);
+    let result = workbench_mcp(&mut multiple, 21, "read_document", &narrowed)?;
+    assert_eq!(result["locations"], expected["locations"]);
+    assert_eq!(result["revision"], expected["revision"]);
+    narrowed["index"] = json!(f.registrations[0].collection);
+    let named = workbench_mcp(&mut multiple, 22, "read_document", &narrowed)?;
+    assert_eq!(named["locations"], expected["locations"]);
+    assert_eq!(named["revision"], expected["revision"]);
+
+    let window = f.resolve(&f.session).await?;
+    let private = native_read(
+        window.as_ref(),
+        "airk_read_document",
+        &json!({"path":"private/policy.md","index":f.indexes[0]}),
+    )
+    .await?;
+    assert_eq!(
+        private["structuredContent"]["error"]["code"], "scope_refused",
+        "{private}"
+    );
+    f.assert_sources_unchanged()?;
+    compare_pdf_document(f).await
+}
+
+async fn compare_pdf_document(f: &Fixture) -> Result<()> {
+    use airk_core::service::JobKind;
+
+    const ORIGINAL: &[u8] = include_bytes!("../../../../fixtures/split/agent_document/policy.pdf");
+    const CASES: &str = include_str!("../../../../fixtures/split/agent_document/contract.json");
+    let path = Path::new(&f.registrations[2].root).join("policy.pdf");
+    fs::write(&path, ORIGINAL)?;
+    let project = f.registrations[2].binding;
+    let resumed = airk_cli::service_runtime::request(
+        &f.control,
+        ControlMethod::Pause {
+            project,
+            paused: false,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(resumed, ControlResponse::Registered { project } if !project.paused),
+        "PDF fixture index did not resume"
+    );
+    publish_job(f, 2, JobKind::Index, [81; 16]).await?;
+    let paused = airk_cli::service_runtime::request(
+        &f.control,
+        ControlMethod::Pause {
+            project,
+            paused: true,
+        },
+    )
+    .await?;
+    ensure!(
+        matches!(paused, ControlResponse::Registered { project } if project.paused),
+        "PDF fixture index did not pause"
+    );
+    let mut mcp = McpSession::start_scope(f, http::Scope::indexes([f.indexes[2]]))?;
+    let cases: Value = serde_json::from_str(CASES)?;
+    let cases = cases["pdf_cases"].as_array().context("PDF cases missing")?;
+    for (offset, case) in cases.iter().enumerate() {
+        let result = workbench_mcp(
+            &mut mcp,
+            2 + offset as u64,
+            "read_document",
+            &case["request"],
+        )?;
+        assert_eq!(result["schema"], "airk.agent.document/1");
+        assert!(
+            result["revision"]
+                .as_str()
+                .is_some_and(|value| value.starts_with("airk-r1:"))
+        );
+        if let Some(expected) = case.get("outcome") {
+            assert_eq!(&result["outcome"], expected);
+            assert_eq!(result["locations"], case["locations"]);
+        } else {
+            assert_eq!(result["outcome"], "found");
+            assert_eq!(result["locations"][0]["location"], case["location"]);
+            assert!(
+                result["locations"][0]["text"]
+                    .as_str()
+                    .context("PDF article text")?
+                    .contains(case["contains"].as_str().context("PDF expected text")?)
+            );
+        }
+    }
+    assert_eq!(fs::read(&path)?, ORIGINAL);
+    Ok(())
+}
+
 pub(super) async fn publish_job(
     fixture: &Fixture,
     index: usize,

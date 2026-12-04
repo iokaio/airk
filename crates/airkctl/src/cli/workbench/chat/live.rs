@@ -60,6 +60,7 @@ const COMMANDS: &str = concat!(
     "/more                Continue the most recent Search page\n",
     "/excerpt <number>    Inspect a returned indexed passage\n",
     "/find <query>        Find code definitions or uses\n",
+    "/read-document <path or JSON>  Read one indexed document\n",
     "/impact <JSON>       Review changed paths or a unified diff\n",
     "/related <JSON>      Read related code\n",
     "/map <JSON>          Read the session map\n",
@@ -366,9 +367,10 @@ impl Chat {
                                 Some("/subagents") => "Sub-agents",
                                 Some("/records" | "/record") => "Records",
                                 Some("/trail") => "Trail",
-                                Some("/search" | "/find" | "/related" | "/more" | "/excerpt") => {
-                                    "Evidence"
-                                }
+                                Some(
+                                    "/search" | "/find" | "/read-document" | "/related" | "/more"
+                                    | "/excerpt",
+                                ) => "Evidence",
                                 Some("/help") => "Help",
                                 _ => "Activity",
                             };
@@ -520,6 +522,13 @@ impl Chat {
             }
 
             "/find" if !arg.is_empty() => self.read_tool(cx, "find_code", "query", arg),
+            "/read-document" if arg.starts_with('{') => {
+                let arguments = serde_json::from_str(arg).map_err(|_| {
+                    owner_error("usage", "Enter the native document argument object.")
+                })?;
+                self.read_args(cx, "read_document", arguments)
+            }
+            "/read-document" if !arg.is_empty() => self.read_tool(cx, "read_document", "path", arg),
             "/impact" | "/related" | "/map" | "/tests" => {
                 use airk_core::workbench_packet::ScreenOperation;
                 let operation = match verb {
