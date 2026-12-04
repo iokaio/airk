@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { digestText } from './digestText';
 import type { ContextItem } from './composeDraft';
 import { nativeRoot, rootKey } from './search';
 
@@ -61,7 +62,7 @@ export function activityExcerpt(text: string): string {
   const observations = lines.filter(line => /^(?:Command:|Exit(?: status:| \d)|Tested |Client reported |Sentinel observations attached:)/i.test(line));
   const summary = observations.some(line => /^Command:/i.test(line)) && observations.some(line => /^Exit/i.test(line))
     ? observations : lines;
-  return summary.slice(0, 5).join('\n').replace(/\b[a-f0-9]{64}\b/gi, hash => hash.slice(0, 12) + '…');
+  return summary.slice(0, 5).join('\n');
 }
 
 type Child<N> = N|string|null;
@@ -72,7 +73,7 @@ export function runReviewComponents<N>(h:View<N>) {
     const {flow,draft,report,log}=options, labels=runLabels[flow];
     const text=log?.evidence.original_text ?? '';
     const witness=log?logAttribution(log,report):undefined;
-    const chip=(label:string,pending=false)=>h('span',{class:'wk-badge '+(pending?'wk-pending':'wk-review-status')},label);
+    const chip=(label:string,pending=false)=>h('span',{class:'wk-badge '+(label==='Failed'?'wk-case-error':pending?'wk-pending':'wk-review-status')},label);
     const row=(name:string,literal:string,expect:'present'|'absent')=>{
       const check=worksheetCheck(options.output.map(item=>item.evidence.original_text),literal,expect);
       return h('li',null,h('strong',null,name),h('div',null,h('code',null,literal||'Select a sentinel'),h('p',null,check.detail)),chip(check.state,check.state!=='Passed'));
@@ -85,9 +86,9 @@ export function runReviewComponents<N>(h:View<N>) {
           draft.followup?h('li',null,h('strong',null,draft.followupLabel || 'Outside this check'),h('span',null,draft.followup),chip('Open',true)):null))
       : h('div',{class:'wk-review-choices wk-review-pair'},
         h('article',{class:'wk-review-choice'},h('h3',null,'Agent report'),chip('Agent statement'),
-          h('p',null,report?.text.split('\n')[0]||'No completed agent reply in this scope.')),
+          h('p',null,...digestText(h,report?.text.split('\n')[0]||'No completed agent reply in this scope.'))),
         h('article',{class:'wk-review-choice wk-wording'},h('h3',null,'Recorded activity'),chip(witness||labels.log),
-          h('p',{class:'wk-run-log'},text ? activityExcerpt(text):'Select an indexed log.'),
+          h('p',{class:'wk-run-log'},...digestText(h,text ? activityExcerpt(text):'Select an indexed log.')),
           log?h('details',null,h('summary',null,labels.log),h('pre',null,text)):null)),
       !worksheet?h('div',{class:'wk-review-note'},h('span',{class:'wk-eyebrow'},flow==='patch'?'Developer disposition':'QA disposition'),
         h('h3',null,labels.disposition),draft.followup ? chip(flow==='patch'?'Consumer check open':'Verification pending',true):null,

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { digestText } from './digestText';
+
 /** Draft material comes from the reviewer. Source identity stays on the selected context item. */
 export type ReviewFlow = 'architecture' | 'wording';
 export type ReviewStep = 'draft' | 'decision';
@@ -74,7 +76,7 @@ export function editorialComponents<N>(h:View<N>) {
       h('div',{class:'wk-review-controls'},options.action,options.status ? h('span',{class:'wk-badge wk-review-status'},options.status) : null,options.editor),options.feedback);
   }
   function ConversationMessage(role:'user'|'assistant', text:string, agent:string) {
-    return h('article',{class:role==='user'?'wk-chat-message wk-chat-user':'wk-chat-message'},h('strong',null,role==='user'?'You':agent+' · agent statement'),h('p',role==='assistant'?{role:'log','aria-label':'Agent reply'}:null,text));
+    return h('article',{class:role==='user'?'wk-chat-message wk-chat-user':'wk-chat-message'},h('strong',null,role==='user'?'You':agent+' · agent statement'),h('p',role==='assistant'?{role:'log','aria-label':'Agent reply'}:null,...(role==='assistant'?digestText(h,text):[text])));
   }
   return {Review,ConversationMessage};
 }

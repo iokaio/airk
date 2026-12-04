@@ -552,3 +552,7 @@ The web fixture submits the header query before Payments spec has a publication,
 [run-view]: ../../packages/ui/src/workbench/runReview.ts
 
 The [paired captures](design/ui-review/parity/README.md) show the running Workbench. The [recording follow-up](known-issues.md) covers native qualification of Python unittest and successful pytest counts.
+
+### Workbench web · witnessed case acceptance
+
+In board 11, the reviewer opens one run, supplies the independently reviewed build and fixture hashes, selects the indexed fixture and names both output checks. The browser shows the native refusal for a different build or missing run. A qualified case saves through the decision 59 project operation. The saved Decision reopens with its recorded author and availability. Reading its note and linked receipt takes separate actions under decision 21. Decision 60 supplies the declared revision, checked output and assertion outcomes. [Browser review](../../packages/admin/src/CaseReview.tsx) · [Board 11 comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png)

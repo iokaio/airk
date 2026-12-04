@@ -29,3 +29,12 @@ The project tree projects host-supplied nodes into the shared shell. Hosts bind 
 
 
 The graphical run-review components present indexed logs, candidate files, worksheet observations and review dispositions. Positive sentinel matches describe the selected output passage. The Client reported badge requires a completed reply in the same project and working root with an explicit `Run log: <source-relative path> · SHA-256 <file hash>` reference. Other files retain their Indexed source label. The browser host owns draft selection and dispatches saves to the same native project disposition operation as the CLI and editor.
+
+
+In the QA role, choose **Review a witnessed case**. Open a run returned by
+`airk case run`, select the indexed fixture from context and enter the expected
+build and fixture SHA-256 values and both literals. **Check this case** asks the
+native witness to qualify that selection. **Accept this case** saves a Decision
+for that run and records the name supplied by the reviewer. From Local records,
+**Reopen a QA Decision** shows the recorded author and availability. Open the
+note or linked receipt to inspect its contents. [Case contract](../../../../crates/airk-core/src/workbench_records/CASE_WITNESS_CONTRACT.md)

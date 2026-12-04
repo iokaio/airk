@@ -11,6 +11,7 @@ import { array, fields, relativePath, rootWriteAccess, type WriteAccess } from '
 import { browserPath, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
+import { CaseReview } from './CaseReview';
 import { BrowserComposer } from './BrowserComposer';
 import { RunEvidenceReview } from './RunEvidenceReview';
 import { runLabels, type RunFlow, type TurnReport } from '../../ui/src/workbench/runReview';
@@ -73,6 +74,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const [command, issue] = useState<SearchCommand>();
   const [selection, setSelection] = useState<SelectionCoverage>();
   const [role, setRole] = useState('');
+  const [caseOpen, setCaseOpen] = useState(false);
+  const [caseActivity, setCaseActivity] = useState<JSX.Element>();
   const [review,setReview] = useState<{flow:ReviewFlow;step:ReviewStep}>();
   const [runFlow,setRunFlow] = useState<RunFlow>();
   const [turnReport,setTurnReport] = useState<TurnReport>();
@@ -115,6 +118,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       sequence.current++;
       loads.current.clear();
       setSelection(undefined);
+      setCaseOpen(false);setCaseActivity(undefined);
       setPages({});
       setSource(undefined);
       setPacket(undefined);
@@ -137,7 +141,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
     return () => window.removeEventListener('keydown', focus);
   }, []);
   function go(item: Destination, query?: string) {
-    setPacket(undefined);showReview(false);
+    setPacket(undefined);showReview(false);setCaseOpen(false);
     if (item === 'Indexes') { props.showIndexes(); return; }
     const path = destinationPath(project.id,item);
     if (path !== window.location.pathname) {
@@ -229,12 +233,13 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const effective = route.view === 'records' && selected !== 'Query records' ? 'Local records'
     : route.view === 'compose' ? 'Conversation' : selected;
   const [pageTitle,subtitle] = packet ? ['Review the evidence going to the agent','Inspect the frozen attachment and its digest before choosing Send.'] : titles[effective];
-  const activeRun = !packet && reviewVisible && runFlow && route.view==='search' && !props.setup ? runLabels[runFlow] : undefined;
-  const activeReview = activeRun ?? (!packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined);
-  const destination = activeRun?.rail ?? (activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective);
+  const activeCase = caseOpen && !packet && !props.setup && route.view!=='compose';
+  const activeRun = !activeCase && !packet && reviewVisible && runFlow && route.view==='search' && !props.setup ? runLabels[runFlow] : undefined;
+  const activeReview = activeRun ?? (!activeCase && !packet && reviewVisible && review && route.view==='search' && !props.setup ? reviewLabels(review.flow,review.step) : undefined);
+  const destination = activeCase ? 'Change reports' : activeRun?.rail ?? (activeReview && review ? (review.flow==='wording' && review.step==='decision' ? 'Change reports' : 'Conflicts') : effective);
   const ownerName = reviewOwner.split(' · ')[0].trim();
-  const visibleSelection = !activeReview && !packet && effective === 'Search' && !props.setup ? selection : undefined;
-  const title = visibleSelection ? 'Find the definition behind the code' : activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
+  const visibleSelection = !activeCase && !activeReview && !packet && effective === 'Search' && !props.setup ? selection : undefined;
+  const title = activeCase ? 'Reopen the receipt and sign off the tested case' : visibleSelection ? 'Find the definition behind the code' : activeReview ? activeReview.page + (review?.flow==='architecture' && review.step==='decision' && ownerName ? ' for '+ownerName : '') : !packet && effective==='Search' && role ? 'Search the index and add results to the context' : pageTitle;
   const valid = project.revision !== null && project.state !== 'unindexed';
   const content = <>
     {props.setup}
@@ -252,16 +257,19 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
           })}</section></>}
       {runFlow && <div class="wk-review-work" hidden={!activeRun}><RunEvidenceReview key={props.scopeKey+runFlow} flow={runFlow} project={project} items={props.items}
         report={turnReport?.scope===props.scopeKey?turnReport:undefined} add={props.onContext} update={props.updateItem} search={()=>go('Search')}/></div>}
+      {activeCase && <CaseReview key={props.scopeKey} project={project} items={props.items} search={()=>go('Search')}
+        report={setCaseActivity} add={props.onContext} update={props.updateItem}/>}
       {review && <div class="wk-review-work" hidden={!activeReview}><EditorialReview key={props.scopeKey+review.flow} project={project} flow={review.flow}
         step={review.step} ownerChanged={setReviewOwner} items={props.items} update={props.updateItem} add={props.onContext} search={()=>go('Search')}
         next={()=>openReview(review.flow,'decision')}/></div>}
-      <div hidden={!!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
+      <div hidden={activeCase || !!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeCase && !activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
           onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} onChatContext={props.onContext}/>
         {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
         {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>
           <button type="button" data-run-open="hold" onClick={()=>openRun('hold')}>Review retest activity</button></div>}
+        {role==='QA' && <button type="button" class="wk-review-launch" data-case-action="launch" onClick={()=>setCaseOpen(true)}>Review a witnessed case →</button>}
         {role==='Writer' && <button type="button" class="wk-review-launch" onClick={()=>openReview('wording',review?.flow==='wording'?review.step:'draft')}>Review guide wording →</button>}
       </PageVisible.Provider></div>
       {!activeReview && !packet && selected === 'Conflicts' && !props.setup && <>{workbench.Card(project.name + ' / unresolved claims',
@@ -285,20 +293,21 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
           claim ? rootLabel(claim)+' · indexed' : undefined)}
         <button type="button" class="wk-review-launch" onClick={()=>openReview('architecture',review?.flow==='architecture'?review.step:'draft')}>Compare remedies →</button>
       </>}
-      {route.view === 'records' && !props.setup && <ProjectRecords project={project} items={props.items} bookmark={route.record}/>}
+      {route.view === 'records' && !activeCase && !props.setup && <><ProjectRecords project={project} items={props.items} bookmark={route.record}/>
+        <button type="button" class="wk-review-launch" onClick={()=>setCaseOpen(true)}>Reopen a QA Decision →</button></>}
     </> : <section class="wk-card"><h2>Index setup</h2><p>This project has no readable index.</p>
       <button type="button" onClick={()=>props.showIndexes()}>Open Index Library</button></section>}
     {source && workbench.Source(source.title,<details open><summary>Indexed file details</summary><pre>{source.text}</pre></details>,
       <button onClick={()=>setSource(undefined)}>Close source</button>)}
   </>;
   return <>{workbench.Shell({
-    notice:props.notice,project:project.name,destination,tree,title,subtitle:visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
+    notice:props.notice,project:project.name,destination,tree,title,subtitle:activeCase ? 'Open the witnessed output and record a decision for this build and fixture.' : visibleSelection ? 'The header search runs locally. See which project indexes were searched.' : activeReview?.subtitle ?? subtitle,projectTools:props.projectTools,link:item=>destinationPath(project.id,item),onNavigate:go,
     switchProject:<a href={PICKER}>Switch workspace</a>,
     search:<input type="search" aria-label="Global project search" placeholder="Search code and documents in every root…"
       ref={globalInput} value={globalQuery} onInput={event=>setGlobalQuery(event.currentTarget.value)}
       onKeyDown={event=>{if(event.key==='Enter' && globalQuery.trim())go('Search',globalQuery.trim());}}/>,
     content,conversation:<div hidden={!valid || !!props.setup}><BrowserComposer key={route.view==='compose' ? route.record ?? 'current' : 'current'}
-      reportTurn={setTurnReport} localSelection={visibleSelection} reviewSummary={review && activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
+      reportTurn={setTurnReport} caseActivity={activeCase ? caseActivity : undefined} localSelection={visibleSelection} reviewSummary={review && activeReview && reviewOwner ? (review?.flow==='architecture'?'Decision owner · ':'Evidence note · ')+reviewOwner : undefined}
       editSelection={editSelection} scopeKey={props.scopeKey} project={project} reportAccess={setAccess} inspectPacket={(value,prompt)=>setPacket(value?{value,prompt:prompt??''}:undefined)} packetOpen={!!packet} attachSource={()=>go('Search')} conversationId={route.view==='compose'?route.record:undefined} visible={valid && !props.setup} items={props.items} onContext={props.updateItem}/></div>,
   })}</>;
 }

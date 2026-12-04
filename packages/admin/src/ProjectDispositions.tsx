@@ -18,7 +18,7 @@ export async function projectDisposition(project: string, request: ProjectDispos
     case 'expired':
       return reply;
     case 'recording_off':
-      if (request.request.action === 'save') return reply;
+      if (request.request.action === 'save' || request.request.action === 'accept_case') return reply;
       break;
     case 'found':
       if (reply.id === request.id && request.request.action === 'reopen') return reply;
@@ -26,7 +26,27 @@ export async function projectDisposition(project: string, request: ProjectDispos
     case 'saved':
       if (reply.id === request.id && request.request.action === 'save') return reply;
       break;
+    case 'case_unavailable':
+      if (['read_case_run','qualify_case','accept_case','reopen_case','read_case_detail'].includes(request.request.action)) return reply;
+      break;
+    case 'case_qualified':
+      if (request.request.action === 'qualify_case' && reply.run_id === request.request.run_id) return reply;
+      break;
+    case 'case_accepted':
+      if (request.request.action === 'accept_case' && reply.id === request.id && reply.run_id === request.request.run_id) return reply;
+      break;
+    case 'case_found':
+      if (request.request.action === 'reopen_case' && reply.id === request.id && recordId(reply.evidence_id)) return reply;
+      break;
+    case 'case_run_detail':
+      if (reply.receipt.project_id === project && reply.receipt.fixture.index_id === request.index_id && recordId(reply.run_id)
+          && ((request.request.action === 'read_case_run' && reply.run_id === request.request.run_id)
+          || (request.request.action === 'read_case_detail' && request.request.record_id !== request.id))) return reply;
+      break;
     case 'note_detail':
+      if (request.request.action === 'read_case_detail' && request.request.record_id === request.id && reply.id === request.id) return reply;
+      if (request.request.action === 'read_detail' && reply.id === request.request.record_id) return reply;
+      break;
     case 'evidence_detail':
       if (request.request.action === 'read_detail' && reply.id === request.request.record_id) return reply;
       break;

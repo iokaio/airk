@@ -264,7 +264,12 @@ async function publishFixtureIndex(name) {
   assert.equal(response.output.kind,'ok',JSON.stringify(response.output));
   assert.equal(response.input.enqueue.kind,'index');
   await read('[...'+panel+'.querySelectorAll("button")].find(x=>x.textContent==="Progress").click()');
-  await until(panel+'?.querySelector(".progress-panel .summary dd")?.textContent.includes("Idle")');
+  const job=response.output.envelope.result.job;
+  assert.ok(job?.id,'Expected the submitted index job');
+  const progress=panel+'?.querySelector(".progress-panel .complete details pre")?.textContent';
+  await until('(()=>{const text='+progress+';if(!text)return false;const job=JSON.parse(text).envelope?.result?.observation?.job;return job?.id==='+q(job.id)+' && ["succeeded","failed","canceled"].includes(job.state)})()');
+  const observation=JSON.parse(await read(progress)).envelope.result.observation;
+  assert.equal(observation.job.state,'succeeded','Index publication failed: '+JSON.stringify(observation));
   await click('[data-help-action=return-to-project]');
 }
 async function indexedSource(name,query,file,kind) {
@@ -317,7 +322,10 @@ async function runEvidenceBoard(flow,code) {
   assert.ok(report && report.includes(patch?'six exporter checks':worksheet?'BLUE HARBOR':'exit 0'),'Expected the isolated client reply for '+flow);
   if(patch) {
     const actual=await readFile(path.join(fixtureRoot,'source3/reviews/exporter-tests.txt'),'utf8');
-    assert.ok(report.includes(createHash('sha256').update(actual).digest('hex')));
+    const digest=createHash('sha256').update(actual).digest('hex');
+    const compact=await read('[...document.querySelectorAll("[aria-label=\\"Agent reply\\"] code")].find(x=>x.title==='+q(digest)+')?.textContent');
+    assert.equal(compact,digest.slice(0,12)+'…');
+    assert.ok(!report.includes(digest));
     assert.equal(actual.match(/ \.\.\. ok$/gm)?.length,6);
     await navigation('Indexes');
     const row='[...document.querySelectorAll("[aria-label=\\"Index setup\\"] li")].find(row=>row.querySelector("strong")?.textContent==="Exporter")';
@@ -343,11 +351,20 @@ async function runEvidenceBoard(flow,code) {
   await input('[data-help-action=message]',patch?'Ask about the importer check.':worksheet?'Compare the governing passage with this worksheet.':'Capture the build, fixture and both sentinel observations from the generated DOCX.');
   const body=await read('document.querySelector(".wk-run-review").innerText');
   if(patch){assert.ok(body.includes('Client reported') && body.includes('6 passed') && body.includes('Candidate') && body.includes('Consumer check open'),body);assert.ok(!body.includes('Typed receipt'));}
-  if(worksheet){assert.ok(body.includes('Passed') && body.includes('Failed'),body);await click('[data-run-action=worksheet]');await until('document.querySelector(".wk-inspector")?.innerText.includes("AMBER LANTERN")');
+  if(worksheet){assert.ok(body.includes('Passed') && body.includes('Failed'),body);
+    assert.equal(await read('document.querySelector(".wk-worksheet .wk-case-error")?.textContent'),'Failed');await click('[data-run-action=worksheet]');await until('document.querySelector(".wk-inspector")?.innerText.includes("AMBER LANTERN")');
     await click('[data-run-action=worksheet]');}
   if(!worksheet)assert.equal(await read(selector('[data-run-action='+flow+']')+'.disabled'),false);
   await refreshWitnessedActivity();
   await capture(code+'-web',true);
+  if(patch){
+    const logDigests=await read('[...document.querySelectorAll(".wk-run-log code")].map(x=>[x.textContent,x.title])');
+    assert.ok(logDigests.length && logDigests.every(([short,full])=>/^[a-f0-9]{64}$/i.test(full) && short===full.slice(0,12)+'…'));
+    // Exercise a trail taller than its viewport after preserving the accepted capture.
+    await read('document.querySelector(".wk-inline-activity").style.minHeight="150vh"');
+    await until('(()=>{const block=document.querySelector(".wk-inline-activity").getBoundingClientRect(),body=document.querySelector(".wk-agent-body").getBoundingClientRect();return block.bottom>body.bottom && block.top>=body.top-1 && block.top<body.top+2})()');
+    await read('document.querySelector(".wk-inline-activity").style.removeProperty("min-height")');
+  }
   if(!worksheet){
     await click('[data-run-action='+flow+']');
     await until('document.querySelector(".wk-run-review [role=status]")');
@@ -366,10 +383,60 @@ async function runEvidenceBoard(flow,code) {
     await until(selector(form)+'?.innerText.includes('+q(draft.followup)+')');
   }
 }
+async function qaCase() {
+  const run=JSON.parse(process.env.AIRK_UI_REVIEW_CASE);
+  assert.match(run.run,/^[0-9a-f]{32}$/);
+  for(const sha of [run.build,run.fixture]) assert.match(sha,/^[0-9a-f]{64}$/);
+  const field=key=>'[data-case-field="'+key+'"]', action=key=>'[data-case-action="'+key+'"]';
+  await projectPage(manuscript);
+  await configureClient('codex',2,'Qa');
+  await useRole('QA');
+  await addSource('two-scene fixture','fixtures/two-scene.fixture.json');
+  await click(action('launch'));
+  await input(field('index'),run.index,'change');
+  await input(field('run'),'f'.repeat(32));
+  await click(action('open'));
+  await until('document.querySelector("[data-case-status]")?.textContent.includes("No witnessed run")');
+  assert.ok(await read(selector(action('accept'))+'.disabled'));
+  await input(field('run'),run.run);
+  await click(action('open'));
+  await until(selector(field('source')));
+  const selected=await read('[...'+selector(field('source'))+'.options].find(x=>x.textContent.includes("fixtures/two-scene.fixture.json"))?.value');
+  assert.ok(selected,'Missing indexed test fixture');
+  await input(field('source'),selected,'change');
+  await input(field('build'),'e'.repeat(64)); await input(field('fixture'),run.fixture);
+  await input(field('present'),'BLUE HARBOR'); await input(field('absent'),'AMBER LANTERN');
+  await input(field('author'),'Local QA');
+  const note='This build and fixture cover Manuscript DOCX. Archive has a separate exporter and remains open.';
+  await input(field('note'),note);
+  await click(action('qualify'));
+  await until('document.querySelector("[data-case-status]")?.textContent.includes("differs from the selected build")');
+  assert.ok(await read(selector(action('accept'))+'.disabled'));
+  await input(field('build'),run.build); await click(action('qualify'));
+  await until('!'+selector(action('accept'))+'.disabled');
+  await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Tool activity").click()');
+  assert.deepEqual(await read('[...document.querySelectorAll(".wk-case-result code")].map(x=>x.textContent)'),['BLUE HARBOR','AMBER LANTERN']);
+  assert.deepEqual(await read('[...document.querySelectorAll(".wk-case-result .wk-badge")].map(x=>x.textContent)'),['Found','Absent']);
+  await capture('11-qa-reopen-receipt-web');
+  await click(action('accept'));
+  await until('document.querySelector("[data-case-status]")?.textContent.includes("Case accepted")');
+  await click(action('edit')); await click(action('reopen'));
+  await until('document.querySelector(".wk-case-summary")?.textContent.includes("Recorded by Local QA")');
+  assert.equal(await read('document.querySelector(".wk-case").textContent.includes('+q(note)+')'),false);
+  assert.equal(await read('!!document.querySelector(".wk-case-observations")'),false);
+  const detail=label=>'[...document.querySelectorAll(".wk-case-summary button")].find(x=>x.textContent==='+q(label)+').click()';
+  await read(detail('Show saved note'));
+  await until('document.querySelector(".wk-case-note")?.textContent==='+q(note));
+  await read(detail('Open linked receipt'));
+  await until('document.querySelector(".wk-case-observations")');
+  assert.equal(await read('!!document.querySelector(".wk-case-note")'),false);
+}
+
 const scenarios = [
   ['07',()=>runEvidenceBoard('patch','07-developer-review-patch')],
   ['08',()=>runEvidenceBoard('worksheet','08-qa-reopen-old-run')],
   ['10',()=>runEvidenceBoard('hold','10-qa-hold-signoff')],
+  ['11',qaCase],
   ['04',searchSelection],
   ['02',()=>editorialBoard('architecture','draft','02-architect-compare-remedies')],
   ['03',()=>editorialBoard('architecture','decision','03-architect-record-recommendation')],

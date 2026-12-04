@@ -296,3 +296,17 @@
 .wk-run-review .wk-review-choice h3,.wk-run-review .wk-review-note h3 {font-size:20px}
 .wk-run-review[data-flow="worksheet"] {border-top:1px solid var(--wk-edge);min-height:585px}
 @media(min-width:1101px){.wk-columns:has(.wk-review-work:not([hidden]) .wk-run-review[data-flow="worksheet"]){grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}}
+.wk-case-output,.wk-case-result {display:flex;align-items:center;justify-content:space-between;gap:15px}
+.wk-case-output {margin:35px 0;padding-right:9%}
+.wk-case-output code,.wk-case-result small {display:block;margin-top:7px;overflow-wrap:anywhere}
+.wk-case-result {background:#f2f7f5;border:1px solid var(--wk-edge);border-radius:9px;margin:9px 0;padding:16px 20px}
+.wk-case-result small {color:var(--wk-muted)}
+.wk-case-result.wk-case-failed {background:#fdf0ef}
+.wk-shell .wk-case-error {background:#f8dddd;color:#932d2e}
+.wk-case-coverage {margin:26px 0}
+.wk-case-coverage p,.wk-case-note {overflow-wrap:anywhere;white-space:pre-wrap}
+.wk-case .wk-review-controls {margin:24px 0 9px}
+.wk-case-hashes dd {overflow-wrap:anywhere}
+.wk-case-activity article {margin:12px 0 22px}
+.wk-case-activity article:first-child {background:#f3f1fc;padding:12px;border-radius:8px}
+.wk-case-activity strong {font-size:14px}

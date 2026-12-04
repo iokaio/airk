@@ -714,3 +714,10 @@ Board 07 uses an indexed log of the actual Python unittest command. The fixture 
 Boards 08 and 10 distinguish the indexed earlier worksheet and actual output passage from a later exit-zero report. A positive text match can establish presence in the earlier output. An excerpt cannot establish absence from the whole file. Saving the hold uses the scoped native disposition operation under decisions 57 and 58. Checking or saving either review starts no agent.
 
 The isolated web journeys saved and reopened the patch offer with three citations and the QA hold with two. The worksheet opened both indexed DOCX passages from the same publication. Each captured turn showed its frozen context and three actual witness rows with the composer and footer in view. The exporter indexing job runs in its own disposable service. The three comparison images passed the rendered-text and Windows OCR privacy checks. Security review covers BrowserComposer, BrowserWorkbench, WorkbenchSearchScreen, RunEvidenceReview and the shared runReview projection, plus the test-only client and I4 capture harness.
+
+### Workbench web · witnessed QA acceptance
+
+Board 11 runs the fixture's patched Manuscript DOCX writer under the installed Windows I4 case witness. The browser refuses an unknown run and a different executable, qualifies both sentinel checks against that run's output, saves the Decision and reopens its note and linked receipt separately. The reviewer accepted the web comparison. Security review covers the project disposition adapter, case view, receipt display and isolated installed producer fixture. [Comparison](design/ui-review/parity/11-qa-reopen-receipt-web.png) · [Decisions 21, 59 and 60](decisions.md)
+
+
+The earlier QA worksheet now distinguishes a failed assertion with a red status chip. Compact agent and indexed-log SHA-256 values retain the full digest in a focusable tooltip. The report projection admits only a completed non-Help click in the same scope, and long turn activity keeps its header and disclosure notices in view.

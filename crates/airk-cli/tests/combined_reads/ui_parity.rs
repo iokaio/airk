@@ -136,6 +136,16 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     let service = install.start()?;
     let result = (|| -> Result<()> {
         let installed = service.installation();
+        let case = if boards.is_empty() || boards.split(',').any(|board| board == "11") {
+            Some(common::block_on(super::ui_case::witness(
+                &fixture,
+                installed,
+                &repo,
+                projects[0].0,
+            ))?)
+        } else {
+            None
+        };
         let mut helpers = Vec::new();
         for (n, (id, _)) in projects.iter().enumerate() {
             if !boards.is_empty()
@@ -194,6 +204,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             .arg(fixture.owner.path())
             .arg(installed.control.parent().context("fixture install")?)
             .env("AIRK_UI_REVIEW_BOARDS", boards)
+            .env("AIRK_UI_REVIEW_CASE", serde_json::to_string(&case)?)
             .env("AIRK_UI_REVIEW_ENTRY", entry)
             .status()?;
         ensure!(status.success(), "Role capture failed with {status}");

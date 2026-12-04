@@ -31,6 +31,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod project_disposition;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod ui_case;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_parity;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_review;

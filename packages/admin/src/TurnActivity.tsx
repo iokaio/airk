@@ -73,8 +73,9 @@ export function TurnActivity({project,address,refresh,controls,packet}:{
     if (!activity || !body || (!page && !notice)) return;
     const showActivity = () => {
       if (!follow.current) return;
-      const hidden = activity.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom;
-      if (hidden > 0) body.scrollTop += Math.ceil(hidden);
+      const trail = activity.getBoundingClientRect(), viewport = body.getBoundingClientRect();
+      const distance = Math.min(Math.ceil(trail.bottom - viewport.bottom), Math.floor(trail.top - viewport.top));
+      if (distance > 0) body.scrollTop += distance;
     };
     showActivity();
     const observer = new ResizeObserver(showActivity);

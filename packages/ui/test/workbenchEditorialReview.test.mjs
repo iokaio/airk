@@ -179,3 +179,9 @@ test('recorded activity keeps the actual command, exit, reported read and missin
   assert.equal(activityExcerpt(log.join('\n')),[log[1],log[2],log[3],log[5]].join('\n'));
   assert.equal(activityExcerpt('Unstructured log\nwith two lines'),'Unstructured log\nwith two lines');
 });
+test('an assistant digest keeps its complete mixed-case value available for inspection',()=>{
+  const digest='aBc12345'.repeat(8), sentence='Checked '+digest+'; keep the record.';
+  const [,content]=ConversationMessage('assistant',sentence,'Agent A').children;
+  assert.deepEqual(content.children,['Checked ',{tag:'code',props:{title:digest,tabIndex:0},children:['aBc12345aBc1…']},'; keep the record.']);
+  assert.equal(ConversationMessage('user',sentence,'').children[1].children[0],sentence);
+});

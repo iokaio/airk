@@ -1893,6 +1893,95 @@ fn exporter_test_log() -> String {
     )
 }
 
+#[cfg(all(windows, debug_assertions))]
+#[test]
+#[ignore = "invoked only as the installed role fixture CLI"]
+fn role_case_producer() -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    let installed_image = std::env::current_exe()?.canonicalize()?;
+    let state = PathBuf::from(
+        std::env::var_os("AIRK_TEST_SCOPE_BROWSER_CONTROL")
+            .context("private case fixture state")?,
+    );
+    let root = state.parent().context("I4 install root")?;
+    let root = airk_process::user_folders::select_i4_fixture_root(root, |root| {
+        let control = root.join("state");
+        let discover = || {
+            crate::install::read(
+                &root.join("install-pointer/current.json"),
+                |signing, images| {
+                    airk_ipc::install_reader::verify_i4_fixture_images(root, signing, images)
+                        .map_err(|error| ("installation_unverified".into(), error.to_string()))
+                },
+            )
+        };
+        let crate::install::Discovery::Verified(verified) = discover() else {
+            anyhow::bail!("unverified case fixture installation");
+        };
+        ensure!(
+            verified.airkctl.canonicalize()? == installed_image
+                && Path::new(&verified.record.locations.state).canonicalize()?
+                    == control.canonicalize()?,
+            "unexpected case fixture image or state"
+        );
+        Ok(root.to_owned())
+    })?;
+    let control = root.join("state");
+    let mut input = std::fs::File::open(root.join("tmp/role-case-input.json"))?;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let pointer = root.join("install-pointer/current.json");
+    let owner = root.to_owned();
+    let status = crate::install::with_fixture_discovery(
+        move || {
+            crate::install::read(&pointer, |signing, images| {
+                airk_ipc::install_reader::verify_i4_fixture_images(&owner, signing, images)
+                    .map_err(|error| ("installation_unverified".into(), error.to_string()))
+            })
+        },
+        || {
+            let mut io = crate::cli::Io {
+                stdin: &mut input,
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: true,
+                read_attempt: None,
+                window: None,
+            };
+            crate::cli::run(
+                [
+                    "airk",
+                    "--service-runtime-dir",
+                    control.to_str().unwrap(),
+                    "--output",
+                    "json",
+                    "case",
+                    "run",
+                ]
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+                &mut io,
+            )
+        },
+    );
+    ensure!(
+        status == 0,
+        "case run refused: {}",
+        String::from_utf8_lossy(&stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&stdout)?;
+    ensure!(
+        receipt["status"] == "recorded",
+        "case run did not return a recording"
+    );
+    std::fs::write(
+        root.join("tmp/role-case-run.json"),
+        serde_json::to_vec(&receipt)?,
+    )?;
+    Ok(())
+}
+
 #[test]
 #[ignore = "launched by the live Scope management fixture"]
 fn scope_owner_subprocess() -> anyhow::Result<()> {

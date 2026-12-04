@@ -101,7 +101,7 @@ export function BrowserComposer(props: {
   scopeKey?: string; project: KnownSpace; conversationId?: string; visible: boolean; items: ContextItem[]; onContext(item: ContextItem): void;
   reportTurn?(report?: import('../../ui/src/workbench/runReview').TurnReport):void;
   localSelection?: import('../../ui/src/workbench/roleReview').SelectionCoverage;
-  reportAccess?(value:WriteAccess):void; attachSource?():void; reviewSummary?:string;
+  reportAccess?(value:WriteAccess):void; attachSource?():void; reviewSummary?:string; caseActivity?:JSX.Element;
   inspectPacket?(value: BrowserPreview | undefined, prompt?: string):void; packetOpen?:boolean; editSelection?:number;
 }): JSX.Element {
   const { project, items } = props;
@@ -111,7 +111,7 @@ export function BrowserComposer(props: {
   const [history, setHistory] = useState<HistoryDraft[]>([]);
   const sentPrompt = useRef('');
   const sentAgent = useRef('Agent');
-  const sentFolder = useRef<string>();
+  const sentWork = useRef<{click:string;folder:string}>();
   const sentPacket = useRef<FrozenContext>();
   const historyScope = useRef<string>();
   const selectedScope = props.scopeKey ?? JSON.stringify([project.id,project.namespace,project.revision,project.state,project.members,project.truncated]);
@@ -177,9 +177,9 @@ export function BrowserComposer(props: {
 
   useLayoutEffect(() => {
     const turn = transcript.turn;
-    const completed = turn?.phase==='terminal' && turn.terminal_kind==='completed' && !transcript.gap && address && turn.receipt.click_id===address.click_id
+    const completed = turn && sentWork.current?.click===turn.receipt.click_id && turn.phase==='terminal' && turn.terminal_kind==='completed' && !transcript.gap && address && turn.receipt.click_id===address.click_id
       && turn.receipt.conversation_id===address.conversation_id && historyScope.current===selectedScope && transcript.text;
-    props.reportTurn?.(completed ? {scope:selectedScope,click:address.click_id,text:transcript.text,agent:sentAgent.current,root:reportRoot(project.members,sentFolder.current)} : undefined);
+    props.reportTurn?.(completed ? {scope:selectedScope,click:address.click_id,text:transcript.text,agent:sentAgent.current,root:reportRoot(project.members,sentWork.current?.folder)} : undefined);
     return () => props.reportTurn?.(undefined);
   },[phase,address,transcript.turn,transcript.gap,transcript.text,selectedScope,project.members,props.reportTurn]);
 
@@ -199,7 +199,7 @@ export function BrowserComposer(props: {
     setCurating(false);
     historyScope.current = undefined;
     sentPacket.current = undefined;
-    sentFolder.current = undefined;
+    sentWork.current = undefined;
     setRecordedClick(undefined);
     sentPrompt.current = '';
     setTranscript(emptyTranscript);
@@ -353,7 +353,7 @@ export function BrowserComposer(props: {
       const sameScope = sendingEpoch === scopeEpoch.current && selectedScope === liveScope.current;
       historyScope.current = sameScope ? selectedScope : undefined;
       sentPacket.current = sameScope ? frozen : undefined;
-      sentFolder.current = sameScope ? workingDirectory : undefined;
+      sentWork.current = sameScope && !helpChat ? {click:exact.click_id,folder:workingDirectory} : undefined;
       sentPrompt.current = sameScope ? prompt : '';
       sentAgent.current = agentDisplayName(client.id);
       setRecordedClick(undefined);
@@ -463,7 +463,8 @@ export function BrowserComposer(props: {
       const {origin} = item.evidence;
       return 'screen_context' in origin ? 'Screen' : project.members.find(member=>member.id===origin.index_id)?.name ?? 'Indexed source';
     })}<details ref={editor} class="wk-edit-context"><summary>Edit context</summary>{contextEditor}</details></div>
-    {tab === 'Tool activity' && !address && <p>No agent has run for this view.</p>}
+    {tab === 'Tool activity' && props.caseActivity}
+    {tab === 'Tool activity' && !props.caseActivity && !address && <p>No agent has run for this view.</p>}
     {address ? <section aria-label="Current turn">
       <h2 class={tab==='Conversation'?'wk-sr':''}>Current turn</h2>
       <p role="status">{transcript.turn ? turnState(transcript.turn) : historyScope.current !== selectedScope ? 'Turn started in a previous scope. Stop is available.' : 'Checking turn status…'}</p>
