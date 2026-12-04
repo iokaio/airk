@@ -203,9 +203,9 @@ class HostedSigningContracts(unittest.TestCase):
                 signing.qualify_signed_runtime(Path("unused"), True, "aarch64-apple-darwin")
         execute.assert_not_called()
 
-    def split_probe_fixture(self, output, schema=3, version="1.8.24"):
+    def split_probe_fixture(self, output, schema=4, version="1.8.24"):
         runtime = output / "runtime"
-        names = ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk")
+        names = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk")
         for name in names:
             (runtime / name).parent.mkdir(parents=True, exist_ok=True)
             (runtime / name).write_bytes(b"inert signed split image " + name.encode())
@@ -244,9 +244,9 @@ class HostedSigningContracts(unittest.TestCase):
                 else:
                     self.assertEqual((report["status"], report["failure_stage"]), ("failed", "signed_airkctl_version"))
 
-    def test_split_version_requires_the_schema_3_pair_descriptor(self):
+    def test_split_version_requires_the_schema_4_pair_descriptor(self):
         with tempfile.TemporaryDirectory() as temporary:
-            _, _, package, spec = self.split_probe_fixture(Path(temporary), schema=2)
+            _, _, package, spec = self.split_probe_fixture(Path(temporary), schema=3)
             with patch.object(signing.importlib.util, "spec_from_file_location", return_value=spec), \
                     patch.object(signing.importlib.util, "module_from_spec", return_value=package), \
                     patch.object(signing.subprocess, "run") as execute:
@@ -257,7 +257,7 @@ class HostedSigningContracts(unittest.TestCase):
     def test_certificate_audit_covers_the_split_nested_airkctl(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            names = ["AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk"]
+            names = ["AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"]
             for name in names:
                 (output / "runtime" / name).parent.mkdir(parents=True, exist_ok=True)
                 (output / "runtime" / name).write_bytes(b"fictional signed bytes")
@@ -265,7 +265,7 @@ class HostedSigningContracts(unittest.TestCase):
                                                              "components": {name: {} for name in names}}), encoding="utf-8")
             with patch.object(signing, "verify_signed_certificate") as verify, patch("builtins.print"):
                 audit = signing.verify_signed_output(output, True, PUBLIC_SHA1)
-            self.assertEqual(audit["signed_paths"], ["runtime/AIRK.app/Contents/MacOS/airk",
+            self.assertEqual(audit["signed_paths"], ["runtime/AIRK.app/Contents/MacOS/airksvc",
                                                      "runtime/AIRK.app/Contents/MacOS/airk", "runtime/AIRK.app"])
             self.assertEqual(verify.call_count, 3)
 

@@ -28,11 +28,16 @@ class Network:
         if request['method'] == 'initialize':
             self.replies[1] = {'result':{'serverInfo':{'name':'airk'}}}
         elif request['method'] == 'tools/call':
-            assert request['params'] == {'name':'status', 'arguments':{'index_ids':['index']}}
-            if self.fixture.barrier:
-                self.fixture.barrier.wait(timeout=5)
-            self.replies[2] = {'result':{'content':[{'type':'text','text':json.dumps(self.fixture.status)}],
-                                         'structuredContent':copy.deepcopy(self.fixture.status)}}
+            self.replies[2] = {'result': self.read_status(request['params']['name'], request['params']['arguments'])}
+    def api_read(self, name, arguments):
+        self.fixture.calls.append('api_read')
+        return self.read_status(name, arguments)
+    def read_status(self, name, arguments):
+        assert name == 'index_status' and arguments == {'index_ids': ['index']}
+        if self.fixture.barrier:
+            self.fixture.barrier.wait(timeout=5)
+        return {'content': [{'type': 'text', 'text': json.dumps(self.fixture.status)}],
+                'structuredContent': copy.deepcopy(self.fixture.status)}
     def receive(self, identifier):
         return self.replies.pop(identifier)
     def close(self):
@@ -41,7 +46,8 @@ class Network:
 class Fixture:
     single_image = catalog_authority = True
     scopes = {'cold':SELECTED}
-    def __init__(self, *, fail_open=False):
+    def __init__(self, *, fail_open=False, split=True):
+        self.cli = 'airk' if split else None
         self.sessions = []; self.calls = []; self.status = copy.deepcopy(STATUS)
         self.fail_open = fail_open
         self.barrier = None
@@ -56,17 +62,20 @@ class Fixture:
 
 class ColdClientsTests(unittest.TestCase):
     def test_both_admission_modes_have_four_parallel_first_reads_and_no_warmup(self):
-        for mode in ('sequential','concurrent'):
-            fixture = Fixture(); fixture.barrier = threading.Barrier(4)
-            result = CLIENTS.cold_first_status(fixture, mode)
-            self.assertEqual(result['clients'], 4)
-            self.assertEqual(len(result['observations']), 4)
-            self.assertEqual(fixture.calls.count('tools/call'), 4)
-            self.assertEqual(set(fixture.calls), {'initialize','notifications/initialized','tools/call'})
-            self.assertEqual(len(fixture.sessions),4)
-            self.assertTrue(all(session.closed for session in fixture.sessions))
-            fixture.rpc.assert_called_once()
-            self.assertEqual(fixture.rpc.call_args.args, ('embedding_status',))
+        for split, read in ((True, 'api_read'), (False, 'tools/call')):
+            for mode in ('sequential', 'concurrent'):
+                with self.subTest(mode=mode, split=split):
+                    fixture = Fixture(split=split)
+                    fixture.barrier = threading.Barrier(4)
+                    result = CLIENTS.cold_first_status(fixture, mode)
+                    self.assertEqual(result['clients'], 4)
+                    self.assertEqual(len(result['observations']), 4)
+                    self.assertEqual(fixture.calls.count(read), 4)
+                    self.assertEqual(set(fixture.calls), {'initialize', 'notifications/initialized', read})
+                    self.assertEqual(len(fixture.sessions), 4)
+                    self.assertTrue(all(session.closed for session in fixture.sessions))
+                    fixture.rpc.assert_called_once()
+                    self.assertEqual(fixture.rpc.call_args.args, ('embedding_status',))
     def test_status_keeps_original_sixty_second_budget_starting_after_admission(self):
         fixture = Fixture(); clock = {"now": 1000}
         original = fixture.open_http
@@ -88,7 +97,7 @@ class ColdClientsTests(unittest.TestCase):
             CLIENTS.cold_first_status(fixture, 'concurrent')
         self.assertEqual(len(fixture.sessions),3)
         self.assertTrue(all(session.closed for session in fixture.sessions))
-        self.assertNotIn('tools/call',fixture.calls)
+        self.assertFalse({'api_read', 'tools/call'} & set(fixture.calls))
     def test_first_status_refuses_widened_scope_indexed_or_unknown_result(self):
         changes = [lambda s:s.pop('read_scope'),
                    lambda s:s['read_scope'].update(source='workspace_default'),

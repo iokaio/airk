@@ -45,7 +45,7 @@ class WorkbenchEvidenceTests(unittest.TestCase):
             owner = root / 'owner'; owner.mkdir()
             cli = runtime / 'airk.exe'; cli.write_bytes(b'inert fixture; never executed')
             node = root / 'node'; node.write_bytes(b'inert node fixture; never executed')
-            (runtime / 'airk-runtime.json').write_text(json.dumps({'schema': 3, 'version': '1.9.0'}))
+            (runtime / 'airk-runtime.json').write_text(json.dumps({'schema': 4, 'version': '1.9.0'}))
             (runtime / 'airk-build.json').write_text(json.dumps({'source': 'original-artifact-source'}))
             report = root / 'report.json'
             events = []
@@ -64,7 +64,7 @@ class WorkbenchEvidenceTests(unittest.TestCase):
                 catalog_authority = True
                 environment = {}
                 def __init__(self, runtime, owner, *, preserve_pair_metadata):
-                    assert preserve_pair_metadata is True, 'Workbench must stage the verified original schema-3 pair'
+                    assert preserve_pair_metadata is True, 'Workbench must stage the verified original schema-4 pair'
                     self.cli = cli; self.control = owner / 'control'
                     self.control.mkdir(); self.projects = {}; self.scopes = {}
                 def __enter__(self): return self

@@ -231,7 +231,7 @@ class SplitTransferTests(unittest.TestCase):
     def test_seal_binds_both_images_and_admin_and_restores_the_exact_pair(self):
         receipt = self.receipt()
         self.assertEqual(receipt["schema"], "airk-ci-runtime/2")
-        self.assertEqual(receipt["airk_sha256"], runtime.package.sha256(self.original / "airk"))
+        self.assertEqual(receipt["airk_sha256"], runtime.package.sha256(self.original / "airksvc"))
         self.assertEqual(receipt["airkctl_sha256"], runtime.package.sha256(self.original / "airk"))
         self.assertEqual(receipt["admin_assets"], {"inventory_sha256": "3" * 64, "bundle_sha256": "4" * 64})
         self.assertEqual(receipt["source"], {"sha256": "1" * 64, "files": 4})
@@ -239,7 +239,7 @@ class SplitTransferTests(unittest.TestCase):
             runtime.restore(self.transfer, self.root / "restored", TARGET)
         self.assertEqual(runtime.package.inventory(self.original), runtime.package.inventory(self.root / "restored"))
         with zipfile.ZipFile(self.transfer / "runtime.zip") as archive:
-            for name in ("airk", "airk"):
+            for name in ("airksvc", "airk"):
                 self.assertEqual((archive.getinfo(name).external_attr >> 16) & 0o777, 0o755)
 
     def test_changed_frontend_or_admin_input_rejects_reuse_before_extraction(self):

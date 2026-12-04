@@ -220,13 +220,13 @@ class PlanTests(unittest.TestCase):
             plan.native_matrix(("unknown-target",))
 
     def test_native_rows_name_the_service_and_cli_images_of_each_split_pair(self):
-        # Reviewed literals: harness steps pass `executable` (airk, the service) and
-        # `airk` (the CLI) from the restored runtime directory.
+        # Reviewed literals: harness steps pass `executable` (airksvc, the service) and
+        # `airkctl` (the airk CLI) from the restored runtime directory.
         expected = {
-            "x86_64-unknown-linux-gnu": ("airk", "airk"),
-            "x86_64-pc-windows-msvc": ("airk.exe", "airk.exe"),
-            "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk"),
-            "x86_64-apple-darwin": ("AIRK.app/Contents/MacOS/airk", "AIRK.app/Contents/MacOS/airk"),
+            "x86_64-unknown-linux-gnu": ("airksvc", "airk"),
+            "x86_64-pc-windows-msvc": ("airksvc.exe", "airk.exe"),
+            "aarch64-apple-darwin": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"),
+            "x86_64-apple-darwin": ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk"),
         }
         self.assertEqual({row["target"]: (row["executable"], row["airkctl"]) for row in plan.NATIVE_ROWS}, expected)
         for row in plan.native_matrix(plan.native_targets("pull_request", False))["include"]:
