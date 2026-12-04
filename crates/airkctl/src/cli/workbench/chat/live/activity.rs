@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display this console's bound click and its canonical, outline-only recording.
+use super::views::PanelLine;
 use super::{
     Chat, Context, ControlResponse, ErrorLine, Panels, Review, WorkbenchTurnPhase,
     WorkbenchTurnSnapshot, append_activity, native_arguments, owner_error, search::SearchBinding,
     show_value,
 };
+use airk_core::workbench_records::{GapKind, reads::TrailReadGapKind};
 use airk_core::{
     agent_assist::receipt::Termination,
     identity::Sha256Digest,
@@ -26,7 +28,9 @@ pub(super) struct TurnActivity {
     snapshot: Box<WorkbenchTurnSnapshot>,
     context: String,
     reply: String,
-    pub rows: String,
+    rows: Vec<PanelLine>,
+    pub revision_notice: Option<&'static str>,
+    observed_page: bool,
     pub notices: String,
 }
 
@@ -36,44 +40,27 @@ impl TurnActivity {
         review: &Review,
         snapshot: &WorkbenchTurnSnapshot,
     ) -> Result<Self, ErrorLine> {
+        chat.check_turn(snapshot)?;
         let receipt = &snapshot.receipt;
-        if receipt.packet_sha256 != review.receipt.packet_sha256
+        if receipt.packet_id != review.receipt.packet_id
+            || receipt.packet_id != review.packet.packet_id()
+            || receipt.packet_sha256 != review.receipt.packet_sha256
+            || receipt.packet_sha256 != review.packet.packet_sha256()
             || receipt.read_scope_id != review.read_binding.scope.selection.scope_identity
+            || receipt.read_scope_id != review.packet.read_scope_id()
         {
             return Err(super::owner_lost());
         }
-        let paths = review
-            .receipt
-            .included_item_ids
-            .iter()
-            .map(|id| {
-                let item = chat
-                    .draft
-                    .evidence
-                    .iter()
-                    .find(|item| &item.id == id)
-                    .ok_or_else(super::owner_lost)?;
-                Ok(match &item.origin {
-                    EvidenceOrigin::Source(source) => source.source_relative_path.as_str(),
-                    EvidenceOrigin::Screen(source) => source.screen_context.operation.tool(),
-                })
-            })
-            .collect::<Result<Vec<_>, ErrorLine>>()?;
+        let context = packet_summary(&review.packet, review.receipt.included_item_ids.len())?;
         Ok(Self {
             binding: review.read_binding.clone(),
             digest: receipt.packet_sha256,
             snapshot: Box::new(snapshot.clone()),
-            context: format!(
-                "Context sent · {} items{}",
-                paths.len(),
-                if paths.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {}", paths.join(", "))
-                }
-            ),
+            context,
+            observed_page: false,
+            revision_notice: None,
             reply: String::new(),
-            rows: String::new(),
+            rows: Vec::new(),
             notices: String::new(),
         })
     }
@@ -92,17 +79,51 @@ impl TurnActivity {
         append_activity(&mut self.reply, &super::safe(text, true));
     }
 
+    fn sent_summary(&self) -> Option<&str> {
+        (matches!(
+            self.snapshot.phase,
+            WorkbenchTurnPhase::Acknowledged
+                | WorkbenchTurnPhase::Streaming
+                | WorkbenchTurnPhase::WaitingForApproval
+        ) || (self.snapshot.phase == WorkbenchTurnPhase::Terminal
+            && self.snapshot.terminal_kind == Some(WorkbenchTerminalKind::Completed)))
+        .then_some(self.context.as_str())
+    }
+
+    pub fn panel_lines(&self) -> Vec<PanelLine> {
+        let mut lines = Vec::new();
+        if let Some(summary) = self.sent_summary() {
+            lines.push(PanelLine::text(summary));
+        }
+        lines.push(PanelLine::text("Recorded tool activity"));
+        if let Some(notice) = self.revision_notice {
+            lines.push(PanelLine::text(notice));
+        }
+        lines.extend(self.rows.iter().cloned());
+        if self.rows.is_empty() {
+            lines.push(PanelLine::text(if self.observed_page {
+                "No recorded activity"
+            } else {
+                "Recording unavailable for this turn"
+            }));
+        }
+        lines
+    }
+
     pub fn panels(&self) -> Panels {
+        let side_lines = self.panel_lines();
         Panels {
             label: "Agent reply",
             body: self.reply.clone(),
-            side: Some(("Recorded tool activity", self.rows.clone())),
+            side: Some(("Turn details", PanelLine::plain(&side_lines))),
+            side_lines,
+            revision_notice: self.revision_notice,
             footer: Some("F2 Run  F3 Full result  F1 Actions  PgUp/PgDn"),
             ..Default::default()
         }
     }
 
-    fn project(&mut self, page: &TrailPage) -> Result<serde_json::Value, ErrorLine> {
+    pub(super) fn project(&mut self, page: &TrailPage) -> Result<serde_json::Value, ErrorLine> {
         let address = self
             .snapshot
             .recording_address
@@ -203,18 +224,37 @@ impl TurnActivity {
                 Observation::Gap => "Some activity could not be recorded".into(),
                 Observation::CaseWitness(_) => return Err(unavailable()),
             };
-            rows.push(format!("{witness}\n{event}"));
-            missing_revision |= row.publication.is_none();
-            if let Some(revision) = row.publication {
-                rows.push(format!("Indexed revision {:.8}", revision.to_string()));
-            }
-            notices.extend(row.gaps.iter().map(|gap| readable(gap.kind)));
+            let summary = match row.publication {
+                Some(revision) => format!("{event} · Indexed revision {:.8}", revision.to_string()),
+                None => {
+                    missing_revision = true;
+                    event
+                }
+            };
+            rows.push(PanelLine::tagged(witness, summary));
+            notices.extend(
+                row.gaps
+                    .iter()
+                    .filter(|gap| gap.kind != GapKind::RevisionUnavailable)
+                    .map(|gap| readable(gap.kind)),
+            );
             raw.push(item);
         }
-        notices.extend(page.gaps.iter().map(|gap| readable(gap.kind)));
-        if missing_revision {
-            notices.insert("revision unavailable".into());
-        }
+        let revision_gap = TrailReadGapKind::Recorded(GapKind::RevisionUnavailable);
+        notices.extend(
+            page.gaps
+                .iter()
+                .filter(|gap| gap.kind != revision_gap)
+                .map(|gap| readable(gap.kind)),
+        );
+        let revision_notice =
+            if !raw.is_empty() && raw.iter().all(|item| item.row.publication.is_none()) {
+                Some("Revision unavailable for this turn")
+            } else if missing_revision || page.gaps.iter().any(|gap| gap.kind == revision_gap) {
+                Some("Some revisions are unavailable")
+            } else {
+                None
+            };
         let withheld: Vec<_> = page
             .unavailable
             .iter()
@@ -239,30 +279,55 @@ impl TurnActivity {
         if page.next_cursor.is_some() {
             notices.insert("More recorded activity available · /turn-activity <cursor>".into());
         }
-        if matches!(
-            self.snapshot.phase,
-            WorkbenchTurnPhase::Acknowledged
-                | WorkbenchTurnPhase::Streaming
-                | WorkbenchTurnPhase::WaitingForApproval
-        ) || matches!(
-            self.snapshot.terminal_kind,
-            Some(WorkbenchTerminalKind::Completed)
-        ) {
-            rows.insert(
-                usize::from(
-                    !rows.is_empty()
-                        && matches!(raw[0].row.event, Observation::CommandLaunch { .. }),
-                ),
-                format!("Workbench · {}", self.context),
-            );
-        }
-        self.rows = rows.join("\n");
+        self.rows = rows;
+        self.observed_page = true;
+        self.revision_notice = revision_notice;
         self.notices = notices.into_iter().collect::<Vec<_>>().join(" · ");
         Ok(
             json!({"click":click,"session":address.session_id,"index":address.index_id,
-            "events":raw,"unavailable":withheld,"next_cursor":page.next_cursor,"disclosures":self.notices}),
+            "packet_summary":self.sent_summary(),"events":raw,"unavailable":withheld,"next_cursor":page.next_cursor,
+            "revision_notice":self.revision_notice,"disclosures":self.notices}),
         )
     }
+}
+
+// Read display labels from the exact reviewed bytes. The next draft can change independently.
+fn packet_summary(packet: &super::TurnRequest, count: usize) -> Result<String, ErrorLine> {
+    let mut names = Vec::new();
+    if !packet.attachment_bytes().is_empty() {
+        let attachment: serde_json::Value =
+            serde_json::from_slice(packet.attachment_bytes()).map_err(|_| super::owner_lost())?;
+        let items = attachment["items"]
+            .as_array()
+            .ok_or_else(super::owner_lost)?;
+        if items.len() != count {
+            return Err(super::owner_lost());
+        }
+        for item in items {
+            let origin: EvidenceOrigin =
+                serde_json::from_value(item["origin"].clone()).map_err(|_| super::owner_lost())?;
+            names.push(match origin {
+                EvidenceOrigin::Source(source) => source
+                    .source_relative_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&source.source_relative_path)
+                    .to_owned(),
+                EvidenceOrigin::Screen(source) => source.screen_context.operation.tool().to_owned(),
+            });
+        }
+    } else if count != 0 {
+        return Err(super::owner_lost());
+    }
+    let suffix = if names.is_empty() {
+        String::new()
+    } else {
+        format!(" · {}", names.join(", "))
+    };
+    let noun = if count == 1 { "item" } else { "items" };
+    Ok(format!(
+        "Sent with this turn · {count} {noun}{suffix} (from the packet receipt)"
+    ))
 }
 
 fn readable(value: impl serde::Serialize) -> String {
@@ -284,6 +349,8 @@ impl Chat {
         let activity = self.turn_activity.as_mut().ok_or_else(unavailable)?;
         activity.rows.clear();
         activity.notices.clear();
+        activity.revision_notice = None;
+        activity.observed_page = false;
         activity.binding.verify(&self.scope.search_binding()?)?;
         let Some(address) = &activity.snapshot.recording_address else {
             activity.notices = "Recording unavailable for this turn".into();

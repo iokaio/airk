@@ -14,6 +14,42 @@ pub(super) struct Panels {
     pub side: Option<(&'static str, String)>,
     pub footer: Option<&'static str>,
     pub choices: Vec<Choice>,
+    pub main_lines: Vec<PanelLine>,
+    pub side_lines: Vec<PanelLine>,
+    pub revision_notice: Option<&'static str>,
+}
+
+#[derive(Clone)]
+pub(super) struct PanelLine {
+    pub badge: Option<&'static str>,
+    pub text: String,
+}
+
+impl PanelLine {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            badge: None,
+            text: text.into(),
+        }
+    }
+
+    pub fn tagged(badge: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            badge: Some(badge),
+            text: text.into(),
+        }
+    }
+
+    pub fn plain(lines: &[Self]) -> String {
+        lines
+            .iter()
+            .map(|line| match line.badge {
+                Some(badge) => format!("{badge} · {}", line.text),
+                None => line.text.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 pub(super) struct Choice {
@@ -49,6 +85,9 @@ impl Panels {
         selected: usize,
     ) -> Screen<'a> {
         let mut screen = Screen::new(view, header, self.label, body);
+        screen.main_lines = &self.main_lines;
+        screen.side_lines = &self.side_lines;
+        screen.revision_notice = self.revision_notice;
         screen.side = self
             .side
             .as_ref()
@@ -142,6 +181,7 @@ impl Panels {
             )),
             choices,
             footer: Some("Up/Down Select  Enter Stage answer  F2 Run  F3 Full result  F1 Actions"),
+            ..Self::default()
         }
     }
 
@@ -193,6 +233,7 @@ impl Panels {
             )),
             choices,
             footer: Some("Up/Down Select  Enter Stage action  F2 Run  F3 Full result  F1 Actions"),
+            ..Self::default()
         }
     }
 
@@ -278,6 +319,7 @@ impl Panels {
             footer: Some(
                 "Up/Down Select  Enter Open  F2 Run  F3 Full result  F1 Actions  PgUp/PgDn",
             ),
+            ..Self::default()
         }
     }
 
@@ -334,6 +376,7 @@ impl Panels {
             footer: Some(
                 "Up/Down Select  Enter Stage pin/restore action  F2 Run  F3 Full result  F1 Actions",
             ),
+            ..Self::default()
         }
     }
 

@@ -58,7 +58,12 @@ def send_turn(run, board, skill, prompt, sources):
     assert [(row["event"]["kind"], row["witness"]["kind"]) for row in rows] == [
         ("command_launch", "workbench_host"), ("agent_statement", "client_stream"), ("command_exit", "workbench_host")]
     assert all(row["turn_id"] == page["click"] for row in rows)
-    assert "Context sent" in activity and "Agent statement recorded" in activity
+    expected = "Sent with this turn · " + str(len(sources)) + (" item" if len(sources) == 1 else " items") + " · "
+    assert page["packet_summary"].startswith(expected) and page["packet_summary"].endswith("(from the packet receipt)")
+    assert all("packet_summary" not in item for item in page["events"])
+    assert "Sent with this turn" in activity and "Agent statement recorded" in activity
+    assert page["revision_notice"] == "Revision unavailable for this turn"
+    assert "revision unavailable" not in page["disclosures"].lower()
     return activity
 
 

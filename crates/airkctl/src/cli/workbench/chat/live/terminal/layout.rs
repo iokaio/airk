@@ -46,6 +46,9 @@ impl Status<'_> {
 pub(in super::super) struct Screen<'a> {
     pub status: Option<Status<'a>>,
     pub qualified_case: Option<(&'a str, &'a [String; 2])>,
+    pub main_lines: &'a [super::super::views::PanelLine],
+    pub side_lines: &'a [super::super::views::PanelLine],
+    pub revision_notice: Option<&'static str>,
     pub published: Option<(usize, usize)>,
     pub results: Option<(&'a super::super::search::SearchPage, usize)>,
     pub title: &'a str,
@@ -67,6 +70,9 @@ impl<'a> Screen<'a> {
             status: None,
             qualified_case: None,
             published: None,
+            main_lines: &[],
+            side_lines: &[],
+            revision_notice: None,
             results: None,
             title,
             scope,
@@ -193,6 +199,9 @@ pub(super) fn frame(
     }
     if rows <= 8 + pinned.len() {
         buf.push_str("\r\nEnlarge terminal to see all disclosures.");
+        if let Some(notice) = screen.revision_notice {
+            pinned.extend(wrapped(notice, room));
+        }
         for line in pinned {
             let _ = write!(buf, "\r\n{line}");
         }

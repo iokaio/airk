@@ -86,16 +86,41 @@ impl DecisionReview {
 
     pub fn panels(&self, activity: Option<&super::activity::TurnActivity>) -> Panels {
         if let Some(draft) = &self.draft {
-            let mut side = draft.sources.clone();
-            if let Some(activity) = activity
-                && !activity.rows.is_empty()
-            {
-                let _ = write!(side, "\nRecorded tool activity\n{}", activity.rows);
+            use super::views::PanelLine;
+            let mut side_lines = vec![PanelLine::text(draft.sources.trim_end())];
+            if let Some(activity) = activity {
+                side_lines.extend(activity.panel_lines());
+            }
+            let mut main_lines = Vec::new();
+            if draft.disposition == Disposition::RequestOwnerApproval {
+                main_lines.push(PanelLine::text(&draft.subject));
+                for (badge, content) in [
+                    ("Recommended", &draft.first),
+                    ("Alternative", &draft.second),
+                ] {
+                    if !content.is_empty() {
+                        main_lines.push(PanelLine::tagged(badge, content));
+                    }
+                }
+                if !draft.basis.is_empty() {
+                    main_lines.push(PanelLine::tagged("Decision pending", &draft.basis));
+                    main_lines.push(PanelLine::tagged(
+                        "Awaiting owner",
+                        "Owner approval required",
+                    ));
+                }
             }
             return Panels {
                 label: labels(draft.disposition).0,
-                body: draft.text(),
-                side: Some(("Indexed sources and activity", side)),
+                body: if main_lines.is_empty() {
+                    draft.text()
+                } else {
+                    PanelLine::plain(&main_lines)
+                },
+                main_lines,
+                side: Some(("Indexed sources and turn", PanelLine::plain(&side_lines))),
+                side_lines,
+                revision_notice: activity.and_then(|a| a.revision_notice),
                 footer: Some(if draft.armed {
                     "F2 Confirm save  Esc Back  F3 Full details  F1 Actions  PgUp/PgDn"
                 } else if self.save_action().is_some() {

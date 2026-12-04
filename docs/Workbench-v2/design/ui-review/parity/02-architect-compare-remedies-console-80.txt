@@ -5,31 +5,31 @@
   ▌ Review decision
   Codex   Ask before editing   Recording idle   Requests 0
   Local review draft
-  revision unavailable
-  Rows 1–23 of 31 · PgUp/PgDn
+
   ┌─ Recommendation ────────────────────────────────────────────────────────┐
   │ How should Manuscript DOCX handle Cut scenes?                           │
-  │                                                                         │
-  │ Recommended remedy                                                      │
-  │ Restore omission. Filter Cut scenes and verify the patched writer       │
-  │ against the two-scene fixture.                                          │
-  │                                                                         │
-  │ Alternative                                                             │
-  │ Revise the contract to permit inclusion. This needs product-owner       │
-  │ approval.                                                               │
-  │                                                                         │
-  │ Basis                                                                   │
-  │ Awaiting owner. The current contract governs. QA-17 documents the       │
-  │ earlier discrepancy.                                                    │
+  │  Recommended  Restore omission. Filter Cut scenes and verify the        │
+  │ patched writer against the two-scene fixture.                           │
+  │  Alternative  Revise the contract to permit inclusion. This needs       │
+  │ product-owner approval.                                                 │
+  │  Decision pending  Awaiting owner. The current contract governs. QA-17  │
+  │ documents the earlier discrepancy.                                      │
+  │  Awaiting owner  Owner approval required                                │
   └─────────────────────────────────────────────────────────────────────────┘
-  ┌─ Indexed sources and activity ──────────────────────────────────────────┐
-  │ export-contract.docx @ e99c1e8c                                         │
-  │ src/docx_writer.rs @ c19665d5                                           │
-  │ runs/qa-17.md @ d7bb7029                                                │
-  │ out/manuscript-old.docx @ d7bb7029                                      │
-  │                                                                         │
+  ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
+  │ export-contract.docx @ 1360d82a                                         │
+  │ src/docx_writer.rs @ e1e8ddcc                                           │
+  │ runs/qa-17.md @ 15a954b3                                                │
+  │ out/manuscript-old.docx @ 15a954b3                                      │
+  │ Sent with this turn · 2 items · export-contract.docx, docx_writer.rs    │
+  │ (from the packet receipt)                                               │
   │ Recorded tool activity                                                  │
-  │ Workbench                                                               │
+  │ Revision unavailable for this turn                                      │
+  │  Workbench  Command started                                             │
+  │  Client reported  Agent statement recorded                              │
+  │  Workbench  Command exited with code 0                                  │
+  └─────────────────────────────────────────────────────────────────────────┘
+
 ───────────────────────────────────────────────────────────────────────────────
   ▌ > Type a prompt or / for commands
 

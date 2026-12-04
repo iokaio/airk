@@ -550,3 +550,79 @@ fn transient_member_failure_refuses_the_binding_and_names_the_observed_reason() 
         assert!(!reason.message.contains("private detail"));
     }
 }
+
+#[test]
+fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
+    let owner = Incarnation::from_bytes([1; 16]);
+    let conversation = Incarnation::from_bytes([2; 16]);
+    let click = Incarnation::from_bytes([3; 16]);
+    let packet_id = Incarnation::from_bytes([4; 16]);
+    let cursor = WorkbenchTurnCursor {
+        owner_id: owner,
+        conversation_id: conversation,
+        click_id: click,
+        sequence: 1,
+    };
+    let sandbox = tempfile::tempdir().unwrap();
+    let mut chat = console_with_active_turn(sandbox.path(), &cursor, packet_id);
+    chat.draft.attachment_budget_bytes = None;
+    let TurnOutcome::Ready { request, receipt } =
+        freeze_turn(&chat.draft, chat.draft.revision, packet_id).outcome
+    else {
+        panic!("Expected an empty reviewed packet");
+    };
+    let review = Review { packet:request, receipt,
+        read_binding:search::SearchBinding::read(&observation(Change::None)).unwrap(),
+        binding:serde_json::from_value(json!({"adapter_id":"codex","adapter_version":"fixture","executable":"fixture",
+            "destination":"Fixture","working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
+            "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null})).unwrap(),
+        allow_subagents: false };
+    let receipt = json!({"owner_id":owner,"process_owner_id":owner,"conversation_id":conversation,"click_id":click,
+        "packet_id":packet_id,"packet_sha256":review.receipt.packet_sha256,"read_scope_id":chat.draft.read_scope_id,
+        "adapter_id":"codex","adapter_version":"fixture","executable":"fixture","destination":"Fixture",
+        "intended_write_folder":null,"effective_edit_mode":"ask_before_editing","history":{"kind":"fresh"},
+        "turn_kind":"work","allow_subagents":false,"child_limit":0});
+    let turn = json!({"phase":"acknowledged","receipt":receipt,"recording_address":{"index_id":INDEX,"session_id":owner},
+        "vendor_session_id":null,"vendor_turn_id":null,"terminal_kind":null,"uncertain_reason":null,"stop_status":"running"});
+    let snapshot = serde_json::from_value(turn.clone()).unwrap();
+    let mut activity = activity::TurnActivity::begin(&chat, &review, &snapshot).unwrap();
+    let mut page = json!({"index_id":INDEX,"session_id":owner,"status":"empty","recording":"on","client_coverage":"supported",
+        "supported_capture":"outline","disclosed_capture":"outline","events":[],"gaps":[],"summary":{"edited_locations":[],
+        "test_receipt_event_ids":[]},"comparisons":[],"related_leads":[],"lead_coverage":"complete","next_cursor":null});
+    for stage in 0..3 {
+        if stage == 1 {
+            page["unavailable"] = json!([{"sequence":1,"turn_id":click,"reason":"out_of_scope"}]);
+        }
+        if stage == 2 {
+            page["next_cursor"] = json!("following-page");
+        }
+        let projected = activity
+            .project(&serde_json::from_value(page.clone()).unwrap())
+            .unwrap();
+        assert_eq!(projected["events"], json!([]));
+        assert_eq!(
+            projected["packet_summary"],
+            "Sent with this turn · 0 items (from the packet receipt)"
+        );
+        let lines = activity.panel_lines();
+        assert!(lines.iter().all(|line| line.badge.is_none()));
+        assert_eq!(&lines[1].text, "Recorded tool activity");
+        assert_eq!(&lines[2].text, "No recorded activity");
+    }
+    for (field, value) in [
+        ("owner_id", json!(packet_id)),
+        ("click_id", json!(owner)),
+        ("conversation_id", json!(owner)),
+        ("packet_id", json!(owner)),
+        ("packet_sha256", json!("dd".repeat(32))),
+        ("read_scope_id", json!("ee".repeat(32))),
+    ] {
+        let mut other = turn.clone();
+        other["receipt"][field] = value;
+        let other = serde_json::from_value(other).unwrap();
+        assert!(
+            activity::TurnActivity::begin(&chat, &review, &other).is_err(),
+            "{field}"
+        );
+    }
+}

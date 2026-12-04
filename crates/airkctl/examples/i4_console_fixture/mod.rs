@@ -32,7 +32,7 @@ impl Peer {
     pub fn verify_profile(root: &Path) -> Result<()> {
         let private = root.join("tmp").canonicalize()?;
         ensure!(
-            private.parent() == Some(root),
+            private.parent() == Some(root.canonicalize()?.as_path()),
             "I4 profile escaped the installation"
         );
         for key in [

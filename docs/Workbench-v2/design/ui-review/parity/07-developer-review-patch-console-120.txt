@@ -5,26 +5,26 @@
   ▌ Review decision
   Claude Code   Ask before editing   Recording idle   Requests 0
   Offer patch in Exporter · 3 citations · Recorded by Exporter reviewer
-  Decision 791744b0 · F2 confirms this save. Esc returns to the draft.
-  revision unavailable
+  Decision a2577613 · F2 confirms this save. Esc returns to the draft.
 
-  ┌─ Offer patch ────────────────────────────────────────────────────────┐  ┌─ Indexed sources and activity ────────┐
-  │ Payout CSV · writer v2                                               │  │ Payments.xlsx @ 2365e00e              │
-  │                                                                      │  │ reviews/candidate-v2.rs @ 7f7caec1    │
-  │ Candidate                                                            │  │ reviews/exporter-tests.txt @ 7f7caec1 │
-  │ The v2 candidate uses the bank posting date from the Payouts         │  │                                       │
-  │ worksheet.                                                           │  │ Recorded tool activity                │
-  │                                                                      │  │ Workbench                             │
-  │ Verification                                                         │  │ Command started                       │
-  │ 6 passed on the v1 writer. The indexed test log identifies the       │  │ Workbench · Context sent · 3 items ·  │
-  │ tested writer and the separate candidate.                            │  │ Payments.xlsx,                        │
-  │                                                                      │  │ reviews/candidate-v2.rs,              │
-  │ Basis                                                                │  │ reviews/exporter-tests.txt            │
-  │ Consumer check open. Run reads_v1_payout against candidate output    │  │ Client reported                       │
-  │ before changing the importer.                                        │  │ Agent statement recorded              │
-  └──────────────────────────────────────────────────────────────────────┘  │ Workbench                             │
-                                                                            │ Command exited with code 0            │
-                                                                            └───────────────────────────────────────┘
+  ┌─ Offer patch ──────────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ Payout CSV · writer v2                                     │  │ Payments.xlsx @ 1b36b880                        │
+  │                                                            │  │ reviews/candidate-v2.rs @ f8fdf12c              │
+  │ Candidate                                                  │  │ reviews/exporter-tests.txt @ f8fdf12c           │
+  │ The v2 candidate uses the bank posting date from the       │  │ Sent with this turn · 3 items · Payments.xlsx,  │
+  │ Payouts worksheet.                                         │  │ candidate-v2.rs, exporter-tests.txt (from the   │
+  │                                                            │  │ packet receipt)                                 │
+  │ Verification                                               │  │ Recorded tool activity                          │
+  │ 6 passed on the v1 writer. The indexed test log identifies │  │ Revision unavailable for this turn              │
+  │ the tested writer and the separate candidate.              │  │  Workbench  Command started                     │
+  │                                                            │  │  Client reported  Agent statement recorded      │
+  │ Basis                                                      │  │  Workbench  Command exited with code 0          │
+  │ Consumer check open. Run reads_v1_payout against candidate │  └─────────────────────────────────────────────────┘
+  │ output before changing the importer.                       │
+  └────────────────────────────────────────────────────────────┘
+
+
+
 
 
 

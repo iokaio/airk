@@ -171,6 +171,53 @@ fn region(region: &Region<'_>, cols: usize, coverage: Option<(bool, bool)>) -> V
     rows
 }
 
+fn card_rows(label: &str, lines: &[super::super::views::PanelLine], cols: usize) -> Vec<Row> {
+    let mut rows = vec![rule(cols, '┌', '┐', label)];
+    for line in lines {
+        let mut row = box_row(cols, NORMAL);
+        let mut start = 2;
+        if let Some(badge) = line.badge {
+            let ink = match badge {
+                "Workbench" | "Typed receipt" | "Recommended" => GOOD,
+                "Agent statement" | "Alternative" => TAB,
+                "Decision pending" | "Awaiting owner" => WARN,
+                _ => Ink(BLUE, 0x233a53, 1),
+            };
+            start = row.badge(start, badge, ink);
+        }
+        // The label and summary share a row. A long locator continues at full width.
+        for (n, paragraph) in line.text.split('\n').enumerate() {
+            if n > 0 {
+                rows.push(row);
+                row = box_row(cols, NORMAL);
+                start = 2;
+            }
+            let text = safe(paragraph, false);
+            let mut rest: &str = &text;
+            loop {
+                let room = cols.saturating_sub(start + 2);
+                let prefix = fit(rest, room);
+                let end = if prefix.len() < rest.len() {
+                    prefix.rfind(' ').filter(|&i| i > 0).unwrap_or(prefix.len())
+                } else {
+                    prefix.len()
+                };
+                row.put(start, &rest[..end], NORMAL, cols - 2);
+                rest = rest[end..].trim_start();
+                if rest.is_empty() {
+                    break;
+                }
+                rows.push(row);
+                row = box_row(cols, NORMAL);
+                start = 2;
+            }
+        }
+        rows.push(row);
+    }
+    rows.push(rule(cols, '└', '┘', ""));
+    rows
+}
+
 fn qualified_case_rows(
     title: &str,
     metadata: &str,
@@ -508,10 +555,17 @@ pub(super) fn frame(
     height: usize,
 ) -> (String, usize, usize) {
     let cols = columns - 1;
-    let pinned = fixed_rows(screen, cols);
+    let mut pinned = fixed_rows(screen, cols);
     // Five shell rows, then disclosures, a page indicator, one body row and four input rows.
     let required = 11 + pinned.len();
     if height < required {
+        if let Some(notice) = screen.revision_notice {
+            for line in wrapped(notice, cols - 2) {
+                let mut row = Row::new(cols, DIM);
+                row.text(2, &line, DIM);
+                pinned.push(row);
+            }
+        }
         return compact(screen, pinned, cols, height, required, offset);
     }
     let mut grid: Vec<Row> = (0..height)
@@ -527,12 +581,19 @@ pub(super) fn frame(
     }
     let width = cols - 4;
     let wide = columns >= 120 && screen.side.is_some();
-    let left_width = if wide { width * 63 / 100 } else { width };
+    let left_width = if wide {
+        width * if screen.side_lines.is_empty() { 63 } else { 54 } / 100
+    } else {
+        width
+    };
     let right_x = left_width + 4;
     let main = match screen.results {
         Some((page, idx)) => search_rows(page, idx, left_width, wide),
         None if let Some((metadata, literals)) = screen.qualified_case => {
             qualified_case_rows(screen.main.label, metadata, literals, left_width)
+        }
+        None if !screen.main_lines.is_empty() => {
+            card_rows(screen.main.label, screen.main_lines, left_width)
         }
         None => region(&screen.main, left_width, None),
     };
@@ -547,7 +608,14 @@ pub(super) fn frame(
     let side = screen
         .side
         .as_ref()
-        .map(|r| region(r, if wide { cols - right_x - 2 } else { width }, coverage))
+        .map(|r| {
+            let room = if wide { cols - right_x - 2 } else { width };
+            if screen.side_lines.is_empty() {
+                region(r, room, coverage)
+            } else {
+                card_rows(r.label, screen.side_lines, room)
+            }
+        })
         .unwrap_or_default();
     let (mut left, right) = if wide {
         (main, side)

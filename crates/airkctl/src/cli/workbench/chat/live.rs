@@ -1491,12 +1491,11 @@ impl Chat {
             cursor: None,
             recorded: turn.recording_address.is_some() && recording_gap.is_none(),
         });
-        self.check_turn(&turn)?;
+        self.turn_activity = Some(activity::TurnActivity::begin(self, &review, &turn)?);
         if cx.output != Output::Json && !turn.snapshot_warnings.is_empty() {
             let warning = send_warning(&turn.snapshot_warnings, &review.read_binding);
             console_write(writeln!(cx.io.stderr, "{warning}"))?;
         }
-        self.turn_activity = Some(activity::TurnActivity::begin(self, &review, &turn)?);
         if let Some(code) = recording_gap {
             if cx.output == Output::Json {
                 check_output(json_line(

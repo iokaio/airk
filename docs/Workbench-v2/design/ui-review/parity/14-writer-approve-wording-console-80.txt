@@ -5,9 +5,8 @@
   ▌ Review decision
   Claude Code   Ask before editing   Recording idle   Requests 0
   Accept wording in Contracts · 3 citations · Recorded by Guide editor
-  Decision 04d95c31 · F2 confirms this save. Esc returns to the draft.
-  revision unavailable
-  Rows 1–22 of 29 · PgUp/PgDn
+  Decision e104b67b · F2 confirms this save. Esc returns to the draft.
+  Rows 1–23 of 26 · PgUp/PgDn
   ┌─ Wording review ────────────────────────────────────────────────────────┐
   │ Compatibility guide · section 2                                         │
   │                                                                         │
@@ -22,14 +21,15 @@
   │ QA-18 covers Manuscript DOCX. Archive needs a separate fixture and      │
   │ result.                                                                 │
   └─────────────────────────────────────────────────────────────────────────┘
-  ┌─ Indexed sources and activity ──────────────────────────────────────────┐
-  │ export-contract.docx @ 9f6a4445                                         │
-  │ docs/compatibility.md @ d6f575ca                                        │
-  │ runs/qa-18.md @ 80d08467                                                │
-  │                                                                         │
+  ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
+  │ export-contract.docx @ 7abf5906                                         │
+  │ docs/compatibility.md @ 86ab36be                                        │
+  │ runs/qa-18.md @ c33bd61b                                                │
+  │ Sent with this turn · 2 items · export-contract.docx, compatibility.md  │
+  │ (from the packet receipt)                                               │
   │ Recorded tool activity                                                  │
-  │ Workbench                                                               │
-  │ Command started                                                         │
+  │ Revision unavailable for this turn                                      │
+  │  Workbench  Command started                                             │
 ───────────────────────────────────────────────────────────────────────────────
   ▌ > Type a prompt or / for commands
 

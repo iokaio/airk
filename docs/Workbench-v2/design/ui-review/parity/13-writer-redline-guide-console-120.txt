@@ -5,24 +5,24 @@
   ▌ Review decision
   Claude Code   Ask before editing   Recording idle   Requests 0
   Local review draft
-  revision unavailable
 
-  ┌─ Wording review ─────────────────────────────────────────────────────┐  ┌─ Indexed sources and activity ────────┐
-  │ Compatibility guide · section 2                                      │  │ export-contract.docx @ 9f6a4445       │
-  │                                                                      │  │ docs/compatibility.md @ d6f575ca      │
-  │ Earlier wording                                                      │  │ runs/qa-18.md @ 80d08467              │
-  │ All exports omit scenes marked Cut.                                  │  │                                       │
-  │                                                                      │  │ Recorded tool activity                │
-  │ Proposed wording                                                     │  │ Workbench                             │
-  │ The Manuscript DOCX contract requires exports to omit scenes marked  │  │ Command started                       │
-  │ Cut.                                                                 │  │ Workbench · Context sent · 2 items ·  │
-  │                                                                      │  │ export-contract.docx,                 │
-  │ Basis                                                                │  │ docs/compatibility.md                 │
-  │ QA-18 covers Manuscript DOCX. Archive needs a separate fixture and   │  │ Client reported                       │
-  │ result.                                                              │  │ Agent statement recorded              │
-  └──────────────────────────────────────────────────────────────────────┘  │ Workbench                             │
-                                                                            │ Command exited with code 0            │
-                                                                            └───────────────────────────────────────┘
+  ┌─ Wording review ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ Compatibility guide · section 2                            │  │ export-contract.docx @ 7abf5906                 │
+  │                                                            │  │ docs/compatibility.md @ 86ab36be                │
+  │ Earlier wording                                            │  │ runs/qa-18.md @ c33bd61b                        │
+  │ All exports omit scenes marked Cut.                        │  │ Sent with this turn · 2 items ·                 │
+  │                                                            │  │ export-contract.docx, compatibility.md (from    │
+  │ Proposed wording                                           │  │ the packet receipt)                             │
+  │ The Manuscript DOCX contract requires exports to omit      │  │ Recorded tool activity                          │
+  │ scenes marked Cut.                                         │  │ Revision unavailable for this turn              │
+  │                                                            │  │  Workbench  Command started                     │
+  │ Basis                                                      │  │  Client reported  Agent statement recorded      │
+  │ QA-18 covers Manuscript DOCX. Archive needs a separate     │  │  Workbench  Command exited with code 0          │
+  │ fixture and result.                                        │  └─────────────────────────────────────────────────┘
+  └────────────────────────────────────────────────────────────┘
+
+
+
 
 
 

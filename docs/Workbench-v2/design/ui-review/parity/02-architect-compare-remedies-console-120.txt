@@ -5,25 +5,25 @@
   ▌ Review decision
   Codex   Ask before editing   Recording idle   Requests 0
   Local review draft
-  revision unavailable
 
-  ┌─ Recommendation ─────────────────────────────────────────────────────┐  ┌─ Indexed sources and activity ────────┐
-  │ How should Manuscript DOCX handle Cut scenes?                        │  │ export-contract.docx @ e99c1e8c       │
-  │                                                                      │  │ src/docx_writer.rs @ c19665d5         │
-  │ Recommended remedy                                                   │  │ runs/qa-17.md @ d7bb7029              │
-  │ Restore omission. Filter Cut scenes and verify the patched writer    │  │ out/manuscript-old.docx @ d7bb7029    │
-  │ against the two-scene fixture.                                       │  │                                       │
-  │                                                                      │  │ Recorded tool activity                │
-  │ Alternative                                                          │  │ Workbench                             │
-  │ Revise the contract to permit inclusion. This needs product-owner    │  │ Command started                       │
-  │ approval.                                                            │  │ Workbench · Context sent · 2 items ·  │
-  │                                                                      │  │ export-contract.docx,                 │
-  │ Basis                                                                │  │ src/docx_writer.rs                    │
-  │ Awaiting owner. The current contract governs. QA-17 documents the    │  │ Client reported                       │
-  │ earlier discrepancy.                                                 │  │ Agent statement recorded              │
-  └──────────────────────────────────────────────────────────────────────┘  │ Workbench                             │
-                                                                            │ Command exited with code 0            │
-                                                                            └───────────────────────────────────────┘
+  ┌─ Recommendation ───────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
+  │ How should Manuscript DOCX handle Cut scenes?              │  │ export-contract.docx @ 1360d82a                 │
+  │  Recommended  Restore omission. Filter Cut scenes and      │  │ src/docx_writer.rs @ e1e8ddcc                   │
+  │ verify the patched writer against the two-scene fixture.   │  │ runs/qa-17.md @ 15a954b3                        │
+  │  Alternative  Revise the contract to permit inclusion.     │  │ out/manuscript-old.docx @ 15a954b3              │
+  │ This needs product-owner approval.                         │  │ Sent with this turn · 2 items ·                 │
+  │  Decision pending  Awaiting owner. The current contract    │  │ export-contract.docx, docx_writer.rs (from the  │
+  │ governs. QA-17 documents the earlier discrepancy.          │  │ packet receipt)                                 │
+  │  Awaiting owner  Owner approval required                   │  │ Recorded tool activity                          │
+  └────────────────────────────────────────────────────────────┘  │ Revision unavailable for this turn              │
+                                                                  │  Workbench  Command started                     │
+                                                                  │  Client reported  Agent statement recorded      │
+                                                                  │  Workbench  Command exited with code 0          │
+                                                                  └─────────────────────────────────────────────────┘
+
+
+
+
 
 
 
