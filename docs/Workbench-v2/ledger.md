@@ -776,3 +776,8 @@ The isolated I4 capture observes the Windows console glyphs and the ConPTY color
 ### Foreground console · short terminal displays
 
 The rich renderer reserves space for every permission, recording, coverage, destination, byte and omission disclosure before drawing the composer. At 80×12 the ordinary Draft evidence view switches to the compact presentation. When the physical terminal cannot fit the disclosure rows alone, Page Up and Page Down move through those rows. Resizing restores the full view as soon as it fits. Regression cases cover both widths, scrolling and the transition heights.
+
+
+### Foreground console · scoped role searches and outgoing preview
+
+Boards 04, 05, 06 and 12 use the installed console in isolated Payout CSV and Manuscript exports projects. The outgoing preview now draws the destination, write folder, mode, skill, history and prompt from the bound turn and lists the native receipt's included items and local omissions. F3 opens the full packet with its exact post-redaction attachment bytes. The I4 capture checks the retained workbook and trimmed writer bytes, the omitted consumer test and the byte count. The console's partial Search view reports an unpublished index; the subsequent web index-setup action has no in-view console control. [Console frames](design/ui-review/parity/README.md#console-search-and-outgoing-packet)

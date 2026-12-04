@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Payout CSV                                                                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Draft evidence
+  claude   Ask before editing   Recording idle   Requests 0
+  Selected evidence 3 of 3 · Indexed revision 76048650
+  Destination: Claude Code configured account · 3393 / 4096 attachment bytes · 0 omitted
+  Rows 1–23 of 30 · PgUp/PgDn
+  ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
+  │ Include context: On · 3 items                                        │  │ claude · Ask before editing           │
+  │ Showing 2–3 of 3 · Up/Down selects                                   │  │ Claude Code configured account        │
+  │   2  Selected · tests/payout.rs                                      │  │ Skill: Developer                      │
+  │▌> 3  Selected · src/csv.rs                                           │  │ Ready preview · 3393 / 4096 UTF-8     │
+  └──────────────────────────────────────────────────────────────────────┘  │ attachment bytes                      │
+  ┌─ Evidence 3de8753a ──────────────────────────────────────────────────┐  │ 0 omitted locally                     │
+  │ ow note.                                                             │  │ No active turn                        │
+  │ // Exporter row note.                                                │  │                                       │
+  │ // Exporter row note.                                                │  │ Prompt                                │
+  │ // Exporter row note.                                                │  │ Trace the settlement date definition  │
+  │ // Exporter row note.                                                │  │ and preserve the v1 payout columns.   │
+  │ // Exporter row note.                                                │  └───────────────────────────────────────┘
+  │ // Exporter row note.                                                │
+  │ // Exporter row note.                                                │
+  │ // Exporter row note.                                                │
+  │ pub fn write_payout_row(payout: &Payout) -> Vec<String> {            │
+  │     let mut row = Vec::new();                                        │
+  │     // v1 writes three columns. The settlement date is the           │
+  │ submission date.                                                     │
+  │     // The bank posting date is defined at Payments.xlsx cell        │
+  │ Payouts!D18.                                                         │
+  │     // This function does not read that cell.                        │
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > Type a prompt or / for commands
+
+   ↑↓  Select   Enter  Stage action   F2  Run   F3  Full result   F1  Actions

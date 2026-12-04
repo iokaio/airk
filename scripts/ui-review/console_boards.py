@@ -13,6 +13,7 @@ import win32con
 
 from console import cells, key, public_scope, wait_for
 from console_theme import capture_width
+from console_read_boards import NAMES as READ_BOARDS, run_board
 
 
 def save(view, width, directory, name, source=None, catalog=None):
@@ -71,11 +72,12 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
     for board in boards:
         qa = board == "09"
-        project = "prj_" + "70" * 16
-        source = roots[1]
+        payout = board in {"04", "05", "06"}
+        project = "prj_" + ("71" if payout else "70") * 16
+        source = roots[3 if payout else 1]
         command = [client, "--service-runtime-dir", state, "--root", source, "workbench", "--project", project,
                    "--adapter", "codex" if qa else "claude", "--edit-mode", "ask-before-editing", "--output", "json"]
-        for index in indexes[:3]:
+        for index in (indexes[3:] if payout else indexes[:3]):
             command.extend(["--index", index])
         lane = directory / "raw" / f"events-{board}-{width}.jsonl"
         # The role client receives Windows runtime folders and its isolated TEMP.
@@ -87,6 +89,14 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
         run = Journey(child, width, lane)
         try:
             intro = wait_for(child, width, "Intended write folder")
+            if board in READ_BOARDS:
+                frame = run_board(run, board)
+                save(frame, width, directory, READ_BOARDS[board],
+                     source if board == "06" else None, catalog)
+                key(win32con.VK_F10)
+                if child.wait(timeout=12):
+                    raise RuntimeError("Console exited unsuccessfully")
+                continue
             if board == "01":
                 save(intro, width, directory, "terminal-01-start", source, catalog)
                 run.command("/search Manuscript DOCX", "Indexed passages")
@@ -141,7 +151,7 @@ def main():
         raise ValueError("Role console requires the paired disposable I4 fixture")
     roots, indexes = sys.argv[5:11], sys.argv[11:17]
     boards = selection.split(",")
-    if not boards or set(boards) - {"01", "09"}:
+    if not boards or set(boards) - ({"01", "09"} | READ_BOARDS.keys()):
         raise ValueError("Select a supported console board")
     if len(sys.argv) == 19:
         output = Path(sys.argv[17])
@@ -165,7 +175,9 @@ def main():
             (output / "raw").mkdir()
         print(output, flush=True)
         for width in (120, 80):
-            capture_width([sys.executable, "-B", __file__, *sys.argv[1:], str(output), str(width)], output, width)
+            for board in boards:
+                capture_width([sys.executable, "-B", __file__, *sys.argv[1:4], board,
+                               *sys.argv[5:], str(output), str(width)], output, width)
 
 
 if __name__ == "__main__":

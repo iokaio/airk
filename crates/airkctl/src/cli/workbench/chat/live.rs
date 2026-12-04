@@ -561,6 +561,7 @@ impl Chat {
                             "Search" if self.search.binding.is_some() => {
                                 Panels::search(&self.search)
                             }
+                            "Outgoing preview" if terminal::color_mode() => Panels::preview(self),
                             "Clients" => Panels::clients(&text),
                             "Draft evidence" => Panels::evidence(self),
                             _ => Panels::default(),

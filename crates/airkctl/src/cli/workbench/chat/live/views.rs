@@ -239,6 +239,71 @@ impl Panels {
         text
     }
 
+    pub fn preview(chat: &Chat) -> Self {
+        use airk_core::workbench_packet::{EvidenceOrigin, OmissionReason};
+        let Some(review) = &chat.review else {
+            return Self::default();
+        };
+        let receipt = &review.receipt;
+        let mut body = format!(
+            "Destination: {}\nIntended write folder: {}\nClient: {}\nPermission: {}\nBilling: unknown\nHistory: {:?}",
+            review.binding.destination,
+            review.binding.working_directory,
+            review.binding.adapter_id,
+            chat.edit_mode_label(),
+            review.binding.history
+        );
+        if let Some(skill) = review.packet.skill() {
+            let _ = write!(body, "\nSkill: {}", skill.name);
+        }
+        let _ = write!(
+            body,
+            "\nChildren: {}\n\nPrompt\n{}",
+            if review.allow_subagents { "On" } else { "Off" },
+            review.packet.prompt()
+        );
+        let mut context = format!(
+            "Include context: {}\n{} / {} UTF-8 attachment bytes\nPacket SHA-256 {:.8}\n\nIncluded in this packet",
+            if receipt.context_enabled { "On" } else { "Off" },
+            receipt.attachment_bytes,
+            receipt.attachment_budget_bytes,
+            receipt.packet_sha256.to_string()
+        );
+        let evidence = |id| chat.draft.evidence.iter().find(|item| item.id == id);
+        fn origin(item: &airk_core::workbench_packet::EvidenceDraft) -> &str {
+            match &item.origin {
+                EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
+                EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
+            }
+        }
+        for id in &receipt.included_item_ids {
+            if let Some(item) = evidence(*id) {
+                let _ = write!(context, "\n{}", origin(item));
+                if let airk_core::workbench_packet::EvidenceEdit::Trim { start, end } = item.edit {
+                    let _ = write!(context, " · Trimmed to {} bytes", end - start);
+                }
+            }
+        }
+        let _ = write!(context, "\n\nLocal omissions: {}", receipt.omissions.len());
+        for omitted in &receipt.omissions {
+            match omitted.reason {
+                OmissionReason::UserRemoved => {
+                    let label = evidence(omitted.item_id).map(origin).unwrap_or("Evidence");
+                    let _ = write!(context, "\n{label} · Removed locally");
+                }
+                OmissionReason::Budget => context.push_str("\nOmitted by the attachment budget"),
+                OmissionReason::SecretRedaction => context.push_str("\nRedacted item"),
+            }
+        }
+        Self {
+            label: "Outgoing draft",
+            body,
+            side: Some(("Attachment and context", context)),
+            footer: Some("F3 Exact packet  F6 Confirm Send  F1 Actions  PgUp/PgDn"),
+            ..Self::default()
+        }
+    }
+
     pub fn clients(detail: &str) -> Self {
         use airk_core::workbench_owner::WorkbenchClientCapability;
         let clients =

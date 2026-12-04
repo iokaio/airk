@@ -1,0 +1,36 @@
+  AIRK WORKBENCH   Payout CSV                                                                          No active turn
+   Search   Chat   Sub-agents   Records   Help
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ▌ Outgoing preview
+  claude   Ask before editing   Recording idle   Requests 0
+  Destination: Claude Code configured account · 1337 / 4096 attachment bytes · 1 omitted
+
+  ┌─ Outgoing draft ─────────────────────────────────────────────────────┐  ┌─ Attachment and context ──────────────┐
+  │ Destination: Claude Code configured account                          │  │ Include context: On                   │
+  │ Intended write folder: fixture/source3                               │  │ 1337 / 4096 UTF-8 attachment bytes    │
+  │                                                                      │  │ Packet SHA-256 1be17995               │
+  │ Client: claude                                                       │  │                                       │
+  │ Permission: Ask before editing                                       │  │ Included in this packet               │
+  │ Billing: unknown                                                     │  │ Payments.xlsx                         │
+  │ History: Fresh                                                       │  │ src/csv.rs · Trimmed to 90 bytes      │
+  │ Skill: Packet preview                                                │  │                                       │
+  │ Children: Off                                                        │  │ Local omissions: 1                    │
+  │                                                                      │  │ tests/payout.rs · Removed locally     │
+  │ Prompt                                                               │  └───────────────────────────────────────┘
+  │ Add a v2 writer using the bank posting date. Keep v1 at three        │
+  │ columns.                                                             │
+  └──────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ▌ > /preview
+
+   F3  Exact packet   F6  Confirm Send   F1  Actions   PgUp/PgDn

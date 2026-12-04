@@ -47,3 +47,15 @@ The Start and Search captures show the same native viewport at two widths. At 12
 The disposable I4 client and its owner use local fixture routes for Claude Code and Codex. Both role frames show three actual indexed attachments, the service-reviewed Ask before editing level and a ready native attachment receipt. The selected passage on board 01 is the contract rule for Cut scenes. Board 09 opens the QA-17 worksheet. Both captures stop before Send. The capture tool projects the fixture's absolute folder onto its verified relative location in the Start frame.
 
 The PNGs show the console's 24-bit colors. The wide Search frame places indexed passages beside scope and coverage. The narrow frame stacks scope, passages and the selected excerpt. The header identifies the current project and turn state. Permission level, recording state, pending requests and applicable truncation or attachment counts stay above the paged content. F3 shows the full result behind abbreviated identifiers.
+
+
+### Console search and outgoing packet
+
+| Board | 120 columns | 80 columns | Observed in the disposable project |
+| --- | --- | --- | --- |
+| 04 · Developer searches before publication | [PNG](04-developer-search-selection-console-120.png) · [Text](04-developer-search-selection-console-120.txt) | [PNG](04-developer-search-selection-console-80.png) · [Text](04-developer-search-selection-console-80.txt) | The Payout CSV query reports Exporter and Importer alongside the unavailable Payments spec. The selected writer passage retains its indexed revision. |
+| 05 · Developer finds the posting date | [PNG](05-developer-find-posting-date-console-120.png) · [Text](05-developer-find-posting-date-console-120.txt) | [PNG](05-developer-find-posting-date-console-80.png) · [Text](05-developer-find-posting-date-console-80.txt) | The draft includes the workbook, consumer test and CSV writer. The selected evidence opens the writer. |
+| 06 · Developer previews the turn | [PNG](06-developer-preview-send-console-120.png) · [Text](06-developer-preview-send-console-120.txt) | [PNG](06-developer-preview-send-console-80.png) · [Text](06-developer-preview-send-console-80.txt) | The outgoing attachment includes the workbook and two trimmed writer lines. The consumer test appears in local omissions. The fixture verifies the two paths and exact trimmed text against the frozen attachment bytes. |
+| 12 · Writer finds the governing passage | [PNG](12-writer-find-governing-passage-console-120.png) · [Text](12-writer-find-governing-passage-console-120.txt) | [PNG](12-writer-find-governing-passage-console-80.png) · [Text](12-writer-find-governing-passage-console-80.txt) | The Writer draft includes the governing contract, implementation and compatibility guide. The guide is selected for inspection. |
+
+Board 04 covers the live Search operation. The web's index setup button opens Admin and requests a new indexing job. The foreground console currently lacks an in-view index setup action.
