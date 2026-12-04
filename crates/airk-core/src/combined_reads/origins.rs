@@ -71,7 +71,7 @@ impl RankedOrigin {
                 && members
                     .get(member)
                     .is_some_and(|entry| entry.index_id == origin.index_id
-                        && entry.publication.as_ref() == Some(&origin.publication)),
+                        && entry.current() == Some(&origin.publication)),
             "ranked publication does not match its vector member"
         );
         Ok(Self {
@@ -142,6 +142,11 @@ pub fn materialize_ranked_origin(combined: &Value, rank: &Value) -> Result<Quali
     let origin = if raw.get("publication_ref").is_some() {
         let compact: RankedOrigin =
             serde_json::from_value(raw.clone()).context("invalid ranked origin reference")?;
+        let member = &combined["publication_vector"]["members"][compact.publication_ref.member];
+        ensure!(
+            member.get("state").is_none_or(|state| state == "published"),
+            "ranked origin has no confirmed publication"
+        );
         QualifiedOrigin {
             publication: publication_at(combined, compact.index_id, compact.publication_ref)?,
             index_id: compact.index_id,
@@ -270,10 +275,12 @@ mod tests {
             members: vec![
                 MemberPublication {
                     index_id: index(1),
+                    state: crate::combined_reads::PublicationObservation::Published,
                     publication: Some(publication(1)),
                 },
                 MemberPublication {
                     index_id: index(2),
+                    state: crate::combined_reads::PublicationObservation::Published,
                     publication: Some(publication(2)),
                 },
             ],

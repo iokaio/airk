@@ -113,7 +113,7 @@ fn check_recording_attempt(owner: WorkbenchOwnerKind, expected_refusal: Option<w
         "selection":scope,"partial":false,"error":null,
         "publication_vector":{
             "authority":scope.identity,"observed_from_unix_ms":10,"observed_to_unix_ms":20,
-            "members":[{"index_id":scope.index_ids[0],"publication":null}]
+            "members":[{"index_id":scope.index_ids[0],"state":"unpublished"}]
         }
     }});
     let request = |method| {

@@ -36,11 +36,8 @@ fn revision(byte: u8) -> RevisionEnvelope {
     )
 }
 
-fn publication(byte: u8, available: bool) -> MemberPublication {
-    MemberPublication {
-        index_id: index(byte),
-        publication: available.then(|| revision(byte)),
-    }
+fn publication(byte: u8) -> MemberPublication {
+    MemberPublication::observed(index(byte), Some(revision(byte)))
 }
 
 fn origin(byte: u8) -> RankedOrigin {
@@ -193,7 +190,7 @@ fn colliding_definitions() -> Value {
             "partial": false,
             "truncated": false,
             "allocations": allocations,
-            "publications": [publication(1, true), publication(2, true)],
+            "publications": [publication(1), publication(2)],
             "ranking_pointers": [first_pointer, second_pointer],
             "agent_evidence": evidence("find_code", budget, vec![
                 coverage(1, "complete", &[], vec![location(first_pointer, 1, 1, 1, "current"), supporting_location(first_pointer, 1)]),
@@ -241,7 +238,7 @@ fn relocated_definition() -> Value {
         "expected": {
             "partial": false,
             "truncated": true,
-            "publications": [publication(1, true)],
+            "publications": [publication(1)],
             "ranking_pointers": [first_location],
             "agent_evidence": evidence("related_code", budget, vec![
                 coverage(1, "partial", &["deadline"], vec![
@@ -280,7 +277,7 @@ fn missing_publication() -> Value {
         },
     }});
     json!({
-        "name": "selected_index_has_no_publication",
+        "name": "selected_index_publication_could_not_be_verified",
         "input": {
             "operation": "find_code",
             "effective_budget": budget,
@@ -290,7 +287,7 @@ fn missing_publication() -> Value {
         },
         "expected": {
             "partial": true,
-            "publications": [publication(1, true), publication(2, true), publication(3, false)],
+            "publications": [publication(1), publication(2), MemberPublication::unobserved(index(3), None)],
             "native_member_error": error,
             "report_error": null,
             "require_error": {"code":"member_unavailable","retryable":false,"failed_members":[index(3)]},
@@ -318,7 +315,7 @@ fn zero_remaining_allocation() -> Value {
         "expected": {
             "partial": true,
             "truncated": true,
-            "publications": [publication(1, true), publication(2, true)],
+            "publications": [publication(1), MemberPublication::unobserved(index(2), Some(revision(2)))],
             "report_error": null,
             "require_error": {"code":"member_unavailable","retryable":false,"failed_members":[index(2)]},
             "unqueried_member": {"index_id": index(2), "limit": 0, "result": null},

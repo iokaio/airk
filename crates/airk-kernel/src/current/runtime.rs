@@ -163,7 +163,7 @@ impl Kernel {
     pub(crate) fn current_reader(&self) -> Result<Arc<CurrentRead>> {
         let scope = self
             .current_scope()?
-            .context("workspace is not indexed; run airk index first")?;
+            .context(crate::WORKSPACE_NOT_INDEXED)?;
         self.attach_private_read(self.store.current_read(&scope)?)
     }
 

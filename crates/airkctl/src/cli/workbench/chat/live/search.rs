@@ -49,6 +49,20 @@ impl SearchBinding {
         })
     }
 
+    pub fn require_observed(&self) -> Result<(), super::ErrorLine> {
+        if let Some(index) = self.publications.first_unobserved() {
+            let id = index.to_string();
+            let name = self.names.get(&id).unwrap_or(&id);
+            return Err(super::ErrorLine::new(
+                super::ExitClass::Refused,
+                airk_core::workbench_admission::PUBLICATION_UNVERIFIED,
+                true,
+                &format!("Could not confirm {name} is current. Try again."),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, current: &Self) -> Result<(), super::ErrorLine> {
         if self.scope != current.scope
             || self.publications.authority != current.publications.authority
@@ -59,6 +73,8 @@ impl SearchBinding {
             ));
         }
         if self.publications.members != current.publications.members {
+            current.require_observed()?;
+            self.require_observed()?;
             let mut message = "An index publication changed. Search again.".to_owned();
             if let Some((previous, next)) = self
                 .publications
@@ -96,12 +112,34 @@ impl SearchBinding {
         Ok(())
     }
 
+    /// A partial page supplies no citations for its unobserved members. Check every
+    /// observation that actually supplied data before exposing its read-only results.
+    pub fn verify_page(&self, current: &Self) -> Result<(), super::ErrorLine> {
+        if self.scope == current.scope
+            && self.publications.authority == current.publications.authority
+            && self
+                .publications
+                .members
+                .iter()
+                .zip(&current.publications.members)
+                .all(|(read, fresh)| {
+                    read.index_id == fresh.index_id
+                        && (read == fresh
+                            || read.state
+                                == airk_core::combined_reads::PublicationObservation::Unobserved)
+                })
+        {
+            return Ok(());
+        }
+        self.verify(current)
+    }
+
     pub fn published(&self) -> (usize, usize) {
         (
             self.publications
                 .members
                 .iter()
-                .filter(|m| m.publication.is_some())
+                .filter(|m| m.current().is_some())
                 .count(),
             self.publications.members.len(),
         )
@@ -116,7 +154,7 @@ impl SearchBinding {
             format!("{total} selected indexes\n")
         };
         for member in &self.publications.members {
-            if let Some(rev) = &member.publication {
+            if let Some(rev) = member.current() {
                 let name = self
                     .names
                     .get(&member.index_id.to_string())
@@ -125,7 +163,16 @@ impl SearchBinding {
                     .unwrap_or(&rev.collection);
                 let _ = writeln!(out, "{name} @ {:.8}", rev.revision.to_string());
             } else {
-                let _ = writeln!(out, "{} · Publication unavailable", member.index_id);
+                let id = member.index_id.to_string();
+                let name = self.names.get(&id).unwrap_or(&id);
+                let status = if member.state
+                    == airk_core::combined_reads::PublicationObservation::Unobserved
+                {
+                    "Could not verify"
+                } else {
+                    "Unpublished"
+                };
+                let _ = writeln!(out, "{name} · {status}");
             }
         }
         out
@@ -157,8 +204,7 @@ impl SearchBinding {
                 .iter()
                 .all(|project| self.scope.project_ids.contains(project))
             && self.publications.members.iter().any(|member| {
-                member.index_id == origin.index_id
-                    && member.publication.as_ref() == Some(&origin.publication)
+                member.index_id == origin.index_id && member.current() == Some(&origin.publication)
             })
     }
 }
@@ -253,7 +299,20 @@ impl SearchPage {
             let error = refusal
                 .and_then(|reason| reason.get("code"))
                 .and_then(Value::as_str);
-            let state = if member["is_error"] == true {
+            let observation = binding
+                .publications
+                .members
+                .iter()
+                .find(|m| member["index_id"].as_str() == Some(m.index_id.to_string().as_str()));
+            let state = if observation.is_some_and(|m| {
+                m.state == airk_core::combined_reads::PublicationObservation::Unobserved
+            }) {
+                "could not verify"
+            } else if observation.is_some_and(|m| {
+                m.state == airk_core::combined_reads::PublicationObservation::Unpublished
+            }) {
+                "unpublished"
+            } else if member["is_error"] == true {
                 "unavailable"
             } else {
                 outcome
@@ -265,7 +324,7 @@ impl SearchPage {
                 .find(|published| {
                     member["index_id"].as_str() == Some(published.index_id.to_string().as_str())
                 })
-                .and_then(|published| published.publication.as_ref())
+                .and_then(|published| published.current())
                 .filter(|_| rich)
                 .map(|publication| format!(" @ {:.8}", publication.revision.to_string()))
                 .unwrap_or_default();
@@ -278,7 +337,7 @@ impl SearchPage {
                 && refusal.and_then(|reason| reason["message"].as_str())
                     == Some("workspace is not indexed; run airk index first")
                 && let Some(index) = binding.publications.members.iter().find(|m| {
-                    m.publication.is_none()
+                    m.state == airk_core::combined_reads::PublicationObservation::Unpublished
                         && member["index_id"].as_str() == Some(m.index_id.to_string().as_str())
                 })
             {

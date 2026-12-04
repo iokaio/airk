@@ -209,6 +209,7 @@ fn vector(generations: [u64; 2]) -> PublicationVector {
             .enumerate()
             .map(|(n, sequence)| MemberPublication {
                 index_id: index(n as u8 + 1),
+                state: PublicationObservation::Published,
                 publication: Some(envelope(sequence, sequence as u8)),
             })
             .collect(),
@@ -478,6 +479,28 @@ fn publication_vectors_compare_only_the_same_authority_and_selected_set() {
 }
 
 #[test]
+fn legacy_null_and_failed_positive_observations_cannot_confirm_a_publication() -> Result<()> {
+    let index_id = index(1);
+    let observed = envelope(1, 2);
+    let decode = |value| serde_json::from_value::<MemberPublication>(value);
+    let legacy = decode(json!({"index_id":index_id, "publication":null}))?;
+    assert_eq!(legacy, MemberPublication::unobserved(index_id, None));
+    let positive = decode(json!({"index_id":index_id, "publication":observed}))?;
+    assert_eq!(positive.current(), Some(&observed));
+    let failed =
+        decode(json!({"index_id":index_id, "state":"unobserved", "publication":observed}))?;
+    assert_eq!(failed.publication.as_ref(), Some(&observed));
+    assert_eq!(failed.current(), None);
+    assert!(decode(json!({"index_id":index_id, "state":"published"})).is_err());
+    assert!(
+        decode(json!({"index_id":index_id, "state":"unpublished", "publication":observed}))
+            .is_err()
+    );
+    assert!(decode(json!({"index_id":index_id, "state":null, "publication":observed})).is_err());
+    Ok(())
+}
+
+#[test]
 fn cursor_identity_binds_publications_scope_controls_positions_but_not_observation_dates()
 -> Result<()> {
     let resolved = selection(vec![project(1)], None)
@@ -486,6 +509,29 @@ fn cursor_identity_binds_publications_scope_controls_positions_but_not_observati
     let controls = json!({"mode":"lexical","limit":8,"reply_detail":"lean"});
     let positions = BTreeMap::from([(index(1), 3), (index(2), 4)]);
     let identity = continuation_identity(&base, &resolved, &controls, &positions)?;
+    #[derive(serde::Serialize)]
+    struct LegacyMember<'a> {
+        index_id: IndexId,
+        publication: &'a Option<RevisionEnvelope>,
+    }
+    let legacy_members: Vec<_> = base
+        .members
+        .iter()
+        .map(|m| LegacyMember {
+            index_id: m.index_id,
+            publication: &m.publication,
+        })
+        .collect();
+    let legacy_identity = framed_digest(
+        b"airk/combined-continuation/1",
+        &[
+            &serde_json::to_vec(&(base.authority, legacy_members))?,
+            &serde_json::to_vec(&resolved)?,
+            &serde_json::to_vec(&controls)?,
+            &serde_json::to_vec(&positions)?,
+        ],
+    );
+    assert_eq!(identity, legacy_identity);
     let mut dated = base.clone();
     dated.observed_from_unix_ms = 100;
     dated.observed_to_unix_ms = 200;

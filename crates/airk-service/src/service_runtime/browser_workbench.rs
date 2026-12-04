@@ -10,8 +10,8 @@ use airk_core::{
     scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
     service::{ControlResponse, WindowScopeSelection},
     workbench_admission::{
-        PUBLICATION_CHANGED, WorkbenchAdmissionBinding, WorkbenchAdmissionControl,
-        WorkbenchPublicationBinding,
+        PUBLICATION_CHANGED, PUBLICATION_UNVERIFIED, WorkbenchAdmissionBinding,
+        WorkbenchAdmissionControl, WorkbenchPublicationBinding,
     },
     workbench_owner::{
         WorkbenchOwnerKind, WorkbenchOwnerOutcome, WorkbenchOwnerOutputFrame,
@@ -621,13 +621,13 @@ async fn drive(
                             Some(state) => publication_binding(&state, scope, selection).await,
                             None => Err(PUBLICATION_CHANGED),
                         };
-                        if fresh.and_then(|fresh| binding.require_current(&fresh)).is_err() {
+                        if let Err(code) = fresh.and_then(|fresh| binding.require_current(&fresh)) {
                             let WorkbenchOwnerRequest::Send(send) = &command.request else {
                                 anyhow::bail!("publication fence applied to an operation other than Send");
                             };
                             relay(&mut output, &mut incoming, revoke_claim(helper.generation, send.conversation_id), None).await?;
                             let _ = command.reply.send(WorkbenchOwnerOutcome::Refused {
-                                code: PUBLICATION_CHANGED.into(), retryable: false,
+                                code: code.into(), retryable: code == PUBLICATION_UNVERIFIED,
                             });
                             continue;
                         }
@@ -842,13 +842,19 @@ async fn publication_binding(
         WorkbenchPublicationBinding::observation_arguments(&observation),
         airk_core::service::ToolResponseMode::Full,
         airk_core::usage::ClientFamily::Workbench,
-        tools_call::read_context(tool, None).map_err(|_| PUBLICATION_CHANGED)?,
+        tools_call::read_context(tool, None).map_err(|_| PUBLICATION_UNVERIFIED)?,
         crate::workbench_records::reads::Caller::Owner,
     )
     .await
-    .map_err(|_| PUBLICATION_CHANGED)?;
-    WorkbenchPublicationBinding::from_read(&result)
-        .filter(|binding| binding.scope == observation)
+    .map_err(|error| match error {
+        tools_call::SelectionRead::Refused(
+            "catalog_revision_changed" | "scoped_read_unavailable" | "scope_refused",
+        ) => PUBLICATION_CHANGED,
+        _ => PUBLICATION_UNVERIFIED,
+    })?;
+    let binding = WorkbenchPublicationBinding::from_read(&result)?;
+    (binding.scope == observation)
+        .then_some(binding)
         .ok_or(PUBLICATION_CHANGED)
 }
 
@@ -1266,9 +1272,10 @@ impl Helper {
                 Some((preview.selection, preview.publication)),
             )
             .await;
-        if matches!(&response, Ok(WorkbenchOwnerOutcome::Refused { code, .. }) if code == PUBLICATION_CHANGED)
+        if let Ok(outcome @ WorkbenchOwnerOutcome::Refused { code, .. }) = &response
+            && matches!(code.as_str(), PUBLICATION_CHANGED | PUBLICATION_UNVERIFIED)
         {
-            return Err(PUBLICATION_CHANGED);
+            return Err(refused(outcome));
         }
         Ok(response.map_or_else(
             |_| json!({"status":"unknown"}),
@@ -1366,6 +1373,7 @@ fn refused(outcome: &WorkbenchOwnerOutcome) -> Rejected {
         WorkbenchOwnerOutcome::Refused { code, .. } => match code.as_str() {
             "workbench_packet_binding_mismatch" => SHIFTED,
             PUBLICATION_CHANGED => PUBLICATION_CHANGED,
+            PUBLICATION_UNVERIFIED => PUBLICATION_UNVERIFIED,
             "workbench_route_unavailable" => "workbench_route_unavailable",
             "workbench_client_not_signed_in" => "workbench_client_not_signed_in",
             "workbench_client_auth_unavailable" => "workbench_client_auth_unavailable",

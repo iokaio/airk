@@ -2529,6 +2529,36 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
 }
 
 #[test]
+fn unverified_and_unpublished_at_admission_have_distinct_refusals() {
+    let root = tempfile::tempdir().unwrap();
+    for (state, expected, retryable) in [
+        ("unobserved", "workbench_publication_unverified", true),
+        ("unpublished", "workbench_publication_changed", false),
+    ] {
+        let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+        host.permission_reader = fixture_permission;
+        host.preview_adapter = PreviewAdapter {
+            binding: fixture_preview_binding,
+            launch: |_| panic!("A refused observation reached the agent"),
+        };
+        hello(&mut host, "vscode_panel");
+        let draft = composed_draft(root.path());
+        let scope = &draft["prepare_turn"]["captured_scope"];
+        let preview = request(&mut host, 9, draft.clone()).unwrap();
+        assert_eq!(preview["result"]["outcome"]["status"], "ready");
+        let mut claim = prepared_claim(&preview, scope);
+        let member = &mut claim["workbench_admission_claim"]["prepared"]["current_binding"]["publication_vector"]
+            ["members"][0];
+        member["state"] = json!(state);
+        member.as_object_mut().unwrap().remove("publication");
+        let refusal = request(&mut host, 10, claim).unwrap();
+        assert_eq!(refusal["code"], expected);
+        assert_eq!(refusal["retryable"], retryable);
+        assert!(host.turns.is_empty());
+    }
+}
+
+#[test]
 fn native_admission_refuses_a_changed_member_without_dispatch() {
     use airk_core::{evidence::RevisionEnvelope, identity::RevisionToken};
 

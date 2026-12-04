@@ -28,6 +28,8 @@ const message = (error: unknown, fallback: string) => error instanceof Error ? e
 
 function workbenchRefusal(code: string): string {
   switch (code) {
+    case 'workbench_publication_unverified': return 'Could not confirm the selected indexes are current. Try again.';
+    case 'workbench_publication_changed': return 'An index publication changed after Preview. Preview again before Send.';
     case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
     case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
     case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';

@@ -584,11 +584,87 @@ impl SharedBudgets {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationObservation {
+    Published,
+    Unpublished,
+    Unobserved,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemberPublication {
     pub index_id: IndexId,
+    pub state: PublicationObservation,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub publication: Option<RevisionEnvelope>,
+}
+
+impl MemberPublication {
+    pub fn current(&self) -> Option<&RevisionEnvelope> {
+        self.publication
+            .as_ref()
+            .filter(|_| self.state == PublicationObservation::Published)
+    }
+
+    pub fn observed(index_id: IndexId, publication: Option<RevisionEnvelope>) -> Self {
+        let state = if publication.is_some() {
+            PublicationObservation::Published
+        } else {
+            PublicationObservation::Unpublished
+        };
+        Self {
+            index_id,
+            state,
+            publication,
+        }
+    }
+
+    /// An unsuccessful read can carry an earlier authenticated envelope. Keep it
+    /// for lossless result reconstruction without treating it as current.
+    pub fn unobserved(index_id: IndexId, publication: Option<RevisionEnvelope>) -> Self {
+        Self {
+            index_id,
+            state: PublicationObservation::Unobserved,
+            publication,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MemberPublication {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            index_id: IndexId,
+            #[serde(default, deserialize_with = "present")]
+            state: Option<PublicationObservation>,
+            publication: Option<RevisionEnvelope>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        // Old cursors with positive envelopes are unambiguous. Legacy null was also
+        // emitted for failed reads and therefore cannot establish an unpublished index.
+        let state = wire.state.unwrap_or(if wire.publication.is_some() {
+            PublicationObservation::Published
+        } else {
+            PublicationObservation::Unobserved
+        });
+        if matches!(
+            (state, wire.publication.is_some()),
+            (PublicationObservation::Published, false)
+                | (PublicationObservation::Unpublished, true)
+        ) {
+            return Err(serde::de::Error::custom(
+                "inconsistent publication observation",
+            ));
+        }
+        Ok(Self {
+            index_id: wire.index_id,
+            state,
+            publication: wire.publication,
+        })
+    }
 }
 
 /// An interval of independent member observations, never an atomic global head.
@@ -613,6 +689,13 @@ pub enum PublicationRelation {
 }
 
 impl PublicationVector {
+    pub fn first_unobserved(&self) -> Option<IndexId> {
+        self.members
+            .iter()
+            .find(|member| member.state == PublicationObservation::Unobserved)
+            .map(|member| member.index_id)
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.observed_to_unix_ms >= self.observed_from_unix_ms,
@@ -629,6 +712,14 @@ impl PublicationVector {
             "noncanonical publication vector"
         );
         for member in &self.members {
+            ensure!(
+                !matches!(
+                    (member.state, member.publication.is_some()),
+                    (PublicationObservation::Published, false)
+                        | (PublicationObservation::Unpublished, true)
+                ),
+                "inconsistent publication observation"
+            );
             if let Some(publication) = &member.publication {
                 ensure!(
                     !publication.collection.is_empty()
@@ -661,7 +752,7 @@ impl PublicationVector {
         }
         let (mut older, mut newer) = (false, false);
         for (left, right) in self.members.iter().zip(&other.members) {
-            let (Some(left), Some(right)) = (&left.publication, &right.publication) else {
+            let (Some(left), Some(right)) = (left.current(), right.current()) else {
                 return Unknown;
             };
             if left.collection != right.collection || left.incarnation != right.incarnation {
@@ -712,10 +803,25 @@ pub fn continuation_identity(
         "cursor must bind every selected member position"
     );
     encoded_size(filters_projection_budgets, crate::MAX_RESPONSE_BYTES)?;
+    // A continuation is issued only for confirmed, published members. Keep
+    // its v1 consistency digest compatible with existing positive cursors.
+    #[derive(Serialize)]
+    struct CursorMember<'a> {
+        index_id: IndexId,
+        publication: &'a Option<RevisionEnvelope>,
+    }
+    let cursor_members: Vec<_> = vector
+        .members
+        .iter()
+        .map(|m| CursorMember {
+            index_id: m.index_id,
+            publication: &m.publication,
+        })
+        .collect();
     Ok(framed_digest(
         b"airk/combined-continuation/1",
         &[
-            &serde_json::to_vec(&(vector.authority, &vector.members))?,
+            &serde_json::to_vec(&(vector.authority, cursor_members))?,
             &serde_json::to_vec(selection)?,
             &serde_json::to_vec(filters_projection_budgets)?,
             &serde_json::to_vec(merge_positions)?,

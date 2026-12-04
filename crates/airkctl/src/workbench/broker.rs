@@ -3,7 +3,8 @@
 use crate::contract::{
     MAX_REQUEST_FRAME_BYTES, MAX_RESPONSE_FRAME_BYTES,
     workbench_admission::{
-        PUBLICATION_CHANGED, WorkbenchAdmissionControl, WorkbenchPublicationBinding,
+        PUBLICATION_CHANGED, PUBLICATION_UNVERIFIED, WorkbenchAdmissionControl,
+        WorkbenchPublicationBinding,
     },
     workbench_owner::{
         WorkbenchOwnerKind, WorkbenchOwnerOutcome as Outcome, WorkbenchOwnerOutputFrame,
@@ -89,11 +90,11 @@ impl WindowAuthority<'_> {
                 Some(self.instance),
             ),
         }
-        .map_err(|_| PUBLICATION_CHANGED)?;
+        .map_err(|_| PUBLICATION_UNVERIFIED)?;
         let ControlResponse::ToolResult { result } = response else {
             return Err(PUBLICATION_CHANGED);
         };
-        WorkbenchPublicationBinding::from_read(&result).ok_or(PUBLICATION_CHANGED)
+        WorkbenchPublicationBinding::from_read(&result)
     }
 }
 
@@ -274,18 +275,20 @@ impl Broker {
                     self.revoke(conversation, deadline)?;
                     return Err(MISMATCH);
                 }
-                let Ok(binding) =
-                    authority
+                let binding =
+                    match authority
                         .publications(&request.captured_scope)
                         .and_then(|binding| {
                             (binding.scope == request.captured_scope)
                                 .then_some(binding)
                                 .ok_or(PUBLICATION_CHANGED)
-                        })
-                else {
-                    self.revoke(conversation, Instant::now() + DEADLINE)?;
-                    return Err(PUBLICATION_CHANGED);
-                };
+                        }) {
+                        Ok(binding) => binding,
+                        Err(code) => {
+                            self.revoke(conversation, Instant::now() + DEADLINE)?;
+                            return Err(code);
+                        }
+                    };
                 request.preview_binding = Some(Box::new(binding.clone()));
                 let outcome = self.relay(Request::PrepareTurn(request), deadline)?;
                 if let Outcome::TurnPrepared { result, .. } = &outcome
@@ -338,9 +341,12 @@ impl Broker {
                     let packet = preview.packet;
                     let binding = preview.binding.clone();
                     self.prepared.remove(&conversation_id);
-                    let Ok(observed) = authority.publications(&current_scope) else {
-                        self.revoke(conversation_id, Instant::now() + DEADLINE)?;
-                        return Err(PUBLICATION_CHANGED);
+                    let observed = match authority.publications(&current_scope) {
+                        Ok(binding) => binding,
+                        Err(code) => {
+                            self.revoke(conversation_id, Instant::now() + DEADLINE)?;
+                            return Err(code);
+                        }
                     };
                     self.spent.insert(key);
                     let held = self.relay(
@@ -391,13 +397,12 @@ impl Broker {
                     self.revoke(key.0, deadline)?;
                     return Err(MISMATCH);
                 }
-                if authority
+                if let Err(code) = authority
                     .publications(&expected.binding.scope)
                     .and_then(|fresh| expected.binding.require_current(&fresh))
-                    .is_err()
                 {
                     self.revoke(key.0, Instant::now() + DEADLINE)?;
-                    return Err(PUBLICATION_CHANGED);
+                    return Err(code);
                 }
                 if !current() {
                     self.close();
@@ -574,7 +579,7 @@ fn authorize(
 pub(crate) fn refused(code: &str) -> Outcome {
     Outcome::Refused {
         code: code.into(),
-        retryable: false,
+        retryable: code == PUBLICATION_UNVERIFIED,
     }
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { publicationNotice } from './searchProjection';
 import { randomBytes } from 'node:crypto';
 import { basename, isAbsolute } from 'node:path';
 import { combinedRows, scoredSearch } from '../explorerSearch';
@@ -317,6 +318,8 @@ export class WindowProjectTree {
                 scoredSearch(undefined,files,{owner:'window',identity:scope.scope_identity,revision:scope.window_scope_selection.expected_catalog_revision,
                     indexes:[branch.index],projects:[branch.project]});
                 const revisions = records(object(payload.publication_vector).members);
+                const notice = publicationNotice(revisions[0] ?? {});
+                if (notice) throw Error('Index publication · ' + notice);
                 const publication = revisions.length === 1 && revisions[0].index_id === branch.index
                     ? object(revisions[0].publication).token : undefined;
                 if (typeof publication !== 'string' || more && publication !== branch.publication) throw Error('The publication changed. Refresh the tree.');

@@ -80,6 +80,7 @@ impl Previews {
         if selection.scope != input.captured_scope || !selection.is_complete() {
             return Err(PUBLICATION_CHANGED);
         }
+        selection.publication_vector.require_observed()?;
         let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
         if let TurnOutcome::Ready { request, .. } = &result.outcome {
             if self.0.len() >= MAX_PREVIEWS {

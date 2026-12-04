@@ -93,7 +93,7 @@ impl Continuation {
             self.vector
                 .members
                 .iter()
-                .all(|member| member.publication.is_some()),
+                .all(|member| member.current().is_some()),
             "unavailable member publication prevents combined continuation"
         );
         for child in self.children.values().flatten() {
@@ -188,7 +188,7 @@ impl Continuation {
             .members
             .iter()
             .find(|member| member.index_id == index)
-            .and_then(|member| member.publication.as_ref())
+            .and_then(|member| member.current())
     }
 
     pub(super) fn has_more(&self) -> bool {
@@ -280,10 +280,12 @@ mod tests {
             members: vec![
                 MemberPublication {
                     index_id: index(1),
+                    state: airk_core::combined_reads::PublicationObservation::Published,
                     publication: Some(publication(1)),
                 },
                 MemberPublication {
                     index_id: index(2),
+                    state: airk_core::combined_reads::PublicationObservation::Published,
                     publication: Some(publication(2)),
                 },
             ],

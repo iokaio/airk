@@ -19,6 +19,8 @@ enum Change {
     None,
     Scope,
     Publication,
+    Unobserved,
+    Unpublished,
 }
 
 const PROJECT: &str = "prj_11111111111111111111111111111111";
@@ -45,12 +47,17 @@ fn observation(change: Change) -> Value {
         "start_line":1,"end_line":1,"location":{"Lines":{"start":1,"end":1}}},
         "text":"ledger.lookup('settlement')", "truncated":false});
     let admitted = if changed_scope { "ac" } else { "ab" }.repeat(32);
+    let member = match change {
+        Change::Unobserved => json!({"index_id":INDEX,"state":"unobserved"}),
+        Change::Unpublished => json!({"index_id":INDEX,"state":"unpublished"}),
+        _ => json!({"index_id":INDEX,"publication":publication}),
+    };
     json!({"schema":"airk.combined-read/1","selection":{"identity":"ad".repeat(32),"project_ids":[PROJECT],
         "index_ids":[INDEX],"member_availability":"report","selection":{"owner":"window",
         "catalog_revision":if changed_scope {2} else {1},"scope_identity":admitted}},
         "publication_vector":{"authority":"ad".repeat(32),"observed_from_unix_ms":1,"observed_to_unix_ms":2,
-        "members":[{"index_id":INDEX,"publication":publication}]},
-        "members":[{"index_id":INDEX,"outcome":"complete","is_error":false,"result":{"hits":[hit]}}],
+        "members":[member]},
+        "members":[{"index_id":INDEX,"index_name":"Contracts","outcome":"complete","is_error":false,"result":{"hits":[hit]}}],
         "ranking":[{"index_id":INDEX,"origin":origin,"result_pointer":"/members/0/result/hits/0"}],
         "cursor":"fixture-continuation"})
 }
@@ -188,7 +195,7 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 match change {
                     Change::Scope => "workbench_scope_changed",
                     Change::Publication => "workbench_publication_changed",
-                    Change::None => unreachable!(),
+                    Change::None | Change::Unobserved | Change::Unpublished => unreachable!(),
                 }
             );
             assert!(chat.search.binding.is_none() && chat.search.cursor.is_none());
@@ -343,8 +350,29 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
         Change::None => {
             assert_eq!(*exchanges.lock().unwrap(), ["preview", "admission", "send"]);
         }
+        Change::Unobserved => {
+            assert_eq!(error.code, "workbench_publication_unverified");
+            assert!(
+                error.retryable
+                    && error
+                        .message
+                        .contains("Could not confirm Contracts is current")
+            );
+            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
+        }
+        Change::Unpublished => {
+            assert_eq!(error.code, "workbench_publication_changed");
+            assert!(!error.retryable && error.message.contains("unpublished"));
+            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
+        }
         Change::Scope => unreachable!(),
     }
+}
+
+#[tokio::test]
+async fn confirmed_send_distinguishes_unobserved_from_observed_absence() -> anyhow::Result<()> {
+    exercise(Change::Unobserved, "/send").await?;
+    exercise(Change::Unpublished, "/send").await
 }
 
 #[tokio::test]

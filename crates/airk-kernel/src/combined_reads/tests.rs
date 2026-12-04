@@ -410,6 +410,11 @@ fn failed_and_unqueried_members_keep_complete_native_retry_data_in_report_and_re
     assert!(result.partial);
     assert!(result.error.is_none());
     assert_eq!(result.members[1].result, original);
+    assert_eq!(
+        result.publication_vector.members[1].state,
+        airk_core::combined_reads::PublicationObservation::Unobserved
+    );
+    assert!(result.publication_vector.members[1].current().is_none());
     assert_eq!(result.members[1].outcome, MemberOutcome::Failed);
     assert_eq!(
         result.publication_vector.members[1].publication,

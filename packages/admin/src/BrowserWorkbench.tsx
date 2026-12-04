@@ -9,7 +9,7 @@ import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbe
 import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, relativePath, type WriteAccess } from '../../ui/src/workbench/search';
+import { array, fields, publicationNotice, relativePath, type WriteAccess } from '../../ui/src/workbench/search';
 import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
@@ -216,6 +216,8 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       const publication = JSON.stringify(payload.publication_vector);
       const vectorMembers = array(fields(payload.publication_vector).members);
       const vectorMember = fields(vectorMembers[0]);
+      const notice = publicationNotice(vectorMember);
+      if (notice) throw Error('Index publication · ' + notice);
       const token = vectorMembers.length === 1 && vectorMember.index_id === indexId
         ? fields(vectorMember.publication).token : undefined;
       if (more && previous.publication !== publication) throw Error('The index publication changed. Reopen the listing.');

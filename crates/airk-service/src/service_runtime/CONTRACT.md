@@ -282,8 +282,9 @@ admitted paths. The grant nonce stays fixed across observations because it
 contributes to publication authority. The native host compares both
 bindings when it holds the claim. After recording authorization and queue
 admission, the helper relay observes the same grant again immediately before
-writing the frozen packet to the agent host. A missing or changed publication
-revokes the claim and refuses with `workbench_publication_changed`. Later
+writing the frozen packet to the agent host. A verified publication change revokes
+the claim with `workbench_publication_changed`. A failed observation revokes it
+with retryable `workbench_publication_unverified`. Both outcomes precede agent dispatch. Later
 publications belong to the next preview. Dropping a grant dispatches each
 worker revocation through the native catalog control owner.
 [Native Workbench admission](../../../airkctl/src/contract/CONTRACT.md#workbench-lifecycle)

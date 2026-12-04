@@ -6,6 +6,17 @@ catalog expansion and active caller state remain with their service/client
 owners. See [combined reads](../../../../docs/combined-reads.md) for the full
 result, provenance, budget and delivery contract.
 
+## Member publication observations
+
+Each member of a publication vector reports a typed `state`. A successful observation
+returns `published` with its revision envelope, or `unpublished` when the current
+collection has no publication. An unqueried member, expired deadline or other failed
+read returns `unobserved`. A failed result can retain a revision envelope supplied by
+the native read for exact reconstruction. Only a `published` observation qualifies a
+current origin or continuation. Older positive envelopes remain readable. A legacy
+null has unknown observation status and decodes as `unobserved`. Existing confirmed
+continuations retain their v1 consistency digest.
+
 ## Watch state on scoped index discovery
 
 On the `query_scope` indexes view, `include_watch: true` adds a single

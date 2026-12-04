@@ -345,8 +345,7 @@ async fn deliver_in_process<S: Session>(
         tokio::time::Instant::from_std(deadline),
         session.snapshot(control, selected),
     )
-    .await
-    .map_err(|_| ScopeReadRefused)??;
+    .await??;
     let revision = selection_ref.catalog_revision;
     ensure!(
         current.identity == scope_identity && current.revision == revision,
@@ -910,6 +909,18 @@ struct Backend<S> {
 fn failure(code: &str, submitted: Option<bool>, requested: &Value) -> Value {
     let body = json!({"error":{"code":code,"retryable":false,"query_submitted":submitted,"query_replay_safe":false},"requested_scope":{"confirmed":false,"selection":requested}});
     json!({"content":[{"type":"text","text":body.to_string()}],"structuredContent":body,"isError":true})
+}
+
+async fn observe_member(
+    remaining: Duration,
+    read: impl std::future::Future<Output = Result<Value>>,
+    requested: &Value,
+) -> Value {
+    match tokio::time::timeout(remaining, read).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => failure("member_observation_unavailable", None, requested),
+        Err(_) => failure("member_deadline_exhausted", None, requested),
+    }
 }
 
 impl<S: Session> Backend<S> {
@@ -1632,7 +1643,7 @@ impl<S: Session> Backend<S> {
             let remaining = Duration::from_millis(budgets.deadline_ms)
                 .saturating_sub(started.elapsed())
                 .min(Duration::from_millis(allocation.deadline_ms));
-            let mut result = match tokio::time::timeout(
+            let mut result = observe_member(
                 remaining,
                 child.call_with_read_context(
                     plan.tool.into(),
@@ -1640,21 +1651,9 @@ impl<S: Session> Backend<S> {
                     plan.capacity,
                     context.narrowed(Instant::now() + remaining),
                 ),
+                &self.selection.requested(),
             )
-            .await
-            {
-                Ok(Ok(result)) => result,
-                Ok(Err(_)) => failure(
-                    "member_observation_unavailable",
-                    None,
-                    &self.selection.requested(),
-                ),
-                Err(_) => failure(
-                    "member_deadline_exhausted",
-                    None,
-                    &self.selection.requested(),
-                ),
-            };
+            .await;
             if let Some(expected) = plan.origin {
                 let body = canonical_body(&result);
                 let actual = publication_token(&body).map(str::to_owned);
@@ -2797,6 +2796,11 @@ impl<S: Session> Backend<S> {
                 Err(error) if error.is::<airk_kernel::combined_reads::CombinedReplyBudget>() => Ok(
                     native_envelope(airk_kernel::combined_reads::CombinedReplyBudget.receipt()),
                 ),
+                Err(error) if error.is::<tokio::time::error::Elapsed>() => Ok(failure(
+                    "combined_plan_deadline_exhausted",
+                    None,
+                    &self.selection.requested(),
+                )),
                 Err(error) if error.is::<ScopeReadRefused>() => Ok(failure(
                     "combined_scope_expired",
                     None,

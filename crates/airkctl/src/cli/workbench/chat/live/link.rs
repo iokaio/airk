@@ -71,7 +71,7 @@ impl Owner {
         match self.request(scope, request) {
             Outcome::Refused { code, .. } if code == "workbench_owner_closed" => Err(owner_lost()),
             Outcome::Refused { code, retryable } => {
-                let mut error = owner_error(&code, &code);
+                let mut error = owner_error(&code, crate::workbench::owner_refusal_message(&code));
                 error.retryable = retryable;
                 Err(error)
             }

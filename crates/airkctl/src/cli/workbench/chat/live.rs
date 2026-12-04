@@ -1144,6 +1144,7 @@ impl Chat {
             ));
         }
         let read_binding = self.scope.search_binding()?;
+        read_binding.require_observed()?;
         let captured_scope = &read_binding.scope;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let help = is_help_draft(&self.draft);
@@ -1254,6 +1255,7 @@ impl Chat {
         })?;
         let current = self.scope.search_binding()?;
         review.read_binding.verify(&current)?;
+        current.require_observed()?;
         let click = id()?;
         let packet = review.packet.packet_id();
         let request = to_raw_value(&review.packet).map_err(|_| owner_lost())?;
@@ -1525,7 +1527,7 @@ impl Chat {
                     )
                 })?;
             let binding = page.binding.as_ref().expect("read binds the search page");
-            binding.verify(&self.scope.search_binding()?)?;
+            binding.verify_page(&self.scope.search_binding()?)?;
             if continuing && let Some(previous) = previous {
                 previous.verify(binding)?;
             }

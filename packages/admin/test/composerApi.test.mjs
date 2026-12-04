@@ -57,6 +57,18 @@ test('Help preview reaches the owner as a fresh guide-only turn, and relays a ty
   assert.deepEqual(prepare.draft.evidence, []);
 });
 
+test('Send returns the typed retryable refusal for a publication it could not verify', async () => {
+  const calls = [];
+  const code = 'workbench_publication_unverified';
+  const api = composerApi(project, async (...args) => {
+    calls.push(args);
+    return {kind:'failed', envelope:{error:{code, class:'refused', retryable:true}}};
+  });
+  const address = {conversation_id:request.conversation_id,click_id:request.click_id};
+  assert.deepEqual(await api.send(address), {status:'refused',code});
+  assert.deepEqual(calls, [[project, 'workbench.admission.claim', address]]);
+});
+
 test('the browser API sends a Deny choice to the project exactly once', async () => {
   const calls = [];
   const api = composerApi(project, async (...args) => { calls.push(args); return relayed(request.permission_id); });

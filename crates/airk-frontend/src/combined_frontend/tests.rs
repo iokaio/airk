@@ -1010,6 +1010,7 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
                     .map(
                         |(index_id, generation)| airk_core::combined_reads::MemberPublication {
                             index_id: *index_id,
+                            state: airk_core::combined_reads::PublicationObservation::Published,
                             publication: Some(airk_core::evidence::RevisionEnvelope::new(
                                 "fixture".into(),
                                 airk_core::identity::RevisionToken {
@@ -1127,5 +1128,88 @@ fn delivery_digest_survives_the_text_round_trip_of_rank_scores() -> Result<()> {
             &[&serde_json::to_vec(&canonical)?]
         )
     );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_member_deadline_keeps_the_publication_unverified_until_observed() -> Result<()> {
+    use airk_core::{
+        evidence::RevisionEnvelope,
+        identity::RevisionToken,
+        workbench_admission::{
+            PUBLICATION_CHANGED, PUBLICATION_UNVERIFIED, WorkbenchPublicationBinding,
+        },
+    };
+    use airk_kernel::combined_reads::{CompositionRequest, MemberInput, compose};
+    let (_, _, snapshot, _) = expired_projection_fixture()?;
+    let request = CompositionRequest {
+        authority: snapshot.identity,
+        selection: snapshot.resolved,
+        observed_from_unix_ms: 1,
+        observed_to_unix_ms: 2,
+        index_names: Default::default(),
+        budgets: SharedBudgets {
+            limit: 32,
+            max_bytes: 65536,
+            deadline_ms: 2000,
+            limit_per_index: None,
+            verification_max_sources: 0,
+            verification_max_bytes: 0,
+            verification_deadline_ms: 0,
+        },
+    };
+    let inputs: Vec<_> = request
+        .selection
+        .members
+        .iter()
+        .map(|member| {
+            let revision = RevisionEnvelope::new(
+                "fixture".into(),
+                RevisionToken {
+                    incarnation: member.index_id.identity(),
+                    generation: 3,
+                    revision: Sha256Digest::from_bytes([7; 32]),
+                },
+            );
+            MemberInput {
+                index_id: member.index_id,
+                is_error: false,
+                exhausted: false,
+                sources: vec![],
+                elapsed_ms: None,
+                result: json!({"publication":revision,"hits":[]}),
+            }
+        })
+        .collect();
+    let first = serde_json::to_value(compose(&request, inputs.clone())?)?;
+    let read = |body: Value| WorkbenchPublicationBinding::from_read(&native_envelope(body));
+    let preview = read(first.clone()).expect("Complete native observations");
+    let allocation = request.budgets.allocate(&request.selection)?[0];
+    let wait = Duration::from_millis(allocation.deadline_ms);
+    let held = std::future::pending::<Result<Value>>();
+    let delayed = observe_member(wait, held, &json!({})).await;
+    assert_eq!(
+        delayed["structuredContent"]["error"]["code"],
+        "member_deadline_exhausted"
+    );
+    let mut transient = inputs.clone();
+    transient[0].is_error = true;
+    transient[0].result = delayed;
+    let during = serde_json::to_value(compose(&request, transient)?)?;
+    assert_eq!(
+        during["publication_vector"]["members"][0]["state"],
+        "unobserved"
+    );
+    assert_eq!(read(during).unwrap_err(), PUBLICATION_UNVERIFIED);
+    let mut missing = inputs.clone();
+    missing[0].result = json!({"publication":null,"hits":[]});
+    let actual = read(serde_json::to_value(compose(&request, missing)?)?).unwrap();
+    assert_eq!(preview.require_current(&actual), Err(PUBLICATION_CHANGED));
+    let after = serde_json::to_value(compose(&request, inputs)?)?;
+    assert_eq!(
+        first["publication_vector"]["members"],
+        after["publication_vector"]["members"]
+    );
+    assert_eq!(preview.require_current(&read(after).unwrap()), Ok(()));
     Ok(())
 }

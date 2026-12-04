@@ -633,10 +633,10 @@ fn context_admission_skeleton(
                 peak_fanout: usize::MAX,
             },
         });
-        publications.push(MemberPublication {
-            index_id: member.index_id,
-            publication: Some(publication.clone()),
-        });
+        publications.push(MemberPublication::observed(
+            member.index_id,
+            Some(publication.clone()),
+        ));
         members.push(ComposedMember {index_id:member.index_id,index_name:request.index_names.get(&member.index_id).cloned(),
             is_error:false,allocation:MemberAllocation{index_id:member.index_id,limit:usize::MAX,max_bytes:usize::MAX,deadline_ms:u64::MAX,
                 verification_max_sources:usize::MAX,verification_max_bytes:u64::MAX,verification_deadline_ms:u64::MAX},
@@ -1052,14 +1052,12 @@ fn compose_inner(
             partial = true;
             truncated = true;
             failed.push(allocation.index_id);
-            publications.push(MemberPublication {
-                index_id: allocation.index_id,
-                publication: agent
-                    .as_ref()
-                    .map(|agent| agent.publication(allocation.index_id, None))
-                    .transpose()?
-                    .flatten(),
-            });
+            let retained = agent
+                .as_ref()
+                .map(|agent| agent.publication(allocation.index_id, None))
+                .transpose()?
+                .flatten();
+            publications.push(MemberPublication::unobserved(allocation.index_id, retained));
             members.push(ComposedMember {
                 index_id: allocation.index_id,
                 index_name: request.index_names.get(&allocation.index_id).cloned(),
@@ -1098,9 +1096,16 @@ fn compose_inner(
         } else {
             publication(body)?
         };
-        publications.push(MemberPublication {
-            index_id: allocation.index_id,
-            publication: publication.clone(),
+        // The kernel produces this refusal only after successfully reading that
+        // the collection has no current scope. Other read errors cannot prove absence.
+        let observed_absence = publication.is_none()
+            && body.pointer("/error/code").and_then(Value::as_str) == Some("read_failed")
+            && body.pointer("/error/message").and_then(Value::as_str)
+                == Some(crate::WORKSPACE_NOT_INDEXED);
+        publications.push(if member_failed && !observed_absence {
+            MemberPublication::unobserved(allocation.index_id, publication.clone())
+        } else {
+            MemberPublication::observed(allocation.index_id, publication.clone())
         });
         truncated |= body
             .get("truncated")

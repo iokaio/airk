@@ -355,6 +355,7 @@ export type MemberAvailability = "report" | "require";
 export type MemberPublication = {
     index_id: IndexId;
     publication?: RevisionEnvelope | null;
+    state: PublicationObservation;
 };
 
 export type NativeAdminChunk = {
@@ -499,6 +500,8 @@ export type ProjectDispositionRequest = {
 export type PublicationMemberRef = {
     member: number;
 };
+
+export type PublicationObservation = "published" | "unpublished" | "unobserved";
 
 /**
  * An interval of independent member observations, never an atomic global head.

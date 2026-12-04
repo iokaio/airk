@@ -48,7 +48,7 @@ export function comparePublicationVector(result?:PublicationVectorObservation,ob
         for(const rawMember of value.members){
             const member=object(rawMember),publication=object(member?.publication);
             if(!member||typeof member.index_id!=='string'||!/^idx_[0-9a-f]{32}$/.test(member.index_id)||members.has(member.index_id))return;
-            if(!publication||typeof publication.collection!=='string')return;
+            if((member.state !== undefined && member.state !== 'published') || !publication || typeof publication.collection !== 'string')return;
             members.set(member.index_id,{authority:value.authority,collection:publication.collection,publication});
         }
         return {authority:value.authority,members};

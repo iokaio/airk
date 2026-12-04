@@ -14,7 +14,7 @@ const scope: SelectedScopeObservation = { identity: 'ab'.repeat(32), index_ids: 
     selection: { catalog_revision: 1, owner: 'window', scope_identity: 'cd'.repeat(32) } };
 const previewBinding: WorkbenchPublicationBinding = { scope, publication_vector: {
     authority: 'ef'.repeat(32), observed_from_unix_ms: 100, observed_to_unix_ms: 110,
-    members: [{ index_id: scope.index_ids[0], publication: null }],
+    members: [{ index_id: scope.index_ids[0], state: 'unpublished' }],
 } };
 const client = { id: 'claude', label: 'Claude', version: '1', executable: '/fixture/claude', workingDirectory: '/workspace', destination: 'fixture',
     billingMode: 'unknown' as const, editModes: ['automatic' as const], supportsResume: true, capabilitiesVerified: true, permissionRelay: false };
@@ -166,6 +166,16 @@ test('a native publication refusal never reaches Send', async t => {
     const preview = nativePreview(await f.client.prepare(draft, hex('9')));
     await assert.rejects(f.client.send(preview, client, false),
         error => error instanceof WorkbenchOwnerError && error.code === 'workbench_publication_changed');
+    assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
+});
+
+test('a retryable publication observation refusal reaches the editor before Send', async t => {
+    const f = factory(request => 'workbench_admission_claim' in request
+        ? { status: 'refused', code: 'workbench_publication_unverified', retryable: true } : hostHandler(request));
+    t.after(() => { f.client.close(); f.session.dispose(); });
+    const preview = nativePreview(await f.client.prepare(draft, hex('9')));
+    await assert.rejects(f.client.send(preview, client, false), error => error instanceof WorkbenchOwnerError
+        && error.code === 'workbench_publication_unverified' && error.retryable && error.message.includes('Try again'));
     assert.equal(f.children[0].requests.filter(request => 'send' in request).length, 0);
 });
 

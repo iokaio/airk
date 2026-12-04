@@ -1725,7 +1725,12 @@ fn native_value(
         .flatten();
     let retryable = retry_after_ms.is_some()
         || class == ErrorClass::Refused
-            && (code == "registry_busy" || code == "runtime_upgrade_in_progress");
+            && matches!(
+                code.as_str(),
+                "registry_busy"
+                    | "runtime_upgrade_in_progress"
+                    | airk_core::workbench_admission::PUBLICATION_UNVERIFIED
+            );
     let envelope = FailureEnvelope {
         schema: contract::ENVELOPE_SCHEMA.to_owned(),
         ok: false,

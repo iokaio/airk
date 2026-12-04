@@ -132,12 +132,19 @@ function range(value: unknown): LineRange | undefined {
   return positive(start) && positive(end) && start <= end ? { start, end } : undefined;
 }
 
+/** Disclose what the native member read established about the publication. */
+export function publicationNotice(member: Fields): string | undefined {
+  if (member.state === 'unpublished') return 'unpublished';
+  if (member.state === 'unobserved' || (!member.state && !member.publication)) return 'could not verify';
+  return undefined;
+}
+
 function indexedRevision(body: Fields, ref: unknown, position: number, index: SearchIndex): string | undefined {
   if (fields(ref).member !== position) return undefined;
   const entry = fields(array(fields(body.publication_vector).members)[position]);
   const { token, collection, generation, incarnation, revision } = fields(entry.publication);
   const match = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(string(token));
-  if (entry.index_id !== index.id || collection !== index.collection || !match || incarnation !== match[1]
+  if ((entry.state !== undefined && entry.state !== 'published') || entry.index_id !== index.id || collection !== index.collection || !match || incarnation !== match[1]
       || revision !== match[3] || !Number.isSafeInteger(generation) || String(generation) !== match[2]) return undefined;
   return match[0];
 }
@@ -238,9 +245,10 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
         kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
         sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
     }
-    const state = invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
+    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]));
+    const state = notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
-      reasons: [...member.reasons.filter(reason => typeof reason === 'string'), ...(invalid ? ['unverified citation'] : [])] });
+      reasons: [...(notice ? [notice] : []), ...member.reasons.filter(reason => typeof reason === 'string'), ...(invalid ? ['unverified citation'] : [])] });
     partial ||= invalid || state !== 'complete';
   }
   return { citations, coverage, partial };
@@ -285,13 +293,14 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     }
     const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
+    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]));
     const incomplete = invalid || nativeBody.truncated === true || more
       || visible.length < array(nativeBody.facts ?? nativeBody.items).length || !!cutoff;
     const state = member.outcome === 'unqueried' ? 'unqueried'
-      : member.outcome !== 'complete' || member.is_error === true ? 'unavailable'
+      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
         : incomplete ? 'partial' : 'complete';
     coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state,
-      reasons: [error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean) });
+      reasons: [notice ?? '', error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean) });
   }
   return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
     || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
@@ -307,10 +316,13 @@ export function projectPassages(body: Fields, indexes: readonly SearchIndex[], q
     const id = string(member.index_id), index = indexes.find(index => index.id === id);
     if (!index) throw Error('The passage result named a different index.');
     const error = string(fields(fields(fields(member.result).structuredContent ?? member.result).error).code);
+    const observed = array(fields(body.publication_vector).members).map(fields).find(row => row.index_id === id);
+    const notice = publicationNotice(observed ?? {});
     const state: AgentCoverage = member.outcome === 'unqueried' ? 'unqueried'
-      : member.outcome !== 'complete' || member.is_error === true ? 'unavailable'
+      : member.outcome !== 'complete' || member.is_error === true || notice ? 'unavailable'
       : body.partial === true || body.truncated === true ? 'partial' : 'complete';
-    return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons: error ? [error] : [] };
+    const reasons = [notice ?? '', error].filter(Boolean);
+    return { indexId: id, name: index.name, kind: 'Scope' as const, state, reasons };
   });
   const citations = ranking.map((row, order) => {
     const index = indexes.find(index => index.id === row.index_id);
@@ -361,7 +373,7 @@ export function citedText(body: Fields, citation: Pick<SearchCitation,'indexId'|
   const packet = fields(fields(member.result).structuredContent ?? member.result);
   const publication = fields(array(fields(body.publication_vector).members)[0]);
   const read = fields(packet.read);
-  if (publication.index_id !== citation.indexId || fields(publication.publication).token !== citation.revision
+  if (publicationNotice(publication) || publication.index_id !== citation.indexId || fields(publication.publication).token !== citation.revision
       || read.status !== 'content' || read.requested_path !== citation.path || read.resolved_path !== citation.path) return undefined;
   const hits = array(packet.hits).map(fields);
   const matching = hits.filter(hit => {

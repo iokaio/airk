@@ -1410,10 +1410,14 @@
               "type": "null"
             }
           ]
+        },
+        "state": {
+          "$ref": "#/$defs/PublicationObservation"
         }
       },
       "required": [
-        "index_id"
+        "index_id",
+        "state"
       ],
       "type": "object"
     },
@@ -2094,6 +2098,14 @@
         "member"
       ],
       "type": "object"
+    },
+    "PublicationObservation": {
+      "enum": [
+        "published",
+        "unpublished",
+        "unobserved"
+      ],
+      "type": "string"
     },
     "PublicationVector": {
       "additionalProperties": false,

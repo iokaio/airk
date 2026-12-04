@@ -275,6 +275,25 @@ impl Scope {
         };
         let body = super::super::super::native_body(&result);
         if result["isError"] == true {
+            let code = body.pointer("/error/code").and_then(Value::as_str);
+            if matches!(
+                code,
+                Some(
+                    "combined_plan_deadline_exhausted"
+                        | "member_deadline_exhausted"
+                        | "member_observation_unavailable"
+                        | "combined_read_unavailable"
+                )
+            ) {
+                let mut error = super::ErrorLine::new(
+                    super::ExitClass::Refused,
+                    airk_core::workbench_admission::PUBLICATION_UNVERIFIED,
+                    true,
+                    "Could not confirm the selected indexes are current. Try again.",
+                );
+                error.native = Some(body.into_owned());
+                return Err(error);
+            }
             return Err(super::super::super::native_read_failure(&body));
         }
 

@@ -101,7 +101,7 @@ fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
 }
 
 fn refusal(code: Refusal) -> Value {
-    json!({"status":"refused","code":code,"retryable":false})
+    json!({"status":"refused","code":code,"retryable":code == airk_core::workbench_admission::PUBLICATION_UNVERIFIED})
 }
 
 fn reply(id: Incarnation, outcome: Value) -> Value {
@@ -1164,7 +1164,8 @@ impl<'a> Host<'a> {
                 );
                 if matches!(
                     claim,
-                    Err(airk_core::workbench_admission::PUBLICATION_CHANGED)
+                    Err(airk_core::workbench_admission::PUBLICATION_CHANGED
+                        | airk_core::workbench_admission::PUBLICATION_UNVERIFIED)
                 ) {
                     self.previews.remove(conversation_id);
                 }

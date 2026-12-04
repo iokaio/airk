@@ -122,7 +122,24 @@ def exercise(client, control, source, rendezvous):
         if child.wait(timeout=10):
             raise RuntimeError("The console failed to close")
     except Exception:
-        (rendezvous / "failure.txt").write_text(traceback.format_exc() + cells(120, 36), encoding="utf-8")
+        # The fixture removes the private JSON lane at teardown. Retain the typed
+        # refusal and publication observations, without copying packet or agent text.
+        observations = []
+        for row in documents():
+            native = row.get("native") or {}
+            if not isinstance(native, dict):
+                native = {}
+            vector = native.get("publication_vector") or row.get("publication_vector") or {}
+            members = [{"index": item.get("index_id"), "state": item.get("state"),
+                        "token": (item.get("publication") or {}).get("token")}
+                       for item in vector.get("members", [])]
+            if row.get("code") or members:
+                observations.append({"code": row.get("code"),
+                                     "native_code": (native.get("error") or {}).get("code"),
+                                     "members": members})
+        (rendezvous / "failure.txt").write_text(traceback.format_exc() + cells(120, 36)
+                                               + "\nNative observations: " + json.dumps(observations),
+                                               encoding="utf-8")
         raise
     finally:
         if child.poll() is None:

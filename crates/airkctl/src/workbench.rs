@@ -54,6 +54,9 @@ pub(crate) mod window;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn owner_refusal_message(code: &str) -> &str {
     match code {
+        airk_core::workbench_admission::PUBLICATION_UNVERIFIED => {
+            "Could not confirm the selected indexes are current. Try again."
+        }
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
         "workbench_codex_startup_unavailable" => {
             "Codex did not finish starting. Check the CLI before sending again."

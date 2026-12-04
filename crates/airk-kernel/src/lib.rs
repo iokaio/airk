@@ -106,6 +106,8 @@ fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     Ok(tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?)
 }
 
+const WORKSPACE_NOT_INDEXED: &str = "workspace is not indexed; run airk index first";
+
 #[derive(Clone)]
 pub struct Kernel {
     source_policy: Arc<std::sync::Mutex<source_policy::PolicyRuntime>>,
@@ -653,8 +655,7 @@ impl Kernel {
     }
 
     fn load(&self) -> Result<Snapshot> {
-        self.load_optional()?
-            .context("workspace is not indexed; run airk index first")
+        self.load_optional()?.context(WORKSPACE_NOT_INDEXED)
     }
 
     pub fn initialize(&self) -> Result<Status> {

@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CLAIM_TTL_MS: u64 = 5_000;
+pub const PUBLICATION_UNVERIFIED: &str = "workbench_publication_unverified";
 pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
 
 /// The whole selection and member publications observed for a Workbench preview.
@@ -17,6 +18,16 @@ pub const PUBLICATION_CHANGED: &str = "workbench_publication_changed";
 pub struct WorkbenchPublicationBinding {
     pub scope: SelectedScopeObservation,
     pub publication_vector: PublicationVector,
+}
+
+impl PublicationVector {
+    pub fn require_observed(&self) -> Result<(), &'static str> {
+        if self.first_unobserved().is_some() {
+            Err(PUBLICATION_UNVERIFIED)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl WorkbenchPublicationBinding {
@@ -37,10 +48,7 @@ impl WorkbenchPublicationBinding {
     }
 
     /// Decode a complete combined read observation, including text-mode delivery.
-    pub fn from_read(result: &serde_json::Value) -> Option<Self> {
-        if result["isError"] == true {
-            return None;
-        }
+    pub fn from_read(result: &serde_json::Value) -> Result<Self, &'static str> {
         let text_body;
         let body = if let Some(body) = result
             .get("structuredContent")
@@ -48,18 +56,47 @@ impl WorkbenchPublicationBinding {
         {
             body
         } else {
-            text_body = serde_json::from_str(result.pointer("/content/0/text")?.as_str()?).ok()?;
+            text_body = serde_json::from_str(
+                result
+                    .pointer("/content/0/text")
+                    .and_then(|v| v.as_str())
+                    .ok_or(PUBLICATION_UNVERIFIED)?,
+            )
+            .map_err(|_| PUBLICATION_UNVERIFIED)?;
             &text_body
         };
-        if body["partial"] == true || !body["error"].is_null() {
-            return None;
+        if result["isError"] == true || !body["error"].is_null() {
+            return Err(match body.pointer("/error/code").and_then(|v| v.as_str()) {
+                Some(
+                    "scoped_read_unavailable"
+                    | "scope_refused"
+                    | "catalog_revision_changed"
+                    | "combined_scope_expired",
+                ) => PUBLICATION_CHANGED,
+                _ => PUBLICATION_UNVERIFIED,
+            });
         }
         let binding = Self {
-            scope: serde_json::from_value(body.get("selection")?.clone()).ok()?,
-            publication_vector: serde_json::from_value(body.get("publication_vector")?.clone())
-                .ok()?,
+            scope: serde_json::from_value(body["selection"].clone())
+                .map_err(|_| PUBLICATION_UNVERIFIED)?,
+            publication_vector: serde_json::from_value(body["publication_vector"].clone())
+                .map_err(|_| PUBLICATION_UNVERIFIED)?,
         };
-        binding.is_complete().then_some(binding)
+        if !binding.is_complete() {
+            return Err(PUBLICATION_CHANGED);
+        }
+        binding.publication_vector.require_observed()?;
+        if body["partial"] == true {
+            // A list-files read can positively observe an unindexed collection.
+            // Only that explicit absence is admissible in a partial read.
+            let rows = body["members"].as_array().ok_or(PUBLICATION_UNVERIFIED)?;
+            if rows.len() != binding.publication_vector.members.len()
+                || !rows.iter().zip(&binding.publication_vector.members).all(|(row, member)| {
+                    row["index_id"].as_str() == Some(member.index_id.to_string().as_str())
+                    && (row["outcome"] == "complete" || (row["outcome"] == "failed" && member.state == crate::combined_reads::PublicationObservation::Unpublished))
+                }) { return Err(PUBLICATION_UNVERIFIED); }
+        }
+        Ok(binding)
     }
 
     pub fn is_complete(&self) -> bool {
@@ -78,8 +115,12 @@ impl WorkbenchPublicationBinding {
             || !self.is_complete()
             || !current.is_complete()
             || self.publication_vector.authority != current.publication_vector.authority
-            || self.publication_vector.members != current.publication_vector.members
         {
+            return Err(PUBLICATION_CHANGED);
+        }
+        self.publication_vector.require_observed()?;
+        current.publication_vector.require_observed()?;
+        if self.publication_vector.members != current.publication_vector.members {
             return Err(PUBLICATION_CHANGED);
         }
         Ok(())
@@ -87,8 +128,7 @@ impl WorkbenchPublicationBinding {
 
     pub fn contains_origin(&self, origin: &QualifiedOrigin) -> bool {
         self.publication_vector.members.iter().any(|member| {
-            member.index_id == origin.index_id
-                && member.publication.as_ref() == Some(&origin.publication)
+            member.index_id == origin.index_id && member.current() == Some(&origin.publication)
         })
     }
 }

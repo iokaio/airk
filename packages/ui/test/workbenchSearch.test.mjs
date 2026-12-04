@@ -53,6 +53,23 @@ test('the developer guide, code leads and workbook cell follow the Workbench rol
   assert.equal(owner.citedText(read, cell), undefined, 'a different indexed revision cannot fill the viewer');
 });
 
+test('coverage distinguishes a failed observation from a confirmed absence on all search views', () => {
+  for (const [state, expected] of [['unobserved','could not verify'], ['unpublished','unpublished']]) {
+    for (const [tool, projectRead] of [['find_code',owner.projectCode], ['document_facts',owner.projectDocuments], ['search',owner.projectPassages]]) {
+      const raw = packet(tool);
+      const vectorMember = raw.publication_vector.members[0];
+      vectorMember.state = state;
+      if (state === 'unpublished') delete vectorMember.publication;
+      raw.members[0].outcome = 'failed';
+      raw.members[0].is_error = true;
+      const projected = projectRead(raw, roots.slice(0,2), query);
+      assert.equal(projected.coverage[0].state, 'unavailable');
+      assert.ok(projected.coverage[0].reasons.includes(expected));
+      assert.ok(!projected.citations.some(row => row.indexId === vectorMember.index_id));
+    }
+  }
+});
+
 test('document coverage rejects missing, extra and repeated scope members', () => {
   const missing = packet('document_facts', indexes);
   missing.members.pop();

@@ -361,7 +361,9 @@ the Send write to the private agent host. A publication change before that
 handoff revokes the claim. Once the relay hands off the frozen bytes, later
 publications belong to the next preview. Observation interval timestamps
 may advance. A missing or changed binding
-refuses with `workbench_publication_changed` before staging a claim. The
+refuses with `workbench_publication_changed` before staging a claim. If any selected
+member is unobserved, preparation, admission and the final handoff refuse with
+retryable `workbench_publication_unverified`. The user may retry with a fresh preview. The
 native window broker can supply its retained preview for clients that omit
 the additive echo field. An absent or superseded packet ID yields
 `workbench_packet_binding_mismatch`.
