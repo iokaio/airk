@@ -781,3 +781,8 @@ The rich renderer reserves space for every permission, recording, coverage, dest
 ### Foreground console · scoped role searches and outgoing preview
 
 Boards 04, 05, 06 and 12 use the installed console in isolated Payout CSV and Manuscript exports projects. The outgoing preview now draws the destination, write folder, mode, skill, history and prompt from the bound turn and lists the native receipt's included items and local omissions. F3 opens the full packet with its exact post-redaction attachment bytes. The I4 capture checks the retained workbook and trimmed writer bytes, the omitted consumer test and the byte count. The console's partial Search view reports an unpublished index; the subsequent web index-setup action has no in-view console control. [Console frames](design/ui-review/parity/README.md#console-search-and-outgoing-packet)
+
+
+### Foreground console · publication check at Send
+
+The terminal retains the complete scoped publication vector with each ready preview. Immediately before admission it compares the current WindowScope, vector authority and each member's publication. Observation times describe independent status reads. A superseded member consumes the confirmation and refuses before either admission or delivery. A new preview also checks the indexed sources actually included in its frozen packet against the observed publications. A focused I1 regression changes only one member after the keyboard check. Its unchanged-publication control follows the same confirmation through delivery to the isolated owner and compares every submitted packet byte.

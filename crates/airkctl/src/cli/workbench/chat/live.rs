@@ -99,7 +99,7 @@ const COMMANDS: &str = concat!(
 struct Review {
     packet: Box<TurnRequest>,
     receipt: airk_core::workbench_packet::PacketReceipt,
-    scope: SelectedScopeObservation,
+    read_binding: search::SearchBinding,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
 }
@@ -1078,7 +1078,8 @@ impl Chat {
                 "Wait for the current turn to settle or use /stop.",
             ));
         }
-        let captured_scope = self.scope.observe()?;
+        let read_binding = self.scope.search_binding()?;
+        let captured_scope = &read_binding.scope;
         self.draft.read_scope_id = captured_scope.selection.scope_identity;
         let help = is_help_draft(&self.draft);
         let edit_mode = if help {
@@ -1122,12 +1123,15 @@ impl Chat {
         else {
             return Err(owner_lost());
         };
+        if let TurnOutcome::Ready { receipt, .. } = &result.outcome {
+            read_binding.verify_included(&self.draft.evidence, &receipt.included_item_ids)?;
+        }
         render_preview(
             cx,
             &result,
             &binding,
             billing,
-            &captured_scope,
+            captured_scope,
             allow_subagents,
         )?;
         match result.outcome {
@@ -1145,7 +1149,7 @@ impl Chat {
                 self.review = Some(Review {
                     packet: request,
                     receipt,
-                    scope: captured_scope,
+                    read_binding,
                     binding: *binding,
                     allow_subagents,
                 });
@@ -1177,13 +1181,8 @@ impl Chat {
                 "Review a native preview before Send.",
             )
         })?;
-        let current_scope = self.scope.observe()?;
-        if current_scope != review.scope {
-            return Err(owner_error(
-                "stale_preview",
-                "The Workbench scope changed. Preview the draft again.",
-            ));
-        }
+        let current = self.scope.search_binding()?;
+        review.read_binding.verify(&current)?;
         let click = id()?;
         let packet = review.packet.packet_id();
         let request = to_raw_value(&review.packet).map_err(|_| owner_lost())?;
@@ -1192,7 +1191,7 @@ impl Chat {
                 conversation_id: self.conversation,
                 click_id: click,
                 packet_id: packet,
-                current_scope: Box::new(current_scope),
+                current_scope: Box::new(current.scope),
             }));
         if !matches!(self.exchange(claim)?, Outcome::WorkbenchAdmissionHeld {}) {
             return Err(owner_lost());

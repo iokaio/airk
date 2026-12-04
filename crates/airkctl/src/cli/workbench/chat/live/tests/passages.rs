@@ -149,6 +149,10 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
         assert_eq!(chat.search.passages.len(), 1);
         assert!(chat.search.binding.is_some() && chat.search.cursor.is_some());
         assert_eq!(chat.search.query, "settlement");
+        if command == "/send" {
+            confirmed_send(&mut chat, &mut cx, &head, change);
+            return;
+        }
         *head.lock().unwrap() = change;
         if matches!(change, Change::None) {
             chat.line(&mut cx, "/excerpt 1".into(), |_| unreachable!())
@@ -232,4 +236,123 @@ async fn republishing_an_index_disposes_of_every_cached_search_action() -> anyho
         exercise(Change::Publication, command).await?;
     }
     Ok(())
+}
+
+fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, change: Change) {
+    // Only the private vendor owner is replaced. Search, the final status read,
+    // packet preparation and the physical console's confirmation use their normal paths.
+    let exchanges = Arc::new(Mutex::new(Vec::new()));
+    let seen = exchanges.clone();
+    let mut prepared_bytes = None;
+    chat.owner.fixture_exchange = Some(Box::new(move |request| match request {
+        Request::PrepareTurn(input) => {
+            seen.lock().unwrap().push("preview");
+            let frozen = freeze_turn(
+                &input.draft,
+                input.viewed_revision,
+                Incarnation::from_bytes([8; 16]),
+            );
+            let TurnOutcome::Ready { request, .. } = &frozen.outcome else {
+                panic!("expected a ready native preview");
+            };
+            prepared_bytes = Some(serde_json::to_string(request).unwrap());
+            Outcome::TurnPrepared {
+                result: Box::new(frozen),
+                binding: Box::new(WorkbenchAdmissionBinding {
+                    adapter_id: input.adapter_id,
+                    adapter_version: "fixture".into(),
+                    executable: "fixture".into(),
+                    destination: input.draft.destination,
+                    working_directory: input.working_directory.clone(),
+                    intended_write_folder: Some(input.working_directory),
+                    history: input.history,
+                    turn_kind: input.turn_kind,
+                    effective_edit_mode: input.edit_mode,
+                    permission_revision: input.permission_revision,
+                }),
+                billing: WorkbenchBilling::Unknown,
+            }
+        }
+        Request::WorkbenchAdmissionClaim(claim) => {
+            assert!(matches!(*claim, WorkbenchAdmissionControl::Prepared { .. }));
+            seen.lock().unwrap().push("admission");
+            Outcome::WorkbenchAdmissionHeld {}
+        }
+        Request::Send(turn) => {
+            assert_eq!(prepared_bytes.as_deref(), Some(turn.packet.get()));
+            let packet: TurnRequest = serde_json::from_str(turn.packet.get()).unwrap();
+            assert!(
+                std::str::from_utf8(packet.attachment_bytes())
+                    .unwrap()
+                    .contains("ledger.lookup")
+            );
+            seen.lock().unwrap().push("send");
+            Outcome::Refused {
+                code: "fixture_end_of_delivery".into(),
+                retryable: false,
+            }
+        }
+        Request::CloseOwner {} => Outcome::OwnerClosed {},
+        _ => panic!("unexpected owner request during Send"),
+    }));
+    chat.active = None;
+    chat.line(cx, "/evidence add 1".into(), |_| unreachable!())
+        .unwrap();
+    let held = chat.review.as_ref().expect("ready preview");
+    assert_eq!(
+        held.receipt.included_item_ids,
+        vec![chat.draft.evidence[0].id]
+    );
+    chat.line(cx, "/send".into(), |_| unreachable!()).unwrap();
+    let confirmation = format!(
+        "SEND {}",
+        challenge_text(chat.confirmation.as_ref().unwrap())
+    );
+    // The keyboard check still sees the reviewed publication.
+    chat.search
+        .binding
+        .as_ref()
+        .unwrap()
+        .verify(&chat.scope.search_binding().unwrap())
+        .unwrap();
+    *head.lock().unwrap() = change;
+    let error = chat.line(cx, confirmation, |_| unreachable!()).unwrap_err();
+    assert!(chat.review.is_none() && chat.confirmation.is_none() && chat.active.is_none());
+    match change {
+        Change::Publication => {
+            assert_eq!(error.code, "workbench_publication_changed");
+            assert_eq!(*exchanges.lock().unwrap(), ["preview"]);
+            let stale = chat
+                .line(cx, "/preview".into(), |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(stale.code, "workbench_publication_changed");
+            assert!(chat.review.is_none());
+            chat.draft.context_enabled = false;
+            chat.line(cx, "/preview".into(), |_| unreachable!())
+                .unwrap();
+            assert!(
+                chat.review
+                    .as_ref()
+                    .unwrap()
+                    .receipt
+                    .included_item_ids
+                    .is_empty()
+            );
+        }
+        Change::None => {
+            assert_eq!(*exchanges.lock().unwrap(), ["preview", "admission", "send"]);
+        }
+        Change::Scope => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn confirmed_send_refuses_a_member_republished_after_the_keyboard_check() -> anyhow::Result<()>
+{
+    exercise(Change::Publication, "/send").await
+}
+
+#[tokio::test]
+async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyhow::Result<()> {
+    exercise(Change::None, "/send").await
 }

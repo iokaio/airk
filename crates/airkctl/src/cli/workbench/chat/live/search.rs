@@ -102,6 +102,25 @@ impl SearchBinding {
         out
     }
 
+    pub fn verify_included(
+        &self,
+        evidence: &[airk_core::workbench_packet::EvidenceDraft],
+        included: &[airk_core::identity::Incarnation],
+    ) -> Result<(), super::ErrorLine> {
+        use airk_core::workbench_packet::EvidenceOrigin;
+        for item in evidence.iter().filter(|item| included.contains(&item.id)) {
+            if let EvidenceOrigin::Source(source) = &item.origin
+                && !self.includes(source)
+            {
+                return Err(super::owner_error(
+                    "workbench_publication_changed",
+                    "A selected passage no longer matches the current scope and publication. Select it again.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn includes(&self, origin: &QualifiedOrigin) -> bool {
         origin.validate().is_ok()
             && origin

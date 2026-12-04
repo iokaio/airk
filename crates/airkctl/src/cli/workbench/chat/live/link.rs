@@ -12,6 +12,8 @@ pub(super) struct Owner {
     broker: Broker,
     pub owner_id: Incarnation,
     renew_at: Instant,
+    #[cfg(all(test, windows))]
+    pub(super) fixture_exchange: Option<Box<dyn FnMut(Request) -> Outcome + Send>>,
 }
 
 impl Owner {
@@ -21,6 +23,7 @@ impl Owner {
             broker: Broker::default(),
             owner_id,
             renew_at,
+            fixture_exchange: None,
         }
     }
 
@@ -29,6 +32,8 @@ impl Owner {
             broker: Broker::default(),
             owner_id: Incarnation::from_bytes([0; 16]),
             renew_at: Instant::now(),
+            #[cfg(all(test, windows))]
+            fixture_exchange: None,
         };
         let Outcome::Hello {
             protocol: 1,
@@ -49,13 +54,21 @@ impl Owner {
         Ok(owner)
     }
 
-    pub fn exchange(&mut self, scope: &Scope, request: Request) -> Result<Outcome, ErrorLine> {
-        match self.broker.request(
+    fn request(&mut self, scope: &Scope, request: Request) -> Outcome {
+        #[cfg(all(test, windows))]
+        if let Some(exchange) = &mut self.fixture_exchange {
+            return exchange(request);
+        }
+        self.broker.request(
             &scope.authority(),
             WorkbenchOwnerKind::TerminalConsole,
             request,
             || std::io::stdin().is_terminal(),
-        ) {
+        )
+    }
+
+    pub fn exchange(&mut self, scope: &Scope, request: Request) -> Result<Outcome, ErrorLine> {
+        match self.request(scope, request) {
             Outcome::Refused { code, .. } if code == "workbench_owner_closed" => Err(owner_lost()),
             Outcome::Refused { code, retryable } => {
                 let mut error = owner_error(&code, &code);
