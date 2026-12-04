@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Workbench persistence. The service supplies installation and scope admission.
 
+mod case_decision;
 mod database;
 mod disposition;
 mod publication;
@@ -11,6 +12,7 @@ mod rows;
 mod trail_management;
 pub mod transfer;
 
+pub use case_decision::CaseDecision;
 pub use database::UnsupportedStoreVersion;
 pub use disposition::{
     CheckProjectCitation, CitationUnavailable, DispositionScope, ProjectCitation,

@@ -150,7 +150,22 @@ impl Shared {
         use crate::contract::workbench_owner::WorkbenchOwnerOutcome;
         use airk_core::{
             service::{ControlMethod, ControlResponse},
-            workbench_records::transfer::owner::{DispositionWindow, Request as RecordRequest},
+            workbench_records::{
+                CaseRefusal, ProjectDispositionOutcome,
+                transfer::owner::{DispositionWindow, Request as RecordRequest},
+            },
+        };
+        let is_case = request.request.is_case();
+        let stale = || {
+            if is_case {
+                WorkbenchOwnerOutcome::ProjectDisposition {
+                    result: Box::new(ProjectDispositionOutcome::CaseUnavailable {
+                        reason: CaseRefusal::Stale,
+                    }),
+                }
+            } else {
+                refused("workbench_disposition_scope_changed")
+            }
         };
         let (Some(service), Some(window), Some(instance)) =
             (service, &snapshot.window, snapshot.instance)
@@ -163,7 +178,7 @@ impl Shared {
         if !self.scope_current(snapshot.epoch, snapshot.scope_generation)
             || snapshot.scope.as_ref() != Some(&request.selection)
         {
-            return refused("workbench_disposition_scope_changed");
+            return stale();
         }
         let request = RecordRequest::ProjectDisposition {
             project,
@@ -175,7 +190,7 @@ impl Shared {
         };
         let outcome = service.request(ControlMethod::WorkbenchRecordsOwner { request }, instance);
         if !self.scope_current(snapshot.epoch, snapshot.scope_generation) {
-            return refused("workbench_disposition_scope_changed");
+            return stale();
         }
         match outcome {
             Ok(ControlResponse::WorkbenchRecords { result }) => {

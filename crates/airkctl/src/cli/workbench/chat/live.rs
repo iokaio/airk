@@ -820,6 +820,15 @@ impl Chat {
         {
             let authority = self.scope.authority();
             if authority.scope.map(|scope| &scope.selection) != Some(&input.selection) {
+                if input.request.is_case() {
+                    use airk_core::workbench_records::{CaseRefusal, ProjectDispositionOutcome};
+                    return show_value(
+                        cx,
+                        &ProjectDispositionOutcome::CaseUnavailable {
+                            reason: CaseRefusal::Stale,
+                        },
+                    );
+                }
                 return Err(owner_error(
                     "workbench_disposition_scope_changed",
                     "Reopen the current project and select the evidence again.",

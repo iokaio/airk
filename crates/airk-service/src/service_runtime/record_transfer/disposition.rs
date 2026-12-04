@@ -19,10 +19,32 @@ use anyhow::Result;
 use serde_json::Value;
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
+mod cases;
+
 const SCOPE_CHANGED: &str = "workbench_disposition_scope_changed";
 const RECORD_FAILED: &str = "workbench_records_request_failed";
 
 pub(in crate::service_runtime) async fn project_disposition(
+    state: &Arc<State>,
+    project: QueryProjectId,
+    request: ProjectDispositionRequest,
+    window: Option<DispositionWindow>,
+) -> Result<Value, &'static str> {
+    let case = request.request.is_case();
+    match project_disposition_inner(state, project, request, window).await {
+        Err(SCOPE_CHANGED) if case => Ok(serde_json::json!(Outcome::CaseUnavailable {
+            reason: airk_core::workbench_records::CaseRefusal::Stale,
+        })),
+        Err(code) if case && code == CitationRefusal::OutOfScope.code() => {
+            Ok(serde_json::json!(Outcome::CaseUnavailable {
+                reason: airk_core::workbench_records::CaseRefusal::OutOfScope,
+            }))
+        }
+        other => other,
+    }
+}
+
+async fn project_disposition_inner(
     state: &Arc<State>,
     project: QueryProjectId,
     request: ProjectDispositionRequest,
@@ -86,6 +108,19 @@ pub(in crate::service_runtime) async fn project_disposition(
             return Err("workbench_disposition_evidence_limit");
         }
         gate.with_live_selection(ticket, &reference, || {
+        if request.request.is_case() {
+            let qualification = crate::service_runtime::case_receipts::Qualification {
+                control: &root,
+                listing: &listing,
+                resolved: &resolved,
+                project,
+                index: request.index_id,
+            };
+            let outcome = cases::run(&repo, &owner, request, &qualification)?;
+            let json = serde_json::to_value(outcome)?;
+            super::require_response_bound(&json)?;
+            return Ok(json);
+        }
         let locators = match &request.request {
             DispositionAction::Save { evidence, .. } => {
                 evidence.iter().map(|item| item.locator.clone()).collect()
@@ -99,6 +134,11 @@ pub(in crate::service_runtime) async fn project_disposition(
                 })?;
                 found.into_inner()
             }
+            DispositionAction::QualifyCase { .. }
+            | DispositionAction::AcceptCase { .. }
+            | DispositionAction::ReopenCase
+            | DispositionAction::ReadCaseDetail { .. }
+            | DispositionAction::ReadCaseRun { .. } => unreachable!("case disposition has its own handler"),
         };
         let checked = CheckedCitations::prepare(&listing, &resolved, project, locators);
             let outcome = run(&repo, &owner, request, &checked)?;
@@ -189,6 +229,13 @@ fn run(
 ) -> Result<Outcome> {
     let check = |locator: &SourceLocator| checked.check(locator);
     match request.request {
+        DispositionAction::QualifyCase { .. }
+        | DispositionAction::AcceptCase { .. }
+        | DispositionAction::ReopenCase
+        | DispositionAction::ReadCaseDetail { .. }
+        | DispositionAction::ReadCaseRun { .. } => {
+            unreachable!("case disposition has its own handler")
+        }
         DispositionAction::Save {
             disposition,
             author,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Project disposition requests shared by the installed owner and browser.
 use super::{
-    Capture, Disposition, ExcerptState, RecordReference, Retention, SourceLocator, WorkbenchId,
+    Capture, CaseAvailability, CaseRefusal, CaseSelection, CaseWitness, Disposition, ExcerptState,
+    RecordReference, Retention, SourceLocator, WorkbenchId,
 };
 use crate::{index_catalog::IndexId, service::WindowScopeSelection};
 use schemars::JsonSchema;
@@ -27,7 +28,39 @@ pub enum DispositionAction {
     /// Existence and citation availability. Does not disclose any saved text.
     Reopen,
     /// Explicit detail for this one note, or for one of its admitted citations.
-    ReadDetail { record_id: WorkbenchId },
+    ReadDetail {
+        record_id: WorkbenchId,
+    },
+    QualifyCase {
+        run_id: WorkbenchId,
+        case: Box<CaseSelection>,
+    },
+    AcceptCase {
+        run_id: WorkbenchId,
+        case: Box<CaseSelection>,
+        author: String,
+        text: String,
+    },
+    ReopenCase,
+    ReadCaseDetail {
+        record_id: WorkbenchId,
+    },
+    ReadCaseRun {
+        run_id: WorkbenchId,
+    },
+}
+
+impl DispositionAction {
+    pub fn is_case(&self) -> bool {
+        matches!(
+            self,
+            Self::QualifyCase { .. }
+                | Self::AcceptCase { .. }
+                | Self::ReopenCase
+                | Self::ReadCaseDetail { .. }
+                | Self::ReadCaseRun { .. }
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -42,6 +75,34 @@ pub struct ProjectDispositionRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProjectDispositionOutcome {
+    CaseQualified {
+        run_id: WorkbenchId,
+        case_id: crate::identity::Sha256Digest,
+    },
+    CaseUnavailable {
+        reason: CaseRefusal,
+    },
+    CaseAccepted {
+        id: WorkbenchId,
+        run_id: WorkbenchId,
+        case_id: crate::identity::Sha256Digest,
+        saved_at_ms: u64,
+        retention: Retention,
+        evidence: RecordReference,
+    },
+    CaseFound {
+        id: WorkbenchId,
+        recorded_by: String,
+        saved_at_ms: u64,
+        retention: Retention,
+        evidence_id: WorkbenchId,
+        availability: CaseAvailability,
+    },
+    CaseRunDetail {
+        run_id: WorkbenchId,
+        receipt: Box<CaseWitness>,
+        availability: CaseAvailability,
+    },
     Saved {
         id: WorkbenchId,
         saved_at_ms: u64,

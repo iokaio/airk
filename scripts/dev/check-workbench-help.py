@@ -112,7 +112,8 @@ def production_roster(root, native):
     if native["cliCommands"] != parser:
         raise ValueError("Native Help command reference differs from the emitted client parser")
     workbench_cli_roots = {
-        "citation", "feedback", "find", "help", "index", "project", "read-document", "records", "related",
+        "case", "citation", "feedback", "find", "help", "index", "project", "read-document",
+        "records", "related",
         "result", "scoring", "search", "settings", "trail", "workbench",
     }
     cli = [path for path in parser if path.split(" ", 1)[0] in workbench_cli_roots

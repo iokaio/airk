@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground case witness. The resident owner retains and qualifies the result.
 use super::{Context, ErrorLine, ExitClass, Output, Selection, fail, json_line};
-use airk_core::workbench_records::CaseRefusal;
+use airk_core::{
+    index_catalog::{IndexId, QueryProjectId},
+    service::{ControlMethod, ControlResponse, WindowScopeSelection},
+    workbench_records::{
+        CaseRefusal, DispositionAction, ProjectDispositionRequest, WorkbenchId, transfer::owner,
+    },
+};
 use clap::Subcommand;
 use serde_json::json;
 
@@ -9,10 +15,13 @@ use serde_json::json;
 pub(super) enum Command {
     /// Run one version 1 case. Read the reviewed declaration as JSON on stdin.
     Run,
+    /// Read one case receipt. Pass the current project, index and scope selection as JSON on stdin.
+    Show { run_id: WorkbenchId },
 }
 
 pub(super) fn run(cx: &mut Context, selection: Selection, action: Command) -> u8 {
     match action {
+        Command::Show { run_id } => show(cx, &selection, run_id),
         Command::Run => match execute(cx, &selection) {
             Ok(run_id) if cx.output == Output::Json => {
                 json_line(cx, &json!({"status":"recorded","run_id":run_id}))
@@ -26,6 +35,78 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: Command) -> u8
                 &ErrorLine::new(ExitClass::Refused, reason.code(), false, detail(reason)),
             ),
         },
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShowSelection {
+    project_id: QueryProjectId,
+    index_id: IndexId,
+    selection: WindowScopeSelection,
+}
+
+fn show(cx: &mut Context, selection: &Selection, run_id: WorkbenchId) -> u8 {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let limit = airk_ipc::workbench_recording::MAX_FRAME_BYTES;
+    if cx
+        .io
+        .stdin
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > limit
+    {
+        return super::usage(
+            cx,
+            "Provide a bounded project case selection as JSON on stdin.",
+        );
+    }
+    if airk_core::workbench_records::require_unique_json_keys(&bytes).is_err() {
+        return super::usage(
+            cx,
+            "The project case selection contains invalid or duplicate JSON keys.",
+        );
+    }
+    let Ok(scope) = serde_json::from_slice::<ShowSelection>(&bytes) else {
+        return super::usage(
+            cx,
+            "Provide project_id, index_id and the current window scope selection.",
+        );
+    };
+    let root = match super::control(cx, selection) {
+        Ok(root) => root,
+        Err(status) => return status,
+    };
+    let request = owner::Request::ProjectDisposition {
+        project: scope.project_id,
+        window: None,
+        request: Box::new(ProjectDispositionRequest {
+            id: run_id,
+            index_id: scope.index_id,
+            selection: scope.selection,
+            request: DispositionAction::ReadCaseRun { run_id },
+        }),
+    };
+    match crate::service::request(
+        &root,
+        ControlMethod::WorkbenchRecordsOwner { request },
+        super::VERSION,
+    ) {
+        Ok(ControlResponse::WorkbenchRecords { result }) => match cx.output {
+            Output::Json => json_line(cx, &result),
+            Output::Text => {
+                let _ = writeln!(
+                    cx.io.stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&result).unwrap_or_default()
+                );
+                ExitClass::Success.code()
+            }
+        },
+        Ok(other) => fail(cx, &crate::service::refusal(&other)),
+        Err(error) => fail(cx, &error),
     }
 }
 
