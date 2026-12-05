@@ -111,3 +111,16 @@ the retired current journal to exclude ordinary updates. The plain writer in
 and `current_fact_reads_keep_their_snapshot_across_ordinary_publication`
 check that boundary. `restrictive_policy_cannot_succeed_with_a_snapshot_that_retains_denied_content`
 covers the stronger exclusion required for source-policy removal.
+
+## Retired bootstrap and transaction overlays
+
+`interrupted_runtime_bootstrap_completes_before_any_source_scan`,
+`completed_bootstrap_does_not_queue_recovery_on_every_reopen`,
+`diagnostic_open_preserves_an_interrupted_applying_journal`, and
+`managed_diagnostics_owner_opens_while_rollback_overlay_refuses_reads_and_writer`
+qualified the retired bootstrap recipe, Applying journal, or rollback overlay.
+The plain writer in `3f3baa75a` initializes its publication atomically.
+`plain_bootstrap_reopens_and_refuses_a_malformed_retired_recipe_without_writes`
+covers normal reopen and a malformed recipe beside committed data.
+`retired_rollback_journal_requires_reset_and_preserves_files` covers a legacy
+journal without replay. Both use the typed incompatible-format refusal.

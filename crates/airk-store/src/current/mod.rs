@@ -214,6 +214,24 @@ pub struct CurrentToken {
 }
 
 impl crate::FileStore {
+    /// Plain bootstrap is atomic. Retired recovery artifacts require reset
+    /// and are classified by presence without opening or deleting them.
+    pub fn require_current_runtime_format(&self) -> Result<()> {
+        for name in [
+            "current-runtime-bootstrap.json",
+            "current.sqlite3-journal",
+            "current.sqlite3-wal",
+            "current.sqlite3-shm",
+        ] {
+            match std::fs::symlink_metadata(self.directory().join(name)) {
+                Ok(_) => return Err(crate::index::IncompatibleIndex.into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+
     pub fn runtime_bootstrap(&self) -> Result<Option<Vec<u8>>> {
         use std::io::Read;
         let path = self.directory().join("current-runtime-bootstrap.json");

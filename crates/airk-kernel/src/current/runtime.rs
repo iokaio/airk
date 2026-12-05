@@ -150,6 +150,7 @@ impl Kernel {
     }
 
     pub(crate) fn current_reader(&self) -> Result<Arc<CurrentRead>> {
+        self.store.require_current_runtime_format()?;
         let scope = self
             .current_scope()?
             .context(crate::WORKSPACE_NOT_INDEXED)?;

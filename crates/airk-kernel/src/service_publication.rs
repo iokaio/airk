@@ -18,17 +18,20 @@ impl Kernel {
             self.service_collection.is_some(),
             "service collection required"
         );
-        // current-bootstrap.json is a permanent database initialization receipt,
-        // including after complete=true. Only the unfinished runtime recipe
-        // or a non-Ready publication phase calls for recovery.
-        if self.store.runtime_bootstrap()?.is_some() {
-            return Ok(true);
-        }
-        let Some(scope) = self.current_scope()? else {
+        let selected = self.refresh_service_snapshot()?;
+        selected.store.require_current_runtime_format()?;
+        let Some(scope) = selected.current_scope()? else {
             return Ok(false);
         };
-        self.store.current_read(&scope)?.has_prepared_update()
+        selected.store.current_read(&scope)?.has_prepared_update()
     }
+
+    pub fn require_service_current_format(&self) -> Result<()> {
+        self.refresh_service_snapshot()?
+            .store
+            .require_current_runtime_format()
+    }
+
     pub fn recover_service_publication(&self) -> Result<Option<RevisionToken>> {
         ensure!(
             self.service_collection.is_some(),
@@ -246,51 +249,48 @@ mod tests {
     }
 
     #[test]
-    fn completed_bootstrap_does_not_queue_recovery_on_every_reopen() -> Result<()> {
+    fn plain_bootstrap_reopens_and_refuses_a_malformed_retired_recipe_without_writes() -> Result<()>
+    {
         let owner = tempfile::tempdir()?;
         let source = owner.path().join("source");
         let data = owner.path().join("data");
         std::fs::create_dir(&source)?;
         std::fs::create_dir(&data)?;
-        // Retained diagnostic opens require the saved canonical source identity.
-        // macOS temporary paths can otherwise retain the /var -> /private/var alias.
         let source = source.canonicalize()?;
         let data = data.canonicalize()?;
-        std::fs::write(
-            source.join("memo.txt"),
-            "retained evidence remains searchable",
-        )?;
+        let original = b"retained evidence remains searchable";
+        std::fs::write(source.join("memo.txt"), original)?;
         let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
         kernel.configure_vectors(false)?;
         kernel.index_service_sources()?;
-        assert!(
-            kernel
-                .store
-                .directory()
-                .join("current-bootstrap.json")
-                .exists()
-        );
         assert!(!kernel.service_recovery_required()?);
         let token = kernel.status()?.publication.unwrap().token;
         let reopened =
             Kernel::open_service_collection_for_diagnostics(&source, Some(data), "fixture")?;
-        assert!(!reopened.service_recovery_required()?);
         assert_eq!(reopened.recover_service_publication()?, Some(token));
         assert!(!reopened.service_recovery_required()?);
-        std::fs::write(
-            source.join("memo.txt"),
-            "updated evidence resumes normal indexing",
-        )?;
-        reopened.index_service_sources()?;
-        assert_ne!(reopened.status()?.publication.unwrap().token, token);
-        assert!(!reopened.service_recovery_required()?);
-        // A real unfinished runtime marker must still be reported, even while
-        // the previous publication is readable; malformed recipes fail closed.
-        let lock = reopened.store.lock()?;
-        reopened.store.write_runtime_bootstrap(&lock, b"{}")?;
-        drop(lock);
-        assert!(reopened.service_recovery_required()?);
-        assert!(reopened.recover_service_publication().is_err());
+        let database = reopened.store.directory().join("index.sqlite3");
+        let database_before = std::fs::read(&database)?;
+        let marker = reopened
+            .store
+            .directory()
+            .join("current-runtime-bootstrap.json");
+        std::fs::write(&marker, b"malformed retired recipe")?;
+        for error in [
+            reopened.service_recovery_required().unwrap_err(),
+            reopened.recover_service_publication().unwrap_err(),
+            reopened.index_service_sources().unwrap_err(),
+            reopened.read_file("memo.txt", 1, 1, 4096).unwrap_err(),
+        ] {
+            assert!(
+                error.is::<airk_store::index::IncompatibleIndex>(),
+                "{error:#}"
+            );
+        }
+        assert_eq!(std::fs::read(&marker)?, b"malformed retired recipe");
+        assert_eq!(std::fs::read(&database)?, database_before);
+        assert_eq!(reopened.store.plain_read()?.sequence(), token.generation);
+        assert_eq!(std::fs::read(source.join("memo.txt"))?, original);
         Ok(())
     }
 

@@ -41,6 +41,13 @@ post-commit sweep fails. Serializable reports use the stable code
 `current_object_cleanup_failed`. The bound owner-private diagnostic log
 receives the raw cause, including any managed path.
 
+## Retired runtime markers
+
+Plain bootstrap publishes atomically. A predecessor bootstrap recipe or SQLite
+sidecar is an incompatible-format state that requires reset. Service recovery
+and diagnostics classify those entries by presence. They leave the entries
+and any committed plain database intact.
+
 ## Plain-owner administrative observation
 
 Relocation reads the committed plain scope and roots under its existing

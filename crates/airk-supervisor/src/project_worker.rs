@@ -172,6 +172,8 @@ struct WorkState {
 fn integrity_observation_code(error: &anyhow::Error) -> &'static str {
     if error.is::<airk_store::service::collection::integrity::native_owner::NativeOwnerRecoveryRequired>() {
         "native_owner_recovery_required"
+    } else if error.is::<airk_store::index::IncompatibleIndex>() {
+        "index_old_format"
     } else {
         "integrity_maintenance_observation_unavailable"
     }
@@ -196,6 +198,7 @@ fn observe_native_integrity(
     identity: WorkerIdentity,
     max_verify_bytes: Option<u64>,
 ) -> Result<bool> {
+    kernel.require_service_current_format()?;
     match max_verify_bytes {
         Some(max_bytes) => {
             kernel.observe_service_audit_index_with_limit(registry, &lease, max_bytes)?

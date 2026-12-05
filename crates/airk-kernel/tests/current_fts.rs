@@ -319,65 +319,45 @@ fn plain_fts_grows_to_index_larger_retained_input() -> Result<()> {
 }
 
 #[test]
-fn managed_diagnostics_owner_opens_while_rollback_overlay_refuses_reads_and_writer() -> Result<()> {
-    use airk_core::identity::Incarnation;
-    use airk_store::{
-        quota::Quota,
-        service::{collection::Collection, data_scope},
-    };
-    for bytes in [0, 512] {
-        let owner = tempfile::tempdir()?;
-        let base = owner.path().canonicalize()?;
-        let source = base.join("source");
-        let data = base.join("data");
-        let control = base.join("control");
-        fs::create_dir(&source)?;
-        fs::create_dir(&control)?;
-        let original = b"captured immutable source\n";
-        fs::write(source.join("captured.txt"), original)?;
-        let _bound = data_scope::bind(&data, &control, Incarnation::from_bytes([91; 16]))?;
-        let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
-        kernel.configure_vectors(false)?;
-        kernel.index()?;
-        let collection =
-            Collection::existing(&data, source.to_str().context("source path")?, "fixture")?;
-        let store = collection.selected_store()?;
-        let scope = store
-            .current_scope(source.to_str().context("source path")?, "fixture")?
-            .context("Current scope missing")?;
-        let quota = Quota::for_store(&store)?;
-        let capacity = serde_json::from_slice::<serde_json::Value>(&fs::read(
-            store.directory().join("current-owner.json"),
-        )?)?["capacity"]
-            .as_u64()
-            .context("Current capacity missing")?;
-        let database = store.directory().join("current.sqlite3");
-        let journal = store.directory().join("current.sqlite3-journal");
-        let main_bytes = fs::read(&database)?;
-        let injected = vec![0u8; bytes];
-        fs::write(&journal, &injected)?;
-        drop(kernel);
-        let diagnostic =
-            Kernel::open_service_collection_for_diagnostics(&source, Some(data), "fixture")?;
-        let error = diagnostic
+fn retired_rollback_journal_requires_reset_and_preserves_files() -> Result<()> {
+    use airk_store::service::collection::Collection;
+
+    let owner = tempfile::tempdir()?;
+    let base = owner.path().canonicalize()?;
+    let source = base.join("source");
+    let data = base.join("data");
+    fs::create_dir(&source)?;
+    let original = b"captured immutable source\n";
+    fs::write(source.join("captured.txt"), original)?;
+    let kernel = Kernel::open_service_collection(&source, Some(data.clone()), "fixture")?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    let collection =
+        Collection::existing(&data, source.to_str().context("source path")?, "fixture")?;
+    let store = collection.selected_store()?;
+    let database = store.directory().join("index.sqlite3");
+    let main_bytes = fs::read(&database)?;
+    let journal = store.directory().join("current.sqlite3-journal");
+    let legacy = [0x12u8; 512];
+    fs::write(&journal, legacy)?;
+    drop(kernel);
+
+    let diagnostic =
+        Kernel::open_service_collection_for_diagnostics(&source, Some(data), "fixture")?;
+    for error in [
+        diagnostic.service_recovery_required().unwrap_err(),
+        diagnostic.recover_service_publication().unwrap_err(),
+        diagnostic
             .read_file("captured.txt", 1, 1, 4096)
-            .unwrap_err();
+            .unwrap_err(),
+    ] {
         assert!(
-            format!("{error:#}").contains("rollback sidecar cannot overlay service WAL storage"),
+            error.is::<airk_store::index::IncompatibleIndex>(),
             "{error:#}"
         );
-        let writer = store.lock()?;
-        let error = store
-            .current_write(&writer, &quota, &scope, capacity)
-            .err()
-            .context("writer admitted rollback overlay")?;
-        assert_eq!(
-            error.to_string(),
-            "rollback sidecar cannot overlay service WAL storage"
-        );
-        assert_eq!(fs::read(&database)?, main_bytes);
-        assert_eq!(fs::read(&journal)?, injected);
-        assert_eq!(fs::read(source.join("captured.txt"))?.as_slice(), original);
     }
+    assert_eq!(fs::read(&database)?, main_bytes);
+    assert_eq!(fs::read(&journal)?, legacy);
+    assert_eq!(fs::read(source.join("captured.txt"))?, original);
     Ok(())
 }

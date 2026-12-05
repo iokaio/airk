@@ -361,7 +361,7 @@ impl Kernel {
     /// The old store's bootstrap recipe has no plain counterpart; a plain
     /// index is created in one step when the first scan starts.
     pub(crate) fn recover_runtime_bootstrap(&self) -> Result<()> {
-        Ok(())
+        self.store.require_current_runtime_format()
     }
 
     fn current_configuration(
@@ -531,6 +531,9 @@ impl Kernel {
     ) -> Result<airk_ingest::IndexReport> {
         use crate::diagnostics::IndexFailureStage as Stage;
         self.source_policy_for_work()?;
+        if self.is_service_collection() {
+            self.store.require_current_runtime_format()?;
+        }
         self.require_service_sources()
             .context(Stage("source_access"))?;
         let execution_lease =
