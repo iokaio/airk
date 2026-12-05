@@ -2,7 +2,7 @@
 //! Qualifies real DiskANN algorithms across the authenticated store/journal boundary.
 use airk_core::{
     SearchQuery,
-    graph_storage::{GraphHead, GraphScope},
+    graph_storage::{GraphHead, GraphScope, PreparedGraphDelta},
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
 use airk_retrieval::vector::mutable::{self, MutableDiskIndex};
