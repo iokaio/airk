@@ -1,6 +1,6 @@
 # Workbench read tools · Decision 8
 
-The public loopback catalog has five advertised operations:
+The public loopback catalog advertises six operations:
 find_code, related_code, airk_help, trail_query, read_work and read_document.
 The exact document reader follows the [agent document contract](../../../airk-core/src/agent_assist/CONTRACT.md).
 The two new catalog names map to airk_trail_query and airk_read_work
@@ -34,7 +34,7 @@ sessions use owner disclosure. Browser discovery and detail use the
 separate Decision 21 I3 admission and disclosure boundary. Browser lists
 remain titles-only independently of this setting. All modes
 enforce retention and exclude conversations. Wire advertisement
-follows reviewed callable native handlers. Compare the five names,
+follows reviewed callable native handlers. Compare the six names,
 alias refusals, request and result schemas, and complete results over
 real MCP, CLI/session, Workbench and Admin for equivalent admission. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)
 

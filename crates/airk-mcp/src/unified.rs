@@ -1463,7 +1463,7 @@ mod tests {
             "suggest_view",
             "validate_draft",
         ];
-        assert_eq!(catalog.len(), 34);
+        assert_eq!(catalog.len(), expected.len());
         let names: std::collections::BTreeSet<_> =
             catalog.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, expected.into_iter().collect());

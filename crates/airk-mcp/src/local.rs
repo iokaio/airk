@@ -997,6 +997,32 @@ mod tests {
                 }
                 continue;
             }
+            if tool.name == "airk_read_document" {
+                let mut fields: Vec<_> = schema["properties"]
+                    .as_object()
+                    .expect("document request properties")
+                    .keys()
+                    .map(String::as_str)
+                    .collect();
+                fields.sort_unstable();
+                assert_eq!(
+                    fields,
+                    [
+                        "continuation",
+                        "detail",
+                        "index",
+                        "page",
+                        "path",
+                        "phrase",
+                        "range",
+                        "section",
+                        "sheet",
+                    ],
+                );
+                assert_eq!(schema["required"], serde_json::json!(["path"]));
+                assert_eq!(schema["additionalProperties"], false);
+                continue;
+            }
             assert!(
                 schema["properties"].get("response_mode").is_some(),
                 "{}",
