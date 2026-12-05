@@ -824,8 +824,7 @@ impl Kernel {
                 }
                 Err(error) => {
                     report.physical_cleanup_pending = true;
-                    report.cleanup_error =
-                        Some(airk_retrieval::truncate_utf8(&format!("{error:#}"), 1024).0);
+                    report.cleanup_error = Some(crate::diagnostics::index_maintenance_error(error));
                 }
             }
             report.observed_unix_ms =

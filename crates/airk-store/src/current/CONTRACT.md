@@ -29,7 +29,9 @@ while it selects the active slot and takes that slot's writer. It releases
 its shared selection before requesting the exclusive reader gate. A retained
 snapshot returns typed reader contention and the durable deny stays pending.
 Recovery and receipt replay
-also exclude older readers before confirming success.
+also exclude older readers before confirming success. Policy cleanup
+reports use the same content-free maintenance outcome and private
+diagnostic sink as ordinary index cleanup.
 
 ## Collection-local models in the plain index
 

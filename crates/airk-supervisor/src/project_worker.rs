@@ -225,6 +225,27 @@ fn record_watch_roots(kernel: &Kernel, registry: &mut ServiceRegistry, lease: &P
     }
 }
 
+fn with_private_maintenance_log<T>(
+    runtime: &std::path::Path,
+    warned: &std::rc::Rc<std::cell::Cell<bool>>,
+    work: impl FnOnce() -> T,
+) -> T {
+    let runtime = runtime.to_path_buf();
+    let warned = warned.clone();
+    airk_kernel::diagnostics::with_private_index_maintenance_log(
+        move |error| {
+            warned.set(true);
+            let _ = airk_host::service_logs::record_service_error(
+                &runtime,
+                "index_maintenance",
+                airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
+                error,
+            );
+        },
+        work,
+    )
+}
+
 fn observe_maintenance(
     kernel: &Kernel,
 ) -> Result<(
@@ -1163,6 +1184,7 @@ pub(crate) async fn serve(
                     airk_kernel::service_execution::run(allowance.clone(), || {
                         job_storage.check()?;
                         airk_kernel::service_execution::checkpoint()?;
+                        let warned = std::rc::Rc::new(std::cell::Cell::new(false));
                         if job.kind == JobKind::Configure {
                             let mut work = registry
                                 .configuration_work(job.id)?
@@ -1172,13 +1194,19 @@ pub(crate) async fn serve(
                                 airk_kernel::service_configuration::ConfigurationChanged
                             );
                             if split_job {
-                                return crate::project_worker_split::execute(
-                                    &kernel,
-                                    &mut registry,
-                                    &job_lease,
-                                    job.id,
-                                    init.engine,
+                                return with_private_maintenance_log(
                                     &init.runtime,
+                                    &warned,
+                                    || {
+                                        crate::project_worker_split::execute(
+                                            &kernel,
+                                            &mut registry,
+                                            &job_lease,
+                                            job.id,
+                                            init.engine,
+                                            &init.runtime,
+                                        )
+                                    },
                                 );
                             }
                             if let Some(source_work) =
@@ -1221,8 +1249,11 @@ pub(crate) async fn serve(
                             {
                                 registry.record_watch_roots(&job_lease, &roots)?;
                             }
-                            let result = kernel
-                                .configure_service_project(identity.project, &work.request)?;
+                            let result =
+                                with_private_maintenance_log(&init.runtime, &warned, || {
+                                    kernel
+                                        .configure_service_project(identity.project, &work.request)
+                                })?;
                             registry.record_configuration_result(&job_lease, job.id, &result)?;
                             if let Ok(snapshot) = kernel.inspect_service(identity.project) {
                                 let observed = std::time::SystemTime::now()
@@ -1439,21 +1470,9 @@ pub(crate) async fn serve(
                                 std::thread::yield_now();
                             }
                         }
-                        let warned = std::rc::Rc::new(std::cell::Cell::new(false));
-                        let diagnostic_warned = warned.clone();
-                        let diagnostic_root = init.runtime.clone();
-                        let outcome = airk_kernel::diagnostics::with_private_index_maintenance_log(
-                            move |error| {
-                                diagnostic_warned.set(true);
-                                let _ = airk_host::service_logs::record_service_error(
-                                    &diagnostic_root,
-                                    "index_maintenance",
-                                    airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
-                                    error,
-                                );
-                            },
-                            || execute(&kernel, kind, job.id),
-                        )?;
+                        let outcome = with_private_maintenance_log(&init.runtime, &warned, || {
+                            execute(&kernel, kind, job.id)
+                        })?;
                         // Successful changes refresh console metadata while this exact job
                         // still owns its fenced lease. Refreshing the UI must not require
                         // a second Inspect job to see new counts or semantic readiness.
