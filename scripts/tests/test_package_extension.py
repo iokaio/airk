@@ -683,6 +683,8 @@ class VsixContracts(unittest.TestCase):
             stage = Path(directory) / "out"
             package.stage_runtime_modules(package.EXTENSION / "out", stage)
             self.assertEqual({p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()}, set(package.MODULES))
+            self.assertEqual((stage / "scoringPresentation.js").read_bytes(),
+                             (package.EXTENSION / "out/scoringPresentation.js").read_bytes())
             contracts, capabilities = package.extension_requirements(Path(directory))
             self.assertEqual(contracts, [1])
             self.assertIn("session/2", capabilities)
