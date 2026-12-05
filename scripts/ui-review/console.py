@@ -12,6 +12,14 @@ import win32con
 import win32file
 
 
+def fixture_client_image(client, fixture_root):
+    """Require the portable client in the same resolved I4 root as the caller's state."""
+    image = Path(client).resolve(strict=True)
+    if fixture_root.name != "i4" or image != fixture_root / "program" / "runtime" / "airk.exe":
+        raise ValueError("Expected the portable client belonging to this I4 fixture")
+    return image
+
+
 def cells(width, height):
     # CONOUT$ follows the currently active alternate buffer.
     output = win32file.CreateFile("CONOUT$", win32con.GENERIC_READ, 3, None,
@@ -147,8 +155,7 @@ def capture(client, control, source, output, catalog_root, width, explicit):
 
 if __name__ == "__main__":
     cli, state, source_root, destination, catalog_root = sys.argv[1:6]
-    if Path(cli).resolve().parent.parent != Path(state).resolve().parent:
-        raise ValueError("CLI and control must belong to the same I4 fixture")
+    fixture_client_image(cli, Path(state).resolve(strict=True).parent)
     if len(sys.argv) == 8:
         try:
             capture(cli, state, source_root, Path(destination), catalog_root, int(sys.argv[6]), sys.argv[7] == "explicit")

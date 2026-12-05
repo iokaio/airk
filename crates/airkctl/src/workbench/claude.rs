@@ -108,9 +108,7 @@ pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
         anyhow::bail!("expected the verified disposable pair")
     };
     let exe = std::env::current_exe()?.canonicalize()?;
-    let root = exe
-        .parent()
-        .and_then(Path::parent)
+    let root = crate::install::i4_console_fixture_root(&exe)
         .ok_or_else(|| anyhow::anyhow!("expected I4 root"))?;
     anyhow::ensure!(
         root.starts_with(std::env::temp_dir().canonicalize()?)
@@ -130,7 +128,7 @@ pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub(super) fn i4_console_root() -> Option<&'static Path> {
-    CONSOLE_FIXTURE.get()?.0.parent()?.parent()
+    crate::install::i4_console_fixture_root(&CONSOLE_FIXTURE.get()?.0)
 }
 
 #[cfg(windows)]

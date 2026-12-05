@@ -15,7 +15,7 @@ import time
 import win32con
 import win32console
 
-from console import cells, key, public_scope, wait_for
+from console import cells, fixture_client_image, key, public_scope, wait_for
 from console_theme import capture_width
 from console_case import review_case
 from console_turns import NAMES as TURN_BOARDS, exporter_checks, role_turn
@@ -366,8 +366,9 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
 def main():
     client, state, catalog, selection = sys.argv[1:5]
-    if Path(client).resolve().parent.parent != Path(state).resolve().parent or Path(state).parent.name != "i4":
+    if Path(state).parent.name != "i4":
         raise ValueError("Role console requires the paired disposable I4 fixture")
+    fixture_client_image(client, Path(state).resolve(strict=True).parent)
     roots, indexes = sys.argv[5:11], sys.argv[11:17]
     boards = selection.split(",")
     if not boards or set(boards) - ({"01", "09", "11", "T03", "T04", "T05", "T07"} | READ_BOARDS.keys() | TURN_BOARDS.keys()):

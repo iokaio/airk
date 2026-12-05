@@ -102,6 +102,15 @@ thread_local! {
     static FIXTURE_DISCOVERY: std::cell::RefCell<Option<FixtureDiscovery>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Locate the disposable console root from its canonical portable client image.
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub fn i4_console_fixture_root(client: &Path) -> Option<&Path> {
+    let (_, relative_client) = airk_core::install_record::WINDOWS_PORTABLE_EXECUTABLES;
+    client
+        .ancestors()
+        .find(|root| root.ends_with("i4") && client == root.join("program").join(relative_client))
+}
+
 /// Scoped in-process fixture only. No CLI flag/environment/runtime bypass exists.
 #[cfg(any(test, feature = "test-support"))]
 pub fn with_fixture_discovery<R>(

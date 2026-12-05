@@ -80,6 +80,8 @@ Console role turns use the debug I4 example as a bounded local stdio peer for th
 
 For board 07, set `AIRK_TEST_UI_PYTHON` to the absolute Python interpreter used for the capture. The fixture pins its digest and invokes the maintained exporter checks with isolated Python flags. It records six v1 check outcomes and the writer and candidate digests in the disposable exporter folder. The ordinary index CLI publishes the log. A fresh console opens the indexed log, candidate and workbook for the review and save. The terminal mock selectors `T03,T04,T05,T07` capture the outgoing packet, permission choice, sub-agent view and command palette. Board 02 also captures the current click's recorded trail.
 
+The Windows console drivers use `fixture_client_image` in `console.py` to bind the resolved client to `i4/program/runtime/airk.exe` in the fixture that owns the control state.
+
 The installed stale-passage journey uses psutil to locate the single owner-stdio child of its disposable I4 console and checks its executable against that installation before terminating it. The journey verifies that the active palette filter, underlying composer and selected evidence survive reconnection. It also checks a fresh preview before Send, exact packet delivery and terminal mode restoration.
 
 The installed reconnect and publication test keeps its command transcript in the disposable install's `passage-observations/` directory. Successful shutdown removes it. A failed run retains the exact commands' native responses, viewport and content-free admission timings for the owner and foreground client. The private owner journal records hashes and generated claim coordinates. The normal test requires the post-publication Send to settle with the same previewed attachment.

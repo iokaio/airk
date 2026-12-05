@@ -19,9 +19,7 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
     use std::path::Path;
 
     let exe = std::env::current_exe()?.canonicalize()?;
-    let root = exe
-        .parent()
-        .and_then(Path::parent)
+    let root = airkctl::install::i4_console_fixture_root(&exe)
         .context("expected the installed I4 client")?;
     let temporary = std::env::temp_dir().canonicalize()?;
     ensure!(

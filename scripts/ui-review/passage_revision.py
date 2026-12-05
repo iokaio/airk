@@ -13,7 +13,7 @@ import psutil
 import win32con
 import win32console
 
-from console import cells, key, wait_for
+from console import cells, fixture_client_image, key, wait_for
 
 
 def wait_for_composer(child, line):
@@ -110,9 +110,7 @@ def exercise(client, control, source, rendezvous):
         type_text("exc")
         wait_for_composer(child, "exc")
         # Only terminate the isolated owner under this driver’s own foreground client.
-        image = Path(client).resolve(strict=True)
-        assert image.parent.name == "program" and image.parent.parent.name == "i4"
-        assert image.parent.parent.resolve() == Path(control).resolve().parent
+        image = fixture_client_image(client, Path(control).resolve(strict=True).parent)
         peers = [p for p in psutil.Process(child.pid).children() if
                  Path(p.exe()).samefile(image) and p.cmdline()[1:] == ["workbench", "owner-stdio"]]
         assert len(peers) == 1
@@ -267,8 +265,7 @@ def exercise(client, control, source, rendezvous):
 
 if __name__ == "__main__":
     client, control, source, rendezvous = sys.argv[1:5]
-    if Path(client).resolve().parent.parent != Path(control).resolve().parent:
-        raise ValueError("The client and control must belong to the same fixture")
+    fixture_client_image(client, Path(control).resolve(strict=True).parent)
     if len(sys.argv) == 6:
         exercise(client, control, source, Path(rendezvous))
     else:

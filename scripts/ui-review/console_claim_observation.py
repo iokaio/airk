@@ -7,6 +7,8 @@ import time
 
 import psutil
 
+from console import fixture_client_image
+
 
 def wait_for_event(path, matches, deadline):
     while time.monotonic() < deadline:
@@ -22,14 +24,14 @@ def wait_for_event(path, matches, deadline):
 
 def hold_observation(child, installed, rendezvous, service_pid):
     client = psutil.Process(child.pid)
-    image = Path(installed).resolve(strict=True)
     directory = rendezvous.resolve(strict=True)
-    if (image.parent.name != "program" or image.parent.parent.name != "i4"
-            or directory != image.parent.parent / "passage-observations"
+    fixture_root = directory.parent
+    image = fixture_client_image(installed, fixture_root)
+    if (directory != fixture_root / "passage-observations"
             or client.ppid() != os.getpid() or not Path(client.exe()).samefile(image)):
         raise ValueError("Expected this driver's disposable foreground child")
     service = psutil.Process(service_pid)
-    state = image.parent.parent / "state"
+    state = fixture_root / "state"
     args = service.cmdline()[1:]
     if (not Path(service.exe()).samefile(image.parent / "airksvc.exe")
             or "--fixture-i4-root" not in args or Path(args[args.index("--fixture-i4-root") + 1]).resolve() != directory.parent
