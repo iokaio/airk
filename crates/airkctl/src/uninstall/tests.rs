@@ -25,7 +25,7 @@ fn the_handed_over_operation_is_a_valid_uninstall_of_the_installation() {
     let now = 1_800_000_000_000;
     let id = Incarnation::from_bytes([0x0e; 16]);
     let inventory = Sha256Digest::from_bytes([5; 32]);
-    let built = operation(&verified, id, inventory, now);
+    let built = operation(&verified, id, inventory, now, IndexDeletion::Purge);
     let decoded = SetupOperation::decode(&canonical(&built), now + 1).unwrap();
     assert_eq!(decoded, built);
     assert_eq!(decoded.kind, OperationKind::Uninstall);
@@ -35,6 +35,10 @@ fn the_handed_over_operation_is_a_valid_uninstall_of_the_installation() {
     assert_eq!(decoded.options.delete_indexes, IndexDeletion::Purge);
     assert!(!decoded.options.start && !decoded.options.login_startup);
     assert_eq!(decoded.expires_unix_ms - decoded.created_unix_ms, 600_000);
+    let keep = operation(&verified, id, inventory, now, IndexDeletion::Keep);
+    let decoded = SetupOperation::decode(&canonical(&keep), now + 1).unwrap();
+    assert_eq!(decoded.options.delete_indexes, IndexDeletion::Keep);
+    assert!(!decoded.acknowledgements.index_reset);
 }
 
 #[test]
@@ -49,6 +53,7 @@ fn portable_removal_never_uses_inno_and_pending_output_keeps_original_recovery_p
         Incarnation::from_bytes([0x0e; 16]),
         Sha256Digest::from_bytes([5; 32]),
         1_800_000_000_000,
+        IndexDeletion::Purge,
     );
     assert_eq!(
         pending(

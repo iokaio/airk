@@ -165,9 +165,13 @@ pub(super) fn reset_admission(
     options: &SetupOptions,
     acknowledged: bool,
     resuming: bool,
+    portable_uninstall: bool,
 ) -> Result<(), &'static str> {
     let purge = purges(kind, options);
-    if removes(kind) && !resuming && !purge {
+    let keep = portable_uninstall
+        && kind == OperationKind::Uninstall
+        && options.delete_indexes == IndexDeletion::Keep;
+    if removes(kind) && !resuming && !purge && !keep {
         return Err("uninstall requires an acknowledged purge of owned local data");
     }
     if purge && !acknowledged {

@@ -698,6 +698,14 @@ model within `runtime/AIRK.app/Contents/Resources/models/`. The portable
 record takes both executable paths relative to the archive root, starting
 with `runtime/`. A former flat portable record is refused with
 `install_file_malformed` before resolving its executable paths.
+
+A portable uninstall with `--yes` removes the program and pointer and
+keeps local data, state, cache and logs. `--purge-indexes` adds explicit
+consent before removal touches those locations. The canonical removal plan
+admits Keep only for an existing Portable installation and uses the same
+signed operation and ownership checks for either deletion scope. A fresh
+setup refuses occupied data roots and reports them in its plan. Source
+files remain read-only.
 [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
 ## Disposable runtime replacement tests

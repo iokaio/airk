@@ -977,6 +977,10 @@ impl Setup {
             &self.operation.options,
             self.operation.acknowledgements.index_reset,
             self.owner.is_some(),
+            self.operation.requested_by == "airkctl"
+                && self.existing.as_ref().is_some_and(|installed| {
+                    installed.record.installed_by.installer == Installer::Portable
+                }),
         )
         .map_err(|reason| anyhow::anyhow!("state_reset_required: {reason}"))
     }
@@ -2165,7 +2169,10 @@ impl Setup {
             .collect();
         if let Some(installed) = &self.existing {
             let action = match self.operation.kind {
-                kind if plan::removes(kind) => "removes it and deletes its owned local data",
+                kind if plan::removes(kind) && plan::purges(kind, &self.operation.options) => {
+                    "removes it and deletes its owned local data"
+                }
+                kind if plan::removes(kind) => "removes it and keeps its owned local data",
                 _ => "requires its owned uninstall before a fresh installation",
             };
             text.push_str(&format!(

@@ -679,8 +679,9 @@ enum ServiceCommand {
     /// Remove this AIRK Service installation through its signed setup step: stop the service,
     /// remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
     ///
-    /// Uninstall deletes owned index data, service state, cache and logs. Confirm the reset with
-    /// --purge-indexes. Setup runs after airk exits and reports the outcome in its receipt. On Windows, Settings > Apps > AIRK Service also removes the program files.
+    /// Portable uninstall keeps local data by default. Pass --purge-indexes to delete owned index
+    /// data, service state, cache and logs. Installer-managed removal requires purge consent.
+    /// Native setup records the outcome in its receipt.
     Uninstall {
         /// Confirm the uninstall without an interactive prompt.
         #[arg(long)]
@@ -3520,19 +3521,27 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             return start_service(cx, selection, runtime_dir);
         }
         ServiceCommand::Uninstall { yes, purge_indexes } => {
-            if !yes || !purge_indexes {
-                return usage(
-                    cx,
-                    "service uninstall removes the installation and its owned local data; pass --yes --purge-indexes to confirm",
-                );
+            use airk_core::install_record::{IndexDeletion, Installer};
+            if !yes {
+                return usage(cx, "service uninstall requires --yes to confirm removal");
             }
             let verified = match installed(cx) {
                 Ok(verified) => verified,
                 Err(code) => return code,
             };
+            let deletion = if purge_indexes {
+                IndexDeletion::Purge
+            } else if verified.record.installed_by.installer == Installer::Portable {
+                IndexDeletion::Keep
+            } else {
+                return usage(
+                    cx,
+                    "installer-managed removal requires --yes --purge-indexes",
+                );
+            };
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             if airk_ipc::portable_fixture::selected().is_some() {
-                return match crate::uninstall::launch(&verified) {
+                return match crate::uninstall::launch(&verified, deletion) {
                     Ok(value) => json_line(cx, &value),
                     Err(line) => fail(cx, &line),
                 };
@@ -3554,7 +3563,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                     None,
                 )
             });
-            return match crate::uninstall::launch(&verified) {
+            return match crate::uninstall::launch(&verified, deletion) {
                 Ok(mut value) => {
                     value["hooks"] =
                         hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));

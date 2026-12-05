@@ -116,16 +116,30 @@ fn portable_alias_opt_out_keeps_the_upgrade_actions_and_recovery_fence() {
 }
 
 #[test]
-fn new_removal_requires_purge_and_explicit_reset_acknowledgement() {
+fn portable_uninstall_keeps_data_and_every_purge_requires_explicit_reset_consent() {
     let mut options = operation(OperationKind::Uninstall).options;
-    for deletion in [IndexDeletion::Keep, IndexDeletion::Ask] {
-        options.delete_indexes = deletion;
-        assert!(plan::reset_admission(OperationKind::Uninstall, &options, true, false).is_err());
-        assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, true).is_ok());
-    }
+    options.delete_indexes = IndexDeletion::Keep;
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, false, true).is_ok());
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, true, false, false).is_err());
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, true, false).is_ok());
+    assert!(
+        !plan::actions(OperationKind::Uninstall, &options, Mode::Complete)
+            .unwrap()
+            .contains(&plan::Action::PurgeData)
+    );
+    options.delete_indexes = IndexDeletion::Ask;
+    assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, false, true).is_err());
     options.delete_indexes = IndexDeletion::Purge;
-    assert!(plan::reset_admission(OperationKind::Uninstall, &options, false, false).is_err());
-    assert!(plan::reset_admission(OperationKind::Uninstall, &options, true, false).is_ok());
+    for portable in [false, true] {
+        assert!(
+            plan::reset_admission(OperationKind::Uninstall, &options, false, false, portable)
+                .is_err()
+        );
+        assert!(
+            plan::reset_admission(OperationKind::Uninstall, &options, true, false, portable)
+                .is_ok()
+        );
+    }
 }
 
 #[test]

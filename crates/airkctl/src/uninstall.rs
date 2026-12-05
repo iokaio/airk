@@ -60,6 +60,7 @@ pub fn operation(
     operation_id: Incarnation,
     payload_inventory_sha256: Sha256Digest,
     now: u64,
+    delete_indexes: IndexDeletion,
 ) -> SetupOperation {
     SetupOperation {
         schema: SETUP_OPERATION_SCHEMA.into(),
@@ -70,7 +71,7 @@ pub fn operation(
         requested_by: "airkctl".into(),
         acknowledgements: Acknowledgements {
             predecessor_removal: false,
-            index_reset: true,
+            index_reset: delete_indexes == IndexDeletion::Purge,
         },
         locations: verified.record.locations.clone(),
         payload_inventory_sha256,
@@ -78,7 +79,7 @@ pub fn operation(
             login_startup: false,
             trust: None,
             start: false,
-            delete_indexes: IndexDeletion::Purge,
+            delete_indexes,
             skip_path_alias_check: false,
         },
     }
@@ -124,7 +125,7 @@ fn spawn_setup(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
 
 /// Hand the uninstall of the verified installation to setup and return what
 /// was started.
-pub fn launch(verified: &Verified) -> Result<Value, ErrorLine> {
+pub fn launch(verified: &Verified, delete_indexes: IndexDeletion) -> Result<Value, ErrorLine> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         fixture
@@ -153,7 +154,13 @@ pub fn launch(verified: &Verified) -> Result<Value, ErrorLine> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|error| failed(format!("operation id: {error}")))?;
     let operation_id = Incarnation::from_bytes(nonce);
-    let operation = operation(verified, operation_id, inventory_digest, now_unix_ms());
+    let operation = operation(
+        verified,
+        operation_id,
+        inventory_digest,
+        now_unix_ms(),
+        delete_indexes,
+    );
     let temporary = recovery_parent()?;
     if temporary.starts_with(
         program
