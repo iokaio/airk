@@ -23,10 +23,10 @@ fn parallel_manifest_readers_exclude_replacement_until_every_reader_releases() -
     drop(writer);
     Ok(())
 }
-use crate::current::{CurrentHead, CurrentScope, lexical::LexicalManifest, map};
-#[cfg(windows)]
-use crate::service::ProjectLease;
-use airk_core::graph_storage::{GraphHead, GraphScope};
+use crate::current::{
+    CurrentScope, map, plain_tests,
+    plain_writer::{PlainChange, PlainCommit, PlainPublication, PlainResource, PlainUpsert},
+};
 use std::{
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -109,28 +109,43 @@ fn selection_waits_for_short_metadata_handoffs_and_marks_only_real_lock_contenti
 }
 
 pub(super) fn initialize(store: &FileStore, root: &str, slot: Incarnation) -> Result<CurrentToken> {
+    plain_tests::initialize(
+        store,
+        &CurrentScope {
+            root: root.into(),
+            collection: store.collection_id()?.into(),
+            incarnation: slot,
+        },
+    )
+}
+
+/// Construct retained predecessor bytes for native receipt custody checks.
+#[cfg(any(windows, target_os = "linux"))]
+fn initialize_legacy(store: &FileStore, root: &str, slot: Incarnation) -> Result<CurrentToken> {
+    use crate::current::{CurrentHead, lexical::LexicalManifest};
+    use airk_core::graph_storage::{GraphHead, GraphScope};
+
     let scope = CurrentScope {
         root: root.into(),
-        collection: "fixture".into(),
+        collection: store.collection_id()?.into(),
         incarnation: slot,
     };
-    let graph = GraphHead::empty(GraphScope {
-        root: root.into(),
-        collection: "fixture".into(),
-        incarnation: slot,
-        graph_instance: slot,
-        specification: Sha256Digest::from_bytes([5; 32]),
-        record_bytes: 16,
-    })?;
     let lexical = LexicalManifest::empty()?;
     let head = CurrentHead {
-        version: 2,
         scope: scope.clone(),
+        version: 2,
         sequence: 0,
         artifact_root: map::empty_root(&scope)?,
         lexical_sequence: 0,
         lexical_commit: lexical.digest()?,
-        graph_head: graph,
+        graph_head: GraphHead::empty(GraphScope {
+            root: scope.root.clone(),
+            collection: scope.collection.clone(),
+            incarnation: slot,
+            graph_instance: slot,
+            specification: Sha256Digest::from_bytes([5; 32]),
+            record_bytes: 16,
+        })?,
     };
     let quota = Quota::open_service(store.managed_path()?.root)?;
     let writer = store.lock()?;
@@ -376,7 +391,7 @@ fn full_removal_preserves_sources_refuses_unknown_files_and_aliases_and_resumes_
             .purge_removed_project_turn(project.binding)
             .is_err()
     );
-    assert!(selected.directory().join("current.sqlite3").exists());
+    assert!(selected.plain_index_present()?);
     drop(request);
     drop(selected);
     assert!(
@@ -573,7 +588,7 @@ fn foreign_selection_and_unknown_retirement_files_fail_without_deletion() -> Res
     fs::write(&unknown, b"Preserve this unrelated note.")?;
     assert!(collection.retire().is_err());
     assert_eq!(fs::read(unknown)?, b"Preserve this unrelated note.");
-    assert!(old.directory().join("current.sqlite3").is_file());
+    assert!(old.plain_index_present()?);
     Ok(())
 }
 
@@ -919,123 +934,6 @@ fn integrity_foreign_imported_receipt_is_preserved_and_never_adopted() -> Result
     Ok(())
 }
 
-#[test]
-fn integrity_real_applying_replay_preserves_damage_and_refuses_unsafe_wal() -> Result<()> {
-    use crate::current::{
-        TransactionPhase,
-        graph::{GraphOverlay, GraphOverlayLimits},
-    };
-    use airk_core::graph_storage::{GraphRecord, GraphRecordOverlay, PreparedGraphDelta};
-    let (_temporary, collection, registry, bound, lease, store, scope) = integrity_fixture()?;
-    let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-    let old = store.current_read(&scope)?;
-    let base = old.head().clone();
-    let token = old.token()?;
-    owner.record_damage(&old, token.digest, 1000)?;
-    let receipt_path = collection.directory.join("integrity-observation.json");
-    let receipt = fs::read(&receipt_path)?;
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    let reservation = quota.reserve(&scope.collection, 4 << 20)?;
-    let overlay = GraphOverlay::new(
-        &reservation,
-        store.current_read(&scope)?,
-        GraphOverlayLimits {
-            maximum_bytes: 1 << 20,
-            ..Default::default()
-        },
-    )?;
-    overlay.append(
-        0,
-        GraphRecord {
-            embedding_key: None,
-            live: false,
-            bytes: vec![0; 16],
-        },
-    )?;
-    overlay.append(
-        1,
-        GraphRecord {
-            embedding_key: Some(Sha256Digest::from_bytes([61; 32])),
-            live: true,
-            bytes: vec![7; 16],
-        },
-    )?;
-    let sealed = overlay.seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let writer = store.lock()?;
-    let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-    let pending = current.prepare(&token, target, &sealed, &[], None)?;
-    assert_eq!(current.phase()?, TransactionPhase::Prepared);
-    assert_eq!(owner.anchor(&old)?.head.token()?, token);
-    current.mark_applying(&pending)?;
-    assert_eq!(current.phase()?, TransactionPhase::Applying);
-    // Wrong external commit identity fails before publication and cannot clear
-    // either the existing receipt or the authenticated base publication.
-    assert!(
-        current
-            .commit(&pending, Sha256Digest::from_bytes([62; 32]))
-            .is_err()
-    );
-    assert_eq!(fs::read(&receipt_path)?, receipt);
-    assert_eq!(owner.anchor(&old)?.head.token()?, token);
-    drop(current);
-    {
-        let applying_read = store.current_read(&scope)?;
-        assert!(
-            applying_read.settled_native_head()?.is_none(),
-            "authenticated Applying base must not be relabelled settled"
-        );
-    }
-    assert!(
-        owner.enroll_native_metadata(&writer)?.is_none(),
-        "fresh owning metadata enrollment cannot certify Applying as settled"
-    );
-    assert_eq!(fs::read(&receipt_path)?, receipt);
-    drop(writer);
-    // Actual interrupted Applying WAL, using the existing oversized-sidecar
-    // recovery seam. Even a previously opened read cannot mint a new anchor.
-    let wal = store.directory().join("current.sqlite3-wal");
-    let bytes = fs::read(&wal)?;
-    let file = fs::OpenOptions::new().write(true).open(&wal)?;
-    file.set_len(128 << 20)?;
-    drop(file);
-    assert!(store.current_read(&scope).is_err());
-    assert!(owner.anchor(&old).is_err());
-    assert_eq!(fs::read(&receipt_path)?, receipt);
-    // Restore this fixture's exact owned WAL bytes, not reconstructed source.
-    fs::write(&wal, &bytes)?;
-    drop(old);
-    let writer = store.lock()?;
-    let mut recovery = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-    assert_eq!(recovery.phase()?, TransactionPhase::Applying);
-    recovery.mark_applying(&pending)?;
-    recovery.commit(&pending, pending.target.lexical_commit)?;
-    recovery.release_orphan_grants()?;
-    drop(recovery);
-    drop(writer);
-    let recovered = store.current_read(&scope)?;
-    assert_eq!(recovered.token()?, pending.target.token()?);
-    assert_eq!(
-        recovered.settled_native_head()?,
-        Some(recovered.head().clone())
-    );
-    let state = owner.anchor(&recovered)?;
-    assert_eq!(state.head.token()?, pending.target.token()?);
-    assert_eq!(
-        state.physical_audit,
-        super::integrity::PhysicalAudit::Unknown
-    );
-    assert_eq!(
-        state.basis,
-        super::integrity::PublicationBasis::RetainedHeadMetadataAnchor
-    );
-    assert_eq!(state.known_damage.len(), 1);
-    assert_eq!(state.known_damage[0].component, token.digest);
-    Ok(())
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires AIRK_PRIVATE_CENSUS_BASE on positively protected local Linux ancestry"]
@@ -1122,36 +1020,46 @@ fn integrity_relative_census_open_refuses_symlink_traversal() -> Result<()> {
 }
 
 #[test]
-fn integrity_actual_current_writer_and_resource_producers_invalidate_same_owner_epoch() -> Result<()>
-{
+fn plain_resource_staging_leaves_census_and_publication_intact_until_commit() -> Result<()> {
     let (_temporary, collection, _registry, _bound, _lease, store, scope) = integrity_fixture()?;
     let writer = store.lock()?;
     let initial = writer.census_mutation_epoch();
-    assert!(
-        store.lock().is_err(),
-        "actual OS writer ownership must exclude another writer"
-    );
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    let current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-    assert!(
-        writer.census_mutation_epoch() > initial,
-        "real current writer must invalidate before WAL/SQLite effects"
-    );
-    drop(current);
-    let before_resource = writer.census_mutation_epoch();
-    let reservation = quota.reserve(&scope.collection, 1 << 20)?;
-    let reference =
-        store.retain_current_resource_owned(&writer, b"owned resource fixture", &reservation)?;
-    assert!(writer.census_mutation_epoch() > before_resource);
-    assert_eq!(
-        store.read_current_resource(&reference)?,
-        b"owned resource fixture"
-    );
+    assert!(store.lock().is_err());
     let other = FileStore::new(collection.slot(Incarnation::from_bytes([63; 16])));
     assert!(
         other.lock().is_err(),
-        "different physical slots share the logical collection writer lock"
+        "physical slots share the collection writer lock"
     );
+    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
+    let reservation = quota.reserve(&scope.collection, 1 << 20)?;
+    let before = store.current_read(&scope)?;
+    let payload = b"owned resource fixture";
+    assert!(before.resource(&store, "scan-work")?.is_none());
+    let reference = store.retain_current_resource_owned(&writer, payload, &reservation)?;
+    assert_eq!(writer.census_mutation_epoch(), initial);
+    assert!(
+        store
+            .current_read(&scope)?
+            .resource(&store, "scan-work")?
+            .is_none()
+    );
+    assert!(!store.directory().join("current-resources").try_exists()?);
+    let commit = store.plain_writer(&writer)?.publish(PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: "scan-work".into(),
+            body: Some(store.take_current_resource(&reference)?),
+        }],
+        configuration: None,
+        recount: false,
+    })?;
+    let after = store.current_read(&scope)?;
+    assert_eq!(after.token()?, commit.token);
+    assert_eq!(
+        after.resource(&store, "scan-work")?.as_deref(),
+        Some(payload.as_slice())
+    );
+    assert!(before.resource(&store, "scan-work")?.is_none());
     Ok(())
 }
 
@@ -1772,6 +1680,29 @@ fn audit_retained_input(
     )?;
     Ok(crate::current::CapturedInput::new(artifact))
 }
+fn publish_audit_input(
+    store: &FileStore,
+    writer: &crate::WriterLock,
+    scope: &CurrentScope,
+    input: crate::current::CapturedInput,
+) -> Result<PlainCommit> {
+    let read = store.plain_read()?;
+    let file = projection_fixture_inventory(scope, &input, read.sequence() + 1)?;
+    let captured = read.captured(&input.artifact)?;
+    drop(read);
+    store.plain_writer(writer)?.publish(PlainPublication {
+        changes: vec![PlainChange::Upsert(Box::new(PlainUpsert {
+            input,
+            file,
+            captured,
+            vector_pending: false,
+        }))],
+        resources: vec![],
+        configuration: None,
+        recount: false,
+    })
+}
+
 #[test]
 fn real_retained_pages_release_writer_admit_query_and_reclaim_same_job_with_original_dates()
 -> Result<()> {
@@ -1789,9 +1720,7 @@ fn real_retained_pages_release_writer_admit_query_and_reclaim_same_job_with_orig
             ("b.txt", "second retained body"),
         ] {
             let input = audit_retained_input(&store, &writer, &quota, &scope, path, text)?;
-            let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-            let token = current.head()?.token()?;
-            current.commit_artifact(&token, path, Some(&input))?;
+            publish_audit_input(&store, &writer, &scope, input)?;
         }
     }
     assert_eq!(
@@ -1891,30 +1820,27 @@ fn real_retained_pages_release_writer_admit_query_and_reclaim_same_job_with_orig
             before["lexical_observed_unix_ms"]
         );
         assert!(after["checked_bytes"].as_u64() > before["checked_bytes"].as_u64());
-        assert!(
-            last.completed.is_none(),
-            "legacy retained-only publication cannot certify new projections"
-        );
         assert!(last.work_complete());
         assert!(!last.projection_coverage_complete());
-        last.drained
-            .context("legacy complete campaign lacks clean drain")?
+        last.completed
+            .context("physically verified plain publication lacks completion")?
     };
+    let revision = complete.revision()?;
+    assert_eq!(
+        revision.revision,
+        store.current_read(&scope)?.token()?.digest
+    );
     registry.complete_job_with_maintenance_and_audit_at(
         &lease,
         job.id,
-        JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
+        JobOutcome::Succeeded {
+            revision: Some(revision),
         },
         201,
         None,
-        Some(AuditEvidence::Drained(&complete)),
+        Some(AuditEvidence::Complete(&complete)),
     )?;
-    assert_eq!(
-        registry.integrity_audit_veto(&lease)?,
-        Some(job.id),
-        "incomplete legacy projection coverage cannot erase inherited uncertainty"
-    );
+    assert!(registry.integrity_audit_veto(&lease)?.is_none());
     Ok(())
 }
 
@@ -1944,16 +1870,13 @@ fn verify_projection_coverage_is_separate_dated_and_failed_source_does_not_advan
     }
     let (temporary, collection, mut registry, bound, lease, store, scope) = integrity_fixture()?;
     let compact = projection_fixture_artifact(&store, &scope, Vec::new())?;
-    let quota = Quota::open_service(store.managed_path()?.root)?;
     let writer = store.lock()?;
-    let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-    let token = current.head()?.token()?;
-    current.commit_artifact(
-        &token,
-        "one.txt",
-        Some(&crate::current::CapturedInput::new(compact.clone())),
+    publish_audit_input(
+        &store,
+        &writer,
+        &scope,
+        crate::current::CapturedInput::new(compact.clone()),
     )?;
-    drop(current);
     drop(writer);
     {
         let read = store.current_read(&scope)?;
@@ -1969,9 +1892,13 @@ fn verify_projection_coverage_is_separate_dated_and_failed_source_does_not_advan
     };
     assert!(first.progress.complete());
     assert!(first.work_complete());
-    assert!(
-        first.completed.is_none(),
-        "missing optional components became whole-Verify proof"
+    let physical = first
+        .completed
+        .as_ref()
+        .context("plain Verify completion missing")?;
+    assert_eq!(
+        physical.revision()?.revision,
+        store.current_read(&scope)?.token()?.digest
     );
     let retained = first
         .retained_completed
@@ -2029,30 +1956,44 @@ fn verify_projection_coverage_is_separate_dated_and_failed_source_does_not_advan
         recorded_bytes,
         "unchanged observation rewrote control state"
     );
+    let proof = resumed
+        .completed
+        .as_ref()
+        .context("resumed plain Verify completion missing")?;
+    assert_eq!(proof.revision()?, physical.revision()?);
     registry.complete_job_with_maintenance_and_audit_at(
         &lease,
         job,
-        JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
+        JobOutcome::Succeeded {
+            revision: Some(proof.revision()?),
         },
         203,
         None,
-        resumed
-            .drained
-            .as_ref()
-            .map(crate::service::registry::AuditEvidence::Drained),
+        Some(crate::service::registry::AuditEvidence::Complete(proof)),
     )?;
     assert!(
         registry.integrity_audit_veto(&lease)?.is_none(),
-        "clean missing coverage poisoned a healthy owner"
+        "verified plain publication left a healthy owner under veto"
     );
     let failed_job = claim(&mut registry, &lease, 112)?;
-    let source = store
-        .directory()
-        .join("objects/sources")
-        .join(&compact.content_hash);
-    let held = source.with_extension("held");
-    fs::rename(&source, &held)?;
+    let digest: Sha256Digest = compact
+        .retained
+        .context("fixture payload missing")?
+        .object
+        .parse()?;
+    let database = rusqlite::Connection::open(store.directory().join(crate::index::DATABASE_FILE))?;
+    let args = [digest.as_bytes().as_slice()];
+    let original: Vec<u8> =
+        database.query_row("SELECT body FROM payloads WHERE digest=?1", args, |row| {
+            row.get(0)
+        })?;
+    assert_eq!(
+        database.execute(
+            "UPDATE payloads SET body = zeroblob(length(body)) WHERE digest=?1",
+            args
+        )?,
+        1
+    );
     {
         let owner = collection.integrity_owner(&registry, &lease, &bound)?;
         let mut writer = store.lock()?;
@@ -2062,7 +2003,13 @@ fn verify_projection_coverage_is_separate_dated_and_failed_source_does_not_advan
                 .is_err()
         );
     }
-    fs::rename(held, source)?;
+    assert_eq!(
+        database.execute(
+            "UPDATE payloads SET body=?1 WHERE digest=?2",
+            (original, args[0])
+        )?,
+        1
+    );
     assert_eq!(registry.integrity_audit_veto(&lease)?, Some(failed_job));
     let read = store.current_read(&scope)?;
     let saved = collection
@@ -2205,782 +2152,65 @@ fn projection_fixture_inventory(
     })
 }
 
-fn publish_projection_fixture(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-    artifact: airk_core::Artifact,
-) -> Result<()> {
-    publish_projection_fixture_mode(
-        store,
-        quota,
-        scope,
-        artifact,
-        airk_core::compression::CompressionMode::Off,
-    )
-}
-
-fn publish_projection_fixture_mode(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-    artifact: airk_core::Artifact,
-    mode: airk_core::compression::CompressionMode,
-) -> Result<()> {
-    publish_projection_fixture_with_native_mode(store, quota, scope, artifact, true, mode)
-}
-fn publish_projection_fixture_with_native(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-    artifact: airk_core::Artifact,
-    native: bool,
-) -> Result<()> {
-    publish_projection_fixture_with_native_mode(
-        store,
-        quota,
-        scope,
-        artifact,
-        native,
-        airk_core::compression::CompressionMode::Off,
-    )
-}
-fn publish_projection_fixture_with_native_mode(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-    artifact: airk_core::Artifact,
-    native: bool,
-    mode: airk_core::compression::CompressionMode,
-) -> Result<()> {
-    use crate::current::{ArtifactChange, ArtifactVectorChanges, CapturedInput, collection, graph};
-    let input = CapturedInput::new(artifact);
-    let read = store.current_read(scope)?;
-    let base = read.head().clone();
-    let reservation = quota.reserve(&scope.collection, 16 << 20)?;
-    let full = store.load_projection_artifact(&input.artifact)?;
-    let file = projection_fixture_inventory(scope, &input, base.sequence + 1)?;
-    let reference = if native {
-        store.retain_current_metadata_with_facts_encoded(
-            &input.artifact.path,
-            &file,
-            &full,
-            &reservation,
-            mode,
-        )?
-    } else {
-        store.retain_current_metadata_encoded(&input.artifact.path, &file, &reservation, mode)?
-    };
-    let sealed = graph::GraphOverlay::new(
-        &reservation,
-        read,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1 << 20,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let configuration = collection::CollectionConfiguration {
-        retained_profile: None,
-        roots: Default::default(),
-        extractor_version: "projection-test/1".into(),
-        extraction_policy_digest: Sha256Digest::from_bytes([67; 32]),
-        source_policy_digest: None,
-        index_detail: Default::default(),
-        vector_selection: Default::default(),
-        model: None,
-    };
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.lexical_sequence = target.sequence;
-    let lock = store.lock()?;
-    let capacity = store.current_database_capacity(scope)?;
-    let mut writer = store.current_write(&lock, quota, scope, capacity)?;
-    let (pending, _) = writer.prepare_artifacts_with_fts(
-        &base.token()?,
-        target,
-        &sealed,
-        ArtifactVectorChanges {
-            artifacts: &[ArtifactChange::Upsert(Box::new(input))],
-            vector_inputs: None,
-            occurrences: &[],
-            configuration: Some(&configuration),
-        },
-        None,
-        &[reference],
-        &[],
-    )?;
-    writer.mark_applying(&pending)?;
-    writer.commit(&pending, pending.target.lexical_commit)?;
-    Ok(())
-}
-
 #[test]
-fn verify_projected_leaf_resume_preserves_logical_certificate_through_canceled_turn() -> Result<()>
-{
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
+fn verify_audits_authoritative_analysis_even_when_optional_import_pages_are_absent() -> Result<()> {
+    use airk_core::service::{JobKind, RequestKey};
+
     let (_temporary, collection, mut registry, bound, lease, store, scope) = integrity_fixture()?;
-    let facts = (0..600)
-        .map(|id| airk_core::extraction::LocalFact {
-            id,
-            owner: None,
-            kind: "heading".into(),
-            name: "SameName".into(),
-            span: airk_core::extraction::LocalSpan { start: 0, end: 4 },
-            syntax_kind: "heading".into(),
-            start_line: 1,
-            end_line: 1,
-            location: airk_core::DocumentLocation::Lines { start: 1, end: 1 },
-            document: None,
-            code: None,
-            region: None,
-            attributes: Default::default(),
-        })
-        .collect();
-    let compact = projection_fixture_artifact(&store, &scope, facts)?;
     let quota = Quota::open_service(store.managed_path()?.root)?;
-    publish_projection_fixture(&store, &quota, &scope, compact.clone())?;
-    let budget = {
-        let read = store.current_read(&scope)?;
-        let native = read
-            .native_fact_projection(&store, "one.txt")?
-            .context("projection absent")?;
-        assert!(native.header().pages.len() >= 3);
-        let bytes = read.projection_certification_bytes("one.txt")?
-            + native.header().pages[0].resource.bytes as u64;
-        collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .anchor(&read)?;
-        bytes
-    };
-    let (namespace, epoch) = registry.request_epoch()?;
-    let queued = registry.enqueue(
-        lease.identity().0,
-        namespace,
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([113; 16]),
-        },
-        JobKind::Verify,
+    let writer = store.lock()?;
+    let input = audit_retained_input(
+        &store,
+        &writer,
+        &quota,
+        &scope,
+        "one.txt",
+        "authoritative analysis",
     )?;
-    let job = registry
-        .claim_job_id(&lease, queued.id)?
-        .context("Verify not claimed")?
-        .id;
-    let first = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        owner.verify_turn(&mut writer, job, 1, budget, 100, || Ok(()))?
-    };
-    let first_coverage = first.progress.projection_coverage().unwrap();
-    let saved = serde_json::to_value(first_coverage)?;
-    assert_eq!(saved["pending"]["next_page"], 1);
-    assert_eq!(saved["pending"]["logical_certified_unix_ms"], 100);
-    assert_eq!(first_coverage.native_facts.checked_files, 0);
-    let logical_bytes = first_coverage.logical_certification_bytes;
-    // A fresh owner reopens persisted progress. Cancellation is an actual Verify
-    // checkpoint, rather than synthetic progress or a fabricated drain receipt.
-    let canceled = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        owner
-            .verify_turn(&mut writer, job, 1, 1 << 20, 200, || {
-                anyhow::bail!("injected canceled Verify turn")
-            })
-            .err()
-            .context("turn did not cancel")?
-    };
-    assert!(crate::service::registry::AuditDrainProof::from_error(&canceled).is_some());
-    let source = store
-        .directory()
-        .join("objects/sources")
-        .join(&compact.content_hash);
-    let held = source.with_extension("held");
-    fs::rename(&source, &held)?;
-    let resumed_result = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        owner.verify_turn(&mut writer, job, 1, 1 << 20, 300, || Ok(()))
-    };
-    fs::rename(held, source)?;
-    let resumed = resumed_result?;
-    let coverage = resumed.progress.projection_coverage().unwrap();
-    assert!(resumed.work_complete());
-    assert!(resumed.projection_coverage_complete());
-    assert_eq!(coverage.logical_certification_bytes, logical_bytes);
-    assert_eq!(coverage.scalars.first_observed_unix_ms, Some(100));
-    assert_eq!(coverage.native_facts.first_observed_unix_ms, Some(100));
-    assert_eq!(coverage.native_facts.through_unix_ms, Some(300));
-    assert!(serde_json::to_value(coverage)?.get("pending").is_none());
-    let complete = resumed
-        .completed
-        .context("all projected components lack actual complete proof")?;
-    registry.complete_job_with_maintenance_and_audit_at(
-        &lease,
-        job,
-        JobOutcome::Succeeded {
-            revision: Some(complete.revision()?),
-        },
-        301,
-        None,
-        Some(crate::service::registry::AuditEvidence::Complete(&complete)),
-    )?;
-    assert!(registry.integrity_audit_veto(&lease)?.is_none());
-    Ok(())
-}
-
-#[test]
-fn verify_native_edges_resume_without_recertifying_source_or_refreshing_fact_dates() -> Result<()> {
-    use airk_core::extraction::{LocalCodeEvidence, LocalFact, LocalSpan, LocalSyntaxId};
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
-    let (_temporary, collection, mut registry, bound, lease, store, scope) = integrity_fixture()?;
-    let facts = (0..300)
-        .map(|id| LocalFact {
-            id,
-            owner: None,
-            kind: "call".into(),
-            name: "written".into(),
-            span: LocalSpan {
-                start: id as usize * 4,
-                end: id as usize * 4 + 4,
-            },
-            syntax_kind: "call".into(),
-            start_line: 1,
-            end_line: 1,
-            location: airk_core::DocumentLocation::Lines { start: 1, end: 1 },
-            document: None,
-            code: Some(LocalCodeEvidence {
-                fingerprints: None,
-                syntax_id: LocalSyntaxId(id),
-                owner_id: None,
-                qualified_name: "written".into(),
-                scope: vec![],
-                signature: None,
-                span: None,
-                signature_span: None,
-                parameters: None,
-                return_type: None,
-                modifiers: vec![],
-                documentation: None,
-                target: Some(format!("target_{id}")),
-                basis: airk_core::EvidenceBasis::Syntax,
-                producer: "original-fixture".into(),
-                producer_version: "1".into(),
-                coverage: "written syntax".into(),
-                details_truncated: false,
-            }),
-            region: None,
-            attributes: Default::default(),
-        })
-        .collect();
-    let compact = projection_fixture_artifact(&store, &scope, facts)?;
-    let quota = Quota::open_service(store.managed_path()?.root)?;
-    publish_projection_fixture(&store, &quota, &scope, compact.clone())?;
-    let budget = {
-        let read = store.current_read(&scope)?;
-        let native = read
-            .native_fact_projection(&store, "one.txt")?
-            .context("native facts absent")?;
-        let edges = read
-            .native_edge_projection(&store, "one.txt")?
-            .context("native edges absent")?;
-        assert!(edges.header().pages >= 2);
-        let budget = read.projection_certification_bytes("one.txt")?
-            + native
-                .header()
-                .pages
-                .iter()
-                .map(|page| page.resource.bytes as u64)
-                .sum::<u64>()
-            + edges.reference().bytes as u64
-            + edges.header().roster[0].bytes as u64
-            + store.projection_leaf(edges.header(), 0)?.bytes as u64;
-        collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .anchor(&read)?;
-        budget
-    };
-    let (namespace, epoch) = registry.request_epoch()?;
-    let queued = registry.enqueue(
-        lease.identity().0,
-        namespace,
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([171; 16]),
-        },
-        JobKind::Verify,
-    )?;
-    let job = registry
-        .claim_job_id(&lease, queued.id)?
-        .context("Verify not claimed")?
-        .id;
-    let first = collection
-        .integrity_owner(&registry, &lease, &bound)?
-        .verify_turn(&mut store.lock()?, job, 1, budget, 100, || Ok(()))?;
-    let first_coverage = first.progress.projection_coverage().unwrap();
-    let saved = serde_json::to_value(first_coverage)?;
-    assert_eq!(saved["pending"]["native_edges"]["next_page"], 1);
-    let logical_bytes = first_coverage.logical_certification_bytes;
-    let source = store
-        .directory()
-        .join("objects/sources")
-        .join(&compact.content_hash);
-    let held = source.with_extension("held");
-    fs::rename(&source, &held)?;
-    let resumed = collection
-        .integrity_owner(&registry, &lease, &bound)?
-        .verify_turn(&mut store.lock()?, job, 1, 2 << 20, 300, || Ok(()));
-    fs::rename(&held, &source)?;
-    let resumed = resumed?;
-    let coverage = resumed.progress.projection_coverage().unwrap();
-    assert!(resumed.work_complete());
-    assert!(resumed.projection_coverage_complete());
-    assert_eq!(coverage.logical_certification_bytes, logical_bytes);
-    assert_eq!(coverage.native_facts.through_unix_ms, Some(100));
-    assert_eq!(coverage.native_edges.first_observed_unix_ms, Some(100));
-    assert_eq!(coverage.native_edges.through_unix_ms, Some(300));
-    let complete = resumed
-        .completed
-        .context("edge physical completion proof missing")?;
-    registry.complete_job_with_maintenance_and_audit_at(
-        &lease,
-        job,
-        JobOutcome::Succeeded {
-            revision: Some(complete.revision()?),
-        },
-        301,
-        None,
-        Some(crate::service::registry::AuditEvidence::Complete(&complete)),
-    )?;
-    assert!(registry.integrity_audit_veto(&lease)?.is_none());
-    Ok(())
-}
-
-fn publish_import_projection_fixture(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-) -> Result<crate::current::resources::ResourceReference> {
-    publish_import_projection_fixture_edges(store, quota, scope, Vec::new())
-}
-
-fn publish_import_projection_fixture_edges(
-    store: &crate::FileStore,
-    quota: &Quota,
-    scope: &CurrentScope,
-    relationships: Vec<airk_core::RelationshipHit>,
-) -> Result<crate::current::resources::ResourceReference> {
-    use crate::current::{
-        ArtifactVectorChanges, analysis::AnalysisEvidence, graph, resources::ResourceChange,
-    };
-    let read = store.current_read(scope)?;
-    let base = read.head().clone();
-    let state = read
-        .collection_state()?
-        .context("fixture configuration absent")?;
-    let source = read.artifact("one.txt")?.context("fixture source absent")?;
-    let citation = airk_core::Citation {
-        path: "one.txt".into(),
-        content_hash: source.content_hash.clone(),
-        start_line: 1,
-        end_line: 1,
-        location: airk_core::DocumentLocation::Lines { start: 1, end: 1 },
-    };
-    let evidence = AnalysisEvidence {
+    let hash = input.artifact.content_hash.clone();
+    publish_audit_input(&store, &writer, &scope, input)?;
+    let analysis = crate::current::analysis::AnalysisEvidence {
         manifest: airk_core::AnalysisManifest {
             version: 1,
             root: scope.root.clone(),
             collection: scope.collection.clone(),
-            extractor_version: state.configuration.extractor_version,
-            source_hashes: std::collections::BTreeMap::from([(
-                "one.txt".into(),
-                source.content_hash,
-            )]),
+            extractor_version: "fixture/1".into(),
+            source_hashes: [("one.txt".into(), hash)].into(),
             build_inputs: Default::default(),
-            producer: "original-import-fixture".into(),
+            producer: "plain-import-fixture".into(),
             producer_version: "1".into(),
             index_sha256: None,
         },
-        facts: (0..600)
-            .map(|ordinal| airk_core::FactHit {
-                candidate: false,
-                continuity_key: None,
-                name: format!("imported_{ordinal}"),
-                kind: "heading".into(),
-                syntax_kind: "heading".into(),
-                language: "producer-language".into(),
-                citation: citation.clone(),
-                document: None,
-                code: None,
-            })
-            .collect(),
-        relationships,
+        facts: vec![],
+        relationships: vec![],
     };
-    let reservation = quota.reserve(&scope.collection, 16 << 20)?;
-    let sealed = graph::GraphOverlay::new(
-        &reservation,
-        read,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1 << 20,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let lock = store.lock()?;
-    let reference =
-        store.retain_current_resource_owned(&lock, &evidence.canonical_bytes()?, &reservation)?;
-    let capacity = store.current_database_capacity(scope)?;
-    let mut writer = store.current_write(&lock, quota, scope, capacity)?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.lexical_sequence = target.sequence;
-    let (pending, _) = writer.prepare_artifacts_with_fts(
-        &base.token()?,
-        target,
-        &sealed,
-        ArtifactVectorChanges {
-            artifacts: &[],
-            vector_inputs: None,
-            occurrences: &[],
-            configuration: None,
-        },
-        None,
-        &[],
-        &[ResourceChange {
+    let bytes = analysis.canonical_bytes()?;
+    store.plain_writer(&writer)?.publish(PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
             key: "analysis".into(),
-            reference: Some(reference.clone()),
+            body: Some(bytes.clone()),
         }],
-    )?;
-    let prepared_id = pending.id;
+        configuration: None,
+        recount: false,
+    })?;
     drop(writer);
-    drop(lock);
-    let lock = store.lock()?;
-    let capacity = store.current_database_capacity(scope)?;
-    let mut writer = store.current_write(&lock, quota, scope, capacity)?;
-    let pending = writer
-        .pending()?
-        .context("prepared import was lost on reopen")?;
-    assert_eq!(pending.id, prepared_id);
-    writer.mark_applying(&pending)?;
-    writer.commit(&pending, pending.target.lexical_commit)?;
-    Ok(reference)
-}
+    let read = store.current_read(&scope)?;
+    assert_eq!(read.resource(&store, "analysis")?, Some(bytes));
+    assert!(read.imported_projection(&store)?.is_none());
+    collection
+        .integrity_owner(&registry, &lease, &bound)?
+        .anchor(&read)?;
+    drop(read);
 
-#[test]
-fn verify_imported_pages_resume_without_reloading_authoritative_analysis() -> Result<()> {
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
-    for (upgrade_v2, first_import_pages) in [(false, 1), (false, 0), (true, 1)] {
-        let (_temporary, collection, mut registry, bound, lease, store, scope) =
-            integrity_fixture()?;
-        let compact = projection_fixture_artifact(&store, &scope, vec![])?;
-        let quota = Quota::open_service(store.managed_path()?.root)?;
-        publish_projection_fixture(&store, &quota, &scope, compact.clone())?;
-        let analysis = publish_import_projection_fixture(&store, &quota, &scope)?;
-        let budget = {
-            let read = store.current_read(&scope)?;
-            let imported = read
-                .imported_projection(&store)?
-                .context("imported pages absent")?;
-            assert!(imported.header().pages >= 3);
-            let text = read
-                .text_range_reference("one.txt")?
-                .context("text range absent")?;
-            let budget = read.projection_certification_bytes("one.txt")?
-                + read
-                    .import_certification_bytes()?
-                    .context("import footprint absent")?
-                + text.root.bytes as u64
-                + text.data_bytes as u64
-                + imported.reference().bytes as u64
-                + imported.header().roster[0].bytes as u64
-                + store.projection_leaf(imported.header(), 0)?.bytes as u64;
-            collection
-                .integrity_owner(&registry, &lease, &bound)?
-                .anchor(&read)?;
-            budget - u64::from(first_import_pages == 0)
-        };
-        let (namespace, epoch) = registry.request_epoch()?;
-        let queued = registry.enqueue(
-            lease.identity().0,
-            namespace,
-            &RequestKey {
-                namespace,
-                epoch,
-                nonce: Incarnation::from_bytes([172; 16]),
-            },
-            JobKind::Verify,
-        )?;
-        let job = registry
-            .claim_job_id(&lease, queued.id)?
-            .context("Verify not claimed")?
-            .id;
-        let first = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, budget, 100, || Ok(()))?;
-        let first_coverage = first.progress.projection_coverage().unwrap();
-        assert_eq!(
-            serde_json::to_value(first_coverage)?["imported"]["pending"]["next_page"],
-            first_import_pages
-        );
-        assert!(!first.work_complete());
-        let logical = first_coverage.logical_certification_bytes;
-        let expected_logical = if upgrade_v2 {
-            let path = collection.directory.join("integrity-projection.json");
-            let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
-            legacy["version"] = serde_json::json!(2);
-            legacy["progress"]["schema"] = serde_json::json!(2);
-            let fields = legacy["progress"].as_object_mut().unwrap();
-            fields.remove("read_ranges");
-            fields.remove("preserved_v2_dates");
-            integrity::verify::test_write_projection_receipt(&collection, legacy)?;
-            store
-                .current_read(&scope)?
-                .projection_certification_bytes("one.txt")?
-        } else {
-            logical
-        };
-        let analysis_path = store
-            .directory()
-            .join("current-resources")
-            .join(format!("{}.json", analysis.object_digest()?));
-        let held = analysis_path.with_extension("held");
-        fs::rename(&analysis_path, &held)?;
-        let resumed = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 1 << 20, 300, || Ok(()));
-        fs::rename(&held, &analysis_path)?;
-        let resumed = resumed?;
-        assert!(resumed.work_complete());
-        assert!(resumed.projection_coverage_complete());
-        let coverage = resumed.progress.projection_coverage().unwrap();
-        assert_eq!(coverage.logical_certification_bytes, expected_logical);
-        let saved = serde_json::to_value(coverage)?;
-        assert_eq!(saved["imported"]["coverage"]["first_observed_unix_ms"], 100);
-        assert_eq!(saved["imported"]["coverage"]["through_unix_ms"], 300);
-        let complete = resumed
-            .completed
-            .context("import physical completion proof missing")?;
-        registry.complete_job_with_maintenance_and_audit_at(
-            &lease,
-            job,
-            JobOutcome::Succeeded {
-                revision: Some(complete.revision()?),
-            },
-            301,
-            None,
-            Some(crate::service::registry::AuditEvidence::Complete(&complete)),
-        )?;
-        assert!(registry.integrity_audit_veto(&lease)?.is_none());
-    }
-    Ok(())
-}
-
-#[test]
-fn verify_legacy_projection_upgrade_rechecks_before_old_cursor_and_preserves_dates() -> Result<()> {
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
-    for legacy_version in [1, 2] {
-        let (temporary, collection, mut registry, bound, lease, store, scope) =
-            integrity_fixture()?;
-        let compact = projection_fixture_artifact(&store, &scope, vec![])?;
-        let quota = Quota::open_service(store.managed_path()?.root)?;
-        publish_projection_fixture(&store, &quota, &scope, compact.clone())?;
-        {
-            let read = store.current_read(&scope)?;
-            collection
-                .integrity_owner(&registry, &lease, &bound)?
-                .anchor(&read)?;
-        }
-        let (namespace, epoch) = registry.request_epoch()?;
-        let queued = registry.enqueue(
-            lease.identity().0,
-            namespace,
-            &RequestKey {
-                namespace,
-                epoch,
-                nonce: Incarnation::from_bytes([173; 16]),
-            },
-            JobKind::Verify,
-        )?;
-        let job = registry
-            .claim_job_id(&lease, queued.id)?
-            .context("Verify not claimed")?
-            .id;
-        let first = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 1 << 20, 100, || Ok(()))?;
-        let old_complete = first.completed.context("initial proof absent")?;
-        let observation_path = collection.directory.join("integrity-observation.json");
-        let before: serde_json::Value = serde_json::from_slice(&fs::read(&observation_path)?)?;
-        let projection_path = collection.directory.join("integrity-projection.json");
-        let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&projection_path)?)?;
-        legacy["version"] = serde_json::json!(legacy_version);
-        let progress = legacy["progress"].as_object_mut().unwrap();
-        if legacy_version == 1 {
-            for field in [
-                "schema",
-                "preserved_v1_dates",
-                "preserved_v2_dates",
-                "native_edges",
-                "read_ranges",
-                "imported",
-                "physical_metadata_bytes",
-            ] {
-                progress.remove(field);
-            }
-        } else {
-            progress.insert("schema".into(), serde_json::json!(2));
-            progress.remove("preserved_v2_dates");
-            progress.remove("read_ranges");
-        }
-        integrity::verify::test_write_projection_receipt(&collection, legacy)?;
-        let source = store
-            .directory()
-            .join("objects/sources")
-            .join(&compact.content_hash);
-        let held = source.with_extension("held");
-        fs::rename(&source, &held)?;
-        let failed = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 1 << 20, 200, || Ok(()));
-        fs::rename(&held, &source)?;
-        assert!(
-            failed.is_err(),
-            "new component policy trusted the completed old cursor"
-        );
-        let after: serde_json::Value = serde_json::from_slice(&fs::read(&observation_path)?)?;
-        assert_eq!(after["verify"]["after"], before["verify"]["after"]);
-        assert_eq!(
-            after["verify"]["through_unix_ms"],
-            before["verify"]["through_unix_ms"]
-        );
-        let upgraded: serde_json::Value = serde_json::from_slice(&fs::read(&projection_path)?)?;
-        assert_eq!(upgraded["version"], 4);
-        assert_eq!(upgraded["progress"]["schema"], 4);
-        assert_eq!(
-            upgraded["progress"]["scalars"]["first_observed_unix_ms"],
-            100
-        );
-        assert_eq!(
-            upgraded["progress"]["native_facts"]["first_observed_unix_ms"],
-            100
-        );
-        assert!(
-            registry
-                .complete_job_with_maintenance_and_audit_at(
-                    &lease,
-                    job,
-                    JobOutcome::Succeeded {
-                        revision: Some(old_complete.revision()?),
-                    },
-                    201,
-                    None,
-                    Some(crate::service::registry::AuditEvidence::Complete(
-                        &old_complete
-                    ))
-                )
-                .is_err(),
-            "revoked pre-failure proof cleared the audit guard"
-        );
-        let registration = registry.get(lease.identity().0)?.registration;
-        let fresh_bound = crate::service::data_scope::bind(
-            Path::new(&registration.data_root),
-            &temporary.path().canonicalize()?.join("control"),
-            namespace,
-        )?;
-        let resumed = collection
-            .integrity_owner(&registry, &lease, &fresh_bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 1 << 20, 300, || Ok(()))?;
-        assert!(resumed.work_complete());
-        let coverage = resumed.progress.projection_coverage().unwrap();
-        assert_eq!(coverage.scalars.first_observed_unix_ms, Some(100));
-        assert_eq!(coverage.native_facts.first_observed_unix_ms, Some(100));
-        assert_eq!(
-            coverage.native_edges.first_observed_unix_ms,
-            Some(if legacy_version == 1 { 300 } else { 100 })
-        );
-        assert_eq!(coverage.read_ranges.first_observed_unix_ms, Some(300));
-        let complete = resumed
-            .completed
-            .context("fresh upgrade audit proof absent")?;
-        registry.complete_job_with_maintenance_and_audit_at(
-            &lease,
-            job,
-            JobOutcome::Succeeded {
-                revision: Some(complete.revision()?),
-            },
-            301,
-            None,
-            Some(crate::service::registry::AuditEvidence::Complete(&complete)),
-        )?;
-        assert!(registry.integrity_audit_veto(&lease)?.is_none());
-    }
-    Ok(())
-}
-
-#[test]
-fn verify_audits_authoritative_analysis_even_when_optional_import_pages_are_absent() -> Result<()> {
-    use crate::current::{
-        graph,
-        resources::{self, ResourceChange},
-    };
-    use airk_core::service::{JobKind, RequestKey};
-    let (_temporary, collection, mut registry, bound, lease, store, scope) = integrity_fixture()?;
-    let compact = projection_fixture_artifact(&store, &scope, vec![])?;
-    let quota = Quota::open_service(store.managed_path()?.root)?;
-    publish_projection_fixture(&store, &quota, &scope, compact)?;
-    let analysis = publish_import_projection_fixture(&store, &quota, &scope)?;
-    // Construct the supported compatible shape: authoritative assertions remain,
-    // while the optional component is absent. Authoritative bytes stay unchanged.
-    {
-        let read = store.current_read(&scope)?;
-        let base = read.head().clone();
-        let reservation = quota.reserve(&scope.collection, 1 << 20)?;
-        let (changes, target) = read.with_connection(|connection| {
-            let mut plan = map::MapPlan::new(connection, &scope, base.artifact_root)?;
-            let changes = resources::prepare(
-                &store,
-                &scope,
-                &mut plan,
-                &[ResourceChange {
-                    key: "analysis-projection".into(),
-                    reference: None,
-                }],
-            )?;
-            let mut target = base.clone();
-            target.sequence += 1;
-            target.artifact_root = plan.root()?;
-            Ok((changes, target))
-        })?;
-        let sealed = graph::GraphOverlay::new(
-            &reservation,
-            read,
-            graph::GraphOverlayLimits {
-                maximum_bytes: 1 << 20,
-                ..Default::default()
-            },
-        )?
-        .seal()?;
-        let lock = store.lock()?;
-        let mut writer = store.current_write(&lock, &quota, &scope, 8 << 20)?;
-        let pending =
-            writer.prepare_mapped(&base.token()?, target, &sealed, &[], None, &changes)?;
-        writer.mark_applying(&pending)?;
-        writer.commit(&pending, pending.target.lexical_commit)?;
-    }
-    {
-        let read = store.current_read(&scope)?;
-        assert!(read.imported_projection(&store)?.is_none());
-        collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .anchor(&read)?;
-    }
-    let analysis_path = store
-        .directory()
-        .join("current-resources")
-        .join(format!("{}.json", analysis.object_digest()?));
-    fs::write(&analysis_path, b"damaged")?;
+    let database = rusqlite::Connection::open(store.directory().join(crate::index::DATABASE_FILE))?;
+    assert_eq!(
+        database.execute(
+            "UPDATE resources SET body=?1 WHERE key='analysis'",
+            [b"damaged".as_slice()]
+        )?,
+        1
+    );
     let (namespace, epoch) = registry.request_epoch()?;
     let queued = registry.enqueue(
         lease.identity().0,
@@ -3000,14 +2230,14 @@ fn verify_audits_authoritative_analysis_even_when_optional_import_pages_are_abse
         collection
             .integrity_owner(&registry, &lease, &bound)?
             .verify_turn(&mut store.lock()?, job, 1, 1 << 20, 100, || Ok(()))
-            .is_err(),
-        "missing optional coverage suppressed physical analysis verification"
+            .is_err()
     );
-    assert_eq!(
-        fs::read(&analysis_path)?,
-        b"damaged",
-        "Verify silently rewrote damaged data"
-    );
+    let saved: Vec<u8> = database.query_row(
+        "SELECT body FROM resources WHERE key='analysis'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(saved, b"damaged");
     assert_eq!(registry.integrity_audit_veto(&lease)?, Some(job));
     Ok(())
 }
@@ -3022,9 +2252,7 @@ fn verify_inputs_fixture(
         let writer = store.lock()?;
         for (path, text) in inputs {
             let input = audit_retained_input(&store, &writer, &quota, &scope, path, text)?;
-            let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-            let token = current.head()?.token()?;
-            current.commit_artifact(&token, path, Some(&input))?;
+            publish_audit_input(&store, &writer, &scope, input)?;
         }
     }
     let (namespace, epoch) = registry.saved_request_epoch()?;
@@ -3055,7 +2283,7 @@ fn verify_inputs_fixture(
 #[test]
 fn verify_physical_retained_corruption_preserves_prior_cursor_and_revokes_clean_drain() -> Result<()>
 {
-    for kind in ["sources", "artifacts"] {
+    {
         let ((_temporary, collection, registry, bound, lease, store, scope), job) =
             verify_inputs_fixture(&[
                 ("a.txt", "first retained input"),
@@ -3071,30 +2299,21 @@ fn verify_physical_retained_corruption_preserves_prior_cursor_and_revokes_clean_
             .current_read(&scope)?
             .artifact("b.txt")?
             .context("second artifact missing")?;
-        let reference = artifact
+        let digest: Sha256Digest = artifact
             .retained
-            .as_ref()
-            .context("retained fixture missing")?;
-        let digest = if kind == "sources" {
-            reference
-                .source_encoding
-                .as_ref()
-                .map_or(artifact.content_hash.as_str(), |value| {
-                    value.stored_digest.as_str()
-                })
-        } else {
-            reference
-                .payload_encoding
-                .as_ref()
-                .map_or(reference.object.as_str(), |value| {
-                    value.stored_digest.as_str()
-                })
-        };
-        let object = store.directory().join("objects").join(kind).join(digest);
-        let mut bytes = fs::read(&object)?;
-        ensure!(!bytes.is_empty(), "retained fixture object is empty");
-        bytes[0] ^= 0x80;
-        fs::write(&object, bytes)?;
+            .context("fixture payload missing")?
+            .object
+            .parse()?;
+        let connection =
+            rusqlite::Connection::open(store.directory().join(crate::index::DATABASE_FILE))?;
+        assert_eq!(
+            connection.execute(
+                "UPDATE payloads SET body=zeroblob(length(body)) WHERE digest=?1",
+                [digest.as_bytes().as_slice()],
+            )?,
+            1
+        );
+        drop(connection);
         let error = owner
             .verify_turn(&mut writer, job.id, 1, 1 << 20, 200, || Ok(()))
             .err()
@@ -3128,28 +2347,29 @@ fn verify_physical_fts_corruption_refuses_lexical_completion_and_persists_uncert
     let ((_temporary, collection, registry, bound, lease, store, scope), job) =
         verify_inputs_fixture(&[("a.txt", "physical lexical retained input")])?;
     {
-        let connection = rusqlite::Connection::open(store.directory().join("current.sqlite3"))?;
+        let connection =
+            rusqlite::Connection::open(store.directory().join(crate::index::DATABASE_FILE))?;
         let (id, mut bytes): (i64, Vec<u8>) = connection.query_row(
-            "SELECT id,block FROM current_fts_data WHERE length(block)>0 ORDER BY id DESC LIMIT 1",
+            "SELECT id,block FROM fts_data WHERE length(block)>0 ORDER BY id DESC LIMIT 1",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         bytes[0] ^= 0x80;
         assert_eq!(
             connection.execute(
-                "UPDATE current_fts_data SET block=?1 WHERE id=?2",
+                "UPDATE fts_data SET block=?1 WHERE id=?2",
                 rusqlite::params![bytes, id]
             )?,
             1
         );
     }
-    let direct = store
-        .current_read(&scope)?
-        .verify_lexical_integrity()
-        .err()
-        .context("FTS corruption fixture remained valid")?;
     let owner = collection.integrity_owner(&registry, &lease, &bound)?;
     let mut writer = store.lock()?;
+    let direct = store
+        .current_read(&scope)?
+        .verify_plain_snapshot(&store, &writer)
+        .err()
+        .context("FTS corruption fixture remained valid")?;
     let error = owner
         .verify_turn(&mut writer, job.id, 1, 1 << 20, 100, || Ok(()))
         .err()
@@ -3244,23 +2464,25 @@ fn verify_oversized_object_does_not_advance_and_larger_allowance_completes_same_
     assert!(!complete.blocked_large);
     assert_eq!(complete.verified_files, 1);
     assert!(complete.progress.complete());
-    assert!(
-        complete.completed.is_none(),
-        "baseline-only fixture cannot certify optional projections"
-    );
+    assert!(!complete.projection_coverage_complete());
     let proof = complete
-        .drained
-        .context("baseline audit did not safely drain")?;
+        .completed
+        .context("plain publication lacked completion")?;
+    let revision = proof.revision()?;
+    assert_eq!(
+        revision.revision,
+        store.current_read(&scope)?.token()?.digest
+    );
     drop(writer);
     registry.complete_job_with_maintenance_and_audit_at(
         &lease,
         job.id,
-        JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
+        JobOutcome::Succeeded {
+            revision: Some(revision),
         },
         301,
         None,
-        Some(AuditEvidence::Drained(&proof)),
+        Some(AuditEvidence::Complete(&proof)),
     )?;
     assert!(registry.integrity_audit_veto(&lease)?.is_none());
     assert!(!bound.live_integrity().revoked());
@@ -3321,150 +2543,21 @@ fn native_session_clean_reopen_and_inherited_active_are_distinct() -> Result<()>
     Ok(())
 }
 
-#[cfg(windows)]
-#[test]
-fn native_unclean_session_requires_actual_exact_verify_complete_not_partial() -> Result<()> {
-    use crate::service::registry::AuditEvidence;
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
-    let (_temp, collection, mut registry, bound, lease, store, scope) = native_state_fixture()?;
-    // A compatible retained legacy file has no optional projection declaration.
-    // Projected recovery must certify its real baseline without fabricating
-    // whole-Verify optional coverage or demanding a rebuild.
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    {
-        let writer = store.lock()?;
-        let input = audit_retained_input(
-            &store,
-            &writer,
-            &quota,
-            &scope,
-            "legacy.txt",
-            "retained legacy input",
-        )?;
-        let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-        let token = current.head()?.token()?;
-        current.commit_artifact(&token, "legacy.txt", Some(&input))?;
-    }
-    let lease = std::sync::Arc::new(lease);
-    let identity = airk_core::service::WorkerIdentity {
-        service: registry.incarnation()?,
-        worker: Incarnation::from_bytes([104; 16]),
-        project: lease.identity().0,
-        fencing_generation: lease.identity().1.unwrap(),
-    };
-    drop(collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?);
-    assert!(
-        collection
-            .arm_native_owner(&mut registry, lease.clone(), &bound, identity)
-            .is_err()
-    );
-    let (namespace, epoch) = registry.saved_request_epoch()?;
-    let job = registry.enqueue(
-        identity.project,
-        namespace,
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([105; 16]),
-        },
-        JobKind::Verify,
-    )?;
-    registry
-        .claim_job_id(&lease, job.id)?
-        .context("Verify not claimed")?;
-    let optional = collection.directory.join("integrity-projection.json");
-    fs::write(&optional, b"{")?;
-    let proof = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let read = store.current_read(&scope)?;
-        owner.anchor(&read)?;
-        drop(read);
-        let recovery_epoch =
-            collection.begin_native_recovery(&registry, &lease, &bound, identity, job.id)?;
-        let mut writer = store.lock()?;
-        assert!(
-            owner
-                .verify_recovery_turn(&mut writer, &recovery_epoch, 32, 64 << 20, 199, || Ok(()))
-                .is_err(),
-            "projected recovery ignored a malformed required continuation"
-        );
-        // A malformed owned continuation cannot confer coverage. This fixture
-        // removes it explicitly to exercise a fresh actual-declared audit.
-        fs::remove_file(&optional)?;
-        let turn =
-            owner
-                .verify_recovery_turn(&mut writer, &recovery_epoch, 32, 64 << 20, 200, || Ok(()))?;
-        assert!(
-            turn.completed.is_none(),
-            "baseline recovery fabricated global projection proof"
-        );
-        (
-            turn.drained.context("actual baseline drain missing")?,
-            turn.recovery_completed
-                .context("actual fresh recovery coverage missing")?,
-        )
-    };
-    collection.recover_native_owner(&mut registry, &lease, &bound, identity, job.id, &proof.1)?;
-    registry.complete_job_with_maintenance_and_audit_at(
-        &lease,
-        job.id,
-        JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
-        },
-        300,
-        None,
-        Some(AuditEvidence::Drained(&proof.0)),
-    )?;
-
-    let projection: serde_json::Value = serde_json::from_slice(&fs::read(&optional)?)?;
-    assert_eq!(projection["version"], 4);
-    assert_eq!(projection["progress"]["exhausted"], true);
-    let owner = collection.arm_native_owner(&mut registry, lease, &bound, identity)?;
-    owner.settle_after_owned_drain(&mut registry)?;
-    Ok(())
-}
-#[cfg(windows)]
-#[test]
-fn native_failed_clean_commit_leaves_active_and_public_reset_cannot_erase_it() -> Result<()> {
-    let (_temp, collection, mut registry, bound, lease, _store, _scope) = native_state_fixture()?;
-    let lease = std::sync::Arc::new(lease);
-    let identity = airk_core::service::WorkerIdentity {
-        service: registry.incarnation()?,
-        worker: Incarnation::from_bytes([106; 16]),
-        project: lease.identity().0,
-        fencing_generation: lease.identity().1.unwrap(),
-    };
-    let owner = collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?;
-    let control = bound.native_control_root();
-    let db = rusqlite::Connection::open(control.join("service-1.4.sqlite3"))?;
-    db.execute_batch("CREATE TRIGGER reject_owner_clean BEFORE UPDATE ON service_recovery_budget WHEN NEW.scope LIKE 'owner_session:%' BEGIN SELECT RAISE(ABORT,'owned fixture clean failure'); END")?;
-    assert!(owner.settle_after_owned_drain(&mut registry).is_err());
-    db.execute_batch("DROP TRIGGER reject_owner_clean")?;
-    assert!(
-        registry
-            .reset_recovery_budget(&format!("owner_session:{}", identity.project))
-            .is_err()
-    );
-    assert!(
-        collection
-            .arm_native_owner(&mut registry, lease, &bound, identity)
-            .is_err()
-    );
-    Ok(())
-}
-
 // Actual producer layout: no chmod, ACL rewrite or private-root test helper.
 #[cfg(any(windows, target_os = "linux"))]
 fn native_default_boundary_fixture() -> Result<IntegrityFixture> {
-    native_layout_fixture(false)
+    native_layout_fixture(false, initialize_legacy)
 }
 #[cfg(windows)]
 fn native_state_fixture() -> Result<IntegrityFixture> {
-    native_layout_fixture(true)
+    native_layout_fixture(true, initialize_legacy)
 }
 // Controlled lifecycle fixtures are not evidence of default-install eligibility.
 #[cfg(any(windows, target_os = "linux"))]
-fn native_layout_fixture(controlled_private: bool) -> Result<IntegrityFixture> {
+fn native_layout_fixture(
+    controlled_private: bool,
+    initialize: fn(&FileStore, &str, Incarnation) -> Result<CurrentToken>,
+) -> Result<IntegrityFixture> {
     use crate::service::{ProjectLease, data_scope, registry::ServiceRegistry};
     let temporary = match std::env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
         Some(base) => tempfile::Builder::new()
@@ -3627,744 +2720,6 @@ fn native_settlement_refuses_replaced_data_root_even_with_copied_clean_metadata(
     );
     Ok(())
 }
-#[cfg(windows)]
-#[test]
-fn recovery_epoch_rechecks_behind_cursor_after_both_damage_stores_failed() -> Result<()> {
-    use crate::service::{data_scope, registry::ServiceRegistry};
-    use airk_core::service::{JobKind, RequestKey, WorkerIdentity};
-    let (temporary, collection, mut registry, bound, lease, store, scope) = native_state_fixture()?;
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    {
-        let writer = store.lock()?;
-        for (path, text) in [("a.txt", "first checked source"), ("b.txt", "later source")] {
-            let input = audit_retained_input(&store, &writer, &quota, &scope, path, text)?;
-            let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-            let token = current.head()?.token()?;
-            current.commit_artifact(&token, path, Some(&input))?;
-        }
-    }
-    let lease = std::sync::Arc::new(lease);
-    let identity = WorkerIdentity {
-        service: registry.incarnation()?,
-        project: lease.identity().0,
-        worker: Incarnation::from_bytes([111; 16]),
-        fencing_generation: lease.identity().1.context("worker epoch")?,
-    };
-    drop(collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?);
-    let (namespace, epoch) = registry.saved_request_epoch()?;
-    let job = registry.enqueue(
-        identity.project,
-        namespace,
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([112; 16]),
-        },
-        JobKind::Verify,
-    )?;
-    registry
-        .claim_job_id(&lease, job.id)?
-        .context("audit claim")?;
-    let historical = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let read = store.current_read(&scope)?;
-        owner.anchor(&read)?;
-        drop(read);
-        let mut writer = store.lock()?;
-        let turn = owner.verify_turn(&mut writer, job.id, 1, 1 << 20, 100, || Ok(()))?;
-        assert_eq!(turn.verified_files, 1);
-        assert!(!turn.progress.complete());
-        serde_json::to_value(&turn.progress)?
-    };
-    let receipt = collection.directory.join("integrity-observation.json");
-    let saved = fs::read(&receipt)?;
-    let component = {
-        let read = store.current_read(&scope)?;
-        let artifact = read.artifact("a.txt")?.context("first artifact")?;
-        let object = store
-            .directory()
-            .join("objects/sources")
-            .join(&artifact.content_hash);
-        let mut bytes = fs::read(&object)?;
-        assert!(!bytes.is_empty());
-        bytes[0] ^= 1;
-        fs::write(&object, bytes)?;
-        read.token()?.digest
-    };
-    // Both actual durable detection adapters fail. Active is the only reliable
-    // surviving exposure marker; neither absence of damage nor old cursor is proof.
-    registry.test_refuse_integrity_damage(true)?;
-    fs::remove_file(&receipt)?;
-    fs::create_dir(&receipt)?;
-    {
-        let read = store.current_read(&scope)?;
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let error = owner
-            .record_damage(&read, component, 101)
-            .err()
-            .context("both stores unexpectedly succeeded")?;
-        assert!(format!("{error:#}").contains("neither damage store confirmed persistence"));
-    }
-    fs::remove_dir(&receipt)?;
-    fs::write(&receipt, &saved)?;
-    registry.test_refuse_integrity_damage(false)?;
-    assert!(registry.recorded_integrity_damage(&lease)?.is_empty());
-    drop(lease);
-    drop(registry);
-    let control = temporary.path().canonicalize()?.join("control");
-    let mut registry = ServiceRegistry::open(&control, namespace)?;
-    let mut lease = ProjectLease::acquire(&control, identity.project)?;
-    registry.admit_worker(&mut lease)?;
-    registry.recover_jobs(&lease)?;
-    registry
-        .claim_job_id(&lease, job.id)?
-        .context("same audit reclaimed")?;
-    let bound = data_scope::bind(Path::new(&collection.owner.data_root), &control, namespace)?;
-    let replacement = WorkerIdentity {
-        worker: Incarnation::from_bytes([113; 16]),
-        fencing_generation: lease.identity().1.context("new worker epoch")?,
-        ..identity
-    };
-    let recovery =
-        collection.begin_native_recovery(&registry, &lease, &bound, replacement, job.id)?;
-    let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-    let mut writer = store.lock()?;
-    assert!(
-        owner
-            .verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 200, || Ok(()))
-            .is_err(),
-        "fresh recovery skipped damaged a.txt behind historical cursor"
-    );
-    let state: serde_json::Value = serde_json::from_slice(&fs::read(&receipt)?)?;
-    assert_eq!(
-        state["verify"], historical,
-        "ordinary history was relabeled or erased"
-    );
-    assert_eq!(
-        fs::read(&receipt)?,
-        saved,
-        "recovery rewrote ordinary receipt"
-    );
-    let recovery: serde_json::Value = serde_json::from_slice(&fs::read(
-        collection.directory.join("integrity-recovery.json"),
-    )?)?;
-    assert_eq!(recovery["progress"]["checked_files"], 0);
-    assert!(recovery["progress"]["unresolved"].as_bool().unwrap());
-    assert!(recovery.get("known_damage").is_none());
-    Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn recovery_second_admitted_epoch_restarts_required_pages_but_preserves_ordinary_history()
--> Result<()> {
-    use crate::service::{
-        data_scope,
-        registry::{AuditEvidence, ServiceRegistry},
-    };
-    use airk_core::service::{JobKind, JobOutcome, RequestKey, WorkerIdentity};
-    let (temporary, collection, mut registry, bound, lease, store, scope) = native_state_fixture()?;
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    {
-        let writer = store.lock()?;
-        for (path, text) in [
-            ("a.txt", "clean first source"),
-            ("b.txt", "clean second source"),
-        ] {
-            let input = audit_retained_input(&store, &writer, &quota, &scope, path, text)?;
-            let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-            let token = current.head()?.token()?;
-            current.commit_artifact(&token, path, Some(&input))?;
-        }
-    }
-    let lease = std::sync::Arc::new(lease);
-    let identity = WorkerIdentity {
-        service: registry.incarnation()?,
-        project: lease.identity().0,
-        worker: Incarnation::from_bytes([114; 16]),
-        fencing_generation: lease.identity().1.context("epoch")?,
-    };
-    drop(collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?);
-    let (namespace, epoch) = registry.saved_request_epoch()?;
-    let job = registry.enqueue(
-        identity.project,
-        namespace,
-        &RequestKey {
-            namespace,
-            epoch,
-            nonce: Incarnation::from_bytes([115; 16]),
-        },
-        JobKind::Verify,
-    )?;
-    registry.claim_job_id(&lease, job.id)?.context("claim")?;
-    let recovery = collection.begin_native_recovery(&registry, &lease, &bound, identity, job.id)?;
-    let history = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let read = store.current_read(&scope)?;
-        owner.anchor(&read)?;
-        drop(read);
-        let mut writer = store.lock()?;
-        let ordinary = owner.verify_turn(&mut writer, job.id, 1, 1 << 20, 100, || Ok(()))?;
-        let partial =
-            owner.verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 200, || Ok(()))?;
-        assert_eq!(partial.verified_files, 1);
-        assert!(!partial.progress.complete());
-        assert!(partial.recovery_completed.is_none());
-        serde_json::to_value(ordinary.progress)?
-    };
-    drop(lease);
-    drop(registry);
-    let control = temporary.path().canonicalize()?.join("control");
-    let mut registry = ServiceRegistry::open(&control, namespace)?;
-    let mut lease = ProjectLease::acquire(&control, identity.project)?;
-    registry.admit_worker(&mut lease)?;
-    registry.recover_jobs(&lease)?;
-    registry
-        .claim_job_id(&lease, job.id)?
-        .context("reclaimed")?;
-    let lease = std::sync::Arc::new(lease);
-    let bound = data_scope::bind(Path::new(&collection.owner.data_root), &control, namespace)?;
-    let identity = WorkerIdentity {
-        worker: Incarnation::from_bytes([116; 16]),
-        fencing_generation: lease.identity().1.context("replacement epoch")?,
-        ..identity
-    };
-    let replacement =
-        collection.begin_native_recovery(&registry, &lease, &bound, identity, job.id)?;
-    let proofs = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        assert!(
-            owner
-                .verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 299, || Ok(()))
-                .is_err()
-        );
-        let fresh =
-            owner.verify_recovery_turn(&mut writer, &replacement, 1, 1 << 20, 300, || Ok(()))?;
-        assert_eq!(fresh.verified_files, 1);
-        assert!(
-            !fresh.progress.complete(),
-            "old recovery page was promoted to new epoch"
-        );
-        let state = serde_json::to_value(&fresh.progress)?;
-        assert_eq!(state["checked_files"], 1);
-        assert_eq!(state["started_unix_ms"], 300);
-        assert_eq!(state["lexical_observed_unix_ms"], 300);
-        let finished =
-            owner.verify_recovery_turn(&mut writer, &replacement, 1, 1 << 20, 301, || Ok(()))?;
-        assert_eq!(finished.verified_files, 1);
-        (
-            finished.drained.context("baseline completion drain")?,
-            finished
-                .recovery_completed
-                .context("fresh required completion")?,
-        )
-    };
-    collection.recover_native_owner(&mut registry, &lease, &bound, identity, job.id, &proofs.1)?;
-    registry.complete_job_with_maintenance_and_audit_at(
-        &lease,
-        job.id,
-        JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
-        },
-        302,
-        None,
-        Some(AuditEvidence::Drained(&proofs.0)),
-    )?;
-    let state: integrity::IntegrityObservation =
-        json(&collection.directory.join("integrity-observation.json"))?;
-    assert_eq!(
-        serde_json::to_value(state.verify.context("history")?)?,
-        history
-    );
-    let owner = collection.arm_native_owner(&mut registry, lease, &bound, identity)?;
-    owner.settle_after_owned_drain(&mut registry)?;
-    Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn owned_recovery_receipt_separates_8192_cursor_from_31_sticky_records_and_preserves_admission()
--> Result<()> {
-    use airk_core::service::{JobKind, WorkerIdentity};
-    let (_temp, collection, mut registry, bound, lease, store, scope) = native_state_fixture()?;
-    let lease = std::sync::Arc::new(lease);
-    let identity = WorkerIdentity {
-        service: registry.incarnation()?,
-        project: lease.identity().0,
-        worker: Incarnation::from_bytes([120; 16]),
-        fencing_generation: lease.identity().1.context("epoch")?,
-    };
-    drop(collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?);
-    let job = registry.enqueue_internal(
-        identity.project,
-        identity.service,
-        JobKind::Verify,
-        Incarnation::from_bytes([121; 16]),
-    )?;
-    registry.claim_job_id(&lease, job.id)?.context("claim")?;
-    {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let read = store.current_read(&scope)?;
-        owner.anchor(&read)?;
-        drop(read);
-        let mut writer = store.lock()?;
-        owner.verify_turn(&mut writer, job.id, 1, 1 << 20, 100, || Ok(()))?;
-    }
-    let ordinary_path = collection.directory.join("integrity-observation.json");
-    let mut ordinary =
-        serde_json::to_value(json::<integrity::IntegrityObservation>(&ordinary_path)?)?;
-    ordinary["verify"]["after"] = serde_json::json!("a".repeat(8192));
-    ordinary["verify"]["objects_complete"] = serde_json::json!(false);
-    for field in [
-        "started_unix_ms",
-        "through_unix_ms",
-        "checked_files",
-        "checked_bytes",
-        "lexical_observed_unix_ms",
-    ] {
-        ordinary["verify"][field] = serde_json::json!(u64::MAX);
-    }
-    ordinary["known_damage"] = serde_json::Value::Array((1u8..=31).map(|n| serde_json::json!({
-        "incarnation": Incarnation::from_bytes([n;16]), "component": Sha256Digest::from_bytes([n;32]), "observed_unix_ms": u64::MAX
-    })).collect());
-    let ordinary: super::integrity::IntegrityObservation = serde_json::from_value(ordinary)?;
-    let ordinary_bytes = serde_json::to_vec(&ordinary)?;
-    assert!(
-        ordinary_bytes.len() <= MAX_METADATA,
-        "actual old fitting-receipt fixture exceeded preexisting cap: {}",
-        ordinary_bytes.len()
-    );
-    write(&collection, "integrity-observation.json", &ordinary)?;
-    let saved = fs::read(&ordinary_path)?;
-    // Projection continuation has only one path even while a leaf is pending.
-    // It cannot enlarge the already fitting ordinary 31-damage receipt.
-    let read = store.current_read(&scope)?;
-    let mut projected = integrity::verify::test_projection_receipt_value(
-        &collection,
-        read.head(),
-        identity.service,
-        job.id,
-    )?;
-    drop(read);
-    projected["progress"]["after"] = serde_json::json!("a".repeat(8192));
-    projected["progress"]["recent_observed_unix_ms"] = serde_json::json!(u64::MAX);
-    projected["progress"]["recent_checked_bytes"] = serde_json::json!((16 << 20) + 65_536);
-    projected["progress"]["pending"] = serde_json::json!({
-        "scalars":true,"logical_certified_unix_ms":1,"next_page":0,
-        "certificate":{"version":1,"manifest":Sha256Digest::from_bytes([1;32]),
-            "file_metadata":Sha256Digest::from_bytes([2;32]),"source":Sha256Digest::from_bytes([3;32]),
-            "payload":Sha256Digest::from_bytes([4;32]),"profile":Sha256Digest::from_bytes([5;32]),
-            "facts":1,"pages":1},"physical_first_unix_ms":null,"physical_through_unix_ms":null
-    });
-    // Inert encoding witness for every bounded pending component together; this
-    // is not a physical certificate or a way to settle a live guard.
-    projected["progress"]["pending"]["native_edges"] = serde_json::json!({
-        "certificate":{"version":1,"manifest":Sha256Digest::from_bytes([6;32]),
-            "binding":Sha256Digest::from_bytes([7;32]),"summary":{"version":1,
-                "facts":0,"edges":100000,"pages":100000,"metadata_bytes":67108864,"metadata_objects":2000000}},
-        "next_page":99999,"logical_certified_unix_ms":u64::MAX,
-        "physical_first_unix_ms":u64::MAX,"physical_through_unix_ms":u64::MAX
-    });
-    projected["progress"]["pending"]["text_ranges"] = serde_json::json!({
-        "certificate":{"version":1,"manifest":Sha256Digest::from_bytes([8;32]),
-            "binding":{"source":Sha256Digest::from_bytes([9;32]),"payload":Sha256Digest::from_bytes([10;32]),
-                "profile":Sha256Digest::from_bytes([11;32])},"pages":65536,"data_bytes":67108864},
-        "next_page":65535,"first_unix_ms":u64::MAX,"through_unix_ms":u64::MAX
-    });
-    integrity::verify::test_write_projection_receipt(&collection, projected.clone())?;
-    let projection_path = collection.directory.join("integrity-projection.json");
-    let projection_bytes = fs::read(&projection_path)?;
-    assert!(projection_bytes.len() <= MAX_METADATA);
-    assert_eq!(fs::read(&ordinary_path)?, saved);
-    // Source certification and leaf continuation are mutually exclusive. The
-    // separate schema-4 source form must also fit with one maximum path and
-    // maximum numeric widths, without enlarging ordinary sticky history.
-    let mut staged_source = projected.clone();
-    staged_source["progress"]
-        .as_object_mut()
-        .unwrap()
-        .remove("pending");
-    staged_source["progress"]["source_pending"] = serde_json::json!({
-        "inputs":{"version":1,"scope":Sha256Digest::from_bytes([1;32]),
-            "keys":[Sha256Digest::from_bytes([2;32]),Sha256Digest::from_bytes([3;32])],
-            "values":Sha256Digest::from_bytes([4;32]),"policy":Sha256Digest::from_bytes([5;32]),
-            "allowance":1},
-        "raw_lines":256*1024*1024,"native_lines":true,"observed_unix_ms":u64::MAX
-    });
-    integrity::verify::test_write_projection_receipt(&collection, staged_source)?;
-    assert!(fs::metadata(&projection_path)?.len() <= MAX_METADATA as u64);
-    assert_eq!(fs::read(&ordinary_path)?, saved);
-    integrity::verify::test_write_projection_receipt(&collection, projected.clone())?;
-    assert_eq!(fs::read(&projection_path)?, projection_bytes);
-    projected["progress"]["after"] = serde_json::json!("\n".repeat(8192));
-    assert!(integrity::verify::test_write_projection_receipt(&collection, projected).is_err());
-    assert_eq!(fs::read(&projection_path)?, projection_bytes);
-    assert_eq!(fs::read(&ordinary_path)?, saved);
-
-    let recovery = collection.begin_native_recovery(&registry, &lease, &bound, identity, job.id)?;
-    {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        let turn =
-            owner.verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 200, || Ok(()))?;
-        assert!(
-            turn.recovery_completed.is_some(),
-            "actual empty baseline recovery did not finish"
-        );
-    }
-    assert_eq!(
-        fs::read(&ordinary_path)?,
-        saved,
-        "recovery expanded/rewrote ordinary receipt"
-    );
-    let recovery_path = collection.directory.join("integrity-recovery.json");
-    let actual: serde_json::Value = serde_json::from_slice(&fs::read(&recovery_path)?)?;
-    assert!(actual.get("known_damage").is_none());
-    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
-    let policy = serde_json::to_value(quota.policy()?)?;
-    // Encoding/admission only: these synthetic long cursors are not evidence.
-    for path in ["a".repeat(8192), "\u{e9}".repeat(4096)] {
-        assert_eq!(path.len(), 8192);
-        let mut value = actual.clone();
-        value["progress"]["after"] = serde_json::json!(path);
-        value["progress"]["objects_complete"] = serde_json::json!(false);
-        for field in [
-            "started_unix_ms",
-            "through_unix_ms",
-            "checked_files",
-            "checked_bytes",
-            "lexical_observed_unix_ms",
-        ] {
-            value["progress"][field] = serde_json::json!(u64::MAX);
-        }
-        super::integrity::verify::test_write_recovery_receipt(&collection, value)?;
-        eprintln!(
-            "owned recovery byte admission: ordinary={}, recovery={}",
-            ordinary_bytes.len(),
-            fs::metadata(&recovery_path)?.len()
-        );
-        assert!(fs::metadata(&recovery_path)?.len() <= MAX_METADATA as u64);
-        assert_eq!(fs::read(&ordinary_path)?, saved);
-    }
-    assert_eq!(serde_json::to_value(quota.policy()?)?, policy);
-    let before = fs::read(&recovery_path)?;
-    let mut escaped = actual.clone();
-    escaped["progress"]["after"] = serde_json::json!("\"".repeat(8192));
-    assert!(super::integrity::verify::test_write_recovery_receipt(&collection, escaped).is_err());
-    assert_eq!(fs::read(&recovery_path)?, before);
-    // Actual malformed, foreign, alias and quota refusals preserve both files.
-    let mut wrong = actual.clone();
-    wrong["namespace"] = serde_json::json!(Incarnation::from_bytes([122; 16]));
-    wrong["epoch"]["namespace"] = wrong["namespace"].clone();
-    super::integrity::verify::test_write_recovery_receipt(&collection, wrong)?;
-    {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        assert!(
-            owner
-                .verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 201, || Ok(()))
-                .is_err()
-        );
-    }
-    fs::write(&recovery_path, b"{")?;
-    {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let mut writer = store.lock()?;
-        assert!(
-            owner
-                .verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 202, || Ok(()))
-                .is_err()
-        );
-    }
-    super::integrity::verify::test_write_recovery_receipt(&collection, actual.clone())?;
-    let link = _temp.path().join("owned-recovery-alias");
-    fs::hard_link(&recovery_path, &link)?;
-    assert!(!super::integrity::verify::owned_recovery_scratch(
-        &recovery_path,
-        collection.binding
-    ));
-    assert!(
-        Collection::purge_removed_turn(&registry.get(identity.project)?.registration, &lease)
-            .is_err(),
-        "owning purge accepted aliased recovery metadata"
-    );
-    fs::remove_file(&link)?;
-    let valid = fs::read(&recovery_path)?;
-    let scratch = collection.directory.join(".service-metadata-recovery");
-    fs::write(&scratch, &valid)?;
-    let foreign_scratch = collection.directory.join(".service-metadata-foreign");
-    let mut foreign = actual.clone();
-    foreign["owner"] = serde_json::json!(Sha256Digest::from_bytes([123; 32]));
-    let foreign = super::integrity::verify::test_recovery_receipt_bytes(foreign)?;
-    fs::write(&foreign_scratch, &foreign)?;
-    collection.sweep_metadata_scratch()?;
-    assert!(!scratch.exists());
-    assert_eq!(fs::read(&foreign_scratch)?, foreign);
-    fs::remove_file(&foreign_scratch)?;
-    let original_policy = quota.policy()?;
-    let status = quota.status()?;
-    let mut tight = original_policy.clone();
-    tight.root_bytes = status.used_bytes + status.reserved_bytes;
-    quota.configure(tight)?;
-    let refused =
-        super::integrity::verify::test_write_recovery_receipt(&collection, actual.clone());
-    quota.configure(original_policy)?;
-    assert!(refused.is_err());
-    assert_eq!(fs::read(&recovery_path)?, valid);
-    assert_eq!(fs::read(&ordinary_path)?, saved);
-    // Full32 sticky state retains its existing cap and saturation refusal; it is
-    // never copied into recovery or silently discarded to admit recovery.
-    let mut saturated = serde_json::to_value(&ordinary)?;
-    saturated["known_damage"].as_array_mut().unwrap().push(serde_json::json!({
-        "incarnation": Incarnation::from_bytes([32;16]), "component": Sha256Digest::from_bytes([32;32]), "observed_unix_ms": u64::MAX
-    }));
-    let saturated: super::integrity::IntegrityObservation = serde_json::from_value(saturated)?;
-    assert!(serde_json::to_vec(&saturated)?.len() <= MAX_METADATA);
-    write(&collection, "integrity-observation.json", &saturated)?;
-    assert!(
-        collection
-            .begin_native_recovery(&registry, &lease, &bound, identity, job.id)
-            .is_err()
-    );
-    assert_eq!(saturated.known_damage.len(), 32);
-    let registration = registry.get(identity.project)?.registration;
-    let source_marker = Path::new(&registration.root).join("source-stays.txt");
-    fs::write(&source_marker, b"owned recovery purge preserves source")?;
-    let unknown = collection.directory.join("unknown-original.txt");
-    fs::write(&unknown, b"preserve unknown")?;
-    assert!(Collection::purge_removed_turn(&registration, &lease).is_err());
-    assert_eq!(fs::read(&unknown)?, b"preserve unknown");
-    fs::remove_file(&unknown)?;
-    // After complete container ownership proof, known derived filename removal
-    // follows the existing contract even if its JSON is foreign/corrupt. Reads
-    // and anonymous scratch recognition remain strict; unknown names/links do not.
-    fs::write(&recovery_path, b"corrupt derived recovery metadata")?;
-    assert!(collection.directory.join("service-owner.json").exists());
-    let mut removed = false;
-    for _ in 0..8 {
-        if Collection::purge_removed_turn(&registration, &lease)? {
-            removed = true;
-            break;
-        }
-    }
-    assert!(removed, "owned recovery receipt stranded removal");
-    assert!(!collection.directory.exists());
-    assert_eq!(
-        fs::read(&source_marker)?,
-        b"owned recovery purge preserves source"
-    );
-    Ok(())
-}
-
-#[cfg(windows)]
-#[test]
-fn recovery_clean_transaction_refuses_actual_late_durable_damage_without_erasing_active()
--> Result<()> {
-    use crate::service::registry::owner_session::{EnrollmentBasis, SessionState};
-    use airk_core::service::{JobKind, WorkerIdentity};
-    let (_temp, collection, mut registry, bound, lease, store, scope) = native_state_fixture()?;
-    let lease = std::sync::Arc::new(lease);
-    let identity = WorkerIdentity {
-        service: registry.incarnation()?,
-        project: lease.identity().0,
-        worker: Incarnation::from_bytes([124; 16]),
-        fencing_generation: lease.identity().1.context("epoch")?,
-    };
-    drop(collection.arm_native_owner(&mut registry, lease.clone(), &bound, identity)?);
-    let job = registry.enqueue_internal(
-        identity.project,
-        identity.service,
-        JobKind::Verify,
-        Incarnation::from_bytes([125; 16]),
-    )?;
-    registry.claim_job_id(&lease, job.id)?.context("claim")?;
-    let recovery = collection.begin_native_recovery(&registry, &lease, &bound, identity, job.id)?;
-    let (proof, token) = {
-        let owner = collection.integrity_owner(&registry, &lease, &bound)?;
-        let read = store.current_read(&scope)?;
-        let token = read.token()?;
-        owner.anchor(&read)?;
-        drop(read);
-        let mut writer = store.lock()?;
-        let turn =
-            owner.verify_recovery_turn(&mut writer, &recovery, 1, 1 << 20, 100, || Ok(()))?;
-        (
-            turn.recovery_completed.context("actual physical proof")?,
-            token,
-        )
-    };
-    let before = registry.load_owner_session(&lease)?.context("active")?;
-    let mut clean = before.1.clone();
-    clean.state = SessionState::Clean;
-    clean.basis = EnrollmentBasis::PhysicalVerify;
-    // Exercise the SAME final conditional adapter after its physical/preflight
-    // observation. This actual control writer deliberately does not revoke the
-    // proof's live Arc, so only the transaction's durable reread can refuse it.
-    registry.persist_integrity_damage(&lease, token.incarnation, token.digest, 101)?;
-    assert!(
-        registry
-            .compare_recovered_owner_session(&lease, &before.0, &clean, job.id, &proof)
-            .is_err()
-    );
-    assert_eq!(
-        registry
-            .load_owner_session(&lease)?
-            .context("retained active")?
-            .0,
-        before.0
-    );
-    assert_eq!(registry.integrity_audit_veto(&lease)?, Some(job.id));
-    assert_eq!(registry.recorded_integrity_damage(&lease)?.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn verify_text_ranges_resume_after_128_pages_without_source_or_payload_reparse() -> Result<()> {
-    use airk_core::service::{JobKind, JobOutcome, RequestKey};
-    for (chunks, with_imports) in [(129, false), (128, true)] {
-        let (_temporary, collection, mut registry, bound, lease, store, scope) =
-            integrity_fixture()?;
-        let seed = projection_fixture_artifact(&store, &scope, vec![])?;
-        let mut retrieval = store.load_retrieval_artifact(&seed)?;
-        retrieval.payload.chunks = vec![retrieval.payload.chunks[0].clone(); chunks];
-        let artifact = airk_core::binding::bind_payload(
-            &retrieval.payload,
-            &retrieval.profile,
-            airk_core::binding::ArtifactBinding {
-                path: "one.txt",
-                source_hash: seed.content_hash.parse()?,
-                source_bytes: 4,
-            },
-        )?;
-        let quota = Quota::open_service(store.managed_path()?.root)?;
-        let reservation = quota.reserve(&scope.collection, 1 << 20)?;
-        let compact = store.retain_payload_with_budget(
-            &artifact,
-            &retrieval.payload,
-            &retrieval.profile,
-            Some(b"body"),
-            Some(&reservation),
-        )?;
-        drop(reservation);
-        publish_projection_fixture(&store, &quota, &scope, compact.clone())?;
-        let analysis = if with_imports {
-            Some(publish_import_projection_fixture(&store, &quota, &scope)?)
-        } else {
-            None
-        };
-        let import_pages = if with_imports {
-            store
-                .current_read(&scope)?
-                .imported_projection(&store)?
-                .unwrap()
-                .header()
-                .pages
-        } else {
-            0
-        };
-        {
-            let read = store.current_read(&scope)?;
-            assert_eq!(read.text_range_reference("one.txt")?.unwrap().pages, chunks);
-            collection
-                .integrity_owner(&registry, &lease, &bound)?
-                .anchor(&read)?;
-        }
-        let (namespace, epoch) = registry.request_epoch()?;
-        let queued = registry.enqueue(
-            lease.identity().0,
-            namespace,
-            &RequestKey {
-                namespace,
-                epoch,
-                nonce: Incarnation::from_bytes([181; 16]),
-            },
-            JobKind::Verify,
-        )?;
-        let job = registry
-            .claim_job_id(&lease, queued.id)?
-            .context("Verify not claimed")?
-            .id;
-        let first = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 8 << 20, 100, || Ok(()))?;
-        assert!(!first.work_complete());
-        let first_projection = first.progress.projection_coverage().unwrap();
-        let saved = serde_json::to_value(first_projection)?;
-        if with_imports {
-            assert!(saved.get("pending").is_none());
-            assert_eq!(
-                saved["imported"]["pending"]["next_page"], 0,
-                "import leaves exceeded the shared 128-page turn admission"
-            );
-        } else {
-            assert_eq!(saved["pending"]["text_ranges"]["next_page"], 128);
-        }
-        assert_eq!(first_projection.leaf_checked_pages, 128);
-        let logical_bytes = first_projection.logical_certification_bytes;
-        let source = store
-            .directory()
-            .join("objects/sources")
-            .join(&compact.content_hash);
-        let payload = store
-            .directory()
-            .join("objects/artifacts")
-            .join(&compact.retained.as_ref().unwrap().object);
-        let held_source = source.with_extension("held");
-        let held_payload = payload.with_extension("held");
-        fs::rename(&source, &held_source)?;
-        fs::rename(&payload, &held_payload)?;
-        let analysis_path = analysis
-            .as_ref()
-            .map(|reference| {
-                Ok::<_, anyhow::Error>(
-                    store
-                        .directory()
-                        .join("current-resources")
-                        .join(format!("{}.json", reference.object_digest()?)),
-                )
-            })
-            .transpose()?;
-        if let Some(path) = &analysis_path {
-            fs::rename(path, path.with_extension("held"))?;
-        }
-        let resumed = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job, 1, 8 << 20, 300, || Ok(()));
-        fs::rename(held_source, source)?;
-        fs::rename(held_payload, payload)?;
-        if let Some(path) = &analysis_path {
-            fs::rename(path.with_extension("held"), path)?;
-        }
-        let resumed = resumed?;
-        assert!(resumed.work_complete());
-        assert!(resumed.projection_coverage_complete());
-        let coverage = resumed.progress.projection_coverage().unwrap();
-        assert_eq!(coverage.logical_certification_bytes, logical_bytes);
-        assert_eq!(coverage.leaf_checked_pages, (chunks + import_pages) as u64);
-        assert_eq!(coverage.scalars.through_unix_ms, Some(100));
-        assert_eq!(coverage.native_facts.through_unix_ms, Some(100));
-        assert_eq!(coverage.native_edges.through_unix_ms, Some(100));
-        assert_eq!(coverage.read_ranges.first_observed_unix_ms, Some(100));
-        assert_eq!(
-            coverage.read_ranges.through_unix_ms,
-            Some(if with_imports { 100 } else { 300 })
-        );
-        let proof = resumed.completed.context("physical range proof absent")?;
-        registry.complete_job_with_maintenance_and_audit_at(
-            &lease,
-            job,
-            JobOutcome::Succeeded {
-                revision: Some(proof.revision()?),
-            },
-            301,
-            None,
-            Some(crate::service::registry::AuditEvidence::Complete(&proof)),
-        )?;
-    }
-    Ok(())
-}
-
 #[test]
 fn retained_observation_and_full_verify_settlement_refuse_later_durable_damage() -> Result<()> {
     use airk_core::service::{JobKind, JobOutcome, RequestKey};
@@ -4437,149 +2792,6 @@ fn retained_observation_and_full_verify_settlement_refuse_later_durable_damage()
     Ok(())
 }
 
-#[test]
-fn projected_source_stage_resumes_without_source_and_preserves_first_observation() -> Result<()> {
-    use airk_core::service::JobKind;
-    for native in [false, true] {
-        let (_temporary, collection, mut registry, bound, lease, store, scope) =
-            integrity_fixture()?;
-        let compact = projection_fixture_artifact(&store, &scope, vec![])?;
-        let quota = Quota::open_service(store.managed_path()?.root)?;
-        publish_projection_fixture_with_native(&store, &quota, &scope, compact.clone(), native)?;
-        let budget = {
-            let read = store.current_read(&scope)?;
-            collection
-                .integrity_owner(&registry, &lease, &bound)?
-                .anchor(&read)?;
-            read.projection_certification_bytes("one.txt")? - 1
-        };
-        let job = registry.enqueue_internal(
-            lease.identity().0,
-            registry.incarnation()?,
-            JobKind::Verify,
-            Incarnation::from_bytes([192; 16]),
-        )?;
-        registry
-            .claim_job_id(&lease, job.id)?
-            .context("Verify claim")?;
-        let first = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job.id, 1, budget, 100, || Ok(()))?;
-        assert!(!first.blocked_large);
-        assert_eq!(first.verified_files, 0);
-        assert_eq!(
-            first.charged_bytes,
-            store
-                .current_read(&scope)?
-                .projection_source_audit_bytes("one.txt")?
-        );
-        assert!(first.charged_bytes < first.admitted_bytes);
-        assert!(first.query_completed.is_none());
-        let first_coverage = serde_json::to_value(first.progress.projection_coverage().unwrap())?;
-        assert_eq!(first_coverage["source_pending"]["observed_unix_ms"], 100);
-        // The new stage witness retains hashed keys, not a second original path.
-        // Exercise the longest valid path independently of actual query authority.
-        let mut encoded = integrity::verify::test_projection_receipt_value(
-            &collection,
-            store.current_read(&scope)?.head(),
-            registry.incarnation()?,
-            job.id,
-        )?;
-        encoded["progress"] = first_coverage.clone();
-        encoded["progress"]["after"] = serde_json::json!("a".repeat(8192));
-        encoded["progress"]["source_pending"]["observed_unix_ms"] = serde_json::json!(u64::MAX);
-        let _: integrity::verify::ProjectionAuditProgress =
-            serde_json::from_value(encoded["progress"].clone())?;
-        assert!(serde_json::to_vec(&encoded)?.len() <= MAX_METADATA);
-        let source = store
-            .directory()
-            .join("objects/sources")
-            .join(&compact.content_hash);
-        let held = source.with_extension("held");
-        fs::rename(&source, &held)?;
-        let resumed = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job.id, 1, budget, 200, || Ok(()));
-        fs::rename(&held, &source)?;
-        let resumed = resumed?;
-        assert!(!resumed.blocked_large);
-        assert_eq!(resumed.verified_files, 1);
-        assert!(resumed.charged_bytes <= resumed.admitted_bytes);
-        let final_turn = collection
-            .integrity_owner(&registry, &lease, &bound)?
-            .verify_turn(&mut store.lock()?, job.id, 1, budget, 300, || Ok(()))?;
-        let final_turn = if final_turn.query_completed.is_none() {
-            // The deliberately tiny source/payload allowance may be below the
-            // recent component itself, or its remaining bytes after resumed leaves.
-            // Neither case grants permission to skip required recent coverage.
-            let recent = store.current_read(&scope)?.recent_audit_bytes()?;
-            assert!(!final_turn.work_complete());
-            let coverage = final_turn.progress.projection_coverage().unwrap();
-            assert!(coverage.exhausted);
-            assert!(coverage.recent_observed_unix_ms.is_none());
-            assert_eq!(coverage.recent_checked_bytes, 0);
-            if recent > budget {
-                assert!(final_turn.blocked_large);
-                assert_eq!(final_turn.required_bytes, Some(recent));
-                assert!(final_turn.blocked_input.is_some());
-            } else {
-                assert!(!final_turn.blocked_large);
-                assert!(final_turn.required_bytes.is_none());
-                assert!(
-                    final_turn.charged_bytes + recent > budget,
-                    "recent continuation deferred despite enough remaining admission"
-                );
-            }
-            fs::rename(&source, &held)?;
-            let final_turn = collection
-                .integrity_owner(&registry, &lease, &bound)?
-                .verify_turn(
-                    &mut store.lock()?,
-                    job.id,
-                    1,
-                    budget.max(recent),
-                    400,
-                    || Ok(()),
-                );
-            fs::rename(&held, &source)?;
-            let final_turn = final_turn?;
-            assert_eq!(final_turn.charged_bytes, recent);
-            assert_eq!(
-                final_turn
-                    .progress
-                    .projection_coverage()
-                    .unwrap()
-                    .recent_observed_unix_ms,
-                Some(400)
-            );
-            final_turn
-        } else {
-            final_turn
-        };
-        assert!(
-            final_turn.query_completed.is_some(),
-            "final projected stage did not complete: {} blocked={:?}",
-            serde_json::to_string(final_turn.progress.projection_coverage().unwrap())?,
-            final_turn.required_bytes
-        );
-        let coverage = final_turn.progress.projection_coverage().unwrap();
-        assert_eq!(coverage.scalars.first_observed_unix_ms, Some(100));
-        assert_eq!(coverage.scalars.through_unix_ms, Some(200));
-        assert_eq!(
-            coverage.native_facts.first_observed_unix_ms,
-            native.then_some(200)
-        );
-        assert_eq!(coverage.native_facts.through_unix_ms, native.then_some(200));
-        assert_eq!(
-            coverage.logical_certification_bytes,
-            store
-                .current_read(&scope)?
-                .projection_certification_bytes("one.txt")?
-        );
-    }
-    Ok(())
-}
-
 #[cfg(windows)]
 #[path = "service_private_consumer_tests.rs"]
 mod private_consumer_tests;
@@ -4629,8 +2841,7 @@ fn recovery_anchor_bootstraps_only_missing_and_preserves_existing_history_or_ref
 }
 
 #[test]
-fn manual_legacy_optional_failure_retains_periodic_declared_audit_for_every_cohort_shape()
--> Result<()> {
+fn manual_plain_verify_retains_periodic_declared_audit_for_every_cohort_shape() -> Result<()> {
     use crate::service::registry::AuditEvidence;
     use airk_core::service::{JobKind, JobOutcome, JobState, RequestKey};
     // No audit row, an enabled row without a job, promoted automatic work, and
@@ -4649,9 +2860,7 @@ fn manual_legacy_optional_failure_retains_periodic_declared_audit_for_every_coho
                 "legacy.txt",
                 "actual retained legacy evidence",
             )?;
-            let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-            let token = current.head()?.token()?;
-            current.commit_artifact(&token, "legacy.txt", Some(&input))?;
+            publish_audit_input(&store, &writer, &scope, input)?;
         }
         let namespace = registry.incarnation()?;
         if shape > 0 {
@@ -4718,17 +2927,22 @@ fn manual_legacy_optional_failure_retains_periodic_declared_audit_for_every_coho
             }
         };
         assert!(turn.work_complete());
-        assert!(
-            turn.completed.is_none(),
-            "legacy omission fabricated whole-Verify coverage"
+        let complete = turn
+            .completed
+            .as_ref()
+            .context("plain Verify completion missing")?;
+        assert_eq!(
+            complete.revision()?.revision,
+            store.current_read(&scope)?.token()?.digest
         );
+        assert!(!turn.projection_coverage_complete());
         let query = turn
             .query_completed
             .as_ref()
-            .context("actual declared legacy proof absent")?;
+            .context("plain declared audit proof missing")?;
         assert_eq!(query.observation().scalars.missing_files, 1);
-        let outcome = JobOutcome::Failed {
-            code: "integrity_coverage_incomplete".into(),
+        let outcome = JobOutcome::Succeeded {
+            revision: Some(complete.revision()?),
         };
         let expected_outcome = serde_json::to_vec(&outcome)?;
         let record = registry.complete_job_with_query_audit_at(
@@ -4737,16 +2951,9 @@ fn manual_legacy_optional_failure_retains_periodic_declared_audit_for_every_coho
             outcome,
             200,
             None,
-            (
-                Some(AuditEvidence::Drained(
-                    turn.drained
-                        .as_ref()
-                        .context("actual legacy drain absent")?,
-                )),
-                Some(query),
-            ),
+            (Some(AuditEvidence::Complete(complete)), Some(query)),
         )?;
-        assert_eq!(record.state, JobState::Failed);
+        assert_eq!(record.state, JobState::Succeeded);
         assert!(registry.integrity_audit_veto(&lease)?.is_none());
         let connection = rusqlite::Connection::open_with_flags(
             temporary
@@ -4762,7 +2969,7 @@ fn manual_legacy_optional_failure_retains_periodic_declared_audit_for_every_coho
         )?;
         assert_eq!(
             saved_outcome, expected_outcome,
-            "public failed receipt changed"
+            "the settled receipt differs from the exact plain Verify outcome"
         );
         let (enabled, next, job): (bool, i64, Option<String>) = connection.query_row(
             "SELECT intent IS NOT NULL,next_ms,job FROM service_background_audit WHERE project=?1",
@@ -4997,81 +3204,40 @@ fn retention_barrier_excludes_actual_readers_and_preserves_publication_and_sourc
 }
 
 #[test]
-fn selected_collection_publication_requires_actual_both_owner_capabilities() -> Result<()> {
-    use crate::current::collection::CollectionConfiguration;
-    use airk_core::{extraction::IndexDetail, retention::RetainedProfile};
-    let temporary = tempfile::tempdir()?;
-    let base = temporary.path().canonicalize()?;
-    let source = base.join("source");
-    let data = base.join("data");
-    fs::create_dir(&source)?;
-    fs::create_dir(&data)?;
-    fs::write(source.join("kept.rs"), b"fn kept() {}")?;
-    let root = source.to_str().context("source UTF8")?;
-    let slot = Incarnation::from_bytes([65; 16]);
-    let collection = Collection::initialize(&data, root, "fixture", slot)?;
-    let store = collection.selected_store()?;
-    let token = initialize(&store, root, slot)?;
-    let scope = store
-        .current_scope(root, "fixture")?
-        .context("current scope")?;
-    let quota = Quota::open_service(&data)?;
-    let configuration = CollectionConfiguration {
-        retained_profile: Some(RetainedProfile::Lean),
-        source_policy_digest: None,
-        roots: Default::default(),
-        extractor_version: "fixture/1".into(),
-        extraction_policy_digest: Sha256Digest::from_bytes([66; 32]),
-        index_detail: IndexDetail::AgentLean,
-        vector_selection: Default::default(),
-        model: None,
-    };
+fn selected_plain_collection_retains_both_extraction_contract_markers() -> Result<()> {
+    let (_temp, collection, _registry, _bound, _lease, store, scope) = integrity_fixture()?;
+    let source = std::path::Path::new(&scope.root).join("kept.txt");
+    fs::write(&source, b"unchanged source")?;
+    let token = store.current_read(&scope)?.token()?;
+    let quota = Quota::open_service(&collection.owner.data_root)?;
     let writer = store.lock()?;
-    {
-        let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-        assert!(
-            current
-                .initialize_collection(&token, &configuration)
-                .is_err(),
-            "Kernel bypass without native capabilities published selected configuration"
-        );
-        assert_eq!(current.head()?.token()?, token);
-    }
     collection.require_extraction_contract(&store, &writer, &quota, 3)?;
-    let current_path = store.directory().join("current-owner.json");
-    let exact = fs::read(&current_path)?;
-    // Model an interrupted stable-first handoff, without claiming private bytes
-    // confer authority: lower capability absence must still refuse publication.
-    let lower =
-        String::from_utf8(exact.clone())?.replace(",\"required_extraction_contract\":3", "");
-    assert_ne!(lower.as_bytes(), exact.as_slice());
-    {
-        // Open before removing the lower marker: publication must inspect actual
-        // headers again instead of trusting a cached admitted writer.
-        let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-        fs::write(&current_path, lower.as_bytes())?;
-        assert!(
-            current
-                .initialize_collection(&token, &configuration)
-                .is_err()
-        );
-        assert_eq!(current.head()?.token()?, token);
-        fs::write(&current_path, &exact)?;
+    let stable = collection.directory.join("service-owner.json");
+    let lower = store.directory().join("current-owner.json");
+    for marker in [&stable, &lower] {
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(marker)?)?;
+        assert_eq!(value["required_extraction_contract"], 3);
     }
-    let committed = {
-        let mut current = store.current_write(&writer, &quota, &scope, 8 << 20)?;
-        current.initialize_collection(&token, &configuration)?
-    };
-    drop(writer);
-    let read = store.current_read(&scope)?;
-    assert_eq!(read.token()?, committed.token);
-    assert_eq!(
-        read.collection_state()?
-            .unwrap()
-            .configuration
-            .retained_profile,
-        Some(RetainedProfile::Lean)
-    );
-    assert_eq!(fs::read(source.join("kept.rs"))?, b"fn kept() {}");
+    let exact = fs::read(&lower)?;
+    fs::write(
+        &lower,
+        String::from_utf8(exact.clone())?.replace(",\"required_extraction_contract\":3", ""),
+    )?;
+    assert_ne!(fs::read(&lower)?, exact);
+    collection.require_extraction_contract(&store, &writer, &quota, 3)?;
+    assert_eq!(fs::read(lower)?, exact);
+    assert_eq!(store.current_read(&scope)?.token()?, token);
+    let input = audit_retained_input(
+        &store,
+        &writer,
+        &quota,
+        &scope,
+        "kept.txt",
+        "unchanged source",
+    )?;
+    let next = publish_audit_input(&store, &writer, &scope, input)?.token;
+    assert_ne!(next, token);
+    assert_eq!(store.current_read(&scope)?.token()?, next);
+    assert_eq!(fs::read(source)?, b"unchanged source");
     Ok(())
 }

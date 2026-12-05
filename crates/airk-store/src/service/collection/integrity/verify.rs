@@ -2376,54 +2376,12 @@ impl IntegrityOwner<'_> {
 }
 
 #[cfg(test)]
-pub(crate) fn test_projection_receipt_value(
-    collection: &Collection,
-    head: &CurrentHead,
-    namespace: Incarnation,
-    job: Sha256Digest,
-) -> Result<serde_json::Value> {
-    serde_json::to_value(ProjectionReceipt {
-        version: 4,
-        owner: collection.binding,
-        namespace,
-        job,
-        incarnation: head.scope.incarnation,
-        progress: ProjectionAuditProgress::new(head.artifact_root, 1),
-    })
-    .map_err(Into::into)
-}
-#[cfg(test)]
-pub(crate) fn test_write_projection_receipt(
-    collection: &Collection,
-    value: serde_json::Value,
-) -> Result<()> {
-    let receipt: ProjectionReceipt = serde_json::from_value(value)?;
-    receipt.validate(collection.binding)?;
-    write(collection, PROJECTION_RECEIPT, &receipt)
-}
-
-#[cfg(test)]
 pub(crate) fn test_projection_progress(collection: &Collection) -> Result<ProjectionAuditProgress> {
     let receipt: ProjectionReceipt = json(&collection.directory.join(PROJECTION_RECEIPT))?;
     receipt.validate(collection.binding)?;
     Ok(receipt.progress)
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn test_write_recovery_receipt(
-    collection: &Collection,
-    value: serde_json::Value,
-) -> Result<()> {
-    let receipt: RecoveryReceipt = serde_json::from_value(value)?;
-    receipt.validate(collection.binding)?;
-    write(collection, RECOVERY_RECEIPT, &receipt)
-}
-
-#[cfg(all(test, windows))]
-pub(crate) fn test_recovery_receipt_bytes(value: serde_json::Value) -> Result<Vec<u8>> {
-    let receipt: RecoveryReceipt = serde_json::from_value(value)?;
-    Ok(serde_json::to_vec(&receipt)?)
-}
 /// Inert valid-format metadata for ownership tests, never a physical proof.
 #[cfg(test)]
 pub(crate) fn test_seed_recovery_receipt(

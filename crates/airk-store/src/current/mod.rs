@@ -20,7 +20,7 @@ pub mod native_projection;
 pub mod native_range;
 pub mod plain;
 #[cfg(test)]
-mod plain_tests;
+pub(crate) mod plain_tests;
 pub mod plain_writer;
 pub mod policy_capsule;
 pub mod postings;

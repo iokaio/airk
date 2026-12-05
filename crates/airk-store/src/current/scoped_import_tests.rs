@@ -3,31 +3,22 @@
 use super::{
     CurrentRead, CurrentScope,
     analysis::AnalysisEvidence,
-    map::{self, MapDomain},
-    postings::Lookup,
-    query_projection::ProjectionRow,
-    read::scoped_import_test_reader,
+    plain_tests,
+    plain_writer::{PlainPublication, PlainResource},
 };
-use crate::{
-    FileStore,
-    quota::{Quota, Reservation},
-};
+use crate::FileStore;
 use airk_core::{
     AnalysisManifest, Citation, CodeEvidence, DocumentLocation, EvidenceBasis, FactHit,
     RelationshipHit,
-    compression::CompressionMode,
     identity::{Incarnation, Sha256Digest},
     index_catalog::PathScope,
     scoped_reads::{CompiledPathAtom, CompiledReadScope, CompiledSourceAtom, ScopeReadRefused},
 };
 use anyhow::{Context, Result};
-use rusqlite::Connection;
 use std::{collections::BTreeMap, sync::Arc};
 
 struct Fixture {
-    read: CurrentRead,
-    _analysis_reservation: Reservation,
-    _projection_reservation: Option<Reservation>,
+    read: Arc<CurrentRead>,
     store: FileStore,
     evidence: AnalysisEvidence,
     symbol: String,
@@ -83,12 +74,18 @@ impl Fixture {
         Self::with_basis(private_definition, EvidenceBasis::Imported)
     }
     fn with_basis(private_definition: bool, basis: EvidenceBasis) -> Result<Self> {
+        Self::with_reference(private_definition, basis, true)
+    }
+
+    fn with_reference(
+        private_definition: bool,
+        basis: EvidenceBasis,
+        include_reference: bool,
+    ) -> Result<Self> {
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("source");
         std::fs::create_dir(&source)?;
-        let quota = Quota::open(directory.path().join("data"))?;
-        let store = FileStore::new(quota.root().join("collections-1.2/import-origin"));
-        let writer = store.lock()?;
+        let store = FileStore::new(directory.path().join("data/collections-1.2/import-origin"));
         let scope = CurrentScope {
             root: source.to_string_lossy().into_owned(),
             collection: "import-origin".into(),
@@ -145,44 +142,30 @@ impl Fixture {
                 producer_version: "1".into(),
                 index_sha256: None,
             },
-            facts: vec![definition, reference, owner_definition],
+            facts: {
+                let mut facts = vec![definition];
+                if include_reference {
+                    facts.push(reference);
+                }
+                facts.push(owner_definition);
+                facts
+            },
             relationships: vec![edge],
         };
-        let analysis_reservation = quota.reserve(&scope.collection, 4 << 20)?;
-        let analysis = store.retain_current_resource_owned(
-            &writer,
-            &evidence.canonical_bytes()?,
-            &analysis_reservation,
-        )?;
-        let languages = evidence
-            .manifest
-            .source_hashes
-            .keys()
-            .map(|path| (path.clone(), "rust".into()))
-            .collect();
-        let prepared = store.prepare_import_projection(
-            &evidence,
-            &analysis,
-            &languages,
-            CompressionMode::Off,
-        )?;
-        let (projection, projection_reservation) = store
-            .stage_query_projection(&writer, &quota, &prepared)?
-            .context("fixture projection declined")?;
-        let connection = Connection::open_in_memory()?;
-        map::create(&connection)?;
-        let mut root = map::empty_root(&scope)?;
-        for (key, reference) in [("analysis", analysis), ("analysis-projection", projection)] {
-            root = map::put(
-                &connection,
-                &scope,
-                root,
-                map::key(&scope, MapDomain::Metadata, key.as_bytes())?,
-                Some(&serde_json::to_vec(&reference)?),
-            )?;
+        plain_tests::initialize(&store, &scope)?;
+        {
+            let lock = store.lock()?;
+            store.plain_writer(&lock)?.publish(PlainPublication {
+                changes: vec![],
+                resources: vec![PlainResource {
+                    key: "analysis".into(),
+                    body: Some(evidence.canonical_bytes()?),
+                }],
+                configuration: None,
+                recount: false,
+            })?;
         }
-        drop(writer);
-        let read = scoped_import_test_reader(&store, scope.clone(), root, connection)?;
+        let read = store.current_read(&scope)?;
         read.attach_read_scope(Arc::new(CompiledReadScope {
             fingerprint: Sha256Digest::from_bytes([7; 32]),
             atoms: vec![CompiledPathAtom {
@@ -198,8 +181,6 @@ impl Fixture {
         }))?;
         Ok(Self {
             _directory: directory,
-            _analysis_reservation: analysis_reservation,
-            _projection_reservation: projection_reservation,
             store,
             read,
             evidence,
@@ -217,11 +198,9 @@ fn private_imported_definition_cannot_be_authorized_by_its_public_reference() ->
             .read
             .accepts_endpoint(&fixture.store, &fixture.symbol)?
     );
-    let projection = fixture
-        .read
-        .imported_projection(&fixture.store)?
-        .context("fixture projection missing")?;
-    assert!(!projection.definition_origin(&fixture.symbol)?);
+    let error = fixture.read.analysis(&fixture.store).unwrap_err();
+    assert!(error.is::<ScopeReadRefused>());
+    assert!(!error.to_string().contains("private/secret.rs"));
     Ok(())
 }
 
@@ -237,17 +216,6 @@ fn imported_resource_cannot_claim_native_basis_to_disclose_private_origin() -> R
         let error = fixture.read.analysis(&fixture.store).unwrap_err();
         assert!(error.is::<ScopeReadRefused>());
         assert!(!error.to_string().contains("private/secret.rs"));
-        let projection = fixture
-            .read
-            .imported_projection(&fixture.store)?
-            .context("fixture projection missing")?;
-        let selected =
-            projection.lookup_paths(Lookup::FactName(&fixture.symbol), "public", None, 10)?;
-        for page in &selected[0].pages {
-            let error = projection.page(*page).unwrap_err();
-            assert!(error.is::<ScopeReadRefused>());
-            assert!(!error.to_string().contains("private/secret.rs"));
-        }
     }
     Ok(())
 }
@@ -281,37 +249,25 @@ fn imported_owner_and_target_require_allowed_definition_origins() -> Result<()> 
 }
 
 #[test]
-fn scoped_imported_analysis_and_fact_projection_refuse_private_symbol_origins() -> Result<()> {
-    let fixture = Fixture::new(true)?;
-    let error = fixture.read.analysis(&fixture.store).unwrap_err();
-    assert!(error.downcast_ref::<ScopeReadRefused>().is_some());
-    assert!(!error.to_string().contains("private/secret.rs"));
-    let projection = fixture
+fn scoped_imported_relationship_cannot_authorize_its_private_target() -> Result<()> {
+    let fixture = Fixture::with_reference(true, EvidenceBasis::Imported, false)?;
+    let analysis = fixture
         .read
-        .imported_projection(&fixture.store)?
-        .context("fixture imported projection missing")?;
-    assert!(!projection.definition_origin(&fixture.symbol)?);
-    let selected =
-        projection.lookup_paths(Lookup::FactName(&fixture.symbol), "public", None, 10)?;
+        .analysis(&fixture.store)?
+        .context("fixture analysis missing")?;
+    assert_eq!(fixture.evidence.relationships.len(), 1);
+    assert!(analysis.relationships.is_empty());
+    assert_eq!(analysis.facts.len(), 1);
+    assert_eq!(analysis.facts[0].citation.path, "public/use.rs");
     assert_eq!(
-        selected.len(),
-        1,
-        "the public reference remains a selector candidate, not an origin proof"
+        analysis
+            .manifest
+            .source_hashes
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        vec!["public/use.rs"]
     );
-    for page in &selected[0].pages {
-        let error = projection.page(*page).unwrap_err();
-        assert!(error.downcast_ref::<ScopeReadRefused>().is_some());
-        assert!(!error.to_string().contains("private/secret.rs"));
-    }
-    let selected =
-        projection.lookup_paths(Lookup::EdgeTarget(&fixture.symbol), "public", None, 10)?;
-    assert_eq!(selected.len(), 1);
-    for page in &selected[0].pages {
-        assert!(
-            projection.page(*page)?.is_empty(),
-            "a reference must not self-authorize its graph target"
-        );
-    }
     Ok(())
 }
 
@@ -335,30 +291,10 @@ fn allowed_imported_definition_preserves_exact_fact_and_edge_payloads() -> Resul
         serde_json::to_value(&analysis.relationships)?,
         serde_json::to_value(&fixture.evidence.relationships)?
     );
-    let projection = fixture
-        .read
-        .imported_projection(&fixture.store)?
-        .context("fixture projection missing")?;
-    assert!(projection.definition_origin(&fixture.symbol)?);
-    let mut facts = Vec::new();
-    let mut edges = Vec::new();
-    for page in 0..projection.header().pages {
-        for row in projection.page(page)? {
-            match row {
-                ProjectionRow::Fact { ordinal, hit, .. } => facts.push((ordinal, hit)),
-                ProjectionRow::Edge { ordinal, hit } => edges.push((ordinal, hit)),
-            }
-        }
-    }
-    facts.sort_by_key(|(ordinal, _)| *ordinal);
-    edges.sort_by_key(|(ordinal, _)| *ordinal);
     assert_eq!(
-        serde_json::to_value(facts.into_iter().map(|(_, hit)| hit).collect::<Vec<_>>())?,
-        serde_json::to_value(&fixture.evidence.facts)?
+        analysis.canonical_bytes()?,
+        fixture.evidence.canonical_bytes()?
     );
-    assert_eq!(
-        serde_json::to_value(edges.into_iter().map(|(_, hit)| hit).collect::<Vec<_>>())?,
-        serde_json::to_value(&fixture.evidence.relationships)?
-    );
+    assert!(fixture.read.imported_projection(&fixture.store)?.is_none());
     Ok(())
 }

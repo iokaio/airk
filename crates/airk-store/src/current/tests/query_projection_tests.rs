@@ -2,6 +2,7 @@
 use super::*;
 use crate::current::{
     analysis::AnalysisEvidence,
+    plain_writer::{PlainPublication, PlainResource},
     postings::Lookup,
     query_projection::{ProjectionRow, select_paths},
 };
@@ -79,9 +80,7 @@ fn imported_pages_preserve_ordinals_languages_foreign_targets_and_selected_io() 
     let writer = fixture.store.lock()?;
     let mandatory = fixture.quota.reserve(&fixture.scope.collection, 64 << 20)?;
     let bytes = evidence.canonical_bytes()?;
-    let analysis = fixture
-        .store
-        .retain_current_resource_owned(&writer, &bytes, &mandatory)?;
+    let analysis = fixture.store.retain_current_resource(&bytes, &mandatory)?;
     for mode in [
         CompressionMode::Off,
         CompressionMode::Automatic,
@@ -302,7 +301,8 @@ fn imported_interleaved_paths_keep_original_per_path_cursor_ordinals() -> Result
 #[test]
 fn valid_large_import_row_keeps_authoritative_resource_when_optional_preparation_declines()
 -> Result<()> {
-    let fixture = Fixture::new()?;
+    let fixture = Fixture::empty()?;
+    plain_tests::initialize(&fixture.store, &fixture.scope)?;
     let (mut evidence, languages) = evidence(&fixture, 1)?;
     evidence.facts[0].name = "large".repeat((17 << 20) / 5);
     let writer = fixture.store.lock()?;
@@ -317,7 +317,22 @@ fn valid_large_import_row_keeps_authoritative_resource_when_optional_preparation
         .err()
         .context("large optional row was not declined")?;
     assert!(error.is::<crate::current::native_projection::ProjectionPreparationLimit>());
-    assert_eq!(fixture.store.read_current_resource(&analysis)?, bytes);
+    let mut plain = fixture.store.plain_writer(&writer)?;
+    let before = fixture.store.current_read(&fixture.scope)?;
+    let committed = plain.publish(PlainPublication {
+        changes: vec![],
+        resources: vec![PlainResource {
+            key: "analysis".into(),
+            body: Some(fixture.store.take_current_resource(&analysis)?),
+        }],
+        configuration: None,
+        recount: false,
+    })?;
+    assert!(before.analysis(&fixture.store)?.is_none());
+    let read = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(read.token()?, committed.token);
+    assert_eq!(read.resource(&fixture.store, "analysis")?, Some(bytes));
+    assert!(read.imported_projection(&fixture.store)?.is_none());
     Ok(())
 }
 

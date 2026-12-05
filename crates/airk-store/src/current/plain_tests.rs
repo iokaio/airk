@@ -392,6 +392,15 @@ fn state(roots: BTreeMap<String, String>) -> super::collection::CollectionState 
     }
 }
 
+/// Create a collection through the same writer that prepares a new plain index.
+pub(crate) fn initialize(store: &FileStore, scope: &CurrentScope) -> Result<super::CurrentToken> {
+    let lock = store.lock()?;
+    let mut configuration = state(BTreeMap::new()).configuration;
+    configuration.index_detail = airk_core::extraction::IndexDetail::Detailed;
+    store.plain_create(&lock, scope, &configuration)?;
+    Ok(store.plain_read()?.token())
+}
+
 struct Fixture {
     _directory: tempfile::TempDir,
     store: FileStore,
@@ -1213,6 +1222,10 @@ fn old_and_foreign_directories_are_refused() -> Result<()> {
     assert!(store.current_scope(ROOT, COLLECTION).is_err());
     // A plain index of another root is not this collection's.
     let fixture = Fixture::new()?;
+    let read = fixture.read()?;
+    assert!(read.graph_candidate_pointers(1).is_err());
+    assert!(read.lexical_manifest().is_err());
+    assert!(!read.has_prepared_update()?);
     assert!(
         fixture
             .store

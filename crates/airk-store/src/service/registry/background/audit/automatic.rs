@@ -666,8 +666,7 @@ mod tests {
         crate::service::collection::Collection,
         std::sync::Arc<CurrentRead>,
     )> {
-        use crate::current::{CurrentHead, CurrentScope, lexical::LexicalManifest, map};
-        use airk_core::graph_storage::{GraphHead, GraphScope};
+        use crate::current::{CurrentScope, plain_tests};
         let registration = registry.get(lease.identity().0)?.registration;
         let incarnation = Incarnation::from_bytes([91; 16]);
         let collection = crate::service::collection::Collection::initialize(
@@ -677,35 +676,12 @@ mod tests {
             incarnation,
         )?;
         let store = collection.selected_store()?;
-        let quota = crate::quota::Quota::open_service(&registration.data_root)?;
         let scope = CurrentScope {
             root: registration.root,
             collection: registration.collection,
             incarnation,
         };
-        let lexical = LexicalManifest::empty()?;
-        let head = CurrentHead {
-            version: 2,
-            scope: scope.clone(),
-            sequence: 0,
-            artifact_root: map::empty_root(&scope)?,
-            lexical_sequence: 0,
-            lexical_commit: lexical.digest()?,
-            graph_head: GraphHead::empty(GraphScope {
-                root: scope.root.clone(),
-                collection: scope.collection.clone(),
-                incarnation,
-                graph_instance: incarnation,
-                specification: Sha256Digest::from_bytes([92; 32]),
-                record_bytes: 16,
-            })?,
-        };
-        let lock = store.lock()?;
-        let mut writer = store.current_write(&lock, &quota, &scope, 8 << 20)?;
-        writer.initialize(head.clone())?;
-        writer.install_initial_lexical_manifest(&head.token()?, &lexical.canonical_bytes()?)?;
-        drop(writer);
-        drop(lock);
+        plain_tests::initialize(&store, &scope)?;
         Ok((collection, store.current_read(&scope)?))
     }
 

@@ -1,14 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::{
-    FileStore,
-    quota::{Quota, Reservation},
-};
+use crate::{FileStore, quota::Quota};
 use airk_core::{
-    graph_storage::{
-        GraphHead, GraphRecord, GraphRecordOverlay, GraphRecordReader, GraphScope,
-        PreparedGraphDelta,
-    },
+    graph_storage::{GraphHead, GraphScope},
     identity::{Incarnation, Sha256Digest},
 };
 use anyhow::{Context, Result, ensure};
@@ -16,13 +10,11 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 mod grants_tests;
-mod graph_candidates;
 mod postings_tests;
-mod recent_tests;
 mod service_publication_tests;
 
 const CAPACITY: u64 = 8 * 1024 * 1024;
@@ -71,7 +63,7 @@ fn disposed_current_owner_is_read_under_exact_existing_exclusion_without_relocki
 }
 
 struct Fixture {
-    directory: tempfile::TempDir,
+    _directory: tempfile::TempDir,
     store: FileStore,
     quota: Quota,
     scope: CurrentScope,
@@ -88,6 +80,54 @@ impl Fixture {
         drop(lock);
         Ok(fixture)
     }
+    fn plain() -> Result<Self> {
+        let mut fixture = Self::empty()?;
+        plain_tests::initialize(&fixture.store, &fixture.scope)?;
+        fixture.head = fixture.store.current_read(&fixture.scope)?.head().clone();
+        Ok(fixture)
+    }
+
+    fn publish_plain(
+        &self,
+        path: &str,
+        input: Option<&CapturedInput>,
+    ) -> Result<plain_writer::PlainCommit> {
+        self.publish_plain_with_vectors(path, input, false)
+    }
+
+    fn publish_plain_with_vectors(
+        &self,
+        path: &str,
+        input: Option<&CapturedInput>,
+        vector_pending: bool,
+    ) -> Result<plain_writer::PlainCommit> {
+        use plain_writer::{PlainChange, PlainPublication, PlainUpsert};
+
+        let lock = self.store.lock()?;
+        let read = self.store.plain_read()?;
+        let change = if let Some(input) = input {
+            ensure!(
+                input.artifact.path == path,
+                "fixture publication path differs"
+            );
+            PlainChange::Upsert(Box::new(PlainUpsert {
+                input: input.clone(),
+                file: native_projection_tests::inventory(self, input, read.sequence() + 1)?,
+                captured: read.captured(&input.artifact)?,
+                vector_pending,
+            }))
+        } else {
+            PlainChange::Delete(path.into())
+        };
+        drop(read);
+        self.store.plain_writer(&lock)?.publish(PlainPublication {
+            changes: vec![change],
+            resources: vec![],
+            configuration: None,
+            recount: false,
+        })
+    }
+
     fn empty() -> Result<Self> {
         Self::empty_namespace("collections-1.2")
     }
@@ -129,176 +169,84 @@ impl Fixture {
         let lock = store.lock()?;
         drop(lock);
         Ok(Self {
-            directory,
+            _directory: directory,
             store,
             quota,
             scope,
             head,
         })
     }
-    fn sealed(&self) -> Result<(Reservation, graph::SealedGraph)> {
-        let reservation = self
-            .quota
-            .reserve(&self.scope.collection, 4 * 1024 * 1024)?;
-        let read = self.store.current_read(&self.scope)?;
-        let overlay = graph::GraphOverlay::new(
-            &reservation,
-            read,
-            graph::GraphOverlayLimits {
-                maximum_bytes: 1024 * 1024,
-                ..Default::default()
-            },
-        )?;
-        overlay.append(
-            0,
-            GraphRecord {
-                embedding_key: None,
-                live: false,
-                bytes: vec![0; 16],
-            },
-        )?;
-        overlay.append(
-            1,
-            GraphRecord {
-                embedding_key: Some(Sha256Digest::from_bytes([6; 32])),
-                live: true,
-                bytes: vec![7; 16],
-            },
-        )?;
-        Ok((reservation, overlay.seal()?))
-    }
-    fn target(&self, sealed: &graph::SealedGraph) -> CurrentHead {
-        let mut head = self.head.clone();
-        head.sequence = 1;
-        head.graph_head = sealed.descriptor().target.clone();
-        head
-    }
-    fn prepare(&self, inputs: &dyn CapturedInputs) -> Result<PendingTransaction> {
-        let (_reservation, sealed) = self.sealed()?;
-        let lock = self.store.lock()?;
-        self.store
-            .current_write(&lock, &self.quota, &self.scope, CAPACITY)?
-            .prepare(
-                &self.head.token()?,
-                self.target(&sealed),
-                &sealed,
-                inputs,
-                None,
-            )
-    }
 }
 
 #[test]
-fn current_collection_rejects_legacy_sqlite_coexistence() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let old = fixture.store.directory().join("index.sqlite3");
-    fs::write(&old, b"legacy")?;
+fn current_collection_rejects_a_legacy_database_at_the_plain_path() -> Result<()> {
+    use crate::index::{DATABASE_FILE, IncompatibleIndex};
+
+    let fixture = Fixture::empty()?;
+    let legacy = fixture.store.directory().join(DATABASE_FILE);
+    rusqlite::Connection::open(&legacy)?.execute("CREATE TABLE legacy(x)", [])?;
+    let bytes = fs::read(&legacy)?;
     let error = fixture
         .store
         .current_read(&fixture.scope)
         .err()
         .context("old database accepted")?;
-    assert!(error.to_string().contains("incompatible with 1.2.0"));
+    assert!(error.is::<IncompatibleIndex>(), "{error:#}");
+    let lock = fixture.store.lock()?;
+    let error = fixture
+        .store
+        .plain_writer(&lock)
+        .err()
+        .context("old database accepted by writer")?;
+    assert!(error.is::<IncompatibleIndex>(), "{error:#}");
+    assert_eq!(fs::read(&legacy)?, bytes);
+    drop(lock);
+    fs::remove_file(legacy)?;
+    let token = plain_tests::initialize(&fixture.store, &fixture.scope)?;
+    assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, token);
+    Ok(())
+}
+
+#[test]
+fn gates_pin_one_request_and_new_readers_reject_old_tokens() -> Result<()> {
+    let fixture = Fixture::plain()?;
+    let read = fixture.store.current_read(&fixture.scope)?;
+    let original = read.token()?;
     let writer = fixture.store.lock()?;
     let error = fixture
         .store
-        .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)
+        .current_deletion_gate(&writer)
         .err()
-        .context("old database accepted by writer")?;
-    assert!(error.to_string().contains("incompatible with 1.2.0"));
+        .context("collection deletion bypassed the pinned reader")?;
+    assert!(error.is::<CurrentGateContention>());
     drop(writer);
-    fs::remove_file(old)?;
-    fixture.store.current_read(&fixture.scope)?;
-    Ok(())
-}
 
-#[test]
-fn gates_pin_one_request_prepared_is_readable_and_old_tokens_expire() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let clone = read.clone();
-    let writer = fixture.store.lock()?;
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)
-            .is_err()
-    );
-    drop(read);
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)
-            .is_err()
-    );
-    drop(clone);
-    drop(writer);
-    let pending = fixture.prepare(&[])?;
+    let input = retained_input(&fixture, "pinned evidence")?;
+    let next = fixture.publish_plain("evidence.txt", Some(&input))?.token;
+    assert_eq!(read.token()?, original);
+    assert!(read.artifact("evidence.txt")?.is_none());
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert!(fresh.require_token(&original).is_err());
+    assert_eq!(fresh.token()?, next);
     assert_eq!(
-        fixture.store.current_read(&fixture.scope)?.token()?,
-        fixture.head.token()?
+        fresh
+            .captured_input("evidence.txt")?
+            .context("missing publication")?
+            .bytes()?,
+        input.bytes()?
     );
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert_eq!(current.pending()?, Some(pending.clone()));
-    current.mark_applying(&pending)?;
-    let committed = current.commit(&pending, pending.target.lexical_commit)?;
-    assert!(committed.maintenance_error.is_none());
-    let token = committed.token;
-    assert!(current.pending()?.is_none());
-    assert!(
-        current
-            .commit(&pending, pending.target.lexical_commit)
-            .is_err()
-    );
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.token()?, token);
-    assert!(read.require_token(&fixture.head.token()?).is_err());
-    assert_eq!(read.read(1)?.bytes, vec![7; 16]);
-    assert!(read.vector_for_graph_id(1).is_err());
-    assert_eq!(read.counts()?.allocated_count, 2);
-    Ok(())
-}
+    drop((fresh, read));
 
-#[test]
-fn failed_capture_rolls_back_graph_rows_and_preserves_orphan_capacity() -> Result<()> {
-    struct Failure;
-    impl CapturedInputs for Failure {
-        fn visit(&self, _: &mut dyn FnMut(&CapturedInput) -> Result<()>) -> Result<()> {
-            anyhow::bail!("injected capture failure")
-        }
-    }
-    let fixture = Fixture::new()?;
-    let error = fixture.prepare(&Failure).unwrap_err();
-    assert!(error.to_string().contains("injected"));
-    assert_eq!(
-        fixture.store.current_read(&fixture.scope)?.head(),
-        &fixture.head
-    );
-    fixture.quota.status()?;
     let writer = fixture.store.lock()?;
-    assert_eq!(fixture.quota.current_grants(&writer)?.len(), 1);
-    let current = fixture
+    let gate = fixture.store.current_deletion_gate(&writer)?;
+    let error = fixture
         .store
-        .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
-    assert!(current.pending()?.is_none());
-    assert_eq!(current.release_orphan_grants()?, 1);
-    assert!(fixture.quota.current_grants(&writer)?.is_empty());
+        .current_read(&fixture.scope)
+        .err()
+        .context("exclusive slot was readable")?;
+    assert!(error.is::<CurrentGateContention>());
+    drop(gate);
+    assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, next);
     Ok(())
 }
 
@@ -410,49 +358,6 @@ fn retained_input_with_facts_language_budget(
     Ok(CapturedInput::new(artifact))
 }
 
-fn prepared_occurrence(
-    fixture: &Fixture,
-    input: &CapturedInput,
-    embedding_key: Sha256Digest,
-    graph_id: u32,
-) -> Result<vector_map::PreparedOccurrence> {
-    let index = vector_map::PathOccurrences {
-        version: 1,
-        path: input.artifact.path.clone(),
-        source_hash: input.artifact.content_hash.parse()?,
-        count: 1,
-    };
-    Ok(vector_map::PreparedOccurrence {
-        pointer: vector_map::OccurrencePointer {
-            members: vec![airk_core::vector_evidence::VectorMemberSpan {
-                chunk_index: 0,
-                span: airk_core::extraction::LocalSpan {
-                    start: 0,
-                    end: input.artifact.extracted_bytes(),
-                },
-            }],
-            version: 1,
-            embedding_key,
-            occurrence_id: index.occurrence_id(&fixture.scope, 0)?,
-            path: index.path,
-            path_ordinal: 0,
-            source_hash: index.source_hash,
-            payload_digest: fixture
-                .store
-                .load_retrieval_artifact(&input.artifact)?
-                .payload_digest,
-            object: input
-                .artifact
-                .retained
-                .as_ref()
-                .context("test extraction missing")?
-                .object
-                .parse()?,
-        },
-        graph_id,
-    })
-}
-
 #[test]
 fn semantic_body_preserves_unicode_and_rejects_invalid_or_cross_location_spans() -> Result<()> {
     use airk_core::{
@@ -510,1213 +415,275 @@ fn semantic_body_preserves_unicode_and_rejects_invalid_or_cross_location_spans()
 }
 
 #[test]
-fn changed_artifact_attaches_and_replaces_exact_vector_occurrence() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let key = Sha256Digest::from_bytes([6; 32]);
-    let first = retained_input(&fixture, "First source")?;
-    let occurrence = prepared_occurrence(&fixture, &first, key, 1)?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let mut foreign = occurrence.clone();
-    foreign.pointer.object = Sha256Digest::from_bytes([99; 32]);
-    assert!(
-        current
-            .prepare_artifacts_with_occurrences(
-                &fixture.head.token()?,
-                fixture.target(&sealed),
-                &sealed,
-                ArtifactVectorChanges {
-                    configuration: None,
-                    artifacts: &[ArtifactChange::Upsert(Box::new(first.clone()))],
-                    vector_inputs: None,
-                    occurrences: &[foreign],
-                },
-                None,
-                br#"{"engine":"test","sequence":1}"#,
-            )
-            .is_err()
-    );
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
-    let mut invalid_span = occurrence.clone();
-    invalid_span.pointer.members[0].span.end += 1;
-    assert!(
-        current
-            .prepare_artifacts_with_occurrences(
-                &fixture.head.token()?,
-                fixture.target(&sealed),
-                &sealed,
-                ArtifactVectorChanges {
-                    configuration: None,
-                    artifacts: &[ArtifactChange::Upsert(Box::new(first.clone()))],
-                    vector_inputs: None,
-                    occurrences: &[invalid_span],
-                },
-                None,
-                br#"{"engine":"test","sequence":1}"#,
-            )
-            .is_err()
-    );
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
-    let pending = current.prepare_artifacts_with_occurrences(
-        &fixture.head.token()?,
-        fixture.target(&sealed),
-        &sealed,
-        ArtifactVectorChanges {
-            configuration: None,
-            artifacts: &[ArtifactChange::Upsert(Box::new(first.clone()))],
-            vector_inputs: None,
-            occurrences: std::slice::from_ref(&occurrence),
-        },
-        None,
-        br#"{"engine":"test","sequence":1}"#,
-    )?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
+fn retained_bytes_are_pinned_and_corruption_never_falls_back_to_live_source() -> Result<()> {
+    let fixture = Fixture::plain()?;
+    let path = "evidence.txt";
+    let source = std::path::Path::new(&fixture.scope.root).join(path);
+    fs::write(&source, b"original captured bytes")?;
+    let input = retained_input(&fixture, "original captured bytes")?;
+    fixture.publish_plain(path, Some(&input))?;
+    fs::write(&source, b"later live bytes")?;
     let read = fixture.store.current_read(&fixture.scope)?;
+    let compact = read.artifact(path)?.context("fixture artifact missing")?;
     assert_eq!(
-        read.vector_for_graph_id(1)?.occurrence_ids,
-        vec![occurrence.pointer.occurrence_id]
+        read.read_retained_source(&compact)?,
+        b"original captured bytes"
     );
+    let lock = fixture.store.lock()?;
+    let database =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
     assert_eq!(
-        read.vector_occurrence_pointers(key)?,
-        Some(vec![occurrence.pointer.clone()])
+        database.execute("UPDATE payloads SET body=zeroblob(length(body))", [])?,
+        1
     );
-    let hit = read.occurrence_hit(&fixture.store, &occurrence.pointer)?;
-    assert_eq!(hit.text, "First source");
-    assert_eq!(hit.citation.content_hash, first.artifact.content_hash);
-    let mut forged = occurrence.pointer.clone();
-    forged.members[0].span.end -= 1;
-    assert!(read.occurrence_hit(&fixture.store, &forged).is_err());
-    drop(read);
+    drop(database);
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert!(fresh.read_retained_source(&compact).is_err());
+    assert_eq!(
+        read.read_retained_source(&compact)?,
+        b"original captured bytes"
+    );
+    assert_eq!(fs::read(source)?, b"later live bytes");
+    drop(lock);
+    Ok(())
+}
 
-    let second = retained_input(&fixture, "Second source")?;
-    let replacement = prepared_occurrence(&fixture, &second, key, 1)?;
-    let base = fixture.store.current_read(&fixture.scope)?.head().clone();
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let sealed = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_artifacts_with_occurrences(
-        &base.token()?,
-        target,
-        &sealed,
-        ArtifactVectorChanges {
-            configuration: None,
-            artifacts: &[ArtifactChange::Upsert(Box::new(second.clone()))],
-            vector_inputs: None,
-            occurrences: std::slice::from_ref(&replacement),
-        },
-        None,
-        br#"{"engine":"test","sequence":2}"#,
-    )?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    assert!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .occurrence_hit(&fixture.store, &occurrence.pointer)
-            .is_err()
-    );
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(
-        read.vector_occurrence_pointers(key)?,
-        Some(vec![replacement.pointer.clone()])
-    );
-    assert!(
-        read.map_get(
-            map::MapDomain::Occurrence,
-            occurrence.pointer.occurrence_id.as_bytes()
-        )?
-        .is_none()
-    );
-    assert_eq!(read.vector_for_graph_id(1)?.graph_id, 1);
-    drop(read);
+#[test]
+fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
+    use crate::index::{FileVectors, IndexReader, UnitEntry, VectorBatch, VectorSetup};
 
-    let alias = retained_input_at(&fixture, "alias.txt", "Same embedding input")?;
-    let additional = prepared_occurrence(&fixture, &alias, key, 1)?;
-    let base = fixture.store.current_read(&fixture.scope)?.head().clone();
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let sealed = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_artifacts_with_occurrences(
-        &base.token()?,
-        target,
-        &sealed,
-        ArtifactVectorChanges {
-            configuration: None,
-            artifacts: &[ArtifactChange::Upsert(Box::new(alias))],
-            vector_inputs: None,
-            occurrences: std::slice::from_ref(&additional),
-        },
-        None,
-        br#"{"engine":"test","sequence":3}"#,
-    )?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let mut expected = vec![replacement.pointer, additional.pointer];
-    expected.sort_by_key(|pointer| pointer.occurrence_id);
-    assert_eq!(
-        read.graph_candidate_pointers(
-            read.vector_binding(key)?
-                .context("live shared vector missing")?
-                .graph_id
-        )?,
-        expected
-    );
-    assert_eq!(read.vector_occurrence_pointers(key)?, Some(expected));
-    assert_eq!(read.counts()?.live_nodes, 1);
-    let base = read.head().clone();
-    drop(read);
-    // A vector-only replacement must prove that the old physical node is
-    // tombstoned in the same sealed delta. Other paths keep their citations.
-    for old_state in 0..3 {
-        let reservation = fixture
-            .quota
-            .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-        let overlay = graph::GraphOverlay::new(
-            &reservation,
-            fixture.store.current_read(&fixture.scope)?,
-            graph::GraphOverlayLimits {
-                maximum_bytes: 1024 * 1024,
-                ..Default::default()
-            },
-        )?;
-        overlay.append(
-            2,
-            GraphRecord {
-                embedding_key: Some(key),
-                live: true,
-                bytes: vec![8; 16],
-            },
-        )?;
-        if old_state == 1 {
-            overlay.put(1, overlay.read(1)?)?;
-        } else if old_state == 2 {
-            overlay.set_live(1, false)?;
-        }
-        let sealed = overlay.seal()?;
-        let mut target = base.clone();
-        target.sequence += 1;
-        target.graph_head = sealed.descriptor().target.clone();
-        let writer = fixture.store.lock()?;
-        let mut current =
+    let fixture = Fixture::plain()?;
+    let a = "a.txt";
+    let b = "b.txt";
+    let key = Sha256Digest::from_bytes([58; 32]);
+    let setup = VectorSetup {
+        dimensions: 2,
+        pipeline: Sha256Digest::from_bytes([59; 32]),
+    };
+    {
+        let lock = fixture.store.lock()?;
+        assert!(
             fixture
                 .store
-                .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-        let replacement = prepared_occurrence(&fixture, &second, key, 2)?;
-        let prepared = current.prepare_artifacts_with_resources(
-            &base.token()?,
-            target,
-            &sealed,
-            ArtifactVectorChanges {
-                configuration: None,
-                artifacts: &[],
-                vector_inputs: Some(std::slice::from_ref(&second)),
-                occurrences: std::slice::from_ref(&replacement),
-            },
-            None,
-            br#"{"engine":"test","sequence":4}"#,
-            &[],
-            &[resources::ResourceChange {
-                key: "semantic-policy".into(),
-                reference: None,
-            }],
+                .plain_writer(&lock)?
+                .configure_vectors(Some(&setup))?
         );
-        if old_state < 2 {
-            let message = format!("{:#}", prepared.unwrap_err());
-            assert!(
-                message.contains(if old_state == 0 {
-                    "no sealed afterimage"
-                } else {
-                    "graph ID differs"
-                }),
-                "{message}"
-            );
-            assert_eq!(current.phase()?, TransactionPhase::Ready);
-        } else {
-            let pending = prepared?;
-            current.mark_applying(&pending)?;
-            current.commit(&pending, pending.target.lexical_commit)?;
-        }
     }
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let binding = read.vector_binding(key)?.unwrap();
-    assert_eq!(binding.graph_id, 2);
-    assert_eq!(binding.occurrence_ids.len(), 2);
-    assert_eq!(read.counts()?.live_nodes, 1);
-    assert_eq!(
-        read.artifact(&second.artifact.path)?.unwrap().content_hash,
-        second.artifact.content_hash
-    );
-    Ok(())
-}
-
-#[test]
-fn new_occurrence_cannot_adopt_unmapped_committed_graph_node() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare(
-        &fixture.head.token()?,
-        fixture.target(&sealed),
-        &sealed,
-        &[],
-        None,
-    )?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-
-    let input = retained_input(&fixture, "Captured source")?;
-    let occurrence = prepared_occurrence(&fixture, &input, Sha256Digest::from_bytes([6; 32]), 1)?;
-    let base = fixture.store.current_read(&fixture.scope)?.head().clone();
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let sealed = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
+    let left = retained_input_at(&fixture, a, "shared embedding")?;
+    fixture.publish_plain_with_vectors(a, Some(&left), true)?;
+    let right = retained_input_at(&fixture, b, "shared embedding")?;
+    fixture.publish_plain_with_vectors(b, Some(&right), true)?;
+    let lock = fixture.store.lock()?;
+    let mut writer = fixture.store.plain_writer(&lock)?;
+    let files = [left, right]
+        .into_iter()
+        .map(|input| -> Result<FileVectors> {
+            Ok(FileVectors {
+                path: input.artifact.path,
+                source_hash: input.artifact.content_hash.parse()?,
+                units: vec![UnitEntry {
+                    ordinal: 0,
+                    embedding_key: key,
+                    members: b"shared member".to_vec(),
+                }],
+                failed: false,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let commit = writer.commit_vectors(
+        VectorBatch {
+            setup,
+            files,
+            vectors: vec![(key, vec![1.0, 0.0])],
         },
-    )?
-    .seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let error = current
-        .prepare_artifacts_with_occurrences(
-            &base.token()?,
-            target,
-            &sealed,
-            ArtifactVectorChanges {
-                configuration: None,
-                artifacts: &[ArtifactChange::Upsert(Box::new(input))],
-                vector_inputs: None,
-                occurrences: &[occurrence],
-            },
-            None,
-            br#"{"engine":"test","sequence":2}"#,
-        )
-        .unwrap_err();
-    assert!(error.to_string().contains("unmapped base graph node"));
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
+        vec![],
+    )?;
+    assert_eq!((commit.rows_added, commit.files_done), (1, 2));
+    let row = writer
+        .vector_row(&key)?
+        .context("fixture vector row missing")?;
+    let pinned = IndexReader::open(fixture.store.directory())?;
+    let paths = |index: &IndexReader| -> Result<Vec<String>> {
+        Ok(index
+            .units_for_row(row)?
+            .into_iter()
+            .map(|unit| unit.path)
+            .collect())
+    };
+    assert_eq!(paths(&pinned)?, [a, b]);
+    drop(writer);
+    drop(lock);
+
+    let changed = retained_input_at(&fixture, a, "changed embedding")?;
+    fixture.publish_plain_with_vectors(a, Some(&changed), true)?;
+    let next = IndexReader::open(fixture.store.directory())?;
+    assert_eq!(paths(&next)?, [b]);
+    assert_eq!(paths(&pinned)?, [a, b]);
+    assert_eq!(next.rows_for_paths(&[b.into()])?, [row]);
+    fixture.publish_plain(b, None)?;
+    let last = IndexReader::open(fixture.store.directory())?;
+    assert!(paths(&last)?.is_empty());
+    assert_eq!(paths(&next)?, [b]);
     Ok(())
 }
 
 #[test]
-fn replay_uses_captured_bytes_and_detects_corruption_without_live_fallback() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let original = "Captured source α.\n";
-    fs::write(
-        std::path::Path::new(&fixture.scope.root).join("evidence.txt"),
-        original,
-    )?;
-    let inputs = [retained_input(&fixture, original)?];
-    let pending = fixture.prepare(&inputs)?;
-    fs::write(
-        std::path::Path::new(&fixture.scope.root).join("evidence.txt"),
-        "Later live edit",
-    )?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let mut observed = 0;
-    current.visit_captured(&pending, &mut |captured| {
-        assert_eq!(
-            fixture.store.read_retained_source(&captured.artifact)?,
-            original.as_bytes()
-        );
-        observed += 1;
-        Ok(())
-    })?;
-    assert_eq!(observed, 1);
-    let path = fixture
+fn lexical_commit_is_bound_to_the_publication_that_changed_lexical_rows() -> Result<()> {
+    use plain_writer::{PlainPublication, PlainResource, lexical_commit};
+
+    let fixture = Fixture::plain()?;
+    let initial = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(
+        initial.head().lexical_commit,
+        lexical_commit(&fixture.scope, 0)
+    );
+    let input = retained_input(&fixture, "Lexical evidence.")?;
+    let token = fixture.publish_plain("evidence.txt", Some(&input))?.token;
+    let published = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(
+        published.head().lexical_commit,
+        lexical_commit(&fixture.scope, token.sequence)
+    );
+    assert_ne!(
+        published.head().lexical_commit,
+        initial.head().lexical_commit
+    );
+    let lock = fixture.store.lock()?;
+    let updated = fixture
         .store
-        .directory()
-        .join("objects/sources")
-        .join(&inputs[0].artifact.content_hash);
-    fs::write(path, b"corrupt")?;
-    assert!(current.mark_applying(&pending).is_err());
-    assert_eq!(current.phase()?, TransactionPhase::Prepared);
-    assert_eq!(
-        fs::read_to_string(std::path::Path::new(&fixture.scope.root).join("evidence.txt"))?,
-        "Later live edit"
-    );
-    Ok(())
-}
-
-#[test]
-fn prepared_map_and_graph_replay_commit_one_authenticated_head() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let input = retained_input(&fixture, "Captured citation body.")?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let mut target = fixture.target(&sealed);
-    let embedding_key = Sha256Digest::from_bytes([6; 32]);
-    let path_occurrences = vector_map::PathOccurrences {
-        version: 1,
-        path: input.artifact.path.clone(),
-        source_hash: input.artifact.content_hash.parse()?,
-        count: 1,
-    };
-    let occurrence_id = path_occurrences.occurrence_id(&fixture.scope, 0)?;
-    let binding = vector_map::VectorBinding {
-        version: 1,
-        embedding_key,
-        graph_scope: target.graph_head.scope.digest(),
-        graph_id: 1,
-        occurrence_ids: vec![occurrence_id],
-    };
-    let pointer = vector_map::OccurrencePointer {
-        members: vec![airk_core::vector_evidence::VectorMemberSpan {
-            chunk_index: 0,
-            span: airk_core::extraction::LocalSpan {
-                start: 0,
-                end: input.artifact.extracted_bytes(),
-            },
-        }],
-        version: 1,
-        embedding_key,
-        occurrence_id,
-        path: input.artifact.path.clone(),
-        path_ordinal: 0,
-        source_hash: input.artifact.content_hash.parse()?,
-        payload_digest: Sha256Digest::from_bytes([9; 32]),
-        object: Sha256Digest::from_bytes([10; 32]),
-    };
-    let mut changes = vec![
-        map::MapChange::new(
-            &fixture.scope,
-            map::MapDomain::Artifact,
-            input.artifact.path.as_bytes(),
-            Some(input.bytes()?),
-        )?,
-        map::MapChange::new(
-            &fixture.scope,
-            map::MapDomain::Vector,
-            embedding_key.as_bytes(),
-            Some(binding.canonical_bytes(&target)?),
-        )?,
-        map::MapChange::new(
-            &fixture.scope,
-            map::MapDomain::Occurrence,
-            occurrence_id.as_bytes(),
-            Some(pointer.canonical_bytes()?),
-        )?,
-        map::MapChange::new(
-            &fixture.scope,
-            map::MapDomain::PathOccurrences,
-            input.artifact.path.as_bytes(),
-            Some(path_occurrences.canonical_bytes()?),
-        )?,
-    ];
-    changes.sort_by_key(map::MapChange::key);
-    let connection = database::open_reader(&fixture.store.directory().join("current.sqlite3"))?;
-    let mut plan = map::MapPlan::new(&connection, &fixture.scope, fixture.head.artifact_root)?;
-    for change in &changes {
-        plan.put(change.key(), change.value())?;
-    }
-    let mut postings = postings::PostingChanges::default();
-    postings.update(
-        &mut plan,
-        &fixture.scope,
-        &fixture.store,
-        None,
-        Some(&input),
-    )?;
-    changes.extend(postings.finish(&mut plan, &fixture.scope)?);
-    changes.sort_by_key(map::MapChange::key);
-    target.artifact_root = plan.root()?;
-    drop(connection);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let captured = [input.clone()];
-    let pending = current.prepare_mapped(
-        &fixture.head.token()?,
-        target,
-        &sealed,
-        &captured,
-        None,
-        &changes,
-    )?;
-    assert_eq!(pending.map_count, 6);
-    current.mark_applying(&pending)?;
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    let committed = current.commit(&pending, pending.target.lexical_commit)?;
-    assert!(committed.maintenance_error.is_none());
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.token()?, committed.token);
-    assert_eq!(
-        read.artifact(&input.artifact.path)?.unwrap().content_hash,
-        input.artifact.content_hash
-    );
-    assert_eq!(read.vector_for_graph_id(1)?, binding);
-    assert_eq!(
-        read.path_occurrences(&input.artifact.path)?,
-        Some(path_occurrences)
-    );
-    assert_eq!(
-        read.vector_occurrence_pointers(embedding_key)?,
-        Some(vec![pointer])
-    );
-    drop(read);
-
-    let base = fixture.store.current_read(&fixture.scope)?.head().clone();
-    let no_op_reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let no_op = graph::GraphOverlay::new(
-        &no_op_reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let mut invalid_target = base.clone();
-    invalid_target.sequence += 1;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let error = current
-        .prepare_artifacts(
-            &base.token()?,
-            invalid_target,
-            &no_op,
-            &[ArtifactChange::Delete(input.artifact.path.clone())],
-            None,
-            br#"{"engine":"test","version":2}"#,
-        )
-        .unwrap_err();
-    assert!(error.to_string().contains("live mapping"));
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
-    drop(current);
-    drop(writer);
-    drop(no_op);
-    drop(no_op_reservation);
-
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let overlay = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?;
-    overlay.set_live(1, false)?;
-    let sealed = overlay.seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let deletion = current.prepare_artifacts(
-        &base.token()?,
-        target,
-        &sealed,
-        &[ArtifactChange::Delete(input.artifact.path.clone())],
-        None,
-        br#"{"engine":"test","version":2}"#,
-    )?;
-    // Includes file metadata and source-size measurement retirement.
-    assert_eq!(deletion.map_count, 10);
-    current.mark_applying(&deletion)?;
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&deletion)?;
-    current.commit(&deletion, deletion.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.artifact(&input.artifact.path)?.is_none());
-    assert!(read.path_occurrences(&input.artifact.path)?.is_none());
-    assert_eq!(
-        read.vector_binding(embedding_key)?.unwrap().occurrence_ids,
-        Vec::<Sha256Digest>::new()
-    );
-    assert!(read.vector_for_graph_id(1).is_err());
-    assert_eq!(
-        read.map_get(map::MapDomain::Occurrence, occurrence_id.as_bytes())?,
-        None
-    );
-    Ok(())
-}
-
-#[test]
-fn changed_path_retires_only_its_share_of_a_live_vector() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let first = retained_input_at(&fixture, "evidence.txt", "First source")?;
-    let second = retained_input_at(&fixture, "second.txt", "Second source")?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let mut target = fixture.target(&sealed);
-    let embedding_key = Sha256Digest::from_bytes([6; 32]);
-    let mut changes = Vec::new();
-    let mut occurrence_ids = Vec::new();
-    for input in [&first, &second] {
-        let path_index = vector_map::PathOccurrences {
-            version: 1,
-            path: input.artifact.path.clone(),
-            source_hash: input.artifact.content_hash.parse()?,
-            count: 1,
-        };
-        let occurrence_id = path_index.occurrence_id(&fixture.scope, 0)?;
-        occurrence_ids.push(occurrence_id);
-        let pointer = vector_map::OccurrencePointer {
-            members: vec![airk_core::vector_evidence::VectorMemberSpan {
-                chunk_index: 0,
-                span: airk_core::extraction::LocalSpan {
-                    start: 0,
-                    end: input.artifact.extracted_bytes(),
-                },
+        .plain_writer(&lock)?
+        .publish(PlainPublication {
+            changes: vec![],
+            resources: vec![PlainResource {
+                key: "scan-work".into(),
+                body: Some(b"background status".to_vec()),
             }],
-            version: 1,
-            embedding_key,
-            occurrence_id,
-            path: input.artifact.path.clone(),
-            path_ordinal: 0,
-            source_hash: path_index.source_hash,
-            payload_digest: Sha256Digest::from_bytes([9; 32]),
-            object: Sha256Digest::from_bytes([10; 32]),
-        };
-        for (domain, identity, value) in [
-            (
-                map::MapDomain::Artifact,
-                input.artifact.path.as_bytes(),
-                input.bytes()?,
-            ),
-            (
-                map::MapDomain::PathOccurrences,
-                input.artifact.path.as_bytes(),
-                path_index.canonical_bytes()?,
-            ),
-            (
-                map::MapDomain::Occurrence,
-                occurrence_id.as_bytes().as_slice(),
-                pointer.canonical_bytes()?,
-            ),
-        ] {
-            changes.push(map::MapChange::new(
-                &fixture.scope,
-                domain,
-                identity,
-                Some(value),
-            )?);
-        }
-    }
-    occurrence_ids.sort();
-    let binding = vector_map::VectorBinding {
-        version: 1,
-        embedding_key,
-        graph_scope: target.graph_head.scope.digest(),
-        graph_id: 1,
-        occurrence_ids,
+            configuration: None,
+            recount: false,
+        })?;
+    let later = fixture.store.current_read(&fixture.scope)?;
+    assert_ne!(later.token()?, token);
+    assert_eq!(later.token()?, updated.token);
+    assert_eq!(later.head().lexical_commit, published.head().lexical_commit);
+    Ok(())
+}
+
+#[test]
+fn changed_artifact_and_fts_share_one_atomic_publication() -> Result<()> {
+    use airk_core::SearchQuery;
+
+    let fixture = Fixture::plain()?;
+    let path = "evidence.txt";
+    let original = retained_input(&fixture, "olderneedle")?;
+    let original_token = fixture.publish_plain(path, Some(&original))?.token;
+    let original_read = fixture.store.current_read(&fixture.scope)?;
+    let query = |text: &str| SearchQuery {
+        text: text.into(),
+        path_prefix: None,
+        limit: 10,
+        max_bytes: 4096,
     };
-    changes.push(map::MapChange::new(
-        &fixture.scope,
-        map::MapDomain::Vector,
-        embedding_key.as_bytes(),
-        Some(binding.canonical_bytes(&target)?),
-    )?);
-    changes.sort_by_key(map::MapChange::key);
-    let connection = database::open_reader(&fixture.store.directory().join("current.sqlite3"))?;
-    let mut plan = map::MapPlan::new(&connection, &fixture.scope, fixture.head.artifact_root)?;
-    for change in &changes {
-        plan.put(change.key(), change.value())?;
-    }
-    let mut postings = postings::PostingChanges::default();
-    for input in [&first, &second] {
-        postings.update(&mut plan, &fixture.scope, &fixture.store, None, Some(input))?;
-    }
-    changes.extend(postings.finish(&mut plan, &fixture.scope)?);
-    changes.sort_by_key(map::MapChange::key);
-    target.artifact_root = plan.root()?;
-    drop(connection);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_mapped(
-        &fixture.head.token()?,
-        target,
-        &sealed,
-        &[first.clone(), second.clone()],
-        None,
-        &changes,
-    )?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
+    let first = original_read.lexical_search(&query("olderneedle"))?;
+    assert_eq!(first.values.len(), 1);
+    assert_eq!(first.values[0].citation.path, path);
+    assert_eq!(
+        first.values[0].citation.content_hash,
+        original.artifact.content_hash
+    );
 
-    let base = fixture.store.current_read(&fixture.scope)?.head().clone();
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 4 * 1024 * 1024)?;
-    let no_op = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?
-    .seal()?;
-    let mut target = base.clone();
-    target.sequence += 1;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_artifacts(
-        &base.token()?,
-        target,
-        &no_op,
-        &[ArtifactChange::Delete(first.artifact.path.clone())],
-        None,
-        br#"{"engine":"test","version":2}"#,
-    )?;
-    assert_eq!(pending.map_count, 10);
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.artifact(&first.artifact.path)?.is_none());
-    assert_eq!(
-        read.vector_for_graph_id(1)?.occurrence_ids,
-        vec![
-            vector_map::PathOccurrences {
-                version: 1,
-                path: second.artifact.path.clone(),
-                source_hash: second.artifact.content_hash.parse()?,
-                count: 1,
-            }
-            .occurrence_id(&fixture.scope, 0)?
-        ]
-    );
-    assert!(read.path_occurrences(&second.artifact.path)?.is_some());
-    Ok(())
-}
-
-#[test]
-fn lexical_manifest_is_bound_at_bootstrap_and_replayed_with_the_new_head() -> Result<()> {
-    let mut fixture = Fixture::empty()?;
-    let initial_bytes = serde_json::to_vec(&serde_json::json!({"engine":"test","version":1}))?;
-    let initial_digest =
-        airk_core::identity::framed_digest(b"current-lexical-manifest/1", &[&initial_bytes]);
-    fixture.head.lexical_commit = initial_digest;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.initialize(fixture.head.clone())?;
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.lexical_manifest().is_err());
-    drop(read);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
+    let updated = retained_input(&fixture, "newerneedle")?;
+    let updated_token = fixture.publish_plain(path, Some(&updated))?.token;
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert_ne!(updated_token, original_token);
+    assert_eq!(fresh.token()?, updated_token);
     assert!(
-        current
-            .install_initial_lexical_manifest(&fixture.head.token()?, b"wrong")
-            .is_err()
-    );
-    assert_eq!(
-        current
-            .install_initial_lexical_manifest(&fixture.head.token()?, &initial_bytes)?
-            .token,
-        fixture.head.token()?
-    );
-    assert_eq!(
-        current
-            .install_initial_lexical_manifest(&fixture.head.token()?, &initial_bytes)?
-            .token,
-        fixture.head.token()?
-    );
-    drop(current);
-    drop(writer);
-    assert_eq!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .lexical_manifest()?,
-        initial_bytes
-    );
-    let (_reservation, sealed) = fixture.sealed()?;
-    let next_bytes = serde_json::to_vec(&serde_json::json!({"engine":"test","version":2}))?;
-    let mut target = fixture.target(&sealed);
-    target.lexical_commit =
-        airk_core::identity::framed_digest(b"current-lexical-manifest/1", &[&next_bytes]);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let mut pointer_only = fixture.target(&sealed);
-    pointer_only.lexical_sequence = pointer_only.sequence;
-    assert!(
-        current
-            .prepare(&fixture.head.token()?, pointer_only, &sealed, &[], None)
-            .is_err()
-    );
-    assert!(
-        current
-            .prepare(&fixture.head.token()?, target.clone(), &sealed, &[], None)
-            .is_err()
-    );
-    let pending = current.prepare_lexical(
-        &fixture.head.token()?,
-        target,
-        &sealed,
-        &[],
-        None,
-        &next_bytes,
-    )?;
-    assert_eq!(pending.lexical_manifest_bytes, next_bytes.len() as u64);
-    current.mark_applying(&pending)?;
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    let committed = current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.token()?, committed.token);
-    assert_eq!(read.lexical_manifest()?, next_bytes);
-    assert!(read.require_token(&fixture.head.token()?).is_err());
-    Ok(())
-}
-
-#[test]
-fn corrupt_staged_lexical_manifest_never_advances_the_current_head() -> Result<()> {
-    let mut fixture = Fixture::empty()?;
-    let initial_bytes = serde_json::to_vec(&serde_json::json!({"engine":"test","version":1}))?;
-    fixture.head.lexical_commit =
-        airk_core::identity::framed_digest(b"current-lexical-manifest/1", &[&initial_bytes]);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.initialize(fixture.head.clone())?;
-    current.install_initial_lexical_manifest(&fixture.head.token()?, &initial_bytes)?;
-    drop(current);
-    drop(writer);
-    let (_reservation, sealed) = fixture.sealed()?;
-    let next_bytes = serde_json::to_vec(&serde_json::json!({"engine":"test","version":2}))?;
-    let mut target = fixture.target(&sealed);
-    target.lexical_commit =
-        airk_core::identity::framed_digest(b"current-lexical-manifest/1", &[&next_bytes]);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_lexical(
-        &fixture.head.token()?,
-        target,
-        &sealed,
-        &[],
-        None,
-        &next_bytes,
-    )?;
-    let tamper = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    tamper.execute(
-        "UPDATE current_pending_lexical SET content=zeroblob(length(content))",
-        [],
-    )?;
-    drop(tamper);
-    assert!(current.mark_applying(&pending).is_err());
-    assert_eq!(current.phase()?, TransactionPhase::Prepared);
-    drop(current);
-    drop(writer);
-    assert_eq!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .lexical_manifest()?,
-        initial_bytes
-    );
-    let repair = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    repair.execute(
-        "UPDATE current_pending_lexical SET content=?1",
-        [&next_bytes],
-    )?;
-    drop(repair);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    let tamper = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    tamper.execute(
-        "UPDATE current_pending_lexical SET content=zeroblob(length(content))",
-        [],
-    )?;
-    drop(tamper);
-    assert!(
-        current
-            .commit(&pending, pending.target.lexical_commit)
-            .is_err()
-    );
-    assert_eq!(current.phase()?, TransactionPhase::Applying);
-    assert_eq!(current.head()?, fixture.head);
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    Ok(())
-}
-
-#[test]
-fn changed_artifact_and_lexical_manifest_share_one_replayed_head() -> Result<()> {
-    let mut fixture = Fixture::empty()?;
-    let initial = serde_json::to_vec(&serde_json::json!({"engine":"test","sequence":0}))?;
-    fixture.head.lexical_commit =
-        airk_core::identity::framed_digest(b"current-lexical-manifest/1", &[&initial]);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.initialize(fixture.head.clone())?;
-    current.install_initial_lexical_manifest(&fixture.head.token()?, &initial)?;
-    drop(current);
-    drop(writer);
-    let input = retained_input(&fixture, "Changed artifact source.")?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let next = serde_json::to_vec(&serde_json::json!({"engine":"test","sequence":1}))?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert!(
-        current
-            .prepare_artifacts(
-                &fixture.head.token()?,
-                fixture.target(&sealed),
-                &sealed,
-                &[
-                    ArtifactChange::Upsert(Box::new(input.clone())),
-                    ArtifactChange::Upsert(Box::new(input.clone())),
-                ],
-                None,
-                &next,
-            )
-            .is_err()
-    );
-    assert!(
-        current
-            .prepare_artifacts(
-                &fixture.head.token()?,
-                fixture.target(&sealed),
-                &sealed,
-                &[ArtifactChange::Delete("../outside".into())],
-                None,
-                &next,
-            )
-            .is_err()
-    );
-    assert_eq!(current.phase()?, TransactionPhase::Ready);
-    let pending = current.prepare_artifacts(
-        &fixture.head.token()?,
-        fixture.target(&sealed),
-        &sealed,
-        &[ArtifactChange::Upsert(Box::new(input.clone()))],
-        None,
-        &next,
-    )?;
-    // Includes metadata retirement, source measurement, posting format and retained change metadata.
-    assert_eq!(pending.map_count, 8);
-    assert_eq!(pending.inputs_count, 1);
-    assert_eq!(pending.lexical_manifest_bytes, next.len() as u64);
-    drop(current);
-    drop(writer);
-    let before = fixture.store.current_read(&fixture.scope)?;
-    assert!(before.artifact(&input.artifact.path)?.is_none());
-    assert_eq!(before.lexical_manifest()?, initial);
-    assert!(
-        before
-            .recent_changes(recent::unix_seconds())?
-            .parents
+        fresh
+            .lexical_search(&query("olderneedle"))?
+            .values
             .is_empty()
     );
-    drop(before);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    current.commit(&pending, pending.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let after = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(after.head(), &pending.target);
-    assert_eq!(after.lexical_manifest()?, next);
+    let next = fresh.lexical_search(&query("newerneedle"))?;
+    assert_eq!(next.values.len(), 1);
+    assert_eq!(next.values[0].citation.path, path);
     assert_eq!(
-        after.recent_changes(recent::unix_seconds())?.parents,
-        vec![airk_core::identity::RevisionToken {
-            incarnation: fixture.head.scope.incarnation,
-            generation: fixture.head.sequence,
-            revision: fixture.head.token()?.digest,
-        }]
+        next.values[0].citation.content_hash,
+        updated.artifact.content_hash
     );
     assert_eq!(
-        after.artifact(&input.artifact.path)?.unwrap().content_hash,
-        input.artifact.content_hash
+        fresh
+            .artifact(path)?
+            .context("current artifact missing")?
+            .content_hash,
+        updated.artifact.content_hash
     );
-    drop(after);
-
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 1024 * 1024)?;
-    let overlay = graph::GraphOverlay::new(
-        &reservation,
-        fixture.store.current_read(&fixture.scope)?,
-        graph::GraphOverlayLimits {
-            maximum_bytes: 1024 * 1024,
-            ..Default::default()
-        },
-    )?;
-    let sealed = overlay.seal()?;
-    let mut target = pending.target.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let deleted = serde_json::to_vec(&serde_json::json!({"engine":"test","sequence":2}))?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let deletion = current.prepare_artifacts(
-        &pending.target.token()?,
-        target,
-        &sealed,
-        &[ArtifactChange::Delete(input.artifact.path.clone())],
-        None,
-        &deleted,
-    )?;
-    current.mark_applying(&deletion)?;
-    current.commit(&deletion, deletion.target.lexical_commit)?;
-    drop(current);
-    drop(writer);
-    let after_delete = fixture.store.current_read(&fixture.scope)?;
-    assert!(after_delete.artifact(&input.artifact.path)?.is_none());
-    assert_eq!(after_delete.lexical_manifest()?, deleted);
+    assert_eq!(original_read.token()?, original_token);
+    assert_eq!(
+        original_read
+            .lexical_search(&query("olderneedle"))?
+            .values
+            .len(),
+        1
+    );
     assert!(
-        after_delete
-            .require_token(&pending.target.token()?)
-            .is_err()
+        original_read
+            .lexical_search(&query("newerneedle"))?
+            .values
+            .is_empty()
     );
     Ok(())
 }
 
-#[test]
-fn changed_pending_map_bytes_block_applying_and_commit_without_advancing_head() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let input = retained_input(&fixture, "Captured citation body.")?;
-    let (_reservation, sealed) = fixture.sealed()?;
-    let mut target = fixture.target(&sealed);
-    let valid_bytes = input.bytes()?;
-    let change = map::MapChange::new(
-        &fixture.scope,
-        map::MapDomain::Artifact,
-        input.artifact.path.as_bytes(),
-        Some(valid_bytes.clone()),
-    )?;
-    let connection = database::open_reader(&fixture.store.directory().join("current.sqlite3"))?;
-    let mut plan = map::MapPlan::new(&connection, &fixture.scope, fixture.head.artifact_root)?;
-    plan.put(change.key(), change.value())?;
-    target.artifact_root = plan.root()?;
-    drop(connection);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let pending = current.prepare_mapped(
-        &fixture.head.token()?,
-        target,
-        &sealed,
-        &[input],
-        None,
-        &[change],
-    )?;
-    let tamper = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    tamper.execute(
-        "UPDATE current_pending_map SET value=zeroblob(length(value))",
-        [],
-    )?;
-    drop(tamper);
-    assert!(current.mark_applying(&pending).is_err());
-    assert_eq!(current.phase()?, TransactionPhase::Prepared);
-    assert_eq!(current.head()?, fixture.head);
-    drop(current);
-    drop(writer);
-    assert_eq!(
-        fixture.store.current_read(&fixture.scope)?.head(),
-        &fixture.head
-    );
-    let repair = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    repair.execute("UPDATE current_pending_map SET value=?1", [&valid_bytes])?;
-    drop(repair);
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.mark_applying(&pending)?;
-    let tamper = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    tamper.execute(
-        "UPDATE current_pending_map SET value=zeroblob(length(value))",
-        [],
-    )?;
-    drop(tamper);
-    assert!(
-        current
-            .commit(&pending, pending.target.lexical_commit)
-            .is_err()
-    );
-    assert_eq!(current.phase()?, TransactionPhase::Applying);
-    assert_eq!(current.head()?, fixture.head);
-    drop(current);
-    drop(writer);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    Ok(())
+thread_local! {
+    static ADMISSION_RELEASE: std::cell::RefCell<Option<std::sync::mpsc::Sender<()>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+fn release_fixture_lock_when_waiting(waiting: bool) {
+    if waiting {
+        ADMISSION_RELEASE.with(|release| {
+            if let Some(release) = release.borrow_mut().take() {
+                release.send(()).expect("fixture lock holder exited");
+            }
+        });
+    }
 }
 
 #[test]
-fn work_writer_open_admission_retries_only_before_transactions() -> Result<()> {
-    use std::time::Duration;
+fn retained_writer_admission_retries_only_before_transactions() -> Result<()> {
     let fixture = Fixture::new()?;
-    let token = fixture.store.current_read(&fixture.scope)?.token()?;
     let capacity = database::check_owner(fixture.store.directory(), &fixture.scope)?;
     let path = fixture.store.directory().join("current.sqlite3");
-    let _writer = fixture.store.lock()?;
+    let writer = fixture.store.lock()?;
     let blocker = rusqlite::Connection::open(&path)?;
-    blocker.execute_batch("BEGIN EXCLUSIVE;")?;
+    blocker.execute_batch("BEGIN EXCLUSIVE")?;
     let error = database::open_writer(&path, capacity, false)
         .err()
         .context("writer unexpectedly admitted")?;
     assert!(error.is::<CurrentOpenContention>(), "{error:#}");
-    let release = std::thread::spawn(move || -> Result<()> {
-        std::thread::sleep(Duration::from_millis(100));
-        blocker.execute_batch("ROLLBACK;")?;
+    let (release, wait) = std::sync::mpsc::channel();
+    let child = std::thread::spawn(move || -> Result<()> {
+        wait.recv_timeout(Duration::from_secs(2))?;
+        blocker.execute_batch("ROLLBACK")?;
         Ok(())
     });
+    ADMISSION_RELEASE.with(|slot| *slot.borrow_mut() = Some(release));
     let connection = with_work_admission(
         Duration::from_secs(2),
         || Ok(()),
-        |_| {},
+        release_fixture_lock_when_waiting,
         || database::open_writer(&path, capacity, false),
     );
-    release.join().unwrap()?;
+    ADMISSION_RELEASE.with(|slot| slot.borrow_mut().take());
+    child.join().unwrap()?;
     drop(connection?);
-    fixture
-        .store
-        .current_read(&fixture.scope)?
-        .require_token(&token)?;
+    assert_eq!(
+        fixture
+            .store
+            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?
+            .head()?,
+        fixture.head
+    );
     Ok(())
 }
 
@@ -1734,11 +701,15 @@ fn work_read_admission_waits_for_real_lock_without_changing_direct_queries() -> 
     }
     fn waiting(blocked: bool) {
         WAITS.fetch_or(if blocked { 1 } else { 2 }, Ordering::SeqCst);
+        release_fixture_lock_when_waiting(blocked);
     }
-    let fixture = Fixture::new()?;
+    let fixture = Fixture::plain()?;
     let token = fixture.store.current_read(&fixture.scope)?.token()?;
-    let blocker = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    blocker.execute_batch("BEGIN EXCLUSIVE;")?;
+    let blocker =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
+    blocker.execute_batch(
+        "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; SELECT count(*) FROM meta;",
+    )?;
     with_work_admission(Duration::from_millis(40), checkpoint, waiting, || {
         let store = fixture.store.clone();
         let scope = fixture.scope.clone();
@@ -1777,15 +748,18 @@ fn work_read_admission_waits_for_real_lock_without_changing_direct_queries() -> 
         checks,
         "work policy survived its scope"
     );
-    let release = std::thread::spawn(move || -> Result<()> {
-        std::thread::sleep(Duration::from_millis(100));
-        blocker.execute_batch("ROLLBACK;")?;
+    let (release, ready) = std::sync::mpsc::channel();
+    let child = std::thread::spawn(move || -> Result<()> {
+        ready.recv_timeout(Duration::from_secs(2))?;
+        blocker.execute_batch("ROLLBACK")?;
         Ok(())
     });
+    ADMISSION_RELEASE.with(|slot| *slot.borrow_mut() = Some(release));
     let read = with_work_admission(Duration::from_secs(2), checkpoint, waiting, || {
         fixture.store.current_read(&fixture.scope)
     });
-    release.join().unwrap()?;
+    ADMISSION_RELEASE.with(|slot| slot.borrow_mut().take());
+    child.join().unwrap()?;
     let read = read?;
     read.require_token(&token)?;
     assert_eq!(
@@ -1798,10 +772,13 @@ fn work_read_admission_waits_for_real_lock_without_changing_direct_queries() -> 
 
 #[test]
 fn temporary_read_lock_is_typed_and_retry_preserves_the_exact_revision() -> Result<()> {
-    let fixture = Fixture::new()?;
+    let fixture = Fixture::plain()?;
     let token = fixture.store.current_read(&fixture.scope)?.token()?;
-    let blocker = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    blocker.execute_batch("BEGIN EXCLUSIVE;")?;
+    let blocker =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
+    blocker.execute_batch(
+        "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; SELECT count(*) FROM meta;",
+    )?;
     let error = match fixture.store.current_read(&fixture.scope) {
         Ok(_) => anyhow::bail!("exclusive SQLite fixture did not reject the read"),
         Err(error) => error,
@@ -1819,134 +796,93 @@ fn temporary_read_lock_is_typed_and_retry_preserves_the_exact_revision() -> Resu
 }
 
 #[test]
-fn catalog_only_artifact_updates_are_atomic_authenticated_and_revision_bound() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let source = std::path::Path::new(&fixture.scope.root).join("evidence.txt");
-    fs::write(&source, "Original evidence.")?;
+fn plain_catalog_replacement_keeps_captured_bytes_and_revision_bound() -> Result<()> {
+    let fixture = Fixture::plain()?;
+    let path = "evidence.txt";
+    let source = std::path::Path::new(&fixture.scope.root).join(path);
+    fs::write(&source, b"Original evidence.")?;
     let original = retained_input(&fixture, "Original evidence.")?;
     let initial = fixture.store.current_read(&fixture.scope)?.token()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert!(
-        current
-            .commit_artifact(&initial, "other.txt", Some(&original))
-            .is_err()
-    );
-    assert_eq!(current.head()?, fixture.head);
-    let first = current.commit_artifact(&initial, "evidence.txt", Some(&original))?;
-    assert!(first.maintenance_error.is_none());
-    assert_ne!(first.token, initial);
+    assert!(fixture.publish_plain("wrong.txt", Some(&original)).is_err());
     assert_eq!(
-        current
-            .commit_artifact(&first.token, "evidence.txt", Some(&original))?
-            .token,
-        first.token
+        fixture.store.current_read(&fixture.scope)?.token()?,
+        initial
     );
-    drop(current);
-    drop(writer);
+
+    let first = fixture.publish_plain(path, Some(&original))?.token;
+    assert_ne!(first, initial);
     let read = fixture.store.current_read(&fixture.scope)?;
     assert!(read.require_token(&initial).is_err());
+    let compact = read.artifact(path)?.context("fixture artifact missing")?;
     assert_eq!(
-        serde_json::to_value(read.artifact("evidence.txt")?)?,
-        serde_json::to_value(Some(&original.artifact))?
+        serde_json::to_vec(&compact)?,
+        serde_json::to_vec(&original.artifact)?
     );
     assert!(read.artifact("missing.txt")?.is_none());
-    assert_eq!(read.map_entries(map::MapVisitLimits::default())?.len(), 6);
-    drop(read);
-    fs::write(&source, "Later live edit")?;
-    assert_eq!(
-        fixture.store.read_retained_source(&original.artifact)?,
-        b"Original evidence."
-    );
+    fs::write(&source, b"Later live edit")?;
+    assert_eq!(read.read_retained_source(&compact)?, b"Original evidence.");
+
     let changed = retained_input(&fixture, "Later live edit")?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert!(
-        current
-            .commit_artifact(&initial, "evidence.txt", Some(&changed))
-            .is_err()
-    );
-    let second = current.commit_artifact(&first.token, "evidence.txt", Some(&changed))?;
-    assert!(second.maintenance_error.is_none());
-    drop(current);
-    drop(writer);
+    let second = fixture.publish_plain(path, Some(&changed))?.token;
+    let updated = fixture.store.current_read(&fixture.scope)?;
+    assert!(updated.require_token(&first).is_err());
+    assert_eq!(updated.token()?, second);
     assert_eq!(
-        serde_json::to_value(
-            fixture
-                .store
-                .current_read(&fixture.scope)?
-                .artifact("evidence.txt")?
-        )?,
-        serde_json::to_value(Some(&changed.artifact))?
+        serde_json::to_vec(&updated.artifact(path)?)?,
+        serde_json::to_vec(&Some(changed.artifact))?
     );
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let third = current.commit_artifact(&second.token, "evidence.txt", None)?;
-    assert!(third.maintenance_error.is_none());
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.artifact("evidence.txt")?.is_none());
-    assert!(read.terminal_call_postings_complete()?);
-    assert_eq!(read.map_entries(map::MapVisitLimits::default())?.len(), 5);
+    assert_eq!(read.read_retained_source(&compact)?, b"Original evidence.");
+    let third = fixture.publish_plain(path, None)?.token;
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(fresh.token()?, third);
+    assert!(fresh.artifact(path)?.is_none());
+    assert!(fresh.terminal_call_postings_complete()?);
+    assert_eq!(fs::read(source)?, b"Later live edit");
     Ok(())
 }
 
 #[test]
-fn catalog_only_corruption_cannot_forge_a_hit_or_an_absence() -> Result<()> {
-    for mutation in [
-        "UPDATE current_map_buckets SET content=zeroblob(length(content)) WHERE prefix=?1",
-        "DELETE FROM current_map_buckets WHERE prefix=?1",
-    ] {
-        let fixture = Fixture::new()?;
-        let input = retained_input(&fixture, "Authenticated body.")?;
-        let initial = fixture.store.current_read(&fixture.scope)?.token()?;
-        let writer = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-        current.commit_artifact(&initial, "evidence.txt", Some(&input))?;
-        drop(current);
-        drop(writer);
-        let key = map::key(&fixture.scope, map::MapDomain::Artifact, b"evidence.txt")?;
-        {
-            let connection = database::open_writer(
-                &fixture.store.directory().join("current.sqlite3"),
-                CAPACITY,
-                false,
-            )?;
-            connection.execute(
-                mutation,
-                [i64::from(u16::from_be_bytes(
-                    key.as_bytes()[..2].try_into()?,
-                ))],
-            )?;
-        }
-        assert!(
-            fixture
-                .store
-                .current_read(&fixture.scope)?
-                .artifact("evidence.txt")
-                .is_err(),
-            "{mutation}"
-        );
-    }
+fn corrupt_plain_record_refuses_read_and_deleted_row_fails_integrity() -> Result<()> {
+    let fixture = Fixture::plain()?;
+    let path = "evidence.txt";
+    let input = retained_input(&fixture, "Indexed evidence.")?;
+    let token = fixture.publish_plain(path, Some(&input))?.token;
+    let pinned = fixture.store.current_read(&fixture.scope)?;
+    let lock = fixture.store.lock()?;
+    let injected =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
+    assert_eq!(
+        injected.execute(
+            "UPDATE files SET record=zeroblob(length(record)) WHERE path=?1",
+            [path]
+        )?,
+        1
+    );
+    let damaged = fixture.store.current_read(&fixture.scope)?;
+    assert!(damaged.artifact(path).is_err());
+    assert_eq!(
+        pinned
+            .artifact(path)?
+            .context("pinned artifact missing")?
+            .content_hash,
+        input.artifact.content_hash
+    );
+    drop(damaged);
+    assert_eq!(
+        injected.execute("DELETE FROM files WHERE path=?1", [path])?,
+        1
+    );
+    drop(injected);
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(fresh.token()?, token);
+    assert!(fresh.verify_plain_snapshot(&fixture.store, &lock).is_err());
     Ok(())
 }
 
 #[test]
-fn current_scope_and_owned_header_reject_foreign_state_before_recovery() -> Result<()> {
-    let fixture = Fixture::new()?;
+fn current_scope_rejects_foreign_roots_collections_and_incarnations() -> Result<()> {
+    let fixture = Fixture::empty()?;
+    let token = plain_tests::initialize(&fixture.store, &fixture.scope)?;
     assert_eq!(
         fixture
             .store
@@ -1968,69 +904,43 @@ fn current_scope_and_owned_header_reject_foreign_state_before_recovery() -> Resu
             .is_err()
     );
     assert!(fixture.store.current_read(&foreign).is_err());
-    let writer = fixture.store.lock()?;
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &foreign, CAPACITY)
-            .is_err()
-    );
-    let before = fs::read(fixture.store.directory().join("current.sqlite3"))?;
-    fs::write(
-        fixture.store.directory().join("current.sqlite3-journal"),
-        b"not a journal",
-    )?;
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &foreign, CAPACITY)
-            .is_err()
-    );
+    foreign.root.clone_from(&fixture.scope.root);
+    foreign.incarnation = Incarnation::from_bytes([2; 16]);
+    assert!(fixture.store.current_read(&foreign).is_err());
+    assert!(plain_tests::initialize(&fixture.store, &foreign).is_err());
     assert_eq!(
-        before,
-        fs::read(fixture.store.directory().join("current.sqlite3"))?
+        fixture.store.current_owned_scope()?,
+        Some(fixture.scope.clone())
     );
+    assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, token);
     Ok(())
 }
 
 #[test]
-fn current_scope_discovery_distinguishes_empty_missing_and_corrupt_ownership() -> Result<()> {
+fn current_scope_discovery_distinguishes_empty_missing_and_corrupt_scope() -> Result<()> {
+    use crate::index::DATABASE_FILE;
+
     let fixture = Fixture::empty()?;
-    assert!(
-        fixture
-            .store
-            .current_scope(&fixture.scope.root, &fixture.scope.collection)?
-            .is_none()
-    );
-    let lock = fixture.store.lock()?;
-    fixture
-        .store
-        .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?
-        .initialize(fixture.head.clone())?;
-    drop(lock);
-    let owner = fixture.store.directory().join(database::OWNER_FILE);
-    let bytes = fs::read(&owner)?;
-    fs::write(&owner, b"malformed")?;
-    assert!(
-        fixture
-            .store
-            .current_scope(&fixture.scope.root, &fixture.scope.collection)
-            .is_err()
-    );
-    fs::remove_file(&owner)?;
-    assert!(
-        fixture
-            .store
-            .current_scope(&fixture.scope.root, &fixture.scope.collection)
-            .is_err()
-    );
-    fs::write(owner, bytes)?;
-    assert_eq!(
-        fixture
-            .store
-            .current_scope(&fixture.scope.root, &fixture.scope.collection)?,
-        Some(fixture.scope.clone())
-    );
+    let scope = &fixture.scope;
+    let discover = || fixture.store.current_scope(&scope.root, &scope.collection);
+    assert!(discover()?.is_none());
+    plain_tests::initialize(&fixture.store, scope)?;
+    let _writer = fixture.store.lock()?;
+    let connection = rusqlite::Connection::open(fixture.store.directory().join(DATABASE_FILE))?;
+    let key = plain_writer::SCOPE_KEY;
+    let bytes: Vec<u8> =
+        connection.query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })?;
+    connection.execute(
+        "UPDATE meta SET value = ?1 WHERE key = ?2",
+        (&b"malformed"[..], key),
+    )?;
+    assert!(discover().is_err());
+    connection.execute("DELETE FROM meta WHERE key = ?1", [key])?;
+    assert!(discover().is_err());
+    connection.execute("INSERT INTO meta(key, value) VALUES (?1, ?2)", (key, bytes))?;
+    assert_eq!(discover()?, Some(scope.clone()));
     Ok(())
 }
 
@@ -2106,242 +1016,67 @@ impl Drop for ChildGuard {
     }
 }
 
-fn child(fixture: &Fixture, mode: &str) -> Result<ChildGuard> {
-    let ready = fixture.directory.path().join("child-ready");
-    if ready.exists() {
-        fs::remove_file(&ready)?;
-    }
+#[test]
+fn current_child_process() -> Result<()> {
+    use std::io::{Read, Write};
+    let Some(directory) = std::env::var_os("AIRK_CURRENT_CHILD_DIRECTORY") else {
+        return Ok(());
+    };
+    let scope: CurrentScope = serde_json::from_str(&std::env::var("AIRK_CURRENT_CHILD_SCOPE")?)?;
+    let read = FileStore::new(directory).current_read(&scope)?;
+    read.token()?;
+    println!("airk-current-reader-ready");
+    std::io::stdout().flush()?;
+    let mut byte = [0u8];
+    let _ = std::io::stdin().read(&mut byte)?;
+    Ok(())
+}
+
+#[test]
+fn process_death_releases_plain_reader_gate_without_changing_publication() -> Result<()> {
+    use std::io::BufRead;
+    let fixture = Fixture::plain()?;
+    let token = fixture.store.current_read(&fixture.scope)?.token()?;
     let mut child = ChildGuard(
         Command::new(std::env::current_exe()?)
-            .arg("--exact")
-            .arg("current::tests::current_child_process")
-            .arg("--nocapture")
-            .env("AIRK_CURRENT_CHILD_DATA", fixture.quota.root())
-            .env(
-                "AIRK_CURRENT_CHILD_NAMESPACE",
-                fixture.store.collection_namespace()?,
-            )
+            .args([
+                "--exact",
+                "current::tests::current_child_process",
+                "--nocapture",
+            ])
+            .env("AIRK_CURRENT_CHILD_DIRECTORY", fixture.store.directory())
             .env(
                 "AIRK_CURRENT_CHILD_SCOPE",
                 serde_json::to_string(&fixture.scope)?,
             )
-            .env(
-                "AIRK_CURRENT_CHILD_HEAD",
-                serde_json::to_string(&fixture.head)?,
-            )
-            .env("AIRK_CURRENT_CHILD_READY", &ready)
-            .env("AIRK_CURRENT_CHILD_MODE", mode)
-            .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .spawn()?,
     );
-    let started = Instant::now();
-    while !ready.exists() {
-        ensure!(
-            child.0.try_wait()?.is_none(),
-            "current test child exited before readiness"
-        );
-        ensure!(
-            started.elapsed() < Duration::from_secs(20),
-            "current test child readiness timeout"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Ok(child)
-}
-
-#[test]
-fn current_child_process() -> Result<()> {
-    let Some(root) = std::env::var_os("AIRK_CURRENT_CHILD_DATA") else {
-        return Ok(());
-    };
-    let scope: CurrentScope = serde_json::from_str(&std::env::var("AIRK_CURRENT_CHILD_SCOPE")?)?;
-    let namespace =
-        std::env::var("AIRK_CURRENT_CHILD_NAMESPACE").unwrap_or_else(|_| "collections-1.2".into());
-    let store = FileStore::new(
-        std::path::PathBuf::from(root)
-            .join(namespace)
-            .join(&scope.collection),
-    );
-    let quota = Quota::for_store(&store)?;
-    let ready = std::env::var_os("AIRK_CURRENT_CHILD_READY").context("ready path missing")?;
-    let mode = std::env::var("AIRK_CURRENT_CHILD_MODE")?;
-    if mode == "read" {
-        let _read = store.current_read(&scope)?;
-        fs::write(ready, b"ready")?;
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
+    let (ready, wait) = std::sync::mpsc::channel();
+    let output = child.0.stdout.take().context("child output missing")?;
+    let drain = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(output)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            if line == "airk-current-reader-ready" {
+                let _ = ready.send(());
+            }
         }
-    }
-    let writer = store.lock()?;
-    let mut current = store.current_write(&writer, &quota, &scope, CAPACITY)?;
-    if mode.starts_with("bootstrap-") {
-        let head: CurrentHead = serde_json::from_str(&std::env::var("AIRK_CURRENT_CHILD_HEAD")?)?;
-        return current
-            .initialize_observed(head, &mut |stage| {
-                let selected = matches!(
-                    (mode.as_str(), stage),
-                    (
-                        "bootstrap-before-open",
-                        journal::InitializationStage::BeforeDatabaseOpen
-                    ) | (
-                        "bootstrap-before-commit",
-                        journal::InitializationStage::BeforeSchemaCommit
-                    ) | (
-                        "bootstrap-after-commit",
-                        journal::InitializationStage::ReadyCommitted
-                    )
-                );
-                if selected {
-                    fs::write(&ready, b"ready")?;
-                    loop {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                }
-                Ok(())
-            })
-            .map(|_| ());
-    }
-    if mode.starts_with("grow-") {
-        return current
-            .grow_capacity_observed(CAPACITY * 2, &mut |stage| {
-                let selected = matches!(
-                    (mode.as_str(), stage),
-                    ("grow-before-owner", journal::CapacityStage::BeforeOwner)
-                        | ("grow-after-owner", journal::CapacityStage::AfterOwner)
-                );
-                if selected {
-                    fs::write(&ready, b"ready")?;
-                    loop {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                }
-                Ok(())
-            })
-            .map(|_| ());
-    }
-    let pending = current.pending()?.context("child pending missing")?;
-    current.mark_applying(&pending)?;
-    if mode == "hot-apply" {
-        let mut connection =
-            database::open_writer(&store.directory().join("current.sqlite3"), CAPACITY, false)?;
-        let transaction = connection.transaction()?;
-        graph::apply(&transaction, pending.id, &pending.graph)?;
-        transaction.execute(
-            "UPDATE OR ROLLBACK current_state SET phase='ready',head=?1 WHERE id=1",
-            [pending.target.canonical_bytes()?],
-        )?;
-        // Force journal synchronization and dirty database pages to disk while
-        // the transaction remains uncommitted, then let the parent kill us.
-        transaction.cache_flush()?;
-        fs::write(&ready, b"ready")?;
-        loop {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-    fs::write(ready, b"ready")?;
-    loop {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-}
-
-#[test]
-fn process_death_releases_gate_but_never_bypasses_applying_marker() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let reader_child = child(&fixture, "read")?;
-    let writer = fixture.store.lock()?;
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)
-            .is_err()
-    );
-    drop(writer);
-    drop(reader_child);
-    let pending = fixture.prepare(&[])?;
-    let child = child(&fixture, "applying")?;
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
+    });
+    wait.recv_timeout(Duration::from_secs(20))?;
+    let lock = fixture.store.lock()?;
+    let error = fixture
+        .store
+        .current_deletion_gate(&lock)
+        .err()
+        .context("live reader did not pin its collection")?;
+    assert!(error.is::<CurrentGateContention>());
     drop(child);
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    fixture.quota.status()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert_eq!(current.pending()?, Some(pending.clone()));
-    current.commit(&pending, pending.target.lexical_commit)?;
-    assert_eq!(current.release_orphan_grants()?, 0);
-    drop(current);
-    drop(writer);
-    assert_eq!(
-        fixture.store.current_read(&fixture.scope)?.read(1)?.bytes,
-        vec![7; 16]
-    );
-    Ok(())
-}
-
-#[test]
-fn initialization_replays_exact_captured_bootstrap_after_process_death() -> Result<()> {
-    for mode in [
-        "bootstrap-before-open",
-        "bootstrap-before-commit",
-        "bootstrap-after-commit",
-    ] {
-        let fixture = Fixture::empty()?;
-        let child = child(&fixture, mode)?;
-        drop(child);
-        fixture.quota.status()?;
-        let writer = fixture.store.lock()?;
-        assert_eq!(fixture.quota.current_grants(&writer)?.len(), 1);
-        let mut current =
-            fixture
-                .store
-                .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-        assert_eq!(current.head()?, fixture.head);
-        assert_eq!(current.initialize(fixture.head.clone())?, fixture.head);
-        assert!(fixture.quota.current_grants(&writer)?.is_empty());
-        drop(current);
-        drop(writer);
-        assert_eq!(
-            fixture.store.current_read(&fixture.scope)?.head(),
-            &fixture.head
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn cold_rollback_journal_is_retired_by_admitted_writer_without_changing_head() -> Result<()> {
-    for bytes in [0, 512] {
-        let fixture = Fixture::new()?;
-        let writer = fixture.store.lock()?;
-        let _grant = fixture.quota.reserve_current(
-            &writer,
-            crate::quota::CurrentGrantScope {
-                collection: fixture.scope.collection.clone(),
-                incarnation: fixture.scope.incarnation,
-                transaction: Sha256Digest::from_bytes([99; 32]),
-            },
-            1 << 20,
-        )?;
-        let journal = fixture.store.directory().join("current.sqlite3-journal");
-        fs::write(&journal, vec![0u8; bytes])?;
-        assert!(fixture.store.current_read(&fixture.scope).is_err());
-        let current =
-            fixture
-                .store
-                .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-        assert_eq!(current.head()?, fixture.head);
-        assert_eq!(current.phase()?, TransactionPhase::Ready);
-        drop(current);
-        drop(writer);
-        assert!(!journal.exists(), "cold journal still blocks readers");
-        assert_eq!(
-            fixture.store.current_read(&fixture.scope)?.head(),
-            &fixture.head
-        );
-    }
+    drain.join().unwrap();
+    drop(fixture.store.current_deletion_gate(&lock)?);
+    assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, token);
     Ok(())
 }
 
@@ -2377,169 +1112,6 @@ fn oversized_recovery_journal_is_rejected_before_database_open() -> Result<()> {
         before,
         fs::read(fixture.store.directory().join("current.sqlite3"))?
     );
-    Ok(())
-}
-
-#[test]
-fn hot_final_apply_rolls_back_then_replays_exact_afterimages() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let pending = fixture.prepare(&[])?;
-    let child = child(&fixture, "hot-apply")?;
-    drop(child);
-    let journal = fs::read(fixture.store.directory().join("current.sqlite3-journal"))?;
-    assert!(journal.len() > 28);
-    assert_eq!(
-        &journal[..8],
-        &[0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7]
-    );
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    let writer = fixture.store.lock()?;
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY * 2)
-            .is_err()
-    );
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert_eq!(current.head()?, fixture.head);
-    assert_eq!(current.phase()?, TransactionPhase::Applying);
-    assert_eq!(current.pending()?, Some(pending.clone()));
-    let committed = current.commit(&pending, pending.target.lexical_commit)?;
-    assert!(committed.maintenance_error.is_none());
-    drop(current);
-    drop(writer);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.counts()?.allocated_count, 2);
-    assert_eq!(read.read(1)?.bytes, vec![7; 16]);
-    Ok(())
-}
-
-#[test]
-fn admitted_capacity_growth_preserves_head_and_reopens_with_captured_limit() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let before = fixture.store.current_read(&fixture.scope)?.token()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let changed = current.grow_capacity(CAPACITY * 2)?;
-    assert_eq!(changed.capacity_bytes, CAPACITY * 2);
-    assert!(changed.maintenance_error.is_none());
-    assert_eq!(current.database_capacity_bytes(), CAPACITY * 2);
-    assert_eq!(current.head()?, fixture.head);
-    drop(current);
-    assert!(
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)
-            .is_err()
-    );
-    let current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY * 2)?;
-    assert_eq!(current.release_orphan_grants()?, 0);
-    drop(current);
-    drop(writer);
-    assert_eq!(fixture.quota.status()?.reserved_bytes, 0);
-    assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, before);
-    let (_reservation, sealed) = fixture.sealed()?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY * 2)?;
-    let pending = current.prepare(&before, fixture.target(&sealed), &sealed, &[], None)?;
-    assert_eq!(pending.database_capacity_bytes, CAPACITY * 2);
-    current.mark_applying(&pending)?;
-    let committed = current.commit(&pending, pending.target.lexical_commit)?;
-    assert!(committed.maintenance_error.is_none());
-    drop(current);
-    drop(writer);
-    assert!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .require_token(&before)
-            .is_err()
-    );
-    Ok(())
-}
-
-#[test]
-fn capacity_growth_rejects_quota_pressure_and_prepared_transactions() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let status = fixture.quota.status()?;
-    fixture.quota.configure(crate::quota::QuotaPolicy {
-        root_bytes: status.used_bytes + CAPACITY + 128 * 1024,
-        default_collection_bytes: status.used_bytes + CAPACITY + 128 * 1024,
-        collections: Default::default(),
-    })?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let error = current
-        .grow_capacity(CAPACITY * 2)
-        .err()
-        .context("growth should fail under quota")?;
-    assert!(error.is::<crate::quota::QuotaPressure>());
-    assert_eq!(current.database_capacity_bytes(), CAPACITY);
-    assert_eq!(
-        database::check_owner(fixture.store.directory(), &fixture.scope)?,
-        CAPACITY
-    );
-    drop(current);
-    drop(writer);
-    assert_eq!(fixture.quota.status()?.reserved_bytes, 0);
-    assert_eq!(
-        fixture.store.current_read(&fixture.scope)?.head(),
-        &fixture.head
-    );
-
-    let fixture = Fixture::new()?;
-    let pending = fixture.prepare(&[])?;
-    let writer = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&writer, &fixture.quota, &fixture.scope, CAPACITY)?;
-    assert!(current.grow_capacity(CAPACITY * 2).is_err());
-    current.abort_prepared(&pending)?;
-    Ok(())
-}
-
-#[test]
-fn killed_capacity_growth_keeps_old_or_new_bound_and_releases_only_orphans() -> Result<()> {
-    for (mode, expected) in [
-        ("grow-before-owner", CAPACITY),
-        ("grow-after-owner", CAPACITY * 2),
-    ] {
-        let fixture = Fixture::new()?;
-        let before = fixture.store.current_read(&fixture.scope)?.token()?;
-        let child = child(&fixture, mode)?;
-        assert!(fixture.quota.status()?.reserved_bytes > 0);
-        drop(child);
-        assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, before);
-        assert_eq!(
-            database::check_owner(fixture.store.directory(), &fixture.scope)?,
-            expected
-        );
-        let writer = fixture.store.lock()?;
-        let current =
-            fixture
-                .store
-                .current_write(&writer, &fixture.quota, &fixture.scope, expected)?;
-        assert_eq!(current.release_orphan_grants()?, 1);
-        drop(current);
-        drop(writer);
-        assert_eq!(fixture.quota.status()?.reserved_bytes, 0);
-    }
     Ok(())
 }
 

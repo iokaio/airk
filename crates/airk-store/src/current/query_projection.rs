@@ -21,15 +21,6 @@ pub use selectors::SelectedPath;
 pub(crate) use selectors::select_paths;
 use std::collections::BTreeMap;
 
-#[cfg(all(test, windows))]
-thread_local! {
-    static QUERY_PAGE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-#[cfg(all(test, windows))]
-pub(crate) fn query_page_read_count() -> usize {
-    QUERY_PAGE_READS.get()
-}
-
 const ROWS: usize = 256;
 const PAGE_BYTES: usize = 256 << 10;
 const ROSTER_ROWS: usize = 256;
@@ -353,8 +344,6 @@ impl CurrentQueryProjection<'_> {
         let rows = std::sync::Arc::new(self.page(page)?);
         self.query_bytes.set(bytes);
         self.query_pages.borrow_mut().insert(page, rows.clone());
-        #[cfg(all(test, windows))]
-        QUERY_PAGE_READS.set(QUERY_PAGE_READS.get() + 1);
         Ok(rows)
     }
     pub fn check_certificate(&self, certificate: &QueryProducerCertificate) -> Result<()> {

@@ -59,18 +59,6 @@ pub(super) fn read_error(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// The old Merkle-map reader of imported-origin tests has no plain counterpart.
-/// Kept so those tests compile; they fail until rewritten against the plain index.
-#[cfg(test)]
-pub(super) fn scoped_import_test_reader(
-    _store: &FileStore,
-    _scope: CurrentScope,
-    _artifact_root: airk_core::identity::Sha256Digest,
-    _connection: Connection,
-) -> Result<CurrentRead> {
-    anyhow::bail!("the plain index has no Merkle-map test reader")
-}
-
 /// The index transaction drops before the gate. Providers may clone the Arc
 /// for one request, but neither a kernel cache nor a sealed delta owns it.
 pub struct CurrentRead {
@@ -159,11 +147,6 @@ impl CurrentRead {
     #[cfg(test)]
     pub(super) fn elapse_for_test(&mut self, elapsed: std::time::Duration) {
         self.deadline = self.deadline.map(|deadline| deadline - elapsed);
-    }
-
-    #[cfg(all(test, windows))]
-    pub(crate) fn expire_request_for_test(&mut self) {
-        self.deadline = Some(self.clock.now());
     }
 
     /// Resolve a ranked vector unit against the pinned extraction.
