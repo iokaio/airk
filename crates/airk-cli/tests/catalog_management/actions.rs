@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Catalog, common};
+use airk_core::catalog_split::{SplitFinalizationProgress, SplitRunState};
+use airk_store::service::registry::ServiceRegistry;
 use anyhow::{Context, Result, ensure};
+use notify::{RecursiveMode, Watcher};
 use serde_json::{Value, json};
 use std::{
     path::Path,
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -272,6 +276,27 @@ impl Catalog<'_> {
             &before_apply["state"] == state,
             "split source changed after review"
         );
+        // Subscribe before apply so even immediate finalization cannot race the
+        // subscription. Filesystem events only wake a read of the private registry.
+        let (changed, changes) = mpsc::channel();
+        let mut observer =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let change = match event {
+                    Ok(event)
+                        if event.need_rescan()
+                            || event.kind.is_create()
+                            || event.kind.is_modify()
+                            || event.kind.is_remove() =>
+                    {
+                        Ok(())
+                    }
+                    Ok(_) => return,
+                    Err(error) => Err(error),
+                };
+                let _ = changed.send(change);
+            })?;
+        observer.watch(&service.control, RecursiveMode::NonRecursive)?;
+
         let attempt = self.http_ok(
             "catalog.split_apply",
             json!({"review":token,"confirm_text":state["index"]["name"],
@@ -312,32 +337,35 @@ impl Catalog<'_> {
         let until = Instant::now() + Duration::from_secs(90);
         let operation_id = operation.parse()?;
         loop {
-            use airk_core::catalog_split::SplitRunState;
-            let registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
+            let saved = ServiceRegistry::with_saved_before(
                 &service.control,
                 Some(until),
-            )?;
-            let saved = registry
-                .catalog_split_status(operation_id)?
-                .context("original split missing")?;
-            drop(registry);
+                None,
+                |registry| registry.catalog_split_status(operation_id),
+            )?
+            .context("original split missing")?;
+            let progress = saved.finalization.as_ref().map(|state| state.progress);
+            // The receipt can be Complete while native finalization is still
+            // acknowledging. Cancel is admitted only after that turn commits.
             if matches!(
                 saved.receipt.state,
                 SplitRunState::NeedsAttention { .. }
                     | SplitRunState::Complete
                     | SplitRunState::CanceledBeforeFence { .. }
-            ) {
+            ) && progress.is_none_or(|state| state == SplitFinalizationProgress::Complete)
+            {
                 break;
             }
-            ensure!(
-                Instant::now() < until,
-                "split recovery needs a settled review at {:?}",
-                saved.receipt.stage
-            );
-            if let Some(work) = saved.receipt.jobs.last() {
-                service.wait_outcome_until(work.job, until);
-            }
+            changes
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .with_context(|| {
+                    format!(
+                        "waiting for split {operation} to settle: stage={:?}, finalization={progress:?}",
+                        saved.receipt.stage
+                    )
+                })??;
         }
+        drop(observer);
         let status = self.editor_ok(
             "catalog.split_status",
             json!({"catalog_split_status":{"operation_id":operation}}),
