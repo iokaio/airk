@@ -1593,7 +1593,7 @@ On integration candidate `58acc2e6a`, the Windows console review drivers and the
 
 ## 5 December 2026 · CLEAN-TESTS Windows validation
 
-The isolated `prep/clean-tests` worktree starts at `ef7557ea4`. The shell,
+The isolated `prep/clean-tests` worktree started at `ef7557ea4`. The shell,
 active Explorer session and default owner all resolve to `TYAI\tdotn`, SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
 Desktop fixture tests use the private I4 companion and the approved
@@ -1641,10 +1641,8 @@ startup before the native source removals and fixture edits. The baseline
 console case used the ordinary I4 CLI and stopped before Preview with no
 verified vendor permission. The matching `i4_console.exe` is the repository's
 verified fixture adapter for that case. The candidate uses the isolated CLI
-for service fixtures and the isolated console for console journeys. Focused
-regressions will use the native candidate after the baseline runner exits
-and releases the worker's target. Further release judgments belong in the
-known-issues table.
+for service fixtures and the isolated console for console journeys. Focused regressions used the native candidate after the baseline runner
+released the worker's target.
 
 | Native baseline cause | Cases | Correction or pending decision |
 | --- | --- | --- |
@@ -1687,8 +1685,7 @@ Nextest and 375,990,128,640 after doctests.
 The original final receipts are in `temp/receipts/native-final/` and
 `temp/receipts/native-doctests-final/`. Three of the final failures share
 test identities with the baseline but reached later assertions and returned
-different errors. The other two passed at baseline. The five latest case
-observations and their qualification limits are in the
+different errors. The other two passed at baseline. The QA timing exception is in the
 [known-issues table](known-issues.md#windows-native-validation).
 
 Nextest reported a process leak in the reviewed-activation fixture. The new
@@ -1699,3 +1696,37 @@ and independently matched the native health process and instance. The worker
 sent Shutdown to that private control root and verified zero remaining
 native writers. `temp/receipts/native-final-activation-cleanup.json`
 records the cleanup separately from the failed replay witness.
+
+### Rebase onto the integrated gte base
+
+The cleanup stack rebased onto `b6f6e9178`. The conflict resolutions keep
+the portable executable contract, both native test-removal records, the new
+browser citation witness and the integrated gte ledger entries. The browser
+citation witness uses the ordinary private I4 client. The console revision
+witness retains its separate optional console adapter. The initial Windows
+receipts keep the original commit identities.
+
+| Area | Rebased commits |
+| --- | --- |
+| Edge FileList | `d9eaae168` |
+| Container COPY closure | `f44dff7b9` |
+| Published Help receipt adapter | `cbb47a005` |
+| Formatting | `c39465994` carries 12 paths after overlapping integrated edits |
+| Archived Bearing and Arbiter cases | `5dbd9de3b`, `ce80fd27e` |
+| Private build, upgrade and benchmark harnesses | `f2402c7a8`, `fafe8d7b2` |
+| CLI routes and parity | `a59163129` |
+| Native service, wire and custody fixtures | `b1603a3f2` |
+
+The Copilot MAI Code 2 read-only security review of `b1603a3f2` started as
+Orca dispatch `ctx_f25b68c32225`.
+
+| Test on `3e0139e5a` | Classification and evidence | Owner and next step |
+| --- | --- | --- |
+| `workbench_role_fixture_searches_preserve_complete_cli_i2_and_native_results` | Test timing. Both replies ranked three results for the same two-member selection. Only one completed saved-source verification. The other disclosed the unperformed observation in report mode, as decision 69 permits. | Combined Reads and Workbench wire owners. Use a controlled clock to exercise both complete and deadline outcomes while preserving full parity assertions. |
+| `invalid_bounded_policy_files_and_foreign_bindings_preserve_configuration` | Possible product behavior. A canonical inspection poll returned something other than `Job`, and the current CLI stopped before preparing a mutation. The diagnostic omitted the response variant. The focused case passed all malformed and foreign-binding assertions. | CLI configuration and Native service owners. Capture the exact status reply, inspection nonce and registry and worker receipts. |
+| `airkctl_configuration_matches_airk` | Possible product behavior. The old CLI completed its usage-mode mutation. The current CLI stopped before preparing its mutation because the same inspection receipt was unavailable. The complete parity case passed in focused validation. | CLI configuration and Native service owners. Preserve the status variant and nonce, then qualify the two inspection-dependent routes together. |
+| `failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_data` | Possible product behavior. Status polling for the accepted index job returned a response other than `Job`. The test reported `job lost` and did not reach the explicit restart and custody assertions. | Native service and Store Registry owners. Record the exact status variant and job ID, correlate the registry and start-guard logs, and repeat the preservation assertions with the corrected diagnostic. |
+| `initialized_completed_reviewed_activation_replay_preserves_stopped_service_and_all_state` | Fixture process leak plus a possible product deadline issue. Nextest detected one private service process still alive after the test returned before sending Stop. The guarded Shutdown reached that exact process. No handle, data disclosure or installed AIRK involvement was observed. The shipped control client exhausted the installed-state baseline deadline before submitting RequestEpoch, so the focused replay pass leaves this final readiness gap open. | Installer and Native service owners. Capture the baseline registry check timeline and qualify replay under fixture activity. Add instance-bound test cleanup on errors. |
+
+Only the QA timing case is eligible for a release exception. The other four
+test results remain open pending evidence about the product paths.
