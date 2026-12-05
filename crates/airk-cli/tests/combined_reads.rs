@@ -562,7 +562,7 @@ async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
         assert!(!cli.search_enabled && !cli.screen_context_enabled);
         assert_eq!(&cli.configuration_revision, revision);
         assert!(cli.ordinary_retrieval);
-        assert!(cli.offer.is_none());
+        assert_empty_scoring_cache(&cli);
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
             .header("host", &host)
             .header("origin", &origin)
@@ -1034,14 +1034,16 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 .arg(&fixture.control)
                 .args(&argv)
                 .output()?;
-            let i2_open = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
-            assert_eq!(i2_open["exit_code"], 0, "{i2_open}");
-            let i2_open: Value =
-                serde_json::from_str(i2_open["stdout"].as_str().context("I2 open tool result")?)?;
+            // Explicit indexes in I2 still use the live window's Project
+            // memberships. Standalone CLI and MCP select whole indexes.
+            let i2_selected = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+            assert_eq!(i2_selected["exit_code"], 0, "{i2_selected}");
+            let i2_selected: Value =
+                serde_json::from_str(i2_selected["stdout"].as_str().context("I2 tool result")?)?;
             assert_parity(
-                "complete Workbench open I2 and MCP bodies",
-                &body(&i2_open)?,
-                &body(&mcp_result["result"])?,
+                "complete Workbench I2 bodies with and without explicit index flags",
+                &body(&i2_selected)?,
+                &body(&window)?,
             )?;
             ensure!(
                 workbench.status.success(),
@@ -3792,15 +3794,16 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
         let cli = f.cli(tool, &arguments).await?;
         for (route, envelope) in [("native", &native), ("CLI", &cli)] {
             let observed = body(envelope)?;
-            let members = observed["members"].as_array();
-            let refused = members
-                .and_then(|members| members.first())
-                .map(|member| member_body(&observed, member))
-                .transpose()?;
             if envelope["isError"] != true
-                || members.map(Vec::len) != Some(1)
-                || refused.as_ref().map(|member| &member["error"]["code"])
-                    != Some(&json!("scoped_read_unavailable"))
+                || observed["error"]
+                    != json!({
+                        "code": "scoped_read_unavailable",
+                        "query_replay_safe": false,
+                        "query_submitted": false,
+                        "retryable": false,
+                    })
+                || observed["requested_scope"]["confirmed"] != false
+                || observed.get("members").is_some()
             {
                 let path = save_replies(tool, envelope)?;
                 failures.push(format!("{tool}: {route} partial scope did not preserve whole-index refusal; complete reply: {}", path.display()));
@@ -5178,8 +5181,8 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
     Ok(())
 }
 
-// Current-only catalog coverage: docs/split/contracts.md, retired U95 comparison.
-const CURRENT_PUBLIC_TOOL_NAMES: [&str; 32] = [
+// Unified CLI/Explorer catalog. Decision 64 adds the exact document reader.
+const CURRENT_CATALOG_TOOL_NAMES: [&str; 33] = [
     "capabilities",
     "code_facts",
     "covering_tests",
@@ -5205,6 +5208,7 @@ const CURRENT_PUBLIC_TOOL_NAMES: [&str; 32] = [
     "proposal_status",
     "query_scope",
     "read_around",
+    "read_document",
     "read_indexed_range",
     "related_code",
     "relationships",
@@ -5220,8 +5224,8 @@ fn validate_current_catalog(document: &Value, canonical: &Value) -> Result<()> {
         .context("current tools missing")?;
     let names: Vec<_> = tools.iter().map(|tool| tool["name"].as_str()).collect();
     ensure!(
-        names == CURRENT_PUBLIC_TOOL_NAMES.map(Some),
-        "current catalog differs from the independent thirty-tool roster"
+        names == CURRENT_CATALOG_TOOL_NAMES.map(Some),
+        "current CLI/Explorer catalog differs from the independent roster: {names:?}"
     );
     ensure!(
         document == canonical,
@@ -5574,6 +5578,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         "8192",
         "--verification",
         "off",
+        "--output=json",
     ];
     let lines: Vec<Vec<&str>> = vec![
         vec!["tools", "list"],
@@ -5589,7 +5594,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         ],
         search.to_vec(),
         vec!["files"],
-        vec!["status"],
+        vec!["index", "status", "--output=json"],
         vec!["info", "api/policy.md"],
     ];
     // Prove the complete CURRENT service catalog before any historical replay.
@@ -5677,7 +5682,18 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                         "airk: ",
                         case == 7,
                     )?;
-                    if refused {
+                    if case == 7 {
+                        let native = body(&result)?;
+                        assert_eq!(native["error"]["code"], "scoped_read_unavailable");
+                        outcome["error"] = json!({
+                            "airkctl_error": 1,
+                            "class": "refused",
+                            "code": "scoped_read_unavailable",
+                            "message": "Workbench read refused. See the native result.",
+                            "retryable": false,
+                            "native": native["error"],
+                        });
+                    } else if refused {
                         outcome["message"] = json!(if tool == "help" {
                             "AIRK help request failed"
                         } else {
@@ -5712,7 +5728,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             (code, stdout, stderr)
         })
         .await?;
-        let current = if line.as_slice() == ["tools", "list"]
+        let mut current = if line.as_slice() == ["tools", "list"]
             || line.as_slice() == ["tools", "list", "--output=json"]
         {
             // Current catalog proof uses raw complete output BEFORE stable(),
@@ -5741,6 +5757,9 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 "complete current catalog differs from native owner"
             );
         }
+        if case == 7 {
+            current["error"] = serde_json::from_slice(&new.2)?;
+        }
         assert!(
             current == expected,
             "current combined {line:?}: first difference {:?}",
@@ -5750,15 +5769,15 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             failures.push(format!("{} {}", line.join(" "), current["message"]));
         }
     }
-    // Current canonical refusals: a listing across the combined session
-    // and an ambiguous origin (tool errors).
-    assert_eq!(failures.len(), 2, "{failures:#?}");
+    // Listing and Info refuse ambiguous origins. Corpus Status refuses a
+    // partial window before running the query (decision 38).
+    assert_eq!(failures.len(), 3, "{failures:#?}");
     assert!(
         failures[0].starts_with("files \"MCP tool failed"),
         "{failures:#?}"
     );
     assert!(
-        failures[1].starts_with("info api/policy.md \"MCP tool failed"),
+        failures[2].starts_with("info api/policy.md \"MCP tool failed"),
         "{failures:#?}"
     );
     f.assert_sources_unchanged()
@@ -7276,24 +7295,47 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
             window_id,
             lease: lease.clone(),
         };
-        let mut observations = Vec::new();
-        for _ in 0..2 {
-            let reply = airk_cli::service_runtime::request(
+        let mut scope_args = json!({
+            "project_ids": [project],
+            "index_ids": indexes,
+            "member_availability": "report",
+        });
+        let read = |tool: &str, arguments: &Value| {
+            airk_cli::service_runtime::request(
                 &fixture.control,
                 ControlMethod::ToolsCall {
-                    tool: "airk_status".into(),
-                    arguments: serde_json::Map::from_iter([
-                        ("project_ids".into(), json!([project])),
-                        ("index_ids".into(), json!(indexes)),
-                        ("member_availability".into(), "report".into()),
-                    ]),
+                    tool: tool.into(),
+                    arguments: arguments.as_object().expect("fixture arguments").clone(),
                     selection: selection.clone(),
                     response_mode: ToolResponseMode::Full,
                     usage_client: airk_core::usage::ClientFamily::Cli,
                     read_attempt: None,
                 },
             )
-            .await?;
+        };
+        let tool = if project == fixture.projects[0] {
+            // Decision 38 refuses whole-corpus Status before a partial read.
+            let status = read("airk_status", &scope_args).await?;
+            let ControlResponse::ToolResult { result } = status else {
+                anyhow::bail!(
+                    "partial Status returned {}",
+                    serde_json::to_string(&status)?
+                );
+            };
+            assert_eq!(result["isError"], true, "{result}");
+            let refusal = body(&result)?;
+            assert_eq!(refusal["error"]["code"], "scoped_read_unavailable");
+            assert_eq!(refusal["error"]["query_submitted"], false);
+            assert_eq!(refusal["requested_scope"]["confirmed"], false);
+            scope_args["query"] = json!("boundaryneedle");
+            scope_args["mode"] = json!("lexical");
+            "airk_search"
+        } else {
+            "airk_status"
+        };
+        let mut observations = Vec::new();
+        for _ in 0..2 {
+            let reply = read(tool, &scope_args).await?;
             let ControlResponse::ToolResult { result } = reply else {
                 anyhow::bail!(
                     "terminal scope observation refused: {}",
@@ -7302,11 +7344,15 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
             };
             assert_ne!(result["isError"], true, "{result}");
             let result = body(&result)?;
-            assert_eq!(
-                result["partial"],
-                project == fixture.projects[0],
-                "{result}"
-            );
+            // Every selected member can complete a scope-aware Search, even
+            // when the same window cannot observe whole-corpus Status.
+            assert_eq!(result["partial"], false, "{result}");
+            let members = result["members"].as_array().context("selected members")?;
+            assert_eq!(members.len(), indexes.len());
+            for (member, index) in members.iter().zip(&indexes) {
+                assert_eq!(member["index_id"], json!(index));
+                assert_eq!(member["outcome"], "complete");
+            }
             let observed: SelectedScopeObservation =
                 serde_json::from_value(result["selection"].clone())?;
             assert_eq!(observed.selection.owner, SelectionOwnerKind::Window);
@@ -7354,9 +7400,11 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
         serde_json::to_value(&scoring)?
     );
     assert!(scoring.ordinary_retrieval);
-    assert!(scoring.offer.is_none());
+    assert!(!scoring.search_enabled && !scoring.screen_context_enabled);
+    assert_empty_scoring_cache(&scoring);
 
     let profile = "cd".repeat(32);
+    assert_ne!(scoring.offer, Some(profile.parse()?));
     let enable = airk_cli::service_runtime::request(
         &fixture.control,
         ControlMethod::WorkbenchScoring {
@@ -7397,8 +7445,26 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
     Ok(())
 }
 
+fn assert_empty_scoring_cache(status: &airk_core::workbench_scoring::Status) {
+    use airk_core::workbench_scoring::{AcquisitionPhase, AcquisitionStatus};
+
+    if status.offer.is_some() {
+        assert_eq!(
+            status.acquisition,
+            Some(AcquisitionStatus {
+                phase: AcquisitionPhase::Absent,
+                source: None,
+                failure: None,
+            })
+        );
+    } else {
+        assert_eq!(status.acquisition, None);
+        assert!(status.download.is_none());
+    }
+}
+
 // Represent an owner setting retained from an earlier working installation.
-// The portable service in these tests has no catalog and admits no new opt-in.
+// This fixture has an empty private model cache.
 fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
     use airk_core::agent_assist::settings::{SETTINGS_FILE, SettingChange, SettingsApply, Store};
     let store = Store::new(control.join(SETTINGS_FILE));
@@ -7441,7 +7507,7 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
         ensure!(code == 0, "{stderr}");
         let status: Status = serde_json::from_str(&stdout)?;
         assert!(status.ordinary_retrieval);
-        assert!(status.offer.is_none());
+        assert_empty_scoring_cache(&status);
         Ok::<_, anyhow::Error>(status)
     };
     let read_search = || async {
@@ -7545,7 +7611,8 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    assert_eq!(document.digest, "c6b0be75691ad6b3");
+    // Independent A14 child-limit vector refreshed in aa192221a.
+    assert_eq!(document.digest, "1fa3b639b005fa54");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);
@@ -7685,6 +7752,7 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     output.source_root_id = outside_root;
     output.source_relative_path = "private/synthetic-hidden.md".into();
     let source = output.clone();
+    let outside_turn = event.turn_id;
     assert!(matches!(
         repo.append(&outside_scope, event)?,
         WriteResult::Accepted(_)
@@ -7738,11 +7806,12 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     );
 
     let trail = json!({"session":session_id});
-    let loopback = workbench_mcp(&mut mcp, 3, "airk_trail_query", &trail)?;
+    let loopback = workbench_mcp(&mut mcp, 3, "trail_query", &trail)?;
     assert_eq!(loopback["result"]["events"].as_array().unwrap().len(), 3);
+    assert_eq!(loopback["result"]["gaps"], json!([]));
     assert_eq!(
-        loopback["result"]["gaps"],
-        json!([{"kind":"source_scope_omitted","count":1}])
+        loopback["result"]["unavailable"],
+        json!([{"sequence":4,"turn_id":outside_turn,"reason":"out_of_scope"}])
     );
     assert_eq!(loopback["result"]["lead_coverage"], "unavailable");
     assert_eq!(loopback["result"]["related_leads"], json!([]));
@@ -8631,10 +8700,24 @@ async fn workbench_policy_is_owner_only(
         assert_eq!(reply["code"], "session_command_refused", "{reply}");
     }
     let reply = session.call(json!({"invoke":{
-        "argv":["records","settings","disclosure","--full-text","true"],
+        "argv":["records","settings","disclosure","--full-text","true","--output=json"],
         "deadline_ms":15000
     }}))?;
-    assert_eq!(reply["code"], "session_command_refused", "{reply}");
+    assert_eq!(reply["status"], "invoked", "{reply}");
+    assert_eq!(reply["exit_code"], 1, "{reply}");
+    assert_eq!(reply["stdout"], "", "{reply}");
+    assert_eq!(reply["stderr"], "", "{reply}");
+    assert_eq!(
+        reply["error"],
+        json!({
+            "airkctl_error": 1,
+            "class": "refused",
+            "code": "workbench_owner_unverified",
+            "retryable": false,
+            "message": "Workbench requires its private native owner channel.",
+        }),
+        "{reply}"
+    );
 
     Ok(())
 }
@@ -9572,18 +9655,10 @@ mod surface_closure {
         let revision = info["read"]["publication"]["token"]
             .as_str()
             .context("native source publication")?;
-        let mut argv = vec![
-            "citation",
-            "verify",
-            path,
-            "--index",
-            &index_name,
-            "--revision",
-            revision,
-            "--known-hash",
-            &hash,
-            "--output=json",
-        ];
+        let source_binding = [path, "--index", &index_name, "--revision", revision];
+        let mut argv = vec!["citation", "verify"];
+        argv.extend(source_binding);
+        argv.extend(["--known-hash", &hash, "--output=json"]);
         let (code, stdout, stderr) = airkctl_full(&fixture, &argv).await?;
         assert_eq!(code, 0, "{stderr}\n{stdout}");
         let verified = unwrap(&body(&serde_json::from_str(&stdout)?)?)?;
@@ -9596,9 +9671,17 @@ mod surface_closure {
             "matched"
         );
 
-        let mut open = argv.clone();
-        open[2] = "open";
-        open.extend(["--start-line", "1", "--end-line", "1"]);
+        let mut open = vec!["citation", "open"];
+        open.extend(source_binding);
+        open.extend([
+            "--known-hash",
+            &hash,
+            "--output=json",
+            "--start-line",
+            "1",
+            "--end-line",
+            "1",
+        ]);
         let (code, stdout, stderr) = airkctl_full(&fixture, &open).await?;
         assert_eq!(code, 0, "{stderr}\n{stdout}");
         let opened = unwrap(&body(&serde_json::from_str(&stdout)?)?)?;
@@ -9611,8 +9694,9 @@ mod surface_closure {
         );
 
         let other = "ff".repeat(32);
-        let mut incorrectly_bound = argv.clone();
-        incorrectly_bound[9] = &other;
+        let mut incorrectly_bound = vec!["citation", "verify"];
+        incorrectly_bound.extend(source_binding);
+        incorrectly_bound.extend(["--known-hash", &other, "--output=json"]);
         let (code, _, stderr) = airkctl_full(&fixture, &incorrectly_bound).await?;
         assert_ne!(code, 0);
         assert_eq!(

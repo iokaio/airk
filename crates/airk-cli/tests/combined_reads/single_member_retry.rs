@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Actual native/CLI/MCP rejection phases retain exact single-member replay facts.
+//! Actual native and CLI retry refusals, with the public MCP admission boundary.
 use super::*;
 
 fn hold_current_gate(path: &Path) -> Result<fs::File> {
@@ -71,10 +71,9 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
         "blocked CLI unexpectedly succeeded: {cli:?}"
     );
     let cli: Value = serde_json::from_slice(&cli.stdout)?;
-    // U110: the tokenless MCP session reads the same index whole as a
-    // one-index open read (no combined member wrapper). One deliberate
-    // negative observation each through MCP and the pipe's open read of the
-    // same scope: the same complete refusal, never a replay loop.
+    // The public MCP catalog excludes arbitrary indexed line ranges. Keep
+    // the wire refusal and compare the equivalent one-index operator reads
+    // through CLI and the pipe, once each with the gate still held.
     let open = super::open_read_support::open_arguments(&arguments)?;
     let wire = mcp.transport.request_until(
         2,
@@ -93,7 +92,7 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
             &f.control,
             ControlMethod::ToolsCall {
                 tool: "read_indexed_range".into(),
-                arguments: piped_arguments,
+                arguments: piped_arguments.clone(),
                 selection: http::Scope::indexes([f.indexes[0]]).open_selection(),
                 response_mode: airk_core::service::ToolResponseMode::Full,
                 usage_client: airk_core::usage::ClientFamily::Unknown,
@@ -109,8 +108,28 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
         );
     };
     ensure!(wire.get("error").is_none(), "busy MCP RPC error: {wire}");
-    let open_mcp = &wire["result"];
-    for (route, envelope) in [("open MCP", open_mcp), ("open pipe", &piped)] {
+    assert_eq!(wire["result"]["isError"], true, "{wire}");
+    assert_eq!(
+        body(&wire["result"])?["error"]["code"],
+        "UNKNOWN_TOOL",
+        "{wire}"
+    );
+    let mut command = Ctl::new();
+    command
+        .with_fixture_discovery(f.discovery())
+        .arg("--service-runtime-dir")
+        .arg(&f.control)
+        .args(["tools", "call", "read_indexed_range", "--index"])
+        .arg(f.indexes[0].to_string())
+        .arg("--args")
+        .arg(serde_json::to_string(&piped_arguments)?);
+    let open_cli = tokio::task::spawn_blocking(move || {
+        read_retry::once_until(&command, Instant::now() + Duration::from_secs(20))
+    })
+    .await??;
+    assert_eq!(open_cli.status.code(), Some(1), "{open_cli:?}");
+    let open_cli: Value = serde_json::from_slice(&open_cli.stdout)?;
+    for (route, envelope) in [("open CLI", &open_cli), ("open pipe", &piped)] {
         assert_eq!(
             envelope["isError"], true,
             "{route}: busy open read: {envelope}"
@@ -118,14 +137,14 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
     }
     // The same exact retry basis, as far as the one-index read reports one.
     assert_eq!(
-        read_retry::classify(open_mcp),
+        read_retry::classify(&open_cli),
         read_retry::classify(&piped),
-        "busy open read retry basis differs: MCP={open_mcp}; pipe={piped}"
+        "busy open read retry basis differs: CLI={open_cli}; pipe={piped}"
     );
     assert_parity(
-        "busy one-index open read MCP vs pipe",
+        "busy one-index open read CLI vs pipe",
         &body(&piped)?,
-        &body(open_mcp)?,
+        &body(&open_cli)?,
     )?;
     for (route, envelope) in [("native", &native), ("CLI", &cli)] {
         assert_eq!(envelope["isError"], true, "{route}: {envelope}");
