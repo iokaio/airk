@@ -278,8 +278,8 @@ impl Kernel {
             .source_policy
             .lock()
             .map_err(|_| SourcePolicyReadUnavailable)?;
-        // The plain reader cannot observe policy in an old-format index.
-        // Only a binding from the owner can authorize discarding it.
+        // A legacy store or a pending legacy disposal can hide retained policy.
+        // Only a binding from the owner can authorize removal.
         ensure!(
             !legacy || runtime.authoritative,
             SourcePolicyReadUnavailable
@@ -1010,6 +1010,59 @@ mod tests {
             std::fs::read_to_string(root.join("blocked/private.rs"))?,
             "pub struct PrivateFixture;\n"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_legacy_rebuild_refuses_a_capsule_without_owner_authority() -> Result<()> {
+        let (_owner, kernel, policy) = fixture(true)?;
+        kernel.apply_source_policy(&policy, Incarnation::from_bytes([32; 16]))?;
+        let root = kernel.root.clone();
+        let data = kernel.data_root.clone();
+        let directory = kernel.store.directory().to_owned();
+        let scope = kernel.current_scope()?.context("fixture scope missing")?;
+        let capsule = directory.join("source-policy.json");
+        let capsule_bytes = std::fs::read(&capsule)?;
+        drop(kernel);
+
+        let compatible =
+            Kernel::open_collection_for_diagnostics(&root, Some(data.clone()), "default")?;
+        assert!(
+            !compatible.prepare_full_rebuild()?,
+            "compatible index stays available"
+        );
+        drop(compatible);
+
+        std::fs::remove_file(directory.join("index.sqlite3"))?;
+        std::fs::remove_file(directory.join("current-owner.json"))?;
+        assert!(!directory.join("current.sqlite3").exists());
+        let marker = directory.join("fts5-rebuild.json");
+        let marker_bytes = format!(
+            r#"{{"version":1,"scope":{}}}"#,
+            serde_json::to_string(&scope)?
+        );
+        std::fs::write(&marker, &marker_bytes)?;
+        let remaining = directory.join("current-resources").join("retained-copy");
+        std::fs::create_dir_all(remaining.parent().expect("fixture resource parent"))?;
+        std::fs::write(&remaining, b"remaining derived fixture bytes")?;
+
+        let reopened = Kernel::open_collection_for_diagnostics(&root, Some(data), "default")?;
+        assert_eq!(reopened.source_policy_for_work()?.as_deref(), Some(&policy));
+        assert!(!reopened.source_policy.lock().unwrap().authoritative);
+        let refusal = reopened.prepare_full_rebuild().unwrap_err();
+        assert!(refusal.is::<SourcePolicyReadUnavailable>(), "{refusal:#}");
+        assert_eq!(std::fs::read(&marker)?, marker_bytes.as_bytes());
+        assert_eq!(
+            std::fs::read(&remaining)?,
+            b"remaining derived fixture bytes"
+        );
+        assert_eq!(std::fs::read(&capsule)?, capsule_bytes);
+
+        let bound = reopened.with_expected_source_policy(Some(policy))?;
+        assert!(bound.prepare_full_rebuild()?);
+        assert!(!marker.exists());
+        assert!(!remaining.exists());
+        assert_eq!(std::fs::read(&capsule)?, capsule_bytes);
         Ok(())
     }
 

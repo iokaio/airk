@@ -123,6 +123,16 @@ impl FileStore {
         Ok(true)
     }
 
+    /// Classify legacy removal while the current writer owns the collection.
+    /// An interrupted rebuild remains destructive even after its old database
+    /// and owner header have been removed.
+    pub fn obsolete_rebuild_pending(&self, writer: &WriterLock) -> Result<bool> {
+        let directory = gate::check_writer(self, writer)?;
+        Ok(self.plain_old_format()?
+            || directory.join(MARKER).try_exists()?
+            || database::obsolete_lexical_scope(&directory)?.is_some())
+    }
+
     /// Called only for an explicitly requested full rebuild. The durable marker
     /// survives interrupted deletion, so no half-cleared collection appears empty.
     pub fn rebuild_obsolete_index(
@@ -133,15 +143,14 @@ impl FileStore {
         collection: &str,
     ) -> Result<bool> {
         let directory = gate::check_writer(self, writer)?;
+        // Compatible full reindex requests do not contend with readers here.
+        if !self.obsolete_rebuild_pending(writer)? {
+            return Ok(false);
+        }
         if self.discard_old_format_index(writer, root, collection)? {
             return Ok(true);
         }
         let marker_path = directory.join(MARKER);
-        // The writer lock makes owner discovery stable. Compatible full reindex
-        // requests must not contend with readers merely to perform this no-op.
-        if !marker_path.try_exists()? && database::obsolete_lexical_scope(&directory)?.is_none() {
-            return Ok(false);
-        }
         let _gate = gate::Gate::exclusive(self, writer)?;
         super::release_lexical_cache();
         let marker = if marker_path.try_exists()? {

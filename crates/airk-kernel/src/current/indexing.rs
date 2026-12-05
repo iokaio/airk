@@ -484,7 +484,8 @@ impl Kernel {
     pub fn prepare_full_rebuild(&self) -> Result<bool> {
         self.source_policy_for_work()?;
         let writer = self.store.lock()?;
-        self.with_rebuild_source_policy(self.store.plain_old_format()?, || {
+        let obsolete = self.store.obsolete_rebuild_pending(&writer)?;
+        self.with_rebuild_source_policy(obsolete, || {
             self.store.rebuild_obsolete_index(
                 &writer,
                 &self.collection_quota()?,
