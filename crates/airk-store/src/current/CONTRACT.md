@@ -24,8 +24,11 @@ qualify Unix native aliases or other platform transports.
 The policy owner saves the deny before applying its removal publication.
 Ordinary edits may publish alongside an older read snapshot. A restrictive
 source-policy publication must obtain the existing exclusive reader gate
-while it holds the writer. A retained snapshot returns typed reader
-contention and the durable deny stays pending. Recovery and receipt replay
+while it holds the writer. A service operation holds the replacement lease
+while it selects the active slot and takes that slot's writer. It releases
+its shared selection before requesting the exclusive reader gate. A retained
+snapshot returns typed reader contention and the durable deny stays pending.
+Recovery and receipt replay
 also exclude older readers before confirming success.
 
 ## Collection-local models in the plain index

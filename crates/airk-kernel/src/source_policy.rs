@@ -456,17 +456,35 @@ impl Kernel {
         self.require_unrestricted_read()?;
         self.validate_source_policy_binding(policy)?;
         crate::service_execution::checkpoint()?;
-        let mut selected = self.refresh_service_snapshot()?;
-        if let Some(scope) = selected.current_scope()? {
-            crate::current::recover_current(
-                &selected.store,
-                &selected.collection_quota()?,
-                &scope,
-            )?;
+        let mut selected = self.clone();
+        // The caller's selection, if there is one, remains an external
+        // reader. The write phase holds only its own replacement and writer
+        // leases after Collection releases its shared selection.
+        selected.service_selection = None;
+        let capsule = if let Some(collection) = &self.service_collection {
+            collection.with_selected_writer(|store, writer| {
+                selected.store = self.inherit_shared_models(store.clone())?;
+                selected.publish_source_policy(policy, operation_id, writer)
+            })?
+        } else {
+            let writer = selected.store.lock()?;
+            selected.publish_source_policy(policy, operation_id, &writer)?
+        };
+        // Maintenance takes its own replacement and writer leases.
+        selected.finish_source_policy_cleanup(capsule)
+    }
+
+    fn publish_source_policy(
+        &self,
+        policy: &SourcePolicy,
+        operation_id: Incarnation,
+        writer: &airk_store::WriterLock,
+    ) -> Result<PolicyCapsule> {
+        if let Some(scope) = self.current_scope()? {
+            crate::current::recover_current(&self.store, &self.collection_quota()?, &scope)?;
         }
-        let writer = selected.store.lock()?;
-        let quota = selected.collection_quota()?;
-        let reservation = selected.publication_reservation_with_limit(64 << 20)?;
+        let quota = self.collection_quota()?;
+        let reservation = self.publication_reservation_with_limit(64 << 20)?;
         let mut capsule = {
             let mut state = self
                 .source_policy
@@ -511,7 +529,7 @@ impl Kernel {
             // Charge metadata before replacing its durable entry. A failed save
             // leaves this process unavailable; registry admission remains denied.
             reservation.charge(airk_core::source_policy::MAX_POLICY_BYTES as u64 + 32768)?;
-            if let Some(collection) = &selected.service_collection {
+            if let Some(collection) = &self.service_collection {
                 collection.retain_source_policy_with_quota(policy, &quota)?;
                 state.required_policy_digest = Some(policy.identity()?);
             }
@@ -520,11 +538,10 @@ impl Kernel {
             capsule
         };
         let restricts = airk_ingest::permanent_policy::restricts(policy);
-        if capsule.application.is_some() && restricts && selected.current_scope()?.is_some() {
+        if capsule.application.is_some() && restricts && self.current_scope()?.is_some() {
             // Also fence replay of a receipt left by an older owner.
-            selected
-                .store
-                .with_current_reader_exclusion(&writer, || Ok(()))?;
+            self.store
+                .with_current_reader_exclusion(writer, || Ok(()))?;
         }
         if capsule.application.is_none() {
             for rule in &policy.denies {
@@ -540,10 +557,10 @@ impl Kernel {
                     rule.kind == airk_core::index_catalog::PathScope::Subtree,
                 )?;
             }
-            let scope = selected.current_scope()?;
+            let scope = self.current_scope()?;
             let mut removed_artifacts = 0;
             let removal_publication = if let Some(scope) = scope {
-                let read = selected.store.current_build_read(&scope, &writer)?;
+                let read = self.store.current_build_read(&scope, writer)?;
                 let state = read
                     .collection_state()?
                     .context("policy removal requires applied collection metadata")?;
@@ -565,7 +582,7 @@ impl Kernel {
                     );
                     for path in &paths.paths {
                         let source = airk_store::roots::source_location(
-                            &selected.root_id(),
+                            &self.root_id(),
                             &state.configuration.roots,
                             path,
                         )?;
@@ -584,9 +601,8 @@ impl Kernel {
                     removed_artifacts = plan.removed_artifacts;
                     drop(read);
                     if restricts || removed_artifacts > 0 {
-                        selected
-                            .store
-                            .with_current_reader_exclusion(&writer, || Ok(()))?;
+                        self.store
+                            .with_current_reader_exclusion(writer, || Ok(()))?;
                     }
                     Some(current)
                 } else {
@@ -602,7 +618,7 @@ impl Kernel {
                     let mut removed_eligible = 0u64;
                     for path in paths.paths {
                         let source = airk_store::roots::source_location(
-                            &selected.root_id(),
+                            &self.root_id(),
                             &state.configuration.roots,
                             &path,
                         )?;
@@ -673,8 +689,8 @@ impl Kernel {
                         .collect();
                     if let Some(change) = crate::current::enrichment::trim_work_resource(
                         &read,
-                        &selected.store,
-                        &writer,
+                        &self.store,
+                        writer,
                         &reservation,
                         &removed,
                         state
@@ -687,8 +703,8 @@ impl Kernel {
                     }
                     if let Some(change) = crate::current::progress::trim_work_resource(
                         &read,
-                        &selected.store,
-                        &writer,
+                        &self.store,
+                        writer,
                         &reservation,
                         state
                             .counts
@@ -701,19 +717,17 @@ impl Kernel {
                     drop(read);
                     let publish = || {
                         crate::current::CurrentUpdater {
-                            store: &selected.store,
+                            store: &self.store,
                             quota: &quota,
                             scope: &scope,
-                            writer: &writer,
+                            writer,
                             reservation: &reservation,
                             configuration: Some(&configuration),
                         }
                         .apply_with_resources(&changes, None, &resources)
                     };
                     let committed = if restricts || removed_artifacts > 0 {
-                        selected
-                            .store
-                            .with_current_reader_exclusion(&writer, publish)?
+                        self.store.with_current_reader_exclusion(writer, publish)?
                     } else {
                         publish()?
                     };
@@ -753,27 +767,28 @@ impl Kernel {
             }
             state.retained_policy_unknown = false;
         }
-        drop(writer);
-        // The write phase pinned this slot against replacement. Cleanup below
-        // acquires its own selection+writer before dropping its selection to
-        // upgrade the object gate. Retaining our write-phase pin would prevent
-        // that upgrade forever. Other callers' selections remain untouched.
-        drop(selected.service_selection.take());
+        Ok(capsule)
+    }
+
+    fn finish_source_policy_cleanup(
+        &self,
+        mut capsule: PolicyCapsule,
+    ) -> Result<SourcePolicyApplyReport> {
         let report = capsule
             .application
             .as_mut()
             .expect("saved policy removal receipt");
         if report.physical_cleanup_pending {
             let cleanup = if report.no_index {
-                if selected.service_collection.is_some() {
-                    selected.retire_service_incarnations().map(|cleanup| {
+                if self.service_collection.is_some() {
+                    self.retire_service_incarnations().map(|cleanup| {
                         (u64::from(cleanup.removed_files), None, cleanup.pending > 0)
                     })
                 } else {
                     Ok((0, Some(0), false))
                 }
-            } else if selected.service_collection.is_some() {
-                selected.maintain_service_collection().map(|cleanup| {
+            } else if self.service_collection.is_some() {
+                self.maintain_service_collection().map(|cleanup| {
                     (
                         u64::from(cleanup.removed_files),
                         None,
@@ -781,7 +796,7 @@ impl Kernel {
                     )
                 })
             } else {
-                selected.maintain_current().map(|cleanup| {
+                self.maintain_current().map(|cleanup| {
                     (
                         cleanup.removed_files as u64,
                         Some(cleanup.removed_bytes),
@@ -879,6 +894,13 @@ mod tests {
     }
 
     fn fixture(index: bool) -> Result<(tempfile::TempDir, Kernel, SourcePolicy)> {
+        policy_fixture(index, false)
+    }
+
+    fn policy_fixture(
+        index: bool,
+        service: bool,
+    ) -> Result<(tempfile::TempDir, Kernel, SourcePolicy)> {
         let owner = crate::unlinked_tempdir()?;
         let root = owner.path().join("source");
         let data = owner.path().join("data");
@@ -889,7 +911,11 @@ mod tests {
             "pub struct PrivateFixture;\n",
         )?;
         std::fs::write(root.join("public.rs"), "pub struct PublicFixture;\n")?;
-        let kernel = Kernel::open(&root, Some(data))?;
+        let kernel = if service {
+            Kernel::open_service_collection(&root, Some(data), "default")?
+        } else {
+            Kernel::open(&root, Some(data))?
+        };
         kernel.configure_vectors(false)?;
         if index {
             kernel.index()?;
@@ -1199,11 +1225,7 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn publication_before_receipt_crash_recovers_exact_planned_removal_accounting() -> Result<()> {
-        let (_owner, kernel, policy) = fixture(true)?;
-        let operation = Incarnation::from_bytes([9; 16]);
-        let report = kernel.apply_source_policy(&policy, operation)?;
+    fn lose_policy_application_receipt(kernel: &Kernel) -> Result<()> {
         let mut runtime = kernel.source_policy.lock().unwrap();
         let mut capsule = runtime.capsule.clone().unwrap();
         assert!(capsule.planned_removal.is_some());
@@ -1216,6 +1238,108 @@ mod tests {
         )?;
         runtime.capsule = Some(capsule);
         drop(runtime);
+        Ok(())
+    }
+
+    #[test]
+    fn service_policy_apply_and_both_replays_wait_for_external_slot_readers() -> Result<()> {
+        use airk_core::service_configuration::{ConfigurationRequest, ProjectConfiguration};
+        use airk_store::current::CurrentGateContention;
+
+        let (_owner, kernel, policy) = policy_fixture(true, true)?;
+        let operation_id = Incarnation::from_bytes([23; 16]);
+        let collection = kernel.service_collection.as_ref().unwrap();
+        let apply = || -> Result<SourcePolicyApplyReport> {
+            let observed = kernel.inspect_service(policy.owner_binding)?;
+            let request = ConfigurationRequest {
+                prepare: false,
+                incarnation: observed.incarnation,
+                settings: observed
+                    .settings_digest
+                    .context("fixture settings missing")?,
+                configuration: ProjectConfiguration::ApplySourcePolicy {
+                    policy: Box::new(policy.clone()),
+                    operation_id,
+                },
+            };
+            let result = kernel.configure_service_project(policy.owner_binding, &request)?;
+            Ok(serde_json::from_value(result)?)
+        };
+        let apply_with_reader = |has_private_content: bool| -> Result<SourcePolicyApplyReport> {
+            let external = collection.select()?;
+            let scope = external
+                .store
+                .current_scope(&kernel.root_id(), &kernel.collection)?
+                .context("fixture scope missing")?;
+            let held = external.store.current_read(&scope)?;
+            let before = held.token()?;
+            assert_eq!(
+                held.artifact("blocked/private.rs")?.is_some(),
+                has_private_content
+            );
+
+            let error = apply().unwrap_err();
+            assert!(
+                matches!(
+                    error.downcast_ref::<CurrentGateContention>(),
+                    Some(CurrentGateContention::Readers)
+                ),
+                "{error:#}"
+            );
+            assert!(
+                matches!(
+                    error.downcast_ref::<std::fs::TryLockError>(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ),
+                "{error:#}"
+            );
+            assert_eq!(held.token()?, before);
+            assert_eq!(
+                held.artifact("blocked/private.rs")?.is_some(),
+                has_private_content
+            );
+            drop(held);
+            drop(external);
+
+            let report = apply()?;
+            assert_eq!(report.removed_artifacts, 1);
+            let fresh = kernel.refresh_service_snapshot()?.current_reader()?;
+            assert!(
+                fresh
+                    .artifact("blocked/private.rs")
+                    .unwrap_err()
+                    .is::<airk_core::scoped_reads::ScopeReadRefused>()
+            );
+            assert!(fresh.artifact("public.rs")?.is_some());
+            let error = kernel
+                .read_file("blocked/private.rs", 1, 1, 4096)
+                .unwrap_err();
+            assert!(
+                error.is::<airk_core::scoped_reads::ScopeReadRefused>(),
+                "{error:#}"
+            );
+            Ok(report)
+        };
+
+        let live = apply_with_reader(true)?;
+        lose_policy_application_receipt(&kernel)?;
+        let recovered = apply_with_reader(false)?;
+        assert_eq!(recovered.removal_publication, live.removal_publication);
+        let replayed = apply_with_reader(false)?;
+        assert_eq!(replayed.removal_publication, live.removal_publication);
+        assert_eq!(
+            std::fs::read(kernel.root.join("blocked/private.rs"))?,
+            b"pub struct PrivateFixture;\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn publication_before_receipt_crash_recovers_exact_planned_removal_accounting() -> Result<()> {
+        let (_owner, kernel, policy) = fixture(true)?;
+        let operation = Incarnation::from_bytes([9; 16]);
+        let report = kernel.apply_source_policy(&policy, operation)?;
+        lose_policy_application_receipt(&kernel)?;
         assert!(kernel.current_reader().is_err());
         let recovered = kernel.apply_source_policy(&policy, operation)?;
         assert_eq!(recovered.removed_artifacts, report.removed_artifacts);

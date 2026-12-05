@@ -1347,11 +1347,14 @@ fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_r
     fs::write(&orphan, b"owned abandoned model capture")?;
     let policy = policy(&kernel, "private.md", PathScope::Exact)?;
     let operation = Incarnation::from_bytes([103; 16]);
-    let pending = kernel.apply_source_policy(&policy, operation)?;
-    assert!(pending.physical_cleanup_pending);
-    assert!(
-        pending.cleanup_error.is_none(),
-        "a genuine external pin defers cleanup without an I/O error"
+    let blocked = kernel.apply_source_policy(&policy, operation).unwrap_err();
+    assert!(matches!(
+        blocked.downcast_ref::<airk_store::current::CurrentGateContention>(),
+        Some(airk_store::current::CurrentGateContention::Readers)
+    ));
+    assert_eq!(
+        kernel.source_policy_observation()?.unwrap()["removal_pending"],
+        true
     );
     assert!(orphan.exists());
     drop(external);

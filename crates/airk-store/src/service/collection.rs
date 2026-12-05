@@ -926,22 +926,32 @@ impl Collection {
     pub fn selected_store(&self) -> Result<FileStore> {
         Ok(self.select()?.store)
     }
-    /// Pin the active slot with replacement ownership and its writer, then
-    /// release our selection's shared object lease before attempting cleanup.
-    /// Other selections/readers still defer deletion through that same gate.
-    pub fn reclaim_current_objects(
+    /// Pin the exact active slot with replacement ownership and its writer.
+    /// Release this operation's shared selection before calling the operation,
+    /// so it can take the exclusive reader gate. Other readers retain theirs.
+    pub fn with_selected_writer<T>(
         &self,
-        limit: usize,
-    ) -> Result<crate::current::maintenance::ReclamationReport> {
+        operation: impl FnOnce(&FileStore, &crate::WriterLock) -> Result<T>,
+    ) -> Result<T> {
         let _replacement = acquire_file(&self.directory, "replacement.lock")?;
         let selection = self.select()?;
         let store = selection.store.clone();
         let writer = store.lock()?;
         drop(selection);
-        let Some(scope) = store.current_scope(&self.owner.root, &self.owner.collection)? else {
-            return Ok(Default::default());
-        };
-        store.reclaim_current_objects_with_limit(&writer, &scope, limit)
+        operation(&store, &writer)
+    }
+
+    /// Other selections/readers can defer deletion through the slot's gate.
+    pub fn reclaim_current_objects(
+        &self,
+        limit: usize,
+    ) -> Result<crate::current::maintenance::ReclamationReport> {
+        self.with_selected_writer(|store, writer| {
+            let Some(scope) = store.current_scope(&self.owner.root, &self.owner.collection)? else {
+                return Ok(Default::default());
+            };
+            store.reclaim_current_objects_with_limit(writer, &scope, limit)
+        })
     }
     pub fn completed_rebuild(&self, job: Sha256Digest) -> Result<bool> {
         let _lock = manifest_lock(&self.directory)?;
