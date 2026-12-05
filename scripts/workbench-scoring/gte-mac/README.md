@@ -55,3 +55,26 @@ The probe target links the static WebGPU provider and its transitive CMake
 closure into an independent executable. CMake verifies that Metal is the
 only Dawn backend. Retain the cache and Ninja file hashes, build log, probe
 executable hash and JSON observations with the source identity.
+
+## Unsigned macOS packaging candidates
+
+Use the tested macOS runtime and the unsigned native archive made by
+`scripts/package-native.py`. The packaging-only fallback uses the DMG
+owner's staging and mounted-payload verifier and the portable owner's
+inventory and archive routines. Both output names include `UNSIGNED`.
+Setup requires the Developer ID signature on both paths.
+
+```sh
+python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py dmg \
+  --target aarch64-apple-darwin --runtime-dir "$runtime" \
+  --native-dir "$native_publish" --output artifacts/gte-mac-unsigned-dmg
+python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py portable \
+  --target aarch64-apple-darwin --runtime-dir "$runtime" \
+  --native-dir "$native_publish" --vsix-dir "$universal_vsix" \
+  --output artifacts/gte-mac-unsigned-portable
+```
+
+Use a fresh private output directory on the verified Mac. Current portable
+archives need the matching universal VSIX for the selected channel. Each
+output's `unsigned-candidate.json` records the artifact identity, complete
+inventory, and unsigned and unnotarized status.

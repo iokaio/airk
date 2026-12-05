@@ -2148,3 +2148,11 @@ The macOS configuration reused the existing Dawn archive and patch pins.
 Dawn required the pinned SPIR-V headers during configuration with Vulkan
 disabled. The corrected configure passed. The link, FP16 placement, parity,
 packaging and installed journeys remain unqualified.
+
+The Neo has the pinned Developer ID certificate, but its signing keychain
+is locked and the SSH session cannot retrieve the unlock item without
+interaction. The private unsigned packaging adapter uses the existing DMG
+and portable validators. The signed Mac package owners still require Apple
+trust. The portable catalog requires a matching universal VSIX. Both Mac
+setup paths use the fixed passwd-home install pointer. The current private
+I4 setup seam is Windows-only.
