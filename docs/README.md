@@ -6,7 +6,7 @@ Agent work follows the [standing rules](../AGENTS.md) and mandatory [current ass
 
 See the [Workbench scoring contract](Workbench-v2/scoring-contract.md) and the [build tooling](../scripts/README.md) for the current model and native artifacts.
 
-**Current source version: 1.8.215.** The service and extension share the Workbench candidate version. [Source candidate](releases/release-1.8.215.md)
+**Current source version: 1.8.216.** The service and extension share the Workbench candidate version. [Source candidate](releases/release-1.8.216.md)
 
 The [shared Bearing activation contract](../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation) describes request recognition and session evidence verification for case authors. The [pilot task set](Bearing/analysis/pilot-task-set.md) summarizes the twelve tasks built for the [revised plan](Bearing/revised-impl-plan.md)'s pilot; their texts, solutions and checks are private.
 

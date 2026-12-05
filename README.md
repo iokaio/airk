@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-**Current source version: 1.8.215.** This Workbench candidate bundles the gte scorer for offline Search and Screen context ranking. Both settings default on. This candidate uses CPU on every platform. [Source candidate](docs/releases/release-1.8.215.md)
+**Current source version: 1.8.216.** This Workbench candidate bundles the gte scorer for offline Search and Screen context ranking. Both settings default on. This candidate uses CPU on every platform. [Source candidate](docs/releases/release-1.8.216.md)
 
 **Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. Use `read_document` for indexed Word, Excel and PDF text with original locators. `trail_query` and `read_work` read the Workbench trail and saved records. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 
