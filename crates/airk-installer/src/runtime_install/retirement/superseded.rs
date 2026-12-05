@@ -82,6 +82,7 @@ fn images_for(root: &Path, identity: &str, inventory: &InstallManifest) -> Resul
     airk_host::process_roles::inventory(&mut files);
     let mut images = Vec::new();
     for name in [
+        inventory.service_path(),
         main_name(),
         helper_name(),
         MAC_LAUNCHER_IMAGE,
@@ -143,7 +144,10 @@ fn inspection_inventory(root: &Path, identity: &str) -> Result<InstallManifest> 
             "changed retained retirement manifest"
         );
         let inventory: InstallManifest = serde_json::from_slice(&raw)?;
-        ensure!(inventory.schema == 1, "invalid retirement manifest schema");
+        ensure!(
+            matches!(inventory.schema, 1 | SPLIT_INSTALL_MANIFEST_SCHEMA),
+            "invalid retirement manifest schema"
+        );
         Ok(inventory)
     } else {
         Ok(owned_inventory(root, identity)?.2)
@@ -214,7 +218,10 @@ fn validate(root: &Path, intent: &Intent, expected: &str) -> Result<()> {
             "crossed superseded manifest"
         );
         let mut manifest: InstallManifest = serde_json::from_str(raw)?;
-        ensure!(manifest.schema == 1, "invalid superseded manifest schema");
+        ensure!(
+            matches!(manifest.schema, 1 | SPLIT_INSTALL_MANIFEST_SCHEMA),
+            "invalid superseded manifest schema"
+        );
         canonical_images.extend(images_for(root, identity, &manifest)?);
         airk_host::process_roles::inventory(&mut manifest.files);
         for (name, hash) in manifest.files {

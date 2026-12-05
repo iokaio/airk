@@ -1826,3 +1826,21 @@ instance-bound teardown in `33dd2bc2a`, the CLI refusal wire projection
 in `540f6e00e`, authenticated plan accounting in `f1cff413c`, and the
 redacted status witnesses in `652ca8018` and `ba53d3ee3`. The candidate's
 container source custody remains marked separately in `8ee3700aa`.
+
+### 5 December 2026 — Split manifest retirement on the Mac Neo
+
+The private Mac managed-runtime journey staged the arm64 1.8.213 split
+payload, started its verified service, indexed three passages, returned
+three scored CPU search positions and completed Stop. Uninstall retained
+the original schema-2 payload inventory and then reported
+`invalid runtime retirement receipt`. The private fixture and source data
+remained available. The per-user install pointer remained absent. The
+receipts are in `~/airk-builds/gte-mac-20261205/phase2/evidence/warm-managed-journey-imports`.
+
+Runtime uninstall, pending-stage recovery and superseded retirement now
+admit the same schema-1 and split install manifests as native staging.
+The retire and uninstall process rosters include the split service and CLI
+images. File count, path and digest validation still apply. The regressions
+stage and uninstall an inert split pair through the existing verifier
+injection and preserve a digest-matched retirement receipt with an unknown
+manifest schema.

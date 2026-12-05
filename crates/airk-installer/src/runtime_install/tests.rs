@@ -705,6 +705,72 @@ async fn unlisted_installed_payload_files_block_execution_but_preserve_resumable
     Ok(())
 }
 
+#[tokio::test]
+async fn uninstall_retires_a_staged_split_install_manifest() -> Result<()> {
+    let owner = tempfile::tempdir()?;
+    let directory = owner.path().canonicalize()?;
+    let root = directory.join("install");
+    let source = directory.join("source");
+    local_ipc::prepare_root(&root)?;
+    local_ipc::prepare_root(&source)?;
+    let identity = split_pair_fixture(&source)?;
+    let service = split_fixture_service_name();
+    let original = fs::read(source.join(service))?;
+    let _lock = install_lock(&root)?;
+    staging::stage_locked_with_verifier(
+        &source,
+        &root,
+        &identity,
+        VerificationBasis::OrganizationDigest,
+        Some(&root),
+        RuntimeChannel::Stable,
+        (false, |image| {
+            assert!(image.ends_with(service));
+            assert_eq!(fs::read(image)?, original);
+            Ok(())
+        }),
+    )?;
+    let installed = root.join("runtimes").join(&identity);
+    let (_, _, inventory) = verify_runtime_inventory(&root, &identity)?;
+    assert_eq!(
+        inventory.schema,
+        airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+    );
+    let retire_receipt = root.join(format!("retire-{identity}.json"));
+    fs::copy(installed.join("airk-install.json"), &retire_receipt)?;
+    let images = retirement::superseded_images(&root, &"f".repeat(64))?;
+    assert_eq!(images.len(), 2);
+    assert!(
+        images
+            .iter()
+            .any(|image| image["path"] == serde_json::json!(installed.join(service)))
+    );
+    let result = retirement::uninstall(&root).await?;
+    assert_eq!(result["uninstalled"], true);
+    assert!(!installed.exists());
+    assert!(!retire_receipt.exists());
+    assert_eq!(fs::read(source.join(service))?, original);
+    Ok(())
+}
+
+#[test]
+fn retirement_rejects_unknown_install_manifest_schema_and_preserves_receipt() -> Result<()> {
+    let (_owner, root, current) = unselected_fixture()?;
+    let installed = root.join("runtimes").join(current);
+    let mut inventory: InstallManifest =
+        serde_json::from_slice(&fs::read(installed.join("airk-install.json"))?)?;
+    inventory.schema = u32::MAX;
+    let bytes = serde_json::to_vec(&inventory)?;
+    let identity = format!("{:x}", Sha256::digest(&bytes));
+    let receipt = root.join(format!("retire-{identity}.json"));
+    fs::write(&receipt, &bytes)?;
+    let failure = retirement::remove(&root, &identity).unwrap_err();
+    assert_eq!(failure.to_string(), "invalid runtime retirement receipt");
+    assert_eq!(fs::read(receipt)?, bytes);
+    assert!(installed.join(main_name()).is_file());
+    Ok(())
+}
+
 #[test]
 fn retirement_preflights_receipts_and_resumes_after_the_payload_directory_is_gone() -> Result<()> {
     let (_owner, root, identity) = unselected_fixture()?;

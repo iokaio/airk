@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resumable, inventory-proven removal. Never recursively deletes an installation or indexes.
 use super::*;
+use airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA;
 use std::collections::BTreeSet;
 
 fn present(path: &Path) -> Result<bool> {
@@ -464,7 +465,8 @@ fn validated_inventory(root: &Path, identity: &str) -> Result<InstallManifest> {
     );
     let inventory: InstallManifest = serde_json::from_slice(&bytes)?;
     ensure!(
-        inventory.schema == 1 && inventory.files.len() <= MAX_FILES,
+        matches!(inventory.schema, 1 | SPLIT_INSTALL_MANIFEST_SCHEMA)
+            && inventory.files.len() <= MAX_FILES,
         "invalid runtime retirement receipt"
     );
     for (name, hash) in &inventory.files {
@@ -568,13 +570,15 @@ fn remove_with(root: &Path, identity: &str, perform: bool) -> Result<()> {
         return Ok(());
     }
     // Executing Windows images fail before legal/metadata files are touched.
-    let mut names = vec![main_name(), helper_name()];
+    let service = inventory.service_path();
+    let mut names = vec![service, main_name(), helper_name()];
+    names.dedup();
     names.extend(
         inventory
             .files
             .keys()
             .map(String::as_str)
-            .filter(|name| *name != main_name() && *name != helper_name()),
+            .filter(|name| *name != service && *name != main_name() && *name != helper_name()),
     );
     for name in names {
         let file = payload_path(&directory, name)?;
@@ -639,6 +643,7 @@ fn uninstall_process_paths(root: &Path, runtimes: &[String]) -> Result<Vec<PathB
         let mut inventory = validated_inventory(root, identity)?;
         airk_host::process_roles::inventory(&mut inventory.files);
         for name in [
+            inventory.service_path(),
             main_name(),
             helper_name(),
             MAC_LAUNCHER_IMAGE,
@@ -647,7 +652,7 @@ fn uninstall_process_paths(root: &Path, runtimes: &[String]) -> Result<Vec<PathB
             airk_host::process_roles::Role::Source.name(),
         ] {
             let image = directory.join(name);
-            if !present(&image)? {
+            if paths.contains(&image) || !present(&image)? {
                 continue;
             }
             safe_file(&image)?;

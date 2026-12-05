@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Durable bounded offline staging. No immutable payload or unknown file is overwritten.
 use super::*;
+use airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA;
 use std::collections::BTreeSet;
 
 const MAX_INTENT: u64 = MAX_MANIFEST * 8 + 16_384;
@@ -57,7 +58,7 @@ impl StageIntent {
         );
         let inventory: InstallManifest = serde_json::from_str(&value.manifest_json)?;
         ensure!(
-            inventory.schema == 1
+            matches!(inventory.schema, 1 | SPLIT_INSTALL_MANIFEST_SCHEMA)
                 && (4..=MAX_FILES).contains(&inventory.files.len())
                 && inventory.version == value.approval.version
                 && inventory.files.len() == value.lengths.len(),
