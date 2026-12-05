@@ -30,6 +30,18 @@ preserve referenced assets and omits shared models. Explicit maintenance
 defers while a reader is pinned. Publication remains committed if the
 post-commit sweep fails, with the failure in `maintenance_error`.
 
+## Plain-owner administrative observation
+
+Relocation reads the committed plain scope and roots under its existing
+root and writer exclusion. The scope must match the owner header and
+collection directory. Both saved and published roots still block a
+relocation that would place source inside the data roots. A collection
+with only the retired current database returns `IncompatibleIndex`.
+
+Native integrity admission and recovery recognize a plain selection
+before choosing a database reader. They preserve the existing strict-read
+boundary when the private native capability is unavailable.
+
 ## Graph update proof-cache bound (22 November 2026)
 
 The update-local base-proof cache in `graph.rs` is bounded only by its

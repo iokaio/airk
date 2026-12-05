@@ -128,7 +128,6 @@ impl LockedPublication {
     }
 }
 enum NativeObservation {
-    FirstAdmission,
     ExistingOwner,
     Recovery,
 }
@@ -160,8 +159,7 @@ impl IntegrityOwner<'_> {
             root_id[0] == selected_id[0],
             "native selected directory crosses volume boundary"
         );
-        let plain = matches!(observation, NativeObservation::FirstAdmission)
-            && selection.store.plain_index_present()?;
+        let plain = selection.store.plain_index_present()?;
         let head = if plain {
             ensure!(
                 !directory.join("current.sqlite3").try_exists()?,
@@ -283,11 +281,7 @@ impl Collection {
         {
             return Err(anyhow::Error::new(NativeOwnerRecoveryRequired));
         }
-        let locked = owner.locked_native_inner(if previous.is_some() {
-            NativeObservation::ExistingOwner
-        } else {
-            NativeObservation::FirstAdmission
-        })?;
+        let locked = owner.locked_native()?;
         let root = digest(b"native-root/1", &locked.root.id()?)?;
         let selected = digest(b"native-selected/1", &locked.selected.id()?)?;
         let token = locked.head.token()?;

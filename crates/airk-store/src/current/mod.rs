@@ -342,38 +342,28 @@ pub(crate) fn decode_head(bytes: &[u8], scope: &CurrentScope) -> Result<CurrentH
     Ok(head)
 }
 
-/// Relocation owns the exclusive root lifecycle lock, so it must not acquire a
-/// second shared lifecycle lease. Pending transactions must recover first.
+/// Relocation already holds the exclusive root lifecycle lock. Read the
+/// committed plain snapshot without acquiring another lifecycle lease.
 pub(crate) fn frozen_roots(
     directory: &std::path::Path,
 ) -> Result<std::collections::BTreeMap<String, String>> {
     use anyhow::Context;
+    let store = crate::FileStore::new(directory);
+    ensure!(!store.plain_old_format()?, crate::index::IncompatibleIndex);
     let scope = database::owned_scope(directory)?;
-    let capacity = database::check_owner(directory, &scope)?;
+    let path = directory.join(crate::index::DATABASE_FILE);
+    ensure!(path.try_exists()?, "current relocation index missing");
+    crate::managed_collection::reject_file_aliases(&path, &std::fs::symlink_metadata(&path)?)?;
+    let read = store.plain_read()?;
     ensure!(
-        std::fs::metadata(directory.join("current.sqlite3"))?.len() <= capacity,
-        "current relocation capacity mismatch"
+        store.collection_id()? == scope.collection
+            && read.scope() == &scope
+            && read.reader().meta(plain::SCOPE_KEY)? == Some(serde_json::to_vec(&scope)?),
+        "foreign or noncanonical current head"
     );
-    let connection = database::open_reader(&directory.join("current.sqlite3"))?;
-    let (phase, bytes): (String, Vec<u8>) = connection.query_row(
-        "SELECT phase,head FROM current_state WHERE id=1 AND length(head)<=65536",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    ensure!(
-        phase == "ready",
-        "recover the current index before relocation"
-    );
-    let head = decode_head(&bytes, &scope)?;
-    journal::committed_lexical_manifest(&connection, &head)?;
-    let bytes = map::get(
-        &connection,
-        &scope,
-        head.artifact_root,
-        map::key(&scope, map::MapDomain::Metadata, b"collection")?,
-    )?
-    .context("current relocation configuration missing")?;
-    let state = collection::CollectionState::decode(&bytes)?;
+    let state = read
+        .collection_state()?
+        .context("current relocation configuration missing")?;
     let mut roots = crate::roots::RootConfig::load(directory, &scope.root)?.roots;
     roots.insert(String::new(), scope.root);
     for (alias, path) in state.configuration.roots {
