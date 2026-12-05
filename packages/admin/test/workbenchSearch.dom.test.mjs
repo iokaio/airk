@@ -1388,9 +1388,9 @@ test('Admin Records and Local scoring admit only service reads until a project i
       : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
         items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
       : operation === 'workbench.scoring_status' ? { scoring: {
-        schema: 'airk.workbench.scoring-status/2', search_enabled: false, screen_context_enabled: false,
+        schema: 'airk.workbench.scoring-status/2', search_enabled: true, screen_context_enabled: true,
         model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-      catalog_sha256: 'c'.repeat(64),
+        catalog_sha256: 'c'.repeat(64),
         verification: 'verified', active_route: { backend: 'cpu', vendor: 'other', availability: 'unverified' },
         configuration_revision: 'absent', target: 'x86_64-pc-windows-msvc', ordinary_retrieval: true,
       } }
@@ -1419,8 +1419,10 @@ test('Admin Records and Local scoring admit only service reads until a project i
   calls.length = 0;
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
   const options = projectBase + '/workbench/search#local-scoring';
-  await browser.observed(link(options) + ' && [...document.querySelectorAll("dt")].some(term => term.innerText === "Search reranking" && term.nextElementSibling?.innerText === "off (default on)")');
+  await browser.observed(link(options) + ' && document.querySelector("dl.admin-scoring")');
   const facts = await browser.evaluate('Object.fromEntries([...document.querySelectorAll("dl.admin-scoring dt")].map(term=>[term.innerText, term.nextElementSibling.innerText]))');
+  assert.equal(facts['Search reranking'], 'on (default on)');
+  assert.equal(facts['Screen context selection'], 'on (default on)');
   assert.equal(facts['Active route'], 'CPU');
   assert.equal(facts.Verification, "Verified: matches this build's fingerprints");
   assert.equal(facts.Revision, 'f7481e6055501a30fb19d090657df9ec1f79ab2c');
