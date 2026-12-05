@@ -84,14 +84,35 @@ fn binary() -> PathBuf {
 }
 
 fn source_fixture_owner() -> Result<SourceFixtureOwner> {
+    #[cfg(windows)]
+    use airk_process::directory::OpenedDirectory;
+
+    let temp = std::env::temp_dir();
     let parent = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE")
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
+        .unwrap_or_else(|| temp.clone());
     ensure!(
-        parent.is_absolute(),
+        temp.is_absolute() && parent.is_absolute(),
         "fixture scratch needs an absolute temporary parent"
     );
+    #[cfg(windows)]
+    let _parent = OpenedDirectory::open(&parent)?;
+    let temp = temp.canonicalize()?;
+    #[cfg(windows)]
+    {
+        use airk_process::user_folders::{KnownFolder, known_folder};
+        let approved = known_folder(KnownFolder::LocalAppData)?.join("Temp");
+        let _approved = OpenedDirectory::open(&approved)?;
+        ensure!(
+            temp.starts_with(approved.canonicalize()?),
+            "fixture temporary area is outside the user's native Windows Temp"
+        );
+    }
     let parent = parent.canonicalize()?;
+    ensure!(
+        parent.starts_with(&temp),
+        "fixture scratch is outside the approved host temporary directory"
+    );
     for ancestor in parent.ancestors() {
         let marker = ancestor.join(".git");
         match fs::symlink_metadata(&marker) {
@@ -100,12 +121,17 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
                 return Err(error).with_context(|| format!("inspect {}", marker.display()));
             }
             Ok(_) => anyhow::bail!(
-                "fixture source scratch is inside a checkout at {}; select an owned AIRK_PRIVATE_CENSUS_BASE outside it",
+                "fixture source scratch is inside a checkout at {}",
                 ancestor.display()
             ),
         }
     }
-    let _parent = airk_process::directory::OpenedDirectory::open(&parent)?;
+    for ancestor in parent.ancestors().take_while(|path| *path != temp) {
+        airk_ipc::endpoint::require_existing_root(ancestor)
+            .with_context(|| format!("inspect fixture scratch policy at {}", ancestor.display()))?;
+    }
+    #[cfg(windows)]
+    airk_ipc::endpoint::require_not_writable_by_others(&temp)?;
     #[cfg(windows)]
     let parent = Path::new(
         parent
@@ -113,28 +139,9 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
             .and_then(|path| path.strip_prefix(r"\\?\"))
             .context("fixture scratch needs a local Windows drive path")?,
     );
-    ensure!(
-        parent.is_absolute(),
-        "fixture scratch needs a local temporary parent"
-    );
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("airk-combined-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let scratch = builder.tempdir_in(parent)?;
-    let root = scratch.path().join("fixture");
-    #[cfg(windows)]
-    airk_ipc::endpoint::create_root(&root)?;
-    #[cfg(unix)]
-    airk_ipc::endpoint::prepare_root(&root)?;
-    common::reviewed::git_configuration(&root)?;
-    Ok(SourceFixtureOwner {
-        _scratch: scratch,
-        root,
-    })
+    let owner = SourceFixtureOwner::new_in(parent)?;
+    common::reviewed::git_configuration(owner.path())?;
+    Ok(owner)
 }
 
 fn fixture_candidate(base: &Path, inference: bool) -> Result<PathBuf> {
@@ -354,16 +361,7 @@ impl airk_mcp::remote::RemoteTools for SessionReads {
     }
 }
 
-struct SourceFixtureOwner {
-    _scratch: tempfile::TempDir,
-    root: PathBuf,
-}
-
-impl SourceFixtureOwner {
-    fn path(&self) -> &Path {
-        &self.root
-    }
-}
+use airk_ipc::test_support::PrivateTempDir as SourceFixtureOwner;
 
 struct Fixture {
     owner: SourceFixtureOwner,

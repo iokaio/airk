@@ -108,3 +108,18 @@ fn location_parents_accept_read_only_grants_and_refuse_write_grants() -> Result<
     assert!(refusal.contains("/remove:g *S-1-5-32-545"), "{refusal}");
     Ok(())
 }
+
+#[cfg(feature = "test-support")]
+#[test]
+fn private_test_scratch_refuses_a_foreign_writable_base_before_creation() -> Result<()> {
+    let scratch = crate::test_support::PrivateTempDir::new_in(&std::env::temp_dir())?;
+    let base = scratch.path().join("shared-test-base");
+    prepare_root(&base)?;
+    grant(&base, "*S-1-5-32-545:(OI)(CI)(M)")?;
+    let error = crate::test_support::PrivateTempDir::new_in(&base)
+        .err()
+        .context("foreign-writable scratch base was accepted")?;
+    assert!(format!("{error:#}").contains("S-1-5-32-545"), "{error:#}");
+    assert!(base.read_dir()?.next().is_none(), "scratch was created");
+    Ok(())
+}

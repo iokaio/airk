@@ -14,13 +14,15 @@ I2 reads to its private install pointer and control root. Inference cases
 also need the provisioned static ONNX Runtime and model inputs and enable
 `airk-cli/local-inference`.
 
-Source fixtures use the host temporary directory or an absolute
-`AIRK_PRIVATE_CENSUS_BASE` checked by the operator. Select an owned directory
-outside every Git checkout and use it for `TEMP` and `TMP` in campaign runs.
-The fixture checks the resolved path and refuses a checkout ancestor before
-creating any sources. Protected saved-source verification examines ancestor
-ignore controls and refuses the linked worktree's `.git` file because it
-points to a separate Git directory. Each owned fixture supplies its own Git
+Source fixtures use an owner-only directory in the host temporary area.
+Set `TEMP` and `TMP` to an approved private directory outside every Git
+checkout and under the user's native `LocalAppData/Temp` for Windows campaign
+runs. `AIRK_PRIVATE_CENSUS_BASE` can select
+that directory or an owner-only descendant. The fixture checks the resolved
+boundary, ownership, access policy and checkout ancestry before creating
+scratch. Protected saved-source verification examines ancestor ignore
+controls and refuses the linked worktree's `.git` file because it points to
+a separate Git directory. Each owned fixture supplies its own Git
 configuration and empty excludes file to the native service and its children.
 
 The Windows project-free Help case uses the disposable I4 helper and enters
