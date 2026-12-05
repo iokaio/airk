@@ -101,6 +101,16 @@ class LocalBuildTests(unittest.TestCase):
                 script = "import importlib.util; s=importlib.util.spec_from_file_location('copied',"+repr(str(root/relative))+"); m=importlib.util.module_from_spec(s); s.loader.exec_module(m)"
                 result = subprocess.run([sys.executable,"-I","-c",script],cwd=root,capture_output=True,text=True,timeout=20)
                 self.assertEqual(result.returncode,0,result.stderr)
+            clients = root / "tools/check-service-clients.py"
+            program = (
+                "import importlib.util; "
+                "spec = importlib.util.spec_from_file_location('clients', " + repr(str(clients)) + "); "
+                "module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+                "assert module.runtime_builder().split_receipts().PAIR_METADATA == 4"
+            )
+            result = subprocess.run([sys.executable, "-I", "-c", program], cwd=root,
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue((root/"crates/airk-retrieval/src/model_catalog.json").is_file())
             self.assertFalse((root/"Cargo.toml").exists())
 

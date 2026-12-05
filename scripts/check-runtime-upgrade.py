@@ -21,7 +21,12 @@ import threading
 import time
 import uuid
 
-from split_receipts import INSTALL_MANIFEST, PAIR_METADATA
+_RECEIPTS_SPEC = importlib.util.spec_from_file_location(
+    "airk_upgrade_split_receipts", Path(__file__).with_name("split_receipts.py"))
+_receipts = importlib.util.module_from_spec(_RECEIPTS_SPEC)
+_RECEIPTS_SPEC.loader.exec_module(_receipts)
+INSTALL_MANIFEST = _receipts.INSTALL_MANIFEST
+PAIR_METADATA = _receipts.PAIR_METADATA
 
 # The Darwin-only exit contract is also tested on Windows, whose signal module
 # does not expose SIGKILL. This is the native Darwin signal number, not an exit

@@ -34,7 +34,7 @@ This is a fixture-only experiment, not a way to register an arbitrary folder or 
 
 Add `--model` for the separately bounded actual embedded inference/vector checks. The complete model inventory and actual embedded-model smoke already ran in the native builder; an experiment report records what this additional run actually observed.
 
-The copied dependency closure contains only public Python sources and the pinned model catalog. It runs without the original checkout or Cargo. Its supporting modules are not a new public administrative API. To experiment with different source/scope, use native Index setup preview/apply and explicit reviewed memberships/grants; a folder path, `init`, raw registration or a URL does not provide agent authority.
+The copied dependency closure contains the checked-in harness sources, receipt contracts and pinned model policy. It runs without the original checkout or Cargo. Its supporting modules are not a new public administrative API. To experiment with different source/scope, use native Index setup preview/apply and explicit reviewed memberships/grants; a folder path, `init`, raw registration or a URL does not provide agent authority.
 
 ## Use the local developer API
 
