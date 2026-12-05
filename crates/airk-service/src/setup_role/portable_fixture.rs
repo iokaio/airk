@@ -33,7 +33,8 @@ fn check_setup_request(request: &SetupRequest) -> Result<()> {
 
 fn check_caller(fixture: &Fixture, program: &Path, removing: bool) -> Result<()> {
     ensure!(
-        std::env::current_exe()? == program.join("airksvc.exe"),
+        std::env::current_exe()?
+            == program.join(airk_core::install_record::WINDOWS_PORTABLE_EXECUTABLES.0),
         "portable I4 fixture child service executable differs"
     );
     let launcher = airk_process::client_owner::observe()?;

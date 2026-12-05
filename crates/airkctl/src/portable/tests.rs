@@ -128,7 +128,7 @@ fn expired_original_portable_request_requires_the_exact_admitted_key() {
 fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before_signature() {
     use airk_core::install_record::InstallRecord;
     let temporary = tempfile::tempdir().unwrap();
-    let program = temporary.path().canonicalize().unwrap().join("runtime");
+    let program = temporary.path().canonicalize().unwrap().join("portable");
     airk_ipc::endpoint::prepare_root(&program).unwrap();
     let cases: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/split/i4/i4_cases.json")).unwrap();
@@ -145,8 +145,14 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
         i2_contract: crate::contract::I2_CONTRACT,
         admin_inventory_sha256: record.admin_assets.inventory_sha256,
     };
-    let service = metadata.service_relative_path().unwrap();
-    let cli = metadata.cli_relative_path().unwrap();
+    let (service, cli) = match std::env::consts::OS {
+        "windows" => ("runtime/airksvc.exe", "runtime/airk.exe"),
+        "linux" => ("runtime/airksvc", "runtime/airk"),
+        _ => (
+            "runtime/AIRK.app/Contents/MacOS/airksvc",
+            "runtime/AIRK.app/Contents/MacOS/airk",
+        ),
+    };
     for (relative, bytes) in [
         (service, b"service".as_slice()),
         (cli, b"client".as_slice()),
@@ -155,7 +161,7 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
         std::fs::write(program.join(relative), bytes).unwrap();
     }
     let metadata_bytes = metadata.encode().unwrap();
-    std::fs::write(program.join("airk-runtime.json"), &metadata_bytes).unwrap();
+    std::fs::write(program.join("runtime/airk-runtime.json"), &metadata_bytes).unwrap();
     let target = match std::env::consts::OS {
         "windows" => "x86_64-pc-windows-msvc",
         "linux" => "x86_64-unknown-linux-gnu",
@@ -170,8 +176,8 @@ fn portable_full_candidate_proof_refuses_foreign_files_and_changed_images_before
     let inventory = serde_json::json!({"schema":"airk-service-payload/1","version":env!("CARGO_PKG_VERSION"),"channel":"stable","target":target,
         "executables":{"airk":service,"airkctl":cli},"admin_assets":record.admin_assets,"signing":record.signing,
         "files":{(service):{"sha256":digest(b"service"),"bytes":7},(cli):{"sha256":digest(b"client"),"bytes":6},
-            "airk-runtime.json":{"sha256":digest(&metadata_bytes),"bytes":metadata_bytes.len()}}});
-    let inventory_path = program.parent().unwrap().join(INVENTORY_FILE);
+            "runtime/airk-runtime.json":{"sha256":digest(&metadata_bytes),"bytes":metadata_bytes.len()}}});
+    let inventory_path = program.join(INVENTORY_FILE);
     std::fs::write(&inventory_path, serde_json::to_vec(&inventory).unwrap()).unwrap();
     let calls = std::cell::Cell::new(0);
     let verify = |_: &airk_core::install_record::Signing, images: &[&Path]| {

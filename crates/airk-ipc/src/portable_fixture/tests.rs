@@ -5,6 +5,25 @@ use airk_core::{
     install_record::{Acknowledgements, IndexDeletion, SETUP_OPERATION_SCHEMA, SetupOptions},
 };
 
+#[test]
+#[ignore = "prepares a fresh checked parent for the private Windows portable journey"]
+fn prepare_portable_fixture_journey_root() -> Result<()> {
+    let parent = PathBuf::from(
+        std::env::var_os("AIRK_TEST_PORTABLE_I4_PARENT")
+            .context("set AIRK_TEST_PORTABLE_I4_PARENT to a checked private directory")?,
+    );
+    let (parent, parent_pin) = user_folders::validate_i4_fixture_root(&parent, private_directory)?;
+    let leaf = OsStr::new("portable-i4");
+    let root_pin = endpoint::create_root_at(&parent_pin, leaf)?;
+    let root = parent.join(leaf);
+    mark(&root)?;
+    for name in ["install-pointer", "program", "recovery", "driver", "source"] {
+        endpoint::create_root_at(&root_pin, OsStr::new(name))?;
+    }
+    println!("{}", root.display());
+    Ok(())
+}
+
 fn private_root() -> Result<(tempfile::TempDir, PathBuf)> {
     let temporary = tempfile::tempdir()?;
     let root = temporary.path().join("portable-i4");
@@ -110,11 +129,13 @@ fn portable_fixture_unsigned_client_and_service_fail_production_signature_policy
     let fixture = Fixture::open(&root)?;
     let program = fixture.program();
     endpoint::create_root(&program)?;
+    let runtime = program.join("runtime");
+    endpoint::create_root(&runtime)?;
     for name in ["airk.exe", "airksvc.exe"] {
-        private_record::write_private(&program, name, b"MZ unsigned test bytes", 64, false)?;
+        private_record::write_private(&runtime, name, b"MZ unsigned test bytes", 64, false)?;
     }
     let refused = fixture
-        .require_client(&program.join("airk.exe"), false, &program)
+        .require_client(&runtime.join("airk.exe"), false, &program)
         .unwrap_err();
     assert!(refused.to_string().contains("signature"), "{refused:#}");
     let wrong = fixture

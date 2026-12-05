@@ -8,7 +8,7 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     install_record::{
         Acknowledgements, IndexDeletion, Locations, MAX_SETUP_OPERATION_LIFETIME_MS, OperationKind,
-        SETUP_OPERATION_SCHEMA, SetupOperation, SetupOptions, canonical,
+        PORTABLE_RUNTIME_DIR, SETUP_OPERATION_SCHEMA, SetupOperation, SetupOptions, canonical,
         payload_inventory::{INVENTORY_FILE, MAX_INVENTORY_BYTES, PayloadInventory},
     },
     runtime_metadata::{MAX_RUNTIME_METADATA_BYTES, SplitRuntimeMetadata},
@@ -231,7 +231,7 @@ fn preflight_with(
     airk_ipc::endpoint::require_private_directory_handle(root.as_file())?;
     let original = root.identity()?;
     let metadata = SplitRuntimeMetadata::decode(&bounded(
-        &program.join("airk-runtime.json"),
+        &program.join(PORTABLE_RUNTIME_DIR).join("airk-runtime.json"),
         MAX_RUNTIME_METADATA_BYTES,
     )?)?;
     metadata.validate_target(
@@ -246,10 +246,15 @@ fn preflight_with(
     );
     let bytes = bounded(inventory_path, MAX_INVENTORY_BYTES)?;
     let inventory = PayloadInventory::decode(&bytes, digest(&bytes))?;
+    let signing = inventory
+        .signing
+        .as_ref()
+        .context("portable signing claim is missing")?;
+    let (service_path, client_path) = signing.portable_executables();
     ensure!(
         inventory.version == metadata.version
-            && inventory.executables.airk == metadata.service_relative_path()?
-            && inventory.executables.airkctl == metadata.cli_relative_path()?
+            && inventory.executables.airk == service_path
+            && inventory.executables.airkctl == client_path
             && inventory.admin_assets.inventory_sha256 == metadata.admin_inventory_sha256,
         "portable inventory and C7 metadata differ"
     );
@@ -409,10 +414,7 @@ pub(crate) fn setup(options: Options) -> Result<SetupReceiptObservation, ErrorLi
             Path::new(&current.pointer.program).canonicalize().ok() == program.canonicalize().ok()
         });
         let allowed = same_program.into_iter().collect::<Vec<_>>();
-        let inventory_path = program
-            .parent()
-            .context("portable runtime parent missing")?
-            .join(INVENTORY_FILE);
+        let inventory_path = program.join(INVENTORY_FILE);
         let (inventory_bytes, inventory) = preflight(
             &program,
             &std::env::current_exe()?,

@@ -40,21 +40,22 @@ under the existing Windows, debug-build and `test-i4-fixture` gates.
 ## Acceptance
 
 1. Verify the Windows portable archive and expand it under the admitted
-   fixture. Place the original runtime bytes at `<root>/program` and keep
-   `payload-inventory.json` beside it.
+   fixture. Place the whole archive at `<root>/program`, including its
+   `runtime/`, `models/` and `payload-inventory.json`.
 2. Run native portable setup, then start the service on demand. Capture
    the private pointer, native operation and inventory digests, service
    identity and one Search result with an observed successful INT8
    rerank. Use private source fixtures and local inference.
-3. Stop and settle the owned service before replacement. Exercise the
-   Workbench clean break with the current CLI's explicit purge consent.
-   Preserve the receipt and use the second verified archive only after
-   the first removal settles. Show the changed install ID, empty catalog
-   before indexing and the source fixture's unchanged bytes. Record the
-   keep-data case as unexercised while the CLI requires purge.
-4. Remove the successor through native uninstall and verify its processes,
-   program and pointer settle. Use a distinct explicit purge case to
-   verify consent and retain the source fixture.
+3. Stop and settle the owned service. Run `service uninstall --yes`.
+   Verify that the program and pointer settle and that the data, state
+   and source bytes remain. Re-extract the same verified archive and
+   repeat setup with the kept roots. Require the clean-break refusal for
+   nonempty roots and verify the original bytes again.
+4. Install into fresh private roots. Verify a changed install ID and an
+   empty catalog. Populate it, then remove it with
+   `service uninstall --yes --purge-indexes`. Verify the program, pointer
+   and owned processes settle, the index data is removed and the source
+   fixture remains.
 5. Exercise refusals for a changed inventory, redirected root, real
    pointer, foreign operation, incompatible installer route and an
    OS execution denial. Preserve the operation's original private
@@ -69,4 +70,35 @@ and start use the installed signed client. Before uninstall, the harness
 places a byte-identical signed client at `driver/airk.exe` and invokes it
 with the same fixture selector. This lets the native removal child
 observe its living launcher without keeping the program copy open.
-The integrated signed pair and completed journey remain pending.
+
+## Preparing the build and fixture
+
+Use a checked same-user PowerShell shell and fresh, owner-private output
+parents. Supply the verified static ORT, embedded MiniLM and sealed Admin
+inputs used by the native builder. The fixture builder enables the same
+local inference and the Windows debug test feature, then runs the canonical
+runtime staging and smoke checks. [Checked Windows execution](../../CONTRIBUTING.md#checked-windows-execution)
+
+```powershell
+python -B scripts/build-portable-i4-fixture.py --destination <new-runtime> --staging-parent <checked-private-staging-parent> --admin-inventory <sealed-admin-inventory>
+python -B scripts/sign-native.py --target x86_64-pc-windows-msvc --runtime-dir <new-runtime> --local-artifact-signing --output <new-signing-output>
+```
+
+Keep the private build below `artifacts/portable-i4-fixture/` and package
+the local signing output with `package-native.py --local-artifact-signing`
+and `package-portable.py`. Retain both file digests and RFC 3161 signing
+timestamps with the fixture receipt. These artifacts are for the disposable
+journey. Use the release workflow to produce distribution artifacts.
+
+Set `AIRK_TEST_PORTABLE_I4_PARENT` to a fresh, verified owner-private parent.
+Prepare its `portable-i4` child and marker through the existing test gate.
+
+```powershell
+cargo nextest run --profile ci -p airk-ipc --lib --locked --offline --timings --features test-i4-fixture --run-ignored only -E 'test(=portable_fixture::tests::prepare_portable_fixture_journey_root)'
+```
+
+Verify the portable archive through its paired native receipt and manifest.
+Extract the entire archive into `program`, including its inventory. Invoke
+`program/runtime/airk.exe` with
+`--fixture-i4-root <absolute portable-i4>` on each test command. Use the
+ordinary portable setup, service and evidence options after that selector.

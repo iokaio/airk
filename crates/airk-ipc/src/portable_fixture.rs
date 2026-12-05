@@ -3,6 +3,7 @@
 use crate::{endpoint, private_record};
 use airk_core::install_record::{
     InstallRecord, Installer, Locations, OperationKind, SetupOperation,
+    WINDOWS_PORTABLE_EXECUTABLES,
     setup_recovery::active::{ActiveSetup, Target},
 };
 use airk_process::{
@@ -142,8 +143,8 @@ impl Fixture {
         self.require_locations(&record.locations)?;
         ensure!(
             record.installed_by.installer == Installer::Portable
-                && record.executables.airk.path == "airksvc.exe"
-                && record.executables.airkctl.path == "airk.exe",
+                && record.executables.airk.path == WINDOWS_PORTABLE_EXECUTABLES.0
+                && record.executables.airkctl.path == WINDOWS_PORTABLE_EXECUTABLES.1,
             "portable I4 fixture refuses nonportable registration or image paths"
         );
         Ok(())
@@ -219,7 +220,7 @@ impl Fixture {
 
     /// The actual calling process must be the signed CLI at its declared fixture location.
     pub fn require_client(&self, actual: &Path, removal: bool, program: &Path) -> Result<()> {
-        let program_client = program.join("airk.exe");
+        let program_client = program.join(WINDOWS_PORTABLE_EXECUTABLES.1);
         let client = if removal {
             self.driver()
         } else {
@@ -230,7 +231,7 @@ impl Fixture {
             actual == client && identity(&file)? == identity(&private_image(actual)?)?,
             "portable I4 fixture caller executable differs"
         );
-        let service = program.join("airksvc.exe");
+        let service = program.join(WINDOWS_PORTABLE_EXECUTABLES.0);
         let service_file = private_image(&service)?;
         let program_file = private_image(&program_client)?;
         if removal {

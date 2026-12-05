@@ -708,10 +708,11 @@ cargo test -p airkctl --lib cli::session::tests --locked
 ```
 
 
-`service setup --portable --program <absolute-runtime>` is an explicit offline
+`service setup --portable --program <absolute-archive-root>` is an explicit offline
 setup operation. Optional `--data`, `--state`, `--cache`, and `--logs` select the
 native operation locations. A portable repair or upgrade retains the four
 existing data roots and accepts `--skip-path-alias-check` on a new request.
+Decision 75 locates the native pair under the archive's `runtime/` directory.
 The native receipt records the explicit choice. The CLI requires an existing
 predecessor to have portable ownership.
 The front door validates the full C7 candidate, current I1/I2 versions, the raw
@@ -727,7 +728,7 @@ existing generated `SetupReceiptObservation` for the exact operation after full
 I4 discovery and successful receipt observation. Failure retains and reports the
 original private request; the command does not reconstruct a new operation.
 
-Portable relocation may select a newly extracted approved runtime while keeping
+Portable relocation may select a newly extracted approved archive root while keeping
 the four original data roots; native setup waits only prior-program sessions,
 so it does not wait for its own CLI in the new runtime. Full native invocation
 has the operation's bounded ten-minute lifetime allowance (the native drain
