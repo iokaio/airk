@@ -251,11 +251,30 @@ their original identities. [Decisions 9 and 10](decisions.md) ·
 | Removed live test identities | Retired behavior | Surviving checks |
 | --- | --- | --- |
 | `bearing_adversarial` cases C1–C10 and N1–N42, plus `harness_expects_only_the_switch_detector`, `harness_waits_for_the_probe_to_confirm`, `harness_probe_wait_fails_at_its_deadline` and `history_commit_references_resolve_to_full_shas` | Prompt-detector selection and positive controls for automatic hook additions. The four harness cases applied only to that suite. | `legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail` checks legacy prompt and hook requests. The explicit session map, covering tests and Related retain their own native admission checks. |
-| `bearing_replay` and its fourteen tests under `tests/bearing/{fixture/history,replay}` | Grading additions in active sessions, including historical source materialization and private study result handling. | The replay and its helper tests remain readable through the preserved revision. Live tests continue to check scoped recording and source custody. |
+| `bearing_replay` and its fourteen support tests listed below | Grading additions in active sessions, including historical source materialization and private study result handling. | The replay and its helper tests remain readable through the preserved revision. Live tests continue to check scoped recording and source custody. |
 | `failure_link_native_replay` and `failure_link_native_replay_proves_a_rebuild_and_rejects_cached_code` | Rendering a test-to-edit link or its shadow trace from an observed test failure. | The remaining receipt tests check typed command outcomes, stale instance refusal, wrong-image refusal and silence for unbound events. |
+
+The history and replay support tests were specific to the archived runner.
+The shared HTTP, I4 and registry ownership tests still run in the active
+integration binaries.
+
+| Archive area | Removed support tests |
+| --- | --- |
+| Historical fixture materialization | `materializes_pinned_tag_and_branch_with_only_declared_worktree_files`, `missing_ref_fails_and_names_the_ref`, `public_n32_uses_pinned_history`, `ref_commit_mismatch_fails_and_names_the_ref`, `refuses_over_bound_depth_object_count_and_expanded_size` |
+| Replay request validation | `a_conditional_addition_must_qualify_the_fact_before_the_deadline`, `a_named_missing_expectation_file_fails_the_run` |
+| Private replay grading | `merges_both_books_and_selects_and_grades_held_out_aliases`, `refuses_case_source_and_checkout_collisions_without_private_details`, `absent_book_keeps_the_public_run`, `report_uses_only_the_opaque_key_and_status_for_private_rows`, `private_supervision_discards_both_streams_and_panic_payloads`, `private_worker_returns_only_the_grade_status`, `merges_evaluator_batches_and_reports_status_counts_without_scenario_details` |
 
 Decision 72 also removed the Arbiter declaration generator case from
 `test_editor_declarations_are_exact_canonical_bytes_and_checked` and the
 Focus-only `test_focus_requires_explicit_private_source` and
 `test_focus_refuses_tracked_output_before_input_reads`. The I3 declaration
 case continues to verify current alias bytes, tampering and missing output.
+
+## Current CLI and MCP surface
+
+| Removed test inputs | Retired behavior | Surviving checks |
+| --- | --- | --- |
+| Root `status` spelling in `airkctl_reads_print_what_airk_printed` | The client now exposes `index status` and retains the native tool through `tools call airk_status`. | The headless journey exercises `index status` and the read parity fixture still compares the full `airk_status` envelope. |
+| Implicit adoption of a prepopulated standalone data root in `current_recovery::cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens` | A foreign or unbound data root requires the original service or fresh storage. [Storage ownership implementation](../../crates/airk-store/src/service/data_scope.rs) | `separate_services_cannot_register_the_same_owned_data_root_or_change_its_evidence` checks refusal. The recovery fixture keeps the prepared and applying crash boundaries through the scoped and open CLI on the original private service. Plain SQLite recovery retains the last committed revision. The fixture expires the old token by indexing the verified source change through its native job. |
+| `cold-empty` and `cold-zero` in `current_recovery::cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens` | The installed writer uses the plain `index.sqlite3` store. It does not load a `current.sqlite3` rollback overlay. | `service_wal_admission_refuses_empty_and_zeroed_rollback_sidecars_without_writing` still checks both legacy sidecar shapes and exact file preservation. [Plain index contract](../../crates/airk-store/src/index/CONTRACT.md) |
+| Public HTTPS `search_passages`, `airk_search`, `parse`, `airk_diagnostics` and indexed range calls in the outage, selection contention and Current recovery fixtures | The approved six-tool public MCP surface excludes these operations. [Decision 64](decisions.md) | The outage fixture asserts exact HTTP refusals and compares the surviving pipe and CLI paths. Contention and Current recovery still check the retained native and CLI tools. |

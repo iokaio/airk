@@ -94,6 +94,7 @@ pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
         "airk_outline",
         "airk_parse",
         "airk_query_scope",
+        "airk_read_document",
         "airk_read_file",
         "airk_references",
         "airk_related_code",
@@ -341,6 +342,14 @@ pub fn fixture_command(owner: &Path, args: &[&str]) -> anyhow::Result<std::proce
     reviewed::fixture_command(owner, args)
 }
 
+pub fn fixture_command_with_receipts(
+    owner: &Path,
+    receipts: &Path,
+    args: &[&str],
+) -> anyhow::Result<std::process::Output> {
+    reviewed::fixture_command_with_receipts(owner, receipts, args)
+}
+
 pub fn observe_empty_installed_fixture(
     install: &Path,
     owner: &Path,
@@ -536,20 +545,32 @@ impl Service {
                 .context("retirement requires reviewed fixture")?,
         )
     }
-    pub fn installed_command(&self, root: &Path, data: &Path, collection: &str) -> Command {
+    pub fn reviewed_program(&self) -> Command {
         let managed = self
             .reviewed
             .as_ref()
-            .expect("installed command requires reviewed fixture");
+            .expect("native process requires a reviewed fixture");
         let mut command = Command::new(&managed.executable);
         reviewed::git_environment(&mut command, self.owner.path());
         #[cfg(windows)]
         {
-            reviewed::configure_runtime_fixture(&mut command, self.owner.path())
-                .unwrap_or_else(|error| panic!("owned runtime fixture refused: {error:#}"));
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000);
         }
+        command
+    }
+
+    pub fn installed_command(&self, root: &Path, data: &Path, collection: &str) -> Command {
+        let mut command = self.reviewed_program();
+        #[cfg(windows)]
+        {
+            // The outer tempfile retains broad inherited administrative grants.
+            let private = self.owner.path().join("legacy-runtime");
+            airk_ipc::endpoint::prepare_root(&private).expect("private predecessor fixture root");
+            reviewed::configure_runtime_fixture(&mut command, &private)
+                .unwrap_or_else(|error| panic!("owned runtime fixture refused: {error:#}"));
+        }
+        let managed = self.reviewed.as_ref().expect("reviewed fixture");
         // U93: the pre-split operations this builder still drives sit behind
         // the interim selector, which precedes their global arguments.
         command.args(["__airk_role", "setup-interim"]);
@@ -1503,10 +1524,6 @@ pub fn reviewed_scope(root: &Path, data: &Path, collection: &str) -> anyhow::Res
 
 /// A further reviewed Index set up on the same service (`additional_project`)
 /// gets its own Project holding it whole, as the fixture's first one does.
-pub fn reviewed_project_scope(control: &Path, project: &ProjectRegistration) -> ReviewedScope {
-    reviewed::reviewed_scope(control, project).expect("canonical reviewed scope failed")
-}
-
 pub fn scoped_command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
     let service = fixture(root, data, collection).expect("scoped read has no owned fixture");
     service

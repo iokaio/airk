@@ -144,7 +144,7 @@ impl Fixture {
         common::scoped_command(&self.root, &self.data, COLLECTION)
     }
     /// U110: the open read of this fixture's one index (`airk tools call
-    /// --index`), the service path an HTTPS MCP read takes.
+    /// --index`).
     fn open_command(&self) -> common::ctl::Ctl {
         let mut command = common::ctl::Ctl::new();
         command
@@ -199,6 +199,32 @@ impl Fixture {
             ensure!(Instant::now() < deadline, "owned job deadline expired");
             std::thread::sleep(Duration::from_millis(25));
         }
+    }
+
+    fn open_read(
+        &self,
+        tool: &str,
+        arguments: Value,
+        response_mode: airk_core::service::ToolResponseMode,
+    ) -> Result<Value> {
+        let response = self.rpc(Method::ToolsCall {
+            tool: tool.into(),
+            arguments: arguments
+                .as_object()
+                .context("fixture tool arguments")?
+                .clone(),
+            selection: self.service.open_scope().open_selection(),
+            response_mode,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: None,
+        })?;
+        let Response::ToolResult { result } = response else {
+            anyhow::bail!(
+                "{tool} did not return a native read envelope: {}",
+                json!(response)
+            )
+        };
+        Ok(result)
     }
 
     fn tool(&self, name: &str, arguments: Value) -> Result<Value> {
@@ -312,11 +338,11 @@ impl Drop for Fixture {
 
 struct Session(common::http::HttpMcpSession);
 impl Session {
-    fn start(fixture: &Fixture, terse: bool) -> Result<Self> {
+    fn start(fixture: &Fixture) -> Result<Self> {
         let mut inner = common::http::HttpMcpSession::start_with_mode(
             &fixture.control,
             fixture.service.open_scope(),
-            Some(if terse { "terse" } else { "full" }),
+            Some("full"),
         )?;
         inner.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"provider-outage-parity","version":"1"}}}))?;
         let initialized = inner.receive(1)?;
@@ -324,18 +350,15 @@ impl Session {
         inner.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
         Ok(Self(inner))
     }
-    fn read(&mut self, id: u64, name: &str, args: Value) -> Result<Value> {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            self.0.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":airk_core::tool_names::public_name_of_native(name).unwrap_or(name),"arguments":args}}))?;
-            let reply = self.0.receive(i64::try_from(id)?)?;
-            ensure!(reply.get("error").is_none(), "{reply}");
-            if let Some(retry) = common::read_retry::within(&reply["result"], deadline) {
-                std::thread::sleep(retry.delay);
-            } else {
-                return Ok(reply["result"].clone());
-            }
-        }
+    fn assert_removed(&mut self, id: i64, name: &str, arguments: Value) -> Result<()> {
+        self.0.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}}))?;
+        let reply = self.0.receive(id)?;
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert_eq!(
+            reply["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+            "{reply}"
+        );
+        Ok(())
     }
 }
 
@@ -388,7 +411,7 @@ fn command_value(fixture: &Fixture, args: &[&str]) -> Result<(bool, Value)> {
 }
 
 /// U110: `airk tools call <tool> --index <fixture index> --args <args>`,
-/// the open read an HTTPS MCP read of the same scope takes.
+/// matching the explicit native Index selection.
 fn open_value(fixture: &Fixture, tool: &str, args: &Value) -> Result<(bool, Value)> {
     let mut line = vec!["tools".to_owned(), "call".to_owned(), tool.to_owned()];
     line.extend(fixture.service.open_scope().cli_arguments());
@@ -409,24 +432,28 @@ fn output_value(command: &mut common::ctl::Ctl) -> Result<(bool, Value)> {
 
 #[test]
 fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> Result<()> {
+    use airk_core::service::ToolResponseMode::{Full, Terse};
+
     for policy in [
         DefaultSearchPolicy::PartialHybrid,
         DefaultSearchPolicy::LexicalWhilePending,
         DefaultSearchPolicy::RequireComplete,
     ] {
         let fixture = Fixture::start(policy)?;
-        let mut mcp = Session::start(&fixture, false)?;
-        let mut terse = Session::start(&fixture, true)?;
+        let mut mcp = Session::start(&fixture)?;
+        mcp.assert_removed(2, "search_passages", json!({"query":"authenticate"}))?;
+        mcp.assert_removed(3, "airk_search", json!({"query":"authenticate"}))?;
+        mcp.assert_removed(4, "parse", json!({"text":"/status"}))?;
         let warm = fixture.tool("airk_search", json!({"query":"authenticate","mode":"vector","response_mode":"full","verification":"off"}))?;
         ensure!(
             !warm["hits"].as_array().context("warm hits")?.is_empty(),
             "{warm}"
         );
         let publication = warm["publication"].clone();
-        let terse_warm = terse.read(
-            2,
-            "search",
+        let terse_warm = fixture.open_read(
+            "airk_search",
             json!({"query":"authenticate","verification":"off"}),
+            Terse,
         )?;
         ensure!(terse_warm["isError"] != true, "{terse_warm}");
         let terse_warm = payload(&terse_warm)?;
@@ -436,10 +463,10 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
         let lexical = fixture.tool("airk_search", json!({"query":"authenticate","mode":"lexical","response_mode":"full","verification":"off"}))?;
         fixture.stop_helper()?;
         let allowed = policy != DefaultSearchPolicy::RequireComplete;
-        for (offset, verification) in ["off", "report", "require"].into_iter().enumerate() {
+        for verification in ["off", "report", "require"] {
             let args =
                 json!({"query":"authenticate","verification":verification,"response_mode":"full"});
-            let wire = mcp.read(10 + offset as u64, "airk_search", args.clone())?;
+            let wire = fixture.open_read("airk_search", args.clone(), Full)?;
             ensure!((wire["isError"] != true) == allowed, "{wire}");
             let expected = payload(&wire)?;
             let (success, convenience) = command_value(
@@ -452,10 +479,8 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
                 &["tools", "call", "airk_search", "--args", &args.to_string()],
             )?;
             ensure!(success == allowed, "{tools}");
-            // U110: the scoped CLI transports agree with each other; the HTTPS
-            // MCP read agrees with the open CLI read of the same index.
-            // `tools shell` has only its project form now; the session
-            // (window) route serves the convenience form and `tools call`.
+            // Compare the window's convenience command and scoped tools call,
+            // then compare the named Index's native pipe and open CLI reads.
             assert_eq!(comparable(convenience)?, comparable(tools.clone())?);
             let (success, open) = open_value(&fixture, "airk_search", &args)?;
             ensure!(success == allowed, "{open}");
@@ -480,9 +505,9 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
                 assert!(common::read_retry::classify(&wire).is_none());
             }
         }
-        for (offset, mode) in ["vector", "hybrid"].into_iter().enumerate() {
+        for mode in ["vector", "hybrid"] {
             let args = json!({"query":"authenticate","mode":mode,"verification":"off","response_mode":"full"});
-            let envelope = mcp.read(20 + offset as u64, "airk_search", args.clone())?;
+            let envelope = fixture.open_read("airk_search", args.clone(), Full)?;
             ensure!(envelope["isError"] == true, "{envelope}");
             let expected = payload(&envelope)?;
             assert_eq!(expected["error"]["code"], "helper_unavailable");
@@ -512,7 +537,7 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
             assert_eq!(comparable(open)?, comparable(expected)?);
         }
         let semantic_args = json!({"query":"authenticate","semantic":true,"verification":"off","response_mode":"full"});
-        let semantic = mcp.read(25, "search_passages", semantic_args.clone())?;
+        let semantic = fixture.open_read("airk_search", semantic_args.clone(), Full)?;
         ensure!(semantic["isError"] == true, "{semantic}");
         let semantic = payload(&semantic)?;
         let (success, cli_semantic) = command_value(
@@ -545,7 +570,7 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
         // native read: a whole plan executes once; helper outages never authorize replay.
         let plan_args = json!({"schema":"airk.parse.request/1","mode":"execute","verification":"off","response_mode":"full",
             "plan":{"steps":[{"id":"search","tool":"search","args":{"query":"authenticate","verification":"off"}}]}});
-        let plan_envelope = mcp.read(30, "parse", plan_args.clone())?;
+        let plan_envelope = fixture.open_read("airk_parse", plan_args.clone(), Full)?;
         let plan = payload(&plan_envelope)?;
         assert_eq!(plan["publication"], publication["token"]);
         assert_eq!(
@@ -581,11 +606,11 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
                 step["result"]["execution"]["incomplete_reason"],
                 "helper_unavailable"
             );
-            for id in [40, 41] {
-                let result = terse.read(
-                    id,
-                    "search",
+            for _ in 0..2 {
+                let result = fixture.open_read(
+                    "airk_search",
                     json!({"query":"authenticate","verification":"off"}),
+                    Terse,
                 )?;
                 ensure!(result["isError"] != true, "{result}");
                 let value = payload(&result)?;
@@ -599,7 +624,7 @@ fn helper_outage_policy_results_and_receipts_match_actual_read_transports() -> R
             )?;
             let required =
                 json!({"query":"authenticate","verification":"require","response_mode":"full"});
-            let failed = mcp.read(50, "search_passages", required.clone())?;
+            let failed = fixture.open_read("airk_search", required.clone(), Full)?;
             ensure!(failed["isError"] == true, "{failed}");
             let failed = payload(&failed)?;
             assert_eq!(failed["error"]["code"], "verification_required_unmet");

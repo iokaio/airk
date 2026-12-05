@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 fn capture_ui_review() -> Result<()> {
     let node = std::env::var_os("AIRK_TEST_UI_NODE").context("select the review Node runtime")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let (install, fixture) = review_fixture()?;
+    let (install, fixture) = review_fixture(None)?;
     let service = install.start()?;
     let capture = (|| -> Result<()> {
         let installed = service.installation();
@@ -40,7 +40,7 @@ fn capture_ui_review() -> Result<()> {
 
 #[tokio::test]
 async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<()> {
-    let (install, fixture) = review_fixture()?;
+    let (install, fixture) = review_fixture(None)?;
     let service = install.start()?;
     let outcome = async {
         let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
@@ -115,8 +115,10 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
     outcome
 }
 
-fn review_fixture() -> Result<(I4Fixture, Fixture)> {
-    let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
+fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixture)> {
+    let client = client
+        .or_else(|| std::env::var_os("AIRK_TEST_I4_AIRKCTL"))
+        .context("select the matching CLI")?;
     let mut install =
         I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
@@ -147,7 +149,7 @@ fn review_fixture() -> Result<(I4Fixture, Fixture)> {
 async fn native_window_list_files_supplies_workbench_publication_binding() -> Result<()> {
     use airk_core::{service::ToolResponseMode, workbench_admission::WorkbenchPublicationBinding};
 
-    let (install, fixture) = review_fixture()?;
+    let (install, fixture) = review_fixture(None)?;
     let service = install.start()?;
     let index = fixture.indexes[2];
     let project = fixture.projects[2];
@@ -215,7 +217,7 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
         catalog_management::{CatalogOperation, CatalogRequest},
         service::{JobKind, RequestKey},
     };
-    let (install, fixture) = review_fixture()?;
+    let (install, fixture) = review_fixture(std::env::var_os("AIRK_TEST_I4_CONSOLE"))?;
     let service = install.start()?;
     let installed = service.installation();
     let source = Path::new(&fixture.registrations[2].root);

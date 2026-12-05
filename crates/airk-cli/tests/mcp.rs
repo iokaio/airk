@@ -1004,7 +1004,13 @@ fn workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_wr
     assert_eq!(nested["query_concurrency"], 16);
     assert_eq!(nested["publication"], direct["publication"]);
     assert_eq!(nested["files"], direct["files"]);
-    let cli_status = cli_call(root.path(), state.path(), "project-a", &["status"])?;
+    let cli_status = scoped_tool_payload(
+        root.path(),
+        state.path(),
+        "project-a",
+        "airk_status",
+        &json!({}),
+    )?;
     assert_eq!(cli_status["query_concurrency"], 16);
     fs::write(
         &file,
@@ -1859,14 +1865,21 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     let catalog = common::ctl::Ctl::new()
         .arg("--service-runtime-dir")
         .arg(&service.control)
-        .args(["tools", "list", "--json"])
+        .args(["tools", "list", "--output", "json"])
         .output()?;
     assert!(catalog.status.success());
     let catalog: Value = serde_json::from_slice(&catalog.stdout)?;
+    let workbench_reads = airk_mcp::workbench_reads::tools();
     assert_eq!(
-        catalog["tools"],
-        serde_json::to_value(airk_mcp::unified::tools())?
+        workbench_reads
+            .iter()
+            .map(|tool| tool.name.as_ref())
+            .collect::<Vec<_>>(),
+        ["trail_query", "read_work"]
     );
+    let mut expected_cli = airk_mcp::unified::tools();
+    expected_cli.extend(workbench_reads);
+    assert_eq!(catalog["tools"], serde_json::to_value(expected_cli)?);
     assert_query_scope_metadata_tool(catalog["tools"].as_array().unwrap(), "query_scope", true);
     // Every tokenless HTTPS MCP session is the local agent session, which
     // lists only the core retrieval tools, without scope arguments.
@@ -2058,42 +2071,27 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
 mod current_recovery;
 
 #[test]
-fn held_quota_ledger_preserves_same_read_hint_through_native_cli_and_mcp() -> anyhow::Result<()> {
-    fn hint(reply: &Value, expected_scope: &Value) -> anyhow::Result<Value> {
-        open_hint(reply, expected_scope, None)
-    }
-    /// U110: an open read also reports how its scope was named (`scope`);
-    /// when `open_scope` is given that exact report is required, then the
-    /// remaining hint is the same complete retry contract.
-    fn open_hint(
-        reply: &Value,
-        expected_scope: &Value,
-        open_scope: Option<&Value>,
-    ) -> anyhow::Result<Value> {
+fn held_selection_manifest_preserves_same_read_hint_through_native_and_cli() -> anyhow::Result<()> {
+    fn hint(reply: &Value, expected_scope: &Value) -> anyhow::Result<()> {
         anyhow::ensure!(reply.is_object() && reply["isError"] == true, "{reply}");
         let blocks = reply["content"]
             .as_array()
             .ok_or_else(|| anyhow::anyhow!("{reply}"))?;
         anyhow::ensure!(blocks.len() == 1 && blocks[0]["type"] == "text", "{reply}");
-        let mut value: Value = serde_json::from_str(
+        let value: Value = serde_json::from_str(
             blocks[0]["text"]
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("{reply}"))?,
         )?;
-        if let Some(open_scope) = open_scope
-            && let Some(scope) = value
-                .as_object_mut()
-                .and_then(|fields| fields.remove("read_scope"))
-        {
-            anyhow::ensure!(&scope == open_scope, "{reply}");
-        }
+        // U110 annotates successful open reads. A refusal reports its exact
+        // selection observation in the retry receipt.
         anyhow::ensure!(
             value
                 == json!({"status":"retry","retryable":true,"code":"selection_busy",
             "retry_after_ms":25,"action":"repeat_same_request", "scope_observation":expected_scope}),
             "{reply}"
         );
-        Ok(value)
+        Ok(())
     }
     let root = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
@@ -2132,32 +2130,33 @@ fn held_quota_ledger_preserves_same_read_hint_through_native_cli_and_mcp() -> an
     anyhow::ensure!(expected_scope.is_object(), "{baseline}");
     let publication = baseline["publication"]["token"].clone();
     anyhow::ensure!(publication.is_string(), "{baseline}");
-    let mut session = Session::start(root.path(), data.path())?;
-    session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
-        "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"quota-read-admission","version":"1"}}}))?;
-    anyhow::ensure!(session.receive(1)?.get("error").is_none());
-    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-    let warm = session.call(2, "airk_diagnostics", args)?;
-    anyhow::ensure!(
-        warm.get("error").is_none() && warm["result"]["isError"] != true,
-        "{warm}"
-    );
-    // U110: HTTPS MCP reads the fixture's index through the open path; its
-    // scope observation is the open selection's, which the open `tools call`
-    // shares. The scoped native and CLI reads keep the reviewed session's.
-    let warm = native_payload(&warm["result"])?;
+    // Diagnostics stays on the native pipe and CLI. The open reads select the
+    // fixture Index by name, and the scoped reads use its granted window.
+    let open_pipe = service.open_tools();
+    let read_open = |args: &Value| {
+        runtime.block_on(airk_mcp::remote::call_observed(
+            open_pipe.as_ref(),
+            "airk_diagnostics".into(),
+            args.as_object().unwrap().clone(),
+        ))
+    };
+    let warm = native_payload(&read_open(&args)?)?;
     let open_observation = warm["scope_observation"].clone();
     anyhow::ensure!(open_observation.is_object(), "{warm}");
     let open_scope = warm["read_scope"].clone();
     anyhow::ensure!(open_scope["source"] == "named", "{warm}");
     assert_eq!(warm["publication"]["token"], publication);
-    let ledger = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(std::path::Path::new(&service.project.data_root).join(".quota-1.4/ledger.lock"))?;
+    // Read selection acquires the published collection manifest's shared
+    // lock. Funding ledger contention belongs to the write path.
+    let manifest = fs::OpenOptions::new().read(true).write(true).open(
+        std::path::Path::new(&service.project.data_root)
+            .join("collections-1.4")
+            .join("project-a")
+            .join("manifest.lock"),
+    )?;
     let until = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        match ledger.try_lock() {
+        match manifest.try_lock() {
             Ok(()) => break,
             Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
                 std::thread::sleep(Duration::from_millis(5))
@@ -2165,9 +2164,9 @@ fn held_quota_ledger_preserves_same_read_hint_through_native_cli_and_mcp() -> an
             Err(error) => return Err(error.into()),
         }
     }
-    for (id, mode) in [(3, "terse"), (4, "full")] {
+    for mode in ["terse", "full"] {
         let args = json!({"response_mode":mode});
-        // native read: exactly once while holding the real ledger, so a typed
+        // native read: exactly once while holding the real manifest, so a typed
         // complete rejection is observed rather than hidden by fixture retries.
         let native = runtime.block_on(airk_mcp::remote::call_observed(
             direct.as_ref(),
@@ -2211,25 +2210,16 @@ fn held_quota_ledger_preserves_same_read_hint_through_native_cli_and_mcp() -> an
             String::from_utf8_lossy(&output.stderr)
         );
         let open: Value = serde_json::from_slice(&output.stdout)?;
-        open_hint(&open, &open_observation, Some(&open_scope))?;
-        // native read: single MCP response has the same complete error contract.
-        let wire = session.call(id, "airk_diagnostics", args)?;
-        anyhow::ensure!(wire.get("error").is_none(), "{wire}");
-        open_hint(&wire["result"], &open_observation, Some(&open_scope))?;
-        let mut legacy_wire = open.clone();
-        if let Some(kind) = legacy_wire.as_object_mut().unwrap().remove("resultType") {
-            assert_eq!(
-                kind, "complete",
-                "only the SDK complete-result discriminator may vary"
-            );
-        }
+        hint(&open, &open_observation)?;
+        let native_open = read_open(&args)?;
+        hint(&native_open, &open_observation)?;
         assert_eq!(
-            legacy_wire, wire["result"],
-            "complete open CLI/MCP refusal differs"
+            open, native_open,
+            "complete open native/CLI refusal differs"
         );
     }
-    ledger.unlock()?;
-    drop(ledger);
+    manifest.unlock()?;
+    drop(manifest);
     let args = json!({"response_mode":"full"});
     let recovered = runtime.block_on(airk_mcp::remote::call_observed(
         direct.as_ref(),

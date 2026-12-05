@@ -148,7 +148,7 @@ pub(super) fn assert_private_pointer(owner: &Path, control: &Path) -> Result<()>
 /// expired command never authorizes a replay. Background service ownership is
 /// settled separately by the native lifecycle receipt.
 fn cli(executable: &Path, args: &[&str], input: Option<&Value>, owner: &Path) -> Result<Value> {
-    let output = cli_output(executable, args, input, owner)?;
+    let output = cli_output(executable, args, input, owner, owner)?;
     ensure!(
         output.status.success(),
         "owned fixture CLI failed ({}); retain {}: {}",
@@ -164,6 +164,7 @@ fn cli_output(
     args: &[&str],
     input: Option<&Value>,
     owner: &Path,
+    receipts: &Path,
 ) -> Result<Output> {
     let input = input.map(serde_json::to_vec).transpose()?;
     ensure!(
@@ -171,8 +172,8 @@ fn cli_output(
         "fixture CLI input exceeds budget"
     );
     let id = nonce()?;
-    let stdout = owner.join(format!("command-{id}.stdout"));
-    let stderr = owner.join(format!("command-{id}.stderr"));
+    let stdout = receipts.join(format!("command-{id}.stdout"));
+    let stderr = receipts.join(format!("command-{id}.stderr"));
     let mut cmd = command(executable, owner)?;
     cmd.args(super::interim(args))
         .stdin(if input.is_some() {
@@ -222,7 +223,28 @@ fn cli_output(
 }
 
 pub(super) fn fixture_command(owner: &Path, args: &[&str]) -> Result<Output> {
-    cli_output(Path::new(env!("CARGO_BIN_EXE_airksvc")), args, None, owner)
+    cli_output(
+        Path::new(env!("CARGO_BIN_EXE_airksvc")),
+        args,
+        None,
+        owner,
+        owner,
+    )
+}
+
+pub(super) fn fixture_command_with_receipts(
+    owner: &Path,
+    receipts: &Path,
+    args: &[&str],
+) -> Result<Output> {
+    airk_ipc::endpoint::require_existing_root(receipts)?;
+    cli_output(
+        Path::new(env!("CARGO_BIN_EXE_airksvc")),
+        args,
+        None,
+        owner,
+        receipts,
+    )
 }
 
 struct Rpc {
@@ -1475,8 +1497,9 @@ pub(super) fn scope_for_fixture_registration(
         .parent()
         .and_then(Path::parent)
         .context("reviewed owner missing")?;
-    let receipt = fs::read(owner.join(format!("additional-setup-{}.json", registration.binding)))?;
-    let setup: IndexSetupReceipt = serde_json::from_slice(&receipt)?;
+    let path = owner.join(format!("additional-setup-{}.json", registration.binding));
+    regular(&path, 16 * 1024)?;
+    let setup: IndexSetupReceipt = serde_json::from_slice(&fs::read(path)?)?;
     selection(&mut Rpc::new(control, owner)?, registration, Some(setup))
 }
 
@@ -1512,34 +1535,6 @@ pub(super) fn retire_index(service: &ReviewedService) -> Result<Value> {
         serde_json::to_value(&draft.request)?,
         serde_json::to_value(draft.preview_digest)?,
     )
-}
-
-pub(super) fn reviewed_scope(
-    control: &Path,
-    registration: &ProjectRegistration,
-) -> Result<ReviewedScope> {
-    let control = control.canonicalize()?;
-    let owner = control
-        .parent()
-        .and_then(Path::parent)
-        .context("missing reviewed fixture owner")?;
-    ensure!(
-        control == owner.join("state/control").canonicalize()?,
-        "reviewed control is outside exact fixture layout"
-    );
-    regular(&owner.join("reviewed-setup.json"), 16 * 1024)?;
-    let mut setup: IndexSetupReceipt =
-        serde_json::from_slice(&fs::read(owner.join("reviewed-setup.json"))?)?;
-    if setup.request.registration != *registration {
-        let path = owner.join(format!("additional-setup-{}.json", registration.binding));
-        regular(&path, 16 * 1024)?;
-        setup = serde_json::from_slice(&fs::read(path)?)?;
-        ensure!(
-            setup.request.registration == *registration,
-            "additional setup receipt crossed project"
-        );
-    }
-    selection(&mut Rpc::new(&control, owner)?, registration, Some(setup))
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]

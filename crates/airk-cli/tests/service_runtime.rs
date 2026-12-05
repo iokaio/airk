@@ -1450,6 +1450,12 @@ async fn connect_qualified(
     Ok(common::pipe::PipeTools::open(root, &[selection.index_id]))
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn stop_qualified_bootstrap(service: &common::Service) -> Result<()> {
+    service.shutdown_reviewed()
+}
+
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 fn stop_qualified_bootstrap(service: &common::Service) -> Result<()> {
     let response = service.request_until(
         airk_core::service::ControlMethod::Shutdown,
@@ -1651,24 +1657,7 @@ fn pause_cold_projects(
 }
 
 fn start_qualified(service: &common::Service) -> Result<Child> {
-    let template = service.installed_command(
-        Path::new(&service.project.root),
-        Path::new(&service.project.data_root),
-        &service.project.collection,
-    );
-    let mut command = Command::new(template.get_program());
-    for (key, value) in template.get_envs() {
-        if let Some(value) = value {
-            command.env(key, value);
-        } else {
-            command.env_remove(key);
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
+    let mut command = service.reviewed_program();
     let log = tempfile::NamedTempFile::new_in(
         service
             .control
@@ -1687,9 +1676,15 @@ fn start_qualified(service: &common::Service) -> Result<Child> {
         .spawn()?)
 }
 
-// These tests deliberately end with native Shutdown or owner loss. Re-establish
-// only this exact owned image to obtain the canonical installation Stop receipt
-// required before deleting the private managed fixture.
+// The I4 owner has already stopped and reaped its bootstrap child. Each
+// process test observes its explicit replacement child's exit before cleanup.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn finish_qualified_process_fixture(service: &common::Service) -> Result<()> {
+    service.shutdown_reviewed()
+}
+
+// The managed installer fixture requires a canonical durable Stop receipt.
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
 fn finish_qualified_process_fixture(service: &common::Service) -> Result<()> {
     let mut child = start_qualified(service)?;
     wait_ready(&service.control)?;
@@ -3561,7 +3556,7 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
 #[test]
 fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_and_all_state()
 -> Result<()> {
-    use airk_cli::runtime_install::{InstallManifest, VerificationBasis};
+    use airk_cli::runtime_install::{InstallManifest, Selection, VerificationBasis};
     use airk_core::service::{ControlMethod, ControlResponse};
     use std::io::Write;
     let mut owner = tempfile::tempdir()?;
@@ -3626,11 +3621,35 @@ fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_an
         VerificationBasis::OrganizationDigest,
     )?;
     let executor = tokio::runtime::Runtime::new()?;
-    let selected = executor.block_on(airk_cli::runtime_install::activate_reviewed(
-        &install,
-        &candidate,
-        &prior.active,
-    ))?;
+    let receipts = owner.path().join("activation-command-observations");
+    airk_cli::local_ipc::prepare_root(&receipts)?;
+    // The detached service inherits the private pointer and may keep its
+    // parent's standard handles. File-backed output bounds the installer call.
+    // Store those observations outside the installation fingerprint.
+    let activate = || -> Result<Selection> {
+        let output = common::fixture_command_with_receipts(
+            &runtime_owner,
+            &receipts,
+            &[
+                "runtime",
+                "activate",
+                "--install-dir",
+                install.to_str().context("fixture install path")?,
+                "--runtime-sha256",
+                &candidate,
+                "--expected-active",
+                &prior.active,
+            ],
+        )?;
+        ensure!(
+            output.status.success(),
+            "reviewed activation failed in {}: {}",
+            runtime_owner.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let selected = activate()?;
     ensure!(selected.active == candidate && selected.previous.as_ref() == Some(&prior.active));
     let (health, namespace, epoch) = executor.block_on(async {
         let observation = match airk_cli::service_runtime::request(&root, ControlMethod::Health)
@@ -3708,7 +3727,9 @@ fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_an
         "key":{"namespace":namespace,"epoch":epoch,"nonce":airk_kernel::service_broker::new_instance_id()?},
         "action":"stop","expected_instance":health.instance,"runtime":candidate,"force":false,
     });
-    let mut stop = command()
+    let mut stop = command();
+    common::configure_runtime_child(&mut stop, &root)?;
+    let mut stop = stop
         .args([
             "__airk_role",
             "setup-interim",
@@ -3760,12 +3781,11 @@ fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_an
     let sentinel = b"Completed replay must not interpret or replace this invalid startup marker.";
     fs::write(install.join("bootstrap.json"), sentinel)?;
     let before = storage_fingerprints(&runtime_owner)?;
-    let replayed = executor.block_on(airk_cli::runtime_install::activate_reviewed(
-        &install,
-        &candidate,
-        &prior.active,
-    ))?;
-    ensure!(serde_json::to_value(&replayed)? == serde_json::to_value(&selected)?);
+    let replayed = activate()?;
+    ensure!(
+        replayed == selected,
+        "completed activation returned a different selection"
+    );
     ensure!(
         storage_fingerprints(&runtime_owner)? == before,
         "completed replay changed payload, state, namespace, selection, receipt, logs or startup marker"
@@ -4163,7 +4183,7 @@ fn identity_bound_project_restart_preserves_other_workers_and_unavailable_source
     );
     let selections = [
         service.reviewed_scope(),
-        common::reviewed_project_scope(&service.control, &second),
+        common::setup_fixture_project_scope(&service.control, &second)?,
     ];
     service.settle_reviewed_index(
         Path::new(&projects[0].root),

@@ -984,6 +984,7 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
     let control = fixture.control.clone();
     let data = fixture.root.join("data/management-fixture");
     let service = fixture.start()?;
+    let retired_install = service.installation().root.clone();
     let result = (|| {
         let project =
             common::setup_fixture_project(&control, &source, &data, "management-service")?;
@@ -1011,21 +1012,20 @@ fn management_service_keeps_native_reads_and_original_retry_receipt() -> Result<
             scope,
         )?;
         assert_eq!(fs::read(&original)?, b"source original");
-        Ok::<_, anyhow::Error>(browser)
+        Ok::<_, anyhow::Error>(())
     })();
+    // Shutdown verifies the exit of the listener's process and all job
+    // members before it releases the private installation.
     service.shutdown()?;
-    let browser = result?;
+    result?;
+    assert!(!retired_install.try_exists()?);
+    assert!(!control.try_exists()?);
     let (exit, stopped, error) = cli(&control, &["service", "status"], &Value::Null)?;
     assert_eq!((exit, error), (0, None));
     assert_eq!(stopped["service"]["state"], "not_running");
     assert_eq!(
         rpc(&control, &json!("health"))?,
         json!({"status":"failure","code":"service_unavailable"})
-    );
-    assert!(
-        browser
-            .call("service.health", &json!("health"), true)
-            .is_err()
     );
     Ok(())
 }
