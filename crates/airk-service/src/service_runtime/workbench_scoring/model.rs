@@ -449,6 +449,12 @@ mod tests {
         let tensors: Vec<FrozenPair> = serde_json::from_slice(include_bytes!(
             "../../../../../scripts/workbench-scoring/gte-panel-tensors.json"
         ))?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let expected = PanelScores {
+            scores_in_panel_order: super::super::qualification::darwin_arm64_int8_witness()?
+                .to_vec(),
+        };
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let expected: PanelScores = serde_json::from_slice(include_bytes!(
             "../../../../../scripts/workbench-scoring/gte-panel-int8.json"
         ))?;

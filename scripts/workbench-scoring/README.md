@@ -21,6 +21,12 @@ ORT 1.22.1. The logits panel uses the published Windows x64 CPython 3.13
 ORT 1.30.0 wheel (SHA-256
 `4b63041bd623a9a9ac5e353948436c6fa7f43edd12d6b4a4ebc340bca959ba93`).
 Its 30 logits matched the independent static ORT 1.30.0 spike exactly.
+The [Darwin arm64 witness](gte-panel-darwin-arm64-int8.json) records the
+independent C++ probe's logits on the 8 GiB Mac Neo. The probe used the same
+30 frozen tensors, the publisher INT8 graph and the pinned static ORT 1.30.0
+CPU build. The witness pins those inputs and the service selects it only
+for Darwin arm64. Both witnesses share the 0.0001 scalar tolerance and the
+same FP32 order and top-hit checks.
 The pinned native test uses the product's ORT 1.30.0 and
 checks the same tensors, INT8 scalar results, FP32 ranks and the native
 resource limits. [Native smoke](../../crates/airk-service/src/service_runtime/workbench_scoring/README.md)

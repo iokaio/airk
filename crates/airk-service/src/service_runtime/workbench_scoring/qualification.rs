@@ -15,8 +15,61 @@ const IDS: [i64; 28] = [
     50281, 3039, 1057, 253, 4310, 1501, 253, 10858, 2075, 483, 3522, 32, 50282, 52, 3592, 1338,
     3522, 27, 253, 3522, 253, 4310, 9319, 253, 2075, 483, 15, 50282,
 ];
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 const INT8_LOGIT: f32 = 3.270_627_3;
 const INT8_TOLERANCE: f32 = 1e-4;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(super) fn darwin_arm64_int8_witness() -> Result<[f32; 30]> {
+    use airk_core::{
+        identity::Sha256Digest,
+        workbench_scoring::{GteCatalog, raw_digest},
+    };
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Witness {
+        schema: String,
+        target: String,
+        ort_version: String,
+        ort_lock_sha256: Sha256Digest,
+        graph_sha256: Sha256Digest,
+        tensors_sha256: Sha256Digest,
+        scores_in_panel_order: [f32; 30],
+    }
+
+    let witness: Witness = serde_json::from_slice(include_bytes!(
+        "../../../../../scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json"
+    ))?;
+    let tensors = include_bytes!("../../../../../scripts/workbench-scoring/gte-panel-tensors.json");
+    let ort_lock = include_bytes!("../../../../../scripts/static-onnx-runtime-lock.json");
+    let catalog = GteCatalog::decode(super::CATALOG)?;
+    // SAFETY: the statically linked ORT API base and its version string have
+    // process lifetime. Reading them does not create an ORT environment.
+    let version = unsafe {
+        let base = ort::sys::OrtGetApiBase();
+        ensure!(!base.is_null(), "gte linked ORT API base unavailable");
+        let text = ((*base).GetVersionString)();
+        ensure!(!text.is_null(), "gte linked ORT version unavailable");
+        std::ffi::CStr::from_ptr(text).to_str()?
+    };
+    ensure!(
+        witness.schema == "airk.workbench.gte-panel-reference/1"
+            && witness.target == "aarch64-apple-darwin"
+            && witness.ort_version == version
+            && witness.ort_lock_sha256 == raw_digest(ort_lock)
+            && witness.tensors_sha256 == raw_digest(tensors)
+            && catalog.files.iter().any(|file| {
+                file.path == GteRoute::Cpu.graph() && file.sha256 == witness.graph_sha256
+            })
+            && witness
+                .scores_in_panel_order
+                .iter()
+                .all(|score| score.is_finite()),
+        "gte Darwin arm64 INT8 witness identity differs"
+    );
+    Ok(witness.scores_in_panel_order)
+}
 
 pub(crate) fn run() -> Result<serde_json::Value> {
     let route = GteRoute::Cpu;
@@ -40,7 +93,11 @@ pub(crate) fn run() -> Result<serde_json::Value> {
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let options = RunOptions::new()?;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
-        let error = (logit - INT8_LOGIT).abs();
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let reference_logit = darwin_arm64_int8_witness()?[0];
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let reference_logit = INT8_LOGIT;
+        let error = (logit - reference_logit).abs();
         ensure!(error <= INT8_TOLERANCE, "gte INT8 reference error {error}");
         let peak = peak_rss_bytes().context("gte peak resident memory unavailable")?;
         ensure!(
@@ -51,7 +108,7 @@ pub(crate) fn run() -> Result<serde_json::Value> {
         Ok(serde_json::json!({
             "backend": route.backend(),
             "logit": logit,
-            "reference_logit": INT8_LOGIT,
+            "reference_logit": reference_logit,
             "tolerance": INT8_TOLERANCE,
             "tolerance_passed": true,
             "peak_resident_bytes": peak,

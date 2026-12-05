@@ -22,6 +22,16 @@ The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 
 
 NVIDIA CUDA on Windows and Linux uses the user's installed CUDA and cuDNN libraries. macOS uses CPU, as do Radeon and Intel systems on Windows and Linux. The Mac Neo provider measurements and follow-up are in [Known issues](known-issues.md). AIRK ships no vendor libraries. It falls back to CPU when libraries are missing or placement or memory admission fails. At session creation, each GPU provider must demonstrate that at most its nine pinned shape helpers can run on CPU and that the matrix, attention, activation and normalization work stays on GPU. GPU memory admission includes a margin above measured demand. GPU status names the actual backend and discloses shape helpers on CPU. If CPU scoring also cannot complete within the deadline, the result reports ordinary order or the unscored selection. [Decision 74](decisions.md)
 
+The CPU qualification selects an INT8 logit witness for Darwin arm64 because
+ONNX Runtime's ARM64 MLAS INT8 kernels produce different scalar logits from
+x64. On the frozen 30-pair panel, the Mac Neo differed from the x64 INT8
+witness by 0.148237 mean and 0.675369 maximum absolute logit error. All ten
+groups retained the same full ordering and top hit against both x64 INT8 and
+FP32. The Darwin arm64 witness binds the exact frozen tensors, INT8 graph
+SHA-256 and static ORT identity. Both targets use the same 0.0001 tolerance
+and the independently frozen FP32 ordering assertions.
+[Decision 74](decisions.md)
+
 ## Historical proposal through 4 December 2026
 
 The following proposal records the retired Qwen design, its measurements, and qualification procedures. Decision 74 above governs the current release.
