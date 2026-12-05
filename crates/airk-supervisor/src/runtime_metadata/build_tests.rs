@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 struct Fixture {
     root: tempfile::TempDir,
+    runtime: PathBuf,
+    inventory_schema: u32,
     main: PathBuf,
     cli: PathBuf,
     executable: String,
@@ -14,7 +16,16 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Result<Self> {
+        Self::with_layout(false, 1)
+    }
+
+    fn with_layout(portable: bool, inventory_schema: u32) -> Result<Self> {
         let root = tempfile::tempdir()?;
+        let runtime = if portable {
+            root.path().join("runtime")
+        } else {
+            root.path().to_path_buf()
+        };
         let mut receipt: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/split/receipts/build_receipt_2.json"
@@ -26,8 +37,8 @@ impl Fixture {
         metadata["arch"] = std::env::consts::ARCH.into();
         let declared: airk_core::runtime_metadata::SplitRuntimeMetadata =
             serde_json::from_value(metadata.clone())?;
-        let main = root.path().join(declared.service_relative_path()?);
-        let cli = root.path().join(declared.cli_relative_path()?);
+        let main = runtime.join(declared.service_relative_path()?);
+        let cli = runtime.join(declared.cli_relative_path()?);
         fs::create_dir_all(main.parent().context("fixture main parent")?)?;
         fs::create_dir_all(cli.parent().context("fixture CLI parent")?)?;
         fs::write(&main, b"original fictional C7 service image")?;
@@ -38,6 +49,8 @@ impl Fixture {
         receipt["runtime"] = metadata.clone();
         let fixture = Self {
             root,
+            runtime,
+            inventory_schema,
             main,
             cli,
             executable,
@@ -52,19 +65,19 @@ impl Fixture {
     }
     fn save_bytes(&self, receipt: &[u8], metadata: &Value, omit: Option<&str>) -> Result<()> {
         let metadata_bytes = serde_json::to_vec(metadata)?;
-        fs::write(self.root.path().join("airk-runtime.json"), &metadata_bytes)?;
-        fs::write(self.root.path().join("airk-build.json"), receipt)?;
+        fs::write(self.runtime.join("airk-runtime.json"), &metadata_bytes)?;
+        fs::write(self.runtime.join("airk-build.json"), receipt)?;
         let main_name = self
             .main
-            .strip_prefix(self.root.path())?
+            .strip_prefix(&self.runtime)?
             .to_string_lossy()
             .replace('\\', "/");
         let cli_name = self
             .cli
-            .strip_prefix(self.root.path())?
+            .strip_prefix(&self.runtime)?
             .to_string_lossy()
             .replace('\\', "/");
-        let mut inventory = json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"files":{
+        let mut inventory = json!({"schema":self.inventory_schema,"version":env!("CARGO_PKG_VERSION"),"files":{
             (main_name):self.executable,(cli_name):metadata["airkctl_sha256"],
             "airk-runtime.json":format!("{:x}",Sha256::digest(&metadata_bytes)),
             "airk-build.json":format!("{:x}",Sha256::digest(receipt))}});
@@ -72,7 +85,7 @@ impl Fixture {
             inventory["files"].as_object_mut().unwrap().remove(name);
         }
         fs::write(
-            self.root.path().join("airk-install.json"),
+            self.runtime.join("airk-install.json"),
             serde_json::to_vec(&inventory)?,
         )?;
         Ok(())
@@ -93,6 +106,28 @@ fn c7_build_observation_requires_original_complete_pair_and_both_physical_images
     // Null runtime metadata remains an unavailable source observation, never success.
     fs::remove_file(fixture.root.path().join("airk-build.json"))?;
     assert!(build(&fixture.main, &fixture.executable).is_err());
+    Ok(())
+}
+
+#[test]
+fn c7_portable_health_binds_split_inventory_in_the_runtime_directory() -> Result<()> {
+    let fixture = Fixture::with_layout(true, 2)?;
+    let image = airk_host::process_roles::main_image(&fixture.main)?;
+    assert_eq!(image, fixture.main);
+    let runtime = fixture.root.path().join("runtime");
+    assert_eq!(airk_host::runtime_pair::payload_root(&image)?, runtime);
+    assert!(!fixture.root.path().join("airk-install.json").exists());
+
+    let (inventory, observed) = build(&image, &fixture.executable)?;
+    assert_eq!(observed.source_sha256.to_string(), "5".repeat(64));
+    assert_eq!(observed.source_files, 1834);
+    assert_eq!(
+        inventory.to_string(),
+        airk_host::runtime_pair::digest_file(&runtime.join("airk-install.json"))?
+    );
+
+    let foreign = Fixture::with_layout(true, 3)?;
+    assert!(build(&foreign.main, &foreign.executable).is_err());
     Ok(())
 }
 

@@ -8,10 +8,13 @@ RuntimeBuild is a bounded path-free observation of the actual process source,
 not executable, installation, signing, publication or qualification authority.
 Missing or invalid evidence stays build=None with the existing metadata error.
 
-Historical schema1 receipt projection remains unchanged: the actual image hash
-must match the native-version inventory; the complete build receipt bytes must
-match that inventory; inventory limit512KiB, receipt16KiB, profile32bytes and
-rustc2048bytes remain. Unknown receipt schemas refuse.
+The inventory reader accepts schema 1 and the current C7 split install
+manifest. For a portable installation it reads the inventory and build receipt
+from `runtime/` under the archive root. The actual image hash and complete
+build receipt bytes must match the native-version inventory. The legacy
+observation bounds the inventory at 512 KiB, receipt at 16 KiB, profile at 32
+bytes, and rustc at 2,048 bytes. The reader refuses unknown inventory and
+receipt schemas.
 
 Additive C7schema2 observation requires the recognized existing C7 top-level
 shape, exact Source keys/files1..1_000_000 and original profile/rustc, full Core SplitRuntimeMetadata, exact

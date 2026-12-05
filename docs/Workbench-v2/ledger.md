@@ -1846,3 +1846,13 @@ journal. File count, path and digest validation still apply. The regressions
 stage and uninstall an inert split pair, retire a superseded split pair
 through its saved journal and preserve a digest-matched retirement receipt
 with an unknown manifest schema.
+
+### 5 December 2026 — Windows portable purge and build health
+
+The signed 1.8.214 private journey kept data, state and sources on keep-data uninstall. Reinstall refused the retained nonempty locations under the clean-break rules. Explicit purge refused the mixed-separator control path before its first setup step. Both private service runs reported missing or unverified build evidence. The candidate artifact and signature receipt is `artifacts/windows-gte-1.8.214-rc/artifact-receipt.json`. The journey and its removal receipts are recorded in `artifacts/portable-i4-fixture/1.8.214-verified/portable-i4-journey.json`.
+
+On `fc99a3c4b`, setup binds the canonical control directory to the admitted state handle before the Store census. The portable fixture and Windows portable defaults now construct native path components. Health reads schemas 1 and 2 from the portable `runtime/` directory. The Windows regression uses real retained registry and Store data and verifies source preservation. The schema sweep also corrected the guarded Supervisor checkpoint and CLI reviewed fixture readers. Their tests accept split inventories and refuse unknown schema 3. The other schema-1 literals belong to legacy fixture writers or distinct formats. The separate `airk-installer` review owns its four readers.
+
+Rust 1.100.1 ran offline with incremental compilation on in `target/gte-i4-windows`. Scoped Windows Clippy passed in 53.928 s. Nextest CI `9f250eac-a192-49aa-9f15-d8549d6db309` passed 44 tests with 1,664 filtered, in 2.542 s after a 2m12s build. The opt-in Supervisor checkpoint lane exposed a stale schema-2 refusal assertion. After its correction, local-inference Clippy passed in 30.876 s. Nextest CI `4bce9ca2-204d-41a0-8f02-3bd759f52db7` passed all three checkpoint tests with 108 filtered, in 0.390 s after a 17.95 s build. Exact commands and Cargo timing paths are in `temp/gte-i4-native-fixes/` in the packaging worktree.
+
+All checks ran as `TYAI\tdotn` with SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. The ownership audit checked 12,294 updated outputs and found empty test scratch. Free space on C: was 226,878,685,184 bytes after the checks. The signed 1.8.215 rebuild and private journey remain after security review.

@@ -65,8 +65,10 @@ pub(super) fn verify_modern_fixture_inputs(
     );
     let install: airk_installer::runtime_install::InstallManifest = serde_json::from_slice(&bytes)?;
     ensure!(
-        install.schema == 1
-            && install.version == env!("CARGO_PKG_VERSION")
+        matches!(
+            install.schema,
+            1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+        ) && install.version == env!("CARGO_PKG_VERSION")
             && install.os == std::env::consts::OS
             && install.arch == std::env::consts::ARCH,
         "crossed install manifest schema/version/host"
@@ -387,8 +389,12 @@ fn modern_checkpoint_fixture_accepts_independent_install_runtime_and_build_schem
         );
     }
     std::fs::write(runtime.join("airk-build.json"), &build_bytes)?;
+    let mut split_install = original_install.clone();
+    split_install["schema"] = 2.into();
+    let split_seal = reseal(&split_install)?;
+    verify_modern_fixture_inputs(&main, &runtime, &expected_source, &split_seal)?;
     for (field, changed) in [
-        ("/schema", serde_json::json!(2)),
+        ("/schema", serde_json::json!(3)),
         ("/version", serde_json::json!("0.0.0")),
         ("/os", serde_json::json!("foreign")),
         ("/arch", serde_json::json!("foreign")),
@@ -934,7 +940,7 @@ fn modern_checkpoint_fixture_accepts_only_complete_original_c7_build_and_pair() 
         runtime.join("notices/original.txt"),
         b"original fictional notice",
     )?;
-    let reseal = |receipt: &serde_json::Value| -> Result<String> {
+    let reseal = |receipt: &serde_json::Value, inventory_schema| -> Result<String> {
         std::fs::write(
             runtime.join("airk-build.json"),
             serde_json::to_vec(receipt)?,
@@ -954,7 +960,7 @@ fn modern_checkpoint_fixture_accepts_only_complete_original_c7_build_and_pair() 
             );
         }
         let install = airk_installer::runtime_install::InstallManifest {
-            schema: 1,
+            schema: inventory_schema,
             version: env!("CARGO_PKG_VERSION").into(),
             os: std::env::consts::OS.into(),
             arch: std::env::consts::ARCH.into(),
@@ -966,15 +972,18 @@ fn modern_checkpoint_fixture_accepts_only_complete_original_c7_build_and_pair() 
         )?;
         airk_host::runtime_pair::digest_file(&runtime.join("airk-install.json"))
     };
-    let seal = reseal(&build)?;
+    let seal = reseal(&build, 2)?;
     verify_modern_fixture_inputs(&main, &runtime, &source, &seal)?;
+    let foreign = reseal(&build, 3)?;
+    assert!(verify_modern_fixture_inputs(&main, &runtime, &source, &foreign).is_err());
+    let seal = reseal(&build, 2)?;
     assert!(verify_modern_fixture_inputs(&main, &runtime, &"9".repeat(64), &seal).is_err());
     let mut changed = build.clone();
     changed["runtime"]["airkctl_sha256"] = "9".repeat(64).into();
-    let seal = reseal(&changed)?;
+    let seal = reseal(&changed, 2)?;
     assert!(verify_modern_fixture_inputs(&main, &runtime, &source, &seal).is_err());
     std::fs::write(&cli, b"changed fictional CLI")?;
-    let seal = reseal(&build)?;
+    let seal = reseal(&build, 2)?;
     assert!(verify_modern_fixture_inputs(&main, &runtime, &source, &seal).is_err());
     Ok(())
 }

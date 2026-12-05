@@ -117,8 +117,10 @@ fn build(
         .context("runtime image name unavailable")?
         .replace('\\', "/");
     ensure!(
-        inventory.schema == 1
-            && inventory.version == env!("CARGO_PKG_VERSION")
+        matches!(
+            inventory.schema,
+            1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+        ) && inventory.version == env!("CARGO_PKG_VERSION")
             && inventory
                 .files
                 .get(&name)

@@ -400,49 +400,98 @@ fn inventory(root: &Path, entries: &mut BTreeMap<String, String>, directory: &Pa
     Ok(())
 }
 
+fn stage_external_payload(source: &Path, root: &Path, current_hash: &str) -> Result<()> {
+    regular(&source.join("airk-install.json"), 512 * 1024)?;
+    let manifest: airk_cli::runtime_install::InstallManifest =
+        serde_json::from_slice(&fs::read(source.join("airk-install.json"))?)?;
+    ensure!(
+        matches!(
+            manifest.schema,
+            1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
+        ) && manifest.version == env!("CARGO_PKG_VERSION")
+            && manifest.os == std::env::consts::OS
+            && manifest.arch == std::env::consts::ARCH,
+        "external fixture target/version differs"
+    );
+    ensure!(
+        manifest.files.len() <= 2048
+            && manifest
+                .files
+                .get(airk_cli::install_files::main_name())
+                .map(String::as_str)
+                == Some(current_hash),
+        "external fixture does not contain current Cargo main"
+    );
+    for (name, hash) in &manifest.files {
+        let path = Path::new(name);
+        ensure!(
+            !path.is_absolute()
+                && path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "invalid fixture inventory path"
+        );
+        regular(&source.join(path), 2 * 1024 * 1024 * 1024)?;
+        ensure!(
+            airk_cli::runtime_pair::digest_file(&source.join(path))? == *hash,
+            "external fixture hash mismatch"
+        );
+        copy_file(&source.join(path), &root.join(path), 2 * 1024 * 1024 * 1024)?;
+    }
+    copy_file(
+        &source.join("airk-install.json"),
+        &root.join("airk-install.json"),
+        512 * 1024,
+    )
+}
+
+#[test]
+fn reviewed_payload_admits_only_legacy_and_split_install_inventory_schemas() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let owner = tempfile::tempdir()?;
+    let source = owner.path().join("candidate");
+    fs::create_dir(&source)?;
+    let image = airk_cli::install_files::main_name();
+    let contents = b"fictional externally supplied service image";
+    fs::write(source.join(image), contents)?;
+    let current_hash = format!("{:x}", Sha256::digest(contents));
+    for (schema, admitted) in [(1, true), (2, true), (3, false)] {
+        let destination = owner.path().join(format!("copy-{schema}"));
+        fs::create_dir(&destination)?;
+        let inventory = serde_json::to_vec(&json!({
+            "schema": schema,
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "files": { (image): current_hash }
+        }))?;
+        fs::write(source.join("airk-install.json"), &inventory)?;
+        let result = stage_external_payload(&source, &destination, &current_hash);
+        if admitted {
+            result?;
+            assert_eq!(fs::read(destination.join("airk-install.json"))?, inventory);
+            assert_eq!(fs::read(destination.join(image))?, contents);
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("target/version differs")
+            );
+            assert!(fs::read_dir(destination)?.next().is_none());
+        }
+    }
+    Ok(())
+}
+
 fn payload(owner: &Path) -> Result<(PathBuf, String)> {
     let root = owner.join("payload");
     fs::create_dir(&root)?;
     let current = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let current_hash = airk_cli::runtime_pair::digest_file(current)?;
     if let Some(source) = std::env::var_os("AIRK_TEST_RUNTIME_DIR") {
-        let source = PathBuf::from(source).canonicalize()?;
-        regular(&source.join("airk-install.json"), 512 * 1024)?;
-        let manifest: airk_cli::runtime_install::InstallManifest =
-            serde_json::from_slice(&fs::read(source.join("airk-install.json"))?)?;
-        ensure!(
-            manifest.schema == 1
-                && manifest.version == env!("CARGO_PKG_VERSION")
-                && manifest.os == std::env::consts::OS
-                && manifest.arch == std::env::consts::ARCH,
-            "external fixture target/version differs"
-        );
-        ensure!(
-            manifest.files.len() <= 2048
-                && manifest.files.get(airk_cli::install_files::main_name()) == Some(&current_hash),
-            "external fixture does not contain current Cargo main"
-        );
-        for (name, hash) in &manifest.files {
-            let path = Path::new(name);
-            ensure!(
-                !path.is_absolute()
-                    && path
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_))),
-                "invalid fixture inventory path"
-            );
-            regular(&source.join(path), 2 * 1024 * 1024 * 1024)?;
-            ensure!(
-                airk_cli::runtime_pair::digest_file(&source.join(path))? == *hash,
-                "external fixture hash mismatch"
-            );
-            copy_file(&source.join(path), &root.join(path), 2 * 1024 * 1024 * 1024)?;
-        }
-        copy_file(
-            &source.join("airk-install.json"),
-            &root.join("airk-install.json"),
-            512 * 1024,
-        )?;
+        stage_external_payload(&PathBuf::from(source).canonicalize()?, &root, &current_hash)?;
     } else {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
