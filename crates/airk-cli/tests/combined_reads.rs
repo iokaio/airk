@@ -7682,9 +7682,8 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    // Decision 72 removed the Arbiter defaults from the resolved A14 vector.
-    // The remaining defaults and the explicit (8, 8) child policy hash to this value.
-    assert_eq!(document.digest, "39b3007966111175");
+    // This is the core witness for both scoring defaults on and the (8, 8) child policy.
+    assert_eq!(document.digest, "3b0e843fe869ee12");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);

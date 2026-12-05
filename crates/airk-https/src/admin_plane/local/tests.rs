@@ -146,9 +146,29 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
         json!({"phase": "prepare"}),
         json!([]),
     ];
-    for operation in ["score_screen_context", "provision", "remove"] {
+    let contextual = json!({
+        "workbench_scoring": {
+            "request": {
+                "operation": "score_screen_context",
+                "query": "fixture",
+                "ordinary_count": 0,
+                "candidates": []
+            }
+        }
+    });
+    assert!(matches!(
+        serde_json::from_value::<ControlMethod>(contextual.clone()).unwrap(),
+        ControlMethod::WorkbenchScoring {
+            request: ScoringRequest::ScoreScreenContext { .. }
+        }
+    ));
+    assert!(table.never_over_http(&contextual));
+    assert!(!operations::names("WorkbenchScoring.Status", &contextual));
+    writes.push(contextual);
+    for operation in ["provision", "import", "cancel", "recover", "remove"] {
         let body = json!({"workbench_scoring":{"request":{"operation":operation}}});
-        assert!(table.never_over_http(&body));
+        assert!(serde_json::from_value::<ControlMethod>(body.clone()).is_err());
+        assert!(!table.never_over_http(&body));
         assert!(!operations::names("WorkbenchScoring.Status", &body));
         writes.push(body);
     }

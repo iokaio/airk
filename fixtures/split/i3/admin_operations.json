@@ -1978,13 +1978,9 @@
   {
    "item": "workbench_scoring_owner",
    "methods": [
-    "WorkbenchScoring.Provision",
-    "WorkbenchScoring.Import",
-    "WorkbenchScoring.Cancel",
-    "WorkbenchScoring.Recover",
-    "WorkbenchScoring.Remove"
+    "WorkbenchScoring.ScoreScreenContext"
    ],
-   "reason": "Workbench scoring acquisition and cache changes require the private owner channel."
+   "reason": "Screen-context scoring requires the private owner channel."
   },
   {
    "item": "bearer_credentials",

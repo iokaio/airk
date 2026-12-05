@@ -571,9 +571,8 @@ def operations():
 
 
 NEVER = [
-    {"item": "workbench_scoring_owner", "methods": [
-        f"WorkbenchScoring.{action}" for action in ("Provision", "Import", "Cancel", "Recover", "Remove")],
-     "reason": "Workbench scoring acquisition and cache changes require the private owner channel."},
+    {"item": "workbench_scoring_owner", "methods": ["WorkbenchScoring.ScoreScreenContext"],
+     "reason": "Screen-context scoring requires the private owner channel."},
     {"item": "bearer_credentials", "methods": [],
      "reason": "Bearer tokens and credential files never leave the owner plane."},
     {"item": "connection_grants", "methods": ["Connect", "ConnectScoped"], "reason": "Raw ConnectionGrant."},
