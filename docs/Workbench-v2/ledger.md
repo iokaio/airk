@@ -1181,3 +1181,40 @@ The fix stack on integration base `40482d23b` completed the Windows native suite
 The related CLI integration targets remain with the B seat. The private `wb-native-failures/temp/receipts/WB-NATIVE-FAILURES.md` report records exact B1 identities, the remaining fixture and contract decisions, and the commits for security review. The final Windows shipping graph excluded the I4 fixture feature and its release cfg excluded debug assertions. Repository and whitespace checks passed. Workspace formatting reported drift in 31 files outside the fix-stack diff.
 
 Rust 1.98.0 used the worker-local target and incremental compilation. C: had 938279178240 free bytes before the completed batch and 864360620032 afterward. The largest measured total across preparations and execution was 62193458268 worker bytes. The shell and default owner matched `TYAI\tdotn` and the verified desktop identity. No paid calls ran.
+
+### Independent native review and vector repair
+
+The follow-up commits preserve the reviewed range through `6b8534538`.
+Security re-review covers the legacy rebuild gate at `cc672e1e2`, plain
+relocation at `f3a6a1e7d`, and committed readiness and cleanup reporting at
+`76623f686`. Marker-only legacy cleanup requires explicit policy binding.
+Relocation refuses mixed storage and classifies a missing plain owner before
+predecessor queries. Cleanup reports carry a content-free code and the
+owner-private diagnostic log retains the cause. Readiness and timing follow
+the committed publication sampled under the writer.
+
+The fixture validation passed all 61 selected Windows cases with conflicting
+caller Git controls, including the 22 agent-configuration cases. The private
+scratch helper creates and verifies its own owner-only root. The scoped
+genesis, standalone owner, hook and producer strict-read checks also passed.
+The [native removal record](native-test-removals.md) identifies the surviving
+test boundaries. The [known issue](known-issues.md) records the separate
+prepublication model recovery window.
+
+Decision 73 at `39df722ca` binds ready-vector repair to the active manifest.
+It leaves uncovered shared canonical rows readable, records the deferred
+count, and writes retired slots in the transaction that advances the row
+mapping. The post-commit sweep compacts the verified extent under reader
+exclusion. Windows Nextest run `6e46e925-8147-4000-b4a9-adcd36bfb762`
+passed all 25 cases with 3,799 filtered, including stale refusal, interrupted
+resume, pinned reader reclamation, invalid retirement witnesses and the
+original bounded-turn test. Scoped Clippy passed with warnings denied.
+A second run at `39df722ca` passed all 40 review regressions with 3,784
+filtered. The shipping dependency graph excluded the IPC scratch and I4
+fixture features.
+
+These checks used Rust 1.98.0 as pinned by the reviewed branch, incremental
+compilation, and the worker-local target. The latest completed full suite is
+the older run at `3fc0483bb` recorded above. The follow-up receipts in
+`wb-native-failures/temp/receipts/WB-NATIVE-FOLLOWUP.md` give outcome counts,
+the remaining contract decisions, exact commands and disk observations.
