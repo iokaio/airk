@@ -283,11 +283,13 @@ fn writer_lock_schema_and_workspace_identity_fail_closed() -> anyhow::Result<()>
     fs::create_dir_all(&legacy_directory)?;
     let mut legacy = Snapshot::empty(root.path().canonicalize()?.to_string_lossy().into_owned());
     legacy.schema_version = 999;
-    fs::write(
-        legacy_directory.join("snapshot.json"),
-        serde_json::to_vec(&legacy)?,
-    )?;
-    assert!(Kernel::open(root.path(), Some(legacy_state.path().into())).is_err());
+    let legacy_bytes = serde_json::to_vec(&legacy)?;
+    let snapshot = legacy_directory.join("snapshot.json");
+    fs::write(&snapshot, &legacy_bytes)?;
+    let legacy_kernel = Kernel::open(root.path(), Some(legacy_state.path().into()))?;
+    assert!(legacy_kernel.search(&query("needle")).is_err());
+    assert!(!legacy_directory.join("index.sqlite3").exists());
+    assert_eq!(fs::read(snapshot)?, legacy_bytes);
     assert!(Kernel::open(root.path(), Some(root.path().into())).is_err());
     Ok(())
 }

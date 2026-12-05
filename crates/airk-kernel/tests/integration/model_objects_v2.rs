@@ -216,14 +216,28 @@ fn obsolete_database_version_is_rejected_before_reads_or_updates() -> Result<()>
     let data = unlinked_tempdir()?;
     fs::write(source.path().join("original.txt"), "original evidence")?;
     let kernel = Kernel::open(source.path(), Some(data.path().into()))?;
+    kernel.configure_vectors(false)?;
     kernel.index()?;
-    let path = data.path().join("collections-1.2/default/current.sqlite3");
-    let db = rusqlite::Connection::open(path)?;
-    db.execute_batch("PRAGMA user_version=119")?;
-    drop(db);
-    assert!(kernel.search(&query()).is_err());
+    assert_eq!(
+        kernel.read_file("original.txt", 1, 1, 4096)?.hits[0].text,
+        "original evidence"
+    );
+    let path = data.path().join("collections-1.2/default/index.sqlite3");
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.execute_batch("PRAGMA user_version=1")?;
+    assert!(
+        kernel
+            .search(&query())
+            .unwrap_err()
+            .is::<airk_store::index::IncompatibleIndex>()
+    );
     assert!(kernel.index().is_err());
     assert!(Kernel::open(source.path(), Some(data.path().into())).is_err());
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?,
+        1
+    );
     assert_eq!(
         fs::read_to_string(source.path().join("original.txt"))?,
         "original evidence"

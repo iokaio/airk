@@ -101,15 +101,18 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
         kernel.search(&query("NewIdentifier", None, 10))?.hits.len(),
         1
     );
-    let database = state.path().join("collections-1.2/default/current.sqlite3");
-    let connection = rusqlite::Connection::open(database)?;
+    let database = state.path().join("collections-1.2/default/index.sqlite3");
+    let connection = rusqlite::Connection::open_with_flags(
+        database,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
     connection.execute(
-        "INSERT INTO current_fts(current_fts,rank) VALUES('integrity-check',1)",
+        "INSERT INTO fts(fts, rank) VALUES('integrity-check', 0)",
         [],
     )?;
     assert_eq!(
         connection.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        126
+        2
     );
     assert!(
         !state

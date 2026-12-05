@@ -195,13 +195,13 @@ fn public_runtime_indexes_updates_and_reads_current_evidence() -> Result<()> {
     assert!(
         directory
             .path()
-            .join("state/collections-1.2/default/current.sqlite3")
+            .join("state/collections-1.2/default/index.sqlite3")
             .is_file()
     );
     assert!(
         !directory
             .path()
-            .join("state/collections-1.2/default/index.sqlite3")
+            .join("state/collections-1.2/default/current.sqlite3")
             .exists()
     );
     let query = SearchQuery {

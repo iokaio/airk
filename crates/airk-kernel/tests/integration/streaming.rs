@@ -130,12 +130,14 @@ fn obsolete_unbound_json_snapshot_is_rejected_without_source_changes() -> Result
     let (legacy, _) = airk_ingest::scan(root.path(), data.path(), &previous)?;
     let directory = data.path().join("collections-1.2/default");
     fs::create_dir_all(&directory)?;
-    fs::write(
-        directory.join("snapshot.json"),
-        serde_json::to_vec(&legacy)?,
-    )?;
-    assert!(Kernel::open(root.path(), Some(data.path().into())).is_err());
-    assert!(directory.join("snapshot.json").exists());
+    assert!(legacy.artifacts.contains_key("a.rs"));
+    let legacy_bytes = serde_json::to_vec(&legacy)?;
+    let snapshot = directory.join("snapshot.json");
+    fs::write(&snapshot, &legacy_bytes)?;
+    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    assert!(kernel.read_file("a.rs", 1, 1, 4096).is_err());
+    assert!(!directory.join("index.sqlite3").exists());
+    assert_eq!(fs::read(snapshot)?, legacy_bytes);
     assert_eq!(
         fs::read_to_string(root.path().join("a.rs"))?,
         "fn migrated_fact() {}\n"
