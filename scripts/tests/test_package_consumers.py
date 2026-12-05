@@ -63,7 +63,8 @@ class Controls(unittest.TestCase):
    for name,raw in payload.items():(src/name).write_bytes(raw)
    value={'source_root':src,'files':{name:hashlib.sha256(raw).hexdigest() for name,raw in payload.items()}}
    context={'projection':value,'handoff':{}}
-   with patch.object(local,'ROOT',root),patch.object(local,'admin_digests',return_value={}),patch.object(local,'load_script',return_value=native),patch.object(native,'reverify_native_projection',side_effect=lambda value,handoff:value),patch.object(native,'_execution_owner',return_value=owner):
+   scripts={'cuda-package-provenance':native,'package-workbench-model':load('package-workbench-model')}
+   with patch.object(local,'ROOT',root),patch.object(local,'admin_digests',return_value={}),patch.object(local,'load_script',side_effect=scripts.__getitem__),patch.object(native,'reverify_native_projection',side_effect=lambda value,handoff:value),patch.object(native,'_execution_owner',return_value=owner):
     inventory=local.stage(root/'layout',airk,ctl,'1.8.207',None,verified_notices=notices,cuda=context)
    for name,raw in payload.items():
     self.assertEqual((root/'layout/service'/name).read_bytes(),raw)
