@@ -995,6 +995,11 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
     let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    #[cfg(debug_assertions)]
+    let _service = fixture
+        .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
+        .await?;
+    #[cfg(not(debug_assertions))]
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let ControlResponse::Health { observation } =
@@ -1074,10 +1079,22 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                     .as_str()
                     .context("I2 Workbench stdout missing")?,
             )?;
+            let legacy_body = body(&window)?;
+            let alias_body = body(&window_alias)?;
+            #[cfg(debug_assertions)]
+            for result in [&legacy_body, &alias_body] {
+                let members = result["members"]
+                    .as_array()
+                    .context("agent members missing")?;
+                ensure!(
+                    members.iter().all(|member| member["elapsed_ms"] == 0),
+                    "agent member clock was not frozen: {members:?}"
+                );
+            }
             assert_parity(
                 "complete Workbench and legacy I2 bodies",
-                &body(&window)?,
-                &body(&window_alias)?,
+                &legacy_body,
+                &alias_body,
             )?;
             let admin = session.admin("search.call", json!({"tools_call":{
                 "tool":operation,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown",

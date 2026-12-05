@@ -1190,6 +1190,79 @@ fn delivery_digest_survives_the_text_round_trip_of_rank_scores() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn held_agent_member_crosses_its_allocation_without_observing_publication() -> Result<()> {
+    use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
+    use airk_kernel::combined_reads::{AgentMemberInput, CompositionRequest, compose_agent};
+    use tokio::time::{Instant as TimerInstant, advance};
+
+    let (_, _, snapshot, _) = expired_projection_fixture()?;
+    let request = CompositionRequest {
+        authority: snapshot.identity,
+        selection: snapshot.resolved,
+        observed_from_unix_ms: 1,
+        observed_to_unix_ms: 2,
+        index_names: Default::default(),
+        budgets: SharedBudgets {
+            limit: 32,
+            max_bytes: 65536,
+            deadline_ms: 3200,
+            limit_per_index: None,
+            verification_max_sources: 0,
+            verification_max_bytes: 0,
+            verification_deadline_ms: 0,
+        },
+    };
+    let allocation = request.budgets.allocate(&request.selection)?[0];
+    assert_eq!(allocation.deadline_ms, 100);
+    let started = TimerInstant::now();
+    let parent = started + Duration::from_millis(3200);
+    let (ran, due) = agent::member_deadline(started, parent, allocation);
+    assert!(ran);
+    assert_eq!(due, started + Duration::from_millis(100));
+
+    let held = agent::receive_member(due, ran, std::future::pending());
+    tokio::pin!(held);
+    let poll_pending = |_: &airk_core::combined_reads::agent_evidence::AgentCodeMemberRead| {
+        panic!("member resolved before its allocation elapsed")
+    };
+    tokio::select! {
+        biased;
+        result = &mut held => poll_pending(&result?),
+        () = std::future::ready(()) => (),
+    }
+    advance(Duration::from_millis(99)).await;
+    tokio::select! {
+        biased;
+        result = &mut held => poll_pending(&result?),
+        () = std::future::ready(()) => (),
+    }
+    advance(Duration::from_millis(1)).await;
+    let read = held.await?;
+    assert_eq!(read.result["error"]["code"], "member_deadline_exhausted");
+
+    let body = serde_json::to_value(compose_agent(
+        &request,
+        AgentCodeOperation::FindCode,
+        vec![AgentMemberInput {
+            index_id: allocation.index_id,
+            read,
+            elapsed_ms: Some(100),
+        }],
+    )?)?;
+    assert_eq!(body["members"][0]["outcome"], "failed");
+    assert_eq!(
+        body["agent_evidence"]["members"][0]["reasons"],
+        json!(["deadline"])
+    );
+    assert_eq!(
+        body["publication_vector"]["members"][0]["state"],
+        "unobserved"
+    );
+    assert!(body["ranking"].as_array().is_some_and(Vec::is_empty));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn held_member_deadline_keeps_the_publication_unverified_until_observed() -> Result<()> {
     use airk_core::{
         evidence::RevisionEnvelope,

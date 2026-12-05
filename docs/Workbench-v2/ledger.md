@@ -2015,3 +2015,63 @@ MiniLM inputs. Fixtures used private scratch and made zero paid calls.
   passed in a 67.497-second batch. Exact native logs, Nextest run IDs and
   Cargo timing paths are under `temp/native-job-status-receipts/` in the
   follow-up worktree.
+
+
+## 5 December 2026 · Agent-code transport parity clock
+
+The `prep/parity-clock` branch starts at `0ab96525f`. The private native
+parity fixture freezes the combined agent-code clock across frontend member
+admission, the wait and the native kernel deadline. The typed member request
+carries the narrowed logical allowance. The original transport deadline still
+bounds the service and worker admission. The seam requires
+`cfg(all(debug_assertions, feature = "test-support"))` in the frontend and
+kernel plus `AIRK_TEST_FROZEN_AGENT_CODE_CLOCK=1` on the isolated service
+process. The Windows foreground fixture uses `test-i4-fixture`. Existing
+full-body comparisons and the independent publication and origin assertions
+remain in the parity test.
+
+The verified Windows process, Explorer owner and token default owner were
+`TYAI\tdotn` with SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+C: had 211,999,539,200 free bytes before work. The execution floor was 175 GiB.
+The builds used `wb-clean-tests/target` with `CARGO_INCREMENTAL=1` and Rust
+1.100.1. Exact invocations, digests, timings and test counts are in
+`temp/receipts/parity-clock/`.
+
+- Frontend Clippy passed with warnings denied in 33.97 seconds after correcting
+  a standalone Find wrapper type mismatch. Native parity-target Clippy passed
+  with warnings denied in 91.34 seconds with `test-i4-fixture`.
+- The `combined_frontend` Nextest selection passed 29 cases and filtered out
+  121. The new paused-time test advanced a held native member through its
+  100 ms allocation and checked `deadline` with an `unobserved` publication.
+  The receipt took 217.66 seconds including the build. Nextest retries were zero.
+- The native Nextest selection built the service and selected one case with
+  93 filtered out. The case stopped in fixture setup after 0.074 seconds with
+  Windows error 3. The launch command created an empty
+  `AIRK_CATALOG_CANDIDATE_BINARY` override, so the fixture selected a blank path.
+  A separate child-process check confirmed the empty override and reproduced
+  Windows error 3 for that path. Setting the PowerShell environment item to
+  `$null` directly removes it, as confirmed in a child process. The attempted
+  run produced no I2 or M3 comparison. The companion image hash matched its
+  retained lander receipt.
+- Repository checks and `git diff --check` passed before this ledger entry.
+  No private source fixture remained in the named scratch root after the run.
+
+The coordinator authorized one corrected launch. The launcher removed the
+candidate override and verified its absence in a child process before
+starting Nextest. The corrected launch reused the built service and passed the
+single native parity case in 46.69 seconds with zero retries and 93 cases
+filtered out. The complete invocation took 51.31 seconds. Both attempts and
+the environment fix are linked in
+`temp/receipts/parity-clock/native-agent-code-parity-launch-inputs.json`
+(SHA-256 `61c5fa14344455e58e839eddf3561f66087fc573e0468f4f4b3ba8129cd9579a`).
+The passing result is in
+`temp/receipts/parity-clock/native-agent-code-parity-corrected.json`
+(SHA-256 `bf7691eb9318f3e66b1492478fe8dd605c859c82fa3d9e28321c2a3d21e7b5f7`).
+
+C: had 189,396,803,584 bytes free at corrected launch and fell below the
+175 GiB build-admission threshold during execution. The test exited normally
+while cessation was being checked. The fixture scratch directory was empty
+and no corrected-run process remained. The coordinator confirmed the 150 GiB
+campaign floor and authorized only this ledger update and the signed commit.
+Copilot review is next. This validation covers the Windows debug fixture and
+selected native transports.

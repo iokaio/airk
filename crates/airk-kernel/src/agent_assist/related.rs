@@ -107,13 +107,13 @@ impl Kernel {
         request: &RelatedRequest,
         deadline: Instant,
     ) -> Result<RelatedReply> {
-        self.related_code_captured(request, deadline, &mut None)
+        self.related_code_captured(request, CodeDeadline::real(deadline), &mut None)
     }
 
     pub(super) fn related_code_captured(
         &self,
         request: &RelatedRequest,
-        deadline: Instant,
+        deadline: CodeDeadline,
         capture: &mut Option<super::combined::Capture>,
     ) -> Result<RelatedReply> {
         let target = request
@@ -211,7 +211,7 @@ impl Kernel {
                 self.trace_candidates(&read, &mut artifacts, &mut definitions, &first, deadline)?
             }
         };
-        if Instant::now() >= deadline {
+        if deadline.expired() {
             reply.limit_reached = Some(LimitReached::Time);
         }
         let settings = assist();
@@ -237,7 +237,7 @@ impl Kernel {
                 reply.more += 1;
                 continue;
             }
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 reply.limit_reached = Some(LimitReached::Time);
                 reply.more += 1;
                 continue;
@@ -269,7 +269,7 @@ impl Kernel {
         }
 
         // The tests that cover the target, and the commands that run only those.
-        if Instant::now() < deadline
+        if !deadline.expired()
             && let Some(seed) = seeds.iter().find(|seed| {
                 artifacts
                     .get(self, &read, &seed.path)
@@ -540,12 +540,12 @@ impl Kernel {
         read: &CurrentRead,
         artifacts: &mut Artifacts,
         name: &str,
-        deadline: Instant,
+        deadline: CodeDeadline,
     ) -> Result<Vec<Definition>> {
         let (paths, _) = paths_under(read, Lookup::FactName(name), "", max_definition_files())?;
         let mut found: Vec<Definition> = Vec::new();
         for path in paths {
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 break;
             }
             let artifact = artifacts.get(self, read, &path)?;
@@ -581,7 +581,7 @@ impl Kernel {
         artifacts: &mut Artifacts,
         definitions: &mut Definitions,
         seeds: &[Seed],
-        deadline: Instant,
+        deadline: CodeDeadline,
     ) -> Result<Vec<Candidate>> {
         let mut out: Vec<Candidate> = Vec::new();
         let push = |out: &mut Vec<Candidate>, candidate: Candidate| {
@@ -613,7 +613,7 @@ impl Kernel {
             );
         }
         for seed in seeds {
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 break;
             }
             let unique = self
@@ -652,7 +652,7 @@ impl Kernel {
                 .into_iter()
                 .take(max_callees())
             {
-                if Instant::now() >= deadline {
+                if deadline.expired() {
                     break;
                 }
                 let found = self.definitions_of(read, artifacts, definitions, &callee)?;
@@ -686,7 +686,7 @@ impl Kernel {
                 }
             }
             // Configuration, build files and documents that name it.
-            if Instant::now() < deadline {
+            if !deadline.expired() {
                 let (sites, _) = use_sites(self, read, artifacts, &seed.name, None, deadline)?;
                 let mut configuration = 0;
                 let mut documents = 0;
@@ -763,12 +763,12 @@ impl Kernel {
         artifacts: &mut Artifacts,
         definitions: &mut Definitions,
         first: &Seed,
-        deadline: Instant,
+        deadline: CodeDeadline,
     ) -> Result<Vec<Candidate>> {
         let mut up: Vec<Seed> = Vec::new();
         let mut current = first.clone();
         for _ in 0..trace_up() {
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 break;
             }
             let callers: Vec<_> = self
@@ -792,7 +792,7 @@ impl Kernel {
         steps.push(first.clone());
         let mut current = first.clone();
         for _ in 0..trace_down() {
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 break;
             }
             let mut next = None;

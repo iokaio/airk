@@ -8,7 +8,7 @@ use airk_core::{
     identity::Sha256Digest,
     verification::SourceCheckState,
 };
-use std::{collections::HashMap, path::Path, time::Instant};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 /// Bytes of one live file read to re-locate a changed location.
 const MAX_LIVE_BYTES: usize = 4 * 1024 * 1024;
@@ -25,23 +25,20 @@ enum FileState {
 /// One request's live view: each file is checked once.
 pub(super) struct LiveFiles {
     files: HashMap<String, FileState>,
-    deadline: Instant,
+    deadline: CodeDeadline,
     remaining: Option<(usize, u64)>,
     limited: bool,
 }
 
 impl LiveFiles {
     pub(super) fn new(
-        deadline: Instant,
+        deadline: CodeDeadline,
         allocation: Option<airk_core::combined_reads::MemberAllocation>,
     ) -> Self {
         Self {
             files: HashMap::new(),
             deadline: allocation.map_or(deadline, |allocation| {
-                deadline.min(
-                    Instant::now()
-                        + std::time::Duration::from_millis(allocation.verification_deadline_ms),
-                )
+                deadline.narrow(Duration::from_millis(allocation.verification_deadline_ms))
             }),
             remaining: allocation.map(|allocation| {
                 (
@@ -95,7 +92,7 @@ impl LiveFiles {
     fn observe(&mut self, read: &CurrentRead, path: &str) -> FileState {
         let mut attempt = || -> Result<FileState> {
             let hash_limit = if let Some((sources, bytes)) = self.remaining.as_mut() {
-                if *sources == 0 || *bytes == 0 || Instant::now() >= self.deadline {
+                if *sources == 0 || *bytes == 0 || self.deadline.expired() {
                     self.limited = true;
                     return Ok(FileState::Unconfirmed);
                 }
@@ -121,8 +118,8 @@ impl LiveFiles {
                 relative,
                 expected,
                 hash_limit,
-                self.deadline,
-                &|| false,
+                self.deadline.wall,
+                &|| self.deadline.fixture_expired(),
             );
             if let Some((_, bytes)) = self.remaining.as_mut() {
                 *bytes = bytes.saturating_sub(check.bytes_read);
@@ -132,7 +129,7 @@ impl LiveFiles {
                 SourceCheckState::Matched => FileState::Same,
                 SourceCheckState::Mismatch | SourceCheckState::ChangedDuringCheck => {
                     let limit = if let Some((_, bytes)) = self.remaining.as_mut() {
-                        if *bytes < 2 || Instant::now() >= self.deadline {
+                        if *bytes < 2 || self.deadline.expired() {
                             self.limited = true;
                             return Ok(FileState::Unconfirmed);
                         }
@@ -145,7 +142,7 @@ impl LiveFiles {
                         MAX_LIVE_BYTES
                     };
                     let bytes = airk_ingest::read_live_source(root, relative, limit)?;
-                    if self.remaining.is_some() && Instant::now() >= self.deadline {
+                    if self.remaining.is_some() && self.deadline.expired() {
                         self.limited = true;
                         return Ok(FileState::Unconfirmed);
                     }

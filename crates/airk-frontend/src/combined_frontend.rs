@@ -74,6 +74,8 @@ struct ReadAdmission {
     remaining_deadline_ms: Option<u64>,
     capacity: usize,
     context: airk_mcp::read_attempt::ReadAttemptContext,
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    agent_fixture_time: Option<(Instant, Instant)>,
 }
 
 /// Recheck a finished canonical read envelope after an additive projection.
@@ -1790,6 +1792,7 @@ impl<S: Session> Backend<S> {
             remaining_deadline_ms,
             capacity,
             context,
+            ..
         } = admission;
         use airk_core::verification::VerificationControls;
         use airk_kernel::combined_reads::{CompositionRequest, compose, compose_capabilities};
@@ -2619,11 +2622,11 @@ impl<S: Session> Backend<S> {
                     ),
                 );
             }
+            let agent_operation =
+                airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(&native);
             let observation_budget = if native == "airk_status" {
                 2000
-            } else if let Some(operation) =
-                airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(&native)
-            {
+            } else if let Some(operation) = agent_operation {
                 operation.deadline_ms(
                     args.get("deadline_ms")
                         .and_then(Value::as_u64)
@@ -2640,6 +2643,17 @@ impl<S: Session> Backend<S> {
                             .min(observation_budget),
                     ),
             );
+            #[cfg(all(debug_assertions, feature = "test-support"))]
+            let (deadline, agent_fixture_time) = if let Some(now) =
+                agent_operation.and_then(|_| airk_kernel::agent_code_fixture_clock::frozen_now())
+            {
+                let allowance = deadline.saturating_duration_since(dispatch_started);
+                // The canonical operation budget runs on fixture time. Keep
+                // the caller's real transport deadline as the watchdog.
+                (context.deadline(), Some((now, now + allowance)))
+            } else {
+                (deadline, None)
+            };
             let remaining_deadline_ms = Some(
                 deadline
                     .saturating_duration_since(Instant::now())
@@ -2689,6 +2703,8 @@ impl<S: Session> Backend<S> {
                             remaining_deadline_ms,
                             capacity,
                             context: context.narrowed(deadline),
+                            #[cfg(all(debug_assertions, feature = "test-support"))]
+                            agent_fixture_time,
                         },
                     )
                     .await

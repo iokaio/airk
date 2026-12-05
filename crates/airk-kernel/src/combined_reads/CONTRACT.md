@@ -41,6 +41,14 @@ and time shares as well as the existing per-file bound. The parent uses
 the native verification defaults of eight sources, 16 MiB and 2,000 ms.
 A member with no runnable allocation stays visible as unqueried.
 
+The private parity fixture can freeze the agent-code budget clock for its
+isolated service. The frontend still computes the operation and member
+allowances, and the worker uses the narrowed allowance in the existing member
+request on the same frozen clock. The caller's wall-clock deadline still
+bounds transport and native admission. The fixture requires a debug build
+with `test-support` in the frontend and kernel and an explicit launch
+opt-in. The wire shape and production clock are unchanged.
+
 Primary evidence consumes the location count. Supporting references,
 complete canonical member bodies and their typed origin projection consume
 the encoded byte allocation. Measure the complete combined body, including

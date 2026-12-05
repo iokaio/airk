@@ -30,6 +30,74 @@ mod map;
 mod python;
 mod related;
 
+#[cfg(all(debug_assertions, feature = "test-support"))]
+pub mod fixture_clock {
+    use std::{sync::OnceLock, time::Instant};
+
+    pub const ENV: &str = "AIRK_TEST_FROZEN_AGENT_CODE_CLOCK";
+
+    /// The isolated service and its in-process workers share this time origin.
+    pub fn frozen_now() -> Option<Instant> {
+        static FROZEN: OnceLock<Option<Instant>> = OnceLock::new();
+        *FROZEN.get_or_init(|| {
+            (std::env::var_os(ENV).as_deref() == Some(std::ffi::OsStr::new("1"))).then(Instant::now)
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CodeDeadline {
+    wall: std::time::Instant,
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    fixture: Option<(std::time::Instant, std::time::Instant)>,
+}
+
+impl CodeDeadline {
+    fn real(wall: std::time::Instant) -> Self {
+        Self {
+            wall,
+            #[cfg(all(debug_assertions, feature = "test-support"))]
+            fixture: None,
+        }
+    }
+
+    fn member(wall: std::time::Instant, _allocation_ms: u64) -> Self {
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        if let Some(now) = fixture_clock::frozen_now() {
+            // On the fixture path the member request carries the narrowed
+            // logical allowance and the ordinary read context carries its watchdog.
+            return Self {
+                wall,
+                fixture: Some((now, now + std::time::Duration::from_millis(_allocation_ms))),
+            };
+        }
+        Self::real(wall)
+    }
+
+    fn narrow(self, allowance: std::time::Duration) -> Self {
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        if let Some((now, until)) = self.fixture {
+            return Self {
+                fixture: Some((now, until.min(now + allowance))),
+                ..self
+            };
+        }
+        Self::real(self.wall.min(std::time::Instant::now() + allowance))
+    }
+
+    fn expired(self) -> bool {
+        std::time::Instant::now() >= self.wall || self.fixture_expired()
+    }
+
+    fn fixture_expired(self) -> bool {
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        if let Some((now, until)) = self.fixture {
+            return now >= until;
+        }
+        false
+    }
+}
+
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
 

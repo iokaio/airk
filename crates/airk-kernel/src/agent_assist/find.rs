@@ -134,7 +134,7 @@ pub(super) fn use_sites(
     artifacts: &mut Artifacts,
     name: &str,
     prefix: Option<&str>,
-    deadline: Instant,
+    deadline: CodeDeadline,
 ) -> Result<(Vec<(String, usize)>, bool)> {
     let query = SearchQuery {
         text: name.to_owned(),
@@ -146,7 +146,7 @@ pub(super) fn use_sites(
     let mut cut = page.values.len() >= use_chunks() || page.incomplete;
     let mut sites = BTreeSet::new();
     for candidate in page.values {
-        if Instant::now() >= deadline {
+        if deadline.expired() {
             cut = true;
             break;
         }
@@ -191,13 +191,13 @@ impl Kernel {
 
     /// `find_code` with an explicit deadline, for the time-limit tests.
     pub fn find_code_until(&self, request: &FindRequest, deadline: Instant) -> Result<FindReply> {
-        self.find_code_captured(request, deadline, &mut None)
+        self.find_code_captured(request, CodeDeadline::real(deadline), &mut None)
     }
 
     pub(super) fn find_code_captured(
         &self,
         request: &FindRequest,
-        deadline: Instant,
+        deadline: CodeDeadline,
         capture: &mut Option<super::combined::Capture>,
     ) -> Result<FindReply> {
         let query = request.query.trim();
@@ -263,7 +263,7 @@ impl Kernel {
                 )?;
                 cut |= more;
                 for path in paths {
-                    if Instant::now() >= deadline {
+                    if deadline.expired() {
                         cut = true;
                         break;
                     }
@@ -309,7 +309,7 @@ impl Kernel {
                 });
             }
             let need_uses = wants(FindKind::Uses) || !definitions.is_empty();
-            let (sites, more) = if need_uses && Instant::now() < deadline {
+            let (sites, more) = if need_uses && !deadline.expired() {
                 use_sites(self, &read, &mut artifacts, name, prefix, deadline)?
             } else {
                 (Vec::new(), false)
@@ -330,7 +330,7 @@ impl Kernel {
                     .collect();
                 if index < usize_of(settings.find_tested_definitions)
                     && definition.result.role == airk_core::agent_assist::FileRole::Source
-                    && Instant::now() < deadline
+                    && !deadline.expired()
                     && let Ok(tests) = self.covering_tests(&TestsTarget {
                         path: definition.result.path.clone(),
                         symbol: definition.result.name.clone(),
@@ -376,7 +376,7 @@ impl Kernel {
             || request.kind == Some(FindKind::Text)
             || (request.kind.is_none() && found.len() < limit && settings.find_text_fallback)
         {
-            if Instant::now() < deadline {
+            if !deadline.expired() {
                 let text_hits = usize_of(settings.find_text_hits);
                 let query_text = SearchQuery {
                     text: query.to_owned(),
@@ -389,7 +389,7 @@ impl Kernel {
                 let mut hits = response.hits;
                 // `find.vectorFallback`: vector matches after the lexical ones, when vectors exist.
                 if settings.find_vector_fallback
-                    && Instant::now() < deadline
+                    && !deadline.expired()
                     && let Ok(vector) = self.semantic_search(&query_text)
                 {
                     hits.extend(vector.hits);
@@ -450,7 +450,7 @@ impl Kernel {
             if reply.results.len() == limit {
                 break;
             }
-            if Instant::now() >= deadline {
+            if deadline.expired() {
                 reply.limit_reached = Some(LimitReached::Time);
                 break;
             }
@@ -487,7 +487,7 @@ impl Kernel {
             }
             reply.results.push(entry.result);
         }
-        if Instant::now() >= deadline && reply.limit_reached.is_none() && cut {
+        if deadline.expired() && reply.limit_reached.is_none() && cut {
             reply.limit_reached = Some(LimitReached::Time);
         }
         // A list cut for size or an incomplete index page before the deadline is still partial;

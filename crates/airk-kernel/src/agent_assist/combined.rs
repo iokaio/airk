@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scoped member adapter for the ordinary Find and Related owners.
-use super::{Kernel, assist};
+use super::{CodeDeadline, Kernel, assist};
 use airk_core::{
     agent_assist::tools::{AgentToolError, LineRange},
     combined_reads::{
@@ -69,6 +69,7 @@ impl Kernel {
             return Ok(unavailable("origin_publication_expired"));
         }
         drop(read);
+        let deadline = CodeDeadline::member(deadline, request.allocation.deadline_ms);
         let settings = assist();
         let mut capture = Some(Capture {
             allocation: request.allocation,
@@ -84,8 +85,7 @@ impl Kernel {
                         .limit
                         .min(settings.find_max_limit as usize),
                 );
-                let deadline = deadline
-                    .min(Instant::now() + Duration::from_millis(settings.find_time_limit_ms));
+                let deadline = deadline.narrow(Duration::from_millis(settings.find_time_limit_ms));
                 self.find_code_captured(&query, deadline, &mut capture)
                     .and_then(|reply| serde_json::to_value(reply).map_err(Into::into))
             }
@@ -94,7 +94,7 @@ impl Kernel {
                     .deadline_ms
                     .unwrap_or(settings.related_time_limit_ms)
                     .min(settings.related_max_deadline_ms);
-                let deadline = deadline.min(Instant::now() + Duration::from_millis(ceiling));
+                let deadline = deadline.narrow(Duration::from_millis(ceiling));
                 self.related_code_captured(&query, deadline, &mut capture)
                     .and_then(|reply| serde_json::to_value(reply).map_err(Into::into))
             }

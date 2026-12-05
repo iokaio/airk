@@ -15,6 +15,7 @@ use airk_core::{
     verification::{DEFAULT_BYTES, DEFAULT_DEADLINE_MS, DEFAULT_SOURCES},
 };
 use airk_kernel::combined_reads::{AgentMemberInput, CompositionRequest, compose_agent};
+use tokio::time::Instant as TimerInstant;
 
 struct AgentPlan<'a> {
     query: &'a AgentCodeRequest,
@@ -22,6 +23,8 @@ struct AgentPlan<'a> {
     allow_path_target: bool,
     reply_detail: Option<airk_core::reply::ReplyDetail>,
     context: &'a airk_mcp::read_attempt::ReadAttemptContext,
+    #[cfg(all(debug_assertions, feature = "test-support"))]
+    fixture_time: Option<(Instant, Instant)>,
 }
 
 impl<S: Session> Backend<S> {
@@ -114,6 +117,8 @@ impl<S: Session> Backend<S> {
             allow_path_target,
             reply_detail,
             context: &admission.context,
+            #[cfg(all(debug_assertions, feature = "test-support"))]
+            fixture_time: admission.agent_fixture_time,
         };
         let reads: Vec<member_runner::MemberFuture<'_, Result<AgentMemberInput>>> = before
             .members
@@ -173,14 +178,29 @@ impl<S: Session> Backend<S> {
         member: &Member<S::Authority, S::Child>,
         allocation: MemberAllocation,
     ) -> Result<AgentMemberInput> {
-        let started = Instant::now();
-        let run_query = allocation.admits_read() && started < plan.context.deadline();
-        let deadline = if run_query {
-            plan.context
-                .deadline()
-                .min(started + Duration::from_millis(allocation.deadline_ms))
+        let started = TimerInstant::now();
+        let parent = TimerInstant::from_std(plan.context.deadline());
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        let (started, parent) = plan
+            .fixture_time
+            .map_or((started, parent), |(now, until)| (now.into(), until.into()));
+        let (run_query, deadline) = member_deadline(started, parent, allocation);
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        let (run_query, deadline, allocation) = if plan.fixture_time.is_some() {
+            // The worker uses the same frozen origin with the narrowed
+            // allowance carried by the existing typed member request.
+            let allocation = MemberAllocation {
+                deadline_ms: u64::try_from(deadline.saturating_duration_since(started).as_millis())
+                    .unwrap_or_default(),
+                ..allocation
+            };
+            (
+                run_query && allocation.admits_read(),
+                plan.context.deadline().into(),
+                allocation,
+            )
         } else {
-            plan.context.deadline()
+            (run_query, deadline, allocation)
         };
         let native = NativeRead::AgentCode(AgentCodeMemberRequest {
             query: run_query.then(|| plan.query.clone()),
@@ -189,37 +209,12 @@ impl<S: Session> Backend<S> {
             allow_path_target: plan.allow_path_target,
             reply_detail: plan.reply_detail,
         });
-        let result = match self.child(member) {
-            Ok(child) => {
-                tokio::time::timeout_at(
-                    deadline.into(),
-                    child.call_native_with_context(native, plan.context.narrowed(deadline)),
-                )
+        let mut read = receive_member(deadline, run_query, async {
+            self.child(member)?
+                .call_native_with_context(native, plan.context.narrowed(deadline.into_std()))
                 .await
-            }
-            Err(error) => Ok(Err(error)),
-        };
-        let mut read = match result {
-            Ok(Ok(value)) => serde_json::from_value::<AgentCodeMemberRead>(canonical_body(&value))?,
-            Ok(Err(error)) if error.is::<ScopeReadRefused>() => return Err(error),
-            outcome => {
-                let code = if outcome.is_err() {
-                    "member_deadline_exhausted"
-                } else {
-                    "member_observation_unavailable"
-                };
-                AgentCodeMemberRead {
-                    result: if run_query {
-                        agent_member_error(code)
-                    } else {
-                        Value::Null
-                    },
-                    projection: None,
-                    indexed_ranges: Vec::new(),
-                    source_check_limited: false,
-                }
-            }
-        };
+        })
+        .await?;
         if let Some(projection) = &read.projection {
             ensure!(
                 projection.scope_fingerprint == member.authority.member_fingerprint()?,
@@ -241,9 +236,55 @@ impl<S: Session> Backend<S> {
         Ok(AgentMemberInput {
             index_id: member.index.id,
             read,
-            elapsed_ms: run_query
-                .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)),
+            elapsed_ms: run_query.then(|| {
+                let now = TimerInstant::now();
+                #[cfg(all(debug_assertions, feature = "test-support"))]
+                let now = plan.fixture_time.map_or(now, |(frozen, _)| frozen.into());
+                u64::try_from(now.duration_since(started).as_millis()).unwrap_or(u64::MAX)
+            }),
         })
+    }
+}
+
+pub(super) fn member_deadline(
+    started: TimerInstant,
+    parent: TimerInstant,
+    allocation: MemberAllocation,
+) -> (bool, TimerInstant) {
+    let run_query = allocation.admits_read() && started < parent;
+    let deadline = if run_query {
+        parent.min(started + Duration::from_millis(allocation.deadline_ms))
+    } else {
+        parent
+    };
+    (run_query, deadline)
+}
+
+pub(super) async fn receive_member(
+    deadline: TimerInstant,
+    run_query: bool,
+    result: impl Future<Output = Result<Value>>,
+) -> Result<AgentCodeMemberRead> {
+    match tokio::time::timeout_at(deadline, result).await {
+        Ok(Ok(value)) => Ok(serde_json::from_value(canonical_body(&value))?),
+        Ok(Err(error)) if error.is::<ScopeReadRefused>() => Err(error),
+        outcome => {
+            let code = if outcome.is_err() {
+                "member_deadline_exhausted"
+            } else {
+                "member_observation_unavailable"
+            };
+            Ok(AgentCodeMemberRead {
+                result: if run_query {
+                    agent_member_error(code)
+                } else {
+                    Value::Null
+                },
+                projection: None,
+                indexed_ranges: Vec::new(),
+                source_check_limited: false,
+            })
+        }
     }
 }
 
