@@ -66,6 +66,7 @@ tokio-util.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+airk-ipc = { workspace = true, features = ["test-support"] }
 # Test-only: setup_role's I2 contract test compares with airk's copy. Not a normal dependency edge.
 airkctl = { path = "../airkctl" }
 airk-host = { workspace = true, features = ["test-support"] }

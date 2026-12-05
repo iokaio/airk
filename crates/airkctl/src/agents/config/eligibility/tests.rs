@@ -5,6 +5,9 @@ use serde_json::json;
 
 #[test]
 fn config_retained_eligibility_actual_git_and_literal_package_controls() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     Eligibility::review(fixture.path()).unwrap();
     assert!(
@@ -17,6 +20,9 @@ fn config_retained_eligibility_actual_git_and_literal_package_controls() {
 
 #[test]
 fn config_retained_eligibility_tracked_but_ignored_archive_is_refused() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let retained = fixture.path().join(".airk/agent-edits/placeholder");
     fs::create_dir_all(retained.parent().unwrap()).unwrap();
@@ -30,6 +36,9 @@ fn config_retained_eligibility_tracked_but_ignored_archive_is_refused() {
 
 #[test]
 fn config_retained_eligibility_rechecks_changed_ignore_and_package_controls() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let admitted = Eligibility::review(fixture.path()).unwrap();
     fs::write(fixture.path().join(".gitignore"), b"").unwrap();
@@ -48,6 +57,9 @@ fn config_retained_eligibility_rechecks_changed_ignore_and_package_controls() {
 
 #[test]
 fn config_retained_eligibility_independent_package_overlap_and_automatic_entries() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let root = fixture.path();
     let archive = root.join(".airk/agent-edits");
@@ -88,6 +100,9 @@ fn config_retained_eligibility_independent_package_overlap_and_automatic_entries
 
 #[test]
 fn config_retained_eligibility_unknown_packaging_context_refuses_without_source_reads() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     fs::write(
         fixture.path().join("Cargo.toml"),
@@ -100,6 +115,9 @@ fn config_retained_eligibility_unknown_packaging_context_refuses_without_source_
 
 #[test]
 fn config_retained_eligibility_never_executes_git_from_the_source_worktree() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let actual = git_program(fixture.path()).unwrap();
     let shadow = fixture.path().join("shadow");

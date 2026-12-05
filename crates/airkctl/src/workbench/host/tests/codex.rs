@@ -70,7 +70,7 @@ fn workbench_codex_launch_leaves_profile_and_credential_selection_to_the_cli() {
         std::env::var("CODEX_HOME").ok().as_deref()
     );
     assert!(claude::checked_profile(Path::new("relative-profile")).is_err());
-    let profile = tempfile::tempdir().unwrap();
+    let profile = airk_ipc::test_support::PrivateTempDir::new().unwrap();
     assert!(claude::checked_profile(profile.path()).is_ok());
     assert!(environment.keys().all(|key| !matches!(
         key.to_ascii_uppercase().as_str(),

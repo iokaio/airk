@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn feedback_custody_full_record_preserves_every_live_digest() {
-        let home = tempfile::tempdir().unwrap();
+        let home = airk_ipc::test_support::PrivateTempDir::new().unwrap();
         let mut custody = Custody::open(home.path()).unwrap();
         let now = 1_000_000;
         for value in 0..256 {
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn feedback_custody_expires_at_seven_days_and_keeps_a_private_record() {
-        let home = tempfile::tempdir().unwrap();
+        let home = airk_ipc::test_support::PrivateTempDir::new().unwrap();
         let first = "ab".repeat(32);
         let second = "cd".repeat(32);
         let now = 1_000_000;

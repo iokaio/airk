@@ -355,7 +355,7 @@ fn unreadable_nested_root_refuses_a_readable_enclosing_recording_owner() -> Resu
 
 #[test]
 fn host_activity_requires_the_registered_connection_process_session_and_click() -> Result<()> {
-    let scratch = tempfile::tempdir()?;
+    let scratch = airk_ipc::test_support::PrivateTempDir::new()?;
     let inc = |n| Incarnation::from_bytes([n; 16]);
     let id = |n| WorkbenchId::try_from(inc(n)).unwrap();
     let connection = inc(9);

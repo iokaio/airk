@@ -27,6 +27,9 @@ fn config_retained_available_bytes_widens_native_fields_and_refuses_overflow() {
 #[cfg(target_os = "macos")]
 #[test]
 fn config_retained_available_bytes_observes_actual_pinned_apfs_directory() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let parent = fixture.path().join("disk-observation");
     airk_ipc::endpoint::prepare_root(&parent).unwrap();
@@ -59,6 +62,9 @@ fn retained_path(directory: &Path, receipt: &Receipt) -> PathBuf {
 
 #[test]
 fn config_retained_writer_publishes_exact_bytes_and_retains_the_actual_original_object() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -93,6 +99,9 @@ fn config_retained_writer_publishes_exact_bytes_and_retains_the_actual_original_
 
 #[test]
 fn config_retained_writer_keeps_in_place_concurrent_bytes_and_reports_published_conflict() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -120,6 +129,9 @@ fn config_retained_writer_keeps_in_place_concurrent_bytes_and_reports_published_
 
 #[test]
 fn config_retained_writer_keeps_atomic_editor_replacement_and_reports_conflict() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -153,6 +165,9 @@ fn config_retained_writer_keeps_atomic_editor_replacement_and_reports_conflict()
 #[cfg(windows)]
 #[test]
 fn config_retained_writer_review_releases_source_for_editor_atomic_save() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"reviewed original\n").unwrap();
@@ -180,6 +195,9 @@ fn config_retained_writer_review_releases_source_for_editor_atomic_save() {
 
 #[test]
 fn config_retained_writer_never_recreates_a_late_user_deletion() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -204,6 +222,9 @@ fn config_retained_writer_never_recreates_a_late_user_deletion() {
 
 #[test]
 fn config_retained_writer_noop_observer_preserves_exact_proposal_and_receipt() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -248,6 +269,9 @@ fn config_retained_writer_unknown_context_refuses_before_original_bytes_or_callb
 #[test]
 fn config_retained_writer_receipt_failure_keeps_both_objects_and_blocks_replay_before_source_read()
 {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -291,6 +315,9 @@ fn config_retained_writer_receipt_failure_keeps_both_objects_and_blocks_replay_b
 
 #[test]
 fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission_over_budget() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -337,6 +364,9 @@ fn config_retained_writer_preserves_open_writer_growth_and_refuses_new_admission
 
 #[test]
 fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_eviction() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, "initial\n").unwrap();
@@ -372,6 +402,9 @@ fn config_retained_writer_capacity_refuses_seventeenth_transaction_without_evict
 #[cfg(windows)]
 #[test]
 fn config_retained_writer_refuses_unqualified_named_streams_without_archiving_source() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();
@@ -392,6 +425,9 @@ fn config_retained_writer_refuses_unqualified_named_streams_without_archiving_so
 
 #[test]
 fn config_retained_writer_nested_project_file_uses_its_actual_parent_binding() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let parent = fixture.path().join(".vscode");
     airk_ipc::endpoint::prepare_root(&parent).unwrap();
@@ -421,6 +457,9 @@ fn config_retained_writer_nested_project_file_uses_its_actual_parent_binding() {
 
 #[test]
 fn config_retained_writer_never_adopts_or_rewrites_unknown_root_markers() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = Editable::new();
     let path = fixture.path().join("mcp.json");
     fs::write(&path, b"original\n").unwrap();

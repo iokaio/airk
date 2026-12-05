@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Isolated native fixture, never an actual user config or ignore file.
+use airk_ipc::test_support::PrivateTempDir;
 use airk_process::bounded_command::{Invocation, execute_with_timeout};
 use std::{
     fs,
@@ -8,14 +9,13 @@ use std::{
 };
 
 pub(crate) struct Editable {
-    _temp: tempfile::TempDir,
+    _temp: PrivateTempDir,
     path: PathBuf,
 }
 impl Editable {
     pub fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().canonicalize().unwrap().join("private");
-        airk_ipc::endpoint::prepare_root(&path).unwrap();
+        let temp = PrivateTempDir::new().unwrap();
+        let path = temp.path().canonicalize().unwrap();
         let value = Self { _temp: temp, path };
         value.git(&["init", "--quiet", "--template="]);
         let excludes = value.path.join("empty-excludes");

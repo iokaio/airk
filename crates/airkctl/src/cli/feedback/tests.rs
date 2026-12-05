@@ -37,14 +37,14 @@ fn feedback_interactive_claim_blocks_forgery_and_unapproved_redaction() {
 }
 
 pub(crate) struct FakeGh {
-    root: tempfile::TempDir,
+    root: airk_ipc::test_support::PrivateTempDir,
     bin: PathBuf,
     workspace: PathBuf,
 }
 
 impl FakeGh {
     pub(crate) fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = airk_ipc::test_support::PrivateTempDir::new().unwrap();
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
         let workspace = root.path().join("workspace");
@@ -197,7 +197,7 @@ fn feedback_native_fake_gh_uses_pinned_argv_and_exact_bytes() {
 
 #[test]
 fn feedback_only_one_submission_lock_admits_at_a_time() {
-    let roots = tempfile::tempdir().unwrap();
+    let roots = airk_ipc::test_support::PrivateTempDir::new().unwrap();
     let lock = submit_lock(roots.path()).unwrap();
     assert!(submit_lock(roots.path()).is_none());
     drop(lock);

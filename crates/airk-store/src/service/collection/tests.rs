@@ -700,8 +700,8 @@ fn integrity_owner_rejects_cross_registry_bound_root() -> Result<()> {
     Ok(())
 }
 
-type IntegrityFixture = (
-    tempfile::TempDir,
+type IntegrityFixture<Scratch = tempfile::TempDir> = (
+    Scratch,
     Collection,
     crate::service::registry::ServiceRegistry,
     crate::service::data_scope::BoundDataRoot,
@@ -2824,13 +2824,15 @@ fn native_session_clean_reopen_and_inherited_active_are_distinct() -> Result<()>
     Ok(())
 }
 
-// Actual producer layout: no chmod, ACL rewrite or private-root test helper.
+// Actual producer layout: only the enclosing scratch has an explicit private ACL.
 #[cfg(any(windows, target_os = "linux"))]
-fn native_default_boundary_fixture() -> Result<IntegrityFixture> {
+type NativeLayoutFixture = IntegrityFixture<airk_ipc::test_support::PrivateTempDir>;
+#[cfg(target_os = "linux")]
+fn native_default_boundary_fixture() -> Result<NativeLayoutFixture> {
     native_layout_fixture(false, initialize_legacy)
 }
 #[cfg(windows)]
-fn native_state_fixture() -> Result<IntegrityFixture> {
+fn native_state_fixture() -> Result<NativeLayoutFixture> {
     native_layout_fixture(true, initialize_legacy)
 }
 // Controlled lifecycle fixtures are not evidence of default-install eligibility.
@@ -2838,13 +2840,15 @@ fn native_state_fixture() -> Result<IntegrityFixture> {
 fn native_layout_fixture(
     controlled_private: bool,
     initialize: fn(&FileStore, &str, Incarnation) -> Result<CurrentToken>,
-) -> Result<IntegrityFixture> {
+) -> Result<NativeLayoutFixture> {
     use crate::service::{ProjectLease, data_scope, registry::ServiceRegistry};
+    use airk_ipc::test_support::PrivateTempDir;
+    #[cfg(windows)]
+    let temporary = PrivateTempDir::new()?;
+    #[cfg(target_os = "linux")]
     let temporary = match std::env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
-        Some(base) => tempfile::Builder::new()
-            .prefix("airk-native-default-")
-            .tempdir_in(base)?,
-        None => tempfile::tempdir()?,
+        Some(base) => PrivateTempDir::new_in(Path::new(&base))?,
+        None => PrivateTempDir::new()?,
     };
     let base = temporary.path().canonicalize()?;
     let data = base.join("data");
@@ -2879,7 +2883,7 @@ fn native_layout_fixture(
     registry.admit_worker(&mut lease)?;
     Ok((temporary, collection, registry, bound, lease, store, scope))
 }
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn assert_native_default_producer_boundary() -> Result<()> {
     let (_temp, collection, mut registry, bound, lease, store, scope) =
         native_default_boundary_fixture()?;
@@ -2914,8 +2918,40 @@ fn assert_native_default_producer_boundary() -> Result<()> {
 }
 #[cfg(windows)]
 #[test]
-fn untouched_windows_bind_and_retained_producer_layout_qualifies_native_boundary() -> Result<()> {
-    assert_native_default_producer_boundary()
+fn plain_native_owner_refuses_fast_path_and_preserves_strict_evidence() -> Result<()> {
+    use crate::service::collection::integrity::native_owner::NativeBoundaryUnavailable;
+
+    let (_temporary, collection, mut registry, bound, lease, store, scope) =
+        native_layout_fixture(false, initialize)?;
+    let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
+    let text = "retained strict reader evidence";
+    let token = {
+        let writer = store.lock()?;
+        let input = audit_retained_input(&store, &writer, &quota, &scope, "default.txt", text)?;
+        publish_audit_input(&store, &writer, &scope, input)?.token
+    };
+    let lease = std::sync::Arc::new(lease);
+    let identity = airk_core::service::WorkerIdentity {
+        service: registry.incarnation()?,
+        worker: Incarnation::from_bytes([113; 16]),
+        project: lease.identity().0,
+        fencing_generation: lease.identity().1.unwrap(),
+    };
+    let error = collection
+        .arm_native_owner(&mut registry, lease, &bound, identity)
+        .err()
+        .context("plain publication unexpectedly admitted a private owner")?;
+    assert!(error.is::<NativeBoundaryUnavailable>(), "{error:#}");
+    let strict = store.current_read(&scope)?;
+    assert_eq!(strict.token()?, token);
+    let artifact = strict
+        .artifact("default.txt")?
+        .context("strict artifact missing")?;
+    assert_eq!(
+        strict.read_retained_source(&artifact)?.as_slice(),
+        text.as_bytes()
+    );
+    Ok(())
 }
 #[cfg(target_os = "linux")]
 #[test]
@@ -2924,27 +2960,6 @@ fn untouched_linux_bind_and_retained_producer_layout_qualifies_native_boundary()
     assert_native_default_producer_boundary()
 }
 
-#[cfg(windows)]
-#[test]
-fn native_original_data_root_handle_blocks_owned_path_replacement() -> Result<()> {
-    let (temporary, collection, mut registry, bound, lease, _store, _scope) =
-        native_default_boundary_fixture()?;
-    let lease = std::sync::Arc::new(lease);
-    let identity = airk_core::service::WorkerIdentity {
-        service: registry.incarnation()?,
-        worker: Incarnation::from_bytes([114; 16]),
-        project: lease.identity().0,
-        fencing_generation: lease.identity().1.unwrap(),
-    };
-    let owner = collection.arm_native_owner(&mut registry, lease, &bound, identity)?;
-    let root = Path::new(&collection.owner.data_root);
-    assert!(
-        fs::rename(root, temporary.path().join("retired-data")).is_err(),
-        "retained no-delete-sharing data root must prevent replacement"
-    );
-    owner.settle_after_owned_drain(&mut registry)?;
-    Ok(())
-}
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "requires AIRK_PRIVATE_CENSUS_BASE under protected user namespace; actual retained-fd root replacement"]

@@ -608,6 +608,9 @@ fn invoked_carries_the_three_channels_and_the_error_line() {
 
 #[test]
 fn real_command_invoker_carries_exact_agent_entries_through_the_session() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     // Exercise the actual retention writer in its qualified private Git/npm
     // fixture; a bare tempfile does not satisfy whole-file recovery policy.
     let project = crate::agents::config::EditableFixture::new();

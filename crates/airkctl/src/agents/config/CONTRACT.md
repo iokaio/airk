@@ -69,6 +69,11 @@ result and exact manifest bytes before retaining source-derived artifacts.
 This proves the exercised ordinary configured backend at admission, not later
 user overrides, forced staging or copying state into another payload.
 
+Tests exercise this admission in an exact child test with a private Git
+home and no inherited Git controls. The fixture redirects HOME and XDG
+configuration before starting Git or the CLI. The parent process keeps its
+environment and the production refusal applies in the child.
+
 The native adapter admits local NTFS, Linux ext-family and macOS APFS profiles
 and requires successful directory flush. Only the observed Windows API profile
 has preparation measurements here; Unix remains separately uncompiled and

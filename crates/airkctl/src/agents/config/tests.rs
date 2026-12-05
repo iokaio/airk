@@ -176,6 +176,9 @@ fn late_record_identity(
 }
 #[test]
 fn late_config_publication_preserves_an_in_place_user_edit() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let directory = writer_test_support::Editable::new();
     let file = directory.path().join("mcp.json");
     std::fs::write(&file, LATE_ORIGINAL).unwrap();
@@ -227,6 +230,9 @@ fn late_config_publication_preserves_an_in_place_user_edit() {
 
 #[test]
 fn late_config_publication_preserves_an_editor_atomic_replacement() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let directory = writer_test_support::Editable::new();
     let file = directory.path().join("mcp.json");
     std::fs::write(&file, LATE_ORIGINAL).unwrap();
@@ -291,6 +297,9 @@ fn late_config_publication_preserves_an_editor_atomic_replacement() {
 
 #[test]
 fn late_config_publication_preserves_a_user_deletion() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let directory = writer_test_support::Editable::new();
     let file = directory.path().join("mcp.json");
     std::fs::write(&file, LATE_ORIGINAL).unwrap();
@@ -354,6 +363,9 @@ fn late_config_publication_does_not_clobber_a_concurrently_created_file() {
 
 #[test]
 fn late_config_publication_noop_observer_keeps_exact_prepared_bytes() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let directory = writer_test_support::Editable::new();
     let file = directory.path().join("mcp.json");
     std::fs::write(&file, LATE_ORIGINAL).unwrap();
@@ -406,6 +418,9 @@ fn observed(endpoint: Option<&str>) -> Observations<'_> {
 
 #[test]
 fn exact_entry_revalidation_refuses_live_changes_and_keeps_concurrent_source_bytes() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let observations = Observations { ..observed(None) };
     let directory = writer_test_support::Editable::new();
     let file = directory.path().join(".mcp.json");
@@ -1037,6 +1052,9 @@ fn user_locations_follow_the_platform() {
 
 #[test]
 fn edit_file_creates_project_folders_and_replaces_atomically() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let fixture = writer_test_support::Editable::new();
     let root = fixture.path().to_path_buf();
     let file = root.join(".vscode").join("mcp.json");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact removal through the actual CLI; explicit control roots need no installed pointer.
+use airk_ipc::test_support::PrivateTempDir;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::fs;
@@ -12,15 +13,14 @@ use std::{
 /// Existing-file edits exercise actual native retention eligibility. These
 /// newly created fixture paths never adopt or change a user's configuration.
 struct Editable {
-    _temp: tempfile::TempDir,
+    _temp: PrivateTempDir,
     path: PathBuf,
 }
 
 impl Editable {
     fn private() -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().canonicalize().unwrap().join("private");
-        airk_ipc::endpoint::prepare_root(&path).unwrap();
+        let temp = PrivateTempDir::new().unwrap();
+        let path = temp.path().canonicalize().unwrap();
         let path = PathBuf::from(
             path.to_str()
                 .unwrap()
@@ -109,6 +109,9 @@ fn selected(entries: &[Value], key: &str) -> Value {
 
 #[test]
 fn exact_entry_cli_removes_only_selected_rows_across_agent_files() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let project = Editable::new();
     let files = [
         (
@@ -168,6 +171,9 @@ fn exact_entry_cli_removes_only_selected_rows_across_agent_files() {
 
 #[test]
 fn exact_entry_cli_prevalidates_the_whole_batch_before_writing() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let project = Editable::new();
     let file = project.path().join(".mcp.json");
     let original =
@@ -201,6 +207,9 @@ fn exact_entry_cli_prevalidates_the_whole_batch_before_writing() {
 
 #[test]
 fn exact_entry_cli_preserves_a_shared_copilot_credential_input_until_last_reference() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let project = Editable::new();
     let file = project.path().join(".vscode/mcp.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -240,6 +249,9 @@ fn exact_entry_cli_preserves_a_shared_copilot_credential_input_until_last_refere
 
 #[test]
 fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     let project = Editable::new();
     let claude = project.path().join(".mcp.json");
     std::fs::write(
@@ -293,6 +305,9 @@ fn exact_entry_cli_keeps_partial_action_receipts_and_refused_source() {
 /// Shared parents and private targets without proven Git/npm exclusions refuse.
 #[test]
 fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return;
+    }
     const POLICY: &str = "Automatic config editing was refused; apply the edit manually: Automatic editing cannot safely retain a recovery copy here. Apply the agent configuration edit manually.";
     const SHARED: &str = "Automatic config editing was refused; apply the edit manually: parent grants foreign mutation";
     const FOREIGN_ACCESS: &str = "Automatic config editing was refused; apply the edit manually: private object grants foreign access";
@@ -383,6 +398,9 @@ fn hook_action(
 
 #[test]
 fn hook_install_refuses_existing_private_profiles_without_retention_eligibility() -> Result<()> {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return Ok(());
+    }
     let profiles = [
         Editable::private(),
         Editable::private(),
@@ -412,6 +430,9 @@ fn hook_install_refuses_existing_private_profiles_without_retention_eligibility(
 /// ones, so the user's own configuration is never read or written.
 #[test]
 fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> Result<()> {
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return Ok(());
+    }
     let (profile, codex_home, copilot_home) = (Editable::new(), Editable::new(), Editable::new());
     let control = tempfile::tempdir()?;
     let settings = profile.path().join("settings.json");

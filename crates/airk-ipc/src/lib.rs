@@ -10,5 +10,7 @@ pub mod http_access;
 pub mod install_reader;
 pub mod private_record;
 pub mod tcp_peer;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod workbench;
 pub mod workbench_recording;

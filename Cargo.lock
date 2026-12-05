@@ -454,6 +454,7 @@ version = "1.8.213"
 dependencies = [
  "airk-core",
  "airk-ingest",
+ "airk-ipc",
  "airk-retrieval",
  "airk-store",
  "anyhow",
@@ -582,6 +583,7 @@ name = "airk-store"
 version = "1.8.213"
 dependencies = [
  "airk-core",
+ "airk-ipc",
  "airk-process",
  "anyhow",
  "libc",

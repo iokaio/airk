@@ -116,7 +116,7 @@ fn workbench_binding_legacy_fences_require_exact_image_and_receipt_support() {
 
 #[test]
 fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_ipc::test_support::PrivateTempDir::new()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let repo = super::super::bind(&control)?;
@@ -239,7 +239,7 @@ fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<(
 #[cfg(windows)]
 #[test]
 fn workbench_child_receipt_keeps_gaps_under_its_own_turn_and_closes_independently() -> Result<()> {
-    let temp = tempfile::tempdir()?;
+    let temp = airk_ipc::test_support::PrivateTempDir::new()?;
     let control = temp.path().join("control");
     airk_ipc::endpoint::prepare_root(&control)?;
     let repo = super::super::bind(&control)?;
@@ -329,7 +329,7 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
 -> Result<()> {
     use crate::workbench_records::ClassPolicy;
     use airk_core::workbench_records::RecordClass;
-    let root = tempfile::tempdir()?;
+    let root = airk_ipc::test_support::PrivateTempDir::new()?;
     let binding = binding(root.path().canonicalize()?);
     let registry = Registry::new(binding.service_instance, root.path())?;
     let live = Arc::new(AtomicBool::new(true));
@@ -392,7 +392,7 @@ fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<
     use airk_core::workbench_records::{Capture, RecordClass};
     use airk_ipc::workbench_recording::{HostActivity, TimedHostActivity};
 
-    let scratch = tempfile::tempdir()?;
+    let scratch = airk_ipc::test_support::PrivateTempDir::new()?;
     let bound = binding(scratch.path().canonicalize()?);
     let registry = Registry::new(bound.service_instance, scratch.path())?;
     let scope = RecordScope::new(bound.index, bound.roots.iter().copied());
@@ -575,7 +575,7 @@ fn host_activity_revoke_before_final_admission_discards_located_and_unlocated_wr
     };
 
     for located in [false, true] {
-        let root = tempfile::tempdir()?;
+        let root = airk_ipc::test_support::PrivateTempDir::new()?;
         let binding = binding(root.path().canonicalize()?);
         let registry = Registry::new(binding.service_instance, root.path())?;
         let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
@@ -623,7 +623,7 @@ fn host_activity_revoke_before_final_admission_discards_located_and_unlocated_wr
 fn host_activity_final_admission_serializes_revocation_through_commit() -> Result<()> {
     use std::{sync::mpsc, time::Duration};
     for located in [false, true] {
-        let root = tempfile::tempdir()?;
+        let root = airk_ipc::test_support::PrivateTempDir::new()?;
         let binding = binding(root.path().canonicalize()?);
         let registry = Registry::new(binding.service_instance, root.path())?;
         let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;
@@ -662,7 +662,7 @@ fn host_activity_final_admission_serializes_revocation_through_commit() -> Resul
 }
 
 struct ConcurrentTrail {
-    root: tempfile::TempDir,
+    root: airk_ipc::test_support::PrivateTempDir,
     registry: Registry,
     selection: RecordingSelection,
     binding: TurnBinding,
@@ -672,7 +672,7 @@ struct ConcurrentTrail {
 
 impl ConcurrentTrail {
     fn new(writer_live: impl Fn() -> bool + Send + Sync + 'static) -> Result<Self> {
-        let root = tempfile::tempdir()?;
+        let root = airk_ipc::test_support::PrivateTempDir::new()?;
         let binding = binding(root.path().canonicalize()?);
         let registry = Registry::new(binding.service_instance, root.path())?;
         let selection = RecordingSelection::fixture(binding.service_instance, binding.scope)?;

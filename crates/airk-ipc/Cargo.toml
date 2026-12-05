@@ -14,6 +14,7 @@ publish.workspace = true
 # enforces the list.
 [features]
 test-i4-fixture = ["airk-process/test-i4-fixture"]
+test-support = []
 
 [dependencies]
 airk-core.workspace = true
