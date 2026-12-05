@@ -779,15 +779,31 @@ pub(super) async fn publish_job(
     )
     .await?
     else {
-        anyhow::bail!("fixture native indexing was not admitted");
+        anyhow::bail!("fixture {kind:?} job was not admitted");
     };
+    let accepted = job.id;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        let ControlResponse::Job { job } =
-            airk_cli::service_runtime::request(control, ControlMethod::Job { id: job.id }).await?
-        else {
-            anyhow::bail!("fixture indexing job became unavailable");
+        let response =
+            airk_cli::service_runtime::request(control, ControlMethod::Job { id: accepted })
+                .await
+                .with_context(|| {
+                    format!("read status of accepted fixture {kind:?} job {accepted}")
+                })?;
+        let ControlResponse::Job { job } = response else {
+            ensure!(
+                !response.carries_private_transport_secret(),
+                "accepted fixture {kind:?} job {accepted} received a private native response"
+            );
+            anyhow::bail!(
+                "accepted fixture {kind:?} job {accepted} returned {}",
+                serde_json::to_string(&response)?
+            );
         };
+        ensure!(
+            job.id == accepted,
+            "fixture job status changed the accepted ID"
+        );
         if let Some(outcome) = job.outcome {
             ensure!(
                 matches!(outcome, JobOutcome::Succeeded { .. }),
