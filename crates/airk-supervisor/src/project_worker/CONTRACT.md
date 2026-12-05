@@ -5,23 +5,24 @@ stages; raw causes remain in Host's private failure-detail ring. Public job and
 log summaries contain the same content-free code, without source paths or raw
 exception text.
 
-Index and Reconcile call the same native Kernel indexing entry point. Its early
-semantic-upgrade preflight must carry the same fixed diagnostic stages as the
-later indexing path. A corrupt current owner yields
-`index_vector_settings_metadata_incomplete` before model/inference admission:
-`vectors_enabled` calls `vector_policy`, which validates `current_scope` before
-the indexing branch's next explicit current-scope observation. The first failed
-operation owns the stage; it is not relabeled to a later stage. Snapshot selection alone does not validate
-the current owner's JSON; the first selection-helper diagnosis was disproved
-by the retained cheap regression and removed. The underlying error chain and
-typed recovery markers remain. SourceUnavailable retains existing recovery;
-Repair's approved-source/PlanError mapping is unchanged.
+Index and Reconcile call the same native Kernel entry point. Corrupt plain
+scope metadata yields `index_current_scope_metadata_incomplete` at the scope
+read. Corrupt saved vector policy yields
+`index_vector_settings_metadata_incomplete` at vector-settings admission.
+Both failures occur before model admission or publication. The exact private
+cause, typed recovery markers, SourceUnavailable recovery and Repair's
+approved-source mapping remain with their existing owners.
 
-The focused regression corrupts only a disposable native-generated owner,
-observes the exact code/detail on native preflight and both execution paths, then
-restores its original bytes before asserting. Source bytes and publication stay
-unchanged. No wire shape, persisted format, retry allowance or job identity is
-changed.
+The focused tests corrupt one metadata input at a time, observe direct source
+indexing and both worker execution paths, then restore the original bytes.
+They check the exact public code and private cause, preserved source bytes,
+and unchanged committed publication.
+
+### Change log
+
+The plain base pass in `3f3baa75a` removed the early semantic preflight.
+A damaged scope now surfaces at the explicit scope read. The later
+vector-policy check still owns errors from the saved vector settings.
 
 ## Synchronous optional-control callbacks and async IO
 
