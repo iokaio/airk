@@ -5386,7 +5386,7 @@ Options:
           [possible values: json, text]
 
       --screen-context
-
+          Change Screen context selection. Without this flag, change Search reranking
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -5427,7 +5427,7 @@ Options:
           [possible values: json, text]
 
       --screen-context
-
+          Change Screen context selection. Without this flag, change Search reranking
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
