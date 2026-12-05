@@ -12,7 +12,9 @@ All interfaces project the native settings, model name and revision, observed ve
 
 ## Service package and editor bootstrap
 
-Every service installer and portable archive includes `models/workbench-scoring/gte-reranker-modernbert-base/` relative to its install root. The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `model_fp16.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
+The installer and portable archives include the scorer under `models/workbench-scoring/gte-reranker-modernbert-base/`. In the Windows installer, `models/` sits beside `service/`. In the Windows and Linux portable archives, it sits beside `runtime/` at the archive root. The macOS portable archive carries it in `runtime/AIRK.app/Contents/Resources/models/`. [Decision 75](decisions.md)
+
+The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `model_fp16.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
 
 Packaging checks each file against `scripts/workbench-scoring/gte-catalog.json` and includes it in the signed payload inventory. The service verifies the exact lengths and SHA-256 values at load against the catalog embedded in the signed build. Only a successful check warrants “Verified: matches this build's fingerprints”. Hardware qualification is reported independently. The editor reads status from the service. AIRK makes no runtime model download.
 
@@ -65,7 +67,7 @@ tokenizer JSON, six small checkpoint files and the Apache-2.0 license. Six
 additional publisher metadata files establish provenance. The source lock gives
 raw SHA-256 and byte lengths for every file and Git blob IDs for the publisher
 Git files. The maintained attribution travels with each export.
-[Source lock](../../scripts/workbench-scoring/qwen-06b-source-lock.json)
+The archived lock is available with `git show 89e11ac67:scripts/workbench-scoring/qwen-06b-source-lock.json`.
 
 Before export or reference work, authenticate the files locally and offline.
 The exporter records the roster digest, tokenizer, prompt wrapper, script
