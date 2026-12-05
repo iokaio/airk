@@ -523,17 +523,19 @@ mod tests {
             std::env::temp_dir().join(format!("airk-scoring-settings-{}.conf", std::process::id()));
         let mut document = airk_core::agent_assist::settings::Store::new(path).document("");
         document.revision = search.revision.clone();
+        let setting = document
+            .entries
+            .iter()
+            .position(|entry| entry.key == SEARCH_KEY)
+            .unwrap();
+        assert_eq!(document.entries[setting].value, true);
+        document.entries[setting].value = json!(false);
         assert!(!super::super::matching_document(
             &document,
             &search.revision,
             ScoringUse::Search
         ));
-        document
-            .entries
-            .iter_mut()
-            .find(|entry| entry.key == SEARCH_KEY)
-            .unwrap()
-            .value = json!(true);
+        document.entries[setting].value = json!(true);
         assert!(super::super::matching_document(
             &document,
             &search.revision,
