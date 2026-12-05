@@ -13,7 +13,10 @@ import time
 
 
 def load_clients(source):
-    script = source / "scripts/check-service-clients.py"
+    scripts = source / "scripts"
+    # Match direct execution of the client fixture, whose siblings import one another.
+    sys.path.insert(0, str(scripts))
+    script = scripts / "check-service-clients.py"
     spec = importlib.util.spec_from_file_location("airk_mac_private_clients", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
