@@ -95,7 +95,8 @@ signed 6.7.1 release asset, detached signature and exact extracted roster. The
 Windows packager rechecks the Authenticode signer, the 118 application files
 and the 17 detached component signatures at prepare, build and record.
 The `airk-standalone-installer/1` receipt's Windows `compiler` evidence is
-`airk-inno-compiler/1` for source version 1.8.213 and later. It binds the asset,
+`airk-inno-compiler/1` for source version 1.8.213 and later. The installer
+version comes from the verified native pair. The compiler evidence binds the asset,
 asset signature, ISCC and roster digests and the Authenticode thumbprint. The
 raw PE version resources are diagnostic strings. Historical versions retain
 the earlier receipt interpretation.

@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-**Current source version: 1.8.213.** The service and extension manifests and lockfiles agree. This candidate fixes Windows setup when an alias PATH entry is inaccessible and carries absolute Claude Code hook registration and typed test receipts. The Cargo and .NET delivery gates are pending. Version 1.9.0 is reserved for final delivery. [1.8.213 source record](docs/releases/release-1.8.213.md) · [Bearing actor study](docs/Bearing/reports/actor-study-2026-12-01.md) · [1.9 candidate notes](docs/releases/release-1.9.0.md)
+**Current source version: 1.8.214.** This Workbench candidate bundles the gte scorer for offline Search and Screen context ranking. Both settings default on. The first candidate uses CPU on every platform. [Source candidate](docs/releases/release-1.8.214.md)
 
 **Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. Use `read_document` for indexed Word, Excel and PDF text with original locators. `trail_query` and `read_work` read the Workbench trail and saved records. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 

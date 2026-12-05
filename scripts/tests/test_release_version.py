@@ -75,10 +75,14 @@ class VersionContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "packages/vscode").mkdir(parents=True)
+            (root / "packages/admin").mkdir()
             (root / "Cargo.toml").write_text('[workspace.package]\nversion = "0.1.0"\n')
             (root / "Cargo.lock").write_text('[[package]]\nname = "airk-core"\nversion = "0.1.0"\n\n[[package]]\nname = "airkctl"\nversion = "0.1.0"\n\n[[package]]\nname = "dependency"\nversion = "0.1.0"\n')
             (root / "packages/vscode/package.json").write_text('{"version":"0.1.0","dependencies":{"other":"0.1.0"}}')
             (root / "packages/vscode/package-lock.json").write_text('{"version":"0.1.0","packages":{"":{"version":"0.1.0"},"node_modules/other":{"version":"0.1.0"}}}')
+            (root / "packages/admin/package.json").write_text('{"version":"0.1.0","private":true}')
+            admin_lock = root / "packages/admin/package-lock.json"
+            admin_lock.write_text('{"version":"0.1.0","packages":{"":{"version":"0.1.0"},"node_modules/preact":{"version":"0.1.0"}}}')
             edits = version.changes("0.1.0", "0.1.1", root)
             for name, text in edits.items():
                 (root / name).write_text(text, encoding="utf-8")
@@ -86,8 +90,14 @@ class VersionContracts(unittest.TestCase):
             self.assertIn('name = "dependency"\nversion = "0.1.0"', edits["Cargo.lock"])
             self.assertIn('name = "airkctl"\nversion = "0.1.1"', edits["Cargo.lock"])
             self.assertEqual(json.loads(edits["packages/vscode/package.json"])["dependencies"]["other"], "0.1.0")
+            admin = json.loads(edits["packages/admin/package-lock.json"])
+            self.assertEqual(admin["packages"]["node_modules/preact"]["version"], "0.1.0")
             with self.assertRaises(ValueError):
                 version.changes("0.1.0", "0.1.2", root)
+            admin["packages"][""]["version"] = "0.1.0"
+            admin_lock.write_text(json.dumps(admin))
+            with self.assertRaisesRegex(ValueError, "packages/admin"):
+                version.source_version(root)
 
     def test_existing_marketplace_package_must_match_candidate_payload(self):
         payload = b"fictional sealed extension content"

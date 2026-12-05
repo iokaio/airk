@@ -42,19 +42,21 @@ def numeric(version):
 
 # Workspace crates carry the shared version: every airk-* crate and airkctl.
 LOCAL_CRATE = re.compile(r"airk(?:-[a-z0-9-]+|ctl)")
+PRODUCT_NPM_PACKAGES = ("packages/admin", "packages/vscode")
 
 
 def source_version(root=ROOT):
     version = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     numeric(version)
-    package = json.loads((root / "packages/vscode/package.json").read_text(encoding="utf-8"))
-    lock = json.loads((root / "packages/vscode/package-lock.json").read_text(encoding="utf-8"))
+    for directory in PRODUCT_NPM_PACKAGES:
+        package = json.loads((root / directory / "package.json").read_text(encoding="utf-8"))
+        lock = json.loads((root / directory / "package-lock.json").read_text(encoding="utf-8"))
+        if (package["version"], lock["version"], lock["packages"][""]["version"]) != (version,) * 3:
+            raise ValueError(f"{directory} manifest or lockfile version differs from the workspace")
     crates = [p for p in tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
               if LOCAL_CRATE.fullmatch(p["name"]) and "source" not in p]
-    if (package["version"] != version or lock["version"] != version
-            or lock["packages"][""]["version"] != version or not crates
-            or any(p["version"] != version for p in crates)):
-        raise ValueError("Native, extension and lockfile versions differ")
+    if not crates or any(p["version"] != version for p in crates):
+        raise ValueError("Native manifest and lockfile versions differ")
     return version
 
 
@@ -152,7 +154,9 @@ def changes(version, next_version, root=ROOT):
     if source_version(root) != version or numeric(next_version) <= numeric(version):
         raise ValueError("Version bump no longer matches the checkout")
     result = {}
-    for name in ("Cargo.toml", "Cargo.lock", "packages/vscode/package.json", "packages/vscode/package-lock.json"):
+    npm_files = (f"{directory}/{name}" for directory in PRODUCT_NPM_PACKAGES
+                 for name in ("package.json", "package-lock.json"))
+    for name in ("Cargo.toml", "Cargo.lock", *npm_files):
         value = (root / name).read_text(encoding="utf-8")
         if name == "Cargo.toml":
             value = value.replace(f'version = "{version}"', f'version = "{next_version}"', 1)
@@ -329,7 +333,7 @@ def main():
         expected = args.expected or os.environ.get("AIRK_EXPECTED_VERSION")
         if expected and expected != version:
             raise ValueError("Requested version differs from the checked-in version")
-        print(f"Native, extension and lockfiles agree: {version}")
+        print(f"Native, Admin, extension and lockfiles agree: {version}")
         return
     if not args.destination:
         parser.error("--destination is required for release operations")
