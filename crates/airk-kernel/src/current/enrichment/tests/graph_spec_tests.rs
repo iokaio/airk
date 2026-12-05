@@ -11,20 +11,24 @@ fn saved_unsupported_graph_spec_never_reports_ready_and_preserves_scoped_metadat
         SemanticState::Ready
     );
     let read = kernel.current_reader()?;
-    let state = read.collection_state()?.context("fixture state missing")?;
-    let pipeline = state.configuration.model.as_ref().unwrap().pipeline_digest;
-    let graph = &read.head().graph_head.scope;
+    let mut state = read.collection_state()?.context("fixture state missing")?;
+    assert_eq!(state.counts.vector_eligible, 1);
+    assert_eq!(read.head().graph_head.allocated_count, 0);
+    // The plain head has no allocated graph. Check the legacy adapter with
+    // retained v1/v2 specification vectors for dimension 2 and a fixed pipeline.
+    let pipeline = Sha256Digest::from_bytes([0x37; 32]);
+    state.configuration.model.as_mut().unwrap().pipeline_digest = pipeline;
+    let mut graph = read.head().graph_head.scope.clone();
+    graph.record_bytes = 204;
+    graph.specification =
+        "1f3720c856066421aaf0719344b6310e1fcfc5a1feab3521394e7855319256da".parse()?;
     assert!(
-        graph_specification_readiness(graph, 2, &state, DefaultSearchPolicy::RequireComplete)?
+        graph_specification_readiness(&graph, 2, &state, DefaultSearchPolicy::RequireComplete)?
             .is_none()
     );
-    // Independent retained v1 recipe; production owner now advertises v2.
-    let mut old = Sha256::new();
-    old.update(b"airk-mutable-diskann-1\0diskann-0.59.0\0le-f32-adjacency-48\0l2\0pruned-degree-32\0build-list-64\0triangle-prune\0");
-    old.update(2u32.to_be_bytes());
-    old.update(pipeline.as_bytes());
     let mut legacy = graph.clone();
-    legacy.specification = Sha256Digest::from_bytes(old.finalize().into());
+    legacy.specification =
+        "d5e5579cf3e207fc038566d82d790d5e940471b798e0228793a78dacbc79e281".parse()?;
     assert_ne!(legacy.specification, graph.specification);
     let unavailable =
         graph_specification_readiness(&legacy, 2, &state, DefaultSearchPolicy::RequireComplete)?
@@ -34,7 +38,7 @@ fn saved_unsupported_graph_spec_never_reports_ready_and_preserves_scoped_metadat
         unavailable.default_search_policy,
         DefaultSearchPolicy::RequireComplete
     );
-    assert_eq!(unavailable.selected_artifacts, state.counts.vector_eligible);
+    assert_eq!(unavailable.selected_artifacts, 1);
     assert_eq!(
         (unavailable.completed_artifacts, unavailable.completed_units),
         (0, 0)

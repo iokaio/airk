@@ -240,29 +240,52 @@ fn bounded_drain_prioritizes_edits_and_docs_yields_on_pause_and_sweeps_once() ->
 }
 
 #[test]
-fn secondary_gate_contention_preserves_primary_permission_and_corruption_errors() -> Result<()> {
+fn secondary_writer_contention_preserves_primary_permission_and_corruption_errors() -> Result<()> {
     let (_directory, kernel) = pending_fixture()?;
-    let read = kernel.current_reader()?;
-    let token = read.token()?;
-    let artifact = read.artifact("fixture.txt")?.unwrap();
-    let path = kernel
-        .store
-        .directory()
-        .join("objects/artifacts")
-        .join(&artifact.retained.as_ref().unwrap().object);
-    let bytes = fs::read(&path)?;
-    fs::write(&path, b"corrupt extraction fixture")?;
-    let corrupt = kernel.store.load_retained(&artifact).unwrap_err();
-    fs::write(&path, bytes)?;
+    let token = kernel.current_reader()?.token()?;
+    let database = rusqlite::Connection::open_with_flags(
+        kernel.store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    let (encoding, body): (i64, Vec<u8>) =
+        database.query_row("SELECT encoding, body FROM payloads", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+    assert_eq!(
+        database.execute(
+            "UPDATE payloads SET encoding=0, body=zeroblob(raw_bytes)",
+            []
+        )?,
+        1
+    );
+    let corrupt = {
+        let read = kernel.current_reader()?;
+        let artifact = read
+            .artifact("fixture.txt")?
+            .context("fixture artifact missing")?;
+        read.load_retained(&artifact).unwrap_err()
+    };
+    assert_eq!(
+        database.execute(
+            "UPDATE payloads SET encoding=?1, body=?2",
+            rusqlite::params![encoding, body]
+        )?,
+        1
+    );
+    drop(database);
+    let writer = kernel.store.lock()?;
     let permission = anyhow::Error::new(std::io::Error::new(
         ErrorKind::PermissionDenied,
         "primary source permission fixture",
     ));
-    for original in [permission, corrupt] {
-        let original_message = format!("{original:#}");
-        let permission = original
-            .downcast_ref::<std::io::Error>()
-            .map(|error| error.kind());
+    for (original, expected, permission) in [
+        (
+            permission,
+            "primary source permission fixture",
+            Some(ErrorKind::PermissionDenied),
+        ),
+        (corrupt, "index payload does not match its digest", None),
+    ] {
         let error = kernel.semantic_failure(original);
         assert!(
             error
@@ -277,19 +300,16 @@ fn secondary_gate_contention_preserves_primary_permission_and_corruption_errors(
             permission
         );
         let message = format!("{error:#}");
-        assert!(message.contains(&original_message), "{message}");
+        assert!(message.contains(expected), "{message}");
         assert!(
-            message.contains("record failed semantic enrichment"),
+            message.contains("record failed semantic enrichment also failed: index writer locked"),
             "{message}"
         );
-        assert!(
-            message.contains("current index has active readers"),
-            "{message}"
-        );
+        let read = kernel.current_reader()?;
         assert_eq!(read.token()?, token);
         assert!(read_work(&read, &kernel.store)?.unwrap().failure.is_none());
     }
-    drop(read);
+    drop(writer);
     assert_eq!(
         kernel.status()?.publication.unwrap().token,
         super::super::runtime::revision(token)
@@ -298,7 +318,7 @@ fn secondary_gate_contention_preserves_primary_permission_and_corruption_errors(
 }
 
 #[test]
-fn drain_validation_failure_is_not_replaced_by_failure_recording_contention() -> Result<()> {
+fn drain_validation_failure_is_not_replaced_by_failure_recording_quota_pressure() -> Result<()> {
     let (_directory, kernel) = pending_fixture()?;
     let execution = crate::execution::acquire(&kernel.data_root)?;
     let read = kernel.current_reader()?;
@@ -307,6 +327,16 @@ fn drain_validation_failure_is_not_replaced_by_failure_recording_contention() ->
         kernel.store.directory(),
         configuration.model.as_ref().unwrap(),
     )?;
+    let quota = kernel.collection_quota()?;
+    let status = quota.status()?;
+    let allocated = &status.collections["default"];
+    let mut policy = quota.policy()?;
+    policy.collections.insert(
+        "default".into(),
+        allocated.used_bytes + allocated.reserved_bytes,
+    );
+    quota.configure(policy)?;
+    let token = read.token()?;
     let mut selection = configuration.vector_selection;
     selection
         .exclusions
@@ -339,9 +369,13 @@ fn drain_validation_failure_is_not_replaced_by_failure_recording_contention() ->
         "{error:#}"
     );
     assert!(
-        format!("{error:#}").contains("record failed semantic enrichment"),
+        format!("{error:#}").contains(
+            "record failed semantic enrichment also failed: quota reservation must be positive"
+        ),
         "{error:#}"
     );
+    let read = kernel.current_reader()?;
+    assert_eq!(read.token()?, token);
     assert!(read_work(&read, &kernel.store)?.unwrap().failure.is_none());
     Ok(())
 }
@@ -397,7 +431,7 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
         .configuration
         .model
         .unwrap();
-    let object = objects.assets.values().next().unwrap();
+    let object = &objects.assets[&airk_core::model_objects::ModelAssetName::VocabularyJson];
     let path = kernel
         .store
         .directory()
@@ -405,11 +439,9 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
         .join(object.sha256.to_string());
     let bytes = fs::read(&path)?;
     fs::write(&path, vec![b'x'; bytes.len()])?;
+    let token = read.token()?;
     drop(read);
-    let original = EmbeddingModel::open_objects(kernel.store.directory(), &objects)
-        .err()
-        .context("corrupt fixture model opened")?;
-    let original_message = format!("{original:#}");
+    let _writer = kernel.store.lock()?;
     for scheduled in [false, true] {
         let error = if scheduled {
             kernel.resume_current_enrichment_batches(1)
@@ -418,9 +450,12 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
         }
         .unwrap_err();
         let message = format!("{error:#}");
-        assert!(message.contains(&original_message), "{message}");
         assert!(
-            message.contains("record failed semantic enrichment"),
+            message.contains("model object digest or length mismatch"),
+            "{message}"
+        );
+        assert!(
+            message.contains("record failed semantic enrichment also failed: index writer locked"),
             "{message}"
         );
         assert!(
@@ -430,5 +465,8 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
         );
     }
     assert_eq!(fs::read(&path)?, vec![b'x'; bytes.len()]);
+    let read = kernel.current_reader()?;
+    assert_eq!(read.token()?, token);
+    assert!(read_work(&read, &kernel.store)?.unwrap().failure.is_none());
     Ok(())
 }
