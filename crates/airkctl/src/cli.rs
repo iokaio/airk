@@ -635,10 +635,11 @@ enum RequestsCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ServiceCommand {
-    /// Register this extracted portable runtime without login startup or automatic start.
+    /// Register this extracted portable archive without login startup or automatic start.
     Setup {
         #[arg(long, required_unless_present = "resume")]
         portable: bool,
+        /// Absolute archive root containing runtime/ and payload-inventory.json.
         #[arg(long, required_unless_present = "resume")]
         program: Option<PathBuf>,
         /// Reconcile the exact retained original portable operation; never creates a new request.

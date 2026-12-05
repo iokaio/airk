@@ -5843,7 +5843,7 @@ The AIRK service: start, stop, status, logs, requests and management
 Usage: airk service [OPTIONS] <COMMAND>
 
 Commands:
-  setup                  Register this extracted portable runtime without login startup or automatic start
+  setup                  Register this extracted portable archive without login startup or automatic start
   setup-receipt          Validate the native setup receipt for the current verified installation, without starting it
   start                  Start the installed service (the install record's verified airk) and wait until it is healthy
   stop                   Stop the service and wait until its process exits; a saved Stop keeps automatic starts off
@@ -6776,7 +6776,7 @@ Options:
 ## airk service setup
 
 ```text
-Register this extracted portable runtime without login startup or automatic start
+Register this extracted portable archive without login startup or automatic start
 
 Usage: airk service setup [OPTIONS]
 
@@ -6791,7 +6791,7 @@ Options:
 
 
       --program <PROGRAM>
-
+          Absolute archive root containing runtime/ and payload-inventory.json
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -7042,7 +7042,7 @@ Options:
 ```text
 Remove this AIRK Service installation through its signed setup step: stop the service, remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
 
-Uninstall deletes owned index data, service state, cache and logs. Confirm the reset with --purge-indexes. Setup runs after airk exits and reports the outcome in its receipt. On Windows, Settings > Apps > AIRK Service also removes the program files.
+Portable uninstall keeps local data by default. Pass --purge-indexes to delete owned index data, service state, cache and logs. Installer-managed removal requires purge consent. Native setup records the outcome in its receipt.
 
 Usage: airk service uninstall [OPTIONS]
 
