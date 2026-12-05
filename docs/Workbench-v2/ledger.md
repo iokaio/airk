@@ -1780,3 +1780,49 @@ preservation assertions. The Windows isolated target reuses the original
 Rust 1.100.1 inputs. The final circuit check observed 256,151,851,008 free
 bytes on C: after completion. Private runtime observations and job audits
 remain in the owner-only scratch and receipt roots.
+
+### Comparison with the superseded integrated native run
+
+The lander stopped validation on `b6f6e9178` before moving to the versioned
+cleanup candidate. The log and the supersession receipt in
+`wb-integ/temp/UI-gte-final-combined-check/` record 278 passes and 52
+failures among 330 reported cases. The plan selected 6,078 tests across
+113 binaries, with 99 skipped. No result was recorded for 5,748 selected
+cases, including all five failures from the worker's earlier full run.
+The separate console lane passed 81 with 2,039 filtered.
+
+Comparing exact test names against the complete `ef7557ea4` baseline
+found 47 shared failures, including all 42 retired Bearing cases, and
+one earlier failure that passed on `b6f6e9178`. Five Combined Reads
+cases failed after passing on both earlier full runs. The two open
+read gaps are recorded in the [known-issues table](known-issues.md#windows-native-validation).
+
+| New failure class | Follow-up | Validation |
+| --- | --- | --- |
+| Workbench plan payload accounting | `f1cff413c` checks each original step's serialized size before comparing authenticated timing and identity fields at their normalized lengths. The lander receipt showed two fewer bytes when an elapsed value used one fewer digit in both result copies. | Four cases passed, 99 filtered, 14.708 seconds of tests. The regression rejects a wrong count even with a valid delivery digest. `temp/receipts/native-plan-payload-focused/` |
+| Convenience-search CLI format | `437f5ebfb` requests JSON explicitly. The text route can precede the read with the integrated scorer's ordering line. | The complete native, CLI and MCP read parity case passed, 102 filtered, 12.124 seconds of tests. `temp/receipts/native-convenience-json-focused/` |
+| Project-free Help command page | `0956e595f` expects 166 published command paths after decision 74 retired five acquisition commands. The heading and blank line add two lines to the exact page. | The complete Help fixture passed across native, CLI, I2, Browser Admin and MCP. It checked the single 168-line catalog page and the retained two-page root guide digest. |
+| Accepted indexing job's next status | `ba53d3ee3` preserves the job kind, accepted ID and the next public native response or transport error. The test compares the exact accepted ID and suppresses private transport replies. | The instrumented fixture published and verified its evidence in the focused lane. The superseded run's failure cause is still open. |
+| Scoped lexical search's observation deadline | The superseded run returned `combined_status_timeout` without confirming query submission. | The focused source passed both the repeated scope assertions and the narrow search. The superseded run's observation remains open. |
+
+The Help, indexing and scoped lexical cases ran together and passed all
+three with 100 filtered. Nextest took 161.512 seconds. The focused receipts
+under `temp/receipts/native-rebase-parity-help-evidence-focused/` used
+Rust 1.100.1, the separately owned Windows target, incremental compilation
+and checked private I4 images. The exact focused Combined Reads target
+passed Clippy with warnings denied. The tests ran without the
+`gte-model-tests` feature. Direct scorer, qualification and model-download
+witnesses are owned by GTE-S1. The superseded broad log recorded no failure
+in those named binaries among its 330 observations.
+
+The lander's versioned source `0ab96525f` incorporated the candidate
+cleanup stack. Its own receipts record zero exits for Windows workspace
+Clippy and compilation, a container contract count of 32 passed and one
+skipped, and a packaging count of 194 passed and ten skipped. Its broad
+native result remained pending when this follow-up was recorded.
+
+Security review for the follow-up covers private service startup and
+instance-bound teardown in `33dd2bc2a`, the CLI refusal wire projection
+in `540f6e00e`, authenticated plan accounting in `f1cff413c`, and the
+redacted status witnesses in `652ca8018` and `ba53d3ee3`. The candidate's
+container source custody remains marked separately in `8ee3700aa`.
