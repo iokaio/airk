@@ -1251,7 +1251,7 @@ mod tests {
         let source_text = format!("authenticate {}", "p".repeat(4083));
         let source_hash = format!("{:x}", Sha256::digest(source_text.as_bytes()));
         for files in [16, 256] {
-            let root = tempfile::tempdir()?;
+            let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
             let data = tempfile::tempdir()?;
             for index in 0..files {
                 std::fs::write(

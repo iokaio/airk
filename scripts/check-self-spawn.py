@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed roster: (crate-relative path, function) -> reason. Do not derive
 # entries from the scan; add one only with a reviewed reason.
 ALLOWED = {
-    ("crates/airk-ipc/src/test_support.rs", "enter_isolated_git_test"):
+    ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
         "opt-in test-support: run exactly one named libtest case with the same "
         "verified executable and a private Git configuration home",
     ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
@@ -70,8 +70,8 @@ LEGACY_PENDING = {
 # external (a program that is not AIRK), primitive (starts what its caller
 # built; the caller is listed separately).
 STARTS = {
-    ("crates/airk-ipc/src/test_support.rs", "enter_isolated_git_test"):
-        "test harness: await one exact child after removing inherited Git controls",
+    ("crates/airk-ipc/src/test_support.rs", "enter_git_test"):
+        "test harness: await one exact child with fixture-only Git controls",
     ("crates/airkctl/src/cli/workbench/chat/live/index_setup.rs", "operation"):
         "one-shot: await the current CLI with fixed index arguments for one reviewed backing registration",
     ("crates/airkctl/src/workbench/broker.rs", "launch"):

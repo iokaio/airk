@@ -28,6 +28,16 @@ impl PrivateTempDir {
         Self::new_in(parent)
     }
 
+    /// Source discovery visits ancestor controls. Keep its scratch outside checkouts.
+    pub fn outside_checkout() -> Result<Self> {
+        let parent = env::var_os("AIRK_PRIVATE_CENSUS_BASE")
+            .map(PathBuf::from)
+            .or_else(source_fixture_parent)
+            .context("no same-user parent for source fixture")?;
+        require_outside_checkout(&parent)?;
+        Self::new_in(&parent)
+    }
+
     pub fn new_in(parent_path: &Path) -> Result<Self> {
         let parent = OpenedDirectory::open(parent_path)?;
         crate::endpoint::require_fixture_parent(&parent)?;
@@ -52,6 +62,29 @@ impl PrivateTempDir {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+fn source_fixture_parent() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+fn require_outside_checkout(path: &Path) -> Result<()> {
+    anyhow::ensure!(path.is_absolute(), "source fixture parent must be absolute");
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor.join(".git")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("inspect fixture checkout ancestry"),
+            Ok(_) => anyhow::bail!("source fixture parent is inside a Git checkout"),
+        }
+    }
+    Ok(())
 }
 
 fn create_private_child(parent: &OpenedDirectory, name: &OsStr) -> Result<OpenedDirectory> {
@@ -95,6 +128,15 @@ impl Drop for PrivateTempDir {
 /// Run the current named libtest case with a private Git home and no inherited
 /// Git controls. The outer test returns only after its exact child case passed.
 pub fn enter_isolated_git_test() -> bool {
+    enter_git_test(false)
+}
+
+/// Run the exact source test with private Git controls outside any checkout.
+pub fn enter_isolated_source_test() -> bool {
+    enter_git_test(true)
+}
+
+fn enter_git_test(outside_checkout: bool) -> bool {
     const HOME_MARKER: &str = "AIRK_TEST_ISOLATED_GIT_HOME";
     let git_variable = |key: &std::ffi::OsStr| {
         key.to_string_lossy()
@@ -105,10 +147,25 @@ pub fn enter_isolated_git_test() -> bool {
     if let Some(home) = env::var_os(HOME_MARKER) {
         assert_eq!(env::var_os("HOME").as_ref(), Some(&home));
         assert_eq!(env::var_os("XDG_CONFIG_HOME").as_ref(), Some(&home));
-        assert!(!env::vars_os().any(|(key, _)| git_variable(&key)));
         let home = Path::new(&home);
         let fixture = home.parent().expect("isolated fixture has a parent");
-        assert_eq!(fixture.parent(), executable.parent());
+        if outside_checkout {
+            require_outside_checkout(home).expect("Git home outside checkouts");
+            assert_eq!(
+                env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from),
+                Some(home.join("git.config"))
+            );
+            assert_eq!(
+                env::var_os("GIT_CONFIG_NOSYSTEM").as_deref(),
+                Some(OsStr::new("1"))
+            );
+            assert!(!env::vars_os().any(|(key, _)| {
+                git_variable(&key) && key != "GIT_CONFIG_GLOBAL" && key != "GIT_CONFIG_NOSYSTEM"
+            }));
+        } else {
+            assert!(!env::vars_os().any(|(key, _)| git_variable(&key)));
+            assert_eq!(fixture.parent(), executable.parent());
+        }
         assert_eq!(
             home.file_name().and_then(std::ffi::OsStr::to_str),
             Some("private")
@@ -123,12 +180,30 @@ pub fn enter_isolated_git_test() -> bool {
         return true;
     }
 
-    let home = PrivateTempDir::new().expect("create isolated Git home");
+    let home = if outside_checkout {
+        PrivateTempDir::outside_checkout()
+    } else {
+        PrivateTempDir::new()
+    }
+    .expect("create isolated Git home");
     let thread = std::thread::current();
     let name = thread.name().expect("a named libtest case");
     let mut child = Command::new(executable);
     for (key, _) in env::vars_os().filter(|(key, _)| git_variable(key)) {
         child.env_remove(key);
+    }
+    if outside_checkout {
+        let excludes = home.path().join("empty-excludes");
+        fs::write(&excludes, b"").expect("create empty fixture Git excludes");
+        let excludes = excludes.to_str().expect("UTF-8 fixture Git excludes");
+        assert!(!excludes.chars().any(char::is_control));
+        let escaped = excludes.replace('\\', "/").replace('"', "\\\"");
+        let config = home.path().join("git.config");
+        fs::write(&config, format!("[core]\nexcludesFile = \"{escaped}\"\n"))
+            .expect("create fixture Git config");
+        child
+            .env("GIT_CONFIG_GLOBAL", config)
+            .env("GIT_CONFIG_NOSYSTEM", "1");
     }
     let result = child
         .args(["--exact", name, "--nocapture"])

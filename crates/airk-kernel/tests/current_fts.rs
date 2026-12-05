@@ -7,7 +7,7 @@ use std::fs;
 
 #[test]
 fn verify_rejects_missing_plain_fts_even_when_query_returns_no_match() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "VerifiedNeedle evidence")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
@@ -132,7 +132,7 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
 
 #[test]
 fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "Current source evidence")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
@@ -297,7 +297,7 @@ fn compatible_rebuild_preparation_does_not_take_the_reader_gate() -> Result<()> 
 
 #[test]
 fn plain_fts_grows_to_index_larger_retained_input() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let root = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("small.txt"), "initial")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;

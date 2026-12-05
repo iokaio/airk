@@ -5,9 +5,8 @@ use std::{fs, io::ErrorKind};
 
 mod graph_spec_tests;
 
-fn pending_fixture() -> Result<(tempfile::TempDir, Kernel)> {
-    // Model admission requires physical ancestors, including macOS /var aliases.
-    let directory = tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?;
+fn pending_fixture() -> Result<(airk_ipc::test_support::PrivateTempDir, Kernel)> {
+    let directory = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
     let root = directory.path().join("source");
     let data = directory.path().join("data");
     let model = data.join("models/local");

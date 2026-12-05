@@ -902,15 +902,17 @@ mod tests {
         Ok(())
     }
 
-    fn fixture(index: bool) -> Result<(tempfile::TempDir, Kernel, SourcePolicy)> {
+    fn fixture(
+        index: bool,
+    ) -> Result<(airk_ipc::test_support::PrivateTempDir, Kernel, SourcePolicy)> {
         policy_fixture(index, false)
     }
 
     fn policy_fixture(
         index: bool,
         service: bool,
-    ) -> Result<(tempfile::TempDir, Kernel, SourcePolicy)> {
-        let owner = crate::unlinked_tempdir()?;
+    ) -> Result<(airk_ipc::test_support::PrivateTempDir, Kernel, SourcePolicy)> {
+        let owner = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
         let root = owner.path().join("source");
         let data = owner.path().join("data");
         std::fs::create_dir_all(root.join("blocked"))?;
@@ -1017,6 +1019,9 @@ mod tests {
 
     #[test]
     fn legacy_rebuild_requires_binding_to_the_retained_nonempty_policy() -> Result<()> {
+        if !airk_ipc::test_support::enter_isolated_source_test() {
+            return Ok(());
+        }
         let (_owner, kernel, policy) = fixture(true)?;
         kernel.apply_source_policy(&policy, Incarnation::from_bytes([31; 16]))?;
         let root = kernel.root.clone();
@@ -1072,6 +1077,9 @@ mod tests {
 
     #[test]
     fn interrupted_legacy_rebuild_refuses_a_capsule_without_owner_authority() -> Result<()> {
+        if !airk_ipc::test_support::enter_isolated_source_test() {
+            return Ok(());
+        }
         let (_owner, kernel, policy) = fixture(true)?;
         kernel.apply_source_policy(&policy, Incarnation::from_bytes([32; 16]))?;
         let root = kernel.root.clone();
@@ -1210,6 +1218,9 @@ mod tests {
     #[test]
     fn restrictive_policy_cannot_succeed_with_a_snapshot_that_retains_denied_content() -> Result<()>
     {
+        if !airk_ipc::test_support::enter_isolated_source_test() {
+            return Ok(());
+        }
         let (_owner, kernel, policy) = fixture(true)?;
         let scope = kernel.current_scope()?.context("fixture scope missing")?;
         let retained = kernel.store.current_read(&scope)?;
@@ -1252,6 +1263,9 @@ mod tests {
 
     #[test]
     fn service_policy_apply_and_both_replays_wait_for_external_slot_readers() -> Result<()> {
+        if !airk_ipc::test_support::enter_isolated_source_test() {
+            return Ok(());
+        }
         use airk_core::service_configuration::{ConfigurationRequest, ProjectConfiguration};
         use airk_store::current::CurrentGateContention;
 
@@ -1345,6 +1359,9 @@ mod tests {
 
     #[test]
     fn publication_before_receipt_crash_recovers_exact_planned_removal_accounting() -> Result<()> {
+        if !airk_ipc::test_support::enter_isolated_source_test() {
+            return Ok(());
+        }
         let (_owner, kernel, policy) = fixture(true)?;
         let operation = Incarnation::from_bytes([9; 16]);
         let report = kernel.apply_source_policy(&policy, operation)?;

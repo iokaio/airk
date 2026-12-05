@@ -8,12 +8,12 @@ struct PlainFixture {
     source: std::path::PathBuf,
     kernel: airk_kernel::Kernel,
     store: FileStore,
-    directory: tempfile::TempDir,
+    directory: airk_ipc::test_support::PrivateTempDir,
 }
 
 impl PlainFixture {
     fn new(files: &[(&str, &str)]) -> Result<Self> {
-        let directory = unlinked_tempdir()?;
+        let directory = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
         let source = directory.path().join("source");
         let data = directory.path().join("data");
         std::fs::create_dir(&source)?;

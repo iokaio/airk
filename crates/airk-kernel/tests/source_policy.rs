@@ -222,16 +222,11 @@ fn permanent_deny_searches_the_whole_retained_corpus_not_a_first_path_page() -> 
     }
     Ok(())
 }
-fn owner() -> Result<tempfile::TempDir> {
-    Ok(match std::env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
-        Some(base) => tempfile::Builder::new()
-            .prefix("airk-policy-readers-")
-            .tempdir_in(base)?,
-        None => tempfile::tempdir()?,
-    })
+fn owner() -> Result<airk_ipc::test_support::PrivateTempDir> {
+    airk_ipc::test_support::PrivateTempDir::outside_checkout()
 }
 
-fn coverage_fixture() -> Result<(tempfile::TempDir, Kernel)> {
+fn coverage_fixture() -> Result<(airk_ipc::test_support::PrivateTempDir, Kernel)> {
     let owned = owner()?;
     let root = owned.path().join("source");
     fs::create_dir_all(root.join("private"))?;
@@ -1321,6 +1316,9 @@ fn permanent_trim_policy_binding_is_index_local_and_refuses_foreign_roots() -> R
 
 #[test]
 fn reopened_policy_receipt_hides_retained_cleanup_path_before_apply() -> Result<()> {
+    if !airk_ipc::test_support::enter_isolated_source_test() {
+        return Ok(());
+    }
     let owned = owner()?;
     let root = owned.path().join("source");
     let data = owned.path().join("data");
@@ -1375,6 +1373,9 @@ fn reopened_policy_receipt_hides_retained_cleanup_path_before_apply() -> Result<
 #[test]
 fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_reports()
 -> Result<()> {
+    if !airk_ipc::test_support::enter_isolated_source_test() {
+        return Ok(());
+    }
     let owned = owner()?;
     let base = owned.path().canonicalize()?;
     let root = base.join("source");

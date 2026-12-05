@@ -2408,7 +2408,7 @@ mod tests {
         use airk_core::scoped_reads::{SelectionOwnerKind, SelectionScopeRef};
         use anyhow::Context;
 
-        let directory = tempfile::tempdir()?;
+        let directory = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
         let source = directory.path().join("source");
         std::fs::create_dir(&source)?;
         let admin = Kernel::open(&source, Some(directory.path().join("data")))?;
@@ -2506,12 +2506,12 @@ mod tests {
     /// Change-log entry 67 fixtures: a primary root and an external root,
     /// indexed with no external root configured.
     struct TwoRoots {
-        _directory: tempfile::TempDir,
+        _directory: airk_ipc::test_support::PrivateTempDir,
         admin: Kernel,
         external: std::path::PathBuf,
     }
     fn two_roots() -> Result<TwoRoots> {
-        let directory = tempfile::tempdir()?;
+        let directory = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
         let primary = directory.path().join("primary");
         let external = directory.path().join("external");
         for root in [&primary, &external] {
