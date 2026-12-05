@@ -14,8 +14,8 @@ const ZERO: &str = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 
 const GOOD: &str = "\nrunning 1 test\ntest tests::reopens ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n";
 const SIMILAR: &str = "\nrunning 1 test\ntest tests::reopens_later ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n";
 const IGNORED: &str = "\nrunning 1 test\ntest tests::reopens ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 1 filtered out; finished in 0.00s\n";
-const ONE: &str = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n";
-const TWO: &str = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n     Running tests/socket.rs (target/debug/deps/socket-52914.exe)\n";
+const ONE: &str = "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe)\n";
+const TWO: &str = "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe)\n     Running tests/socket.rs (target/debug/build/fixture/52914abcd1234a20/out/socket-52914abcd1234a20.exe)\n";
 
 struct Fixture {
     versions: ToolVersions,
@@ -26,20 +26,20 @@ impl Fixture {
     fn new() -> Self {
         Self {
             versions: ToolVersions {
-                cargo: "1.98.0".into(),
-                rust: "1.98.0".into(),
-                harness: "1.98.0".into(),
+                cargo: "1.100.1".into(),
+                rust: "1.100.1".into(),
+                harness: "1.100.1".into(),
             },
             roster: [
                 TargetIdentity {
                     package: "fixture".into(),
                     target: "fixture".into(),
-                    executable: "target/debug/deps/fixture-56494.exe".into(),
+                    executable: "target/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe".into(),
                 },
                 TargetIdentity {
                     package: "fixture".into(),
                     target: "socket".into(),
-                    executable: "target/debug/deps/socket-52914.exe".into(),
+                    executable: "target/debug/build/fixture/52914abcd1234a20/out/socket-52914abcd1234a20.exe".into(),
                 },
             ],
         }
@@ -137,7 +137,7 @@ fn receipt_r1_zero_r2_second_executable_and_r5_near_match() {
     assert!(second.contains("Across 2 executables: 1 selected, 1 executed, 0 ignored."));
     assert!(
         second.contains(
-            "fixture/socket (target/debug/deps/socket-52914.exe): tests::reopens executed"
+            "fixture/socket (target/debug/build/fixture/52914abcd1234a20/out/socket-52914abcd1234a20.exe): tests::reopens executed"
         )
     );
     assert!(!second.contains("Execution of tests::reopens is unverified."));
@@ -230,7 +230,7 @@ fn receipt_reports_the_named_hook_failure_with_an_incomplete_roster() {
 
     let output = concat!(
         "    Finished \x60test\x60 profile [unoptimized + debuginfo] target(s) in 0.01s\n",
-        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\deps\\fixture-56494abcd1234a20.exe)\n",
+        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\build\\fixture/56494abcd1234a20\\out\\fixture-56494abcd1234a20.exe)\n",
         "\nrunning 1 test\ntest tests::reopens ... FAILED\n",
         "\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n",
         "\nerror: test failed, to rerun pass \x60--lib\x60",
@@ -505,7 +505,7 @@ fn repro_receipt_accepts_only_an_attributed_failure_in_the_pinned_live_shape() {
 
     let output = concat!(
         "    Finished \x60test\x60 profile [unoptimized + debuginfo] target(s) in 0.01s\n",
-        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\deps\\fixture-56494abcd1234a20.exe)\n",
+        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\build\\fixture/56494abcd1234a20\\out\\fixture-56494abcd1234a20.exe)\n",
         "\nrunning 1 test\ntest tests::reopens ... FAILED\n",
         "\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n",
         "\nerror: test failed, to rerun pass \x60--lib\x60",

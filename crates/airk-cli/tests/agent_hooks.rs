@@ -1499,14 +1499,16 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
 
     let capture = |id: &str, stdout: &str, count, named| {
         let versions = ToolVersions {
-            cargo: "1.98.0".into(),
-            rust: "1.98.0".into(),
-            harness: "1.98.0".into(),
+            cargo: "1.100.1".into(),
+            rust: "1.100.1".into(),
+            harness: "1.100.1".into(),
         };
         let roster = [TargetIdentity {
             package: "fixture".into(),
             target: "fixture".into(),
-            executable: "target/debug/deps/fixture-56494.exe".into(),
+            executable:
+                "target/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe"
+                    .into(),
         }];
         let parsed = parse_command_result(CommandResultInput {
             runner: Runner::Cargo,
@@ -1527,7 +1529,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
             termination: Termination::Exit { code: 0 },
             capture: CaptureState::Complete,
             stdout,
-            stderr: "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n",
+            stderr: "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe)\n",
             expected_targets: Some(&roster),
             execution_witness: None,
         });

@@ -487,9 +487,9 @@ fn receipt(
         TargetIdentity, Termination, ToolVersions, parse_command_result,
     };
     let versions = ToolVersions {
-        cargo: "1.98.0".into(),
-        rust: "1.98.0".into(),
-        harness: "1.98.0".into(),
+        cargo: "1.100.1".into(),
+        rust: "1.100.1".into(),
+        harness: "1.100.1".into(),
     };
     let roster: Vec<TargetIdentity> = step
         .roster

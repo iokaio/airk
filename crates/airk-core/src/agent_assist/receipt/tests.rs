@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Handwritten Cargo 1.98.0/libtest pretty captures and independent expectations.
+//! Handwritten Cargo 1.100.1/libtest pretty captures and independent expectations.
 use super::*;
 use serde_json::json;
 
-const CARGO_ONE: &str = r"    Finished test [unoptimized + debuginfo] target(s) in 0.03s
-     Running unittests src\lib.rs (target\debug\deps\widget-589fabe7.exe)
+const CARGO_ONE: &str = r"    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running unittests src\lib.rs (target\debug\build\widget/589fabe701234567\out\widget-589fabe701234567.exe)
 ";
-const CARGO_TWO: &str = r"    Finished test [unoptimized + debuginfo] target(s) in 0.03s
-     Running unittests src\lib.rs (target\debug\deps\widget-589fabe7.exe)
-     Running tests\roundtrip.rs (target\debug\deps\roundtrip-ada35109.exe)
+const CARGO_TWO: &str = r"    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running unittests src\lib.rs (target\debug\build\widget/589fabe701234567\out\widget-589fabe701234567.exe)
+     Running tests\roundtrip.rs (target\debug\build\widget/ada3510901234567\out\roundtrip-ada3510901234567.exe)
 ";
 const ZERO: &str = "
 running 0 tests
@@ -76,20 +76,20 @@ impl Fixture {
     fn new() -> Self {
         Self {
             versions: ToolVersions {
-                cargo: "1.98.0".into(),
-                rust: "1.98.0".into(),
-                harness: "1.98.0".into(),
+                cargo: "1.100.1".into(),
+                rust: "1.100.1".into(),
+                harness: "1.100.1".into(),
             },
             roster: [
                 TargetIdentity {
                     package: "widget".into(),
                     target: "widget".into(),
-                    executable: "target/debug/deps/widget-589fabe7.exe".into(),
+                    executable: "target/debug/build/widget/589fabe701234567/out/widget-589fabe701234567.exe".into(),
                 },
                 TargetIdentity {
                     package: "widget".into(),
                     target: "roundtrip".into(),
-                    executable: "target/debug/deps/roundtrip-ada35109.exe".into(),
+                    executable: "target/debug/build/widget/ada3510901234567/out/roundtrip-ada3510901234567.exe".into(),
                 },
             ],
         }

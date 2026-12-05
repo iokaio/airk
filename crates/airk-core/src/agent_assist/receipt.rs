@@ -12,7 +12,7 @@ mod console;
 mod tests;
 
 const SCHEMA: &str = "airk.agent.command-result/1";
-const TOOLCHAIN: &str = "1.98.0";
+const TOOLCHAIN: &str = "1.100.1";
 const UNOBSERVED_VERSION: &str = "unknown";
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_RECORD_BYTES: usize = 4 * 1024;

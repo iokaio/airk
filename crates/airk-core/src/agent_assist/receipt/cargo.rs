@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Cargo 1.98.0 with libtest's uncolored pretty output.
+//! Cargo 1.100.1 with libtest's uncolored pretty output.
 use super::*;
 
 const MAX_ARGS: usize = 128;
@@ -273,10 +273,15 @@ pub(super) fn hook_failed_suite(
     let (directory, filename) = executable.rsplit_once('/').ok_or_else(invalid)?;
     // The tool can report a target directory outside the checkout. Retain a
     // path-free label and never resolve or open that reported executable.
-    if !directory.ends_with("/deps") || !bounded_text(&executable, MAX_RECORD_BYTES) {
+    let (target, hash) = hook_crate_parts(filename).ok_or_else(invalid)?;
+    let build_unit = matches!(
+        directory.rsplitn(5, '/').collect::<Vec<_>>().as_slice(),
+        ["out", unit, package, "build", _] if *unit == hash && code_token(package, MAX_NAME)
+    );
+    if !(directory.ends_with("/deps") || build_unit) || !bounded_text(&executable, MAX_RECORD_BYTES)
+    {
         return Err(invalid());
     }
-    let target = hook_crate_name(filename).ok_or_else(invalid)?;
     let digest = framed_digest(b"airk.cargo.hook-executable/1", &[executable.as_bytes()]);
     let identity = TargetIdentity {
         package: "unknown".into(),
@@ -359,14 +364,14 @@ fn hook_compiling(line: &str) -> Option<(&str, Option<&str>)> {
     .then_some((package, directory))
 }
 
-fn hook_crate_name(filename: &str) -> Option<&str> {
+fn hook_crate_parts(filename: &str) -> Option<(&str, &str)> {
     let (name, hash) = filename.strip_suffix(".exe")?.rsplit_once('-')?;
     (code_token(name, MAX_NAME)
         && hash.len() == 16
         && hash
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
-    .then_some(name)
+    .then_some((name, hash))
 }
 
 pub(super) fn is_hook_executable(target: &TargetIdentity) -> bool {
@@ -378,7 +383,7 @@ pub(super) fn is_hook_executable(target: &TargetIdentity) -> bool {
         return false;
     };
     digest.parse::<Sha256Digest>().is_ok()
-        && hook_crate_name(filename) == Some(target.target.as_str())
+        && hook_crate_parts(filename).is_some_and(|(name, _)| name == target.target)
 }
 
 fn records(output: &str) -> impl Iterator<Item = &str> {
@@ -621,6 +626,42 @@ mod hook_capture_tests {
         assert_eq!(capture(&qualified).completion, Completion::Unknown);
         let other = qualified.replace("pass `-p fixture", "pass `-p other");
         assert_eq!(capture_args(&other, &argv).completion, Completion::Unknown);
+    }
+
+    #[test]
+    fn hook_failure_accepts_the_captured_cargo_1_100_build_unit() {
+        let capture = include_str!("fixtures/windows-1.100.1.txt").replace("\r\n", "\n");
+        let (_, merged) = capture.split_once("--- merged ---\n").unwrap();
+        let (output, _) = merged.split_once("\n[zero]").unwrap();
+        let argv = &[
+            "cargo",
+            "test",
+            "--offline",
+            "--color",
+            "never",
+            "--lib",
+            "tests::fail_fast",
+            "--",
+            "--exact",
+        ];
+        let observed = capture_args(output, argv);
+        assert_eq!(observed.completion, Completion::FinishedTests);
+        assert_eq!(observed.target_coverage, Coverage::Partial);
+        assert_eq!(observed.targets[0].identity.target, "airk_receipt_capture");
+        assert_eq!(observed.targets[0].named[0].name, "tests::fail_fast");
+        assert_eq!(observed.targets[0].named[0].outcome, TestOutcome::Failed);
+
+        let (before, running) = output.split_once("Running unittests ").unwrap();
+        let (first, rest) = running.split_once("\n").unwrap();
+        let (source_and_dir, filename) = first.rsplit_once("out\\").unwrap();
+        let (_, hash) = filename.rsplit_once('-').unwrap();
+        let hash = hash.strip_suffix(".exe)").unwrap();
+        let wrong_unit = source_and_dir.replace(hash, "0000000000000000");
+        let malformed = format!("{before}Running unittests {wrong_unit}out\\{filename}\n{rest}");
+        assert_eq!(
+            capture_args(&malformed, argv).completion,
+            Completion::Unknown
+        );
     }
 
     #[test]

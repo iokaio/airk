@@ -1413,7 +1413,10 @@ toolchain versions, package identity and the effective executable
 roster remain unobserved. The Cargo reader admits one reconciled
 failed unit-test suite after Cargo's observed status 101 and failure
 footer. The one row carries a redacted executable label and the roster
-stays partial. An explicit Cargo library invocation can carry the optional
+stays partial. The Windows hook recognizes the Cargo 1.100 build-unit
+executable suffix and the earlier `deps` suffix. The directory hash in the
+build-unit suffix must match the executable hash. An explicit Cargo library
+invocation can carry the optional
 `cargo_lib_rebuild` witness from A73. The witness identifies the reported
 build package and a directory digest. The suite row still carries the
 redacted executable label and an unknown package. A success-shaped result
