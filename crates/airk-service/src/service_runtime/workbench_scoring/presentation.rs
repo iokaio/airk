@@ -7,12 +7,14 @@ use crate::service_runtime::{
 };
 use airk_core::{
     Hit,
-    agent_assist::settings::{SettingsDocument, store},
+    agent_assist::settings::store,
     combined_reads::{SelectedScopeObservation, materialize_ranked_origin, shared_values},
     index_catalog::{IndexId, QueryProjectId},
     scoped_reads::{ScopeObservation, ScopeReadRefused, SelectionScopeRef},
     service::ToolResponseMode,
-    workbench_scoring::{ReadRefusal, SEARCH_KEY, SEARCH_SCORING_META, SearchScoring},
+    workbench_scoring::{
+        GteRoute, ReadRefusal, SEARCH_KEY, SEARCH_SCORING_META, ScoringUse, SearchScoring,
+    },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use anyhow::{Context, Result, ensure};
@@ -26,9 +28,7 @@ pub(in crate::service_runtime) struct Search {
     query: String,
     code: bool,
     revision: String,
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    gpu_was_allowed: bool,
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    #[cfg(feature = "local-inference")]
     ticket: tokio_util::sync::CancellationToken,
 }
 
@@ -77,10 +77,8 @@ impl Search {
             query: args.get("query")?.as_str()?.to_owned(),
             code: operation == "find_code",
             revision: settings.revision,
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+            #[cfg(feature = "local-inference")]
             ticket: _state.scoring_runtime.ticket(),
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-            gpu_was_allowed: super::gpu_allowed(_state),
         })
     }
 
@@ -102,16 +100,11 @@ impl Search {
         }
         let scored = self.evaluate(state, context, count, passages).await;
         self.require_scope_live(context)?;
-        let current = settings_match(&self.revision);
-        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-        let current = current && self.gpu_policy_current(super::gpu_allowed(state));
+        let current = super::settings_match(&self.revision, ScoringUse::Search);
+        #[cfg(feature = "local-inference")]
+        let current = current && !self.ticket.is_cancelled();
         self.deliver(result, scored, current);
         Ok(())
-    }
-
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    fn gpu_policy_current(&self, gpu_allowed: bool) -> bool {
-        !self.ticket.is_cancelled() && (!self.gpu_was_allowed || gpu_allowed)
     }
 
     fn deliver(
@@ -171,7 +164,7 @@ impl Search {
             Some((
                 hits.len(),
                 hits.iter()
-                    .take(8)
+                    .take(GteRoute::Cpu.max_pairs())
                     .map(|hit| passage(hit, self.code))
                     .collect::<Result<_>>()
                     .ok()?,
@@ -212,7 +205,7 @@ impl Search {
         let mut observed = std::collections::BTreeMap::new();
         let mut pointers = std::collections::BTreeSet::new();
         let mut passages = Vec::new();
-        for row in ranking.iter().take(8) {
+        for row in ranking.iter().take(GteRoute::Cpu.max_pairs()) {
             let origin = materialize_ranked_origin(body, row)?;
             let pointer = row["result_pointer"].as_str().context(ScopeReadRefused)?;
             let index = members_ids
@@ -273,74 +266,46 @@ impl Search {
         passages: Vec<String>,
     ) -> std::result::Result<SearchScoring, ReadRefusal> {
         if self.query.is_empty()
-            || self.query.len() > 16_384
-            || passages
-                .iter()
-                .any(|text| text.is_empty() || text.len() > 8192)
+            || self.query.len() > airk_core::workbench_scoring::GTE_MAX_QUERY_BYTES
+            || passages.iter().any(|text| {
+                text.is_empty() || text.len() > airk_core::workbench_scoring::GTE_MAX_PASSAGE_BYTES
+            })
         {
             return Err(ReadRefusal::Budget);
         }
-        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+        #[cfg(feature = "local-inference")]
         {
-            use super::runtime::Job;
-            use airk_core::workbench_scoring::Target;
-
-            let started = std::time::Instant::now();
-            if !self.gpu_policy_current(super::gpu_allowed(_state)) {
-                return Err(ReadRefusal::ConfigurationChanged);
-            }
-
-            let target = Target::HOST.ok_or(ReadRefusal::Unsupported)?;
-            let detected = super::probe::vendors();
-            let routes = super::routes(Some(target), &detected);
-            let profile_digest =
-                super::selected_offer(target, &detected, &routes, self.gpu_was_allowed)
-                    .ok_or(ReadRefusal::Unsupported)?;
-            let profile = crate::windows_scoring_candidate::admitted_profile(profile_digest)
-                .map_err(|_| ReadRefusal::Integrity)?
-                .ok_or(ReadRefusal::Unsupported)?;
-            let inputs: Vec<_> = passages
-                .into_iter()
-                .take(profile.limits.max_candidates.into())
-                .collect();
-            let expected = inputs.len();
-            let job = Job {
+            let expected = passages.len();
+            let job = super::runtime::Job {
                 owner: std::sync::Arc::downgrade(_state),
-                started,
-                profile,
-                profile_digest,
-                control: _state.control_root.clone(),
+                started: std::time::Instant::now(),
+                route: GteRoute::Cpu,
+                purpose: ScoringUse::Search,
                 expected_revision: self.revision.clone(),
                 ticket: self.ticket.clone(),
                 query: self.query.clone(),
-                inputs,
+                inputs: passages,
             };
-            let logits = _state.scoring_runtime.score(job, _context).await?;
-            if logits.len() != expected {
+            let score = _state.scoring_runtime.score(job, _context).await?;
+            if score.logits.len() != expected {
                 return Err(ReadRefusal::Runtime);
             }
             Ok(SearchScoring::Scored {
                 scope: self.scope.observation(),
                 availability: airk_core::workbench_scoring::Availability::Verified,
-                profile_sha256: profile_digest,
+                profile_sha256: score
+                    .route
+                    .digest(airk_core::workbench_scoring::raw_digest(super::CATALOG)),
                 ordinary_count: _count,
-                scored: order(logits),
+                scored: order(score.logits),
             })
         }
-        #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
+        #[cfg(not(feature = "local-inference"))]
         Err(ReadRefusal::Unsupported)
     }
 }
 
 use serde::Deserialize;
-
-pub(super) fn settings_match(revision: &str) -> bool {
-    store().is_some_and(|store| matching_document(&store.document(""), revision))
-}
-
-fn matching_document(settings: &SettingsDocument, revision: &str) -> bool {
-    settings.revision == revision && super::enabled(settings, SEARCH_KEY)
-}
 
 fn canonical_body(result: &Value) -> Option<Cow<'_, Value>> {
     if let Some(body) = result
@@ -381,22 +346,30 @@ fn passage(value: &Value, code: bool) -> Result<String> {
     Ok(format!("{name}\n{signature}\n{why}"))
 }
 
-#[cfg(any(
-    test,
-    all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")
-))]
-fn order(logits: Vec<[f32; 2]>) -> Vec<airk_core::workbench_scoring::ScoredSearchPosition> {
+#[cfg(any(test, feature = "local-inference"))]
+pub(super) fn order(logits: Vec<f32>) -> Vec<airk_core::workbench_scoring::ScoredSearchPosition> {
     use airk_core::workbench_scoring::ScoredSearchPosition;
-    let mut rows: Vec<_> = logits
-        .into_iter()
-        .enumerate()
-        .map(|(offset, [no, yes])| (offset + 1, f64::from(yes) - f64::from(no)))
-        .collect();
-    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+
+    let mut rows: Vec<_> = logits.into_iter().enumerate().collect();
+    rows.sort_by(|a, b| {
+        // Finite logits reaching presentation are guaranteed by the native
+        // scalar ABI. Treat positive and negative zero as ordinary ties.
+        b.1.partial_cmp(&a.1)
+            .expect("verified finite logits")
+            .then(a.0.cmp(&b.0))
+    });
     rows.into_iter()
-        .map(|(ordinary_rank, difference)| ScoredSearchPosition {
-            ordinary_rank,
-            score: (1.0 / (1.0 + (-difference).exp())) as f32,
+        .map(|(offset, logit)| {
+            let tail = (-f64::from(logit).abs()).exp();
+            let score = if logit < 0.0 {
+                tail / (1.0 + tail)
+            } else {
+                1.0 / (1.0 + tail)
+            };
+            ScoredSearchPosition {
+                ordinary_rank: offset + 1,
+                score: score as f32,
+            }
         })
         .collect()
 }
@@ -441,7 +414,6 @@ mod tests {
         identity::{Incarnation, Sha256Digest},
         index_catalog::CatalogRevision,
         scoped_reads::SelectionOwnerKind,
-        workbench_scoring::MemoryFitRefusal,
     };
     use serde_json::json;
 
@@ -459,9 +431,7 @@ mod tests {
             query: "queue".into(),
             code: false,
             revision: "settings-revision".into(),
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-            gpu_was_allowed: true,
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+            #[cfg(feature = "local-inference")]
             ticket: tokio_util::sync::CancellationToken::new(),
         }
     }
@@ -492,7 +462,7 @@ mod tests {
         let contents = json!({"hits":[{"text":"source text","citation":{"path":"src/queue.rs"}}],"generation":7});
         let mut result = json!({"structuredContent":contents, "content":[{"type":"text","text":contents.to_string()}]});
         let before = result.clone();
-        let reason = ReadRefusal::from(MemoryFitRefusal::InsufficientHostMemory);
+        let reason = ReadRefusal::InsufficientHostMemory;
         let observation = SearchScoring::Ordinary {
             scope: search().scope.observation(),
             reason,
@@ -507,9 +477,9 @@ mod tests {
         assert_eq!(result, before);
     }
 
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    #[cfg(feature = "local-inference")]
     #[test]
-    fn gpu_revocation_at_delivery_discards_completed_scores_and_keeps_the_ordinary_result() {
+    fn revocation_at_delivery_discards_completed_scores_and_keeps_the_ordinary_result() {
         use airk_core::workbench_scoring::{Availability, ScoredSearchPosition};
 
         let search = search();
@@ -525,16 +495,14 @@ mod tests {
                 score: 0.8,
             }],
         };
-        assert!(search.gpu_policy_current(true));
-        for (gpu, revoke) in [(false, false), (true, true)] {
-            if revoke {
-                search.ticket.cancel();
-            }
+        assert!(!search.ticket.is_cancelled());
+        {
+            search.ticket.cancel();
             let mut result = json!({"structuredContent": ordinary.clone()});
             search.deliver(
                 &mut result,
                 Ok(scored.clone()),
-                search.gpu_policy_current(gpu),
+                !search.ticket.is_cancelled(),
             );
             assert_eq!(result["structuredContent"], ordinary);
             assert_eq!(
@@ -554,14 +522,22 @@ mod tests {
             std::env::temp_dir().join(format!("airk-scoring-settings-{}.conf", std::process::id()));
         let mut document = airk_core::agent_assist::settings::Store::new(path).document("");
         document.revision = search.revision.clone();
-        assert!(!matching_document(&document, &search.revision));
+        assert!(!super::super::matching_document(
+            &document,
+            &search.revision,
+            ScoringUse::Search
+        ));
         document
             .entries
             .iter_mut()
             .find(|entry| entry.key == SEARCH_KEY)
             .unwrap()
             .value = json!(true);
-        assert!(matching_document(&document, &search.revision));
+        assert!(super::super::matching_document(
+            &document,
+            &search.revision,
+            ScoringUse::Search
+        ));
 
         let scope = search.scope.observation();
         let scores = SearchScoring::Scored {
@@ -579,7 +555,7 @@ mod tests {
         search.deliver(
             &mut result,
             Ok(scores),
-            matching_document(&document, &search.revision),
+            super::super::matching_document(&document, &search.revision, ScoringUse::Search),
         );
         assert_eq!(
             SearchScoring::from_tool_result(&result),
@@ -614,7 +590,7 @@ mod tests {
 
     #[test]
     fn scored_prefix_preserves_native_ties_and_rank_positions() {
-        let result = order(vec![[0.0, -1.0], [4.0, 5.0], [1.0, 2.0]]);
+        let result = order(vec![-1.0, 1.0, 1.0]);
         assert_eq!(
             result
                 .iter()

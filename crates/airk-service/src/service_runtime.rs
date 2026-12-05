@@ -31,8 +31,6 @@ mod i4_fixture;
 mod journal;
 mod lifecycle;
 mod login;
-#[cfg(feature = "local-inference")]
-mod model_download;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
@@ -81,9 +79,7 @@ pub use airk_frontend::usage_client::administrative_read;
 
 struct State {
     draining: std::sync::atomic::AtomicBool,
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    scoring_acquisition: Arc<workbench_scoring::acquisition::Owner>,
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    #[cfg(feature = "local-inference")]
     scoring_runtime: workbench_scoring::runtime::Owner,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
@@ -685,33 +681,16 @@ async fn connection(
             ControlMethod::WorkbenchPermissionApply { update } => {
                 agent_hooks::permission_apply(&update)
             }
-            ControlMethod::AgentSettingsApplyOwner { request }
-                if request.enables_workbench_scoring() =>
-            {
-                ControlResponse::Failure {
-                    code: "scoring_download_confirmation_required".into(),
-                }
-            }
             ControlMethod::AgentSettingsApplyOwner { request } => {
-                #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+                #[cfg(feature = "local-inference")]
                 {
                     if request.changes_workbench_scoring() {
-                        let response = state.scoring_runtime.apply_settings(&request);
-                        if let ControlResponse::AgentSettings { document } = &response
-                            && !workbench_scoring::scoring_requested(document)
-                        {
-                            state.scoring_acquisition.cancel_active();
-                        }
-                        response
+                        state.scoring_runtime.apply_settings(&request)
                     } else {
                         agent_hooks::settings_apply(&request, true)
                     }
                 }
-                #[cfg(not(all(
-                    windows,
-                    target_arch = "x86_64",
-                    feature = "workbench-scoring-windows"
-                )))]
+                #[cfg(not(feature = "local-inference"))]
                 agent_hooks::settings_apply(&request, true)
             }
             ControlMethod::AgentHookReceipt {
@@ -1375,7 +1354,7 @@ fn canonical_control(
                 code: "workbench_trail_scope_required".into(),
             },
             ControlMethod::WorkbenchScoring { request } => {
-                workbench_scoring::response(&state, request, effect_check.is_none())
+                workbench_scoring::response(&state, request, effect_check.is_none()).await
             }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
             ControlMethod::AgentSettingsApply { request } => {
@@ -1402,24 +1381,7 @@ async fn update_resources(
     state: &Arc<State>,
     update: airk_supervisor::project_supervisor::ResourceUpdate,
 ) -> ControlResponse {
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    let change = {
-        let state = Arc::downgrade(state);
-        Some(Arc::new(move |allowed| {
-            let state = state.upgrade().context("service has stopped")?;
-            state.scoring_runtime.settings_changed(allowed);
-            Ok(())
-        })
-            as airk_supervisor::project_supervisor::GpuPolicyChange)
-    };
-    #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
-    let change = None;
-    let response = state.supervisor.update_resources(update, change).await;
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-    if !workbench_scoring::configured_gpu_allowed(state) {
-        state.scoring_runtime.settings_changed(false);
-    }
-    response
+    state.supervisor.update_resources(update, None).await
 }
 
 async fn deliver_control_response(
@@ -1435,7 +1397,7 @@ async fn deliver_control_response(
 
 fn scoring_owner_control(method: &ControlMethod) -> bool {
     match method {
-        ControlMethod::WorkbenchScoring { request } => request.owner_binding().is_some(),
+        ControlMethod::WorkbenchScoring { request } => request.requires_owner(),
         ControlMethod::AgentSettingsApply { request } => request.changes_workbench_scoring(),
         _ => false,
     }
@@ -1727,9 +1689,7 @@ async fn serve_with_admission(
     };
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
-        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
-        scoring_acquisition: Arc::default(),
-        #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+        #[cfg(feature = "local-inference")]
         scoring_runtime: Default::default(),
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
@@ -1859,9 +1819,8 @@ async fn serve_with_admission(
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
-    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    #[cfg(feature = "local-inference")]
     {
-        state.scoring_acquisition.close().await;
         state.scoring_runtime.close().await;
     }
     state.browser_workbench.close();

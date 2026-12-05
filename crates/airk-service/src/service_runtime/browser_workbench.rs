@@ -985,28 +985,6 @@ impl Helper {
                 self.permission(WorkbenchOwnerRequest::UpdatePermission(update))
                     .await
             }
-            BrowserWorkbenchCall::ScoringReview => {
-                match self
-                    .request(WorkbenchOwnerRequest::ScoringReview {}, None)
-                    .await?
-                {
-                    WorkbenchOwnerOutcome::ScoringReviewed { download } => {
-                        serde_json::to_value(download).map_err(|_| "scoring_offer_unavailable")
-                    }
-                    _ => Err("scoring_offer_unavailable"),
-                }
-            }
-            BrowserWorkbenchCall::ScoringDownload(input) => {
-                match self
-                    .request(WorkbenchOwnerRequest::ScoringDownload(input), None)
-                    .await?
-                {
-                    WorkbenchOwnerOutcome::ScoringStarted {} => {
-                        Ok(json!({"status":"scoring_started"}))
-                    }
-                    _ => Err("scoring_download_refused"),
-                }
-            }
             BrowserWorkbenchCall::Scope(_)
             | BrowserWorkbenchCall::Recipe(_)
             | BrowserWorkbenchCall::Disposition(_) => Err(SHIFTED),
@@ -1092,6 +1070,7 @@ impl Helper {
             result,
             binding,
             evidence_warnings,
+            screen_context_scoring,
             ..
         } = sent
         else {
@@ -1131,6 +1110,7 @@ impl Helper {
             binding,
             outcome,
             evidence_warnings,
+            screen_context_scoring,
         })
         .map_err(|_| NO_HELPER)
     }

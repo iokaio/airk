@@ -542,10 +542,10 @@ impl Drop for AgentParitySession {
 }
 
 #[tokio::test]
-async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
+async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()> {
     use airk_core::{
         agent_assist::settings::{SettingChange, SettingsApply},
-        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status},
+        workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status, Verification},
     };
     use bytes::Bytes;
     use http_body_util::{BodyExt, Full};
@@ -567,8 +567,10 @@ async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
             serde_json::to_string(&native)?
         );
     };
-    assert!(!scoring.search_enabled && !scoring.screen_context_enabled);
+    assert!(scoring.search_enabled && scoring.screen_context_enabled);
     assert!(scoring.ordinary_retrieval);
+    assert_eq!(scoring.verification, Verification::Unchecked);
+    assert!(scoring.active_route.is_none());
 
     let listener = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
     let token = airk_ipc::http_access::load(&fixture.control, &listener.endpoint)?;
@@ -605,7 +607,7 @@ async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
             assert_eq!(value["result"], serde_json::to_value(&native)?);
         }
     }
-    let revision = &scoring.configuration_revision;
+    let mut revision = scoring.configuration_revision.clone();
     for key in [SEARCH_KEY, CONTEXT_KEY] {
         let applied = airk_cli::service_runtime::request(
             &fixture.control,
@@ -615,7 +617,7 @@ async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
                     section: String::new(),
                     changes: vec![SettingChange {
                         key: key.into(),
-                        value: Some(json!(true)),
+                        value: Some(json!(false)),
                     }],
                     restore_all: false,
                     remove_section: false,
@@ -623,18 +625,16 @@ async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
             },
         )
         .await?;
-        assert!(
-            matches!(applied, ControlResponse::Failure { ref code } if code == "scoring_download_confirmation_required"),
-            "{}",
-            serde_json::to_string(&applied)?
-        );
+        assert!(matches!(applied, ControlResponse::AgentSettings { .. }));
         let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
         ensure!(code == 0, "{stderr}");
         let cli: Status = serde_json::from_str(&stdout)?;
-        assert!(!cli.search_enabled && !cli.screen_context_enabled);
-        assert_eq!(&cli.configuration_revision, revision);
-        assert!(cli.ordinary_retrieval);
-        assert_empty_scoring_cache(&cli);
+        assert!(!cli.search_enabled);
+        assert_eq!(cli.screen_context_enabled, key == SEARCH_KEY);
+        assert_ne!(cli.configuration_revision, revision);
+        revision = cli.configuration_revision.clone();
+        assert_eq!(cli.verification, Verification::Unchecked);
+        assert!(cli.active_route.is_none() && cli.ordinary_retrieval);
         let request = hyper::Request::post("/admin/api/v1/call/workbench.scoring_status")
             .header("host", &host)
             .header("origin", &origin)
@@ -7443,99 +7443,6 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
     ));
     Ok(())
 }
-#[tokio::test]
-async fn workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisition_binding()
--> Result<()> {
-    use airk_core::workbench_scoring::Request;
-
-    let fixture = Fixture::new(false)?;
-    let _service = fixture.start().await?;
-    let response = airk_cli::service_runtime::request(
-        &fixture.control,
-        ControlMethod::WorkbenchScoring {
-            request: Request::Status,
-        },
-    )
-    .await?;
-    let ControlResponse::WorkbenchScoring { scoring } = response else {
-        anyhow::bail!(
-            "scoring status missing: {}",
-            serde_json::to_string(&response)?
-        );
-    };
-    let (code, stdout, stderr) = airkctl_full(&fixture, &["scoring", "status"]).await?;
-    assert_eq!(code, 0, "{stderr}");
-    assert_eq!(
-        serde_json::from_str::<Value>(&stdout)?,
-        serde_json::to_value(&scoring)?
-    );
-    assert!(scoring.ordinary_retrieval);
-    assert!(!scoring.search_enabled && !scoring.screen_context_enabled);
-    assert_empty_scoring_cache(&scoring);
-
-    let profile = "cd".repeat(32);
-    assert_ne!(scoring.offer, Some(profile.parse()?));
-    let enable = airk_cli::service_runtime::request(
-        &fixture.control,
-        ControlMethod::WorkbenchScoring {
-            request: Request::Enable {
-                expected_revision: scoring.configuration_revision.clone(),
-                profile_sha256: profile.parse()?,
-                purpose: airk_core::workbench_scoring::ScoringUse::Search,
-            },
-        },
-    )
-    .await?;
-    assert!(
-        matches!(enable, ControlResponse::Failure { code } if code == "scoring_offer_unavailable")
-    );
-    for (revision, reason) in [
-        ("obsolete", "settings_revision_changed"),
-        (
-            scoring.configuration_revision.as_str(),
-            "scoring_offer_unavailable",
-        ),
-    ] {
-        let (code, stdout, stderr) = airkctl_full(
-            &fixture,
-            &[
-                "scoring",
-                "provision",
-                "--expected-revision",
-                revision,
-                "--profile-sha256",
-                &profile,
-            ],
-        )
-        .await?;
-        assert_ne!(code, 0);
-        assert!(stdout.is_empty(), "{stdout}");
-        assert!(stderr.contains(reason), "{stderr}");
-    }
-    Ok(())
-}
-
-fn assert_empty_scoring_cache(status: &airk_core::workbench_scoring::Status) {
-    use airk_core::workbench_scoring::{AcquisitionPhase, AcquisitionStatus};
-
-    assert_eq!(
-        status.acquisition.is_some(),
-        status.offer.is_some(),
-        "scoring status must pair an advertised profile with its cache state"
-    );
-    match status.acquisition {
-        Some(acquisition) => assert_eq!(
-            acquisition,
-            AcquisitionStatus {
-                phase: AcquisitionPhase::Absent,
-                source: None,
-                failure: None,
-            }
-        ),
-        None => assert!(status.download.is_none()),
-    }
-}
-
 // Represent an owner setting retained from an earlier working installation.
 // This fixture has an empty private model cache.
 fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
@@ -7560,7 +7467,7 @@ fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
 }
 
 #[tokio::test]
-async fn scoring_intents_preserve_ordinary_search_with_an_empty_cache() -> Result<()> {
+async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() -> Result<()> {
     use airk_core::workbench_scoring::{
         CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
     };
@@ -7579,7 +7486,7 @@ async fn scoring_intents_preserve_ordinary_search_with_an_empty_cache() -> Resul
         ensure!(code == 0, "{stderr}");
         let status: Status = serde_json::from_str(&stdout)?;
         assert!(status.ordinary_retrieval);
-        assert_empty_scoring_cache(&status);
+        assert!(status.active_route.is_none());
         Ok::<_, anyhow::Error>(status)
     };
     let read_search = || async {
@@ -7636,6 +7543,50 @@ async fn scoring_intents_preserve_ordinary_search_with_an_empty_cache() -> Resul
     );
     assert_eq!(fs::read(settings_path)?, predecessor_bytes);
     fixture.assert_sources_unchanged()
+}
+
+#[tokio::test]
+async fn screen_context_scoring_refuses_a_missing_payload_and_honors_opt_out() -> Result<()> {
+    use airk_core::workbench_scoring::{
+        CONTEXT_KEY, ContextCandidate, ContextScoring, ReadRefusal, Request,
+    };
+
+    let fixture = Fixture::new(false)?;
+    let _service = fixture.start().await?;
+    let request = || ControlMethod::WorkbenchScoring {
+        request: Request::ScoreScreenContext {
+            query: "Which scope is active?".into(),
+            ordinary_count: 2,
+            candidates: vec![
+                ContextCandidate {
+                    item_id: airk_core::identity::Incarnation::from_bytes([81; 16]),
+                    text: "The selected project owns this scope.".into(),
+                },
+                ContextCandidate {
+                    item_id: airk_core::identity::Incarnation::from_bytes([82; 16]),
+                    text: "The vendor chooser lists available agent tools.".into(),
+                },
+            ],
+        },
+    };
+    let score = || airk_cli::service_runtime::request(&fixture.control, request());
+    let expected = if cfg!(feature = "local-inference") {
+        ReadRefusal::ModelAbsent
+    } else {
+        ReadRefusal::Unsupported
+    };
+    assert!(matches!(score().await?,
+        ControlResponse::WorkbenchContextScoring { scoring: ContextScoring::Ordinary { reason } }
+            if reason == expected
+    ));
+    set_agent_tool(&fixture.control, CONTEXT_KEY, false).await?;
+    assert!(matches!(
+        score().await?,
+        ControlResponse::WorkbenchContextScoring {
+            scoring: ContextScoring::Disabled
+        }
+    ));
+    Ok(())
 }
 
 #[tokio::test]

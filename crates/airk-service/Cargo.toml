@@ -11,12 +11,9 @@ publish.workspace = true
 
 [features]
 gpu-cuda = ["local-inference", "airk-inference/gpu-cuda", "airk-supervisor/gpu-cuda", "airk-host/gpu-cuda", "airk-retrieval/gpu-cuda"]
-workbench-scoring-windows = ["local-inference", "dep:ort", "ort/cuda", "ort/webgpu", "windows-sys/Win32_System_Performance"]
-# Compiles only the private Windows service smoke selector.
-workbench-scoring-smoke = ["local-inference", "airk-retrieval/test-support", "dep:ort", "ort/cuda", "ort/webgpu"]
 default = []
 test-i4-fixture = ["airk-process/test-i4-fixture", "airk-ipc/test-i4-fixture"]
-local-inference = ["airk-kernel/local-inference", "airk-retrieval/local-inference", "bundled-model", "airk-host/local-inference", "airk-endpoint/local-inference", "airk-inference/local-inference", "airk-catalog-control/local-inference", "airk-installer/local-inference", "airk-supervisor/local-inference", "airk-frontend/local-inference", "airk-https/local-inference", "dep:rustls", "dep:tokio-rustls", "dep:webpki-roots"]
+local-inference = ["dep:ort", "airk-kernel/local-inference", "airk-retrieval/local-inference", "bundled-model", "airk-host/local-inference", "airk-endpoint/local-inference", "airk-inference/local-inference", "airk-catalog-control/local-inference", "airk-installer/local-inference", "airk-supervisor/local-inference", "airk-frontend/local-inference", "airk-https/local-inference"]
 bundled-model = []
 parser-training = []
 # Test helpers for the tests of crates built on this one (never production).
@@ -48,9 +45,6 @@ tokio = { workspace = true, features = ["net", "io-util", "sync"] }
 tempfile.workspace = true
 sha2.workspace = true
 ort = { workspace = true, optional = true }
-rustls = { workspace = true, optional = true }
-tokio-rustls = { workspace = true, optional = true }
-webpki-roots = { version = "=1.0.9", optional = true }
 ring.workspace = true
 schemars = "1.2.2"
 time.workspace = true
@@ -61,9 +55,6 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 hyper-util.workspace = true
 tokio-util.workspace = true
-
-[build-dependencies]
-sha2.workspace = true
 
 [dev-dependencies]
 airk-ipc = { workspace = true, features = ["test-support"] }

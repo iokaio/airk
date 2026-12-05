@@ -62,15 +62,17 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
     let expected = json!({
         "status": "workbench_scoring",
         "scoring": {
-            "schema": "airk.workbench.scoring-status/1",
+            "schema": "airk.workbench.scoring-status/2",
             "configuration_revision": "fixture-revision",
             "search_enabled": true,
             "screen_context_enabled": false,
             "target": "x86_64-pc-windows-msvc",
-            "routes": [{"vendor":"radeon","backend":"d3d12","availability":"unverified"}],
-            "offer": "2525252525252525252525252525252525252525252525252525252525252525",
-            "ordinary_retrieval": true,
-            "acquisition": {"phase":"ready","source":"github_release"}
+            "model": "Alibaba-NLP/gte-reranker-modernbert-base",
+            "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+            "catalog_sha256": "2525252525252525252525252525252525252525252525252525252525252525",
+            "verification": "verified",
+            "active_route": {"vendor":"other","backend":"cpu","availability":"verified"},
+            "ordinary_retrieval": true
         }
     });
     let scoring: airk_core::workbench_scoring::Status =
@@ -144,7 +146,7 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
         json!({"phase": "prepare"}),
         json!([]),
     ];
-    for operation in ["provision", "import", "cancel", "recover", "remove"] {
+    for operation in ["score_screen_context", "provision", "remove"] {
         let body = json!({"workbench_scoring":{"request":{"operation":operation}}});
         assert!(table.never_over_http(&body));
         assert!(!operations::names("WorkbenchScoring.Status", &body));

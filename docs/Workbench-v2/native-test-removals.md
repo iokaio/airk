@@ -184,3 +184,15 @@ credit. [Store split contract](../../crates/airk-store/src/service/registry/cata
 | --- | --- |
 | `post_p14_completed_shared_root_current_owned_destination_can_retire_without_changing_original` | `39231d519` removed the separate funded journal child for a plain split. The new shared-root case checks live cutover, immediate parent settlement, ordinary credit and native destination retirement. |
 | `post_p14_interrupted_final_funding_retirement_preserves_ordinary_current_progress` | `39231d519` retired the separate Current child that the test expected to outlive plain cutover. Its replacement interrupts actual parent acknowledgment after cutover, reopens across the durable gap after physical settlement, and verifies one exact acknowledgment with the original credit intact. |
+
+## Decision 74 · Built-in INT8 gte (5 December 2026)
+
+| Retired native tests | Reason |
+| --- | --- |
+| Service `model_download` origin/redirect controls, and `workbench_scoring/acquisition` plus `acquisition/cache` and `cache/stream_tests` | The production service has no scorer downloader, origin policy, confirmation, cache writer or acquisition recovery. The test origins and stream fixtures had no surviving caller. |
+| Service `workbench_scoring/smoke` and original `scoring_qualification` (producer, resident, image, quality and resource suites) | Their frozen Qwen tensors, external data, GPU placement rows and pre-staged signed Windows offer no longer describe a shipped graph or release operation. The gte smoke exercises the same model load and scalar inference used by the service. |
+| Core `workbench_scoring/tests.rs` and `workbench_scoring/proof.rs` coverage | Qwen profile and origin declarations and their pre-Decision 74 qualification records no longer have a reader. Gte load verifies the complete build-bound roster. |
+| Retrieval `source_cannot_insert_control_markers` and `frozen_reference_rows_preserve_exact_scoring_tensors` | Qwen prompt escaping, left padding and the no/yes readout had no caller after removing the Qwen compiler. The gte tokenizer witness binds the query-first cross-encoder pair and right padding. |
+| `first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallback` | Its two real download origins and import/cache state have no product counterpart. The missing-payload fallback and owner status are exercised by the retained service and transport tests. |
+| `workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisition_binding` and the browser owner confirmation tests | Offer confirmation, profile-binding arguments and cache controls were removed. The real owner pipe, CLI and Admin status still compare full results, and the browser decode control rejects the retired operations. |
+| Console `scoring_download_requires_run_after_entering_the_offer_answer` and CLI `workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing` | The console and CLI now toggle the native owner settings directly. A download answer no longer invokes a command. |

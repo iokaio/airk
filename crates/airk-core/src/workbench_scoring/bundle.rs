@@ -88,6 +88,7 @@ impl GteCatalog {
         );
         let required: BTreeSet<_> = [
             GteRoute::Cpu.graph(),
+            "model_fp16.onnx",
             GTE_TOKENIZER,
             "config.json",
             "LICENSE-Apache-2.0.txt",
@@ -104,7 +105,8 @@ impl GteCatalog {
                     .collect::<BTreeSet<_>>()
                     == required
                 && catalog.files.iter().all(|file| {
-                    (1..=512 << 20).contains(&file.bytes) && super::nonzero(file.sha256)
+                    (1..=512 << 20).contains(&file.bytes)
+                        && file.sha256.as_bytes().iter().any(|&byte| byte != 0)
                 }),
             "gte catalog file roster differs"
         );

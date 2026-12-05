@@ -159,18 +159,6 @@ pub enum ReadRefusal {
     Runtime,
 }
 
-impl From<super::MemoryFitRefusal> for ReadRefusal {
-    fn from(reason: super::MemoryFitRefusal) -> Self {
-        use super::MemoryFitRefusal;
-        match reason {
-            MemoryFitRefusal::InsufficientHostMemory => Self::InsufficientHostMemory,
-            MemoryFitRefusal::InsufficientDiscreteMemory => Self::InsufficientDiscreteMemory,
-            MemoryFitRefusal::InsufficientSharedMemory => Self::InsufficientSharedMemory,
-            MemoryFitRefusal::SharedBudgetUnavailable => Self::SharedBudgetUnavailable,
-        }
-    }
-}
-
 /// Optional metadata in the tool envelope. The original canonical response
 /// and its delivery receipt stay intact, including original text and order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

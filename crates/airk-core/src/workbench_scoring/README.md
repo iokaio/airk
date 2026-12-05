@@ -1,7 +1,13 @@
 # Workbench scoring contracts
 
-This module owns the model-independent Qwen profile, build-pinned manifest
-and native scoring status. It validates the manifest fingerprint, the exact
-logical-asset and origin-part rosters, and the canonical profile digest.
-Separate hardware evidence types support the Windows staging measurements.
-Run the scoped Core tests using the repository's agent command reference.
+Core owns the built-in gte catalog schema, route limits, settings keys and
+native scoring observations. The published payload has a fixed set of files.
+The native service verifies the bundle and publishes one status through the
+owner pipe and Admin read. Read refusal reasons disclose when Search or
+Screen context used its ordinary pathway.
+
+Screen-context scoring annotates a preview with the ranked candidate IDs
+and the ordinary selection. An unscored suffix keeps ordinary positions.
+The request remains on the local owner pipe and reruns the existing packet
+budget rule for the selected optional passages. Settings can disable each
+scoring use independently. [Catalog](../../../../scripts/workbench-scoring/gte-catalog.json)

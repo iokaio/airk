@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-//! One resident native scoring session and one bounded waiting attempt.
+//! One resident gte session and one bounded waiting attempt.
 
-use super::acquisition;
-use crate::scoring_qualification::producer::resident::Resident;
+use super::model::{self, Bundle, Resident};
 use airk_core::{
-    agent_assist::settings::{SettingsApply, store},
-    identity::Sha256Digest,
+    agent_assist::settings::SettingsApply,
     service::ControlResponse,
-    workbench_scoring::{Backend, Profile, ReadRefusal, SEARCH_KEY},
+    workbench_scoring::{GTE_COLD_MS, GTE_WARM_MS, GteRoute, ReadRefusal, ScoringUse},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use ort::session::RunOptions;
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 pub(in crate::service_runtime) struct Owner {
@@ -37,27 +34,33 @@ impl Default for Owner {
     }
 }
 
-// The GPU lane is exclusive. An active run owns its model locally so policy
-// changes can revoke its ticket without waiting on a lock held by native code.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Observation {
+    pub(super) active_route: Option<GteRoute>,
+    pub(super) verified: bool,
+    pub(super) model_refusal: Option<ReadRefusal>,
+}
+
 struct Custody<T> {
     ticket: CancellationToken,
-    gpu_policy: Option<bool>,
-    idle: Option<(Sha256Digest, T)>,
+    idle: Option<(GteRoute, T)>,
+    observation: Observation,
 }
 
 impl<T> Default for Custody<T> {
     fn default() -> Self {
         Self {
             ticket: CancellationToken::new(),
-            gpu_policy: None,
             idle: None,
+            observation: Observation::default(),
         }
     }
 }
 
 impl<T> Custody<T> {
-    fn revoke(&mut self) -> Option<(Sha256Digest, T)> {
+    fn revoke(&mut self) -> Option<(GteRoute, T)> {
         self.ticket.cancel();
+        self.observation.active_route = None;
         self.idle.take()
     }
 
@@ -70,11 +73,12 @@ impl<T> Custody<T> {
     fn park(
         &mut self,
         ticket: &CancellationToken,
-        model: &mut Option<(Sha256Digest, T)>,
+        model: &mut Option<(GteRoute, T)>,
     ) -> Result<(), ReadRefusal> {
         if ticket.is_cancelled() {
             return Err(ReadRefusal::ConfigurationChanged);
         }
+        self.observation.active_route = model.as_ref().map(|(route, _)| *route);
         self.idle = model.take();
         Ok(())
     }
@@ -91,35 +95,69 @@ impl Drop for StopOnDrop {
 pub(super) struct Job {
     pub owner: Weak<super::super::State>,
     pub started: Instant,
-    pub profile: Profile,
-    pub profile_digest: Sha256Digest,
-    pub control: PathBuf,
+    pub route: GteRoute,
+    pub purpose: ScoringUse,
     pub expected_revision: String,
     pub ticket: CancellationToken,
     pub query: String,
     pub inputs: Vec<String>,
 }
 
-fn scoring_enabled() -> bool {
-    store().is_some_and(|store| super::enabled(&store.document(""), SEARCH_KEY))
+impl Job {
+    fn settings_current(&self) -> bool {
+        !self.ticket.is_cancelled() && super::settings_match(&self.expected_revision, self.purpose)
+    }
+
+    fn check_live(&self, context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+        if !self.settings_current() {
+            return Err(ReadRefusal::ConfigurationChanged);
+        }
+        context.check_delivery_live().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                ReadRefusal::TimedOut
+            } else {
+                ReadRefusal::ConfigurationChanged
+            }
+        })
+    }
+
+    fn open(&self, route: GteRoute, deadline: Instant) -> Result<Resident, ReadRefusal> {
+        let state = self
+            .owner
+            .upgrade()
+            .ok_or(ReadRefusal::ConfigurationChanged)?;
+        if let ControlResponse::Resources { observation, .. } = state.supervisor.resource_status()
+            && observation
+                .configuration
+                .memory_bytes
+                .is_some_and(|bytes| bytes < (1536 << 20))
+        {
+            return Err(ReadRefusal::InsufficientHostMemory);
+        }
+        let bundle = Bundle::load(&model::executable()?, route, deadline)?;
+        if Instant::now() >= deadline {
+            return Err(ReadRefusal::TimedOut);
+        }
+        Resident::open(bundle, route)
+    }
 }
 
-impl Job {
-    fn settings_current(&self, context: &ReadAttemptContext) -> bool {
-        !self.ticket.is_cancelled()
-            && super::presentation::settings_match(&self.expected_revision)
-            && (self.profile.runtime.backend == Backend::Cpu || self.gpu_allowed())
-            && context.check_delivery_live().is_ok()
-    }
-
-    fn gpu_allowed(&self) -> bool {
-        self.owner
-            .upgrade()
-            .is_some_and(|state| super::gpu_allowed(&state))
-    }
+pub(super) struct Score {
+    pub(super) route: GteRoute,
+    pub(super) logits: Vec<f32>,
 }
 
 impl Owner {
+    fn custody(&self) -> std::sync::MutexGuard<'_, Custody<Resident>> {
+        self.custody
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn observe(&self) -> Observation {
+        self.custody().observation
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.admission.available_permits() < 2
     }
@@ -128,84 +166,26 @@ impl Owner {
         &self,
         request: &SettingsApply,
     ) -> ControlResponse {
-        let mut custody = self
-            .custody
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let response = super::super::agent_hooks::settings_apply(request, true);
-        let idle = if let ControlResponse::AgentSettings { document } = &response {
-            if super::enabled(document, SEARCH_KEY) {
+        if let ControlResponse::AgentSettings { document } = &response {
+            let mut custody = self.custody();
+            let retired = custody.revoke();
+            if super::scoring_requested(document) {
                 custody.enable();
-                None
-            } else {
-                custody.revoke()
             }
-        } else {
-            None
-        };
-        drop(custody);
-        drop(idle);
+            drop(custody);
+            drop(retired);
+        }
         response
     }
 
-    pub(in crate::service_runtime) fn settings_changed(&self, gpu_allowed: bool) {
-        let mut custody = self
-            .custody
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        custody.gpu_policy = Some(gpu_allowed);
-        let enabled = scoring_enabled();
-        let idle = if gpu_allowed && enabled {
-            None
-        } else {
-            custody.revoke()
-        };
-        // The old GPU ticket stays canceled. A new request can use the
-        // independently admitted CPU profile after GPU opt-out.
-        if enabled {
-            custody.enable();
-        }
-        drop(custody);
-        drop(idle);
-    }
-
-    pub(super) fn gpu_policy_permits(&self) -> bool {
-        self.custody
-            .lock()
-            .is_ok_and(|custody| custody.gpu_policy != Some(false))
-    }
-
     pub(super) fn ticket(&self) -> CancellationToken {
-        self.custody
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .ticket
-            .clone()
+        self.custody().ticket.clone()
     }
 
     pub(in crate::service_runtime) fn revoke(&self) {
-        let idle = self
-            .custody
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .revoke();
-        drop(idle);
-    }
-
-    pub(super) fn exclusive_acquisition(&self) -> Result<OwnedSemaphorePermit, &'static str> {
-        let permit = self
-            .lane
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| "scoring_busy")?;
-        let idle = self
-            .custody
-            .lock()
-            .map_err(|_| "scoring_unavailable")?
-            .idle
-            .take();
-        drop(idle);
-        Ok(permit)
+        let retired = self.custody().revoke();
+        drop(retired);
     }
 
     pub(in crate::service_runtime) async fn close(&self) {
@@ -217,19 +197,18 @@ impl Owner {
 
     pub(super) async fn score(
         &self,
-        mut job: Job,
+        job: Job,
         context: &ReadAttemptContext,
-    ) -> Result<Vec<[f32; 2]>, ReadRefusal> {
+    ) -> Result<Score, ReadRefusal> {
         let admitted = self
             .admission
             .clone()
             .try_acquire_owned()
             .map_err(|_| ReadRefusal::Busy)?;
         let ticket = job.ticket.clone();
-        let start = job.started;
         let warm_deadline = context
             .deadline()
-            .min(start + Duration::from_millis(job.profile.limits.warm_ms.into()));
+            .min(job.started + Duration::from_millis(GTE_WARM_MS));
         let lane = tokio::select! {
             biased;
             () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
@@ -238,24 +217,15 @@ impl Owner {
             () = tokio::time::sleep_until(warm_deadline.into()) => return Err(ReadRefusal::Busy),
             permit = self.lane.clone().acquire_owned() => permit.map_err(|_| ReadRefusal::Busy)?,
         };
-        if !job.settings_current(context) {
-            return Err(ReadRefusal::ConfigurationChanged);
-        }
-        let model = self
-            .custody
-            .lock()
-            .map_err(|_| ReadRefusal::Runtime)?
-            .idle
-            .take();
-        let is_warm = model
-            .as_ref()
-            .is_some_and(|(digest, _)| *digest == job.profile_digest);
-        let deadline = if is_warm {
+        job.check_live(context)?;
+        let mut model = self.custody().idle.take();
+        let warm = model.as_ref().is_some_and(|(route, _)| *route == job.route);
+        let deadline = if warm {
             warm_deadline
         } else {
             context
                 .deadline()
-                .min(start + Duration::from_millis(job.profile.limits.cold_ms.into()))
+                .min(job.started + Duration::from_millis(GTE_COLD_MS))
         };
         let options = Arc::new(RunOptions::new().map_err(|_| ReadRefusal::Runtime)?);
         let _stop = StopOnDrop(options.clone());
@@ -264,41 +234,49 @@ impl Owner {
         let mut task = tokio::task::spawn_blocking(move || {
             let _lane = lane;
             let _admitted = admitted;
-            let mut model = model;
             let output = (|| {
-                if !job.settings_current(&native_context) {
-                    return Err(ReadRefusal::ConfigurationChanged);
-                }
-                let path = acquisition::ready_model_path(&job.control, &job.profile)?;
-                if !is_warm {
+                job.check_live(&native_context)?;
+                if !warm {
                     drop(model.take());
-                    model = Some((job.profile_digest, Resident::open(&job.profile, &path)?));
+                    let resident = job.open(job.route, deadline)?;
+                    model = Some((resident.route, resident));
                 }
-                if !job.settings_current(&native_context) {
-                    return Err(ReadRefusal::ConfigurationChanged);
-                }
+                job.check_live(&native_context)?;
                 if Instant::now() >= deadline {
                     return Err(ReadRefusal::TimedOut);
                 }
-                model.as_mut().ok_or(ReadRefusal::Runtime)?.1.score(
-                    &job.query,
-                    std::mem::take(&mut job.inputs),
-                    &job.profile.limits,
-                    &options,
-                )
+                let (route, model) = model.as_mut().ok_or(ReadRefusal::Runtime)?;
+                let inputs = &job.inputs[..job.inputs.len().min(route.max_pairs())];
+                let logits = model.score(&job.query, inputs, &options, deadline)?;
+                Ok(Score {
+                    route: *route,
+                    logits,
+                })
             })();
 
-            if !job.settings_current(&native_context) {
+            if !job.settings_current() {
                 return Err(ReadRefusal::ConfigurationChanged);
             }
-            if matches!(output, Err(ReadRefusal::Integrity))
-                || (Instant::now() < deadline && matches!(output, Err(ReadRefusal::Runtime)))
-            {
+            let mut custody = custody.lock().map_err(|_| ReadRefusal::Runtime)?;
+            if job.ticket.is_cancelled() {
+                return Err(ReadRefusal::ConfigurationChanged);
+            }
+            if model.is_some() {
+                custody.observation.verified = true;
+                custody.observation.model_refusal = None;
+            }
+            if let Err(reason @ (ReadRefusal::ModelAbsent | ReadRefusal::Integrity)) = output {
+                custody.observation.verified = false;
+                custody.observation.model_refusal = Some(reason);
+                drop(model.take());
+            } else if matches!(output, Err(ReadRefusal::Runtime)) && Instant::now() < deadline {
                 drop(model.take());
             }
-            let mut custody = custody.lock().map_err(|_| ReadRefusal::Runtime)?;
             custody.park(&job.ticket, &mut model)?;
-            output
+            output.and_then(|score| {
+                job.check_live(&native_context)?;
+                Ok(score)
+            })
         });
         tokio::select! {
             biased;
@@ -329,7 +307,7 @@ mod tests {
         let mut custody = Custody::default();
         let dropped = Arc::new(AtomicBool::new(false));
         let ticket = custody.ticket.clone();
-        let mut model = Some((Sha256Digest::from_bytes([1; 32]), Model(dropped.clone())));
+        let mut model = Some((GteRoute::Cpu, Model(dropped.clone())));
         custody.park(&ticket, &mut model).unwrap();
 
         // The blocking worker takes custody before its native call. Revocation
@@ -357,7 +335,7 @@ mod tests {
     #[test]
     fn revocation_after_a_worker_handoff_immediately_retires_the_parked_model() {
         let mut custody = Custody::default();
-        let mut model = Some((Sha256Digest::from_bytes([1; 32]), ()));
+        let mut model = Some((GteRoute::Cpu, ()));
         let ticket = custody.ticket.clone();
         custody.park(&ticket, &mut model).unwrap();
         assert!(custody.revoke().is_some());

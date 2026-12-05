@@ -1,4 +1,34 @@
-# Windows Workbench scoring inputs
+# Workbench scoring inputs and reference witnesses
+
+The build stages the exact files in [gte-catalog.json](gte-catalog.json).
+The [catalog review](gte-catalog-review.md) records the source revision,
+payload layout and legal files. Weights stay in the build machine's ignored
+cache.
+
+The Python reference uses ONNX Runtime and the pinned publisher INT8 graph.
+The first mode encodes mixed query/passage cases with the publisher tokenizer
+and freezes exact token IDs, masks and scalar logits. The panel mode reads the
+spike's frozen unpadded tensors directly and generates independent INT8
+logits. The comparison uses the frozen FP32 ordering for each group of three.
+
+```powershell
+python -B scripts/workbench-scoring/gte-reference.py <model-directory> <new-witness-file>
+python -B scripts/workbench-scoring/gte-reference.py <model-directory> <new-panel-receipt> --frozen-panel scripts/workbench-scoring/gte-panel-tensors.json
+```
+
+The mixed-pair token and mask witness uses tokenizers 0.21.4 and Python
+ORT 1.22.1. The logits panel uses the published Windows x64 CPython 3.13
+ORT 1.30.0 wheel (SHA-256
+`4b63041bd623a9a9ac5e353948436c6fa7f43edd12d6b4a4ebc340bca959ba93`).
+Its 30 logits matched the independent static ORT 1.30.0 spike exactly.
+The pinned native test uses the product's ORT 1.30.0 and
+checks the same tensors, INT8 scalar results, FP32 ranks and the native
+resource limits. [Native smoke](../../crates/airk-service/src/service_runtime/workbench_scoring/README.md)
+
+## Historical Windows Qwen build recipes
+
+The following recipes describe the Windows staging workflow before Decision
+74. Refer to that workflow's source revision for retired release inputs.
 
 This directory owns the Windows x64 Qwen3-Reranker-4B export and provider
 recipes for the Workbench scoring contract. Run them from a checked same-human
