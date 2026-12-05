@@ -282,6 +282,10 @@ mod tests {
             reopened.index_service_sources().unwrap_err(),
             reopened.read_file("memo.txt", 1, 1, 4096).unwrap_err(),
         ] {
+            assert_eq!(
+                crate::diagnostics::indexing_failure_code(&error).as_deref(),
+                Some("index_old_format")
+            );
             assert!(
                 error.is::<airk_store::index::IncompatibleIndex>(),
                 "{error:#}"
