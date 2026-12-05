@@ -1856,3 +1856,18 @@ On `fc99a3c4b`, setup binds the canonical control directory to the admitted stat
 Rust 1.100.1 ran offline with incremental compilation on in `target/gte-i4-windows`. Scoped Windows Clippy passed in 53.928 s. Nextest CI `9f250eac-a192-49aa-9f15-d8549d6db309` passed 44 tests with 1,664 filtered, in 2.542 s after a 2m12s build. The opt-in Supervisor checkpoint lane exposed a stale schema-2 refusal assertion. After its correction, local-inference Clippy passed in 30.876 s. Nextest CI `4bce9ca2-204d-41a0-8f02-3bd759f52db7` passed all three checkpoint tests with 108 filtered, in 0.390 s after a 17.95 s build. Exact commands and Cargo timing paths are in `temp/gte-i4-native-fixes/` in the packaging worktree.
 
 All checks ran as `TYAI\tdotn` with SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. The ownership audit checked 12,294 updated outputs and found empty test scratch. Free space on C: was 226,878,685,184 bytes after the checks. The signed 1.8.215 rebuild and private journey remain after security review.
+
+## 5 December 2026 · Targeted Windows native follow-up
+
+**Workspace-default coverage.** The landing run on `d67b746d4` compared the
+same scope identity and member allocations. MCP completed one member with
+partial source coverage, found one unpublished member, and reached the
+deadline on the third. CLI reached the deadline on all three. Both paths
+selected the Browser's workspace default through `open_reads::response_inner`
+and used the same combined agent-code reader. Coverage reflected each read's
+actual member outcome. The retained complete reply has SHA-256
+`800429e9366bca89cd0575f98b275f0af24bf81d870a65e447a9341ec9e12e10`.
+This was a parity-test scheduling defect. The isolated baseline passed in
+12.804 seconds. The CI override gives this case all Nextest test threads
+while it runs and leaves its full-result assertion and native budgets in
+place. It passed in 14.389 seconds under the two-thread scheduler.
