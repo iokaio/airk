@@ -212,12 +212,10 @@ mod tests {
         kernel.configure_vectors(false)?;
         kernel.index_service_sources()?;
         let selected = kernel.refresh_service_snapshot()?;
-        let orphan = selected
-            .store
-            .directory()
-            .join("objects/sources")
-            .join("0".repeat(64));
-        std::fs::write(&orphan, b"abandoned capture")?;
+        let models = selected.store.directory().join("objects/models");
+        std::fs::create_dir_all(&models)?;
+        let orphan = models.join("0".repeat(64));
+        std::fs::write(&orphan, b"abandoned model capture")?;
         let pinned = kernel.maintain_service_collection()?;
         assert!(pinned.pending_objects);
         assert_eq!(pinned.removed_files, 0);

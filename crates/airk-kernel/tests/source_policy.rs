@@ -1341,9 +1341,10 @@ fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_r
         "default",
     )?;
     let external = collection.select()?;
-    let objects = external.store.directory().join("objects/sources");
+    let objects = external.store.directory().join("objects/models");
+    fs::create_dir_all(&objects)?;
     let orphan = objects.join("0".repeat(64));
-    fs::write(&orphan, b"owned abandoned capture")?;
+    fs::write(&orphan, b"owned abandoned model capture")?;
     let policy = policy(&kernel, "private.md", PathScope::Exact)?;
     let operation = Incarnation::from_bytes([103; 16]);
     let pending = kernel.apply_source_policy(&policy, operation)?;

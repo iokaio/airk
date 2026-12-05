@@ -74,15 +74,37 @@ fn corrupt_live_ownership_refuses_cleanup_without_deleting_unowned_objects() -> 
     kernel.index()?;
     let store = FileStore::new(data.path().join("collections-1.2/default"));
     let observation = store.current_test_catalog()?.unwrap();
-    let path = store.directory().join("current-metadata");
-    let live = fs::read_dir(&path)?.next().unwrap()?.path();
-    let saved = fs::read(&live)?;
-    let orphan = path.join(format!("{}.json", "b".repeat(64)));
-    fs::write(&orphan, b"orphan fixture")?;
-    fs::write(&live, vec![b'x'; saved.len()])?;
-    assert!(kernel.maintain_current().is_err());
-    assert!(orphan.exists());
-    fs::write(live, saved)?;
+    let directory = store.directory().join("objects/models");
+    fs::create_dir_all(&directory)?;
+    let orphan = directory.join("b".repeat(64));
+    fs::write(&orphan, b"orphan model fixture")?;
+    let database = rusqlite::Connection::open_with_flags(
+        store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
+    let saved: Vec<u8> = database.query_row(
+        "SELECT value FROM meta WHERE key='collection_state'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='collection_state'",
+            [b"{".as_slice()],
+        )?,
+        1
+    );
+    let failure = kernel.maintain_current().unwrap_err();
+    assert!(failure.is::<serde_json::Error>(), "{failure:#}");
+    assert_eq!(fs::read(&orphan)?, b"orphan model fixture");
+    assert_eq!(
+        database.execute(
+            "UPDATE meta SET value=?1 WHERE key='collection_state'",
+            [&saved],
+        )?,
+        1
+    );
+    drop(database);
     assert_eq!(
         read_current(&store)?.head().sequence,
         observation.token.generation
