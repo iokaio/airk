@@ -39,8 +39,10 @@ fn semantic_upgrade_replaces_graph_and_cache_preserves_text_and_resumes() -> Res
     let before = kernel.status()?;
     assert!(before.indexed_vectors > 0);
     let read = kernel.current_reader()?;
-    let old_graph = read.head().graph_head.scope.graph_instance;
-    assert!(read.resource(&kernel.store, "embedding-cache")?.is_some());
+    let old_pipeline = read.head().graph_head.scope.specification;
+    let original = read
+        .artifact("fixture.txt")?
+        .context("missing retained fixture")?;
     drop(read);
     // Change only the model; leave an unreadable live source to prove replacement
     // builds from retained evidence rather than silently re-extracting sources.
@@ -64,9 +66,30 @@ fn semantic_upgrade_replaces_graph_and_cache_preserves_text_and_resumes() -> Res
     assert_eq!(pending.indexed_vectors, 0);
     assert_eq!(pending.semantic_readiness.state, SemanticState::Pending);
     let read = kernel.current_reader()?;
-    assert_ne!(read.head().graph_head.scope.graph_instance, old_graph);
-    assert!(read.resource(&kernel.store, "embedding-cache")?.is_none());
-    assert!(read_work(&read, &kernel.store)?.unwrap().force_recompute);
+    assert_ne!(read.head().graph_head.scope.specification, old_pipeline);
+    let retained = read
+        .artifact("fixture.txt")?
+        .context("lost retained fixture")?;
+    assert_eq!(retained.content_hash, original.content_hash);
+    assert_eq!(
+        retained
+            .retained
+            .context("missing replacement payload")?
+            .object,
+        original
+            .retained
+            .context("missing original payload")?
+            .object,
+    );
+    let work = read_work(&read, &kernel.store)?.context("missing replacement work")?;
+    assert!(work.force_recompute);
+    assert_eq!(
+        work.pending
+            .iter()
+            .map(|input| input.path.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture.txt"]
+    );
     drop(read);
     let reopened = Kernel::open(&kernel.root, Some(kernel.data_root.clone()))?;
     assert!(reopened.replace_semantic_state()?);
