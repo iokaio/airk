@@ -1328,3 +1328,19 @@ The B follow-up retains the lander's `4053384aa` replay on `e621c1155`. One run 
 The split check in `261ac115b` verifies the canonical data root belongs to its private fixture and the regular records belong to its split collections. It lets the quota owner sweep abandoned leases before asserting the exact original grant, one active reservation, 1,048,576 reserved bytes and an empty regular ledger. The original run retained the filenames alone. In the separate controlled witness at `999c99111`, a contended best-effort drop left a 16,384-byte record and an unheld lease for `combined2`. The native sweep removed both and retained the exact ordinary grant.
 
 All three reported landing failures and all three renamed scoring cases passed in the corrected 59-case run with four threads and the lander's provider archive. The run finished with 56 passes and three different split failures. Both provider cutover cases received `registry_response_unknown_retry_with_key` while observing native split status. The uninterrupted shared-root case received `combined_read_unavailable` from the CLI during retirement while the paired MCP read succeeded. The controlled quota witness and scoped Clippy passed. Receipts and the exact selector are under `wb-native-failures-b/temp/receipts/landing-*`.
+
+### 5 December 2026 — Split fixture scheduling qualification
+
+Commit `76ea7934c` assigns the five Combined split I4 cases to the one-slot
+Nextest native-service group. Both default and CI group plans confirmed the
+same five cases. The other Combined cases remain parallel.
+
+Windows Nextest run `75b491ca-ecf7-4106-98ee-cd6e8a065a37` used Rust 1.100.1
+and the seat-owned incremental target. The single four-thread run passed all
+59 selected cases in 419.071 seconds, with three slow passes and 43 cases
+filtered. The target ended at 48,739,552,429 bytes. C: had 715,165,556,736 free
+bytes before the run and 715,087,347,712 afterward. The command, artifact
+hashes, group plans and disk observations are in
+`wb-native-failures-b/temp/receipts/landing-split-group-parallel.log` and
+`wb-native-failures-b/temp/receipts/landing-split-groups.log`. Concurrent split
+and retirement under load remain open in [known issues](known-issues.md).
