@@ -85,7 +85,7 @@ function addNativeControls(root) {
 function addScoringControls(root) {
     const observation = [...state.observations].reverse().find(item => item.operation === 'workbench.scoring_status');
     const status = observation?.ok && observation.output;
-    if (status?.schema !== 'airk.workbench.scoring-status/1') return;
+    if (!state.scoringLines || !status) return;
 
     const card = text('section', '', 'card');
     card.append(text('h2', 'Local scoring'));

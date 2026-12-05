@@ -71,6 +71,7 @@ export interface ComposerClient {
 }
 export interface DraftHistory extends HistoryEntry { readonly kept: boolean }
 export interface PreviewProjection {
+    readonly screenContextScoring?: import('../generated/i2').WorkbenchContextSelection;
     readonly permission?: PermissionReview;
     readonly request?: TurnRequest;
     readonly receipt: unknown;
@@ -189,7 +190,7 @@ export type WebviewMessage =
     | { readonly type: 'help' }
     | { readonly type: 'export' }
     | { readonly type: 'search'; readonly query: string; readonly kind?: 'passages' }
-    | { readonly type: 'scoring.review' }
+    | { readonly type: 'scoring.settings' }
     | { readonly type: 'open'; readonly id: string; readonly target?: 'source' }
     | { readonly type: 'context'; readonly id: string }
     | { readonly type: 'pin'; readonly id: string }
@@ -256,7 +257,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
             const query = searchQuery(row.query);
             return query ? { type: row.type, id: row.id, query } : undefined;
         }
-        case 'scoring.review': return keys.length === 1 ? { type: row.type } : undefined;
+        case 'scoring.settings': return keys.length === 1 ? { type: row.type } : undefined;
         case 'ready': case 'help': case 'export': return keys.length === 1 ? { type: row.type } : undefined;
         case 'evidence.read': {
             const input = evidenceRequest(row.tool, row.arguments);

@@ -9,6 +9,7 @@ import type {
     WorkbenchOwnerOutcome, WorkbenchOwnerRequest, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot,
 } from '../generated/i2';
 import { composerEditMode, type WorkbenchNativePort, type ComposerDraft } from '../workbench/model';
+import { nativeContextSelection } from '../scoringPresentation';
 import type { ComposerClient, PendingPermission, PreviewProjection } from '../workbench/contracts';
 import { AirkctlSession, SessionError, type WorkbenchOwnerChannel } from './session';
 
@@ -178,6 +179,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
         } });
         if (result.status !== 'turn_prepared' || channel !== this.channel || !channel.current())
             throw invalid('Workbench owner did not prepare a turn on the current session.');
+        const selection = nativeContextSelection(result.screen_context_scoring, new Set(draft.items.map(item => item.nativeId)));
         const packet = result.result.outcome.status === 'ready' ? result.result.outcome.request : undefined;
         if (packet) {
             const previewBinding = result.preview_binding;
@@ -188,7 +190,7 @@ export class WorkbenchOwnerClient implements WorkbenchNativePort {
                 adapterId: draft.client.id, editMode, claimed: false });
         }
         const receiptAddress = channel.hello.status === 'hello' ? {owner_generation:channel.hello.owner_id, conversation_id:conversationId, click_id:clickId} : undefined;
-        return { result: result.result, binding: result.binding, preview_binding: result.preview_binding, evidence_warnings: result.evidence_warnings, billing: result.billing, receiptAddress };
+        return { result: result.result, screen_context_scoring: selection, binding: result.binding, preview_binding: result.preview_binding, evidence_warnings: result.evidence_warnings, billing: result.billing, receiptAddress };
     }
 
     async send(preview: PreviewProjection, client: ComposerClient, askBeforeEditing: boolean): Promise<WorkbenchTurnSnapshot> {

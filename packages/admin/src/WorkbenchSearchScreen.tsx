@@ -9,6 +9,7 @@ import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { observeBrowserScoring } from './api';
+import { nativeScoringStatus } from '../../vscode/src/scoringPresentation';
 import { orderSearchHits, scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
@@ -137,8 +138,7 @@ export function WorkbenchSearchScreen(props: {
       if (!live || currentSession() !== readSession || !active.current) return;
       const observed = reply.kind === 'ok'
         ? (reply.envelope.result as { scoring?: WorkbenchScoringStatus } | undefined)?.scoring : undefined;
-      const next = observed?.schema === 'airk.workbench.scoring-status/1' ? observed : undefined;
-      setScoringStatus(next);
+      setScoringStatus(nativeScoringStatus(observed));
     };
     const focused = () => { void refresh(); };
     window.addEventListener('focus', focused);

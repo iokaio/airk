@@ -359,7 +359,7 @@
     {"kind":"management_action","id":"run-activity","topic":"workbench-run-activity","section":"read-and-continue-a-trail"},
     {"kind":"management_action","id":"record-settings","topic":"workbench-record-settings","section":"check-record-availability"},
     {"kind":"management_action","id":"record-disclosure","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
-    {"kind":"vscode_action","id":"scoring.review","topic":"workbench-local-scoring","section":"inspect-local-scoring-status"},
+    {"kind":"vscode_action","id":"scoring.settings","topic":"workbench-local-scoring","section":"inspect-local-scoring-status"},
     {"kind":"management_action","id":"scoring-setting","topic":"workbench-local-scoring","section":"change-the-settings"},
     {"kind":"management_action","id":"feedback","topic":"workbench-feedback","section":"review-feedback-before-sending"},
     {"kind":"management_action","id":"help","topic":"workbench-open-help","section":"find-a-guide-before-setup"},

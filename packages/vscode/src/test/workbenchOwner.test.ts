@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextScoringLines, nativeContextSelection } from '../scoringPresentation';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -476,4 +477,29 @@ test('editor reads one offered choice and refuses unknown or replayed answers', 
     await f.client.answerPermission(permissionId,'deny');
     await assert.rejects(f.client.answerPermission(permissionId,'deny'), /no longer offered/);
     assert.equal(f.children[0].requests.filter(request => 'decide_permission' in request).length,1);
+});
+
+test('owner Prepare preserves native context fallback and refuses a scored ID outside the submitted draft', async () => {
+    const owner = (selection: unknown) => factory(request => 'prepare_turn' in request
+        ? { ...preparedOutcome(), screen_context_scoring: selection } : hostHandler(request));
+    const fallback = { ordinary_selected_item_ids: [], scoring: { state: 'ordinary', reason: 'timed_out' } };
+    const fixture = owner(fallback);
+    try {
+        const preview = nativePreview(await fixture.client.prepare(draft, hex('9')));
+        assert.deepEqual(preview.screenContextScoring, fallback);
+        assert.deepEqual(contextScoringLines(preview.screenContextScoring, () => undefined), [
+            'Using the unscored selection because local scoring missed its deadline (timed_out).', 'Unscored selection: None.',
+        ]);
+    } finally { fixture.client.close(); fixture.session.dispose(); }
+    const first = hex('1'), second = hex('2');
+    const scores = { ordinary_selected_item_ids: [first], scoring: { state: 'scored', ranked_item_ids: [second, first],
+        ordinary_count: 3, profile_sha256: 'b'.repeat(64) } };
+    const lines = contextScoringLines(nativeContextSelection(scores, new Set([first, second])), id => id === first ? 'History' : 'References');
+    assert.deepEqual(lines, [
+        'Scored 2 of 3 eligible screen items, in relevance order: References (' + second + '), History (' + first + ').',
+        'Unscored selection: History (' + first + ').',
+    ]);
+    const forged = owner(scores);
+    try { await assert.rejects(forged.client.prepare(draft, hex('9')), /does not match this preview/); }
+    finally { forged.client.close(); forged.session.dispose(); }
 });

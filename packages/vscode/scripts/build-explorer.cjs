@@ -28,7 +28,7 @@ const SHARED_MANAGEMENT_INPUTS = [
     // Shared Search reuses the existing pure UI budget/validation owner, never a host/session controller.
     'src/workbenchContracts.ts', 'src/sourceVerification.ts',
     // Credential-free evidence algorithms and inert Plan imports reused by browser adapters.
-    'src/explorerEvidenceCore.ts', 'src/explorerSearch.ts', 'src/explorerFacts.ts', 'src/workbenchRender.ts',
+    'src/explorerEvidenceCore.ts', 'src/explorerSearch.ts', 'src/scoringPresentation.ts', 'src/explorerFacts.ts', 'src/workbenchRender.ts',
     'src/generated/readBudget.ts', 'src/nativeMessageLimits.ts', 'src/explorerReviewCore.ts', 'src/explorerStrategyRunnerCore.ts', 'src/explorerPlanFiles.ts',
 ];
 function pilotRuntimeSourceSeal(repository = path.resolve(root, '../..')) {
@@ -204,7 +204,7 @@ const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
     projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
-    browser: ['src/workbenchWebview/editorShell.tsx', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
+    browser: ['src/workbenchWebview/editorShell.tsx', 'src/scoringPresentation.ts', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/workbenchWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']

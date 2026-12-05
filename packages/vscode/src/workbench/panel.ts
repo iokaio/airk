@@ -463,7 +463,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             await vscode.commands.executeCommand(IMPACT_COMMAND);
             return;
         }
-        if (message.type === 'scoring.review') {
+        if (message.type === 'scoring.settings') {
             if (!this.state.initialized || !vscode.workspace.isTrusted || !this.deps.host.windowScope.selectedScopeObservation()) {
                 throw new Error('Select an active Workbench search scope to review local scoring.');
             }

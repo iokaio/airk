@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { VerificationPlan } from './verificationPlan';
-import { SCORING_RELEVANCE, scoringStatusFacts } from '../../vscode/src/explorerSearch';
+import { nativeScoringStatus, SCORING_RELEVANCE, scoringStatusFacts } from '../../vscode/src/scoringPresentation';
 // Admin pages (split plan §7.3). Each page calls only admin-surface operations and
 // shows complete native results as text.
 import type { JSX } from 'preact';
@@ -29,7 +29,7 @@ import { currentSession } from './session';
 import { useContext } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import type { CallResult } from './api';
-import type { GpuOptIn, ResourceConfiguration, WorkbenchScoringStatus } from '../../contracts-gen/i3';
+import type { GpuOptIn, ResourceConfiguration } from '../../contracts-gen/i3';
 
 /** U103: live progress of one registered index, chosen from the catalog names. */
 function OverviewProgress(): JSX.Element {
@@ -507,19 +507,20 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
     void refresh();
     return () => { ticket.current++; };
   }, []);
-  const status = (resultOf(state) as { scoring?: WorkbenchScoringStatus } | null)?.scoring;
+  const status = nativeScoringStatus((resultOf(state) as { scoring?: unknown } | null)?.scoring);
   const response = <Outcome state={state} allowDownload={allowDownload} />;
   return <Panel title="Local scoring status">
     <p>The scorer is built into AIRK Service. Change either setting in VS Code Management or with the AIRK CLI.</p>
-    {status?.schema === 'airk.workbench.scoring-status/1' && <>
+    {status && <>
       <dl class="admin-scoring">
-        {scoringStatusFacts(status).map(([label, value]) => <div key={label}><dt>{label}</dt><dd><span class="wk-badge">{value}</span></dd></div>)}
+        {scoringStatusFacts(status).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{label === 'Search reranking' || label === 'Screen context selection'
+          ? <span class="wk-badge">{value}</span> : value}</dd></div>)}
       </dl>
       <p>{SCORING_RELEVANCE}</p>
       {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}
     </>}
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void refresh()}>Refresh scoring status</button>
-    {!allowDownload && status?.schema === 'airk.workbench.scoring-status/1'
+    {!allowDownload && status
       ? <details><summary>Native scoring response</summary>{response}</details>
       : response}
   </Panel>;

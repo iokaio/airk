@@ -6,6 +6,7 @@ import type {
   WorkbenchTurnSnapshot,
 } from '../../contracts-gen/i3';
 import { absoluteRoot, array, fields, rootKey, string } from '../../ui/src/workbench/search';
+import { nativeContextSelection } from '../../vscode/src/scoringPresentation';
 import { browserResult } from './projectSpace';
 import type { CallResult } from './api';
 import { ownerEvent, snapshotOf } from './composeEvents';
@@ -62,6 +63,7 @@ async function preview(value: unknown, input: BrowserPrepareTurn, client: Compos
       || !folder || rootKey(folder) !== rootKey(input.working_directory)
       || (binding.intended_write_folder !== null && (!intended || rootKey(intended) !== rootKey(folder)))) throw invalid();
   const evidenceIds = new Set(input.draft.evidence.map(item => item.id));
+  nativeContextSelection(response.screen_context_scoring, evidenceIds);
   const validIds = (value: unknown) => Array.isArray(value) && new Set(value).size === value.length &&
     value.every(item => typeof item === 'string' && evidenceIds.has(item));
   const validOmissions = (value: unknown) => Array.isArray(value) && value.every(item => {

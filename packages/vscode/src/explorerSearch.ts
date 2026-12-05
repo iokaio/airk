@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState, WebviewMessageOf } from './explorerContracts';
 import { orderSearchHitsByRank } from './explorerContracts';
-import type { WorkbenchScoringStatus, WorkbenchSearchScoring } from './generated/i3';
+import type { WorkbenchSearchScoring } from './generated/i3';
+import { VERIFIED_SCORING_LABEL } from './scoringPresentation';
+export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './workbenchRender';
@@ -20,20 +22,6 @@ export type SearchReadScope = {
 };
 
 export const SEARCH_SCORING_META = 'airk.workbench.search-scoring/1';
-export const VERIFIED_SCORING_LABEL = "Verified: matches this build's fingerprints";
-export const SCORING_RELEVANCE = 'Reranking results may vary with the query, indexed content, and scoring model.';
-
-export function scoringStatusFacts(status: WorkbenchScoringStatus): [string, string][] {
-    return [
-        ['Search reranking', (status.search_enabled ? 'on' : 'off') + ' (default on)'],
-        ['Screen context selection', (status.screen_context_enabled ? 'on' : 'off') + ' (default on)'],
-    ];
-}
-
-export function scoringStatusLines(status: WorkbenchScoringStatus): string[] {
-    return [...scoringStatusFacts(status).map(([label, value]) => label + ' ' + value), SCORING_RELEVANCE];
-}
-
 const matchingIds = (observed: unknown, expected: readonly string[]) =>
     Array.isArray(observed) && observed.length === expected.length
     && new Set(observed).size === expected.length && observed.every(id => expected.includes(id));

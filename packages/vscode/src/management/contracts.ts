@@ -2,6 +2,7 @@
 import { parseAgentManagementMessage } from '../airkctl/agents/management';
 import type { Client } from '../airkctl/agents';
 import type { ErrorLine } from '../generated/i2';
+import { nativeScoringStatus } from '../scoringPresentation';
 import type { WorkbenchScoringStatus } from '../generated/i3';
 import type { Operation } from '../adminUiContract';
 
@@ -203,21 +204,7 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
 
 export function reviewedScoringStatus(observations: readonly NativeObservation[]): WorkbenchScoringStatus | undefined {
     const observation = [...observations].reverse().find(item => item.screen === 'scoring' && item.operation === 'workbench.scoring_status');
-    if (!observation?.ok) return undefined;
-    const status = rec(observation.output);
-    if (status?.schema !== 'airk.workbench.scoring-status/1'
-        || typeof status.configuration_revision !== 'string' || !/^(?:absent|[a-f0-9]{16})$/.test(status.configuration_revision)
-        || (status.offer !== null && (typeof status.offer !== 'string' || !/^[a-f0-9]{64}$/.test(status.offer)))
-        || typeof status.search_enabled !== 'boolean' || typeof status.screen_context_enabled !== 'boolean'
-        || typeof status.ordinary_retrieval !== 'boolean' || !Array.isArray(status.routes)) return undefined;
-    if (status.download !== undefined) {
-        const download = rec(status.download);
-        if (!status.offer || !download || typeof download.model !== 'string' || !download.model
-            || typeof download.adapter !== 'string' || !download.adapter
-            || typeof download.bytes !== 'number' || !Number.isSafeInteger(download.bytes) || download.bytes <= 0
-            || !['cpu', 'cuda', 'd3d12', 'vulkan', 'metal'].includes(String(download.backend))) return undefined;
-    }
-    return status as WorkbenchScoringStatus;
+    return observation?.ok ? nativeScoringStatus(observation.output) : undefined;
 }
 
 /** Only a native refusal may establish retryability. Transport loss leaves it unknown. */

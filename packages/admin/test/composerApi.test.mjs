@@ -64,12 +64,12 @@ test('Preview accepts snapshot warnings only for its included items', async () =
   const item = 'aa'.repeat(16), excluded = 'bb'.repeat(16);
   const attachment = 'Retained excerpt.';
   const warning = { item_id: item, status: 'changed' };
-  const prepare = warnings => composerApi(project, async (_, operation) => ({ kind: 'ok', envelope: { result:
+  const prepare = (warnings, scoring) => composerApi(project, async (_, operation) => ({ kind: 'ok', envelope: { result:
     operation === 'workbench.scope' ? {
       identity: '3'.repeat(64), index_ids: selection.index_ids, project_ids: selection.project_ids,
       selection: { owner: 'admin', scope_identity: '4'.repeat(64), catalog_revision: 1 },
     } : {
-      owner_generation: request.owner_generation, click_id: request.click_id, evidence_warnings: warnings,
+      owner_generation: request.owner_generation, click_id: request.click_id, evidence_warnings: warnings, screen_context_scoring: scoring,
       binding: { adapter_id: client.id, adapter_version: client.version, destination: client.destination,
         turn_kind: 'work', effective_edit_mode: 'automatic', working_directory: '/fixture', intended_write_folder: '/fixture' },
       outcome: { status: 'ready', attachment_utf8: attachment, receipt: {
@@ -81,6 +81,11 @@ test('Preview accepts snapshot warnings only for its included items', async () =
   } })).prepare(selection, request.conversation_id, 'cd'.repeat(16), client, '/fixture', 'automatic',
     request.owner_generation, { prompt: 'Retained evidence', context: true, evidence: [{id:item}, {id:excluded}] }, () => {});
   assert.deepEqual((await prepare([warning])).evidence_warnings, [warning]);
+  const scoring = { ordinary_selected_item_ids: [item], scoring: { state: 'scored',
+    ranked_item_ids: [excluded, item], profile_sha256: '4'.repeat(64), ordinary_count: 2 } };
+  assert.deepEqual((await prepare([warning], scoring)).screen_context_scoring, scoring);
+  await assert.rejects(prepare([warning], { ...scoring, ordinary_selected_item_ids: ['e'.repeat(32)] }), /does not match this preview/);
+
   for (const invalid of [warning, [{...warning, item_id:excluded}], [{...warning, status:'current'}], [warning,warning]]) {
     await assert.rejects(prepare(invalid), /different or invalid composer observation/);
   }

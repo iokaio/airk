@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import { type JSX } from 'preact';
 import type { BrowserPreview } from '../../contracts-gen/i3';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -330,6 +331,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
           const outcome = packet.outcome;
           if (outcome.status === 'ready') return packet.evidence_warnings?.find(warning => warning.item_id === outcome.receipt.included_item_ids[position])?.status;
         })}
+        {contextScoringLines(packet.screen_context_scoring, id => props.items.find(item => item.evidence.id === id)?.title).map(line => <p key={line}>{line}</p>)}
         <section class="wk-card wk-source" aria-label="Local omission record"><div class="wk-eyebrow">Local omission record</div>
           {packet.outcome.receipt.omissions.length===0 ? <p>No evidence was omitted.</p> : packet.outcome.receipt.omissions.map((omission,i)=>{
             const item=props.items.find(row=>row.evidence.id===omission.item_id);

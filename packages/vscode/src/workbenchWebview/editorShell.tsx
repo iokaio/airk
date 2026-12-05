@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextScoringLines } from '../scoringPresentation';
 import { h, render, type ComponentChildren, type JSX } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { workbenchComponents, type Destination, type WorkbenchTab } from '../../../ui/src/workbench/shell';
@@ -288,6 +289,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
     search:<input ref={query} aria-label={node?'Search within selected node':'Global project search'} placeholder={node?'Search within selected node':'Search the project'} onKeyDown={e=>{
       if(e.key==='Enter') search(e.currentTarget.value,true);
     }}/>,notice:<><Controls ids="notice feedback" />
+      {contextScoringLines(c.preview?.screenContextScoring, id => c.items.find(item => item.nativeId === id)?.label).map(line => <p key={line}>{line}</p>)}
       {c.previewError && <p role="alert">{c.previewError}</p>}
       {!!c.preview?.snapshotWarnings?.length && <p role="status">{snapshotWarningText(c.preview.snapshotWarnings, indexName)}</p>}
       {live && !!admissionWarnings?.length && <p role="status">{snapshotWarningText(admissionWarnings, indexName)}</p>}

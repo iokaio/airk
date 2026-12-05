@@ -207,7 +207,7 @@ credit. [Store split contract](../../crates/airk-store/src/service/registry/cata
 | `first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallback` | Its two real download origins and import/cache state have no product counterpart. The missing-payload fallback and owner status are exercised by the retained service and transport tests. |
 | `workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisition_binding` and the browser owner confirmation tests | Offer confirmation, profile-binding arguments and cache controls were removed. The real owner pipe, CLI and Admin status still compare full results, and the browser decode control rejects the retired operations. |
 | Console `scoring_download_requires_run_after_entering_the_offer_answer` and CLI `workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing` | The console and CLI now toggle the native owner settings directly. A download answer no longer invokes a command. |
-
+| Browser Workbench Edge test for the Qwen offer, Cancel and Download, and the native Help ranking case for `local Qwen model` | Decision 74 removes runtime acquisition. The replacement Edge test reads the built-in model, verification, active route and independent settings. It checks that opening status sends only the read. The ranking case retains its top-three assertion for the current model query, `local gte model`. |
 | `scripts/workbench-scoring/test_qwen_graph.py` and `scripts/tests/test_workbench_scoring_smoke_launcher.py` | The export graph and the Qwen-specific ignored selector retired. The gte model test feature exercises the publisher graph through the active production runtime. |
 
 The release workflow and container input list move to gte in the packaging

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning } from '../../contracts-gen/i3';
@@ -53,6 +54,7 @@ function Preview(props: { history: HistoryDraft[]; value: BrowserPreview; client
     : (items.get(item.item_id)?.title ?? 'Context item') + (item.reason === 'budget' ? ' · Outside the attachment budget' : ' · Removed');
   return <section class="panel wb-compose-preview" aria-label="Outgoing preview">
     <h2>Outgoing preview</h2>
+    {contextScoringLines(props.value.screen_context_scoring, id => items.get(id)?.title).map(line => <p key={line}>{line}</p>)}
     <dl>
       <dt>Destination</dt><dd>{binding.destination}</dd>
       <dt>Executable</dt><dd>{props.client.executable ?? 'Unknown'}</dd>
