@@ -22,8 +22,7 @@ fn configuration_inspection_preserves_typed_native_refusals() {
         ("registry_response_unknown_retry_with_key", false),
     ] {
         let line = configuration_inspection_job(ControlResponse::Failure { code: code.into() })
-            .err()
-            .expect("an inspection refusal must stop before configuration");
+            .expect_err("an inspection refusal must stop before configuration");
         assert_eq!(line.class, ExitClass::Refused);
         assert_eq!(line.code, code);
         assert_eq!(line.retryable, retryable);
