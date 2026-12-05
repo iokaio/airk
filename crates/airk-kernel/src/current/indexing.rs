@@ -936,7 +936,10 @@ impl Kernel {
         });
         let retry_failed_semantic = prior_semantic_work
             .as_ref()
-            .is_some_and(|work| work.failure.is_some());
+            .and_then(|work| work.failure.as_deref())
+            .is_some_and(|failure| {
+                airk_store::current::semantic_work::incomplete_regeneration_count(failure).is_none()
+            });
         let recount = force_all && progressive.published_any;
         if !changes.is_empty()
             || configuration_changed

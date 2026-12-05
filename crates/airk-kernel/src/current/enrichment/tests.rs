@@ -779,6 +779,16 @@ fn service_vector_repair_reports_a_shared_key_deferred_then_repairs_it_after_ful
         kernel.status()?.semantic_readiness.failure.as_deref(),
         Some(failure)
     );
+    let unchanged = kernel.index_service_sources()?;
+    assert_eq!(
+        unchanged.semantic_readiness.unwrap().failure.as_deref(),
+        Some(failure),
+        "an ordinary source pass must preserve the completed deferred report"
+    );
+    assert_eq!(
+        kernel.status()?.semantic_readiness.failure.as_deref(),
+        Some(failure)
+    );
     let deferred = kernel.store.plain_read()?;
     assert_eq!(
         deferred.reader().rows_for_paths(&["fixture.txt".into()])?,
@@ -915,5 +925,90 @@ fn repaired_vector_generation_survives_writer_open_and_reconfiguration_while_pin
     assert!(!sweep.pending);
     assert_eq!(sweep.removed_files, 1);
     assert!(!old_path.exists());
+    Ok(())
+}
+
+#[test]
+fn source_edit_leaves_approved_repair_and_finishes_as_ordinary_pending_work() -> Result<()> {
+    use airk_store::index::VectorState;
+
+    let (_directory, local) = pending_fixture()?;
+    fs::write(local.root().join("stable.txt"), "stable authenticate\n")?;
+    let kernel = Kernel::open_service_collection(
+        local.root(),
+        Some(local.data_root.clone()),
+        "changed-repair-fixture",
+    )?;
+    kernel.index()?;
+    let job = Sha256Digest::from_bytes([61; 32]);
+    kernel.begin_service_vector_regeneration(job)?;
+    let before = read_plain_work(&kernel.store.plain_read()?)?.unwrap();
+    assert_eq!(before.regeneration_job, Some(job));
+    assert_eq!(
+        before
+            .pending
+            .iter()
+            .map(|item| item.path.as_str())
+            .collect::<Vec<_>>(),
+        ["fixture.txt", "stable.txt"]
+    );
+
+    fs::write(
+        kernel.root().join("fixture.txt"),
+        "new bytes authenticate\n",
+    )?;
+    kernel.index_service_sources()?;
+    let edited = kernel.store.plain_read()?;
+    let after = read_plain_work(&edited)?.unwrap();
+    assert_eq!(after.regeneration_job, Some(job));
+    assert_eq!(after.recompute_boundary, before.recompute_boundary);
+    assert_eq!(after.selection_digest, before.selection_digest);
+    assert_eq!(after.pending, before.pending[1..]);
+    assert_eq!(
+        edited.reader().file("fixture.txt")?.unwrap().vector_state,
+        VectorState::Pending
+    );
+    drop(edited);
+
+    let (_, repaired) = kernel.resume_current_enrichment_batches_bounded(1, None)?;
+    assert_eq!(repaired.embedding_inferences, 1);
+    let intermediate = kernel.store.plain_read()?;
+    assert_eq!(
+        read_plain_work(&intermediate)?.unwrap().regeneration_job,
+        Some(job)
+    );
+    assert_eq!(
+        intermediate
+            .reader()
+            .file("fixture.txt")?
+            .unwrap()
+            .vector_state,
+        VectorState::Pending
+    );
+    assert_eq!(
+        repaired.semantic_readiness.unwrap().state,
+        SemanticState::Partial
+    );
+    drop(intermediate);
+
+    let ordinary = kernel.resume_current_enrichment()?;
+    let committed = kernel.store.plain_read()?;
+    assert_eq!(ordinary.generation, Some(committed.sequence()));
+    assert_eq!(committed.reader().units("fixture.txt")?.len(), 1);
+    let work = read_plain_work(&committed)?.unwrap();
+    assert!(work.regeneration_job.is_none());
+    assert!(work.pending.is_empty());
+    assert_eq!(
+        committed
+            .reader()
+            .file("fixture.txt")?
+            .unwrap()
+            .vector_state,
+        VectorState::Done
+    );
+    assert_eq!(
+        ordinary.semantic_readiness.unwrap().state,
+        SemanticState::Ready
+    );
     Ok(())
 }

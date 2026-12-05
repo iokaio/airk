@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 pub(super) use airk_store::current::semantic_work::{PendingArtifact, SemanticWork};
 use airk_store::current::semantic_work::{
     RecomputeBoundary, SEMANTIC_WORK_RESOURCE as KEY, StaleVectorRegeneration,
-    incomplete_regeneration_message,
+    incomplete_regeneration_count, incomplete_regeneration_message,
 };
 const POLICY_KEY: &str = "semantic-policy";
 
@@ -244,7 +244,7 @@ pub(super) fn readiness_with_state(
         }
     }
     if let Some(work) = read_work(read, store)? {
-        return Ok(work.readiness(policy));
+        return work_readiness(&work, state, policy, || read.pending_vector_count());
     }
     let c = &state.configuration;
     let enabled = c.model.is_some();
@@ -319,7 +319,10 @@ pub(super) fn plain_readiness(read: &PlainRead, store: &FileStore) -> Result<Sem
         });
     }
     if let Some(work) = read_plain_work(read)? {
-        return Ok(work.readiness(policy));
+        return work_readiness(&work, &state, policy, || {
+            read.reader()
+                .vector_state_count(airk_store::index::VectorState::Pending)
+        });
     }
     let c = &state.configuration;
     let enabled = c.model.is_some();
@@ -351,6 +354,99 @@ pub(super) fn plain_readiness(read: &PlainRead, store: &FileStore) -> Result<Sem
     })
 }
 
+fn work_readiness(
+    work: &SemanticWork,
+    state: &CollectionState,
+    policy: DefaultSearchPolicy,
+    pending: impl FnOnce() -> Result<u64>,
+) -> Result<SemanticReadiness> {
+    let mut status = work.readiness(policy);
+    if work.regeneration_job.is_some() && work.pending.is_empty() {
+        let pending = pending()?;
+        if pending > 0 {
+            status.selected_artifacts = state.counts.vector_eligible;
+            status.completed_artifacts = status
+                .selected_artifacts
+                .checked_sub(pending)
+                .context("ordinary semantic work exceeds eligible file count")?;
+            status.selected_units = None;
+            status.fully_ready_unix_ms = None;
+            if status.failure.is_none() {
+                status.state = if status.completed_artifacts == 0 {
+                    SemanticState::Pending
+                } else {
+                    SemanticState::Partial
+                };
+            }
+        }
+    }
+    Ok(status)
+}
+
+fn deferred_failure(work: &SemanticWork) -> Option<String> {
+    work.failure
+        .as_ref()
+        .filter(|message| incomplete_regeneration_count(message).is_some())
+        .cloned()
+}
+
+/// The Store already records ordinary pending files in the same transaction
+/// as the source publication. Use that inventory after the approved repair
+/// finishes so new bytes never enter its authorization.
+fn ordinary_work_after_repair(
+    read: &PlainRead,
+    mut work: SemanticWork,
+    state: &CollectionState,
+) -> Result<Option<SemanticWork>> {
+    if work.regeneration_job.is_none() {
+        return Ok(None);
+    }
+    let mut after = None;
+    loop {
+        let paths = read.reader().pending_vectors(after.as_deref(), 4096)?;
+        if paths.is_empty() {
+            break;
+        }
+        after = paths.last().cloned();
+        ensure!(
+            work.pending.len() + paths.len() <= MAX_PENDING_INPUTS,
+            "ordinary semantic pending admission exceeded"
+        );
+        for path in paths {
+            let artifact = read.input(&path)?.context("pending file missing")?.artifact;
+            let extraction_object = artifact
+                .retained
+                .as_ref()
+                .context("pending extraction missing")?
+                .object
+                .parse()?;
+            work.pending.push(PendingArtifact {
+                path,
+                source_hash: artifact.content_hash.parse()?,
+                extraction_object,
+            });
+        }
+    }
+    if work.pending.is_empty() {
+        return Ok(None);
+    }
+    work.selected_artifacts = state.counts.vector_eligible;
+    work.completed_artifacts = work
+        .selected_artifacts
+        .checked_sub(work.pending.len() as u64)
+        .context("ordinary semantic work exceeds eligible files")?;
+    work.regeneration_job = None;
+    work.recompute_boundary = None;
+    work.force_recompute = false;
+    work.selected_units = None;
+    work.all_units_countable = work.completed_artifacts == 0;
+    work.completed_units = 0;
+    work.fully_ready_unix_ms = None;
+    work.failure = deferred_failure(&work);
+    work.validate()?;
+    Ok(Some(work))
+}
+
 pub(super) fn prepare_work(
     snapshot: &Snapshot,
     changes: &BTreeMap<String, ArtifactChange>,
@@ -363,6 +459,23 @@ pub(super) fn prepare_work(
     let compatible = previous.filter(|prior| {
         prior.pipeline_digest == pipeline_digest && prior.selection_digest == selection_digest
     });
+    if let Some(prior) = compatible.filter(|work| work.regeneration_job.is_some()) {
+        let mut work = prior.clone();
+        work.pending.retain(|item| {
+            snapshot.artifacts.get(&item.path).is_some_and(|artifact| {
+                artifact.content_hash == item.source_hash.to_string()
+                    && artifact.retained.as_ref().is_some_and(|reference| {
+                        reference.object == item.extraction_object.to_string()
+                    })
+            })
+        });
+        work.selected_artifacts = work.completed_artifacts + work.pending.len() as u64;
+        if work.pending.is_empty() && work.fully_ready_unix_ms.is_none() {
+            work.fully_ready_unix_ms = Some(now_unix_ms()?);
+        }
+        work.validate()?;
+        return Ok(work);
+    }
     let previous_pending = compatible
         .map(|prior| {
             prior
@@ -446,13 +559,11 @@ pub(super) fn prepare_work(
             None
         },
         pending,
-        failure: None,
-        regeneration_job: compatible
-            .filter(|prior| !full && prior.force_recompute && !prior.pending.is_empty())
-            .and_then(|prior| prior.regeneration_job),
-        recompute_boundary: compatible
-            .filter(|prior| !full && prior.force_recompute && !prior.pending.is_empty())
-            .and_then(|prior| prior.recompute_boundary.clone()),
+        failure: previous
+            .filter(|prior| prior.pipeline_digest == pipeline_digest)
+            .and_then(deferred_failure),
+        regeneration_job: None,
+        recompute_boundary: None,
     };
     work.validate()?;
     Ok(work)
@@ -863,7 +974,9 @@ impl Kernel {
         let Some(work) = read_work(&read, &self.store)? else {
             return Ok(EnrichmentResumeOutcome::observed(None));
         };
-        if work.pending.is_empty() {
+        if work.pending.is_empty()
+            && (work.regeneration_job.is_none() || read.pending_vector_count()? == 0)
+        {
             return Ok(EnrichmentResumeOutcome::observed(Some(
                 read.head().sequence,
             )));
@@ -949,7 +1062,9 @@ impl Kernel {
             let report = self.semantic_report(&read, &EmbeddingCacheStats::default(), started)?;
             return Ok((None, report));
         };
-        if work.pending.is_empty() {
+        if work.pending.is_empty()
+            && (work.regeneration_job.is_none() || read.pending_vector_count()? == 0)
+        {
             let report = self.semantic_report(&read, &EmbeddingCacheStats::default(), started)?;
             return Ok((Some(read.head().sequence), report));
         }
@@ -1133,12 +1248,15 @@ impl Kernel {
                 break;
             };
             generation = Some(read.sequence());
-            if work.pending.is_empty() {
-                break;
-            }
             let state = read
                 .collection_state()?
                 .context("current configuration missing")?;
+            if work.pending.is_empty() {
+                let Some(ordinary) = ordinary_work_after_repair(&read, work, &state)? else {
+                    break;
+                };
+                work = ordinary;
+            }
             let configuration_matches = work.pipeline_digest == setup.pipeline
                 && work.selection_digest == selection_digest
                 && state
@@ -1225,7 +1343,7 @@ impl Kernel {
                 .completed_units
                 .checked_add(stats.vector_units - before_units)
                 .context("semantic unit count overflow")?;
-            work.failure = None;
+            work.failure = deferred_failure(&work);
             if work.pending.is_empty() {
                 if work.all_units_countable {
                     work.selected_units = Some(work.completed_units);

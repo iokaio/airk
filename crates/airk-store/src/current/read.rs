@@ -161,6 +161,11 @@ impl CurrentRead {
         self.vector_unit_hit(&compact, pointer)
     }
 
+    /// Ordinary semantic work waiting in the pinned file inventory.
+    pub fn pending_vector_count(&self) -> Result<u64> {
+        self.with_index(|index| index.vector_state_count(crate::index::VectorState::Pending))
+    }
+
     /// Rank committed vector rows from this snapshot, then resolve their
     /// authorized units in rank, path and ordinal order.
     pub fn ranked_vector_units(

@@ -42,6 +42,15 @@ collection-local model files under the existing writer and reader exclusion.
 A source yield or pause defers the sweep. Reclamation failure is reported
 with the committed enrichment result.
 
+An ordinary source publication can remove entries that no longer match a
+repair's approved path, source and extraction digests. It cannot add entries
+or change the job, pipeline, selection or generation binding. The same
+source transaction flags changed files for ordinary enrichment in the file
+inventory. A drain handles those inputs without repair authority after the
+approved work finishes. A completed deferred count survives source passes
+and ordinary enrichment until a new approved repair or retirement of the
+affected vector pipeline.
+
 ## Active-model replacement at the same runtime
 
 The current original MiniLM catalog restores exact publisher graph bytes under
