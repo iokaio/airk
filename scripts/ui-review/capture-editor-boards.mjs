@@ -52,8 +52,8 @@ const boards = { ...reviewBoards,
   '09':{name:'09-qa-select-retest-evidence',folder:2,agent:'codex',activity:'Qa',role:'QA',query:'two-scene fixture',
     sources:[['two-scene fixture','fixtures/two-scene.fixture.json'],['two-scene fixture','runs/qa-17.md'],['two-scene fixture','export-contract.docx']],
     selected:'runs/qa-17.md',prompt:'Run the two-scene export on the patched build and check both sentinels.'},
-  '12':{name:'12-writer-find-governing-passage',folder:1,agent:'claude',activity:'Writer',role:'Writer',query:'Cut scenes',
-    sources:[['Cut scenes','export-contract.docx'],['Cut scenes','docs/compatibility.md'],['export_scenes','src/docx_writer.rs','code']],
+  '12':{name:'12-writer-find-governing-passage',folder:1,agent:'claude',activity:'Writer',role:'Writer',query:'All exports',
+    sources:[['Cut scenes','export-contract.docx'],['All exports','docs/compatibility.md'],['export_scenes','src/docx_writer.rs','code']],
     selected:'docs/compatibility.md',prompt:'Trace the governing passage before proposing wording for the compatibility guide.'},
 };
 assert.ok(requested.every(id=>Object.hasOwn(boards,id)) && boardIds.size,'Unknown board or mismatched editor fixture');

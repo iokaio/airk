@@ -240,13 +240,13 @@ async function exerciseProjectTree() {
   await read(index+'.querySelector("summary").click()');
   const root=index+'.querySelector(":scope > details")';
   await until(root);
-  await until('/Watching|Watch paused|Not watching|Watch unavailable/.test('+index+'.querySelector("summary").textContent)');
+  await until('/Watching|Watch paused|Not watching|Watch unavailable/.test('+index+'.querySelector(":scope > .wk-tree-status")?.title)');
   assert.equal(await read('document.querySelector("[data-tree-watch-problem]")?.textContent ?? ""'),'');
   await read(root+'.querySelector("summary").click()');
   const file='[...'+root+'.querySelectorAll(":scope > details")].find(e=>e.querySelector(":scope > summary [title]")?.textContent==="src/docx_writer.rs")';
   await until(file);
   await read(file+'.querySelector("summary").click()');
-  const action=name=>'[...'+file+'.querySelectorAll("button")].find(e=>e.textContent==='+q(name)+')';
+  const action=name=>'[...'+file+'.querySelectorAll("button")].find(e=>(e.getAttribute("aria-label") || e.textContent)==='+q(name)+')';
   const button=name=>'[...document.querySelectorAll(".wk-source button")].find(e=>e.textContent==='+q(name)+')';
   await read(action('Open cited file')+'.click()');
   await until('document.querySelector(".wk-source details pre")?.textContent.includes("publication")');
@@ -279,9 +279,9 @@ const scenarios = [
   await exerciseProjectTree();
   await projectPage(manuscript);
   await configureClient('claude',1,'Conflict investigation');
-  await addSource('Manuscript DOCX','export-contract.docx');
-  await addSource('Cut scene','src/docx_writer.rs');
-  await addSource('BLUE HARBOR','runs/qa-17.md');
+  await indexedSource('Contracts','Manuscript DOCX','export-contract.docx');
+  await indexedSource('Manuscript','Cut scene','src/docx_writer.rs');
+  await indexedSource('QA exports','BLUE HARBOR','runs/qa-17.md');
   await navigation('Conflicts');
   for (const [role,fragment,statement] of [['policy','export-contract','Omit Cut scenes'],['implementation','docx_writer','Include every scene'],['reproduction','qa-17','Both sentinels appear']]) {
     await click('.wk-claim-'+role);
@@ -342,8 +342,8 @@ const scenarios = [
   await capture('09-qa-select-retest-evidence-web');
   }],
   ['12',()=>searchBoard(manuscript,'claude',1,'Writer',[
-    [null,'export-contract.docx'],[null,'docs/compatibility.md'],['export_scenes','src/docx_writer.rs','code']
-  ],'Cut scenes','docs/compatibility.md','Trace the governing passage before proposing wording for the compatibility guide.','12-writer-find-governing-passage')],
+    ['Cut scenes','export-contract.docx'],['All exports','docs/compatibility.md'],['export_scenes','src/docx_writer.rs','code']
+  ],'All exports','docs/compatibility.md','Trace the governing passage before proposing wording for the compatibility guide.','12-writer-find-governing-passage')],
 ];
 const requested = new Set((process.env.AIRK_UI_REVIEW_BOARDS ?? '').split(',').filter(Boolean));
 for(const id of requested) assert.ok(scenarios.some(([n])=>n===id),'Unknown review board '+id);
