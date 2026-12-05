@@ -449,13 +449,14 @@ COPY packages/vscode/scripts/catalog-management-journey.mjs ./packages/vscode/sc
 COPY packages/vscode/src/agentFacts.ts ./packages/vscode/src/agentFacts.ts
 COPY packages/vscode/src/generated/i3.d.ts ./packages/vscode/src/generated/i3.d.ts
 COPY packages/vscode/src/management/serviceRequestPage.ts ./packages/vscode/src/management/serviceRequestPage.ts
+COPY packages/vscode/src/scoringPresentation.ts ./packages/vscode/src/scoringPresentation.ts
+COPY packages/vscode/src/workbench/contracts.ts ./packages/vscode/src/workbench/contracts.ts
+COPY packages/vscode/src/workbench/reviewIntents.ts ./packages/vscode/src/workbench/reviewIntents.ts
 COPY packages/vscode/src/workbench/evidenceReads.ts ./packages/vscode/src/workbench/evidenceReads.ts
 COPY packages/vscode/src/workbenchRecipeScope.ts ./packages/vscode/src/workbenchRecipeScope.ts
 COPY scripts/arbiter-answer-eval/tool_names.py ./scripts/arbiter-answer-eval/tool_names.py
 COPY scripts/cuda-component-execution/wddm_capacity_snapshot.py ./scripts/cuda-component-execution/wddm_capacity_snapshot.py
 COPY scripts/dev/workbench-probes/fake_client.py ./scripts/dev/workbench-probes/fake_client.py
-COPY scripts/workbench-scoring/qwen-06b-source-lock.json ./scripts/workbench-scoring/qwen-06b-source-lock.json
-COPY scripts/workbench-scoring/windows-manual-06b-catalog.json ./scripts/workbench-scoring/windows-manual-06b-catalog.json
 RUN python3 scripts/build-admin-assets.py --output /build/artifacts/admin/admin-assets.json
 
 FROM source AS test

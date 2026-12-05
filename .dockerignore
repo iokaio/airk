@@ -395,6 +395,8 @@ fixtures/split/agent_document/**
 fixtures/split/i2/workbench_lifecycle/**
 !fixtures/split/workbench_help/
 fixtures/split/workbench_help/**
+!fixtures/workbench-v2/
+fixtures/workbench-v2/**
 !fixtures/workbench-v2/workspace/
 fixtures/workbench-v2/workspace/**
 !fixtures/workbench-v2/workspace/contracts/
@@ -587,13 +589,14 @@ scripts/dev/workbench-probes/**
 !packages/vscode/src/agentFacts.ts
 !packages/vscode/src/generated/i3.d.ts
 !packages/vscode/src/management/serviceRequestPage.ts
+!packages/vscode/src/scoringPresentation.ts
+!packages/vscode/src/workbench/contracts.ts
+!packages/vscode/src/workbench/reviewIntents.ts
 !packages/vscode/src/workbench/evidenceReads.ts
 !packages/vscode/src/workbenchRecipeScope.ts
 !scripts/arbiter-answer-eval/tool_names.py
 !scripts/cuda-component-execution/wddm_capacity_snapshot.py
 !scripts/dev/workbench-probes/fake_client.py
-!scripts/workbench-scoring/qwen-06b-source-lock.json
-!scripts/workbench-scoring/windows-manual-06b-catalog.json
 temp/
 **/.airk/
 **/target/
