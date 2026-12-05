@@ -512,3 +512,49 @@ fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
         assert!(outcome["message"].as_str().unwrap().contains("one-shot"));
     }
 }
+
+#[test]
+fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
+    let value = serde_json::json!({
+        "schema": "airk.workbench.scoring-status/2", "configuration_revision": "absent",
+        "search_enabled": false, "screen_context_enabled": true, "target": null,
+        "model": "Alibaba-NLP/gte-reranker-modernbert-base", "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+        "catalog_sha256": "b".repeat(64), "verification": "verified", "ordinary_retrieval": true,
+        "active_route": {"backend":"cuda", "vendor":"nvidia", "availability":"unverified"}
+    });
+    let mut status = serde_json::from_value(value).unwrap();
+    let text = super::scoring_status_text(&status);
+    for line in [
+        "Built-in model: Alibaba-NLP/gte-reranker-modernbert-base",
+        "Revision: f7481e6055501a30fb19d090657df9ec1f79ab2c",
+        "Verification: Verified: matches this build's fingerprints",
+        "Active route: NVIDIA CUDA · shape helpers on CPU",
+        "Search reranking off (default on)",
+        "Screen context selection on (default on)",
+    ] {
+        assert!(text.lines().any(|actual| actual == line), "{line}");
+    }
+    use airk_core::workbench_scoring::ScoringUse;
+    for (setting, key) in [
+        (ScoringUse::Search, "workbench.scoring.search"),
+        (ScoringUse::ScreenContext, "workbench.scoring.screenContext"),
+    ] {
+        for enabled in [true, false] {
+            let airk_core::service::ControlMethod::AgentSettingsApplyOwner { request } =
+                super::scoring_setting(&status, setting, enabled)
+            else {
+                panic!("expected the owner's settings request")
+            };
+            assert_eq!(request.expected_revision, "absent");
+            assert_eq!(request.changes.len(), 1);
+            assert_eq!(request.changes[0].key, key);
+            assert_eq!(request.changes[0].value, Some(Value::Bool(enabled)));
+        }
+    }
+    status.active_route = None;
+    status.verification = airk_core::workbench_scoring::Verification::IntegrityFailed;
+    let text = super::scoring_status_text(&status);
+    assert!(text.contains("Active route: No active route"));
+    assert!(text.contains("files differ from this build"));
+    assert!(!text.contains("Verified:"));
+}

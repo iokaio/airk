@@ -316,23 +316,34 @@ fn scoring_console_status(
     cx: &mut Context,
     status: &airk_core::workbench_scoring::Status,
 ) -> Result<(), crate::contract::ErrorLine> {
-    use airk_core::workbench_scoring::Verification;
-    let label = if !status.search_enabled && !status.screen_context_enabled {
-        "Local scoring is off."
-    } else {
-        match status.verification {
-            Verification::Unchecked => {
-                "Built-in gte scoring is on. Files are checked when the scorer loads."
-            }
-            Verification::Verified => "Verified · Matches this build's pinned fingerprints.",
-            Verification::Missing => "Built-in scoring files are missing. Using ordinary results.",
-            Verification::IntegrityFailed => {
-                "Built-in scoring files failed verification. Using ordinary results."
-            }
-        }
-    };
-    writeln!(cx.io.stderr, "{label} Relevance can vary.")
+    writeln!(cx.io.stderr, "{}", scoring_status_text(status))
         .map_err(|error| crate::registration::failed(&error.to_string()))
+}
+
+fn scoring_status_text(status: &airk_core::workbench_scoring::Status) -> String {
+    use airk_core::workbench_scoring::{Backend, Verification};
+    let verification = match status.verification {
+        Verification::Unchecked => "Pending file verification",
+        Verification::Verified => "Verified: matches this build's fingerprints",
+        Verification::Missing => "Built-in files missing",
+        Verification::IntegrityFailed => "Failed: files differ from this build",
+    };
+    let route = match status.active_route.as_ref().map(|r| r.backend) {
+        None => "No active route",
+        Some(Backend::Cpu) => "CPU",
+        Some(Backend::Cuda) => "NVIDIA CUDA · shape helpers on CPU",
+        Some(Backend::Metal) => "Metal · shape helpers on CPU",
+        Some(Backend::D3d12) => "WebGPU (D3D12) · shape helpers on CPU",
+        Some(Backend::Vulkan) => "WebGPU (Vulkan) · shape helpers on CPU",
+    };
+    let setting = |enabled| if enabled { "on" } else { "off" };
+    format!(
+        "Built-in model: {}\nRevision: {}\nVerification: {verification}\nActive route: {route}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",
+        status.model,
+        status.model_revision,
+        setting(status.search_enabled),
+        setting(status.screen_context_enabled)
+    )
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -789,17 +800,24 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
     printed
 }
 
+fn scoring_fallback(reason: airk_core::workbench_scoring::ReadRefusal) -> String {
+    if reason == airk_core::workbench_scoring::ReadRefusal::TimedOut {
+        return "missed its deadline (timed_out)".into();
+    }
+    let reason = serde_json::to_value(reason).unwrap_or(Value::Null);
+    format!("was unavailable ({})", reason.as_str().unwrap_or("runtime"))
+}
+
 fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
-    use airk_core::workbench_scoring::SearchScoring;
+    use airk_core::workbench_scoring::{Availability, SearchScoring};
     let Some(observation) = SearchScoring::from_tool_result(result) else {
         return ExitClass::Success.code();
     };
     let line = match observation {
         SearchScoring::Ordinary { reason, .. } => {
-            let code = serde_json::to_value(reason).unwrap_or(Value::Null);
             format!(
-                "Ordinary results · scoring fallback: {}",
-                code.as_str().unwrap_or("runtime")
+                "Showing ordinary order because local scoring {}.",
+                scoring_fallback(reason)
             )
         }
         SearchScoring::Scored {
@@ -816,7 +834,10 @@ fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
             format!(
                 "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. The complete ordinary result follows.",
                 scored.len(),
-                availability.label(),
+                match availability {
+                    Availability::Verified => "Verified: matches this build's fingerprints",
+                    other => other.label(),
+                },
             )
         }
     };

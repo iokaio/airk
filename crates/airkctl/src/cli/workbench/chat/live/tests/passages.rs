@@ -885,7 +885,7 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
         binding:serde_json::from_value(json!({"adapter_id":"codex","adapter_version":"fixture","executable":"fixture",
             "destination":"Fixture","working_directory":".","intended_write_folder":null,"history":{"kind":"fresh"},
             "turn_kind":"work","effective_edit_mode":"ask_before_editing","permission_revision":null})).unwrap(),
-        allow_subagents: false, send_anyway: false, evidence_warnings: vec![] };
+        allow_subagents: false, send_anyway: false, screen_context_scoring: None, evidence_warnings: vec![] };
     let receipt = json!({"owner_id":owner,"process_owner_id":owner,"conversation_id":conversation,"click_id":click,
         "packet_id":packet_id,"packet_sha256":review.receipt.packet_sha256,"read_scope_id":chat.draft.read_scope_id,
         "adapter_id":"codex","adapter_version":"fixture","executable":"fixture","destination":"Fixture",
@@ -969,4 +969,36 @@ fn receipt_summary_is_separate_from_empty_withheld_and_continuation_pages() {
             "{field}"
         );
     }
+}
+
+#[test]
+fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
+    let selection = serde_json::from_value(json!({
+        "ordinary_selected_item_ids": ["a".repeat(32)],
+        "scoring": {"state":"scored", "ranked_item_ids":["b".repeat(32), "a".repeat(32)],
+            "ordinary_count":3, "profile_sha256":"c".repeat(64)}
+    }))
+    .unwrap();
+    assert_eq!(
+        context_scoring_text(&selection, &[]),
+        format!(
+            "Scored 2 of 3 eligible screen items, in relevance order: {}, {}.\nUnscored selection: {}.",
+            "b".repeat(32),
+            "a".repeat(32),
+            "a".repeat(32)
+        )
+    );
+    let selection = ContextSelection {
+        scoring: ContextScoring::Ordinary {
+            reason: airk_core::workbench_scoring::ReadRefusal::TimedOut,
+        },
+        ordinary_selected_item_ids: selection.ordinary_selected_item_ids,
+    };
+    assert_eq!(
+        context_scoring_text(&selection, &[]),
+        format!(
+            "Using the unscored selection because local scoring missed its deadline (timed_out).\nUnscored selection: {}.",
+            "a".repeat(32)
+        )
+    );
 }

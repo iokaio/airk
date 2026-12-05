@@ -459,7 +459,14 @@ impl Panels {
                 EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
             }
         }
-        let mut lines = vec![PanelLine::text(header)];
+        let mut lines = Vec::new();
+        if let Some(selection) = &review.screen_context_scoring {
+            lines.push(PanelLine::text(super::context_scoring_text(
+                selection,
+                &chat.draft.evidence,
+            )));
+        }
+        lines.push(PanelLine::text(header));
         for id in &receipt.included_item_ids {
             if let Some(item) = evidence(*id) {
                 let mut label = origin(item).to_owned();

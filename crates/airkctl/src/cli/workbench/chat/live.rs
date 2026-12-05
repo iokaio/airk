@@ -47,7 +47,10 @@ use airk_core::{
         SnapshotStatus,
         reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
     },
-    workbench_scoring::{Request as ScoringRequest, ScoringUse, Status as ScoringStatus},
+    workbench_scoring::{
+        ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
+        Status as ScoringStatus,
+    },
 };
 use link::Owner;
 use scope::Scope;
@@ -125,9 +128,55 @@ struct Review {
     receipt: airk_core::workbench_packet::PacketReceipt,
     read_binding: search::SearchBinding,
     evidence_warnings: Vec<WorkbenchEvidenceWarning>,
+    screen_context_scoring: Option<ContextSelection>,
     binding: WorkbenchAdmissionBinding,
     allow_subagents: bool,
     send_anyway: bool,
+}
+
+fn context_scoring_text(selection: &ContextSelection, draft: &[EvidenceDraft]) -> String {
+    let names = |ids: &[Incarnation]| {
+        if ids.is_empty() {
+            return "None".to_owned();
+        }
+        ids.iter()
+            .map(|id| {
+                let label =
+                    draft
+                        .iter()
+                        .find(|item| item.id == *id)
+                        .map(|item| match &item.origin {
+                            EvidenceOrigin::Source(src) => src.source_relative_path.as_str(),
+                            EvidenceOrigin::Screen(src) => src.screen_context.operation.tool(),
+                        });
+                match label {
+                    Some(name) => format!("{} ({id})", safe(name, false)),
+                    None => id.to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let detail = match &selection.scoring {
+        ContextScoring::Disabled => "Screen context scoring is off.".into(),
+        ContextScoring::Ordinary { reason } => format!(
+            "Using the unscored selection because local scoring {}.",
+            super::super::scoring_fallback(*reason)
+        ),
+        ContextScoring::Scored {
+            ranked_item_ids,
+            ordinary_count,
+            ..
+        } => format!(
+            "Scored {} of {ordinary_count} eligible screen items, in relevance order: {}.",
+            ranked_item_ids.len(),
+            names(ranked_item_ids)
+        ),
+    };
+    format!(
+        "{detail}\nUnscored selection: {}.",
+        names(&selection.ordinary_selected_item_ids)
+    )
 }
 
 struct Active {
@@ -1463,6 +1512,15 @@ impl Chat {
                 Some(binding.effective_edit_mode),
             ),
         )?;
+        if cx.output != Output::Json
+            && let Some(selection) = &screen_context_scoring
+        {
+            console_write(writeln!(
+                cx.io.stderr,
+                "{}",
+                context_scoring_text(selection, &self.draft.evidence)
+            ))?;
+        }
         for warning in &evidence_warnings {
             if let Some(item) = self
                 .draft
@@ -1496,6 +1554,7 @@ impl Chat {
                     receipt,
                     read_binding,
                     evidence_warnings,
+                    screen_context_scoring,
                     binding: *binding,
                     allow_subagents,
                     send_anyway: false,
