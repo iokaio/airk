@@ -1163,3 +1163,13 @@ The active user and default owner matched `TYAI\tdotn` and `S-1-5-21-3678370870-
 From unchanged cc6a1a7dd, Rust 1.98.0 ran the 62 unmatched identities once with the same workspace features and CI profile. It reproduced 59 failures. The two service receipt cases and the Windows I4 private-pointer case passed on the baseline. The follow-up preserves receipt outcomes for a matching Cargo build unit when its generated filename cannot be displayed. It rejects malformed and credential-like paths. The Windows drain accepts an incomplete PID list only after the exact Job reports zero active processes with admission closed.
 
 Rust 1.100.1 passed all 52 focused receipt, I4 and child-job cases after the fixes. All-targets Clippy with warnings denied and the repository check passed. The 116 earlier exclusions were left in place. The old launcher discarded child stderr for the fixture startup failures, so their wrapped logs cannot prove the exact schema refusal. The detailed comparison, fixture evidence, disk observations and run receipts are in temp/rust-1.100.1/ in the sibling worktree.
+
+## 4 December 2026 · WB-NATIVE-FAILURES
+
+The worker branch `prep/native-failures` started at `cc6a1a7dd`. The 103-case Windows baseline passed 25 and failed 78. Focused fixes verified 45 of the reproduced failures. All 33 remaining cases reproduced on `d8c4e54c2` in Nextest run `4de71c3a-fb6e-4f25-8aa4-d5cfde075ae5`. The 156 Store rows are tracked separately.
+
+Commit `25acdad4e` reports semantic completion timing from the committed readiness. Security review covers `a49f0ff92` for source-policy authority before legacy disposal, `e6bd3f45a` for model custody, `b3933b020` for plain-owner relocation and integrity, and `d49ea89b8` and `dd45e29b4` for service diagnostic and cleanup fixtures. The unchanged model relocation test passed once the current owner was read under the relocation freeze. Corrupt plain scope and vector settings were refused at their respective stages before publication.
+
+The 113 held cases include 59 combined reads and 26 service-runtime tests. The approved FixtureDiscovery commits had not reached `tylerje/wb-integ` at `4a6b7cbd2`, so the full native run remains pending. The private `wb-native-failures/temp/receipts/WB-NATIVE-FAILURES.md` report records the class counts, exact failures, review boundaries, commands and disk measurements.
+
+The verified Windows account and default owner were `TYAI\tdotn` with SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Rust 1.98.0 used a separate 25.88 GiB Cargo target inside the checkout. No paid calls ran.
