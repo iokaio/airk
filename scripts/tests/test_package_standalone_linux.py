@@ -95,10 +95,14 @@ class LinuxInstallerContracts(unittest.TestCase):
 
     def test_cargo_build_metadata_is_accepted_only_in_the_notice_directory(self):
         member = "notices/wasip2-1.0.4+wasi-0.2.12/LICENSE-Apache-2.0_WITH_LLVM-exception"
-        for name in (member, "payload/" + member, "notices/toml_parser-1.1.5+spec-1.1.0/LICENSE-MIT"):
-            self.assertEqual(package.safe_name(name), name)
-        for name in ("service/tool+other", "notices/wasip2+unversioned/LICENSE",
-                     "notices/wasip2-1.0.4+meta/../bad", "notices/crate-1.0.0+meta/LICENSE+other"):
+        for name in (member, "payload/" + member, "runtime/" + member,
+                     "runtime/notices/toml_parser-1.1.5+spec-1.1.0/LICENSE-MIT"):
+            with self.subTest(name=name):
+                self.assertEqual(package.safe_name(name), name)
+        for name in ("service/tool+other", "runtime/airk+other", "notices/wasip2+unversioned/LICENSE",
+                     "notices/wasip2-1.0.4+meta/../bad", "runtime/notices/wasip2-1.0.4+meta/../bad",
+                     "runtime/notices/crate-1.0.0+meta/LICENSE+other", "runtime/bin/" + member,
+                     "payload/runtime/" + member, "foreign/" + member):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 package.safe_name(name)
 

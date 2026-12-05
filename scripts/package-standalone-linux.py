@@ -59,7 +59,7 @@ def entry_mode(name):
 def safe_name(name):
     if (not isinstance(name, str) or not name or len(name) > 4096
             or not (re.fullmatch(r"[A-Za-z0-9._/-]+", name)
-                    or re.fullmatch(r"(?:payload/)?notices/[A-Za-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+"
+                    or re.fullmatch(r"(?:(?:payload|runtime)/)?notices/[A-Za-z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+"
                                     r"(?:-[A-Za-z0-9.-]+)?\+[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+", name))
             or name.startswith("/") or "//" in name
             or any(part in (".", "..", "") for part in name.split("/"))
