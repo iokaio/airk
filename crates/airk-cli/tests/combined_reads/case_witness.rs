@@ -448,7 +448,7 @@ fn run_fixture_client(client: &Path, pointer: &Path, declaration: &Value) -> Res
         .open(&input)?;
     file.write_all(&serde_json::to_vec(declaration)?)?;
     drop(file);
-    let launched = std::process::Command::new(client)
+    let launched = fixture_child_command(client)
         .args([
             "--ignored",
             "--nocapture",

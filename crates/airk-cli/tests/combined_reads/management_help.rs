@@ -160,7 +160,7 @@ async fn compare(
     )?;
     assert_eq!(editor, expected, "I2 Help result for {args}");
 
-    let cli = Command::new(&installation.airkctl)
+    let cli = fixture_child_command(&installation.airkctl)
         .creation_flags(0x0800_0000)
         .current_dir(&installation.root)
         .arg("--service-runtime-dir")

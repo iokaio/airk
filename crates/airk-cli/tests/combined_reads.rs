@@ -63,6 +63,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+fn fixture_child_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    // The private console guard refuses vendor selectors outside the fixture profile.
+    command
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("COPILOT_HOME");
+    command
+}
+
 fn binary() -> PathBuf {
     std::env::var_os("AIRK_CATALOG_CANDIDATE_BINARY")
         .map(PathBuf::from)
@@ -10508,7 +10519,7 @@ async fn management_scope_window_owner_exit_releases_native_window() -> Result<(
     let _service = f.start().await?;
     let clock = pipe::clock(&f.control).await?;
     let label = "Scope owner exit fixture";
-    let mut command = Command::new(node);
+    let mut command = fixture_child_command(node);
     // Keep the session in the fixture job, outside Node's own kill-on-close job.
     command.args([
         "-e",

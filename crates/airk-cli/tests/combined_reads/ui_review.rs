@@ -20,7 +20,7 @@ fn capture_ui_review() -> Result<()> {
             "/admin/spaces/service/manage/index-library",
         )
         .map_err(|error| anyhow::anyhow!("Browser launch refused: {}", error.code))?;
-        let status = Command::new(node)
+        let status = fixture_child_command(node)
             .creation_flags(0x0800_0000)
             .current_dir(&root)
             .arg("scripts/ui-review/capture.mjs")
@@ -143,12 +143,9 @@ async fn exercise_console_revision(delay_post_claim_read: bool) -> Result<()> {
     // Shutdown removes a successful I4 installation. A failed run keeps its complete transcript.
     let exchange = installed.root.join("passage-observations");
     fs::create_dir(&exchange)?;
-    let mut command = Command::new("python");
+    let mut command = fixture_child_command("python");
     command
         .creation_flags(0x0800_0000)
-        .env_remove("CODEX_HOME")
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("COPILOT_HOME")
         .args(["-B", "scripts/ui-review/passage_revision.py"])
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .arg(&installed.airkctl)

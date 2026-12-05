@@ -122,7 +122,7 @@ pub(super) async fn witness(
         installed.root.join("tmp/role-case-input.json"),
         serde_json::to_vec(&declaration)?,
     )?;
-    let mut producer = Command::new(&installed.airkctl);
+    let mut producer = fixture_child_command(&installed.airkctl);
     if console {
         producer.env_clear();
         for name in ["SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"] {

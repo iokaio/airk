@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Real I3 Browser and I2 WindowScope journeys with a deterministic vendor subprocess.
-use super::super::{AgentParitySession, Fixture, OwnedProcess, http, pipe, workbench_session};
+use super::super::{
+    AgentParitySession, Fixture, OwnedProcess, fixture_child_command, http, pipe, workbench_session,
+};
 use airk_core::{identity::Incarnation, service::WindowScopeSelection};
 use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
@@ -27,7 +29,7 @@ pub(super) fn fixture_command() -> Result<Command> {
 }
 
 pub(super) fn fixture_command_for(image: &Path) -> Command {
-    let mut command = Command::new(image);
+    let mut command = fixture_child_command(image);
     command
         .args(["--ignored", "--exact", OWNER_TEST, "--nocapture"])
         .stdin(Stdio::piped())
@@ -841,7 +843,7 @@ fn installed_editor_records_the_live_window_and_refuses_foreign_peers() -> Resul
             const SESSION: &str =
                 "cli::session::tests::editor_recording::pinned_editor_recording_session";
             let command = |image: &Path, entry: &str, control: &Path| {
-                let mut command = Command::new(image);
+                let mut command = fixture_child_command(image);
                 command
                     .args(["--exact", entry, "--ignored", "--nocapture"])
                     .env_remove("AIRK_TEST_SCOPE_BROWSER_CONTROL")

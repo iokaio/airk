@@ -235,7 +235,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
                 ensure!(body.pointer("/read/publication/token").or(body.pointer("/publication/token")).is_some_and(Value::is_string),
                     "expected the indexed fixture file and its publication");
             }
-            let status = Command::new("python")
+            let status = fixture_child_command("python")
                 .creation_flags(0x0800_0000)
                 .current_dir(&repo)
                 .args(["-B", "scripts/ui-review/console_boards.py"])
@@ -256,7 +256,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
             return Ok(());
         }
         if std::env::var_os("AIRK_TEST_UI_EDITOR_BOARDS").is_some() {
-            let mut command = Command::new(&node);
+            let mut command = fixture_child_command(&node);
             command
                 .creation_flags(0x0800_0000)
                 .current_dir(&repo)
