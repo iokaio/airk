@@ -3556,8 +3556,32 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
 #[test]
 fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_and_all_state()
 -> Result<()> {
+    exercise_reviewed_activation_replay(false)
+}
+
+#[test]
+fn reviewed_activation_stops_its_private_runtime_on_early_return() -> Result<()> {
+    let error = exercise_reviewed_activation_replay(true)
+        .expect_err("RequestEpoch completed under an exclusive registry writer");
+    assert!(reviewed_epoch_wait_expired(&error), "{error:#}");
+    Ok(())
+}
+
+fn reviewed_epoch_wait_expired(error: &anyhow::Error) -> bool {
+    error.to_string() == "after Projects readiness: RequestEpoch transport failed"
+        && (error
+            .chain()
+            .any(|cause| cause.to_string() == "baseline check deadline exceeded")
+            || airk_store::service::registry::source_scope_retryable(error))
+}
+
+fn exercise_reviewed_activation_replay(contend_registry: bool) -> Result<()> {
     use airk_cli::runtime_install::{InstallManifest, Selection, VerificationBasis};
-    use airk_core::service::{ControlMethod, ControlResponse};
+    use airk_core::{
+        identity::Incarnation,
+        service::{ControlMethod, ControlResponse, ServiceHealth},
+    };
+    use airk_store::service::{ServiceLease, registry::ServiceRegistry};
     use std::io::Write;
     let mut owner = tempfile::tempdir()?;
     owner.disable_cleanup(true);
@@ -3649,155 +3673,275 @@ fn initialized_completed_reviewed_activation_replay_preserves_stopped_service_an
         );
         Ok(serde_json::from_slice(&output.stdout)?)
     };
-    let selected = activate()?;
-    ensure!(selected.active == candidate && selected.previous.as_ref() == Some(&prior.active));
-    let (health, namespace, epoch) = executor.block_on(async {
-        let observation = match airk_cli::service_runtime::request(&root, ControlMethod::Health)
-            .await
-            .context("after reviewed activation: health transport failed")?
-        {
-            ControlResponse::Health { observation } => observation,
-            unexpected => anyhow::bail!(
-                "after reviewed activation: unexpected health reply: {}",
-                serde_json::to_string(&unexpected)?
-            ),
-        };
+    let observe_health = || {
+        executor.block_on(async {
+            match airk_cli::service_runtime::request(&root, ControlMethod::Health).await? {
+                ControlResponse::Health { observation } => Ok(observation),
+                unexpected => anyhow::bail!(
+                    "unexpected fixture health reply: {}",
+                    serde_json::to_string(&unexpected)?
+                ),
+            }
+        })
+    };
+    let candidate_image = &inventory.files[airk_cli::install_files::main_name()];
+    let observed_pid = std::cell::Cell::new(None);
+    let stop_attempted = std::cell::Cell::new(false);
+    let stop = |health: &ServiceHealth, namespace: Incarnation, epoch: u64| -> Result<()> {
+        stop_attempted.set(true);
+        let stop_request = serde_json::json!({
+            "caller":airk_kernel::service_broker::new_instance_id()?,
+            "key":{"namespace":namespace,"epoch":epoch,"nonce":airk_kernel::service_broker::new_instance_id()?},
+            "action":"stop","expected_instance":health.instance,"runtime":health.runtime_sha256.as_ref().context("fixture Stop runtime digest missing")?,"force":false,
+        });
+        let mut stop = command();
+        common::configure_runtime_child(&mut stop, &root)?;
+        let mut stop = stop
+            .args([
+                "__airk_role",
+                "setup-interim",
+                "runtime",
+                "lifecycle",
+                "--install-dir",
+            ])
+            .arg(&install)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        stop.stdin
+            .take()
+            .context("fixture lifecycle stdin missing")?
+            .write_all(&serde_json::to_vec(&stop_request)?)?;
+        let stopped = stop.wait_with_output()?;
         ensure!(
-            observation.runtime_sha256.as_deref() == Some(candidate.as_str()),
+            stopped.status.success(),
+            "reviewed fixture Stop failed: {}",
+            String::from_utf8_lossy(&stopped.stderr)
+        );
+        let stop_receipt: Value = serde_json::from_slice(&stopped.stdout)?;
+        ensure!(
+            stop_receipt["status"] == "lifecycle"
+                && stop_receipt["record"]["phase"] == "complete"
+                && stop_receipt["record"]["request"]["key"] == stop_request["key"]
+                && stop_receipt["record"]["request"]["runtime"] == stop_request["runtime"]
+                && stop_receipt["record"]["request"]["expected_instance"]
+                    == stop_request["expected_instance"],
+            "Stop did not finish for the exact reviewed runtime and instance: {stop_receipt}"
+        );
+        Ok(())
+    };
+    let exercise = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+        let selected = activate()?;
+        ensure!(selected.active == candidate && selected.previous.as_ref() == Some(&prior.active));
+        let observation =
+            observe_health().context("after reviewed activation: health transport failed")?;
+        ensure!(
+            observation.runtime_sha256.as_deref() == Some(candidate.as_str())
+                && observation.executable_sha256 == *candidate_image,
             "after reviewed activation: health identifies another runtime: {}",
             serde_json::to_string(&observation)?
         );
-        let readiness_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        observe_metadata_projects(
-            readiness_deadline,
-            "after reviewed activation admission release",
-            || {
-                airk_cli::service_runtime::request_for_version_and_instance(
-                    &root,
-                    ControlMethod::Projects {
-                        after: None,
-                        revision: None,
-                        limit: 1,
-                    },
-                    env!("CARGO_PKG_VERSION"),
-                    observation.instance,
-                )
-            },
-        )
-        .await?;
-        let confirmed = match airk_cli::service_runtime::request_for_version_and_instance(
-            &root,
-            ControlMethod::Health,
-            env!("CARGO_PKG_VERSION"),
-            observation.instance,
-        )
-        .await
-        .context("after Projects readiness: health transport failed")?
-        {
-            ControlResponse::Health { observation } => observation,
-            unexpected => anyhow::bail!(
-                "after Projects readiness: unexpected health reply: {}",
-                serde_json::to_string(&unexpected)?
-            ),
-        };
-        ensure!(
-            confirmed.instance == observation.instance
-                && confirmed.runtime_sha256.as_deref() == Some(candidate.as_str())
-                && confirmed.executable_sha256 == observation.executable_sha256,
-            "after Projects readiness: health identity changed: {}",
-            serde_json::to_string(&confirmed)?
-        );
-        // Use the canonical epoch transport after observing the exact metadata
-        // owner ready. Add no retry around an unknown outcome or other refusal.
-        let (namespace, epoch) = require_request_epoch(
-            airk_cli::service_runtime::request_for_version_and_instance(
+        observed_pid.set(Some(observation.process_id));
+        let (health, namespace, epoch) = executor.block_on(async {
+            let readiness_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            observe_metadata_projects(
+                readiness_deadline,
+                "after reviewed activation admission release",
+                || {
+                    airk_cli::service_runtime::request_for_version_and_instance(
+                        &root,
+                        ControlMethod::Projects {
+                            after: None,
+                            revision: None,
+                            limit: 1,
+                        },
+                        env!("CARGO_PKG_VERSION"),
+                        observation.instance,
+                    )
+                },
+            )
+            .await?;
+            let confirmed = match airk_cli::service_runtime::request_for_version_and_instance(
                 &root,
-                ControlMethod::RequestEpoch,
+                ControlMethod::Health,
                 env!("CARGO_PKG_VERSION"),
                 observation.instance,
             )
             .await
-            .context("after Projects readiness: RequestEpoch transport failed")?,
-            "after reviewed candidate Projects readiness",
-        )?;
-        Ok::<_, anyhow::Error>((observation, namespace, epoch))
-    })?;
-    let stop_request = serde_json::json!({
-        "caller":airk_kernel::service_broker::new_instance_id()?,
-        "key":{"namespace":namespace,"epoch":epoch,"nonce":airk_kernel::service_broker::new_instance_id()?},
-        "action":"stop","expected_instance":health.instance,"runtime":candidate,"force":false,
-    });
-    let mut stop = command();
-    common::configure_runtime_child(&mut stop, &root)?;
-    let mut stop = stop
-        .args([
-            "__airk_role",
-            "setup-interim",
-            "runtime",
-            "lifecycle",
-            "--install-dir",
-        ])
-        .arg(&install)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    stop.stdin
-        .take()
-        .context("fixture lifecycle stdin missing")?
-        .write_all(&serde_json::to_vec(&stop_request)?)?;
-    let stopped = stop.wait_with_output()?;
-    ensure!(
-        stopped.status.success(),
-        "reviewed fixture Stop failed: {}",
-        String::from_utf8_lossy(&stopped.stderr)
-    );
-    let stop_receipt: Value = serde_json::from_slice(&stopped.stdout)?;
-    ensure!(
-        stop_receipt["status"] == "lifecycle"
-            && stop_receipt["record"]["phase"] == "complete"
-            && stop_receipt["record"]["request"]["key"] == stop_request["key"]
-            && stop_receipt["record"]["request"]["runtime"] == stop_request["runtime"]
-            && stop_receipt["record"]["request"]["expected_instance"]
-                == stop_request["expected_instance"],
-        "Stop did not finish for the exact reviewed runtime and instance: {stop_receipt}"
-    );
-    let until = Instant::now() + Duration::from_secs(30);
-    let excluded = loop {
-        if let Ok(excluded) = airk_store::service::ServiceLease::acquire(&root) {
-            break excluded;
-        }
+            .context("after Projects readiness: health transport failed")?
+            {
+                ControlResponse::Health { observation } => observation,
+                unexpected => anyhow::bail!(
+                    "after Projects readiness: unexpected health reply: {}",
+                    serde_json::to_string(&unexpected)?
+                ),
+            };
+            ensure!(
+                confirmed.instance == observation.instance
+                    && confirmed.runtime_sha256.as_deref() == Some(candidate.as_str())
+                    && confirmed.executable_sha256 == observation.executable_sha256,
+                "after Projects readiness: health identity changed: {}",
+                serde_json::to_string(&confirmed)?
+            );
+            let held_registry = if contend_registry {
+                let connection = rusqlite::Connection::open_with_flags(
+                    root.join("service-1.4.sqlite3"),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+                )?;
+                // Keep the existing request deadline while the baseline
+                // reader contends with the private fixture's actual registry.
+                connection.execute_batch("BEGIN EXCLUSIVE")?;
+                Some(connection)
+            } else {
+                None
+            };
+            // Use the canonical epoch transport after observing the exact metadata
+            // owner ready. Add no retry around an unknown outcome or other refusal.
+            let (namespace, epoch) = require_request_epoch(
+                airk_cli::service_runtime::request_for_version_and_instance(
+                    &root,
+                    ControlMethod::RequestEpoch,
+                    env!("CARGO_PKG_VERSION"),
+                    observation.instance,
+                )
+                .await
+                .context("after Projects readiness: RequestEpoch transport failed")?,
+                "after reviewed candidate Projects readiness",
+            )?;
+            drop(held_registry);
+            Ok::<_, anyhow::Error>((observation, namespace, epoch))
+        })?;
+        stop(&health, namespace, epoch)?;
+        let until = Instant::now() + Duration::from_secs(30);
+        let excluded = loop {
+            if let Ok(excluded) = ServiceLease::acquire(&root) {
+                break excluded;
+            }
+            ensure!(
+                Instant::now() < until,
+                "reviewed candidate retained native ownership after shutdown"
+            );
+            std::thread::yield_now();
+        };
         ensure!(
-            Instant::now() < until,
-            "reviewed candidate retained native ownership after shutdown"
+            ServiceRegistry::open_saved(&root)?.service_explicitly_stopped()?,
+            "fixture Stop did not persist the explicit user stop"
         );
-        std::thread::yield_now();
-    };
-    ensure!(
-        airk_store::service::registry::ServiceRegistry::open_saved(&root)?
-            .service_explicitly_stopped()?,
-        "fixture Stop did not persist the explicit user stop"
-    );
-    let sentinel = b"Completed replay must not interpret or replace this invalid startup marker.";
-    fs::write(install.join("bootstrap.json"), sentinel)?;
-    let before = storage_fingerprints(&runtime_owner)?;
-    let replayed = activate()?;
-    ensure!(
-        replayed == selected,
-        "completed activation returned a different selection"
-    );
-    ensure!(
-        storage_fingerprints(&runtime_owner)? == before,
-        "completed replay changed payload, state, namespace, selection, receipt, logs or startup marker"
-    );
-    ensure!(fs::read(install.join("bootstrap.json"))? == sentinel);
-    ensure!(
-        airk_store::service::ServiceLease::acquire(&root).is_err(),
-        "replay released the test's stopped-service exclusion"
-    );
-    drop(excluded);
-    owner.disable_cleanup(false);
-    Ok(())
+        let sentinel =
+            b"Completed replay must not interpret or replace this invalid startup marker.";
+        fs::write(install.join("bootstrap.json"), sentinel)?;
+        let before = storage_fingerprints(&runtime_owner)?;
+        let replayed = activate()?;
+        ensure!(
+            replayed == selected,
+            "completed activation returned a different selection"
+        );
+        ensure!(
+            storage_fingerprints(&runtime_owner)? == before,
+            "completed replay changed payload, state, namespace, selection, receipt, logs or startup marker"
+        );
+        ensure!(fs::read(install.join("bootstrap.json"))? == sentinel);
+        ensure!(
+            ServiceLease::acquire(&root).is_err(),
+            "replay released the test's stopped-service exclusion"
+        );
+        drop(excluded);
+        Ok(())
+    }));
+    let teardown = (|| -> Result<()> {
+        let mut stop_failure = None;
+        if ServiceLease::acquire(&root).is_err() {
+            let health =
+                observe_health().context("observe the live private runtime before cleanup")?;
+            ensure!(
+                health.executable_sha256 == *candidate_image
+                    && health
+                        .runtime_sha256
+                        .as_ref()
+                        .is_some_and(|digest| digest == &candidate || digest == &prior.active),
+                "teardown refused an unrelated runtime: {}",
+                serde_json::to_string(&health)?
+            );
+            observed_pid.set(Some(health.process_id));
+
+            if !stop_attempted.get() {
+                let stopped = (|| {
+                    // This fixture owns the saved registry. It can still construct
+                    // its exact Stop when the epoch transport under test fails.
+                    let registry = ServiceRegistry::open_saved(&root)?;
+                    ensure!(
+                        registry.recorded_service_instance()? == Some(health.instance),
+                        "teardown instance differs from the saved fixture"
+                    );
+                    let (namespace, epoch) = registry.saved_request_epoch()?;
+                    drop(registry);
+                    stop(&health, namespace, epoch)
+                })();
+                stop_failure = stopped.err();
+            }
+
+            if ServiceLease::acquire(&root).is_err() {
+                // Drain the exact private process if explicit Stop failed or
+                // its outcome was unknown. Keep the original Stop failure.
+                let response =
+                    executor.block_on(airk_cli::service_runtime::request_for_instance(
+                        &root,
+                        ControlMethod::Shutdown,
+                        health.instance,
+                    ))?;
+                ensure!(
+                    matches!(response, ControlResponse::Stopping),
+                    "private runtime refused teardown shutdown: {}",
+                    serde_json::to_string(&response)?
+                );
+            }
+        }
+
+        if let Some(pid) = observed_pid.get() {
+            ensure!(
+                airk_process::detached::wait_for_exit(pid, Duration::from_secs(30))?,
+                "private runtime process {pid} remained live at teardown"
+            );
+        }
+        let _excluded = ServiceLease::acquire(&root)
+            .context("private runtime still owns the service lease at teardown")?;
+        ensure!(
+            executor
+                .block_on(airk_cli::service_runtime::request(
+                    &root,
+                    ControlMethod::Health
+                ))
+                .is_err(),
+            "private runtime remains reachable at teardown"
+        );
+        if let Some(error) = stop_failure {
+            return Err(error.context("explicit Stop failed during private fixture teardown"));
+        }
+        Ok(())
+    })();
+
+    match exercise {
+        Ok(outcome) => {
+            teardown.with_context(|| format!("fixture teardown after {outcome:#?}"))?;
+            if outcome.is_ok()
+                || (contend_registry
+                    && outcome
+                        .as_ref()
+                        .err()
+                        .is_some_and(reviewed_epoch_wait_expired))
+            {
+                owner.disable_cleanup(false);
+            }
+            outcome
+        }
+        Err(failure) => {
+            if let Err(error) = teardown {
+                eprintln!("fixture teardown after panic failed: {error:#}");
+            }
+            std::panic::resume_unwind(failure)
+        }
+    }
 }
 
 #[test]
