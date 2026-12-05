@@ -514,6 +514,8 @@ mod tests {
             let commit = snapshot
                 .manifest(super::super::updates_digest(&[])?)?
                 .digest()?;
+            // Closing SQLite can publish a final filesystem change on Windows.
+            drop(connection);
             cache.remember(&path, commit, snapshot);
             fixtures.push((path, commit));
         }
