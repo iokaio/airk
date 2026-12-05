@@ -623,7 +623,6 @@ def source_identity():
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
         "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
         "scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json",
-        "scripts/workbench-scoring/gte-panel-tensors.json",
         "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
     result = hashlib.sha256()

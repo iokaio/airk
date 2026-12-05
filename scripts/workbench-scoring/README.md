@@ -31,6 +31,48 @@ The pinned native test uses the product's ORT 1.30.0 and
 checks the same tensors, INT8 scalar results, FP32 ranks and the native
 resource limits. [Native smoke](../../crates/airk-service/src/service_runtime/workbench_scoring/README.md)
 
+## Reproduce the Darwin arm64 INT8 witness
+
+Use the [C++ probe](gte-mac/probe.mm), the authenticated INT8 graph from
+[gte-catalog.json](gte-catalog.json), and the exact committed
+[30-pair tensor file](gte-panel-tensors.json). Set `ort` to a verified arm64
+static ONNX Runtime 1.30.0 build directory with its pinned nlohmann headers.
+The Mac Neo replay used macOS 26.5.1, Command Line Tools and SDK 26.5, Apple
+Clang 21.0.0 (`clang-2100.1.1.101`) and macOS deployment target 13.3. Its
+ORT archive SHA-256 was
+`d6bebed75eb18f83ce2eacb04fd150025a8d50f9c52268008dfa8a935798245a`.
+
+From the repository root, set `model` to the verified model directory and
+`run` to a private writable directory outside the repository's build target.
+
+```sh
+xcrun clang++ -std=c++20 -O2 -fobjc-arc -mmacosx-version-min=13.3 \
+  -I "$ort/source/include/onnxruntime/core/session" \
+  -I "$ort/b/Release/_deps/nlohmann_json-src/include" \
+  scripts/workbench-scoring/gte-mac/probe.mm "$ort/aggregate/libonnxruntime.a" \
+  -framework Foundation -framework Metal -o "$run/gte-mac-cpu"
+"$run/gte-mac-cpu" cpu "$model/model_int8.onnx" \
+  scripts/workbench-scoring/gte-panel-tensors.json > "$run/cpu-serial.json"
+python3 -B - "$run/cpu-serial.json" scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json <<'PY'
+import json
+import sys
+from pathlib import Path
+
+observed, witness = [json.loads(Path(path).read_text()) for path in sys.argv[1:]]
+samples = observed["samples"]
+assert len(samples) == len(witness["scores_in_panel_order"]) == 30
+assert observed["ort_version"] == witness["ort_version"]
+assert [sample["indices"] for sample in samples] == [[index] for index in range(30)]
+assert [sample["logits"] for sample in samples] == [
+    [score] for score in witness["scores_in_panel_order"]
+]
+print("All 30 logits match the Darwin arm64 witness.")
+PY
+```
+
+The probe receives the frozen unpadded IDs and masks directly. Its outputs
+are diagnostic and stay in the private run directory.
+
 ## Native Windows provider build
 
 `provision_windows.py` configures the maintained static ORT source for CUDA

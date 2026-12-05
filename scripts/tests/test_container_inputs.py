@@ -312,7 +312,8 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         parent = "scripts/workbench-scoring/"
         expected = {
             "LICENSE-Apache-2.0.txt", "NOTICE.md", "gte-catalog.json",
-            "gte-panel-fp32.json", "gte-panel-int8.json", "gte-panel-tensors.json",
+            "gte-panel-darwin-arm64-int8.json", "gte-panel-fp32.json",
+            "gte-panel-int8.json", "gte-panel-tensors.json",
             "gte-panel.tsv", "gte-reference.json",
         }
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
