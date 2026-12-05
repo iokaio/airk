@@ -2397,3 +2397,62 @@ test or compiler descendants remained at close. The Mac work retained
 KiB free. The three archive output folders occupied 1,460,184 KiB.
 The arm64 candidate records its exact source commit and predates
 `3afeb6263`, the separately landed I4 descriptor-custody fix.
+
+## 5 December 2026 · 1.8.215 native failure triage
+
+The landed Windows run on `ae107333c94fd62fe419858c8addfc5d263adc56`
+selected 6,022 tests. It passed 6,010, failed 12 and skipped 99. The existing
+semantic split row accounts for one failure. The other 11 are below. The
+original JUnit matched the SHA-256 in `completion.json` under
+`wb-integ/temp/UI-gte-1.8.215-native-qualification/`.
+
+| Test | Classification and evidence | Disposition |
+| --- | --- | --- |
+| `airkctl` · `cli_reference_documents_every_public_command` | Deterministic Help drift in the Windows I4 build. `7c3c33a40` put the hidden `--fixture-i4-root` before the public global options. Clap shifted their display order. | `a4a69b3cc` moves the hidden option after the public options. The repository generator reproduced the checked-in `docs/cli-reference.md` bytes. The test passed with and without I4. |
+| `airkctl` · `help_catalog_matches_the_embedded_airk_mcp_catalog` | The same deterministic display-order drift in the embedded catalog. The command paths and help lines matched when compared without line order. | `a4a69b3cc`. The repository generator reproduced the checked-in `cli_commands.json` bytes. The test passed with and without I4. |
+| `airk-cli::agent_hooks` · `session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders` | Deterministic product stdout defect with scoring metadata. `find WidgetBuilder` exited 0 and prefixed its JSON with the scored-order line. | `15efa5524` directs the display line to stderr. The isolated fixture passed in 14.721 s. |
+| `airk-cli::cli_commands` · `headless_workflow_exercises_query_and_management_commands` | Same stdout defect on `search "copper harbor" --mode lexical`. | `15efa5524`. The isolated fixture passed in 25.333 s. |
+| `airk-cli::helper_outage_reads` · `helper_outage_policy_results_and_receipts_match_actual_read_transports` | Same stdout defect on `search authenticate --verification off`. The retained raw stderr was empty. | `15efa5524`. The isolated fixture passed in 70.356 s. |
+| `airk-cli::mcp` · `default_search_uses_vectors_and_live_mcp_connections_observe_panel_opt_out` | Same stdout defect on `search login` against the local vector fixture. | `15efa5524`. The isolated fixture passed in 26.670 s. |
+| `airk-cli::mcp` · `workbench_prepared_plans_execute_through_cli_and_public_mcp_without_source_writes` | Same stdout defect on `search ScopeMarker --mode lexical --reply-detail lean`. | `15efa5524`. The isolated fixture passed in 20.302 s. |
+| `airk-cli::admin_plane` · `catalog_management::catalog_pages_and_project_settings_match_http_framed_editor_and_cli` | Product response-classification defect triggered by timing. The full-run refusal carried `source_change_resolution_outcome_unknown`, a succeeded Configure job and the exact saved completion at catalog revision 11. The isolated baseline passed in 19.111 s. | `4a670a70b` uses the validated saved completion to settle the original resolve request after a resolver error. The isolated Admin parity case passed in 19.319 s. The original receipt supplies the evidence for the contradictory reply. |
+| `airk-cli::cli_commands` · `same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empty` | Intermittent replacement planning failure during the full parallel run. The retained fixture command returned OS error 2 after entering planning. Its missing path is unknown. The isolated case passed in 53.637 s. | Open intermittent failure in [Known issues](known-issues.md#windows-native-validation). |
+| `airk-cli::combined_reads` · `permanent_trim::deleted_source_recovery::post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss` | Timing-sensitive fixture observation. The old W2 lease could not renew (`window_unknown`) before the expected scoped refusal. The full reply does not identify why the window was absent. The isolated case passed in 50.784 s. | Open test-timing observation in [Known issues](known-issues.md#windows-native-validation). |
+| `airk-cli::combined_reads` · `split::post_p14_completed_plain_shared_root_destination_retires_without_changing_original` | Timing under the full parallel run. The post-split native read exhausted both member deadlines while the CLI completed both. The isolated case passed in 50.079 s. | Open test-timing observation in [Known issues](known-issues.md#windows-native-validation). |
+
+The checked shell, its default owner and the active Explorer session matched
+`TYAI\tdotn` (`S-1-5-21-3678370870-3858642417-826968105-1002`). AIRK MCP
+was unavailable in this session. Tests used the guarded disposable Windows
+fixtures, the qualification's verified debug client, static ONNX Runtime
+and offline model assets. The first two combined-read cases refused the
+native Temp parent because it inherited foreign mutation grants. The owner-only
+`wb-gte-scorer-source-scratch` sibling supplied the intended test custody.
+
+All native selections used Rust 1.100.1, Nextest `ci`, one test thread, three
+build jobs, `--locked --offline --timings --retries 0 --no-tests fail` and the
+warm `temp/cargo-gte-decision76` target with `CARGO_INCREMENTAL=1`. Integration
+features matched `native-inputs.json` from the landed qualification. The
+selectors were the exact test names in the table scoped to their binaries.
+Owner-private logs, JUnit and Cargo timing paths are in `temp/1815-failures/`.
+
+| Check and receipt | Observed result |
+| --- | --- |
+| `help-i4-baseline.log`, `help-fixed-generate.log`, `help-fixed-i4.log`, `help-fixed-release.log` | Two baseline failures with I4, 395 skipped. Both generator tests passed with `AIRK_WRITE_CLI_HELP=1` and `AIRK_WRITE_CLI_REFERENCE=1`. Each normal verification passed two tests, with 395 skipped for I4 and 390 for the default build. Build elapsed times were 32.48 s, 10.69 s, 0.26 s and 8.48 s. |
+| `json-isolated.log`, `json-diagnostic.log`, `json-fixed.log` | The baseline and the instrumented run each reproduced five failures, 199 skipped. The instrumented log retained the command, exit code, stdout and stderr in each case. The fixed selection passed all five tests, 74 skipped, in 157.384 s. Build elapsed times were 5m 28s, 51.01 s and 33.24 s. |
+| `other-isolated.log`, `combined-private-isolated.log`, `admin-fixed.log` | The first batch selected four, with two passes, two fixture preflight refusals and 200 skipped. Both combined reads passed under the owner-only scratch base, with 202 skipped. The corrected Admin case passed, 20 skipped. Build elapsed times were 6.08 s, 0.84 s and 24.81 s. |
+| `stream-unit.log`, `help-clippy.log`, `stream-clippy.log`, `admin-clippy.log` | Two CLI stream and existing reply tests passed, 396 skipped. The CLI and service Clippy selections passed with warnings denied. The unit build took 11.02 s. Clippy elapsed build times were 53.82 s, 6.22 s and 2m 04s. |
+
+The stream and Admin changes passed `cargo fmt --all --check`. Repository
+and whitespace checks passed. Native, Admin and extension version checks
+agreed at 1.8.215. Security review is requested in the three signed fix
+commits. The remaining known issues retain their original deadlines and are
+open for full-run evidence.
+
+Exact Cargo arguments, input and final service identities, and log hashes
+are in `temp/1815-failures/commands-and-inputs.json` (SHA-256
+`08251e1e465d6a8f25a02f97bc6766f14cf96b7e5c261d81b1765ecd76a06de0`).
+The ownership audit verified 19,146 touched target outputs, the Cargo cache
+and the retained receipts. All four fixture bases were empty and no owned
+test or compiler process remained. Automatic review blocked removal of the
+empty bases. C: ended the audit with 644,634,251,264 free bytes, above the
+175 GiB floor.
