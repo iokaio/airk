@@ -282,11 +282,7 @@ fn fresh_silent_inno_setup_records_alias_opt_out() -> Result<()> {
     fresh_setup_alias_opt_out(Installer::Inno, "inno", "/SKIPPATHALIASCHECK")
 }
 
-fn fresh_setup_alias_opt_out(
-    installer: Installer,
-    requested_by: &str,
-    switch: &str,
-) -> Result<()> {
+fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &str) -> Result<()> {
     use crate::setup_role::{CliAliasSelection, Host, Setup, SetupMode, SetupRequest, VERSION};
     use airk_core::install_record::{Leftover, payload_inventory::PayloadInventory};
 
@@ -307,9 +303,9 @@ fn fresh_setup_alias_opt_out(
     f.operation.options.skip_path_alias_check = true;
     let mut record = f.candidate.record.clone();
     if installer == Installer::Portable {
-        for executable in [&mut record.executables.airk, &mut record.executables.airkctl] {
-            executable.path = executable.path.rsplit_once('/').unwrap().1.to_owned();
-        }
+        let (service, client) = record.signing.portable_executables();
+        record.executables.airk.path = service.into();
+        record.executables.airkctl.path = client.into();
     }
     let service = &record.executables.airk;
     let client = &record.executables.airkctl;
@@ -408,7 +404,11 @@ fn fresh_setup_alias_opt_out(
         }]
     );
     assert_eq!(std::fs::read(&request.operation)?, original);
-    assert!(!Path::new(&f.operation.locations.program).join(RECORD_FILE).exists());
+    assert!(
+        !Path::new(&f.operation.locations.program)
+            .join(RECORD_FILE)
+            .exists()
+    );
     Ok(())
 }
 

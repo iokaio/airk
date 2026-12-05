@@ -177,10 +177,11 @@ export function decodeRecord(bytes: Buffer, pointer: InstallPointer): InstallRec
     const platform = record.signing.platform;
     const portable = record.installed_by.installer === 'portable';
     const [service, client] = platform === 'macos'
-        ? ['AIRK.app/Contents/MacOS/airksvc', 'AIRK.app/Contents/MacOS/airk']
+        ? [portable ? 'runtime/AIRK.app/Contents/MacOS/airksvc' : 'AIRK.app/Contents/MacOS/airksvc',
+           portable ? 'runtime/AIRK.app/Contents/MacOS/airk' : 'AIRK.app/Contents/MacOS/airk']
         : platform === 'windows'
-            ? [portable ? 'airksvc.exe' : 'service/airksvc.exe', portable ? 'airk.exe' : 'bin/airk.exe']
-            : [portable ? 'airksvc' : 'service/airksvc', portable ? 'airk' : 'bin/airk'];
+            ? [portable ? 'runtime/airksvc.exe' : 'service/airksvc.exe', portable ? 'runtime/airk.exe' : 'bin/airk.exe']
+            : [portable ? 'runtime/airksvc' : 'service/airksvc', portable ? 'runtime/airk' : 'bin/airk'];
     if (record.executables.airk.path !== service || record.executables.airkctl.path !== client
         || record.executables.airk.sha256 === record.executables.airkctl.sha256) {
         throw new InstallRefusal('install_file_malformed', 'executable layout');

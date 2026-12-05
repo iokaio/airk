@@ -33,6 +33,18 @@ fn portable_contract_has_explicit_ownership_and_no_implicit_os_integration() {
     let record = InstallRecord::decode(bytes, &pointer).unwrap();
     assert_eq!(record.installed_by.installer, Installer::Portable);
     assert_eq!(canonical(&record), bytes);
+    assert_eq!(record.executables.airk.path, "runtime/airksvc.exe");
+    assert_eq!(record.executables.airkctl.path, "runtime/airk.exe");
+    let former_pointer =
+        InstallPointer::decode(current["former_flat_pointer"].as_str().unwrap().as_bytes())
+            .unwrap();
+    assert_eq!(
+        InstallRecord::decode(
+            current["former_flat_record"].as_str().unwrap().as_bytes(),
+            &former_pointer
+        ),
+        Err(Refusal::Malformed),
+    );
     if let Some(output) = std::env::var_os("AIRK_PORTABLE_CASE_OUTPUT") {
         let emitted = serde_json::json!({
             "record_text": String::from_utf8(canonical(&record)).unwrap(),

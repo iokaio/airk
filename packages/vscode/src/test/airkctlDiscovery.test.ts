@@ -289,14 +289,17 @@ test('every plan §8.3 state is derived, and only verified states execute airkct
     assert.deepEqual(cases.map(([, observed]) => executable(deriveState(observed))), [false, false, false, false, false, true, true, true]);
 });
 
-test('approved Portable I4 record retains literal canonical bytes and refuses unknown installers',()=>{
+test('Portable I4 accepts the archive root and refuses the former flat layout and unknown installers',()=>{
     const portable=json('fixtures/split/i4/portable_cases.json') as {record:string;pointer:string;legacy_i4_sha256:string};
     assert.equal(createHash('sha256').update(fs.readFileSync(path.join(repo,'fixtures/split/i4/i4_cases.json'))).digest('hex'),portable.legacy_i4_sha256);
-    const current=json('fixtures/split/i4/portable_records_2.json') as {record:string;pointer:string};
+    const current=json('fixtures/split/i4/portable_records_2.json') as {record:string;pointer:string;former_flat_record:string;former_flat_pointer:string};
     const pointer=decodePointer(Buffer.from(current.pointer,'utf8'));
     const record=decodeRecord(Buffer.from(current.record,'utf8'),pointer);
     assert.equal(record.installed_by.installer,'portable');
     assert.equal(canonical(record),current.record);
+    assert.equal(record.executables.airk.path, 'runtime/airksvc.exe');
+    assert.equal(record.executables.airkctl.path, 'runtime/airk.exe');
+    assert.equal(outcome(()=>decodeRecord(Buffer.from(current.former_flat_record,'utf8'),decodePointer(Buffer.from(current.former_flat_pointer,'utf8')))),'install_file_malformed');
     const foreign={...record,installed_by:{...record.installed_by,installer:'unreviewed'}};
     const foreignBytes=Buffer.from(canonical(foreign),'utf8');
     assert.equal(outcome(()=>decodeRecord(foreignBytes,{...pointer,record_sha256:createHash('sha256').update(foreignBytes).digest('hex')})),'install_file_malformed');

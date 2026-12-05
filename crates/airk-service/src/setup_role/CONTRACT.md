@@ -689,6 +689,17 @@ and leaves existing alias files alone during an in-place upgrade. Current
 ownership, compatibility, payload, root, and recovery checks still apply.
 Resume reads the original request and refuses a new opt-out switch.
 
+## Decision 75 · Portable archive root
+
+**5 December 2026.** Decision 75 gives portable setup one I4 program root
+for the extracted archive and its complete inventory. This places the
+Decision 74 model beside `runtime/` on Windows and Linux. macOS keeps the
+model within `runtime/AIRK.app/Contents/Resources/models/`. The portable
+record takes both executable paths relative to the archive root, starting
+with `runtime/`. A former flat portable record is refused with
+`install_file_malformed` before resolving its executable paths.
+[Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+
 ## Disposable runtime replacement tests
 
 In Windows debug builds with `test-i4-fixture`, the replacement test selects

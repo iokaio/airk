@@ -26,6 +26,9 @@ pub const MAX_SETUP_OPERATION_BYTES: usize = 16 * 1024;
 pub const MAX_SETUP_OPERATION_LIFETIME_MS: u64 = 10 * 60 * 1000;
 /// The record file name inside the program folder.
 pub const RECORD_FILE: &str = "install-record.json";
+/// The sealed C7 subtree inside a portable I4 program root.
+pub const PORTABLE_RUNTIME_DIR: &str = "runtime";
+pub const WINDOWS_PORTABLE_EXECUTABLES: (&str, &str) = ("runtime/airksvc.exe", "runtime/airk.exe");
 pub const START_REQUEST_SCHEMA: &str = "airk-start-request/1";
 pub const MAX_START_REQUEST_BYTES: usize = 1024;
 /// A start request is consumed within this many milliseconds (plan §5.1).
@@ -503,14 +506,27 @@ impl InstallPointer {
     }
 }
 
+impl Signing {
+    /// The service and client paths inside the sealed portable archive root.
+    pub const fn portable_executables(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Windows { .. } => WINDOWS_PORTABLE_EXECUTABLES,
+            Self::Linux { .. } => ("runtime/airksvc", "runtime/airk"),
+            Self::Macos { .. } => (
+                "runtime/AIRK.app/Contents/MacOS/airksvc",
+                "runtime/AIRK.app/Contents/MacOS/airk",
+            ),
+        }
+    }
+}
+
 impl InstallRecord {
     /// Decode a record and check it against the pointer that named it.
     pub fn decode(bytes: &[u8], pointer: &InstallPointer) -> Result<Self, Refusal> {
         let record = Self::decode_layout(bytes, pointer, RECORD_SCHEMA)?;
         let (service, client) = match (&record.signing, record.installed_by.installer) {
-            (Signing::Windows { .. }, Installer::Portable) => ("airksvc.exe", "airk.exe"),
+            (signing, Installer::Portable) => signing.portable_executables(),
             (Signing::Windows { .. }, _) => ("service/airksvc.exe", "bin/airk.exe"),
-            (Signing::Linux { .. }, Installer::Portable) => ("airksvc", "airk"),
             (Signing::Linux { .. }, _) => ("service/airksvc", "bin/airk"),
             (Signing::Macos { .. }, _) => (
                 "AIRK.app/Contents/MacOS/airksvc",
