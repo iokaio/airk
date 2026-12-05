@@ -163,9 +163,14 @@ fn online_command_families_enter_admission_while_observation_roster_does_not() {
         vec!["service", "purge-plan", "--kind", "cache"],
         vec!["folders"],
         vec!["projects"],
-        vec!["status", "--service-project", binding.as_str()],
+        vec![
+            "index",
+            "status",
+            "--index",
+            "idx_01010101010101010101010101010101",
+        ],
         vec!["usage", "report", "--service-project", binding.as_str()],
-        vec!["pause", "--service-project", binding.as_str()],
+        vec!["index", "pause", "--service-project", binding.as_str()],
         vec!["jobs", "get", binding.as_str()],
     ]
     .into_iter()
