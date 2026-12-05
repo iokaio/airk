@@ -83,6 +83,17 @@ fn require(file: &File, policy: Policy) -> Result<()> {
                     && (mode & 0o022 == 0 || metadata.uid() == 0 && mode & 0o1000 != 0),
                 "parent permits foreign mutation"
             ),
+            #[cfg(any(test, feature = "test-support"))]
+            Policy::FixtureParent | Policy::FixtureAncestor => {
+                let ancestor = matches!(policy, Policy::FixtureAncestor);
+                ensure!(
+                    (metadata.uid() == user && user != 0 || ancestor && metadata.uid() == 0)
+                        && mode & 0o1022 == 0,
+                    "fixture ancestry has a foreign owner or permits foreign mutation"
+                );
+                #[cfg(target_os = "macos")]
+                require_no_extended_acl(file)?;
+            }
         }
         Ok(())
     }
