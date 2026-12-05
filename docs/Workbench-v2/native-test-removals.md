@@ -172,6 +172,7 @@ revision, another retained artifact, and both originals.
 | `native_owner_fresh_process_rechecks_damage_behind_cursor_after_dual_write_failure` | Reopened a failed Merkle owner session and rechecked the prior damage behind its cursor. The plain reader refuses native owner admission under `7eba5dc1a`. The replacement preserves the damage refusal through strict reads. |
 | `native_owner_second_process_death_rechecks_required_first_page_in_third_epoch` | Resumed the Merkle fast path's recovery cursor after two process deaths. The plain reader has no such owner session after `7eba5dc1a`. |
 | `native_owner_healthy_clean_process_reopen_does_not_consume_exceptional_audit` | Reopened a Clean Merkle owner session while preserving its exceptional audit. The plain reader never installs that Clean owner under `7eba5dc1a`. |
+| `native_owner_recovery_process` | Owned subprocess entry point run by the three Merkle recovery scenarios above. Their retired native owner capability (`7eba5dc1a`) left no caller, and `a9ad78b9e` removed the child alongside them. |
 
 Plain split settlement measures retained growth without a funded Current
 journal child under `39231d519`. The release removes a funding parent with

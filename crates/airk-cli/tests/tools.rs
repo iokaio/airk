@@ -44,6 +44,126 @@ fn evidence(output: Output) -> Value {
     serde_json::from_str(envelope["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
+fn assert_closed_arguments(schema: &Value, properties: &[&str], required: &[&str]) {
+    assert_eq!(schema["type"], "object");
+    assert_eq!(schema["additionalProperties"], false);
+    let mut actual: Vec<_> = schema["properties"]
+        .as_object()
+        .expect("argument properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, properties);
+    let mut actual: Vec<_> = schema
+        .get("required")
+        .into_iter()
+        .flat_map(|required| required.as_array().expect("required argument array"))
+        .map(|field| field.as_str().expect("required argument name"))
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, required);
+}
+
+fn argument_definition<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
+    schema.get("$ref").map_or(schema, |reference| {
+        let reference = reference.as_str().expect("argument schema reference");
+        root.pointer(reference.strip_prefix('#').expect("local schema reference"))
+            .expect("referenced argument definition")
+    })
+}
+
+fn assert_native_addition_arguments(tools: &[Value]) {
+    let schema =
+        |name: &str| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"];
+    let document = schema("read_document");
+    assert_closed_arguments(
+        document,
+        &[
+            "continuation",
+            "detail",
+            "index",
+            "page",
+            "path",
+            "phrase",
+            "project",
+            "range",
+            "section",
+            "sheet",
+        ],
+        &["path"],
+    );
+    assert_eq!(
+        document["properties"]["project"]["pattern"],
+        "^[0-9a-f]{64}$"
+    );
+
+    let work = schema("read_work");
+    assert_eq!(work["type"], "object");
+    assert_eq!(work["properties"], json!({}));
+    let variants = work["anyOf"]
+        .as_array()
+        .expect("record and list argument variants");
+    assert_eq!(variants.len(), 2);
+    let list = argument_definition(work, &variants[0]);
+    assert_closed_arguments(
+        list,
+        &[
+            "classes",
+            "cursor",
+            "limit",
+            "max_bytes",
+            "project_id",
+            "retention",
+            "view",
+        ],
+        &["project_id", "view"],
+    );
+    let record = argument_definition(work, &variants[1]);
+    assert_closed_arguments(
+        record,
+        &["cursor", "limit", "max_bytes", "ref", "view"],
+        &["ref"],
+    );
+    assert_closed_arguments(
+        argument_definition(work, &record["properties"]["ref"]),
+        &["class", "id"],
+        &["class", "id"],
+    );
+
+    let trail = schema("trail_query");
+    assert_closed_arguments(
+        trail,
+        &[
+            "capture",
+            "cursor",
+            "kinds",
+            "limit",
+            "max_bytes",
+            "path",
+            "recording_index",
+            "session",
+            "since",
+            "since_seq",
+            "until",
+        ],
+        &[],
+    );
+    let path = trail["properties"]["path"]["anyOf"]
+        .as_array()
+        .expect("optional trail path");
+    assert_eq!(path.len(), 2);
+    let reference = path
+        .iter()
+        .find(|item| item.get("$ref").is_some())
+        .expect("trail path reference");
+    assert_closed_arguments(
+        argument_definition(trail, reference),
+        &["source_relative_path", "source_root_id"],
+        &["source_relative_path", "source_root_id"],
+    );
+}
+
 #[test]
 fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
     let base = tempfile::tempdir().unwrap();
@@ -75,6 +195,7 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .collect();
     observed_additions.sort_unstable();
     assert_eq!(observed_additions, native_additions);
+    assert_native_addition_arguments(tools);
     common::assert_unified_mcp_catalog_names(&original_roster);
     let mut canonical = airk_mcp::unified::tools();
     canonical.extend(airk_mcp::workbench_reads::tools());
