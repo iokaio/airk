@@ -288,6 +288,20 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         self.assertEqual(exclusions[-6:], ["temp/", "**/.airk/", "**/target/", "**/.env*", "**/*.pem", "**/*.key"])
         self.assertEqual(set(exclusions[1:-6]), {parent + "/**" for parent in expected_parents})
 
+    def test_gte_catalog_licence_and_reference_sources_exist_in_container_roster(self):
+        parent = "scripts/workbench-scoring/"
+        expected = {
+            "LICENSE-Apache-2.0.txt", "NOTICE.md", "gte-catalog.json",
+            "gte-panel-fp32.json", "gte-panel-int8.json", "gte-panel-tensors.json",
+            "gte-panel.tsv", "gte-reference.json",
+        }
+        manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
+        admitted = {name.removeprefix(parent) for name in manifest["files"] if name.startswith(parent)}
+        self.assertEqual(admitted, expected)
+        for name in expected:
+            with self.subTest(source=name):
+                self.assertTrue((ROOT / parent / name).is_file())
+
     def test_admin_relative_imports_are_copied_and_covered_by_the_runtime_source_seal(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
         needed = relative_frontend_inputs(ROOT)
