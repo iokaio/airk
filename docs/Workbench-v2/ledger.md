@@ -1480,3 +1480,73 @@ in 8.677 seconds. The real test extracted the six pinned inert members
 from the installer EXE and verified that omitting the notice made
 compilation fail with no EXE. Directory junction tests exercised both the
 model directory and an ancestor. The fixture ran no setup executable.
+
+### GTE-S2 Decision 75 and private Windows verification
+
+The packaging stack was rebased onto scorer commit `a3b02b774`. Earlier
+packaging review defects are closed. The five Docker reference sources are
+present, and exact GTE roster and Docker COPY/ignore parity tests passed.
+The remaining Admin import and native fixture coverage failures and the
+separate `tool_names.py` smoke import also reproduced on
+`tylerje/wb-integ` at `ef7557ea4`. The clean-tests seat reports a
+correction at `49b7ad197` for integration.
+
+Decision 75 is in scorer-base commit `9b80aafed`, cherry-picked from
+GTE-S2 `1c4151bf5`. The native and editor record readers reject the former
+flat portable executable paths. Packaging commit `3a5f55082` places the
+Windows and Linux gte files beside `runtime/`. The archive root carries
+one native inventory for all placed files. The outer release manifest
+binds both the portable manifest and the I4 inventory. Fixture and native
+placement commit `e59144e69` keeps the guarded caller checks on the nested
+native paths. Commit `bed83737d` adds explicit portable uninstall
+consent with Keep by default and preserves the installer-managed purge
+requirement. Security review of the revised placement and removal scope
+is pending.
+
+The verified Windows human was `TYAI\tdotn` with SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Rust `1.100.1` used the
+private `target/gte-i4-windows` target with incremental compilation.
+The original guarded fixture lane passed nine selected Windows tests and
+the feature-free lane passed both shipping argument-refusal tests. The
+shipping normal/build Cargo graph with `airk-cli/local-inference` had
+zero `test-i4-fixture` edges. After the Decision 75 changes, scoped
+all-target Clippy passed in 104 seconds and Nextest passed all 14 selected
+Core, IPC, service and CLI tests with 1,978 filtered. The Cargo timing
+receipts are `cargo-timing-20261205T160249142Z-fa6926309d0b50b6.html` and
+`cargo-timing-20261205T160436575Z-fa6926309d0b50b6.html`. The 41-case
+portable, Windows packaging and split-receipt run passed 40 with the
+previously exercised real Inno case skipped when the compiler fixture
+was absent.
+
+On `252d0ecf6`, the exact release command
+`python -B scripts/package-workbench-model.py --verify-portable-runtime temp/gte-probe-d75`
+passed on Windows. Its source image was the scorer seat's private
+`a3b02b774` probe binary, SHA-256
+`a31bd0b42b45436590da95eed858c889e8b7b5b52d11f5794884bfa5089f06ad`.
+Both its portable and installer-shaped copy used the authenticated six
+files and matched the compiled catalog SHA-256
+`cf48ac88ad9c15d69e5671a93e33a59c8ebb1c1b7ff34166312c5543ab163260`.
+CPU logit was `3.27062726020813` in both cases, equal to the frozen
+reference. Tolerance passed, with peak resident bytes `414789632` and
+`414720000` respectively. The local probe copies were removed after
+checking the retained model cache and executable. Free C: bytes rose
+from `522799771648` to `523593080832` across cleanup. This probe used no
+installed service or release signing.
+
+A second Clippy and Nextest run on `252d0ecf6` passed in 53.42 seconds
+and 50.29 seconds of build time, respectively. Nextest passed the same
+14 checks, including the independent model-member substitution, with
+1,978 filtered. Its timings are
+`cargo-timing-20261205T161056646Z-fa6926309d0b50b6.html` and
+`cargo-timing-20261205T161152809Z-fa6926309d0b50b6.html`. The combined
+114-case Python lane ran in 92.285 seconds with seven skips and four
+errors from the upstream Help check for deleted scorer operations.
+Repository validation stopped earlier at the deleted Qwen source link
+in the scorer contract. The surfaces stack carries the owning edits.
+
+The signed private Windows journey still needs the reviewed integrated
+pair and matching VSIX. Expansion, setup, startup, a canonical reranked
+Search result, replacement against kept roots, keep-data removal and
+explicit purge remain separate live acceptance checks. Final signed
+artifact sizes and installed macOS/Linux qualification remain open.
+Nothing was published.
