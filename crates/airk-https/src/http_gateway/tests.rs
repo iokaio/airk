@@ -1805,7 +1805,8 @@ async fn workbench_help_resolves_a_frozen_guide_without_project_on_mcp() -> anyh
 }
 
 /// Public MCP refuses the retired Answer name before dispatch. A supported
-/// read with a progress token completes without an Answer heartbeat.
+/// read accepts a progress token and returns its full result without progress
+/// notifications.
 #[tokio::test(start_paused = true)]
 async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> anyhow::Result<()> {
     let mut f = fixture(57441)?;
@@ -1878,7 +1879,27 @@ async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> 
             assert!(text.contains("UNKNOWN_TOOL"), "{text}");
         } else {
             assert!(started.elapsed() >= Duration::from_secs(2));
-            assert!(text.contains(r#""tool":"find_code""#), "{text}");
+            let data = text
+                .lines()
+                .find_map(|line| line.strip_prefix("data:"))
+                .context("offered read SSE result")?;
+            let result: serde_json::Value = serde_json::from_str(data)?;
+            assert_eq!(
+                result,
+                serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [],
+                        "structuredContent": {
+                            "tool": "airk_find_code",
+                            "args": {"hold_seconds": 2, "response_mode": "terse"},
+                            "future": {"retained": true}
+                        },
+                        "isError": false
+                    }
+                })
+            );
         }
         assert!(!text.contains("notifications/progress"), "{text}");
     }
