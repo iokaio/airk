@@ -41,10 +41,7 @@ def fetcher(base):
 
 def verify(release_dir,fetch=None,base='https://airk.ioka.io'):
     record=json.loads((release_dir/'release.json').read_text(encoding='utf-8'))
-    if site.optional.current(record["package_version"]):
-        site.optional.validate_release(record, site.optional.projection(record["tag"]))
-    else:
-        site.publication.validate_release(record)
+    site.publication.validate_release(record)
     version,channel=record['package_version'],record['channel']
     name=f'airk-{version}.vsix';archive=release_dir/name
     encoded=site.help_from_vsix(archive,{'size':archive.stat().st_size,'digest':'sha256:'+record['assets'][name]},version)
