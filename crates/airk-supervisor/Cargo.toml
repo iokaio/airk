@@ -35,20 +35,14 @@ anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "sync"] }
 tempfile.workspace = true
 sha2.workspace = true
-ring.workspace = true
 schemars = "1.2.2"
-subtle.workspace = true
-time.workspace = true
 bytes.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
-hyper-util.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
@@ -57,7 +51,6 @@ airk-endpoint = { workspace = true, features = ["test-support"] }
 airk-inference = { workspace = true, features = ["test-support"] }
 airk-catalog-control = { workspace = true, features = ["test-support"] }
 airk-installer = { workspace = true, features = ["test-support"] }
-hyper = { workspace = true, features = ["client"] }
 airk-ingest.workspace = true
 rusqlite.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }

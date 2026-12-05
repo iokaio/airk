@@ -639,7 +639,7 @@ impl WriterLock {
     }
     pub(crate) fn invalidate_census_before_mutation(&self) -> Result<()> {
         self.census_mutations
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::AcqRel,
                 std::sync::atomic::Ordering::Acquire,
                 |epoch| epoch.checked_add(1),

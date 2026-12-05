@@ -412,10 +412,13 @@ mod native {
         }
         pub(crate) fn in_process(&self) -> bool {
             #[cfg(any(test, feature = "test-support"))]
-            if self.legacy.is_some() {
-                return false;
+            {
+                self.legacy.is_none()
             }
-            true
+            #[cfg(not(any(test, feature = "test-support")))]
+            {
+                true
+            }
         }
         pub fn process_id(&self) -> Option<u32> {
             #[cfg(any(test, feature = "test-support"))]

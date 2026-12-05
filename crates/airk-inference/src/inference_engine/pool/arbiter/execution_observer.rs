@@ -156,7 +156,7 @@ impl Observer {
         let _ = self
             .0
             .dropped
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 Some(value.saturating_add(1))
             });
     }

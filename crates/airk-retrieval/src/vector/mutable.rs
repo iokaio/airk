@@ -485,7 +485,7 @@ impl OperationContext {
     fn consume(&self) -> Result<()> {
         if self
             .reads
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |prior| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |prior| {
                 (prior < self.limit).then_some(prior + 1)
             })
             .is_err()

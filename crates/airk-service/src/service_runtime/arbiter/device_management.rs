@@ -3019,17 +3019,10 @@ fn cancel_continuations<T>(
 
 #[cfg(feature = "local-inference")]
 fn prework_device_failure(error: &anyhow::Error) -> bool {
-    if runtime::is_native_device_failure(error) {
-        return true;
-    }
+    let failed = runtime::is_native_device_failure(error);
     #[cfg(feature = "gpu-cuda")]
-    {
-        runtime::cuda::is_device_eligibility_failure(error)
-    }
-    #[cfg(not(feature = "gpu-cuda"))]
-    {
-        false
-    }
+    let failed = failed || runtime::cuda::is_device_eligibility_failure(error);
+    failed
 }
 
 #[cfg(feature = "local-inference")]

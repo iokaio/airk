@@ -16,7 +16,7 @@ pub(crate) struct SessionLease;
 impl SessionLease {
     pub(super) fn acquire() -> Result<Self> {
         USERS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |users| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |users| {
                 if users & CLOSING != 0 {
                     None
                 } else {

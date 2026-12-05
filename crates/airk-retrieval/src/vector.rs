@@ -716,7 +716,7 @@ mod tests {
             2,
             Arc::new(move |bytes| {
                 counter
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |prior| {
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |prior| {
                         prior
                             .checked_add(bytes)
                             .filter(|next| *next <= initial_bytes)

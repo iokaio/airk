@@ -111,7 +111,7 @@ impl airk_supervisor::source_supervisor::MissingSourceReporter for MissingReport
         };
         if self
             .missing
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 32).then_some(n + 1)
             })
             .is_err()

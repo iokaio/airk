@@ -53,7 +53,6 @@ tempfile.workspace = true
 sha2.workspace = true
 ring.workspace = true
 schemars = "1.2.2"
-subtle.workspace = true
 time.workspace = true
 bytes.workspace = true
 http.workspace = true

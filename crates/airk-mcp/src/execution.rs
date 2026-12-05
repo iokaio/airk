@@ -179,7 +179,7 @@ impl Admission {
         let queued = self
             .0
             .queued
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < MAX_QUEUED_REQUESTS).then_some(n + 1)
             });
         if queued.is_ok() {

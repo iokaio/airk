@@ -52,7 +52,7 @@ fn failure(code: &str) -> ControlResponse {
     ControlResponse::Failure { code: code.into() }
 }
 fn cancel(phase: &AtomicU8) {
-    let _ = phase.fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+    let _ = phase.try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
         Some(if state == 0 || state == 2 { 2 } else { 3 })
     });
 }

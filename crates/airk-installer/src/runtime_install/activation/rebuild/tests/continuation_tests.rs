@@ -73,14 +73,9 @@ fn completed_continuation_fixture(
         prepare_index(&root, &mut journal, position, &mut registry)?;
     }
     let completed_count = if complete_second { 2 } else { 1 };
-    for position in 0..completed_count {
-        let binding = journal.indexes[position]
-            .request
-            .as_ref()
-            .unwrap()
-            .registration
-            .binding;
-        let id = journal.indexes[position].job.unwrap();
+    for index in &journal.indexes[..completed_count] {
+        let binding = index.request.as_ref().unwrap().registration.binding;
+        let id = index.job.unwrap();
         let mut worker = ProjectLease::acquire(&control, binding)?;
         registry.admit_worker(&mut worker)?;
         assert_eq!(registry.claim_job(&worker)?.unwrap().id, id);

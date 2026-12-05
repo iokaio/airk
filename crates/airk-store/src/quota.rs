@@ -1258,7 +1258,7 @@ impl Reservation {
         }
         self.0
             .charged
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |prior| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |prior| {
                 prior
                     .checked_add(bytes)
                     .filter(|next| *next <= self.0.limit)

@@ -399,7 +399,7 @@ impl StatusOwner {
     pub(crate) fn invalidate(&self) {
         if self
             .epoch
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
                 value.checked_add(1)
             })
             .is_err()

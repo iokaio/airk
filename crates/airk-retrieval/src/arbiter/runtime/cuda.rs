@@ -596,7 +596,7 @@ impl CudaRuntime {
             );
         }
         let epoch = NEXT_EPOCH
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
             .map_err(|_| anyhow::anyhow!("GPU capability epoch exhausted"))?;
         let device = Arc::new(CudaDevice {
             runtime: self.clone(),

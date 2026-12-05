@@ -649,17 +649,10 @@ impl Handle {
     /// Native observation only; false alone is never a completion permit.
     /// Fault recording additionally requires an actual returned typed outcome.
     pub fn unknown_device_work(&self) -> bool {
-        if self.0.unsettled.load(Ordering::Acquire) {
-            return true;
-        }
+        let unsettled = self.0.unsettled.load(Ordering::Acquire);
         #[cfg(feature = "gpu-cuda")]
-        {
-            airk_retrieval::arbiter::runtime::cuda::process_poisoned()
-        }
-        #[cfg(not(feature = "gpu-cuda"))]
-        {
-            false
-        }
+        let unsettled = unsettled || airk_retrieval::arbiter::runtime::cuda::process_poisoned();
+        unsettled
     }
     pub fn resident_eligibilities(&self) -> Result<BTreeMap<Stage, ResidentEligibility>> {
         let queue = self

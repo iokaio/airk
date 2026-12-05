@@ -340,6 +340,10 @@ impl ProtectedIgnore {
         }
         // AIRK custom rules outrank .ignore, which outranks Git rules. Within a
         // family the nearest directory wins, including explicit negation.
+        #[expect(
+            clippy::needless_range_loop,
+            reason = "each precedence level selects the same rule family across all ancestors"
+        )]
         for family in 0..4 {
             for parent in &parents {
                 match self.directories[parent][family].matched(&path, is_dir) {

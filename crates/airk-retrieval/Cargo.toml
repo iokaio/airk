@@ -26,7 +26,6 @@ futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
 ort = { workspace = true, optional = true }
 half = { version = "=2.7.1", default-features = false, features = ["std"], optional = true }
 tokenizers = { workspace = true, optional = true }
@@ -34,6 +33,7 @@ tokenizers = { workspace = true, optional = true }
 # Actual service-lease ownership for native component qualification only.
 [dev-dependencies]
 airk-store.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
 libc = { workspace = true, optional = true }
