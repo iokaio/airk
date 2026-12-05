@@ -42,7 +42,8 @@ def main():
     admin_inventory = json.loads(args.admin_inventory.read_text(encoding="utf-8"))
     admin_block = builder.load_script("build-admin-assets").block_from_inventory(admin_inventory)
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
-    features = builder.PAIR_FEATURES + ",airk-cli/test-i4-fixture"
+    # The CLI is only a dev-dependency of airk-cli. Enable its feature on the CLI build root.
+    features = builder.PAIR_FEATURES + ",airk-cli/test-i4-fixture,airkctl/test-i4-fixture"
     builder.check_lightweight_dependencies(unified=True, features=features)
     builder.load_script("int8-policy").catalog()
     source = builder.source_identity()
@@ -50,6 +51,14 @@ def main():
     with builder.runtime_staging(destination, args.staging_parent) as staging:
         for binary in builder.cargo_pair("debug", features=features):
             shutil.copy2(binary, staging / binary.name)
+        # Clap exits at --version before fixture admission or any profile lookup.
+        cli = staging / "airk.exe"
+        result = subprocess.run(
+            [str(cli), "--fixture-i4-root", str(staging / "absent"), "--version"],
+            check=True, capture_output=True, text=True, encoding="utf-8", timeout=10,
+        )
+        if result.stdout.strip() != f"airk {version}":
+            raise ValueError("Private CLI does not recognize the fixture selector")
         builder.qualify_staged_runtime(
             staging, version, "windows", "x86_64", "debug", source, static_inputs,
             admin_inventory, admin_block,
