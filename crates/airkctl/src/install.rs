@@ -149,6 +149,9 @@ pub fn with_runtime_fixture<R>(control: &Path, run: impl FnOnce() -> R) -> anyho
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub(crate) fn runtime_fixture_root(control: &Path) -> anyhow::Result<PathBuf> {
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        return airk_process::user_folders::checked_runtime_fixture_root(fixture.root(), control);
+    }
     RUNTIME_FIXTURE.with_borrow(|root| {
         let root = root
             .as_ref()

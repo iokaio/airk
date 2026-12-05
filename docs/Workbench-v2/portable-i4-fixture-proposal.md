@@ -47,10 +47,11 @@ under the existing Windows, debug-build and `test-i4-fixture` gates.
    identity and one Search result with an observed successful INT8
    rerank. Use private source fixtures and local inference.
 3. Stop and settle the owned service before replacement. Exercise the
-   Workbench clean break and preserve a keep-data receipt. Use a second
-   verified archive and fresh approved roots when the native owner
-   requires them. Show the changed install ID, empty catalog before
-   indexing and the source fixture's unchanged bytes.
+   Workbench clean break with the current CLI's explicit purge consent.
+   Preserve the receipt and use the second verified archive only after
+   the first removal settles. Show the changed install ID, empty catalog
+   before indexing and the source fixture's unchanged bytes. Record the
+   keep-data case as unexercised while the CLI requires purge.
 4. Remove the successor through native uninstall and verify its processes,
    program and pointer settle. Use a distinct explicit purge case to
    verify consent and retain the source fixture.
@@ -60,4 +61,12 @@ under the existing Windows, debug-build and `test-i4-fixture` gates.
    recovery files on unknown outcomes. Report each unexercised case
    separately from a pass.
 
-The signed integrated native pair and guarded setup admission are pending.
+The guarded admission requires a debug Windows client and service with
+`test-i4-fixture`, both approved by C10. The harness stamps its fresh
+root with `airk_ipc::portable_fixture::mark` before creating private
+`install-pointer`, `program`, `recovery` and `driver` directories. Setup
+and start use the installed signed client. Before uninstall, the harness
+places a byte-identical signed client at `driver/airk.exe` and invokes it
+with the same fixture selector. This lets the native removal child
+observe its living launcher without keeping the program copy open.
+The integrated signed pair and completed journey remain pending.

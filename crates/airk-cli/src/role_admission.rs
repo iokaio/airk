@@ -44,6 +44,12 @@ pub enum RoleRequest {
         runtime_dir: PathBuf,
         nonce: Incarnation,
     },
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    PortableFixtureDetached {
+        runtime_dir: PathBuf,
+        nonce: Incarnation,
+        root: PathBuf,
+    },
     /// Phase 4: the service in the foreground on an explicit control root,
     /// for development, tests and an external supervisor (was `airk serve`).
     ServiceForeground {
@@ -63,6 +69,11 @@ pub enum RoleRequest {
     },
     /// Phase 7 (U33): run one setup operation file (`setup_role`).
     Setup(crate::setup_role::SetupRequest),
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    PortableFixtureSetup {
+        request: crate::setup_role::SetupRequest,
+        root: PathBuf,
+    },
     /// Phase 7: the login registration's entry (`setup_role::serve_login`).
     ServiceLogin {
         install_id: Incarnation,
@@ -91,6 +102,8 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
         .context("role_admission_refused: a private role name is required")?;
     match name {
         "service-detached" => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            let mut fixture_root = None;
             let mut runtime_dir = None;
             let mut nonce = None;
             let mut rest = arguments[1..].iter();
@@ -101,6 +114,10 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 match flag.to_str() {
                     Some("--runtime-dir") if runtime_dir.is_none() => {
                         runtime_dir = Some(PathBuf::from(value));
+                    }
+                    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                    Some("--fixture-i4-root") if fixture_root.is_none() => {
+                        fixture_root = Some(PathBuf::from(value));
                     }
                     Some("--start-request") if nonce.is_none() => {
                         let value = value
@@ -121,10 +138,20 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 runtime_dir.is_absolute(),
                 "role_admission_refused: --runtime-dir must be absolute"
             );
-            Ok(RoleRequest::ServiceDetached {
-                runtime_dir,
-                nonce: nonce.context("role_admission_refused: --start-request is required")?,
-            })
+            let nonce = nonce.context("role_admission_refused: --start-request is required")?;
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(root) = fixture_root {
+                ensure!(
+                    root.is_absolute(),
+                    "role_admission_refused: fixture root must be absolute"
+                );
+                return Ok(RoleRequest::PortableFixtureDetached {
+                    runtime_dir,
+                    nonce,
+                    root,
+                });
+            }
+            Ok(RoleRequest::ServiceDetached { runtime_dir, nonce })
         }
         "service-foreground" => {
             let mut runtime_dir = None;
@@ -213,6 +240,8 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
             })
         }
         "setup" => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            let mut fixture_root = None;
             let mut operation = None;
             let mut mode = None;
             let mut wrapper_script = None;
@@ -226,6 +255,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                         operation = Some(PathBuf::from(
                             rest.next()
                                 .context("role_admission_refused: missing role argument value")?,
+                        ));
+                    }
+                    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                    Some("--fixture-i4-root") if fixture_root.is_none() => {
+                        fixture_root = Some(PathBuf::from(
+                            rest.next()
+                                .context("role_admission_refused: missing fixture root")?,
                         ));
                     }
                     Some("--recovery-field") if mode.is_none() => {
@@ -337,14 +373,23 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 operation.is_absolute(),
                 "role_admission_refused: --operation must be absolute"
             );
-            Ok(RoleRequest::Setup(crate::setup_role::SetupRequest {
+            let request = crate::setup_role::SetupRequest {
                 operation,
                 mode,
                 wrapper_script,
                 wrapper_silent,
                 cli_alias,
                 cli_alias_search_path,
-            }))
+            };
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if let Some(root) = fixture_root {
+                ensure!(
+                    root.is_absolute(),
+                    "role_admission_refused: fixture root must be absolute"
+                );
+                return Ok(RoleRequest::PortableFixtureSetup { request, root });
+            }
+            Ok(RoleRequest::Setup(request))
         }
         "service-login-current" => {
             ensure!(
@@ -474,22 +519,32 @@ fn now_unix_ms() -> Result<u64> {
     )?)
 }
 
+async fn run_detached(runtime_dir: &Path, nonce: Incarnation) -> Result<()> {
+    let mode = consume_start_request(runtime_dir, nonce, now_unix_ms()?)?;
+    // U89: the service uses the installed record's log location.
+    crate::service_locations::adopt_for_control(
+        runtime_dir,
+        crate::setup_role::installed_locations()?,
+    )?;
+    crate::service_runtime::serve_admitted(runtime_dir, mode).await
+}
+
 /// Run an admitted role.
 pub async fn run(request: RoleRequest) -> Result<()> {
     match request {
         RoleRequest::ServiceDetached { runtime_dir, nonce } => {
             #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
-            let mode = consume_start_request(&runtime_dir, nonce, now_unix_ms()?)?;
-            // U89: started for the installation whose state folder this is,
-            // the service uses the record's log location.
-            crate::service_locations::adopt_for_control(
-                &runtime_dir,
-                crate::setup_role::installed_locations()?,
-            )?;
-            // The saved Stop and any pending lifecycle record are settled once
-            // the service holds its single-instance lease (step 3b.1e-2).
-            crate::service_runtime::serve_admitted(&runtime_dir, mode).await
+            run_detached(&runtime_dir, nonce).await
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        RoleRequest::PortableFixtureDetached {
+            runtime_dir,
+            nonce,
+            root,
+        } => {
+            crate::setup_role::portable_fixture::admit_runtime(&root, &runtime_dir)?;
+            run_detached(&runtime_dir, nonce).await
         }
         RoleRequest::ServiceForeground {
             runtime_dir,
@@ -541,6 +596,10 @@ pub async fn run(request: RoleRequest) -> Result<()> {
             crate::service_logs::record_client_error(&runtime_dir, &operation, &input)
         }
         RoleRequest::Setup(request) => crate::setup_role::run(request).await,
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        RoleRequest::PortableFixtureSetup { request, root } => {
+            crate::setup_role::portable_fixture::run(&root, request).await
+        }
         RoleRequest::ServiceLoginCurrent => crate::setup_role::serve_login_current().await,
         RoleRequest::ServiceLoginControl {
             install_id,

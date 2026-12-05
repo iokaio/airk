@@ -68,6 +68,10 @@ fn locations(
     options: &Options,
     existing: Option<&airk_core::install_record::setup_recovery::InstallationImage>,
 ) -> Result<Locations> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        return Ok(fixture.locations());
+    }
     #[cfg(unix)]
     let home = airk_process::user_folders::home()?;
     #[cfg(windows)]
@@ -356,9 +360,14 @@ fn invoke_plan(airk: &Path, operation: &Path) -> Result<()> {
     let operation = operation
         .to_str()
         .context("private operation path is not UTF-8")?;
-    let args = ["__airk_role", "setup", "--operation", operation, "--plan"];
+    let invocation = airk_process::bounded_command::Invocation::new(
+        airk,
+        &["__airk_role", "setup", "--operation", operation, "--plan"],
+    );
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let invocation = crate::uninstall::recovery_child::attach_fixture(invocation);
     let output = airk_process::bounded_command::execute_with_timeout(
-        &airk_process::bounded_command::Invocation::new(airk, &args),
+        &invocation,
         std::time::Duration::from_millis(MAX_SETUP_OPERATION_LIFETIME_MS),
     )?;
     ensure!(
@@ -656,6 +665,10 @@ fn resume(
         path.is_absolute(),
         "--resume must name an absolute original private operation"
     );
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let _operation_pin = airk_ipc::portable_fixture::selected()
+        .map(|fixture| fixture.pin_operation(path))
+        .transpose()?;
     let folder = OpenedDirectory::open(path.parent().context("operation parent missing")?)?;
     airk_ipc::endpoint::require_private_directory_handle(folder.as_file())?;
     let raw = airk_ipc::private_record::read_private_at(
@@ -668,6 +681,10 @@ fn resume(
     .context("original private operation is missing")?;
     let preview: SetupOperation = serde_json::from_slice(&raw)?;
     let preview = decode_original(&raw, preview.created_unix_ms, None)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        fixture.require_operation(path, &preview)?;
+    }
     *original = Some(preview.clone());
     let pointer = install::pointer_path()?;
     let authority = OpenedDirectory::open(pointer.parent().context("pointer parent missing")?)?;
@@ -683,6 +700,10 @@ fn resume(
     .transpose()?;
     let mut pins = Vec::new();
     if let Some(owner) = &active {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+            fixture.require_active(owner)?;
+        }
         *effects_possible = true;
         let selected = observe_locations(&owner.operation.locations, &mut pins)?;
         let prior = match &owner.target {

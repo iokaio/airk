@@ -115,12 +115,22 @@ fn write_operation(folder: &Path, operation: &SetupOperation) -> Result<PathBuf,
 /// Start the verified `airk` as the `setup` role, detached, inheriting no
 /// handles and no terminal (`airk_process::detached`).
 fn spawn_setup(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return recovery_child::fixture_removal(airk, operation);
+    }
     recovery_child::launch(airk, operation).map(|child| child.id())
 }
 
 /// Hand the uninstall of the verified installation to setup and return what
 /// was started.
 pub fn launch(verified: &Verified) -> Result<Value, ErrorLine> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        fixture
+            .require_record(&verified.record)
+            .map_err(|error| failed(format!("{error:#}")))?;
+    }
     let program = PathBuf::from(&verified.pointer.program);
     let program_pin = airk_process::directory::OpenedDirectory::open(&program)
         .map_err(|error| failed(format!("program directory: {error}")))?;
@@ -144,9 +154,7 @@ pub fn launch(verified: &Verified) -> Result<Value, ErrorLine> {
     getrandom::fill(&mut nonce).map_err(|error| failed(format!("operation id: {error}")))?;
     let operation_id = Incarnation::from_bytes(nonce);
     let operation = operation(verified, operation_id, inventory_digest, now_unix_ms());
-    let temporary = std::env::temp_dir()
-        .canonicalize()
-        .map_err(|error| failed(format!("recovery parent: {error}")))?;
+    let temporary = recovery_parent()?;
     if temporary.starts_with(
         program
             .canonicalize()
@@ -296,6 +304,16 @@ fn recovery_unknown(line: ErrorLine, operation: &Path) -> ErrorLine {
     result
 }
 
+fn recovery_parent() -> Result<PathBuf, ErrorLine> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        return Ok(fixture.recovery());
+    }
+    std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| failed(format!("recovery parent: {error}")))
+}
+
 fn admit_removal(
     airk: &Path,
     path: &Path,
@@ -315,6 +333,8 @@ fn admit_removal(
             "--admit-removal",
         ],
     );
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let invocation = recovery_child::attach_fixture(invocation);
     let output = airk_process::bounded_command::execute(&invocation)
         .map_err(|error| failed(format!("native admission unproven: {error:#}")))?;
     if !output.success {

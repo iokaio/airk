@@ -101,6 +101,9 @@ struct Cli {
     /// Result and error format: json writes one JSON document or error line.
     #[arg(long, global = true, value_parser = ["json", "text"], default_value = "text")]
     output: String,
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    #[arg(long, global = true, hide = true)]
+    fixture_i4_root: Option<PathBuf>,
     /// The AIRK service's control directory.
     #[arg(long, global = true)]
     service_runtime_dir: Option<PathBuf>,
@@ -3527,6 +3530,13 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 Ok(verified) => verified,
                 Err(code) => return code,
             };
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            if airk_ipc::portable_fixture::selected().is_some() {
+                return match crate::uninstall::launch(&verified) {
+                    Ok(value) => json_line(cx, &value),
+                    Err(line) => fail(cx, &line),
+                };
+            }
             // AIRK's hook entries in every client go with the installation (decision A7); a refusal
             // to edit is reported and does not stop the uninstall.
             let control = PathBuf::from(&verified.record.locations.state);
@@ -3908,6 +3918,21 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     } else {
         Output::Text
     };
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let cli = match portable_fixture::admit(cli, native_owner) {
+        Ok(cli) => cli,
+        Err(error) => {
+            return fail(
+                &mut cx,
+                &ErrorLine::new(
+                    ExitClass::Refused,
+                    "portable_fixture_refused",
+                    false,
+                    &format!("{error:#}"),
+                ),
+            );
+        }
+    };
     let selection = Selection {
         control: cli.service_runtime_dir,
         project: cli.service_project,
@@ -3970,6 +3995,8 @@ mod case;
 pub(crate) mod feedback;
 mod library;
 mod online_admission;
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+mod portable_fixture;
 pub mod session;
 mod shell;
 mod storage;

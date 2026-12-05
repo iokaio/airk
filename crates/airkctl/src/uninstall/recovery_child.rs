@@ -24,6 +24,35 @@ impl RecoveryChild {
     }
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(crate) fn attach_fixture(
+    mut invocation: airk_process::bounded_command::Invocation,
+) -> airk_process::bounded_command::Invocation {
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        invocation.args.extend([
+            "--fixture-i4-root".into(),
+            fixture.root().to_string_lossy().into_owned(),
+        ]);
+    }
+    invocation
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(crate) fn fixture_removal(airk: &Path, operation: &Path) -> Result<u32, ErrorLine> {
+    let mut child = launch(airk, operation)?;
+    let waited = child.child.wait_timeout(std::time::Duration::from_millis(
+        airk_core::install_record::MAX_SETUP_OPERATION_LIFETIME_MS,
+    ));
+    match waited {
+        Ok(Some(status)) if status.success() => Ok(child.id()),
+        Ok(Some(status)) => Err(failed(format!("fixture removal failed: {status}"))),
+        Ok(None) => Err(failed(
+            "fixture removal is pending; preserve its original operation",
+        )),
+        Err(error) => Err(failed(format!("fixture removal observation: {error}"))),
+    }
+}
+
 pub(crate) fn launch(airk: &Path, operation: &Path) -> Result<RecoveryChild, ErrorLine> {
     let arguments: Vec<std::ffi::OsString> = vec![
         "__airk_role".into(),
@@ -31,6 +60,17 @@ pub(crate) fn launch(airk: &Path, operation: &Path) -> Result<RecoveryChild, Err
         "--operation".into(),
         operation.into(),
     ];
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let arguments = if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        let mut arguments = arguments;
+        arguments.extend([
+            "--fixture-i4-root".into(),
+            fixture.root().as_os_str().into(),
+        ]);
+        arguments
+    } else {
+        arguments
+    };
     #[cfg(windows)]
     let child = airk_process::detached::spawn_detached(airk, &arguments);
     #[cfg(unix)]

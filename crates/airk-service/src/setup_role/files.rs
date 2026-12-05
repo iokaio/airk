@@ -230,7 +230,13 @@ fn read_record(pointer: &InstallPointer, detect_predecessor: bool) -> Result<Ins
             Err(refusal)
         }
     });
-    record.map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))
+    let record =
+        record.map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        fixture.require_record(&record)?;
+    }
+    Ok(record)
 }
 
 /// Write the pointer last, atomically (temporary file, rename, folder sync).

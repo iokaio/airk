@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+#[test]
+fn production_cli_refuses_portable_fixture_selector() {
+    let root = if cfg!(windows) {
+        "C:/private-i4"
+    } else {
+        "/private-i4"
+    };
+    let error = Cli::try_parse_from(["airk", "--fixture-i4-root", root, "service", "status"])
+        .err()
+        .expect("production parser accepted a fixture selector");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
 #[test]
 fn startup_failure_uses_i2_without_constructing_the_parser() {
     for output in ["json", "text"] {

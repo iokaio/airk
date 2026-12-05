@@ -708,3 +708,21 @@ admitted control path must be the fixture's exact `state/control` directory.
 Pointer lookup uses the fixture's `install-pointer/current.json`, and a fixture
 record can name only its own program directory. The test checks the foreground
 process's recorded pointer class and retains stderr from detached starts.
+
+### Signed portable journey
+
+The Windows debug `test-i4-fixture` selector binds a disposable, owner-private
+root and a marker tied to its native directory identity. The CLI and each
+setup, removal or start child check the fixture independently before choosing
+the pointer. The child obtains the actual launching client image through a
+retained native process handle. The approved Windows signature policy applies
+to the launcher, service and program client. Removal uses a byte-identical
+signed client copy outside the program directory so the original images can
+exit and be removed while the launcher remains available for admission.
+
+The scoped transaction uses the production operation, inventory, signature,
+receipt, lock and recovery adapters. Only the fixed fixture roots and
+portable installer class are admitted. PATH probing, login startup, real
+registry or installer registration work, and predecessor retirement are
+outside the fixture boundary. Normal targets and release builds have no
+fixture selector. [Windows fixture design](../../../../docs/Workbench-v2/portable-i4-fixture-proposal.md)

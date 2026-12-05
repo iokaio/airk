@@ -5,8 +5,8 @@ use super::{Installed, files, plan};
 use airk_core::{
     identity::Incarnation,
     install_record::{
-        Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, RECORD_FILE,
-        SetupOperation, SetupReceipt, canonical,
+        Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, RECORD_FILE, SetupOperation, SetupReceipt,
+        canonical,
         setup_recovery::{
             InstallationImage, MAX_RECOVERY_BYTES, PublicationPosition, PublicationReceipt,
             RetainedRoots, RootIdentity, RootObservation,
@@ -26,6 +26,15 @@ use std::{
 
 const ACTIVE_FILE: &str = "active-setup.json";
 
+fn validate_active(active: &ActiveSetup) -> Result<()> {
+    active.validate().map_err(refusal)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        fixture.require_active(active)?;
+    }
+    Ok(())
+}
+
 /// Original admission survives a crash before the first main receipt write.
 /// This grants no effects; full live-root/custody checks follow under the lock.
 pub(super) fn admission_time(
@@ -38,7 +47,7 @@ pub(super) fn admission_time(
         return Ok(None);
     };
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    active.validate().map_err(refusal)?;
+    validate_active(&active)?;
     ensure!(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
@@ -95,7 +104,7 @@ pub(super) fn abandoned_owner(
         return Ok(None);
     };
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    active.validate().map_err(refusal)?;
+    validate_active(&active)?;
     ensure!(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
@@ -198,7 +207,7 @@ pub(super) fn startup_allowed(pointer: &Path, control: &Path) -> Result<bool> {
         return Ok(false);
     };
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    active.validate().map_err(refusal)?;
+    validate_active(&active)?;
     ensure!(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
@@ -351,7 +360,7 @@ pub(super) fn owns_control(pointer: &Path, control: &Path) -> Result<Option<bool
         return Ok(None);
     };
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    active.validate().map_err(refusal)?;
+    validate_active(&active)?;
     ensure!(
         canonical(&active) == bytes,
         "setup_owner_refused: noncanonical active owner"
@@ -409,7 +418,7 @@ impl Owner {
             return Ok(None);
         };
         let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-        active.validate().map_err(refusal)?;
+        validate_active(&active)?;
         ensure!(
             canonical(&active) == bytes,
             "setup_owner_refused: noncanonical active owner"
@@ -531,7 +540,7 @@ impl Owner {
             prior_roots,
             stage: Stage::Admitted,
         };
-        active.validate().map_err(refusal)?;
+        validate_active(&active)?;
         let owner = Self {
             active,
             authority,
@@ -590,6 +599,10 @@ impl Owner {
     }
 
     pub fn revalidate(&mut self) -> Result<()> {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+            fixture.require_active(&self.active)?;
+        }
         self.require_current_authority()?;
         let mut held = Vec::new();
         let selected = snapshot(&self.active.operation.locations, &mut held)?;
@@ -1092,7 +1105,7 @@ pub(super) fn ordinary_management_allowed(pointer: &Path) -> Result<()> {
         return Ok(());
     };
     let active: ActiveSetup = serde_json::from_slice(&bytes)?;
-    active.validate().map_err(refusal)?;
+    validate_active(&active)?;
     ensure!(
         canonical(&active) == bytes && active.stage == Stage::Settled,
         "installation_in_progress: unsettled setup owns OS management"

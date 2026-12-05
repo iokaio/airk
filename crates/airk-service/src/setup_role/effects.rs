@@ -31,6 +31,15 @@ const SESSIONS: Duration = Duration::from_secs(15);
 /// roster, `user_paths`), both channels, both layout families, plus the
 /// pre-split Inno `standalone` folder and the fixed pointer folder.
 pub(crate) fn reserved_roots() -> Result<Vec<PathBuf>> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        return Ok(vec![
+            fixture.root().join("install-pointer"),
+            fixture.recovery(),
+            fixture.root().join("driver"),
+            fixture.source(),
+        ]);
+    }
     use airk_host::user_paths::{Channel, UserPaths};
     let mut roots = Vec::new();
     for channel in [Channel::Stable, Channel::Preview] {
@@ -94,6 +103,10 @@ pub(crate) struct Predecessor {
 /// The pre-split installation roots that exist (both channels, both layout
 /// families), each with its read-only replacement plan.
 pub(crate) fn predecessors(candidate: &str, operation: &str) -> Result<Vec<Predecessor>> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return Ok(Vec::new());
+    }
     let roots = airk_installer::runtime_install::predecessor_install_roots()?;
     Ok(roots
         .into_iter()
@@ -114,11 +127,20 @@ pub(crate) fn predecessors(candidate: &str, operation: &str) -> Result<Vec<Prede
 /// Items of the §9.3 roster this build finds but does not retire: reported,
 /// never removed (U14).
 pub(crate) fn unretired_items() -> Result<Vec<airk_core::install_record::Leftover>> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return Ok(Vec::new());
+    }
     super::predecessor_roster::unretired_items()
 }
 
 /// Retire one predecessor through the existing receipts-only replacement.
 pub(crate) fn retire(install: &Path, candidate: &str, operation: &str) -> Result<Value> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    ensure!(
+        airk_ipc::portable_fixture::selected().is_none(),
+        "portable I4 fixture refuses registry and predecessor retirement"
+    );
     airk_installer::runtime_install::replace_installation(install, candidate, Some(operation), None)
 }
 
@@ -127,6 +149,10 @@ pub(crate) fn retire(install: &Path, candidate: &str, operation: &str) -> Result
 /// again after setup retires it, so setup waits until it is updated or its
 /// editor is closed. An incomplete observation is reported, not ignored.
 pub(crate) fn old_extension_blocker(version: &str) -> Option<String> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return None;
+    }
     let audit =
         airk_installer::legacy_processes::audit_where(&super::plan::pre_split_extension_image);
     if !audit.complete {
@@ -343,6 +369,14 @@ pub(crate) fn register_login(
     operation: Option<&Path>,
 ) -> (airk_core::install_record::SetupPhase, &'static str, String) {
     use airk_core::install_record::SetupPhase;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if airk_ipc::portable_fixture::selected().is_some() {
+        return (
+            SetupPhase::LoginFailed,
+            "login_failed",
+            "portable I4 fixture refuses login startup".into(),
+        );
+    }
     if host == Host::Macos {
         return match super::mac_login::apply(airk, install_id, "register", operation) {
             Ok(airk_installer::service_manager::MacLoginState::Enabled) => (
@@ -421,6 +455,11 @@ pub(crate) fn unregister_login(
     install_id: Incarnation,
     operation: Option<&Path>,
 ) -> Result<&'static str> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    ensure!(
+        airk_ipc::portable_fixture::selected().is_none(),
+        "portable I4 fixture refuses login startup"
+    );
     if host == Host::Macos {
         return match super::mac_login::apply(airk, install_id, "unregister", operation)? {
             airk_installer::service_manager::MacLoginState::NotRegistered

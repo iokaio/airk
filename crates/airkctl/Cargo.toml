@@ -12,7 +12,7 @@ build = "../airk-cli/build.rs"
 
 [features]
 test-support = ["airk-process/test-i4-fixture"]
-test-i4-fixture = ["test-support"]
+test-i4-fixture = ["test-support", "airk-ipc/test-i4-fixture"]
 
 # Split plan U27: airkctl depends only on airk-core, airk-process and airk-ipc.
 # The edge gate (scripts/dev/boundary-exceptions.json) enforces the list.

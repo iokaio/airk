@@ -13,6 +13,8 @@ pub(crate) mod effects;
 mod files;
 mod inno;
 mod mac_login;
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub mod portable_fixture;
 mod predecessor_roster;
 mod recovery;
 mod shortcuts;
@@ -139,6 +141,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     // operation is fully decoded (schema, lifetime, locations) right after.
     let preview: SetupOperation = serde_json::from_slice(&bytes)
         .context("setup_operation_refused: install_file_malformed")?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = airk_ipc::portable_fixture::selected() {
+        fixture.require_operation(&request.operation, &preview)?;
+    }
     let state = PathBuf::from(&preview.locations.state);
     ensure!(
         state.is_absolute(),
@@ -246,6 +252,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         None if !plan::removes(operation.kind) => files::read_installation_for_placement()?,
         None => files::read_installation()?,
     };
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let (Some(fixture), Some(installed)) = (airk_ipc::portable_fixture::selected(), &existing) {
+        fixture.require_record(&installed.record)?;
+    }
     let (own_path, own_digest) = own_image()?;
     authorize_image(
         &operation,
@@ -1978,6 +1988,10 @@ impl Setup {
     }
 
     fn complete_alias(&mut self) -> Result<()> {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        if airk_ipc::portable_fixture::selected().is_some() {
+            return Ok(());
+        }
         if self.operation.options.skip_path_alias_check {
             return Ok(());
         }
@@ -2323,6 +2337,11 @@ impl LoginTarget {
 /// The installation whose `locations.state` is `control` (the serving
 /// service's control root), or `None` (no installation, or another one).
 pub(crate) fn login_target(control: &Path) -> Result<Option<LoginTarget>> {
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    ensure!(
+        airk_ipc::portable_fixture::selected().is_none(),
+        "portable I4 fixture refuses login startup"
+    );
     let Some(installed) = files::read_installation()? else {
         return Ok(None);
     };

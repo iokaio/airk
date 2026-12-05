@@ -144,6 +144,41 @@ fn service_detached_requires_its_authority_arguments() {
     );
 }
 
+#[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+#[test]
+fn production_private_roles_refuse_portable_fixture_selector() {
+    let root = if cfg!(windows) {
+        "C:/private-i4"
+    } else {
+        "/private-i4"
+    };
+    let nonce = nonce().to_string();
+    for arguments in [
+        vec![
+            "airksvc",
+            SELECTOR,
+            "setup",
+            "--operation",
+            root,
+            "--fixture-i4-root",
+            root,
+        ],
+        vec![
+            "airksvc",
+            SELECTOR,
+            "service-detached",
+            "--runtime-dir",
+            root,
+            "--start-request",
+            &nonce,
+            "--fixture-i4-root",
+            root,
+        ],
+    ] {
+        assert!(refusal(parse(&args(&arguments)).unwrap()).contains("unexpected role argument"));
+    }
+}
+
 #[test]
 fn a_valid_request_is_consumed_once_with_its_mode() -> Result<()> {
     let (_owner, root) = private_root()?;
