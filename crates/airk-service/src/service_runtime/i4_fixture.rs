@@ -4,7 +4,10 @@ use airk_core::install_record::{
     InstallPointer, InstallRecord, Installer, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES,
     RECORD_FILE,
 };
-use airk_ipc::endpoint::{require_existing_root, require_private_metadata_handle};
+use airk_ipc::{
+    endpoint::{require_existing_root, require_private_metadata_handle},
+    install_reader::{I4_FIXTURE_CLIENT_IMAGE, I4_FIXTURE_SERVICE_IMAGE},
+};
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
@@ -13,9 +16,6 @@ use std::{
     path::Path,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
-
-const AIRK: &str = "airksvc.exe";
-const AIRKCTL: &str = "airk.exe";
 
 pub(super) fn admit(root: &Path, control: &Path) -> Result<[File; 2]> {
     let (files, locations) = airk_process::user_folders::select_i4_fixture_root(root, |root| {
@@ -74,6 +74,8 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
     for path in [
         pointer_folder.clone(),
         program.clone(),
+        program.join("bin"),
+        program.join("service"),
         state.clone(),
         root.join("data"),
         root.join("cache"),
@@ -110,13 +112,13 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
             && Path::new(recorded_state) == state
             && Path::new(cache) == root.join("cache")
             && Path::new(logs) == root.join("logs")
-            && record.installed_by.installer == Installer::Portable
-            && record.executables.airk.path == AIRK
-            && record.executables.airkctl.path == AIRKCTL,
+            && record.installed_by.installer == Installer::Inno
+            && record.executables.airk.path == I4_FIXTURE_SERVICE_IMAGE
+            && record.executables.airkctl.path == I4_FIXTURE_CLIENT_IMAGE,
         "I4 fixture record escapes its disposable layout"
     );
-    let airk = program.join(AIRK);
-    let airkctl = program.join(AIRKCTL);
+    let airk = program.join(I4_FIXTURE_SERVICE_IMAGE);
+    let airkctl = program.join(I4_FIXTURE_CLIENT_IMAGE);
     ensure!(
         std::env::current_exe()?.canonicalize()? == airk.canonicalize()?,
         "I4 fixture must launch its own service image"

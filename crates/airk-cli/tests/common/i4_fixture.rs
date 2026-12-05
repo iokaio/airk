@@ -8,15 +8,24 @@ use airk_core::{
         RECORD_FILE, RECORD_SCHEMA, Signing, canonical,
     },
     service::{ControlMethod, ControlResponse},
+    workbench_scoring::{GTE_INSTALL_DIR, GteCatalog},
 };
-use airk_ipc::{endpoint, private_record};
-use airk_process::child_job::{AtomicJobChild, ChildJob};
+use airk_ipc::{
+    endpoint,
+    install_reader::{I4_FIXTURE_CLIENT_IMAGE, I4_FIXTURE_SERVICE_IMAGE},
+    private_record,
+};
+use airk_process::{
+    child_job::{AtomicJobChild, ChildJob},
+    directory::OpenedDirectory,
+};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fs,
-    io::Read,
+    io::{Read, Seek},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -67,7 +76,7 @@ impl I4Fixture {
         service: &Path,
         airkctl: &Path,
     ) -> Result<Self> {
-        let _parent = airk_process::directory::OpenedDirectory::open(parent)?;
+        let _parent = OpenedDirectory::open(parent)?;
         let owner = tempfile::tempdir_in(parent)?;
         let canonical_root = owner.path().canonicalize()?.join("i4");
         // I4 stores ordinary absolute drive paths. Windows canonicalization
@@ -81,6 +90,8 @@ impl I4Fixture {
         endpoint::create_root(&root)?;
         for relative in [
             "program",
+            "program/service",
+            "program/bin",
             "state",
             "data",
             "cache",
@@ -90,8 +101,9 @@ impl I4Fixture {
         ] {
             endpoint::create_root(&root.join(relative))?;
         }
-        let airk = root.join("program/airksvc.exe");
-        let paired = root.join("program/airk.exe");
+        let program = root.join("program");
+        let airk = program.join(I4_FIXTURE_SERVICE_IMAGE);
+        let paired = program.join(I4_FIXTURE_CLIENT_IMAGE);
         for (source, destination) in [(service, &airk), (airkctl, &paired)] {
             let input = fs::OpenOptions::new()
                 .read(true)
@@ -122,7 +134,7 @@ impl I4Fixture {
                 sha256: airk_cli::runtime_pair::digest_file(path)?.parse()?,
             })
         };
-        let main = executable(&airk, "airksvc.exe")?;
+        let main = executable(&airk, I4_FIXTURE_SERVICE_IMAGE)?;
         let image_hash = main.sha256;
         let location = |name: &str| -> Result<String> {
             root.join(name)
@@ -147,7 +159,7 @@ impl I4Fixture {
                 state: "airk-state/1".into(),
             },
             executables: Executables {
-                airkctl: executable(&paired, "airk.exe")?,
+                airkctl: executable(&paired, I4_FIXTURE_CLIENT_IMAGE)?,
                 airk: main,
             },
             admin_assets: AdminAssets {
@@ -167,7 +179,8 @@ impl I4Fixture {
             },
             installed_by: InstalledBy {
                 operation_id: install_id,
-                installer: Installer::Portable,
+                // Use the production Windows image layout with the fixture signing marker.
+                installer: Installer::Inno,
                 installed_unix_ms: 1,
             },
         };
@@ -201,7 +214,7 @@ impl I4Fixture {
             MAX_POINTER_BYTES,
             false,
         )?;
-        Ok(Self {
+        let fixture = Self {
             owner,
             control: root.join("state"),
             pointer: pointer_folder.join("current.json"),
@@ -210,7 +223,57 @@ impl I4Fixture {
             airkctl: paired,
             image_hash,
             git_owner: None,
-        })
+        };
+        if let Some(source) = std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD") {
+            fixture.stage_gte_model(Path::new(&source))?;
+        }
+        Ok(fixture)
+    }
+
+    pub(crate) fn stage_gte_model(&self, source: &Path) -> Result<()> {
+        const CATALOG: &[u8] =
+            include_bytes!("../../../../scripts/workbench-scoring/gte-catalog.json");
+
+        ensure!(
+            source.is_absolute(),
+            "I4 gte payload must use an absolute path"
+        );
+        let input_root = OpenedDirectory::open(source)?;
+        let catalog = GteCatalog::decode(CATALOG)?;
+        let mut model = self.root.join("program");
+        for component in Path::new(GTE_INSTALL_DIR).components() {
+            model.push(component.as_os_str());
+            endpoint::create_root(&model)?;
+        }
+        let output_root = OpenedDirectory::open(&model)?;
+        for row in catalog.files {
+            let name = OsStr::new(&row.path);
+            let input = input_root.open_regular_file(name)?;
+            endpoint::require_owner_private(&source.join(name))?;
+            ensure!(
+                input.metadata()?.len() == row.bytes,
+                "I4 gte input length differs for {}",
+                row.path
+            );
+            let mut output = output_root.create_file(name)?;
+            endpoint::require_owner_private(&model.join(name))?;
+            let copied = std::io::copy(&mut input.take(row.bytes + 1), &mut output)?;
+            ensure!(
+                copied == row.bytes,
+                "I4 gte copy length differs for {}",
+                row.path
+            );
+            output.rewind()?;
+            let mut digest = Sha256::new();
+            std::io::copy(&mut output, &mut digest)?;
+            let actual = Sha256Digest::from_bytes(digest.finalize().into());
+            ensure!(
+                actual == row.sha256,
+                "I4 gte digest differs for {}",
+                row.path
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn set_reviewed_owner(&mut self, owner: &Path) {

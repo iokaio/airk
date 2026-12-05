@@ -155,6 +155,11 @@ pub fn read_metadata(
     ))
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub const I4_FIXTURE_SERVICE_IMAGE: &str = "service/airksvc.exe";
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub const I4_FIXTURE_CLIENT_IMAGE: &str = "bin/airk.exe";
+
 /// Admit the pinned image pair only in a Windows debug I4 fixture process.
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub fn verify_i4_fixture_images(
@@ -162,7 +167,7 @@ pub fn verify_i4_fixture_images(
     signing: &Signing,
     images: &[&Path],
 ) -> anyhow::Result<()> {
-    use crate::endpoint::require_owner_private;
+    use crate::endpoint::{require_existing_root, require_owner_private};
     use anyhow::{Context, ensure};
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -170,13 +175,19 @@ pub fn verify_i4_fixture_images(
     ensure!(
         images
             == [
-                program.join("airk.exe").as_path(),
-                program.join("airksvc.exe").as_path()
+                program.join(I4_FIXTURE_CLIENT_IMAGE).as_path(),
+                program.join(I4_FIXTURE_SERVICE_IMAGE).as_path()
             ]
             && matches!(signing, Signing::Windows { publisher, identity_eku }
                 if publisher == "AIRK disposable I4 fixture" && identity_eku == "0.0"),
         "I4 fixture recording refuses images outside the admitted test layout"
     );
+    for component in ["bin", "service"] {
+        require_existing_root(&program.join(component))?;
+    }
+    let _program = airk_process::directory::OpenedDirectory::open(&program)?;
+    let _client_dir = airk_process::directory::OpenedDirectory::open(&program.join("bin"))?;
+    let _service_dir = airk_process::directory::OpenedDirectory::open(&program.join("service"))?;
     for image in images {
         let metadata = std::fs::symlink_metadata(image)?;
         ensure!(

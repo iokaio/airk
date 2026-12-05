@@ -190,6 +190,92 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
     Ok(())
 }
 
+#[cfg(all(
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "local-inference"
+))]
+#[test]
+#[ignore = "requires the verified I4 gte model cache"]
+fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Result<()> {
+    use airk_core::{
+        identity::Incarnation,
+        service::{ControlMethod, ControlResponse},
+        workbench_scoring::{
+            Availability, Backend, ContextCandidate, ContextScoring, Request, Verification,
+        },
+    };
+    use anyhow::{Context, ensure};
+    use std::path::Path;
+
+    let source = std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD")
+        .context("set AIRK_TEST_I4_GTE_PAYLOAD to the verified model cache")?;
+    ensure!(
+        Path::new(&source).is_absolute(),
+        "fixture cache path must be absolute"
+    );
+    let parent = std::env::temp_dir().canonicalize()?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let owned = fixture.root.parent().unwrap().to_path_buf();
+    assert_eq!(
+        fixture.airk,
+        fixture.root.join("program/service/airksvc.exe")
+    );
+    assert_eq!(fixture.airkctl, fixture.root.join("program/bin/airk.exe"));
+    let service = fixture.start()?;
+    let ids = [
+        Incarnation::from_bytes([81; 16]),
+        Incarnation::from_bytes([82; 16]),
+    ];
+    let result = service.request(ControlMethod::WorkbenchScoring {
+        request: Request::ScoreScreenContext {
+            query: "Which document describes pairwise ranking?".into(),
+            ordinary_count: 2,
+            candidates: ids
+                .into_iter()
+                .zip([
+                    "The cross-encoder ranks passages against a query.",
+                    "The depot stores fleet inspection receipts.",
+                ])
+                .map(|(item_id, text)| ContextCandidate {
+                    item_id,
+                    text: text.into(),
+                })
+                .collect(),
+        },
+    });
+    let status = service.request(ControlMethod::WorkbenchScoring {
+        request: Request::Status,
+    });
+    service.shutdown()?;
+    assert!(!owned.try_exists()?);
+
+    let ControlResponse::WorkbenchContextScoring {
+        scoring:
+            ContextScoring::Scored {
+                ranked_item_ids,
+                ordinary_count,
+                ..
+            },
+    } = result?
+    else {
+        anyhow::bail!("fixture did not score its screen context");
+    };
+    assert_eq!(ordinary_count, 2);
+    assert_eq!(ranked_item_ids, ids);
+    let ControlResponse::WorkbenchScoring { scoring } = status? else {
+        anyhow::bail!("fixture did not return the owner scoring status");
+    };
+    assert!(scoring.search_enabled && scoring.screen_context_enabled && scoring.ordinary_retrieval);
+    assert_eq!(scoring.verification, Verification::Verified);
+    let route = scoring
+        .active_route
+        .context("fixture did not select a scorer route")?;
+    assert_eq!(route.backend, Backend::Cpu);
+    assert_eq!(route.availability, Availability::Verified);
+    Ok(())
+}
+
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 fn assert_escaped_installation_refused(
     fixture: &mut common::i4_fixture::I4Fixture,
