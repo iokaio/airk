@@ -115,16 +115,16 @@ pub(super) fn path_skip_reason(error: &io::Error) -> Option<PathSkipReason> {
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
     #[cfg(windows)]
-    if a.to_string_lossy()
-        .eq_ignore_ascii_case(&b.to_string_lossy())
     {
-        return true;
+        a == b
+            || a.to_string_lossy()
+                .eq_ignore_ascii_case(&b.to_string_lossy())
     }
-    false
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
 }
 
 pub(in crate::setup_role) fn probe(

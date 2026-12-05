@@ -497,10 +497,7 @@ pub(super) fn verify(service: &ServiceManager) -> Result<bool> {
         "b",
     )?;
     let mut mask = bus.property(&path, c"org.freedesktop.systemd1.Service", "UMask", "u")?;
-    if privileges.scalar::<c_int>(b'b')? != 1 || mask.scalar::<u32>(b'u')? != 0o077 {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(privileges.scalar::<c_int>(b'b')? == 1 && mask.scalar::<u32>(b'u')? == 0o077)
 }
 
 #[cfg(test)]
