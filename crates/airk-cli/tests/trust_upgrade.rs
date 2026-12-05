@@ -9,8 +9,8 @@
 //! checks that:
 //! - exactly the receipt's CA was removed, by its DER SHA-256, from
 //!   CurrentUser\Root, and the TLS files are gone by exact name;
-//! - the same port now serves plain HTTP, as the next endpoint generation
-//!   chained to the old record's digest;
+//! - the published endpoint serves plain HTTP, as the next endpoint
+//!   generation chained to the old record's digest;
 //! - an agent config naming the old `https://` URL is listed as an endpoint
 //!   mismatch and `airk agents repair` rewrites it to the live `http://`
 //!   URL, stripping its old bearer and helper fields;
@@ -20,7 +20,7 @@ use airk_cli::http_endpoint::legacy_trust::{self, LegacyTrust};
 use airk_core::{
     identity::framed_digest,
     service::{ControlMethod, ControlResponse},
-    service_http::EndpointDescriptor,
+    service_http::{EndpointDescriptor, EndpointState},
 };
 use airk_process::cert_trust::Host;
 use anyhow::{Context, Result, ensure};
@@ -70,9 +70,15 @@ fn get_tools(port: u16) -> Result<String> {
 
 #[test]
 fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed() -> Result<()> {
-    let source = tempfile::tempdir()?;
-    let data = tempfile::tempdir()?;
-    let service = common::Service::reviewed(source.path(), data.path(), "trust-upgrade");
+    if !airk_ipc::test_support::enter_isolated_git_test() {
+        return Ok(());
+    }
+    let scratch = airk_ipc::test_support::PrivateTempDir::outside_checkout()?;
+    let source = scratch.path().join("sources");
+    let data = scratch.path().join("data");
+    std::fs::create_dir(&source)?;
+    std::fs::create_dir(&data)?;
+    let service = common::Service::reviewed(&source, &data, "trust-upgrade");
     let control: PathBuf = service.control.clone();
     let root = control.join("http-1");
     let before = endpoint(&service)?;
@@ -160,10 +166,12 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
 
     // The restarted service carries the legacy record forward over HTTP.
     let after = endpoint(&service)?;
-    assert_eq!(after.url.port(), port, "the same port is kept");
+    let active_port = after.url.port();
+    assert_eq!(after.state, EndpointState::Ready);
+    assert_eq!(endpoint_on_disk(&root)?, after);
     assert_eq!(
         after.url.to_string(),
-        format!("http://127.0.0.1:{port}/mcp")
+        format!("http://127.0.0.1:{active_port}/mcp")
     );
     assert_eq!(after.generation, before.generation + 1);
     assert_eq!(
@@ -174,7 +182,7 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     for gone in ["ca.pem", "tls-identity.json", "user-trust-1.json"] {
         assert!(!names.iter().any(|name| name == gone), "{names:?}");
     }
-    let reply = get_tools(port)?;
+    let reply = get_tools(active_port)?;
     ensure!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     ensure!(reply.contains("airk.local-api/1"), "{reply}");
 
@@ -182,8 +190,7 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     // The retained-edit fixture of the live agents test (tools.rs): an
     // owner-private project in an isolated Git repository, so repair can keep
     // its recovery copy under the ignored `.airk/`.
-    let project = tempfile::tempdir()?;
-    let folder = project.path().canonicalize()?.join("private");
+    let folder = scratch.path().canonicalize()?.join("agent-project");
     airk_cli::local_ipc::prepare_root(&folder)?;
     let folder = PathBuf::from(
         folder
@@ -240,6 +247,7 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     )?;
     let ctl = |arguments: &[&str]| -> Result<Value> {
         let output = common::ctl::Ctl::new()
+            .with_fixture_discovery(service.fixture_discovery())
             .args(["--output", "json", "--service-runtime-dir"])
             .arg(&control)
             .arg("agents")
@@ -253,11 +261,15 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
         Ok(serde_json::from_slice(&output.stdout)?)
     };
     let folder_text = folder.to_str().context("non-UTF8 project")?;
-    let listed = ctl(&["list", "--project", folder_text, "--no-user"])?;
+    let listed = ctl(&["list", "--project-folder", folder_text, "--no-user"])?;
     let findings = listed["findings"].as_array().context("findings")?;
     assert_eq!(findings.len(), 1, "{listed}");
     assert_eq!(findings[0]["url"], old_url.as_str(), "{listed}");
-    let repaired = ctl(&["repair", "--project", folder_text, "--no-user"])?;
+    assert_eq!(
+        findings[0]["problem"], "https_unknown_connection",
+        "{listed}"
+    );
+    let repaired = ctl(&["repair", "--project-folder", folder_text, "--no-user"])?;
     assert_eq!(repaired["actions"][0]["changed"], true, "{repaired}");
     let text: Value = serde_json::from_str(&std::fs::read_to_string(&file)?)?;
     assert_eq!(text["mcpServers"]["airk"]["url"], after.url.to_string());
@@ -272,7 +284,7 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
         json!({"command":"node","args":["x"]})
     );
     // Now current: the live endpoint, no finding.
-    let listed = ctl(&["list", "--project", folder_text, "--no-user"])?;
+    let listed = ctl(&["list", "--project-folder", folder_text, "--no-user"])?;
     assert_eq!(listed["findings"], json!([]), "{listed}");
 
     // A receipt of an interrupted trust change is residue, never acted on.
@@ -301,12 +313,12 @@ fn an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed(
     );
     assert!(names.iter().any(|name| name == "ca.pem"), "{names:?}");
     // The listener is unaffected.
-    ensure!(get_tools(port)?.starts_with("HTTP/1.1 200"));
+    ensure!(get_tools(active_port)?.starts_with("HTTP/1.1 200"));
     service.shutdown_reviewed()?;
     Ok(())
 }
 
-/// The current record on disk (read while the service is stopped).
+/// The current owner-private publication.
 fn endpoint_on_disk(root: &Path) -> Result<EndpointDescriptor> {
     let bytes = airk_cli::http_endpoint::read_private(root, "endpoint.json", 4096)?
         .context("endpoint record missing")?;

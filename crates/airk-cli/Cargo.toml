@@ -63,6 +63,7 @@ hyper-util.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
+airk-ipc = { workspace = true, features = ["test-support"] }
 airk-service = { workspace = true, features = ["test-support"] }
 airk-https = { workspace = true, features = ["test-support"] }
 airk-frontend = { workspace = true, features = ["test-support"] }

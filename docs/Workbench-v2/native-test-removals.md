@@ -147,3 +147,13 @@ damage. A legacy projection audit keeps its original observation dates.
 Restoring the payload bytes leaves the old incarnation ineligible for a
 clean proof. The rebuilt incarnation can issue a clean proof while the
 original source and old damage record remain intact.
+
+## HTTPS retirement and endpoint publication
+
+`an_old_https_installation_upgrades_to_plain_http_and_its_owned_ca_is_removed`
+used to require the old port. Fresh installation publishes a new endpoint
+and clients reconnect to the endpoint AIRK reports. The test now compares the
+ready control response with its persisted descriptor and requests the tool
+catalog on that port. It still checks exact trust retirement and repairs the
+agent entry that names the old HTTPS URL.
+[Reconnecting after a replacement](../agent-integration.md#reconnecting-after-a-replacement)
