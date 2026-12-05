@@ -4565,8 +4565,6 @@ async fn fixture_job(f: &Fixture, index: usize, kind: airk_core::service::JobKin
                     .context("control path must be UTF-8")?
                     .into(),
                 "prepare".into(),
-                "--project".into(),
-                f.registrations[index].binding.to_string(),
                 "--kind".into(),
                 kind.code().into(),
             ],
