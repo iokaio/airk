@@ -186,6 +186,13 @@ pub(super) struct LibraryList {
     runtime_dir: Option<PathBuf>,
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+impl LibraryList {
+    pub(super) fn fixture_runtime_dir(&self) -> Option<&Path> {
+        self.runtime_dir.as_deref()
+    }
+}
+
 /// Preview, then apply only with --yes; destructive changes need --confirm.
 #[derive(clap::Args)]
 pub(super) struct ApplyArgs {

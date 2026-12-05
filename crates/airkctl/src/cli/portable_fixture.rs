@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The signed CLI's private Windows portable journey entry.
 use super::{Cli, Command, EvidenceCommand, ServiceCommand, library::LibraryCommand};
+use crate::workbench::{IndexCommand, ReadInput};
 use airk_ipc::portable_fixture::Fixture;
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
@@ -42,10 +43,14 @@ fn check_command(command: &Command) -> Result<bool> {
                 | ServiceCommand::Status { .. },
         }
         | Command::Library {
-            action: LibraryCommand::Setup { .. },
+            action: LibraryCommand::Setup { .. } | LibraryCommand::List(_),
         }
         | Command::Index { action: None, .. } => Ok(false),
-        Command::Evidence(command) if matches!(command.as_ref(), EvidenceCommand::Search { input, .. } if input.args_file.is_none()) => {
+        Command::Index {
+            action: Some(IndexCommand::Status { input, .. }),
+            ..
+        } if private_index_scope(input) => Ok(false),
+        Command::Evidence(command) if matches!(command.as_ref(), EvidenceCommand::Search { input, .. } if private_index_scope(input)) => {
             Ok(false)
         }
         Command::Service {
@@ -53,6 +58,10 @@ fn check_command(command: &Command) -> Result<bool> {
         } => Ok(true),
         _ => bail!("portable I4 fixture command would leave the private journey"),
     }
+}
+
+fn private_index_scope(input: &ReadInput) -> bool {
+    input.args.is_none() && input.args_file.is_none() && input.scope.workspace.is_none()
 }
 
 fn check_paths(cli: &Cli, fixture: &Fixture) -> Result<()> {
@@ -129,6 +138,16 @@ fn check_paths(cli: &Cli, fixture: &Fixture) -> Result<()> {
                 "portable I4 fixture index setup requires the private source with watching off"
             );
         }
+        Command::Library {
+            action: LibraryCommand::List(options),
+        } => {
+            ensure!(
+                options
+                    .fixture_runtime_dir()
+                    .is_none_or(|path| path == control),
+                "portable I4 fixture refuses a different service control directory"
+            );
+        }
         _ => {}
     }
     Ok(())
@@ -146,6 +165,14 @@ mod tests {
             (vec!["service", "login", "install"], "refuses login startup"),
             (
                 vec!["service", "rpc", "--stdin"],
+                "would leave the private journey",
+            ),
+            (
+                vec!["search", "query", "--workspace", "C:/unrelated"],
+                "would leave the private journey",
+            ),
+            (
+                vec!["index", "status", "--args", "{}"],
                 "would leave the private journey",
             ),
         ] {
