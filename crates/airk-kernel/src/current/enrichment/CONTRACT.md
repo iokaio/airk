@@ -37,6 +37,11 @@ A yielded, paused or failed batch leaves its uncommitted work pending.
 A new row accounts for its first input, and each additional alias counts as
 reuse. Inputs without vectors do not contribute to this count.
 
+A drain that publishes and reaches a normal boundary sweeps unreferenced
+collection-local model files under the existing writer and reader exclusion.
+A source yield or pause defers the sweep. Reclamation failure is reported
+with the committed enrichment result.
+
 ## Active-model replacement at the same runtime
 
 The current original MiniLM catalog restores exact publisher graph bytes under

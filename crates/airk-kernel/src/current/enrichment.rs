@@ -1101,12 +1101,14 @@ impl Kernel {
         let selection_digest = selection.digest()?;
         let mut generation = None;
         let mut yield_to_source = false;
+        let mut reclaim_at_boundary = false;
         for batch in 0..max_batches {
             if (batch > 0 || crate::service_execution::pause_released())
                 && self.service_collection.is_some()
                 && crate::service_execution::paused_at_boundary()
             {
                 crate::service_execution::release_pause_wait();
+                reclaim_at_boundary = false;
                 break;
             }
             crate::service_execution::checkpoint()?;
@@ -1114,6 +1116,7 @@ impl Kernel {
                 && crate::service_execution::source_yield_requested()
             {
                 yield_to_source = true;
+                reclaim_at_boundary = false;
                 break;
             }
             if batch > 0
@@ -1134,6 +1137,7 @@ impl Kernel {
                     job.paused || job.blocked || job.requested_revision > job.completed_revision
                 })
             {
+                reclaim_at_boundary = false;
                 break;
             }
             let read = self.store.plain_read()?;
@@ -1261,6 +1265,7 @@ impl Kernel {
                 current.graph_records += committed.rows_added;
             }
             generation = Some(committed.sequence);
+            reclaim_at_boundary = true;
             self.emit_progress(airk_core::readiness::IndexProgress {
                 collection: String::new(),
                 phase: "enrichment_committed",
@@ -1279,9 +1284,18 @@ impl Kernel {
                 completed_units: Some(work.completed_units),
             });
         }
+        drop(writer);
+        let maintenance_error = if reclaim_at_boundary {
+            self.store
+                .reclaim_current_objects(&lock, &scope)
+                .err()
+                .map(|error| format!("current object cleanup: {error:#}"))
+        } else {
+            None
+        };
         Ok(DrainOutcome {
             generation,
-            maintenance_error: None,
+            maintenance_error,
             yield_to_source,
         })
     }

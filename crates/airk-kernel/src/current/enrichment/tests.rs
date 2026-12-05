@@ -176,9 +176,9 @@ fn bounded_drain_prioritizes_edits_and_docs_yields_on_pause_and_sweeps_once() ->
     let orphan = kernel
         .store
         .directory()
-        .join("objects/sources")
+        .join("objects/models")
         .join("f".repeat(64));
-    fs::write(&orphan, "unreferenced original fixture")?;
+    fs::write(&orphan, b"unreferenced model capture")?;
     let observed = orphan.clone();
     let early_sweep = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let sweep_observation = early_sweep.clone();
@@ -236,6 +236,32 @@ fn bounded_drain_prioritizes_edits_and_docs_yields_on_pause_and_sweeps_once() ->
         outcome.report.unwrap().semantic_readiness.unwrap().state,
         SemanticState::Ready
     );
+    Ok(())
+}
+
+#[test]
+fn published_enrichment_reports_model_reclamation_failure() -> Result<()> {
+    let (_directory, kernel) = pending_fixture()?;
+    let blocked = kernel
+        .store
+        .directory()
+        .join("objects/models")
+        .join("f".repeat(64));
+    fs::create_dir(&blocked)?;
+    let outcome = kernel.run_scheduled_enrichment()?;
+    assert_eq!(outcome.state, "enriched");
+    let report = outcome
+        .report
+        .context("missing committed enrichment report")?;
+    let failure = report
+        .maintenance_error
+        .context("missing model reclamation failure")?;
+    assert!(failure.contains("nonregular current object"), "{failure}");
+    assert_eq!(
+        kernel.status()?.semantic_readiness.state,
+        SemanticState::Ready
+    );
+    assert!(blocked.is_dir());
     Ok(())
 }
 
