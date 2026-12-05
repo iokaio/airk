@@ -134,6 +134,7 @@ async function searchBoard(id, client, member, role, sources, query, currentSour
   await click('[data-help-action=prepare-turn]');
   await until('document.querySelector(".wb-compose-preview")');
   await read('[...document.querySelectorAll(".wk-agent-tabs button")].find(x=>x.textContent==="Context").click()');
+  if (code.startsWith('12-')) assert.match(await read('document.querySelector(".wb-status")?.textContent'),/1 result from the index, across 1 root for/);
   await capture(code+'-web');
 }
 async function searchSelection() {
@@ -154,12 +155,21 @@ async function searchSelection() {
   const coverage=await read('document.querySelector(".wk-selection")?.innerText');
   assert.match(coverage ?? '',/2 of 3 indexes searched/);
   assert.match(coverage,/Index setup · Payments spec/);
+  const specBadge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")?.textContent';
+  assert.equal(await read(specBadge),'not published');
+  const fits=await read(`[...document.querySelectorAll(".wk-project-tree > .wk-named-root > summary")].map(row=>{
+    const name=row.querySelector("span[title]"),badge=row.querySelector(".wk-badge");
+    return name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1
+      && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().left+row.closest(".wk-rail").clientWidth+1;
+  })`);
+  assert.deepEqual(fits,[true,true,true],'All three index names and badges fit the web rail');
   await capture('04-developer-search-selection-web');
   await read('[...document.querySelectorAll(".wk-selection button")].find(x=>x.textContent==="Index setup · Payments spec").click()');
   await publishFixtureIndex('Payments spec');
   await until('document.querySelector("#wb-query")?.value==="settlement date"');
   await read(selector(header)+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
   await until('document.querySelector(".wk-selection")?.innerText.includes("3 of 3 indexes searched")');
+  assert.equal(await read(specBadge),'indexed');
   assert.ok(await read('document.querySelector(".wk-result .wb-locator") && [...document.querySelectorAll(".wb-locator")].some(x=>x.textContent.includes("Payments.xlsx"))'));
 }
 async function publishFixtureIndex(name) {

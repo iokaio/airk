@@ -8,6 +8,7 @@ export interface ProjectTreeNode {
   watchLabel?: string;
   readiness?: string;
   coverage?: string;
+  search?: {state: string; reasons: readonly string[]};
   path?: string;
   children?: ProjectTreeNode[];
   more?: boolean;

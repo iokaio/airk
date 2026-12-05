@@ -19,9 +19,15 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       await browser.call('Page.setDocumentContent',{frameId:frameTree.frame.id,html});
       const initial = initialState();
       const state = {...initial,tree:{binding:'fixture',label:'Project',nodes:[{id:'p',kind:'project',label:'Project',
-        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 roots',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Partial · continuation unavailable',partial:true}]}};
+        children:[{id:'i',kind:'index',label:'Manuscript',path:'fixture/root',status:'1 root',watchLabel:'Watch paused',coverage:'Search coverage · complete',readiness:'Readiness unavailable',children:[{id:'r',kind:'root',label:'source3',path:'fixture/root'}]}],status:'Partial · continuation unavailable',partial:true}]}};
       const present = async composer => browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+
         JSON.stringify({type:'state',state:{...state,composer}})+'})); true');
+      const pending={id:'payments',kind:'index',label:'Payments spec',path:'/payments',search:{state:'unavailable',reasons:['unpublished','read_failed']}};
+      const pendingTree={...state.tree,nodes:[{id:'p',kind:'project',label:'Project',children:[pending]}]};
+      await browser.evaluate('window.dispatchEvent(new MessageEvent("message",{data:'+JSON.stringify({type:'state',state:{...initial,tree:pendingTree}})+'})); true');
+      const row='document.querySelector(".wk-project-tree > .wk-named-root > summary")';
+      await browser.observed(row+'?.querySelector(".wk-badge")?.textContent==="not published"');
+      assert.ok(await browser.evaluate('(()=>{const row='+row+',name=row.querySelector("span[title]"),badge=row.querySelector(".wk-badge");return name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1 && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().right;})()'), 'Payments spec and its full publication badge fit the rail');
       await present(initial.composer);
       await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("continuation unavailable")');
       await browser.evaluate('document.querySelector(".wk-project-tree > details").open=true');

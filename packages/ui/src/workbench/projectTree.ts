@@ -14,6 +14,15 @@ export interface ProjectTreeActions {
   manage(id: string, screen: 'indexes' | 'jobs'): void;
 }
 
+function railBadge(access: string | undefined, search: ProjectTreeNode['search']): string | undefined {
+  if (!search) return access;
+  if (search.reasons.includes('unpublished')) return 'not published';
+  if (search.reasons.includes('could not verify') || search.state === 'unavailable') return 'unavailable';
+  if (search.state === 'unqueried') return 'not searched';
+  if (search.state !== 'complete' && search.state !== 'partial') return 'unavailable';
+  return access === 'in scope' || !access ? 'indexed' : access;
+}
+
 export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAccess, actions: ProjectTreeActions): TreeEntry[] {
   function entry(node: ProjectTreeNode, label = node.label): TreeEntry {
     const child = (key: string, label: string, open?: () => void, shortLabel?: string): TreeEntry => ({ id: node.id + '/' + key, label, shortLabel, open, action: !!open });
@@ -32,15 +41,18 @@ export function projectTree(nodes: readonly ProjectTreeNode[], access: WriteAcce
         child('jobs', 'Jobs and logs', () => actions.manage(node.id, 'jobs'), 'Jobs'));
     }
     const checkStatus = node.kind === 'index' && actions.readStatus ? () => actions.readStatus!(node.id) : undefined;
-    const status = node.path ? node.status?.replace(/^1 roots$/, '1 root') : undefined;
+    const status = node.path ? node.status : undefined;
     const readiness = node.readiness === 'Readiness unavailable' ? 'Ready?'
       : node.readiness?.replace(/^Discovery readiness · /, 'Readiness ') ?? (checkStatus ? 'Check readiness' : undefined);
     const coverage = node.coverage === 'Search coverage · complete' ? 'Cov✓' : node.coverage;
     const watch = node.watchLabel === 'Watch unavailable' ? 'Watch?' : node.watchLabel === 'Watch paused' ? 'Paused' : node.watchLabel;
-    const detail = [status, watch, coverage, readiness].filter(Boolean).join('\u2009·\u2009');
-    const title = [node.path ?? label, node.watchLabel, status, node.coverage, node.readiness].filter(Boolean).join(' · ');
+    const accessLabel = node.path ? rootWriteAccess(node.path, access) : node.status;
+    const state = railBadge(accessLabel, node.search);
+    const separateAccess = state !== accessLabel ? accessLabel : undefined;
+    const detail = [status, separateAccess, watch, coverage, readiness].filter(Boolean).join('\u2009·\u2009');
+    const title = [node.path ?? label, state, node.watchLabel, status, separateAccess, node.coverage, node.readiness].filter(Boolean).join(' · ');
     return { id: node.id, label, title, detail, checkStatus, fullName: node.kind === 'root' || node.kind === 'index', notice: node.partial && node.path ? node.status : undefined,
-      state: node.path ? rootWriteAccess(node.path, access) : node.status, children,
+      state, children,
       expand: node.kind==='index' && actions.readStatus ? ()=>{
         if (!node.children && !node.loading && !node.problem) actions.expand(node.id,false);
         if (!node.readiness) actions.readStatus!(node.id);

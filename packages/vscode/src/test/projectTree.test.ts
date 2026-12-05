@@ -82,6 +82,7 @@ test('tree pages keep exact continuations, member cutoffs and the issuing live r
     const seen={scope:selection(),coverage:[{indexId:index,name:'Manuscript',coverage:'partial',reasons:['byte_limit']}]};
     const shown=tree.forDisplay(seen as unknown as import('../workbench/contracts').SearchState)!;
     assert.equal(shown.nodes[0].children?.[0].coverage,'Search coverage · partial · byte limit');
+    assert.deepEqual(shown.nodes[0].children?.[0].search,{state:'partial',reasons:['byte_limit']});
     answer=args=>{
         assert.equal(Object.hasOwn(args,'include_watch'),false);
         return catalog([{project_id:project,index_id:index,source_root_id:root,original_root:path.resolve('/fixture'),aliases:[]}],'sources');

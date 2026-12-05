@@ -8,13 +8,22 @@ import { exporterLine, importerLine, indexes, packet, project, query, settlement
 
 const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
 const directory = fileURLToPath(new URL('../src/workbench/', import.meta.url));
-const output = await build({ stdin: {contents:"export * from './search'; export {selectionCoverage,roleReviewComponents} from './roleReview';",resolveDir:directory},
+const output = await build({ stdin: {contents:"export * from './search'; export {counted,searchCounts} from '../searchCounts'; export {projectTree} from './projectTree'; export {selectionCoverage,roleReviewComponents} from './roleReview';",resolveDir:directory},
   bundle: true, platform: 'node', format: 'esm', write: false });
 const owner = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
 const roots = indexes.map(index => ({ ...index,
   roots: new Map([[index.rootId, { path: index.root, primary: true, aliases: [] }]]),
   projects: new Map([[project, [{ root: index.rootId, kind: 'subtree', path: '' }]]]),
 }));
+
+test('search and Help counts agree with each individual noun', () => {
+  assert.equal(owner.searchCounts(0,0),'0 results from the index, across 0 roots');
+  assert.equal(owner.searchCounts(1,1),'1 result from the index, across 1 root');
+  assert.equal(owner.searchCounts(3,1),'3 results from the index, across 1 root');
+  assert.equal(owner.searchCounts(3,2),'3 results from the index, across 2 roots');
+  assert.equal(owner.counted(1,'matching guide'),'1 matching guide');
+  assert.equal(owner.counted(2,'matching topic'),'2 matching topics');
+});
 
 test('the developer guide, code leads and workbook cell follow the Workbench role fixture', () => {
   const steps = readFileSync(new URL('../../../fixtures/workbench-v2/developer/steps.md', import.meta.url), 'utf8');
@@ -70,6 +79,22 @@ test('coverage distinguishes a failed observation from a confirmed absence on al
   }
 });
 
+test('rail badges follow the current publication and preserve independent write access', () => {
+  const mode = {folder:'',enforced:false,readOnly:false};
+  const node = {id:'payments',kind:'index',label:'Payments spec',path:'/spec'};
+  const badge = (search, access=mode) => owner.projectTree([{...node,search}],access,{})[0];
+  assert.equal(badge(undefined).state,'in scope');
+  assert.equal(badge({state:'complete',reasons:[]}).state,'indexed');
+  assert.equal(badge({state:'partial',reasons:['byte_limit']}).state,'indexed');
+  assert.equal(badge({state:'unqueried',reasons:[]}).state,'not searched');
+  assert.equal(badge({state:'unavailable',reasons:['read_failed']}).state,'unavailable');
+  assert.equal(badge({state:'partial',reasons:['could not verify']}).state,'unavailable');
+  const unpublished = badge({state:'unavailable',reasons:['unpublished','read_failed']}, {...mode,folder:'/spec',enforced:true});
+  assert.equal(unpublished.state,'not published');
+  assert.match(unpublished.detail,/writable/);
+  assert.equal(owner.publicationNotice({index_id:'other',state:'unpublished'},'payments'),'could not verify');
+});
+
 test('document coverage rejects missing, extra and repeated scope members', () => {
   const missing = packet('document_facts', indexes);
   missing.members.pop();
@@ -112,9 +137,9 @@ test('write badges follow the canonical root and the effective turn mode', () =>
   assert.equal(owner.rootWriteAccess('c:/project/src/child',mode),'writable');
   assert.equal(owner.rootWriteAccess('C:\\PROJECT',mode),'partly writable');
   assert.equal(owner.rootWriteAccess('C:\\Project\\SrcOther',mode),'read-only');
-  assert.equal(owner.rootWriteAccess('C:\\Project\\SrcOther',{...mode,enforced:false}),'indexed');
+  assert.equal(owner.rootWriteAccess('C:\\Project\\SrcOther',{...mode,enforced:false}),'in scope');
   assert.equal(owner.rootWriteAccess('C:\\Project\\Src',{...mode,readOnly:true}),'read-only');
-  assert.equal(owner.rootWriteAccess('/module',{...mode,folder:''}),'indexed');
+  assert.equal(owner.rootWriteAccess('/module',{...mode,folder:''}),'in scope');
 });
 test('a passage title belongs to its actual file, revision and matching line', () => {
   const hit = {indexId:'i',rootId:'r',relative:'src/csv.rs',revision:'a',hash:'h',range:{start:70,end:100},excerptLine:86,title:'csv.rs'};

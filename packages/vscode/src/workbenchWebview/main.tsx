@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { counted } from '../../../ui/src/searchCounts';
 import { publicationRelationLabel } from '../publications';
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -98,7 +99,7 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
     const copyFormat=format==='json'?'json':'markdown',copySelection:WorkbenchMessage={type:'copy',turn:turn.id,format:copyFormat,cards:selected};
     const copySelectionAllowed=selected.length>0&&!!parseWorkbenchMessage(copySelection);
     const selectionTooLarge=selected.length>0&&!copySelectionAllowed;
-    const copySelectionLabel=`Copy ${selected.length} selected results as ${copyFormat==='json'?'JSON':'Markdown'}`;
+    const copySelectionLabel=`Copy ${counted(selected.length,'selected result')} as ${copyFormat==='json'?'JSON':'Markdown'}`;
     const copySelectionTitle=selectionTooLarge?'Select fewer results or use Save export':copySelectionLabel;
     const selectionUi=format==='structured'&&cards.length>0;
     const selectionRow=()=><div class="selection-toolbar"><SelectAll count={rows.length} checked={allSelected} mixed={mixedSelection} onChange={selectMatching}/><button title={copySelectionTitle} aria-label={copySelectionLabel} disabled={!copySelectionAllowed} onClick={()=>send(copySelection)}>Copy selected ({selected.length})</button></div>;

@@ -219,12 +219,15 @@ export class WindowProjectTree {
         const tree=this.snapshot(), scope=this.deps.scope(), stamp=state.scope?.selection;
         if (!tree || !scope || !stamp || stamp.owner!=='window' || stamp.scope_identity!==scope.scope_identity ||
             stamp.catalog_revision!==scope.window_scope_selection.expected_catalog_revision) return tree;
-        const coverage=new Map(state.coverage.map(row=>[row.indexId,'Search coverage · '+row.coverage+
-            (row.reasons.length?' · '+row.reasons.map(reason=>reason==='index_unavailable'?'No current index publication':reason.replaceAll('_',' ')).join(', '):'')]));
+        const members=new Map(state.coverage.map(row=>[row.indexId,row]));
         const missing=new Set(state.missing?.map(row=>displayPath(row.root)));
         const nodes=(rows:TreeNode[]):TreeNode[]=>rows.map(node=>{
             const branch=this.entries.get(node.id);
-            return {...node,coverage:branch?.path && missing.has(branch.path) ? 'Missing index' : branch?.index ? coverage.get(branch.index) : undefined,
+            const row=branch?.index && state.scope?.project_ids.includes(branch.project) ? members.get(branch.index) : undefined;
+            const reasons=row?.reasons.map(reason=>reason==='index_unavailable'?'No current index publication':reason.replaceAll('_',' ')).join(', ');
+            const coverage=row && 'Search coverage · '+row.coverage+(reasons?' · '+reasons:'');
+            const search=row && (node.kind==='index' || node.kind==='root') ? {state:row.coverage,reasons:row.reasons} : undefined;
+            return {...node,search,coverage:branch?.path && missing.has(branch.path) ? 'Missing index' : coverage,
                 ...(node.children && {children:nodes(node.children)})};
         });
         return {...tree,nodes:nodes(tree.nodes)};
@@ -369,7 +372,8 @@ export class WindowProjectTree {
             node.partial=members.some(member=>member.is_error===true || member.outcome!=='complete') || pages.some(page=>
                 page.partial===true || page.truncated===true || !!page.cutoff || page.cursor!=null || object(page.page).cursor!=null || !!page.continuation_unavailable);
             if (node.kind==='index') node.path=node.children.length===1 && !node.partial ? node.children[0].path : undefined;
-            node.status=branch.cursor?'Truncated · more available':node.partial?'Partial · continuation unavailable':node.kind==='root'?'Indexed files':node.children.length+' '+(node.kind==='project'?'indexes':'roots');
+            node.status=branch.cursor?'Truncated · more available':node.partial?'Partial · continuation unavailable':node.kind==='root'?'Indexed files':
+                node.children.length+' '+(node.kind==='project'?(node.children.length===1?'index':'indexes'):(node.children.length===1?'root':'roots'));
         } catch (error) {
             if (this.entries.get(id)===branch) node.problem=error instanceof Error ? error.message : String(error);
         } finally {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { IndexWatchState } from '../../contracts-gen/i3';
 import type { ProjectTreeNode } from '../../ui/src/workbench/projectTree';
-import { rootWriteAccess, type WriteAccess } from '../../ui/src/workbench/search';
+import { rootWriteAccess, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
 import type { QualifiedOrigin } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 
@@ -15,11 +15,12 @@ export function watchLabel(state:unknown) {
   return typeof state==='string' && Object.hasOwn(watchLabels,state) ? watchLabels[state as IndexWatchState] : undefined;
 }
 
-export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watchFor:(index:string)=>string|undefined, opened:ReadonlySet<string>) {
+export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor:(index:string)=>TreePage|undefined, watchFor:(index:string)=>string|undefined, opened:ReadonlySet<string>, coverage: readonly SearchCoverage[] = []) {
   const branches=new Map<string,TreeBranch>();
   const nodes:ProjectTreeNode[]=project.members.map(member=>{
     branches.set(member.id,{index:member.id,label:member.name,missing:member.state==='missing'});
     const page=pageFor(member.id);
+    const search=coverage.find(row=>row.indexId===member.id);
     const children=member.roots.map(root=>{
       const label=root.path.split(/[\\/]/).filter(Boolean).at(-1) || root.path;
       const id=JSON.stringify([member.id,root.id]);
@@ -29,7 +30,7 @@ export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor
         branches.set(fileId,{index:member.id,root:root.id,file,label:file.path,missing:false});
         return {id:fileId,kind:'file' as const,label:file.path,status:'indexed'};
       });
-      return {id,kind:'root' as const,label,path:root.missing ? undefined : root.path,children:root.missing?[]:files,
+      return {id,kind:'root' as const,label,search,path:root.missing ? undefined : root.path,children:root.missing?[]:files,
         status:root.missing?'Source unavailable':page?.status,more:!!page?.cursor && !root.missing,
         partial:root.missing || page?.partial,problem:page?.problem,loading:page?.loading};
     });
@@ -38,7 +39,7 @@ export function browserTreeNodes(project:KnownSpace, access:WriteAccess, pageFor
     const status=states.size===1?[...states][0]:states.has('writable') || states.has('partly writable')?'partly writable':member.state;
     const path=children.length===1 && !member.roots[0].missing?children[0].path:undefined;
     const observation=watchFor(member.id) ?? (member.state==='catalogued' && member.roots.some(root=>!root.missing) ? 'Reading watch status…' : 'Watch unavailable');
-    return {id:member.id,kind:'index',label:member.name,path,status:path?member.state:status,
+    return {id:member.id,kind:'index',label:member.name,path,search,status:path?member.state:status,
       watchLabel:opened.has(member.id) ? observation : undefined,
       children:opened.has(member.id) ? children : undefined};
   });

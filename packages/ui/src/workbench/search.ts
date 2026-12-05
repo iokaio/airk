@@ -65,10 +65,10 @@ export function nativeRoot(path: string): string | undefined {
 export function rootWriteAccess(path: string, mode: WriteAccess): string {
   if (mode.readOnly) return 'read-only';
   const folder = nativeRoot(mode.folder), root = nativeRoot(path);
-  if (!folder || !root) return 'indexed';
+  if (!folder || !root) return 'in scope';
   if (rootContains(folder, root)) return mode.enforced ? 'writable' : 'intended folder';
   if (rootContains(root, folder)) return mode.enforced ? 'partly writable' : 'contains intended folder';
-  return mode.enforced ? 'read-only' : 'indexed';
+  return mode.enforced ? 'read-only' : 'in scope';
 }
 
 export function directFolderPath(parent: string, name: string, value: unknown): string | undefined {
@@ -133,7 +133,8 @@ function range(value: unknown): LineRange | undefined {
 }
 
 /** Disclose what the native member read established about the publication. */
-export function publicationNotice(member: Fields): string | undefined {
+export function publicationNotice(member: Fields, indexId?: string): string | undefined {
+  if (indexId !== undefined && member.index_id !== indexId) return 'could not verify';
   if (member.state === 'unpublished' && member.publication == null) return 'unpublished';
   if ((member.state === 'published' || member.state === undefined) && member.publication) return undefined;
   return 'could not verify';
@@ -245,7 +246,7 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
         kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
         sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
     }
-    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]));
+    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
     const state = notice && member.coverage === 'complete' ? 'unavailable' : invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
     coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
       reasons: [...(notice ? [notice] : []), ...member.reasons.filter(reason => typeof reason === 'string'), ...(invalid ? ['unverified citation'] : [])] });
@@ -293,7 +294,7 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
     }
     const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
     const more = typeof nativeBody.cursor === 'string';
-    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]));
+    const notice = publicationNotice(fields(array(fields(body.publication_vector).members)[position]), index.id);
     const incomplete = invalid || nativeBody.truncated === true || more
       || visible.length < array(nativeBody.facts ?? nativeBody.items).length || !!cutoff;
     const state = member.outcome === 'unqueried' ? 'unqueried'

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { counted } from '../../ui/src/searchCounts';
 // Exact versioned Help bytes are shared with the editor and distributable site.
 import { h, type JSX, type VNode } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -42,7 +43,7 @@ export function BundledHelpView(props: BundledHelpProps & { manifest: typeof man
     <p>Workbench, installation, indexes and recovery. Bundled AIRK {manifest.productVersion} guidance is available without a service connection.</p>
     <div class="actions" aria-label="Help starting tasks">{HELP_STARTING_TASKS.map(([id, label]) => <button type="button" class="secondary" key={id} onClick={() => navigate({ guide: id! })}>{label}</button>)}</div>
     <label>Search complete guides<input ref={search} type="search" value={query} maxLength={256} onInput={event => navigate({ query: event.currentTarget.value }, true)} /></label>
-    <p role="status">{matches.length} matching guides</p>
+    <p role="status">{counted(matches.length, 'matching guide')}</p>
     {matches.length === 0 ? <p>No guide matches. Your selected article and query remain available.</p> : null}
     <details open={selected === null}><summary>Guides</summary><ul>{matches.map(({ topic }) => <li key={topic.id}>
       <button type="button" class="link" aria-current={selected === topic.id ? 'page' : undefined} onClick={() => navigate({ guide: topic.id })}><Text value={topic.title} /></button>

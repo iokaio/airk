@@ -9,7 +9,7 @@ import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbe
 import { CLAIM_ROLES, indexedSourceLabel, type ClaimRole, type ClaimSelection, type SelectionCoverage } from '../../ui/src/workbench/roleReview';
 import { combinedRows, originArgs, originatingResult } from '../../vscode/src/explorerSearch';
 import { continuationOf, evidencePayload } from '../../vscode/src/workbench/evidenceReads';
-import { array, fields, publicationNotice, relativePath, type WriteAccess } from '../../ui/src/workbench/search';
+import { array, fields, publicationNotice, relativePath, type SearchCoverage, type WriteAccess } from '../../ui/src/workbench/search';
 import { browserPath, LOCAL_SCORING_ANCHOR, PICKER, type BrowserRoute } from './browserRoutes';
 import { currentSession, onSessionChange } from './session';
 import { PageVisible } from './pageVisibility';
@@ -72,6 +72,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
   const packet=packetView?.value;
   const [editSelection,setEditSelection] = useState(0);
   const [command, issue] = useState<SearchCommand>();
+  const [coverage, setCoverage] = useState<readonly SearchCoverage[]>();
   const [selection, setSelection] = useState<SelectionCoverage>();
   const [role, setRole] = useState('');
   const [caseOpen, setCaseOpen] = useState(false);
@@ -121,7 +122,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       serial.current++;
       sequence.current++;
       loads.current.clear();
-      issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setSelection(undefined);
+      issue(undefined);setOpenedIndexes(new Set());setWatch({});setWatchError('');setSelection(undefined);setCoverage(undefined);
       setCaseOpen(false);setCaseActivity(undefined);
       setPages({});
       setSource(undefined);
@@ -264,7 +265,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       if (ticket === sequence.current) setSource({title:file.path,text:cause instanceof Error ? cause.message : 'File unavailable'});
     }
   }
-  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes);
+  const {nodes,branches} = browserTreeNodes(project, access, index => pages[pageKey(index)], index => watch[pageKey(index)], openedIndexes, coverage);
   const rendered = currentCheck();
   const branch = (id:string) => {
     try { rendered(); } catch { return; }
@@ -346,7 +347,7 @@ export function BrowserWorkbench(props: { scopeKey: string; notice?: JSX.Element
       <div hidden={activeCase || !!activeReview || !!packet || route.view === 'records' || selected === 'Conflicts' || !!props.setup}><PageVisible.Provider value={!activeCase && !activeReview && !packet && route.view !== 'records' && selected !== 'Conflicts' && !props.setup}>
         <WorkbenchSearchScreen project={project} graphical role={role} command={command} chatItems={props.items} onRole={setRole}
           removeFromChat={item=>props.updateItem({...item,evidence:{...item.evidence,removed:true}})} onIndexFolder={props.showIndexes}
-          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} onChatContext={props.onContext}/>
+          onIndexLibrary={props.showIndexes} onExistingIndex={props.showExistingIndex} reportSelection={setSelection} reportCoverage={setCoverage} onChatContext={props.onContext}/>
         {role==='Developer' && <button type="button" class="wk-review-launch" data-run-open="patch" onClick={()=>openRun('patch')}>Review exporter patch →</button>}
         {role==='QA' && <div class="wk-run-links"><button type="button" data-run-open="worksheet" onClick={()=>openRun('worksheet')}>Reopen earlier worksheet</button>
           <button type="button" data-run-open="hold" onClick={()=>openRun('hold')}>Review retest activity</button></div>}

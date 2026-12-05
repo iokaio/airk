@@ -288,6 +288,11 @@ async function run(id) {
         } else await click(byText('.wk-agent-tabs button','Context'));
       }
     }
+    if (id==='04') {
+      const badge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")?.textContent';
+      assert.equal(await read(badge),'not published');
+    }
+    if (id==='12') assert.match(await read(one('.wb-status')+'?.textContent'),/1 result from the index, across 1 root for/);
     if (!reviewBoards[id]) await photograph(false);
     if(id==='04'){
       await click(byText('.wk-selection button','Index setup · Payments spec'));

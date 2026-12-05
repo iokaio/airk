@@ -8,6 +8,7 @@ import { editorialComponents } from '../../../ui/src/workbench/editorialReview';
 import { confirmedContext, contextSentSummary, recordedActivity, useActivityViewport, turnState } from '../../../ui/src/workbench/turnActivity';
 import { reportRoot } from '../../../ui/src/workbench/runReview';
 import { snapshotWarningText } from '../../../ui/src/workbench/disposition';
+import { searchCounts } from '../../../ui/src/searchCounts';
 import { ROLE_GUIDES } from '../../../ui/src/workbench/search';
 import { projectTree } from '../../../ui/src/workbench/projectTree';
 import { CLAIM_ROLES, indexedSourceLabel, roleReviewComponents, selectionCoverage, type ClaimRole, type ClaimSelection } from '../../../ui/src/workbench/roleReview';
@@ -188,7 +189,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
             setRole(guide?.role ?? '');if(guide)setTerm(guide.query);}}><option value="">Choose a role</option>
             {ROLE_GUIDES.map(g=><option value={g.role}>{g.role}</option>)}</select></label>
         </details>
-        {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.partial?'Partial coverage':'Complete coverage'} · {state.results.length} results from the index, across {new Set(state.results.map(row=>row.origin.source_root_id)).size} roots for “{state.query}”</p>}
+        {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.partial?'Partial coverage':'Complete coverage'} · {searchCounts(state.results.length, new Set(state.results.map(row=>row.origin.source_root_id)).size)} for “{state.query}”</p>}
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
         {state.coverage.length>0 && <details><summary>Coverage by index</summary><ul>{state.coverage.map(row=><li key={row.indexId}>{row.name} · {row.coverage}{row.reasons.length?' · '+row.reasons.join(', '):''}</li>)}</ul>
           {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}

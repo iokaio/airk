@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { counted } from '../../../ui/src/searchCounts';
 import { Notice, noticeKey } from './notices';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { OpenSourceResult, PassageView, scopeSpansIndexes, SearchMode, SearchForm, SearchResultView } from '../explorerContracts';
@@ -146,7 +147,7 @@ export function SearchScreen(props: ScreenProps) {
                     <CompleteNativeResponse value={result.nativeResult} />
                     {result.hits.length > 0 && <nav class="actions pagination" aria-label="Search result pages">
                         <button class="ghost" disabled={page === 0} onClick={() => editSearchPage(page - 1)}>Previous</button>
-                        <span role="status" aria-live="polite" aria-atomic="true">{page * 20 + 1}–{Math.min((page + 1) * 20, result.hits.length)} of {result.hits.length} results · Page {page + 1} of {Math.ceil(result.hits.length / 20)}</span>
+                        <span role="status" aria-live="polite" aria-atomic="true">{page * 20 + 1}–{Math.min((page + 1) * 20, result.hits.length)} of {counted(result.hits.length, 'result')} · Page {page + 1} of {Math.ceil(result.hits.length / 20)}</span>
                         <button class="ghost" disabled={(page + 1) * 20 >= result.hits.length} onClick={() => editSearchPage(page + 1)}>Next</button>
                     </nav>}
                     {!result.hits.length && <p class="callout">No indexed evidence matched.</p>}

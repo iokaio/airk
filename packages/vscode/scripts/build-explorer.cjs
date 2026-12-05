@@ -21,7 +21,7 @@ const SHARED_MANAGEMENT_INPUTS = [
         'progress.tsx', 'render.tsx', 'verificationPlan.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
         'EvidenceToolsScreen.tsx', 'ReviewScreen.tsx', 'StrategiesScreen.tsx', 'browserEvidenceRoutes.ts', 'browserReview.ts',
         'evidenceExports.ts', 'guidedEvidence.ts', 'strategyRunner.ts', 'strategyWorkspace.ts', 'workflowLifetime.ts', 'WorkbenchExportControls.tsx'].map(file => `../admin/src/${file}`),
-    ...['browserPilot.ts', 'helpMarkdown.ts', 'helpRoute.ts', 'helpSchema.ts', 'helpSearch.ts', 'helpToolPresentation.ts', 'nativeHelp.ts',
+    ...['browserPilot.ts', 'helpMarkdown.ts', 'helpRoute.ts', 'helpSchema.ts', 'helpSearch.ts', 'searchCounts.ts', 'helpToolPresentation.ts', 'nativeHelp.ts',
         'management.ts', 'nativeMetadataCodec.ts', 'nativeSessionLifetime.ts', 'navigation.ts', 'pilotContract.ts', 'pilotPresentation.ts', 'pilotProjection.ts', 'usagePresentation.ts',
         'evidenceCore.ts', 'review.ts', 'strategies.ts']
         .map(file => `../ui/src/${file}`), '../ui/generated/help-manifest.json', '../ui/src/workbench/disposition.ts',
@@ -204,7 +204,7 @@ const EDITOR_INPUTS = {
     instructions: ['../ui/src/workbench/instructions.ts', '../ui/src/helpMarkdown.ts', '../ui/generated/help-manifest.json'],
     projection: ['src/workbenchWebview/searchProjection.ts', '../ui/src/workbench/search.ts', '../ui/src/workbench/disposition.ts', '../ui/src/workbench/turnTranscript.ts',
         '../ui/src/workbench/turnActivity.ts', '../ui/src/workbench/roleReview.ts', '../ui/src/workbench/composeDraft.ts'],
-    browser: ['src/workbenchWebview/editorShell.tsx', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
+    browser: ['src/workbenchWebview/editorShell.tsx', '../ui/src/searchCounts.ts', '../ui/src/workbench/shell.ts', '../ui/src/workbench/shell.css',
         '../ui/src/workbench/search.ts', '../ui/src/workbench/roleSurface.ts', '../ui/src/workbench/roleReview.ts',
         '../ui/src/workbench/composeDraft.ts', '../ui/src/workbench/projectTree.ts', 'src/workbenchWebview/editorReviews.tsx',
         ...['reviewHost','disposition','dispositionScreen','caseReview','caseScreen','turnActivity','runReview','runEvidenceScreen','editorialReview','editorialScreen','digestText']
@@ -295,7 +295,7 @@ async function build() {
     checkInputs('Webview', webview.metafile, [/^src\/explorerWebview\//, ...CONTRACTS, ...SHARED_MANAGEMENT_INPUTS, /^node_modules\/preact\//, /^airk-explorer-help:/, /^airk-shared-admin-css:/]);
     const workbench = await esbuild.build({ ...common, entryPoints: ['src/workbenchWebview/main.tsx'], outfile: 'out/workbenchWebview.js',
         format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() } });
-    checkInputs('Workbench', workbench.metafile, [/^src\/workbenchWebview\//, '../ui/src/nativeMetadataCodec.ts', 'src/workbenchContracts.ts', 'src/generated/readBudget.ts', 'src/workbenchRender.ts', 'src/sourceVerification.ts', 'src/publications.ts', 'src/agentFacts.ts', 'src/explorerWebview/agentFactsView.tsx', /^node_modules\/preact\//]);
+    checkInputs('Workbench', workbench.metafile, [/^src\/workbenchWebview\//, '../ui/src/searchCounts.ts', '../ui/src/nativeMetadataCodec.ts', 'src/workbenchContracts.ts', 'src/generated/readBudget.ts', 'src/workbenchRender.ts', 'src/sourceVerification.ts', 'src/publications.ts', 'src/agentFacts.ts', 'src/explorerWebview/agentFactsView.tsx', /^node_modules\/preact\//]);
     const releaseHelp = await esbuild.build({
         ...common, alias: { preact: path.join(root, 'node_modules/preact') },
         entryPoints: ['src/workbenchWebview/releaseHelp.tsx'], outfile: 'out/workbenchHelpWebview.js',

@@ -3,7 +3,8 @@ import type { JSX } from 'preact';
 import type { QualifiedOrigin, WorkbenchScoringConfirmation, WorkbenchScoringDownload, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
+import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
+import { searchCounts } from '../../ui/src/searchCounts';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
@@ -45,6 +46,7 @@ export function WorkbenchSearchScreen(props: {
   onIndexLibrary(): void;
   onExistingIndex?(id: string): void;
   reportSelection?(selection?: SelectionCoverage): void;
+  reportCoverage?(coverage?: readonly SearchCoverage[]): void;
   onChatContext?(item: ContextItem): boolean;
 }): JSX.Element {
   const options = useRef<HTMLDetailsElement>(null);
@@ -70,6 +72,7 @@ export function WorkbenchSearchScreen(props: {
   const [scoringRefresh, setScoringRefresh] = useState(0);
   const scoringCall = useRef(0);
   const [result, setResult] = useState<WorkbenchSearchResult>();
+  useLayoutEffect(() => { props.reportCoverage?.(result?.coverage); }, [props.reportCoverage, result]);
   const [problem, setProblem] = useState('');
   const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
   const [viewer, setViewer] = useState<Viewer>();
@@ -515,7 +518,7 @@ export function WorkbenchSearchScreen(props: {
         onClose={() => setPicker(false)} /> : null}
       {problem ? <p role="alert" class="error">{problem}</p> : null}
       <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
-        ? (result.partial ? 'Partial coverage' : 'Complete coverage')+' · '+result.citations.length+' results from the index, across '+new Set(result.citations.map(hit=>hit.rootId)).size+' roots for “'+result.query+'”'
+        ? (result.partial ? 'Partial coverage' : 'Complete coverage')+' · '+searchCounts(result.citations.length, new Set(result.citations.map(hit=>hit.rootId)).size)+' for “'+result.query+'”'
         : ''}</p>
       {!observation && <>{coverage}{resultOptions}</>}
     </> : null}

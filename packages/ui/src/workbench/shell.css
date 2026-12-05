@@ -132,9 +132,8 @@
 .wk-rail nav svg {flex:none}
 .wk-project-tree details>summary {color:#e9eef7;display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:4px;min-height:29px}
 .wk-root-icon {display:flex;color:#b7c8dc}
-.wk-project-tree .wk-named-root>summary {grid-template-columns:14px minmax(max-content,1fr) auto}
 .wk-tree-node>summary>span[title] {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wk-named-root>summary>span[title] {overflow:visible;text-overflow:clip}
+.wk-named-root>summary>span[title] {white-space:normal;overflow-wrap:anywhere}
 .wk-tree-node .wk-tree-notice {grid-column:2/-1;color:#edd8ac}
 .wk-tree-node>.wk-tree-status {display:block;width:100%;min-width:0;margin:0 0 2px;padding:0;background:none;border:0;color:#acbbcc;font:10.5px/1.4 "Arial Narrow","Segoe UI",sans-serif;letter-spacing:-.06px;text-align:left;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
 .wk-tree-node>button.wk-tree-status {cursor:pointer}

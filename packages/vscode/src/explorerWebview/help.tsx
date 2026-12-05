@@ -9,6 +9,7 @@ import { request } from './api';
 import type { ScreenProps } from './workspaces';
 import { SharedPilotPane } from './pilotPane';
 import { HELP_STARTING_TASKS, helpStartingTopic } from '../../../ui/src/helpRoute';
+import { counted } from '../../../ui/src/searchCounts';
 import { helpExcerpt, helpScore } from '../../../ui/src/helpSearch';
 import { blocks, helpSections, type Block } from '../../../ui/src/helpMarkdown';
 import { helpToolPresentation, renderHelpNode } from '../../../ui/src/helpToolPresentation';
@@ -99,7 +100,7 @@ export function HelpScreen(props: ScreenProps) {
                 <input ref={search} value={query} maxLength={256} aria-label="Search help" placeholder="Search guides and command reference" onInput={event => setQuery((event.target as HTMLInputElement).value)} />
                 <label>Area <select value={area} onChange={event => setArea((event.target as HTMLSelectElement).value)}><option value="">All topics</option>
                     {[...new Set(catalog.topics.map(topic => topic.area))].sort().map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-                <p class="muted" role="status">{topics.length} matching topic(s)</p>
+                <p class="muted" role="status">{counted(topics.length, 'matching topic')}</p>
                 <div class="chips" aria-label="Help starting points">{['role-developer', 'role-tester', 'role-architect', 'role-writer', 'indexing-choices', 'document-types', 'assistance-tools', 'agent-handoffs', 'recovering-errors', 'about-airk'].map(id => {
                     const topic = catalog.topics.find(entry => entry.id === id);
                     return topic && <button type="button" class="chip" key={id} onClick={() => { setSelected(topic); setQuery(''); setArea(''); closeReference(); }}>{topic.title}</button>;
