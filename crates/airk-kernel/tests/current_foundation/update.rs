@@ -5,6 +5,47 @@ use airk_retrieval::model::{EmbeddingCacheContext, EmbeddingCacheStats, Embeddin
 use airk_store::current::CurrentToken;
 use airk_store::current::postings::Lookup;
 
+struct PlainFixture {
+    source: std::path::PathBuf,
+    kernel: airk_kernel::Kernel,
+    store: FileStore,
+    directory: tempfile::TempDir,
+}
+
+impl PlainFixture {
+    fn new(files: &[(&str, &str)]) -> Result<Self> {
+        let directory = unlinked_tempdir()?;
+        let source = directory.path().join("source");
+        let data = directory.path().join("data");
+        std::fs::create_dir(&source)?;
+        for (path, text) in files {
+            std::fs::write(source.join(path), text)?;
+        }
+        let kernel = airk_kernel::Kernel::open(&source, Some(data.clone()))?;
+        kernel.configure_vectors(false)?;
+        kernel.initialize()?;
+        let store = FileStore::new(data.join("collections-1.2/default"));
+        Ok(Self {
+            directory,
+            source,
+            kernel,
+            store,
+        })
+    }
+
+    fn read(&self) -> Result<Arc<airk_store::current::CurrentRead>> {
+        let root = self.source.canonicalize()?;
+        let scope = self
+            .store
+            .current_scope(
+                root.to_str().context("fixture root is not UTF-8")?,
+                "default",
+            )?
+            .context("fixture has no plain publication")?;
+        self.store.current_read(&scope)
+    }
+}
+
 fn configuration() -> airk_store::current::collection::CollectionConfiguration {
     airk_store::current::collection::CollectionConfiguration {
         retained_profile: None,
@@ -58,27 +99,26 @@ fn search(fixture: &Fixture, text: &str) -> Result<airk_kernel::current::Current
 
 #[test]
 fn coordinator_publishes_only_changed_paths_and_reclaims_old_lexical_files() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let initial = [
-        upsert(&fixture, "a.txt", "alpha body")?,
-        upsert(&fixture, "b.txt", "beta body")?,
-    ];
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let lock = fixture.store.lock()?;
-    let applied = configuration();
-    let mut update = updater(&fixture, &lock, &reservation);
-    update.configuration = Some(&applied);
-    let first = update.apply(&initial, None)?;
-    assert_eq!(first.lexical.changed.changed_artifacts, 2);
-    assert_eq!(first.lexical.changed.added_documents, 2);
-    assert_eq!(first.graph.sealed_records, 0);
-    drop(lock);
-    drop(reservation);
-    assert_eq!(search(&fixture, "alpha")?.hits[0].citation.path, "a.txt");
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let counts = read.collection_state()?.unwrap().counts;
+    let fixture = PlainFixture::new(&[("a.txt", "alpha body"), ("b.txt", "beta body")])?;
+    let first = fixture
+        .kernel
+        .index()?
+        .current
+        .context("initial work missing")?;
+    assert_eq!(
+        (
+            first.changed_artifacts,
+            first.lexical_documents,
+            first.graph_records
+        ),
+        (2, 2, 0)
+    );
+    let read = fixture.read()?;
+    let initial_token = read.token()?;
+    let counts = read
+        .collection_state()?
+        .context("initial state missing")?
+        .counts;
     assert_eq!(
         (
             counts.files,
@@ -89,21 +129,42 @@ fn coordinator_publishes_only_changed_paths_and_reclaims_old_lexical_files() -> 
         (2, 2, 0, 19)
     );
     let unchanged = serde_json::to_value(read.artifact("b.txt")?)?;
+    let query = |text: &str| SearchQuery {
+        text: text.into(),
+        path_prefix: None,
+        limit: 10,
+        max_bytes: 4096,
+    };
+    assert_eq!(
+        fixture.kernel.search(&query("alpha"))?.hits[0]
+            .citation
+            .path,
+        "a.txt"
+    );
     drop(read);
-    let changes = [upsert(&fixture, "a.txt", "gamma body")?];
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let lock = fixture.store.lock()?;
-    let next = updater(&fixture, &lock, &reservation).apply(&changes, None)?;
-    assert_eq!(next.lexical.changed.changed_artifacts, 1);
-    assert_eq!(next.lexical.changed.added_documents, 1);
-    assert_eq!(next.graph.sealed_records, 0);
-    drop(lock);
-    drop(reservation);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.collection_state()?.unwrap().counts, counts);
-    assert!(read.require_token(&first.commit.token).is_err());
+
+    std::fs::write(fixture.source.join("a.txt"), "gamma body")?;
+    let next = fixture
+        .kernel
+        .index()?
+        .current
+        .context("edit work missing")?;
+    assert_eq!(
+        (
+            next.changed_artifacts,
+            next.lexical_documents,
+            next.graph_records
+        ),
+        (1, 1, 0)
+    );
+    let read = fixture.read()?;
+    assert_eq!(
+        read.collection_state()?
+            .context("updated state missing")?
+            .counts,
+        counts
+    );
+    assert!(read.require_token(&initial_token).is_err());
     assert_eq!(serde_json::to_value(read.artifact("b.txt")?)?, unchanged);
     assert_eq!(
         read.lookup_paths(Lookup::Files, "", None, 10)?.paths,
@@ -111,10 +172,15 @@ fn coordinator_publishes_only_changed_paths_and_reclaims_old_lexical_files() -> 
     );
     assert!(!fixture.store.directory().join("lexical-0").exists());
     assert!(!fixture.store.directory().join("lexical-1").exists());
-    drop(read);
-    assert!(search(&fixture, "alpha")?.hits.is_empty());
-    assert_eq!(search(&fixture, "gamma")?.hits[0].text, "gamma body");
-    assert_eq!(search(&fixture, "beta")?.hits[0].citation.path, "b.txt");
+    assert!(fixture.kernel.search(&query("alpha"))?.hits.is_empty());
+    assert_eq!(
+        fixture.kernel.search(&query("gamma"))?.hits[0].text,
+        "gamma body"
+    );
+    assert_eq!(
+        fixture.kernel.search(&query("beta"))?.hits[0].citation.path,
+        "b.txt"
+    );
     Ok(())
 }
 
@@ -307,16 +373,12 @@ fn coordinator_reuses_shared_vectors_tombstones_and_resurrects_exact_ids() -> Re
 #[test]
 fn current_search_handles_lexical_only_state_and_validates_exact_tokens() -> Result<()> {
     use airk_kernel::current::{CurrentSearchMode, search_current};
-    let fixture = Fixture::new()?;
-    let lock = fixture.store.lock()?;
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let config = configuration();
-    let mut update = updater(&fixture, &lock, &reservation);
-    update.configuration = Some(&config);
-    let result = update.apply(&[upsert(&fixture, "a.txt", "alpha body")?], None)?;
-    drop(lock);
+    let fixture = PlainFixture::new(&[("a.txt", "alpha body")])?;
+    fixture.kernel.index()?;
+    let read = fixture.read()?;
+    let scope = read.head().scope.clone();
+    let token = read.token()?;
+    drop(read);
     let query = SearchQuery {
         text: "alpha".into(),
         path_prefix: None,
@@ -326,19 +388,19 @@ fn current_search_handles_lexical_only_state_and_validates_exact_tokens() -> Res
     let search = |mode, token| {
         search_current(
             &fixture.store,
-            &fixture.scope,
+            &scope,
             token,
             mode,
             &query,
             Arc::new(|_| Ok(())),
         )
     };
-    let response = search(CurrentSearchMode::Lexical, Some(&result.commit.token))?;
+    let response = search(CurrentSearchMode::Lexical, Some(&token))?;
     assert_eq!(response.hits[0].text, "alpha body");
     assert!(!response.truncated);
     assert!(search(CurrentSearchMode::Vector, None).is_err());
     assert!(search(CurrentSearchMode::Hybrid, None).is_err());
-    let mut foreign = result.commit.token;
+    let mut foreign = token;
     foreign.sequence += 1;
     assert!(search(CurrentSearchMode::Lexical, Some(&foreign)).is_err());
     Ok(())
@@ -497,72 +559,54 @@ fn coordinator_process_exit_replays_captured_components_without_live_sources() -
 
 #[test]
 fn collection_configuration_and_counters_follow_atomic_updates() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let initial = fixture.store.current_read(&fixture.scope)?.token()?;
-    let config = configuration();
-    let lock = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let initialized = current.initialize_collection(&initial, &config)?;
-    assert!(
-        current
-            .initialize_collection(&initialized.token, &config)
-            .is_err()
+    let fixture = PlainFixture::new(&[("a.txt", "alpha"), ("b.txt", "beta")])?;
+    let initial = fixture.read()?;
+    assert_eq!(
+        initial
+            .collection_state()?
+            .context("initial state missing")?
+            .counts
+            .files,
+        0
     );
-    drop(current);
-    drop(lock);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.collection_state()?.unwrap().counts.files, 0);
-    assert_eq!(read.head().lexical_sequence, 0);
-    drop(read);
-    let changes = vec![
-        upsert(&fixture, "a.txt", "alpha")?,
-        upsert(&fixture, "b.txt", "beta")?,
-    ];
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let lock = fixture.store.lock()?;
-    let first = updater(&fixture, &lock, &reservation).apply(&changes, None)?;
-    drop(lock);
-    drop(reservation);
-    let mut next_config = config.clone();
-    next_config
-        .roots
-        .insert("docs".into(), fixture.scope.root.clone());
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let lock = fixture.store.lock()?;
-    let mut update = updater(&fixture, &lock, &reservation);
-    update.configuration = Some(&next_config);
-    assert!(update.apply(&changes[..1], None).is_err());
-    drop(lock);
-    drop(reservation);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.token()?, first.commit.token);
-    assert!(
-        read.collection_state()?
-            .unwrap()
-            .configuration
-            .roots
-            .is_empty()
+    let initialized = initial.token()?;
+    drop(initial);
+    fixture.kernel.initialize()?;
+    assert_eq!(fixture.read()?.token()?, initialized);
+    fixture.kernel.index()?;
+
+    let first = fixture.read()?;
+    let first_token = first.token()?;
+    let first_state = first.collection_state()?.context("first state missing")?;
+    assert!(first_state.configuration.roots.is_empty());
+    drop(first);
+    let alias = fixture.directory.path().join("alias");
+    assert!(fixture.kernel.add_root("docs", &alias).is_err());
+    let after_refusal = fixture.read()?;
+    assert_eq!(after_refusal.token()?, first_token);
+    assert_eq!(
+        after_refusal
+            .collection_state()?
+            .context("state after refusal missing")?
+            .canonical_bytes()?,
+        first_state.canonical_bytes()?
     );
-    drop(read);
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 512 << 20)?;
-    let lock = fixture.store.lock()?;
-    let mut update = updater(&fixture, &lock, &reservation);
-    update.configuration = Some(&next_config);
-    let second = update.apply(&changes, None)?;
-    drop(lock);
-    drop(reservation);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let state = read.collection_state()?.unwrap();
-    assert_eq!(state.configuration.roots, next_config.roots);
+    drop(after_refusal);
+
+    std::fs::create_dir(&alias)?;
+    fixture.kernel.add_root("docs", &alias)?;
+    fixture.kernel.index()?;
+    let read = fixture.read()?;
+    let state = read.collection_state()?.context("updated state missing")?;
+    let expected_roots = std::collections::BTreeMap::from([(
+        "docs".to_owned(),
+        alias
+            .canonicalize()?
+            .to_str()
+            .context("alias is not UTF-8")?
+            .to_owned(),
+    )]);
+    assert_eq!(state.configuration.roots, expected_roots);
     assert_eq!(
         (
             state.counts.files,
@@ -571,20 +615,15 @@ fn collection_configuration_and_counters_follow_atomic_updates() -> Result<()> {
         ),
         (2, 2, 9)
     );
+    assert!(read.require_token(&first_token).is_err());
     drop(read);
-    let lock = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-    current.commit_artifact(&second.commit.token, "a.txt", None)?;
-    drop(current);
-    drop(lock);
+    std::fs::remove_file(fixture.source.join("a.txt"))?;
+    fixture.kernel.index()?;
     let state = fixture
-        .store
-        .current_read(&fixture.scope)?
+        .read()?
         .collection_state()?
-        .unwrap();
+        .context("state after deletion missing")?;
+    assert_eq!(state.configuration.roots, expected_roots);
     assert_eq!(
         (
             state.counts.files,
