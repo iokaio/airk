@@ -97,7 +97,7 @@ def prerequisites(iscc, *, consume=False):
         raise SystemExit("Missing prerequisites: " + ", ".join(missing))
 
 
-def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None):
+def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None, gte_cache=None):
     (layout / "bin").mkdir(parents=True)
     (layout / "service").mkdir()
     shutil.copy2(airkctl, layout / "bin/airk.exe")
@@ -114,6 +114,9 @@ def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cud
     if cuda is not None:
         load_script("cuda-package-provenance").stage_native_projection(
             cuda["projection"], layout / "service", cuda["handoff"])
+    embedded_scorer = load_script("package-workbench-model")
+    if embedded_scorer.required(version):
+        embedded_scorer.stage(layout, "windows", cache=gte_cache)
     files = {item.relative_to(layout).as_posix(): {"sha256": digest(item), "bytes": item.stat().st_size}
              for item in sorted(layout.rglob("*")) if item.is_file()}
     inventory = {"schema": INVENTORY_SCHEMA, "version": version, "channel": "stable", "target": TARGET,
@@ -291,6 +294,10 @@ def main():
                 raise RuntimeError("Tested runtime changed while its private signing input was copied")
             airk, airkctl = copied / "airksvc.exe", copied / "airk.exe"
         layout = run / "layout"
+        embedded_scorer = load_script("package-workbench-model")
+        model_layout = embedded_scorer.payload_directory("windows")
+        gte_cache = (copied / model_layout if args.runtime_dir is not None
+                     and embedded_scorer.required(version) else None)
         signing = None
         signer = None
         if not args.unsigned:
@@ -309,10 +316,12 @@ def main():
         shutil.copy2(airkctl, qualified / "airk.exe")
         build = steps.call("runtime-qualification", lambda: runtime.qualify_staged_runtime(
             qualified, version, "windows", "x86_64", profile, source, static_inputs,
-            admin_inventory, admin_block, **({"cuda": cuda} if cuda is not None else {})))
+            admin_inventory, admin_block, gte_cache=gte_cache, **({"cuda": cuda} if cuda is not None else {})))
         airk, airkctl = qualified / "airksvc.exe", qualified / "airk.exe"
         inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing,
-                                                       verified_notices=qualified / "notices", **({"cuda": cuda} if cuda is not None else {})))
+                                                       verified_notices=qualified / "notices",
+                                                       gte_cache=qualified / model_layout,
+                                                       **({"cuda": cuda} if cuda is not None else {})))
         if (inventory["files"]["service/airksvc.exe"]["sha256"] != build["runtime"]["airk_sha256"]
                 or inventory["files"]["bin/airk.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
                 or inventory["admin_assets"] != {key: admin_block[key] for key in ("inventory_sha256", "bundle_sha256")}):
