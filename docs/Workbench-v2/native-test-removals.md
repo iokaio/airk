@@ -157,3 +157,18 @@ ready control response with its persisted descriptor and requests the tool
 catalog on that port. It still checks exact trust retirement and repairs the
 agent entry that names the old HTTPS URL.
 [Reconnecting after a replacement](../agent-integration.md#reconnecting-after-a-replacement)
+
+Plain publications use strict reads. Commit `7eba5dc1a` deliberately returns
+`NativeBoundaryUnavailable` before a plain index can acquire the native owner
+capability used by the retired Merkle publication. The replacement test,
+`plain_publication_refuses_native_owner_and_strict_reads_preserve_damage_reporting`,
+asserts that typed refusal after validating the private boundary. It also checks
+that strict reads reject damaged retained bytes while preserving the published
+revision, another retained artifact, and both originals.
+[Native owner admission](../../crates/airk-store/src/service/collection/integrity/native_owner.rs)
+
+| Removed test | Retired behavior and removing commit |
+| --- | --- |
+| `native_owner_fresh_process_rechecks_damage_behind_cursor_after_dual_write_failure` | Reopened a failed Merkle owner session and rechecked the prior damage behind its cursor. The plain reader refuses native owner admission under `7eba5dc1a`. The replacement preserves the damage refusal through strict reads. |
+| `native_owner_second_process_death_rechecks_required_first_page_in_third_epoch` | Resumed the Merkle fast path's recovery cursor after two process deaths. The plain reader has no such owner session after `7eba5dc1a`. |
+| `native_owner_healthy_clean_process_reopen_does_not_consume_exceptional_audit` | Reopened a Clean Merkle owner session while preserving its exceptional audit. The plain reader never installs that Clean owner under `7eba5dc1a`. |
