@@ -255,7 +255,7 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                     run.command("/mode ask","Requested Ask before editing",heading="Permissions")
                     run.command("/scoring","Local scoring",heading="Local scoring")
                     status=next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "search_enabled" in doc)
-                    assert not status["search_enabled"], "The fresh installation enabled scoring automatically"
+                    assert status["search_enabled"] and status["screen_context_enabled"], "A fresh installation must enable both scoring settings"
                 elif board == "T07":
                     key(win32con.VK_F1)
                     wait_for(child,width,"Type to filter",heading="Commands")

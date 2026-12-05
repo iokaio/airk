@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { scoringStatusLines } from '../explorerSearch';
 import * as vscode from 'vscode';
 import { randomBytes } from 'node:crypto';
-import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Airkctl } from '../airkctl';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
@@ -176,7 +176,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
                 : 'Restrict saved record full text to the owner channels?', { modal: true }, message.enabled ? 'Allow full text locally' : 'Restrict full text');
             if (answer) await this.append(this.native.recordDisclosure(message.enabled));
         }
-        if (message.type === 'scoring-setting' || message.type === 'scoring-acquisition') { await this.changeScoring(message); return; }
+        if (message.type === 'scoring-setting') { await this.changeScoring(message); return; }
         if (message.type === 'open-guides') {
             await vscode.commands.executeCommand('airk.explorer.open', 'help?focus=workbench-open-help');
             return;
@@ -208,14 +208,6 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         return reviewedScoringStatus([await this.native.scoringStatus()]);
     }
 
-    async reviewSearchScoring(): Promise<void> {
-        await this.open('scoring');
-        const status = reviewedScoringStatus(this.state.observations);
-        if (!status || status.search_enabled) return;
-        await this.changeScoring({ type: 'scoring-setting', setting: 'search',
-            expectedRevision: status.configuration_revision, enabled: true });
-    }
-
     private async changeScoring(message: ScoringChange): Promise<void> {
         const generation = this.generation;
         const admitted = () => {
@@ -223,8 +215,7 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
             const status = reviewedScoringStatus(this.state.observations);
             return !this.disposed && generation === this.generation && this.state.screen === 'scoring'
                 && current.trusted && current.nativeEnabled && current.service === 'ready'
-                && status?.configuration_revision === message.expectedRevision
-                && (message.type === 'scoring-setting' || status.offer === message.profileSha256);
+                && status?.configuration_revision === message.expectedRevision;
         };
         if (this.scoringChangeInProgress || this.state.busy || !admitted()) {
             void vscode.window.showWarningMessage('Refresh local scoring status before making another change.');
@@ -232,50 +223,8 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         }
         this.scoringChangeInProgress = true;
         try {
-            let directory: string | undefined;
-            if (message.type === 'scoring-acquisition' && message.action === 'import') {
-                const [folder] = await vscode.window.showOpenDialog({
-                    title: 'Choose the local scoring profile directory',
-                    canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
-                }) ?? [];
-                if (!folder || folder.scheme !== 'file' || !isAbsolute(folder.fsPath)) return;
-                directory = folder.fsPath;
-            }
-            const reviewed = reviewedScoringStatus(this.state.observations);
-            const downloading = message.type === 'scoring-setting' ? message.enabled : message.action === 'provision';
-            const offer = reviewed?.download;
-            if (downloading && (!reviewed?.offer || !offer)) {
-                void vscode.window.showWarningMessage('No local scoring download is offered for this service.');
-                return;
-            }
-            const action = message.type === 'scoring-setting'
-                ? 'Disable ' + (message.setting === 'search' ? 'search reranking' : 'screen-context selection')
-                : message.action + ' scoring model ' + message.profileSha256 + (directory ? ' from ' + directory : '');
-            const accept = downloading ? 'Download' : 'Apply reviewed change';
-            const question = downloading && offer
-                ? 'Download ' + offer.model + ' (' + offer.bytes.toLocaleString() + ' bytes)? Optional local scoring may use your GPU. Selected adapter: ' + offer.adapter + '. Reranking results may vary with the query, indexed content, and scoring model.'
-                : action + '? This changes the local AIRK Service.';
-            const answer = await vscode.window.showWarningMessage(question, { modal: true }, accept);
-            if (answer !== accept || !admitted()
-                || downloading && reviewedScoringStatus(this.state.observations)?.offer !== reviewed?.offer) return;
-            const receipt = await this.native.changeScoring(message, directory, downloading ? reviewed?.offer ?? undefined : undefined);
-            let status = await this.native.scoringStatus();
-            const cached = reviewedScoringStatus([status]);
-            if (receipt.ok && !this.disposed && generation === this.generation
-                && this.state.screen === 'scoring' && message.type === 'scoring-setting' && !message.enabled
-                && cached?.offer && !cached.search_enabled && !cached.screen_context_enabled
-                && cached.acquisition?.phase === 'ready') {
-                const remove = await vscode.window.showWarningMessage(
-                    'Remove the cached local scoring model?', { modal: true }, 'Remove model');
-                const current = this.native.readiness();
-                if (remove === 'Remove model' && !this.disposed && generation === this.generation
-                    && this.state.screen === 'scoring' && current.trusted && current.nativeEnabled && current.service === 'ready') {
-                    const removed = await this.native.changeScoring({ type: 'scoring-acquisition', action: 'remove',
-                        expectedRevision: cached.configuration_revision, profileSha256: cached.offer });
-                    if (!removed.ok) void vscode.window.showErrorMessage(removed.error ?? 'The model removal was not confirmed.');
-                    status = await this.native.scoringStatus();
-                }
-            }
+            const receipt = await this.native.changeScoring(message);
+            const status = await this.native.scoringStatus();
             if (!this.disposed) {
                 // A screen switch must never replay the mutation. Keep its
                 // receipt alongside the fresh status if the scoring screen is still open.
@@ -388,7 +337,10 @@ export class ManagementController implements vscode.WebviewViewProvider, vscode.
         await vscode.workspace.fs.writeFile(target, Buffer.from(text, 'utf8'));
         void vscode.window.showInformationMessage(selected.length ? 'Selected AIRK management results saved.' : 'Complete AIRK management results saved.');
     }
-    private send(webview: vscode.Webview): void { void webview.postMessage({ type: 'state', state: structuredClone(this.state) }); }
+    private send(webview: vscode.Webview): void {
+        const status = reviewedScoringStatus(this.state.observations);
+        void webview.postMessage({ type: 'state', state: { ...structuredClone(this.state), scoringLines: status && scoringStatusLines(status) } });
+    }
     private sendAll(): void { for (const webview of this.surfaces) this.send(webview); }
     dispose(): void {
         if (this.disposed) return;

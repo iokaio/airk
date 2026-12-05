@@ -88,36 +88,17 @@ function addScoringControls(root) {
     if (status?.schema !== 'airk.workbench.scoring-status/1') return;
 
     const card = text('section', '', 'card');
-    card.append(text('h2', 'Local scoring'),
-        text('p', status.download ? status.download.model + ' · ' + status.download.bytes.toLocaleString() + ' bytes · ' + status.download.adapter
-            : 'No scoring model is available.'),
-        text('p', 'Target: ' + (status.target ?? 'unavailable')));
-    if (status.ordinary_retrieval) card.append(text('p', 'Ordinary retrieval is available.'));
-    if (status.routes.length) {
-        const routes = document.createElement('ul');
-        for (const route of status.routes) routes.append(text('li', route.vendor + ' · ' + route.backend + ' · ' + route.availability));
-        card.append(routes);
-    }
+    card.append(text('h2', 'Local scoring'));
+    for (const line of state.scoringLines ?? []) card.append(text('p', line));
     const choices = [['search', 'Search reranking', status.search_enabled], ['screen-context', 'Screen-context selection', status.screen_context_enabled]];
     for (const [setting, label, enabled] of choices) {
-        const row = text('p', label + (enabled ? ' requested ' : ' off '));
+        const row = text('p', '');
         const toggle = button(enabled ? 'Turn off ' + label : 'Enable ' + label, () => vscode.postMessage({
             type: 'scoring-setting', setting, enabled: !enabled, expectedRevision: status.configuration_revision,
         }));
         toggle.disabled = state.busy;
         row.append(toggle);
         card.append(row);
-    }
-    if (status.offer) {
-        const actions = text('div', '', 'actions');
-        for (const [action, label] of [['provision', 'Download model'], ['import', 'Import model'], ['cancel', 'Cancel acquisition'], ['recover', 'Recover acquisition'], ['remove', 'Remove model']]) {
-            const control = button(label, () => vscode.postMessage({
-                type: 'scoring-acquisition', action, expectedRevision: status.configuration_revision, profileSha256: status.offer,
-            }));
-            control.disabled = state.busy;
-            actions.append(control);
-        }
-        card.append(actions);
     }
     root.append(card);
 }

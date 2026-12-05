@@ -279,23 +279,12 @@ export class ManagementNative implements vscode.Disposable {
         return this.command('scoring', 'workbench.scoring_status', ['scoring', 'status'], {});
     }
 
-    changeScoring(message: ScoringChange, directory?: string, confirmedOffer?: string): Promise<NativeObservation> {
-        if (message.type === 'scoring-setting') {
-            if (message.enabled) {
-                if (!confirmedOffer) throw Error('An exact scoring download must be confirmed by the owner.');
-                return this.command('scoring', 'workbench.scoring.enable', ['scoring', 'enable',
-                    '--expected-revision', message.expectedRevision, '--profile-sha256', confirmedOffer,
-                    ...(message.setting === 'screen-context' ? ['--screen-context'] : [])], {});
-            }
-            const input = JSON.stringify({
-                expected_revision: message.expectedRevision,
-                changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],
-            });
-            return this.command('scoring', 'agents.settings_apply', ['settings', 'apply'], { input });
-        }
-        return this.command('scoring', 'workbench.scoring.' + message.action, ['scoring', message.action,
-            '--expected-revision', message.expectedRevision, '--profile-sha256', message.profileSha256,
-            ...(directory ? [directory] : [])], {});
+    changeScoring(message: ScoringChange): Promise<NativeObservation> {
+        const input = JSON.stringify({
+            expected_revision: message.expectedRevision,
+            changes: [{ key: SCORING_KEYS[message.setting], value: message.enabled }],
+        });
+        return this.command('scoring', 'agents.settings_apply', ['settings', 'apply'], { input });
     }
 
     async applyWorkspace(indexIds: readonly string[], projectIds: readonly string[], reviewed: ReviewedWorkspace): Promise<NativeObservation> {

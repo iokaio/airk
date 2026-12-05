@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JSX } from 'preact';
-import type { QualifiedOrigin, WorkbenchScoringConfirmation, WorkbenchScoringDownload, WorkbenchScoringStatus } from '../../contracts-gen/i3';
+import type { QualifiedOrigin, WorkbenchScoringStatus } from '../../contracts-gen/i3';
 import { contextItem, evidenceText, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCoverage, type SearchCitation } from '../../ui/src/workbench/search';
@@ -8,8 +8,8 @@ import { searchCounts } from '../../ui/src/searchCounts';
 import { FolderPicker } from './folderPicker';
 import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
-import { callProject, observeBrowserScoring } from './api';
-import { orderSearchHits, scoringMessage, VERIFIED_SCORING_LABEL } from '../../vscode/src/explorerSearch';
+import { observeBrowserScoring } from './api';
+import { orderSearchHits, scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -66,11 +66,6 @@ export function WorkbenchSearchScreen(props: {
   const [busy, setBusy] = useState(false);
   const [ordinaryOrder, setOrdinaryOrder] = useState(false);
   const [scoringStatus, setScoringStatus] = useState<WorkbenchScoringStatus>();
-  const [scoringReview, setScoringReview] = useState<WorkbenchScoringDownload>();
-  const [scoringProblem, setScoringProblem] = useState('');
-  const [scoringPending, setScoringPending] = useState(false);
-  const [scoringRefresh, setScoringRefresh] = useState(0);
-  const scoringCall = useRef(0);
   const [result, setResult] = useState<WorkbenchSearchResult>();
   useLayoutEffect(() => { props.reportCoverage?.(result?.coverage); }, [props.reportCoverage, result]);
   const [problem, setProblem] = useState('');
@@ -109,22 +104,11 @@ export function WorkbenchSearchScreen(props: {
       setWorkspace(undefined);
       setPicker(false);
       setScoringStatus(undefined);
-      scoringCall.current++;
-      setScoringReview(undefined);
-      setScoringProblem('');
-      setScoringPending(false);
       setOrdinaryOrder(false);
     };
     reset();
     return onSessionChange(reset);
   }, [impactScope, index]);
-
-  useLayoutEffect(() => {
-    scoringCall.current++;
-    setScoringReview(undefined);
-    setScoringProblem('');
-    setScoringPending(false);
-  }, [workspace, kind, activity]);
 
   useLayoutEffect(() => {
     if (!visible) {
@@ -133,10 +117,6 @@ export function WorkbenchSearchScreen(props: {
       serial.current++;
       setBusy(false);
       setViewer(undefined);
-      scoringCall.current++;
-      setScoringReview(undefined);
-      setScoringProblem('');
-      setScoringPending(false);
     }
     return () => { serial.current++; };
   }, [visible]);
@@ -148,69 +128,23 @@ export function WorkbenchSearchScreen(props: {
   useLayoutEffect(() => {
     if ((!result && !localModel) || !visible || activity !== 'Search') return;
     const readSession = currentSession();
-    const ticket = serial.current;
     let live = true;
     let reading = false;
-    let phase = scoringStatus?.acquisition?.phase;
-    let enabled = scoringStatus?.search_enabled;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       if (!live || reading) return;
       reading = true;
-      clearTimeout(timer);
       const reply = await observeBrowserScoring().finally(() => { reading = false; });
       if (!live || currentSession() !== readSession || !active.current) return;
       const observed = reply.kind === 'ok'
         ? (reply.envelope.result as { scoring?: WorkbenchScoringStatus } | undefined)?.scoring : undefined;
       const next = observed?.schema === 'airk.workbench.scoring-status/1' ? observed : undefined;
       setScoringStatus(next);
-      const ready = (!enabled || phase !== 'ready') && next?.search_enabled && next.acquisition?.phase === 'ready';
-      enabled = next?.search_enabled;
-      phase = next?.acquisition?.phase;
-      if (phase === 'running') timer = setTimeout(() => { void refresh(); }, 1000);
-      if (ready && kind === 'passages' && !viewer && current(ticket) && result && result.query === searchQuery(query) && !result.scoring) {
-        void search();
-      }
     };
     const focused = () => { void refresh(); };
     window.addEventListener('focus', focused);
     void refresh();
-    return () => { live = false; clearTimeout(timer); window.removeEventListener('focus', focused); };
-  }, [result, localModel, visible, activity, impactScope, index, workspace, kind, scoringRefresh]);
-
-  async function reviewScoring(): Promise<void> {
-    const displayed = scoringStatus?.download;
-    if (!active.current || !displayed || scoringPending) return;
-    const ticket = ++scoringCall.current, readSession = currentSession();
-    setScoringProblem('');
-    setScoringPending(true);
-    const response = await callProject(props.project.id, 'workbench.scoring.review', {});
-    if (ticket !== scoringCall.current || !active.current || readSession !== currentSession()) return;
-    setScoringPending(false);
-    const offer = response.kind === 'ok' ? response.envelope.result as WorkbenchScoringDownload : undefined;
-    if (!offer || offer.profile_id !== displayed.profile_id || offer.bytes !== displayed.bytes
-      || offer.model !== displayed.model || offer.adapter !== displayed.adapter || offer.backend !== displayed.backend) {
-      setScoringProblem('The local scoring offer changed or the Workbench helper is disconnected. Open Workbench from the owner terminal and review the offer again.');
-      setScoringRefresh(value => value + 1);
-      return;
-    }
-    setScoringReview(offer);
-  }
-
-  async function downloadScoring(): Promise<void> {
-    if (!scoringReview || !active.current || scoringPending) return;
-    const ticket = ++scoringCall.current, readSession = currentSession();
-    const request: WorkbenchScoringConfirmation = { profile_id: scoringReview.profile_id, confirmed: true };
-    setScoringReview(undefined);
-    setScoringPending(true);
-    const response = await callProject(props.project.id, 'workbench.scoring.download', request);
-    if (ticket !== scoringCall.current || !active.current || readSession !== currentSession()) return;
-    setScoringPending(false);
-    if (response.kind !== 'ok' || (response.envelope.result as { status?: string } | undefined)?.status !== 'scoring_started') {
-      setScoringProblem('The helper did not confirm the download. Check local scoring status before trying again.');
-    }
-    setScoringRefresh(value => value + 1);
-  }
+    return () => { live = false; window.removeEventListener('focus', focused); };
+  }, [result, localModel, visible, activity, impactScope, index, workspace, kind]);
 
   function navigate(next: Activity) {
     setActivity(next);
@@ -477,22 +411,11 @@ export function WorkbenchSearchScreen(props: {
         </details> : null}
       </div> : null;
   const resultOptions = (result || localModel) && <div class="wk-scoring-status">
-      {scoringStatus && !scoringStatus.download && <span role="status">{scoringStatus.search_enabled ? 'Local scoring is on' : 'Local scoring is off'}</span>}
+      {scoringStatus && <details open={localModel}><summary>Local scoring</summary>
+        {scoringStatusLines(scoringStatus).map(line => <p key={line}>{line}</p>)}
+        <p>Use <code>airk scoring off</code> for Search or <code>airk scoring off --screen-context</code> for Screen context.</p>
+      </details>}
       {localModel && !scoringStatus && <p role="status">Local scoring status is unavailable.</p>}
-      {scoringStatus?.acquisition?.phase === 'ready' && <p role="status">{VERIFIED_SCORING_LABEL}</p>}
-      {scoringStatus?.acquisition?.phase === 'running' && <p role="status">Downloading local scoring. These results use the ordinary order.</p>}
-      {scoringStatus?.download && !scoringStatus.search_enabled && <>
-        <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Improve ranking with local scoring</button>
-        <button type="button" class="secondary" disabled={scoringPending} onClick={() => void reviewScoring()}>Local scoring is off</button>
-        {scoringReview && <section aria-label="Review local scoring download">
-          <p>{scoringReview.model} · {scoringReview.bytes.toLocaleString()} bytes</p>
-          <p>Optional local scoring may use your GPU. Selected adapter: {scoringReview.adapter}.</p>
-          <p>Reranking results may vary with the query, indexed content, and scoring model.</p>
-          <button type="button" class="secondary" onClick={() => setScoringReview(undefined)}>Cancel</button>
-          <button type="button" onClick={() => void downloadScoring()}>Download</button>
-        </section>}
-      </>}
-      {scoringProblem && <p role="alert">{scoringProblem}</p>}
       {result?.scoring && <p role="status">{scoringMessage(result.scoring)}</p>}
       {result?.scoring?.state === 'scored' && <button type="button" class="secondary" aria-pressed={ordinaryOrder}
         onClick={() => setOrdinaryOrder(!ordinaryOrder)}>{ordinaryOrder ? 'Show scored order' : 'Show ordinary order'}</button>}</div>;

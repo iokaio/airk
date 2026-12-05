@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState, WebviewMessageOf } from './explorerContracts';
 import { orderSearchHitsByRank } from './explorerContracts';
-import type { WorkbenchSearchScoring } from './generated/i3';
+import type { WorkbenchScoringStatus, WorkbenchSearchScoring } from './generated/i3';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './workbenchRender';
@@ -20,7 +20,20 @@ export type SearchReadScope = {
 };
 
 export const SEARCH_SCORING_META = 'airk.workbench.search-scoring/1';
-export const VERIFIED_SCORING_LABEL = "Verified · Matches this build's pinned fingerprints";
+export const VERIFIED_SCORING_LABEL = "Verified: matches this build's fingerprints";
+export const SCORING_RELEVANCE = 'Reranking results may vary with the query, indexed content, and scoring model.';
+
+export function scoringStatusFacts(status: WorkbenchScoringStatus): [string, string][] {
+    return [
+        ['Search reranking', (status.search_enabled ? 'on' : 'off') + ' (default on)'],
+        ['Screen context selection', (status.screen_context_enabled ? 'on' : 'off') + ' (default on)'],
+    ];
+}
+
+export function scoringStatusLines(status: WorkbenchScoringStatus): string[] {
+    return [...scoringStatusFacts(status).map(([label, value]) => label + ' ' + value), SCORING_RELEVANCE];
+}
+
 const matchingIds = (observed: unknown, expected: readonly string[]) =>
     Array.isArray(observed) && observed.length === expected.length
     && new Set(observed).size === expected.length && observed.every(id => expected.includes(id));
@@ -86,9 +99,9 @@ export function scoringMessage(scoring: WorkbenchSearchScoring): string {
         return 'Local scoring · ' + label + ' · '
             + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.';
     }
-    return scoring.reason === 'insufficient_host_memory'
-        ? 'Ordinary results · Local scoring needs more available system memory (insufficient_host_memory).'
-        : 'Ordinary results · Local scoring unavailable (' + scoring.reason + ').';
+    if (scoring.reason === 'timed_out') return 'Showing ordinary order because local scoring missed its deadline (timed_out).';
+    if (scoring.reason === 'insufficient_host_memory') return 'Showing ordinary order because local scoring needs more system memory (insufficient_host_memory).';
+    return 'Showing ordinary order because local scoring was unavailable (' + scoring.reason + ').';
 }
 
 export function orderSearchHits<T>(hits: readonly T[], scoring: WorkbenchSearchScoring | undefined, ordinary: boolean): readonly T[] {

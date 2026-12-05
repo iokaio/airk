@@ -73,7 +73,7 @@ test('scoring requests have fixed owner actions, exact revision, and no renderer
     const importModel = { type: 'scoring-acquisition', action: 'import', expectedRevision, profileSha256 };
     assert.deepEqual(parseManagementMessage(setting), setting);
     assert.deepEqual(parseManagementMessage({ ...setting, setting: 'search', enabled: true }), { ...setting, setting: 'search', enabled: true });
-    assert.deepEqual(parseManagementMessage(importModel), importModel);
+    assert.equal(parseManagementMessage(importModel), undefined);
     for (const invalid of [
         { ...setting, setting: 'other' },
         { ...setting, expectedRevision: 'stale-or-malformed' },

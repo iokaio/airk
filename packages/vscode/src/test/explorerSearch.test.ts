@@ -134,9 +134,11 @@ test('local scoring retains the original passages and toggles order without anot
     const meta = { state: 'scored', scope, availability: 'unverified', profile_sha256: 'e'.repeat(64),
         ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.8 }, { ordinary_rank: 1, score: 0.1 }] };
     const scoring = scoredSearch(meta, original, capture)!;
+    const expired = scoredSearch({ state: 'ordinary', scope, reason: 'timed_out' }, original, capture)!;
+    assert.equal(scoringMessage(expired), 'Showing ordinary order because local scoring missed its deadline (timed_out).');
     assert.match(scoringMessage(scoring), /unverified/);
     const verified = scoredSearch({...meta, availability:'verified'}, original, capture)!;
-    assert.match(scoringMessage(verified), /Verified · Matches this build's pinned fingerprints/);
+    assert.match(scoringMessage(verified), /Verified: matches this build's fingerprints/);
     assert.deepEqual(orderSearchHits(original.hits, scoring, false).map(hit => [hit.citation.path, hit.text]),
         [['session.ts', 'export function'], ['notes.md', '# Notes']]);
     assert.equal(orderSearchHits(original.hits, scoring, true), original.hits);

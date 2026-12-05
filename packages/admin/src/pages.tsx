@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { VerificationPlan } from './verificationPlan';
-import { VERIFIED_SCORING_LABEL } from '../../vscode/src/explorerSearch';
+import { SCORING_RELEVANCE, scoringStatusFacts } from '../../vscode/src/explorerSearch';
 // Admin pages (split plan §7.3). Each page calls only admin-surface operations and
 // shows complete native results as text.
 import type { JSX } from 'preact';
@@ -510,18 +510,12 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
   const status = (resultOf(state) as { scoring?: WorkbenchScoringStatus } | null)?.scoring;
   const response = <Outcome state={state} allowDownload={allowDownload} />;
   return <Panel title="Local scoring status">
-    <p>Open Local model in a project Workbench to review the optional download. Additional settings are available in the AIRK CLI and VS Code Management.</p>
+    <p>The scorer is built into AIRK Service. Change either setting in VS Code Management or with the AIRK CLI.</p>
     {status?.schema === 'airk.workbench.scoring-status/1' && <>
       <dl class="admin-scoring">
-        <div><dt>Search reranking</dt><dd><span class="wk-badge">{status.search_enabled ? 'requested' : 'off'}</span></dd></div>
-        <div><dt>Screen-context selection</dt><dd><span class="wk-badge">{status.screen_context_enabled ? 'requested' : 'off'}</span></dd></div>
-        <div><dt>Target</dt><dd>{status.target ?? 'unavailable'}</dd></div>
-        {status.routes.map(route => <div key={route.vendor + route.backend}>
-          <dt>{route.vendor} · {route.backend}</dt><dd><span class="wk-badge">{route.availability === 'verified' ? VERIFIED_SCORING_LABEL : route.availability}</span></dd>
-        </div>)}
+        {scoringStatusFacts(status).map(([label, value]) => <div key={label}><dt>{label}</dt><dd><span class="wk-badge">{value}</span></dd></div>)}
       </dl>
-      <p>{status.download ? <>{status.download.model} · {status.download.bytes.toLocaleString()} bytes · {status.download.adapter}. Local scoring may use your GPU.</>
-        : 'No scoring model is available.'}</p>
+      <p>{SCORING_RELEVANCE}</p>
       {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}
     </>}
     <button type="button" disabled={state.phase === 'pending'} onClick={() => void refresh()}>Refresh scoring status</button>

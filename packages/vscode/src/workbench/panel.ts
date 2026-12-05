@@ -12,7 +12,7 @@ import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } fr
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages } from './searchProjection';
-import { combinedRows, originArgs, scoredSearch, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { combinedRows, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -84,7 +84,6 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private disposed = false;
     private generation = 0;
     private activeTransport?: AirkctlToolSession;
-    private scoringTimer?: ReturnType<typeof setTimeout>;
     private scoringObservation = 0;
     private permissionTimer?: ReturnType<typeof setTimeout>;
 
@@ -159,7 +158,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             scope = current;
             this.tree.clear(); this.reviews.clear(); this.feedbackGeneration++; this.closeNative();
             this.generation++;
-            clearTimeout(this.scoringTimer);
+
             this.cancelRead(); this.cancelPreview(); this.evidenceTools.cancel();
             this.state = { ...initialState(), generation: this.generation, query: this.state.query };
             this.send();
@@ -168,7 +167,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.listeners.push(panel.webview.onDidReceiveMessage(raw => { const message = parseWebviewMessage(raw); if (!message) { this.error('The Workbench request is invalid or exceeds its byte limit.'); return; } void this.receive(message).catch(error => this.error(error instanceof Error ? error.message : String(error))); }),
             panel.onDidDispose(() => {
                 if (this.panel === panel) {
-                    this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; clearTimeout(this.scoringTimer); this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
+                    this.tree.clear(); this.reviews.clear(); this.panel = undefined; this.generation++; this.feedbackGeneration++; this.cancelRead(); this.evidenceTools.cancel(); this.closeNative();
                     this.state = { ...initialState(), generation: this.generation, query: this.state.query };
                     for (const listener of this.listeners.splice(0)) listener.dispose();
                 }
@@ -293,7 +292,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     }
 
     private async refreshScoring(generation: number): Promise<void> {
-        clearTimeout(this.scoringTimer);
+
         const observation = ++this.scoringObservation;
         const scope = this.deps.host.windowScope.selectedScopeObservation();
         if (!scope || !this.panel || !vscode.workspace.isTrusted || generation !== this.generation) return;
@@ -301,15 +300,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             value => value, () => undefined);
         if (!this.panel || this.disposed || observation !== this.scoringObservation || generation !== this.generation || !vscode.workspace.isTrusted
             || this.deps.host.windowScope.selectedScopeObservation()?.selection.scope_identity !== scope.selection.scope_identity) return;
-        const previous = this.state.scoring;
         this.state = { ...this.state, scoring: status };
         this.send();
-        if (previous && (!previous.search_enabled || previous.acquisition?.phase !== 'ready')
-            && status?.search_enabled && status.acquisition?.phase === 'ready') {
-            await this.search(this.state.query);
-        } else if (status?.acquisition?.phase === 'running') {
-            this.scoringTimer = setTimeout(() => { void this.refreshScoring(generation); }, 1000);
-        }
     }
 
     private evidenceTransport(): AirkctlToolSession {
@@ -476,7 +468,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 throw new Error('Select an active Workbench search scope to review local scoring.');
             }
             const generation = this.generation;
-            await vscode.commands.executeCommand('airk.management2.reviewSearchScoring');
+            await vscode.commands.executeCommand('airk.management2.scoring');
             await this.refreshScoring(generation);
             return;
         }
@@ -943,7 +935,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.state = { ...this.state, busy: false, initialized: true, error: message }; this.send();
     }
     private send(): void {
-        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
+        const scoringLines = this.state.scoring && scoringStatusLines(this.state.scoring);
+        const codeScoringMessage = this.state.codeScoring && scoringMessage(this.state.codeScoring);
+        void this.panel?.webview.postMessage({ type: 'state', state: { ...this.state, scoringLines, codeScoringMessage, tree:this.tree.forDisplay(this.state), reviewProjects:this.tree.reviewProjects(), exportReady: !!this.state.searchRead && !!this.deps.exportEvidence } });
     }
     private cancelRead(): void { this.activeTransport?.close(); this.activeTransport = undefined; }
     private cancelPreview(): void { this.previewGeneration++; }

@@ -101,10 +101,8 @@ export const SCORING_KEYS = {
     search: 'workbench.scoring.search',
     'screen-context': 'workbench.scoring.screenContext',
 } as const;
-export const SCORING_ACTIONS = ['provision', 'import', 'cancel', 'recover', 'remove'] as const;
 export type ScoringSetting = keyof typeof SCORING_KEYS;
-export type ScoringAction = (typeof SCORING_ACTIONS)[number];
-export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' | 'scoring-acquisition' }>;
+export type ScoringChange = Extract<ManagementMessage, { type: 'scoring-setting' }>;
 
 export type ManagementExportFormat = 'json' | 'markdown';
 
@@ -131,7 +129,6 @@ export type ManagementMessage =
     | { readonly type: 'recipes' }
     | { readonly type: 'run-activity'; readonly session: string; readonly cursor?: string }
     | { readonly type: 'scoring-setting'; readonly setting: ScoringSetting; readonly expectedRevision: string; readonly enabled: boolean }
-    | { readonly type: 'scoring-acquisition'; readonly action: ScoringAction; readonly expectedRevision: string; readonly profileSha256: string }
     | { readonly type: 'help'; readonly topic: string }
     | { readonly type: 'open-guides' }
     | { readonly type: 'feedback' }
@@ -186,16 +183,11 @@ export function parseManagementMessage(value: unknown): ManagementMessage | unde
         return { type: 'record-settings', recordClass: row.recordClass, expectedRevision: row.expectedRevision, ...(row.capture ? { capture: row.capture } : {}), ...(row.retention ? { retention: row.retention } : {}) } as ManagementMessage;
     }
     if (row.type === 'record-disclosure') return typeof row.enabled === 'boolean' ? { type: 'record-disclosure', enabled: row.enabled } : undefined;
-    if (row.type === 'scoring-setting' || row.type === 'scoring-acquisition') {
+    if (row.type === 'scoring-setting') {
         if (Object.keys(row).length !== 4 || typeof row.expectedRevision !== 'string'
             || !/^(?:absent|[a-f0-9]{16})$/.test(row.expectedRevision)) return undefined;
-        if (row.type === 'scoring-setting') {
-            if ((row.setting !== 'search' && row.setting !== 'screen-context') || typeof row.enabled !== 'boolean') return undefined;
-            return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
-        }
-        const action = SCORING_ACTIONS.find(action => action === row.action);
-        if (!action || typeof row.profileSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.profileSha256)) return undefined;
-        return { type: row.type, action, expectedRevision: row.expectedRevision, profileSha256: row.profileSha256 };
+        if ((row.setting !== 'search' && row.setting !== 'screen-context') || typeof row.enabled !== 'boolean') return undefined;
+        return { type: row.type, setting: row.setting, expectedRevision: row.expectedRevision, enabled: row.enabled };
     }
     if (row.type === 'help') return typeof row.topic === 'string' && row.topic.length <= 256 ? { type: 'help', topic: row.topic.trim() } : undefined;
     if (row.type === 'copy' || row.type === 'save' || row.type === 'export-catalog') {

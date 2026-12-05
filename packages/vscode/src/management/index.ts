@@ -29,7 +29,6 @@ export function registerManagementVscode(context: vscode.ExtensionContext, host:
         controller,
         registerImpactManagement(host, airkctl, addScreenEvidence),
         vscode.window.registerWebviewViewProvider(MANAGEMENT_VIEW_ID, controller, { webviewOptions: { retainContextWhenHidden: true } }),
-        vscode.commands.registerCommand('airk.management2.reviewSearchScoring', () => controller.reviewSearchScoring()),
         vscode.commands.registerCommand('airk.management2.readScoringStatus', () => controller.readScoringStatus()),
         ...Object.entries(COMMANDS).map(([command, screen]) => vscode.commands.registerCommand(command, () => screen === 'help' ? help.open() : controller.open(screen))),
     );
