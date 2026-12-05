@@ -531,22 +531,15 @@ Docker uses the same acquisition helper with a required BuildKit `github_token` 
 Campaign publication first rehearses the signed assembly with publication disabled, then qualifies that exact retained bundle. The final manual release nominates both the exact source SHA and its earlier `signed_run_id`; it downloads and verifies the original assembly and preserves its original release run, attempt and asset bytes. Fresh signing, packaging and assembly jobs are skipped in this publication path. Actual GitHub API run/workflow/artifact provenance and the complete four-target extended CI producer remain mandatory.
 
 
-The 1.9.0 optional-model publication path uses `optional-publication.py` and
-`optional-parts.py`. `AIRK_ARBITER_BUILD_INPUT_ASSETS` nominates official build
-asset IDs by exact native-pinned part basename; it supplies transport locations,
-not model authority. Each successful same-run matrix job uploads one original
-part of at most 1 GiB. The actual GitHub artifact ID/digest and upload interval
-are bound by `airk-signed-release-producer/3`. The original assembly remains
-under its existing 2 GiB ZIP boundary, while `release.json` and `SHA256SUMS`
-already bind the complete public part roster. Final publication restores every
-original part separately and rechecks the actual producer APIs before effects.
-
-Production preflight requires the native-emitted
-`fixtures/arbiter/publication_catalog.json` to match the actual compiled catalog
-bytes and final tag. That file is emitted only after all four native profiles
-qualify. Hypothetical `/3` fixtures test publication custody and refusal behavior;
-they never authorize model provisioning, publication or a qualification claim.
-
+The build machine gets both Workbench graphs, the tokenizer and the configuration
+from the publisher revision in the [gte catalog](../scripts/workbench-scoring/gte-catalog.json).
+Run `python -B scripts/package-workbench-model.py` to populate or verify the
+ignored build cache. Set `AIRK_GTE_MODEL_CACHE` when using an existing verified
+cache. The native builder stages those inputs with the tracked license and
+attribution. The service installer and the matching portable archive carry
+all six files. Release assembly verifies their catalog pins and publishes
+them as part of each verified service payload. The universal VSIX contains
+only the UI and host client.
 
 Static ORT compilation accepts `--parallel 2` (the unchanged default) or the
 explicit `--parallel 8` choice for hosts with measured CPU/RAM headroom. Pinned

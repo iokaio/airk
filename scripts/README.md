@@ -16,8 +16,8 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
   execution primitives used by CUDA and model checks.
 - [Local build workflow](local-build-README.md): application build and packaging.
 - `python -B scripts/package-workbench-model.py` provisions or verifies build
-  inputs for the built-in gte reranker. It holds only the publisher INT8
-  graph, tokenizer and config in `temp/gte-embedded/` by default. Set
+  inputs for the built-in gte reranker. It keeps the publisher INT8 and FP16
+  graphs, tokenizer and config in `temp/gte-embedded/` by default. Set
   `AIRK_GTE_MODEL_CACHE` to use another verified build cache. The producer
   stages those files and the tracked Apache license and attribution against
   the [scorer catalog](workbench-scoring/gte-catalog.json).

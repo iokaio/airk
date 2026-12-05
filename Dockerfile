@@ -47,6 +47,11 @@ COPY scripts/static-onnx-link-closure.py ./scripts/
 COPY scripts/static-onnx-aggregate.py ./scripts/
 COPY scripts/build-service-runtime.py scripts/build-service-container.py scripts/package-workbench-model.py ./scripts/
 COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
+COPY scripts/workbench-scoring/gte-panel-fp32.json ./scripts/workbench-scoring/gte-panel-fp32.json
+COPY scripts/workbench-scoring/gte-panel-int8.json ./scripts/workbench-scoring/gte-panel-int8.json
+COPY scripts/workbench-scoring/gte-panel-tensors.json ./scripts/workbench-scoring/gte-panel-tensors.json
+COPY scripts/workbench-scoring/gte-panel.tsv ./scripts/workbench-scoring/gte-panel.tsv
+COPY scripts/workbench-scoring/gte-reference.json ./scripts/workbench-scoring/gte-reference.json
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY third_party/models ./third_party/models
@@ -103,7 +108,6 @@ COPY packages/vscode/src/workbenchContracts.ts ./packages/vscode/src/workbenchCo
 COPY packages/vscode/src/workbenchRender.ts ./packages/vscode/src/workbenchRender.ts
 
 # Exact external test inputs are reviewed in scripts/container-inputs.json.
-COPY fixtures/workbench-v2/scoring-download-origins.json ./fixtures/workbench-v2/scoring-download-origins.json
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
 COPY packages/admin/src/preparedActions.tsx ./packages/admin/src/preparedActions.tsx
@@ -268,11 +272,6 @@ COPY scripts/check-tokenizer-calibration.py ./scripts/check-tokenizer-calibratio
 COPY scripts/check-usage-inputs.py ./scripts/check-usage-inputs.py
 COPY scripts/container-inputs.json ./scripts/container-inputs.json
 COPY scripts/signing-identity.json ./scripts/signing-identity.json
-COPY scripts/workbench-scoring/export_qwen.py ./scripts/workbench-scoring/export_qwen.py
-COPY scripts/workbench-scoring/qwen_graph.py ./scripts/workbench-scoring/qwen_graph.py
-COPY scripts/workbench-scoring/qwen-source-lock.json ./scripts/workbench-scoring/qwen-source-lock.json
-COPY scripts/workbench-scoring/smoke-pairs.json ./scripts/workbench-scoring/smoke-pairs.json
-COPY scripts/workbench-scoring/smoke-tensors.json ./scripts/workbench-scoring/smoke-tensors.json
 COPY tools/parser-train/conversational-regression-v4.json ./tools/parser-train/conversational-regression-v4.json
 COPY tools/parser-train/evaluation.json ./tools/parser-train/evaluation.json
 COPY tools/parser-train/fixtures-v2.json ./tools/parser-train/fixtures-v2.json
