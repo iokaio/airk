@@ -103,13 +103,8 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk scope defaults`](#airk-scope-defaults)
 - [`airk scope select`](#airk-scope-select)
 - [`airk scoring`](#airk-scoring)
-- [`airk scoring cancel`](#airk-scoring-cancel)
-- [`airk scoring import`](#airk-scoring-import)
 - [`airk scoring off`](#airk-scoring-off)
 - [`airk scoring on`](#airk-scoring-on)
-- [`airk scoring provision`](#airk-scoring-provision)
-- [`airk scoring recover`](#airk-scoring-recover)
-- [`airk scoring remove`](#airk-scoring-remove)
 - [`airk scoring status`](#airk-scoring-status)
 - [`airk search`](#airk-search)
 - [`airk service`](#airk-service)
@@ -5341,14 +5336,9 @@ Inspect and manage the Workbench scoring model
 Usage: airk scoring [OPTIONS] <COMMAND>
 
 Commands:
-  on         Review the exact profile and confirm or cancel the download
-  off        Turn scoring off and review optional cache removal
-  status     Show enabled settings, local availability and ordinary retrieval
-  provision  Request an explicit model download for the offered profile
-  import     Import an exact offer from a local directory
-  cancel     Cancel acquisition for the offered profile
-  recover    Recover an interrupted acquisition
-  remove     Remove the offered profile's local cached assets
+  on      Turn built-in scoring on
+  off     Turn built-in scoring off
+  status  Show settings, built-in model verification and active route
 
 Options:
       --output <OUTPUT>
@@ -5356,98 +5346,6 @@ Options:
 
           [default: text]
           [possible values: json, text]
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk scoring cancel
-
-```text
-Cancel acquisition for the offered profile
-
-Usage: airk scoring cancel [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          Configuration revision returned by scoring status
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --profile-sha256 <PROFILE_SHA256>
-          Profile digest offered by the service on this machine
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk scoring import
-
-```text
-Import an exact offer from a local directory
-
-Usage: airk scoring import [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256> <DIRECTORY>
-
-Arguments:
-  <DIRECTORY>
-          Directory containing the profile files
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          Configuration revision returned by scoring status
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --profile-sha256 <PROFILE_SHA256>
-          Profile digest offered by the service on this machine
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -5476,7 +5374,7 @@ Options:
 ## airk scoring off
 
 ```text
-Turn scoring off and review optional cache removal
+Turn built-in scoring off
 
 Usage: airk scoring off [OPTIONS]
 
@@ -5517,7 +5415,7 @@ Options:
 ## airk scoring on
 
 ```text
-Review the exact profile and confirm or cancel the download
+Turn built-in scoring on
 
 Usage: airk scoring on [OPTIONS]
 
@@ -5555,142 +5453,10 @@ Options:
           Print help
 ```
 
-## airk scoring provision
-
-```text
-Request an explicit model download for the offered profile
-
-Usage: airk scoring provision [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          Configuration revision returned by scoring status
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --profile-sha256 <PROFILE_SHA256>
-          Profile digest offered by the service on this machine
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk scoring recover
-
-```text
-Recover an interrupted acquisition
-
-Usage: airk scoring recover [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          Configuration revision returned by scoring status
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --profile-sha256 <PROFILE_SHA256>
-          Profile digest offered by the service on this machine
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airk scoring remove
-
-```text
-Remove the offered profile's local cached assets
-
-Usage: airk scoring remove [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile-sha256 <PROFILE_SHA256>
-
-Options:
-      --expected-revision <EXPECTED_REVISION>
-          Configuration revision returned by scoring status
-
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --profile-sha256 <PROFILE_SHA256>
-          Profile digest offered by the service on this machine
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --project <PROJECT>
-          Catalog project ID, including its prj_ prefix
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --collection <COLLECTION>
-          [default: default]
-
-  -h, --help
-          Print help
-```
-
 ## airk scoring status
 
 ```text
-Show enabled settings, local availability and ordinary retrieval
+Show settings, built-in model verification and active route
 
 Usage: airk scoring status [OPTIONS]
 

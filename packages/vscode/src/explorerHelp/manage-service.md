@@ -16,4 +16,4 @@ Start at sign-in and restart/stop are separate task sections.
 
 ## Local scoring
 
-Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in INT8 graph (about 151 MB) runs offline on CPU on every platform. Search reranking and Screen context selection both default on. Turn either setting off independently here.
+Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in graphs work offline. INT8 runs on CPU on all platforms. Optional GPU routes use FP16 on NVIDIA CUDA (Windows and Linux) or Metal (macOS). AIRK ships no vendor libraries and uses CPU when compatible CUDA or cuDNN libraries are absent. Search reranking and Screen context selection both default on. Turn either setting off independently here.

@@ -921,7 +921,7 @@ Scoring uses only the bounded candidate passages admitted for the current Search
 title: What determines whether the local gte scorer can run?
 words: model requirements, CPU, INT8, provider, memory, offline scoring, verification
 
-Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph (about 151 MB) runs on CPU on every platform. CPU scoring requires no CUDA or cuDNN installation. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
+Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform. The FP16 graph supports optional NVIDIA CUDA on Windows and Linux or Metal on macOS. CUDA requires the user's installed CUDA and cuDNN libraries. AIRK uses CPU if the GPU is unavailable. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1444,7 +1444,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. The single INT8 graph (about 151 MB) runs on CPU on every platform. CPU scoring requires no CUDA or cuDNN installation. AIRK ships no vendor DLLs. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph supports optional NVIDIA CUDA on Windows and Linux or Metal on macOS. AIRK ships no vendor libraries. CUDA uses the user's installed CUDA and cuDNN libraries. If a library is absent or the GPU cannot run the graph, AIRK uses CPU. A GPU status identifies the backend and discloses shape helpers on CPU. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 
