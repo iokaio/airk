@@ -22,7 +22,7 @@ use std::{
 // TempDir owns cleanup; only a newly created child is a native control root.
 // Do not repair permissions on existing caller/shared/user directories.
 struct PrivateFixture {
-    _owner: tempfile::TempDir,
+    owner: tempfile::TempDir,
     control: PathBuf,
 }
 impl PrivateFixture {
@@ -51,12 +51,13 @@ fn private_fixture() -> Result<PrivateFixture> {
             .tempdir_in(base)?,
         None => tempfile::tempdir()?,
     };
+    ensure!(
+        !owner.path().join("native-control").try_exists()?,
+        "native fixture control child already exists"
+    );
     let control = common::runtime_control(owner.path(), "native-control")?;
     airk_cli::local_ipc::prepare_root(&control)?;
-    Ok(PrivateFixture {
-        _owner: owner,
-        control,
-    })
+    Ok(PrivateFixture { owner, control })
 }
 fn seed_registration(root: &Path, source: String, data: String) -> Result<()> {
     drop(ServiceRegistry::open(
@@ -130,8 +131,12 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
     let control = owner.path().to_owned();
     #[cfg(not(windows))]
     let control = owner.path().join("control");
-    let source = owner.path().join("source");
-    let data = owner.path().join("data");
+    #[cfg(windows)]
+    let workspace = owner.owner.path().join("native-control");
+    #[cfg(not(windows))]
+    let workspace = owner.path().to_owned();
+    let source = workspace.join("source");
+    let data = workspace.join("data");
     airk_cli::local_ipc::prepare_root(&control)?;
     for path in [&source, &data] {
         fs::create_dir(path)?;
@@ -147,7 +152,7 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
         &control,
         airk_cli::runtime_pair::engine_identity_at(&candidate())?,
     )?;
-    let log = owner.path().join("service.log");
+    let log = workspace.join("service.log");
     let mut command = Command::new(candidate());
     common::configure_runtime_child(&mut command, &control)?;
     // The private foreground service role (split Phase 4; was `airk serve`).

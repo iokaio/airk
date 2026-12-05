@@ -185,7 +185,10 @@ fn cli(input: &mut dyn Read, output: &mut dyn Write, args: &[&str]) -> u8 {
         .chain(args.iter().copied())
         .map(std::ffi::OsString::from)
         .collect();
-    crate::cli::run(argv, &mut io)
+    crate::install::with_fixture_discovery(
+        || crate::install::Discovery::NotFound,
+        || crate::cli::run(argv, &mut io),
+    )
 }
 
 #[test]
