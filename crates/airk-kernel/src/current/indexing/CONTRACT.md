@@ -26,3 +26,12 @@ trace direct source indexing and both worker execution paths, and verify the
 private cause and unchanged publication. The plain base pass in `3f3baa75a`
 removed the earlier semantic preflight, so scope corruption now reports the
 explicit scope-read stage.
+
+## Configured roots and hinted inventory
+
+`index_current_once` owns the complete-inventory fallback for path hints.
+When the saved collection configuration differs from the committed
+configuration, the owner discards the hint and scans every admitted root
+before completing the configuration publication. A hint cannot establish
+the inventory of a new root. The fallback regression independently checks
+both a new alias and changed bytes outside the hinted paths.

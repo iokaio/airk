@@ -670,3 +670,59 @@ fn collection_configuration_and_counters_follow_atomic_updates() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn changed_configuration_turns_a_path_hint_into_a_full_committed_inventory() -> Result<()> {
+    let fixture = PlainFixture::new(&[("a.txt", "alpha"), ("b.txt", "beta")])?;
+    fixture.kernel.index()?;
+    let read = fixture.read()?;
+    let before = read.token()?;
+    assert!(
+        read.collection_state()?
+            .context("initial state missing")?
+            .configuration
+            .roots
+            .is_empty()
+    );
+    drop(read);
+
+    let alias = fixture.directory.path().join("alias");
+    std::fs::create_dir(&alias)?;
+    std::fs::write(alias.join("notes.txt"), b"new alias content")?;
+    std::fs::write(fixture.source.join("b.txt"), b"changed outside the hint")?;
+    fixture.kernel.add_root("docs", &alias)?;
+
+    let report = fixture.kernel.index_paths(&["a.txt".into()])?;
+    let after = fixture.read()?;
+    let token = after.token()?;
+    assert_ne!(token, before);
+    assert_eq!(report.generation, token.sequence);
+    let state = after.collection_state()?.context("changed state missing")?;
+    assert_eq!(
+        state.configuration.roots,
+        std::collections::BTreeMap::from([(
+            "docs".to_owned(),
+            alias
+                .canonicalize()?
+                .to_str()
+                .context("fixture alias is not UTF-8")?
+                .to_owned(),
+        )])
+    );
+    let expected_paths = ["@docs/notes.txt", "a.txt", "b.txt"];
+    let listed = fixture.kernel.list_files("", 10, 8192)?;
+    assert_eq!(listed.paths, expected_paths);
+    assert_eq!(
+        fixture.kernel.read_file("b.txt", 1, 1, 8192)?.hits[0].text,
+        "changed outside the hint"
+    );
+    assert_eq!(
+        fixture
+            .kernel
+            .read_file("@docs/notes.txt", 1, 1, 8192)?
+            .hits[0]
+            .text,
+        "new alias content"
+    );
+    Ok(())
+}

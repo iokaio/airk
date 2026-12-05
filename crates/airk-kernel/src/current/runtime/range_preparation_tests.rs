@@ -30,6 +30,8 @@ fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() 
     for (path, source) in &cases {
         std::fs::write(root.path().join(path), source)?;
     }
+    let fixture_root = root.path().canonicalize()?;
+    let fixture_root = fixture_root.to_str().context("fixture root is not UTF-8")?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
     kernel.configure_vectors(false)?;
     kernel.index()?;
@@ -70,24 +72,48 @@ fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() 
                 assert_eq!(actual.generation, read.head().sequence);
                 let conditional =
                     kernel.read_file_conditional(path, start, end, budget, &Default::default())?;
-                let mut representation = serde_json::to_value(&actual)?;
-                let fields = representation.as_object_mut().unwrap();
-                fields.remove("publication");
-                fields.remove("generation");
+                let publication = conditional
+                    .read
+                    .publication
+                    .as_ref()
+                    .context("fixture publication missing")?;
+                assert_eq!(publication.collection, "default");
+                assert_eq!(publication.generation, read.head().sequence);
+                assert_eq!(
+                    conditional.read.original_root.as_deref(),
+                    Some(fixture_root)
+                );
+                assert_eq!(conditional.read.requested_path, path);
+                assert_eq!(conditional.read.resolved_path.as_deref(), Some(path));
+                assert_eq!(
+                    hit.citation.location,
+                    airk_core::DocumentLocation::Lines { start, end }
+                );
+
+                let representation = serde_json::json!({
+                    "collection": "default",
+                    "hits": [{
+                        "citation": {
+                            "path": path,
+                            "content_hash": source_hash,
+                            "start_line": start,
+                            "end_line": end,
+                            "location": {"Lines": {"start": start, "end": end}}
+                        },
+                        "text": &selected[..cut],
+                        "truncated": cut < selected.len()
+                    }],
+                    "truncated": cut < selected.len()
+                });
                 let retained = compact.retained.as_ref().unwrap();
                 let validator = framed_digest(
                     b"current-read-representation/1",
                     &[
                         read.head().scope.incarnation.as_bytes(),
                         path.as_bytes(),
-                        compact.content_hash.as_bytes(),
+                        source_hash.as_bytes(),
                         retained.object.as_bytes(),
-                        conditional
-                            .read
-                            .original_root
-                            .as_deref()
-                            .unwrap_or_default()
-                            .as_bytes(),
+                        fixture_root.as_bytes(),
                         &serde_json::to_vec(&("read_file/1", start, end, budget))?,
                         &serde_json::to_vec(&representation)?,
                     ],
