@@ -2266,6 +2266,8 @@
         "unsupported",
         "model_absent",
         "integrity",
+        "provider_unavailable",
+        "provider_placement",
         "insufficient_host_memory",
         "insufficient_discrete_memory",
         "insufficient_shared_memory",

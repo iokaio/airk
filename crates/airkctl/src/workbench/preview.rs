@@ -88,7 +88,7 @@ fn context_selection(
     if !draft.context_enabled {
         return None;
     }
-    let prefix = GteRoute::Cpu.max_pairs();
+    let prefix = GteRoute::MAX_PAIRS;
     let eligible = |row: &airk_core::workbench_packet::EvidenceDraft| {
         !row.pinned
             && !row.removed
@@ -121,7 +121,7 @@ fn context_selection(
         ordinary_count: indices.len(),
         candidates,
     };
-    let response = root.and_then(|root| {
+    let response = root.map(|root| {
         // Browser and editor owners share this path. The retained helper can
         // already be inside a Tokio runtime, so the synchronous client runs
         // on a separate thread under the same owner and deadline.
@@ -134,17 +134,23 @@ fn context_selection(
                 instance,
                 Some(deadline),
             )
-            .ok()
+            .map_err(|_| {
+                if std::time::Instant::now() >= deadline {
+                    ReadRefusal::TimedOut
+                } else {
+                    ReadRefusal::Runtime
+                }
+            })
         })
         .join()
-        .ok()
-        .flatten()
+        .unwrap_or(Err(ReadRefusal::Runtime))
     });
     let mut scoring = match response {
-        Some(ControlResponse::WorkbenchContextScoring {
+        Some(Ok(ControlResponse::WorkbenchContextScoring {
             scoring: ContextScoring::Disabled,
-        }) => return None,
-        Some(ControlResponse::WorkbenchContextScoring { scoring }) => scoring,
+        })) => return None,
+        Some(Ok(ControlResponse::WorkbenchContextScoring { scoring })) => scoring,
+        Some(Err(reason)) => ContextScoring::Ordinary { reason },
         _ => ContextScoring::Ordinary {
             reason: ReadRefusal::Runtime,
         },
@@ -155,9 +161,11 @@ fn context_selection(
         ..
     } = &scoring
         && (*ordinary_count != indices.len()
+            || (ranked_item_ids.len() != indices.len().min(prefix)
+                && ranked_item_ids.len() != indices.len().min(GteRoute::Cpu.max_pairs()))
             || !reorder_screen_prefix(
                 &mut draft.evidence,
-                &indices[..indices.len().min(prefix)],
+                &indices[..ranked_item_ids.len()],
                 ranked_item_ids,
             ))
     {

@@ -70,6 +70,31 @@ def panel_logits(graph, frozen):
     }
 
 
+def release_fp16_logit(graph, frozen):
+    encoded = json.loads(frozen.read_text(encoding="utf-8"))
+    row = encoded[0]
+    if row["indices"] != [0] or row["width"] != 28 or row["attention_mask"] != [1] * 28:
+        raise ValueError("unexpected frozen release verification pair")
+    ids = np.asarray(row["input_ids"], dtype=np.int64).reshape(1, 28)
+    mask = np.asarray(row["attention_mask"], dtype=np.int64).reshape(1, 28)
+    session = session_for(graph, ort.GraphOptimizationLevel.ORT_ENABLE_BASIC)
+    (output,) = session.run(["logits"], {"input_ids": ids, "attention_mask": mask})
+    if output.dtype not in (np.float16, np.float32) or output.shape != (1, 1) or not np.isfinite(output).all():
+        raise ValueError("invalid FP16 release reference logit")
+    with graph.open("rb") as stream:
+        graph_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {
+        "schema": "airk.workbench.gte-release-reference/1",
+        "ort_version": ort.__version__,
+        "provider": "CPUExecutionProvider",
+        "optimization": "basic",
+        "graph_sha256": graph_sha256,
+        "tensors_sha256": hashlib.sha256(frozen.read_bytes()).hexdigest(),
+        "panel_index": 0,
+        "logit": float(output[0, 0]),
+    }
+
+
 def write_receipt(path, receipt):
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(receipt, stream, ensure_ascii=False, indent=2)
@@ -81,9 +106,16 @@ def main():
     parser.add_argument("model_dir", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--frozen-panel", type=Path)
+    parser.add_argument("--fp16-release-pair", type=Path)
     args = parser.parse_args()
+    if args.fp16_release_pair and args.frozen_panel:
+        parser.error("select either the FP16 release pair or the INT8 panel")
     catalog = json.loads(Path(__file__).with_name("gte-catalog.json").read_text(encoding="utf-8"))
     rows = {row["path"]: row for row in catalog["files"]}
+    if args.fp16_release_pair:
+        graph = authenticate(args.model_dir, rows["model_fp16.onnx"])
+        write_receipt(args.output, release_fp16_logit(graph, args.fp16_release_pair))
+        return
     graph = authenticate(args.model_dir, rows["model_int8.onnx"])
     if args.frozen_panel:
         write_receipt(args.output, panel_logits(graph, args.frozen_panel))

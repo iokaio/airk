@@ -741,7 +741,7 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
+export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "provider_unavailable" | "provider_placement" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
 
 export type RecipeMutation = {
     id: WorkbenchId;
@@ -1497,6 +1497,7 @@ export type WorkbenchScoringFallbackReason = "no_gpu_route" | "disabled_by_setti
 export type WorkbenchScoringRouteStatus = {
     availability: WorkbenchScoringAvailability;
     backend: WorkbenchScoringBackend;
+    detail?: string | null;
     vendor: WorkbenchScoringVendor;
 };
 

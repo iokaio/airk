@@ -39,6 +39,7 @@ pub(super) struct Observation {
     pub(super) active_route: Option<GteRoute>,
     pub(super) verified: bool,
     pub(super) model_refusal: Option<ReadRefusal>,
+    pub(super) gpu_refusal: Option<ReadRefusal>,
 }
 
 struct Custody<T> {
@@ -61,6 +62,7 @@ impl<T> Custody<T> {
     fn revoke(&mut self) -> Option<(GteRoute, T)> {
         self.ticket.cancel();
         self.observation.active_route = None;
+        self.observation.gpu_refusal = None;
         self.idle.take()
     }
 
@@ -121,7 +123,13 @@ impl Job {
         })
     }
 
-    fn open(&self, route: GteRoute, deadline: Instant) -> Result<Resident, ReadRefusal> {
+    fn open(
+        &self,
+        route: GteRoute,
+        options: &RunOptions,
+        deadline: Instant,
+        verified: &mut bool,
+    ) -> Result<Resident, ReadRefusal> {
         let state = self
             .owner
             .upgrade()
@@ -135,11 +143,96 @@ impl Job {
             return Err(ReadRefusal::InsufficientHostMemory);
         }
         let bundle = Bundle::load(&model::executable()?, route, deadline)?;
+        *verified = true;
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
         }
-        Resident::open(bundle, route)
+        Resident::open(bundle, route, &state.control_root, options, deadline)
     }
+
+    fn attempt(
+        &self,
+        route: GteRoute,
+        model: &mut Option<(GteRoute, Resident)>,
+        options: &RunOptions,
+        context: &ReadAttemptContext,
+        deadline: Instant,
+        verified: &mut bool,
+    ) -> Result<Score, ReadRefusal> {
+        self.check_live(context)?;
+        if model.as_ref().is_none_or(|(current, _)| *current != route) {
+            drop(model.take());
+            let resident = self.open(route, options, deadline, verified)?;
+            *model = Some((route, resident));
+        }
+        self.check_live(context)?;
+        if Instant::now() >= deadline {
+            return Err(ReadRefusal::TimedOut);
+        }
+        let (_, resident) = model.as_mut().ok_or(ReadRefusal::Runtime)?;
+        let inputs = &self.inputs[..self.inputs.len().min(route.max_pairs())];
+        let logits = resident.score(&self.query, inputs, options, deadline)?;
+        Ok(Score { route, logits })
+    }
+}
+
+pub(in crate::service_runtime) fn resource_policy(
+    state: &super::super::State,
+) -> (bool, Option<u64>) {
+    if let ControlResponse::Resources { observation, .. } = state.supervisor.resource_status() {
+        (
+            observation.configuration.allow_gpu,
+            observation.configuration.memory_bytes,
+        )
+    } else {
+        (false, None)
+    }
+}
+
+pub(super) fn preferred_route(state: &super::super::State) -> GteRoute {
+    if resource_policy(state).0
+        && state.scoring_runtime.observe().gpu_refusal.is_none()
+        && let Some(route) = model::configured_gpu_route()
+    {
+        return route;
+    }
+    GteRoute::Cpu
+}
+
+pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
+    let Some(store) = airk_core::agent_assist::settings::store() else {
+        return;
+    };
+    let settings = store.document("");
+    let purpose = if super::enabled(&settings, ScoringUse::Search.key()) {
+        ScoringUse::Search
+    } else if super::enabled(&settings, ScoringUse::ScreenContext.key()) {
+        ScoringUse::ScreenContext
+    } else {
+        return;
+    };
+    if !model::executable().is_ok_and(|image| model::model_dir(&image).is_ok()) {
+        return;
+    }
+    let started = Instant::now();
+    let job = Job {
+        owner: Arc::downgrade(state),
+        started,
+        route: preferred_route(state),
+        purpose,
+        expected_revision: settings.revision,
+        ticket: state.scoring_runtime.ticket(),
+        query: "Local ranking".into(),
+        inputs: vec!["Rank passages on this device.".into()],
+    };
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let context = ReadAttemptContext::new(
+            started + Duration::from_millis(GTE_COLD_MS),
+            CancellationToken::new(),
+        );
+        let _ = state.scoring_runtime.score(job, &context).await;
+    });
 }
 
 pub(super) struct Score {
@@ -188,6 +281,14 @@ impl Owner {
         drop(retired);
     }
 
+    pub(in crate::service_runtime) fn reset_resources(&self) {
+        let mut custody = self.custody();
+        let retired = custody.revoke();
+        custody.enable();
+        drop(custody);
+        drop(retired);
+    }
+
     pub(in crate::service_runtime) async fn close(&self) {
         self.closing.cancel();
         if let Ok(_permit) = self.lane.acquire().await {
@@ -218,8 +319,16 @@ impl Owner {
             permit = self.lane.clone().acquire_owned() => permit.map_err(|_| ReadRefusal::Busy)?,
         };
         job.check_live(context)?;
-        let mut model = self.custody().idle.take();
-        let warm = model.as_ref().is_some_and(|(route, _)| *route == job.route);
+        let (preferred, mut model) = {
+            let mut state = self.custody();
+            let preferred = if state.observation.gpu_refusal.is_some() {
+                GteRoute::Cpu
+            } else {
+                job.route
+            };
+            (preferred, state.idle.take())
+        };
+        let warm = model.as_ref().is_some_and(|(route, _)| *route == preferred);
         let deadline = if warm {
             warm_deadline
         } else {
@@ -234,25 +343,38 @@ impl Owner {
         let mut task = tokio::task::spawn_blocking(move || {
             let _lane = lane;
             let _admitted = admitted;
-            let output = (|| {
-                job.check_live(&native_context)?;
-                if !warm {
+            let mut verified = model.is_some();
+            let mut gpu_refusal = None;
+            let output = job.attempt(
+                preferred,
+                &mut model,
+                &options,
+                &native_context,
+                deadline,
+                &mut verified,
+            );
+            let output = match output {
+                Err(
+                    reason @ (ReadRefusal::ProviderUnavailable
+                    | ReadRefusal::ProviderPlacement
+                    | ReadRefusal::InsufficientDiscreteMemory
+                    | ReadRefusal::InsufficientSharedMemory
+                    | ReadRefusal::SharedBudgetUnavailable
+                    | ReadRefusal::Runtime),
+                ) if preferred != GteRoute::Cpu => {
+                    gpu_refusal = Some(reason);
                     drop(model.take());
-                    let resident = job.open(job.route, deadline)?;
-                    model = Some((resident.route, resident));
+                    job.attempt(
+                        GteRoute::Cpu,
+                        &mut model,
+                        &options,
+                        &native_context,
+                        deadline,
+                        &mut verified,
+                    )
                 }
-                job.check_live(&native_context)?;
-                if Instant::now() >= deadline {
-                    return Err(ReadRefusal::TimedOut);
-                }
-                let (route, model) = model.as_mut().ok_or(ReadRefusal::Runtime)?;
-                let inputs = &job.inputs[..job.inputs.len().min(route.max_pairs())];
-                let logits = model.score(&job.query, inputs, &options, deadline)?;
-                Ok(Score {
-                    route: *route,
-                    logits,
-                })
-            })();
+                output => output,
+            };
 
             if !job.settings_current() {
                 return Err(ReadRefusal::ConfigurationChanged);
@@ -261,7 +383,10 @@ impl Owner {
             if job.ticket.is_cancelled() {
                 return Err(ReadRefusal::ConfigurationChanged);
             }
-            if model.is_some() {
+            if let Some(reason) = gpu_refusal {
+                custody.observation.gpu_refusal = Some(reason);
+            }
+            if verified {
                 custody.observation.verified = true;
                 custody.observation.model_refusal = None;
             }

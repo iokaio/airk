@@ -73,6 +73,12 @@ PY
 The probe receives the frozen unpadded IDs and masks directly. Its outputs
 are diagnostic and stay in the private run directory.
 
+The small [FP16 qualification witness](gte-release-fp16.json) uses the
+same pinned Python ORT CPU wheel, its BASIC optimization level and row
+zero of the frozen panel. Generate it with `--fp16-release-pair` and the
+frozen tensor input. The release command compares the observed CUDA
+logit with this independent FP16 result.
+
 ## Native Windows provider build
 
 `provision_windows.py` configures the maintained static ORT source for CUDA

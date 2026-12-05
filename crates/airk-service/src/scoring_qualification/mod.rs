@@ -9,9 +9,9 @@ pub(crate) const CATALOG: &[u8] =
 
 /// Verify the installed build-bound model and evaluate a frozen reference pair.
 #[cfg(feature = "local-inference")]
-pub fn verify_runtime() -> anyhow::Result<serde_json::Value> {
+pub fn verify_runtime(gpu: bool) -> anyhow::Result<serde_json::Value> {
     GteCatalog::decode(CATALOG)?;
-    let mut report = crate::service_runtime::verify_workbench_runtime()?;
+    let mut report = crate::service_runtime::verify_workbench_runtime(gpu)?;
     report["catalog_sha256"] = serde_json::json!(raw_digest(CATALOG));
     report["model"] = serde_json::json!(GTE_MODEL);
     report["revision"] = serde_json::json!(GTE_REVISION);

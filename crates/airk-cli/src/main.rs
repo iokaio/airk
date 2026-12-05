@@ -168,11 +168,19 @@ fn error_line(error: &anyhow::Error) -> String {
 }
 fn run_cli() -> Result<()> {
     #[cfg(feature = "local-inference")]
-    if std::env::args_os()
-        .skip(1)
-        .eq(["--verify-workbench-scoring-runtime"])
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-runtime"))
     {
-        println!("{}", airk_service::scoring_qualification::verify_runtime()?);
+        let mut args = std::env::args_os().skip(2);
+        let gpu = match args.next().as_deref() {
+            None => false,
+            Some(value) if value == "--gpu" && args.next().is_none() => true,
+            _ => anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu]"),
+        };
+        println!(
+            "{}",
+            airk_service::scoring_qualification::verify_runtime(gpu)?
+        );
         return Ok(());
     }
     if std::env::args_os()

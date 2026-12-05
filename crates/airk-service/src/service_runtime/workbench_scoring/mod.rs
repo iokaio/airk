@@ -5,8 +5,8 @@ use airk_core::{
     agent_assist::settings::{SettingsDocument, store},
     service::ControlResponse,
     workbench_scoring::{
-        Availability, Backend, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason,
-        GTE_MODEL, GTE_REVISION, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA,
+        Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason, GTE_MODEL,
+        GTE_REVISION, GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA,
         ScoringUse, Status, Target, Vendor, Verification, raw_digest,
     },
 };
@@ -14,6 +14,12 @@ use std::sync::Arc;
 
 pub(super) mod presentation;
 use crate::scoring_qualification::CATALOG;
+#[cfg(all(
+    feature = "gte-cuda",
+    target_arch = "x86_64",
+    any(windows, target_os = "linux")
+))]
+mod gpu;
 #[cfg(feature = "local-inference")]
 mod model;
 #[cfg(feature = "local-inference")]
@@ -64,10 +70,10 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
                 (false, Some(ReadRefusal::Integrity)) => Verification::IntegrityFailed,
                 (false, _) => Verification::Unchecked,
             };
-            (verification, native.active_route.is_some())
+            (verification, native.active_route)
         }
         #[cfg(not(feature = "local-inference"))]
-        (Verification::Unchecked, false)
+        (Verification::Unchecked, None)
     };
     Status {
         schema: STATUS_SCHEMA.into(),
@@ -79,10 +85,14 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
         model_revision: GTE_REVISION.into(),
         catalog_sha256: raw_digest(CATALOG),
         verification,
-        active_route: active.then_some(RouteStatus {
-            vendor: Vendor::Other,
-            backend: Backend::Cpu,
+        active_route: active.map(|route: GteRoute| RouteStatus {
+            vendor: match route {
+                GteRoute::Cpu => Vendor::Other,
+                GteRoute::Cuda => Vendor::Nvidia,
+            },
+            backend: route.backend(),
             availability: Availability::Verified,
+            detail: (route == GteRoute::Cuda).then(|| "shape helpers on CPU".into()),
         }),
         // This build has no GPU scoring route; GPU builds report their own admission.
         fallback_reason: Some(FallbackReason::NoGpuRoute),
@@ -132,16 +142,14 @@ async fn screen_context(
     ordinary_count: usize,
     candidates: Vec<ContextCandidate>,
 ) -> ContextScoring {
-    use airk_core::workbench_scoring::{GTE_MAX_PASSAGE_BYTES, GTE_MAX_QUERY_BYTES, GteRoute};
-
-    let route = GteRoute::Cpu;
+    use airk_core::workbench_scoring::{GTE_MAX_PASSAGE_BYTES, GTE_MAX_QUERY_BYTES};
     if candidates.len() < 2 {
         return ContextScoring::Disabled;
     }
     let mut ids = std::collections::BTreeSet::new();
     if ordinary_count > 128
         || ordinary_count < candidates.len()
-        || candidates.len() > route.max_pairs()
+        || candidates.len() > GteRoute::MAX_PAIRS
         || _query.len() > GTE_MAX_QUERY_BYTES
         || candidates.iter().any(|candidate| {
             candidate.text.len() > GTE_MAX_PASSAGE_BYTES
@@ -165,7 +173,7 @@ async fn screen_context(
         let job = runtime::Job {
             owner: Arc::downgrade(_state),
             started,
-            route,
+            route: runtime::preferred_route(_state),
             purpose: ScoringUse::ScreenContext,
             expected_revision: _revision.clone(),
             ticket: _state.scoring_runtime.ticket(),

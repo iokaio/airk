@@ -103,6 +103,8 @@ pub struct RouteStatus {
     pub vendor: Vendor,
     pub backend: Backend,
     pub availability: Availability,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +200,8 @@ pub enum ReadRefusal {
     Unsupported,
     ModelAbsent,
     Integrity,
+    ProviderUnavailable,
+    ProviderPlacement,
     InsufficientHostMemory,
     InsufficientDiscreteMemory,
     InsufficientSharedMemory,

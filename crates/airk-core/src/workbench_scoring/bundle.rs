@@ -20,24 +20,30 @@ pub const GTE_COLD_MS: u64 = 10_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GteRoute {
     Cpu,
+    Cuda,
 }
 
 impl GteRoute {
+    pub const MAX_PAIRS: usize = GteRoute::Cuda.max_pairs();
+
     pub const fn backend(self) -> Backend {
         match self {
             Self::Cpu => Backend::Cpu,
+            Self::Cuda => Backend::Cuda,
         }
     }
 
     pub const fn graph(self) -> &'static str {
         match self {
             Self::Cpu => "model_int8.onnx",
+            Self::Cuda => "model_fp16.onnx",
         }
     }
 
     pub const fn max_pairs(self) -> usize {
         match self {
             Self::Cpu => 4,
+            Self::Cuda => 8,
         }
     }
 
@@ -88,7 +94,7 @@ impl GteCatalog {
         );
         let required: BTreeSet<_> = [
             GteRoute::Cpu.graph(),
-            "model_fp16.onnx",
+            GteRoute::Cuda.graph(),
             GTE_TOKENIZER,
             "config.json",
             "LICENSE-Apache-2.0.txt",

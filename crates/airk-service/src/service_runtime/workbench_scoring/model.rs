@@ -8,7 +8,10 @@ use airk_process::directory::OpenedDirectory;
 use airk_retrieval::workbench_scoring::{GteBatch, GteCompiler};
 use ort::{
     execution_providers::CPUExecutionProvider,
-    session::{RunOptions, Session, builder::GraphOptimizationLevel},
+    session::{
+        RunOptions, Session,
+        builder::{GraphOptimizationLevel, SessionBuilder},
+    },
     value::TensorRef,
 };
 use sha2::{Digest, Sha256};
@@ -30,7 +33,7 @@ fn file_error(error: io::Error) -> ReadRefusal {
 }
 
 /// Resolve the model against the running service's signed payload.
-fn model_dir(executable: &Path) -> Result<PathBuf, ReadRefusal> {
+pub(super) fn model_dir(executable: &Path) -> Result<PathBuf, ReadRefusal> {
     let image = executable.canonicalize().map_err(file_error)?;
     let bin = image.parent().ok_or(ReadRefusal::ModelAbsent)?;
     #[cfg(not(target_os = "macos"))]
@@ -114,25 +117,84 @@ impl Bundle {
     }
 }
 
+enum NativeSession {
+    Cpu(Session),
+    #[cfg(all(
+        feature = "gte-cuda",
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ))]
+    Gpu(super::gpu::GpuSession),
+}
+
 pub(super) struct Resident {
     pub(super) route: GteRoute,
-    session: Session,
+    session: NativeSession,
     compiler: GteCompiler,
     _arena: CpuArena,
 }
 
 impl Resident {
-    pub(super) fn open(bundle: Bundle, route: GteRoute) -> Result<Self, ReadRefusal> {
+    pub(super) fn open(
+        bundle: Bundle,
+        route: GteRoute,
+        _scratch: &Path,
+        _options: &RunOptions,
+        _deadline: Instant,
+    ) -> Result<Self, ReadRefusal> {
         let compiler =
             GteCompiler::from_verified(&bundle.tokenizer).map_err(|_| ReadRefusal::Integrity)?;
         let arena = CpuArena::register().map_err(|_| ReadRefusal::InsufficientHostMemory)?;
-        let session = cpu_session(&bundle.graph).map_err(|_| ReadRefusal::Runtime)?;
+        let builder = session_builder().map_err(|_| ReadRefusal::Runtime)?;
+        let session = match route {
+            GteRoute::Cpu => NativeSession::Cpu(
+                cpu_session(builder, &bundle.graph).map_err(|_| ReadRefusal::Runtime)?,
+            ),
+            GteRoute::Cuda => {
+                #[cfg(all(
+                    feature = "gte-cuda",
+                    target_arch = "x86_64",
+                    any(windows, target_os = "linux")
+                ))]
+                return Ok(Self {
+                    route,
+                    session: NativeSession::Gpu(super::gpu::GpuSession::open(
+                        builder,
+                        &bundle.graph,
+                        route,
+                        _scratch,
+                        _options,
+                        _deadline,
+                    )?),
+                    compiler,
+                    _arena: arena,
+                });
+                #[cfg(not(all(
+                    feature = "gte-cuda",
+                    target_arch = "x86_64",
+                    any(windows, target_os = "linux")
+                )))]
+                return Err(ReadRefusal::ProviderUnavailable);
+            }
+        };
         Ok(Self {
             route,
             session,
             compiler,
             _arena: arena,
         })
+    }
+
+    pub(super) fn placement_report(&self) -> Option<serde_json::Value> {
+        match &self.session {
+            NativeSession::Cpu(_) => None,
+            #[cfg(all(
+                feature = "gte-cuda",
+                target_arch = "x86_64",
+                any(windows, target_os = "linux")
+            ))]
+            NativeSession::Gpu(session) => serde_json::to_value(session.placement()).ok(),
+        }
     }
 
     pub(super) fn score(
@@ -177,6 +239,21 @@ impl Resident {
         options: &RunOptions,
         deadline: Instant,
     ) -> Result<Vec<f32>, ReadRefusal> {
+        #[cfg(all(
+            feature = "gte-cuda",
+            target_arch = "x86_64",
+            any(windows, target_os = "linux")
+        ))]
+        let session = match &mut self.session {
+            NativeSession::Cpu(session) => session,
+            NativeSession::Gpu(session) => return session.score(self.route, pairs, options),
+        };
+        #[cfg(not(all(
+            feature = "gte-cuda",
+            target_arch = "x86_64",
+            any(windows, target_os = "linux")
+        )))]
+        let NativeSession::Cpu(session) = &mut self.session;
         let mut logits = Vec::with_capacity(pairs.rows);
         for (ids, mask) in pairs
             .input_ids
@@ -193,7 +270,7 @@ impl Resident {
                 return Err(ReadRefusal::Budget);
             }
             logits.push(run_pair(
-                &mut self.session,
+                session,
                 self.route,
                 &ids[..actual],
                 &mask[..actual],
@@ -283,15 +360,19 @@ fn cpu_memory_info() -> ort::Result<ort::memory::MemoryInfo> {
     )
 }
 
-fn cpu_session(bytes: &[u8]) -> anyhow::Result<Session> {
-    Ok(Session::builder()?
+fn session_builder() -> ort::Result<SessionBuilder> {
+    Session::builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(4)?
         .with_inter_threads(1)?
         .with_parallel_execution(false)?
         .with_memory_pattern(false)?
         .with_config_entry("session.use_env_allocators", "1")?
-        .with_config_entry("session.intra_op.allow_spinning", "0")?
+        .with_config_entry("session.intra_op.allow_spinning", "0")
+}
+
+fn cpu_session(builder: SessionBuilder, bytes: &[u8]) -> anyhow::Result<Session> {
+    Ok(builder
         .with_execution_providers([CPUExecutionProvider::default()
             .with_arena_allocator(true)
             .build()
@@ -335,6 +416,21 @@ fn run_pair(
         ([1, 1], [logit]) if logit.is_finite() => Ok(*logit),
         _ => Err(ReadRefusal::Runtime),
     }
+}
+
+pub(super) fn configured_gpu_route() -> Option<GteRoute> {
+    #[cfg(all(
+        feature = "gte-cuda",
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    ))]
+    return Some(GteRoute::Cuda);
+    #[cfg(not(all(
+        feature = "gte-cuda",
+        target_arch = "x86_64",
+        any(windows, target_os = "linux")
+    )))]
+    None
 }
 
 pub(super) fn executable() -> Result<PathBuf, ReadRefusal> {
@@ -438,8 +534,15 @@ mod tests {
         let started = Instant::now();
         let bundle = Bundle::read(&root, route, started + Duration::from_secs(10))
             .map_err(|reason| anyhow::anyhow!("model bundle refused: {reason:?}"))?;
-        let mut resident = Resident::open(bundle, route)
-            .map_err(|reason| anyhow::anyhow!("ort session refused: {reason:?}"))?;
+        let options = RunOptions::new()?;
+        let mut resident = Resident::open(
+            bundle,
+            route,
+            &root,
+            &options,
+            started + Duration::from_secs(10),
+        )
+        .map_err(|reason| anyhow::anyhow!("ort session refused: {reason:?}"))?;
         let cold = started.elapsed();
         assert!(
             cold < Duration::from_secs(10),
@@ -479,7 +582,6 @@ mod tests {
         assert_eq!(fp32.scores_in_panel_order.len(), COUNT);
         assert_eq!(passages.len(), COUNT);
 
-        let options = RunOptions::new()?;
         let mut actual = [f32::NAN; COUNT];
         let mut maximum_noise = 0.0_f32;
         let mut maximum_error = 0.0_f32;
@@ -497,14 +599,11 @@ mod tests {
                 "mask for row {index}"
             );
             let score = |resident: &mut Resident| {
-                run_pair(
-                    &mut resident.session,
-                    route,
-                    &tensor.input_ids,
-                    &tensor.attention_mask,
-                    &options,
-                )
-                .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))
+                let logits = resident
+                    .score_batch(&input, &options, Instant::now() + Duration::from_secs(2))
+                    .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))?;
+                assert_eq!(logits.len(), 1);
+                Ok::<_, anyhow::Error>(logits[0])
             };
             let observed = score(&mut resident)?;
             let repeated = score(&mut resident)?;

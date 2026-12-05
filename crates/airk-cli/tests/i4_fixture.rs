@@ -197,24 +197,47 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
 ))]
 #[test]
 fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Result<()> {
+    scoring_through_private_installation(false)
+}
+
+#[cfg(all(
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "gte-model-tests",
+    feature = "gte-cuda",
+))]
+#[test]
+fn isolated_i4_starts_and_scores_on_cpu_without_the_optional_cuda_provider() -> anyhow::Result<()> {
+    scoring_through_private_installation(true)
+}
+
+#[cfg(all(
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "gte-model-tests"
+))]
+fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow::Result<()> {
     use airk_core::{
         identity::Incarnation,
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            Availability, Backend, ContextCandidate, ContextScoring, Request, Verification,
+            Availability, Backend, ContextCandidate, ContextScoring, ReadRefusal, Request,
+            Verification,
         },
     };
     use anyhow::{Context, ensure};
-    use std::path::Path;
+    use std::{
+        path::Path,
+        time::{Duration, Instant},
+    };
 
-    let source = std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD")
-        .context("set AIRK_TEST_I4_GTE_PAYLOAD to the verified model cache")?;
-    ensure!(
-        Path::new(&source).is_absolute(),
-        "fixture cache path must be absolute"
-    );
     let parent = std::env::temp_dir().canonicalize()?;
     let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    if std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").is_none_or(|value| value.is_empty()) {
+        let cache = std::env::var_os("AIRK_TEST_GTE_PAYLOAD")
+            .context("set AIRK_TEST_GTE_PAYLOAD to the verified model directory")?;
+        fixture.stage_gte_model(Path::new(&cache))?;
+    }
     let owned = fixture.root.parent().unwrap().to_path_buf();
     assert_eq!(
         fixture.airk,
@@ -224,7 +247,39 @@ fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Re
         fixture.airkctl,
         fixture.root.join("program/runtime/airk.exe")
     );
+    if enable_unavailable_cuda {
+        assert!(
+            !fixture
+                .root
+                .join("program/runtime/onnxruntime_providers_cuda.dll")
+                .try_exists()?
+        );
+        airk_host::service_resource_policy::save(
+            &fixture.control,
+            &airk_core::service_resources::ResourceConfiguration::default().with_gpu_choice(true),
+        )?;
+    }
     let service = fixture.start()?;
+    // The worker publishes this observation once the startup attempt settles.
+    let startup = (|| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = service.request(ControlMethod::WorkbenchScoring {
+                request: Request::Status,
+            })?;
+            if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
+                if scoring.active_route.is_some())
+            {
+                return Ok::<_, anyhow::Error>(status);
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "startup scorer did not select a route: {}",
+                serde_json::to_string(&status)?
+            );
+            std::thread::yield_now();
+        }
+    })();
     let ids = [
         Incarnation::from_bytes([81; 16]),
         Incarnation::from_bytes([82; 16]),
@@ -251,6 +306,13 @@ fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Re
     });
     service.shutdown()?;
     assert!(!owned.try_exists()?);
+    let ControlResponse::WorkbenchScoring { scoring: startup } = startup? else {
+        anyhow::bail!("fixture did not report startup scoring");
+    };
+    assert_eq!(
+        startup.gpu_refusal,
+        enable_unavailable_cuda.then_some(ReadRefusal::ProviderUnavailable)
+    );
 
     let ControlResponse::WorkbenchContextScoring {
         scoring:

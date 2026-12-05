@@ -12,6 +12,12 @@ route, observed and expected logits, tolerance result, and peak resident
 bytes. A missing file, invalid fingerprint, numerical mismatch, memory
 overrun or elapsed deadline causes a nonzero exit code.
 
+Use `--verify-workbench-scoring-runtime --gpu` for the explicit CUDA gate.
+It requires the user libraries and the built-in FP16 graph, checks the
+same frozen text against the independent FP16 logit and reports observed
+provider placement. An unavailable GPU or unverified placement returns
+a nonzero exit code.
+
 The feature-enabled native model lane covers the complete panel of tokens,
 masks, independent INT8 logits, FP32 rankings and cold and warm deadlines.
 [Catalog pins](../../../../scripts/workbench-scoring/gte-catalog.json) ·

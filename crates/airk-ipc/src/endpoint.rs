@@ -20,13 +20,13 @@ mod handle_policy;
 pub(crate) use handle_policy::require_fixture_parent;
 #[cfg(target_os = "macos")]
 pub(crate) use handle_policy::require_no_extended_acl;
-#[cfg(windows)]
-pub use handle_policy::require_private_pending_metadata_handle;
 pub(crate) use handle_policy::require_secret_file_handle;
 pub use handle_policy::{
     require_private_directory_handle, require_private_metadata_handle,
     require_protected_parent_handle,
 };
+#[cfg(windows)]
+pub use handle_policy::{require_private_pending_metadata_handle, require_trusted_library_handle};
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 
 #[cfg(windows)]

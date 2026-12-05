@@ -687,7 +687,11 @@ async fn connection(
                 #[cfg(feature = "local-inference")]
                 {
                     if request.changes_workbench_scoring() {
-                        state.scoring_runtime.apply_settings(&request)
+                        let response = state.scoring_runtime.apply_settings(&request);
+                        if matches!(response, ControlResponse::AgentSettings { .. }) {
+                            workbench_scoring::runtime::prewarm(&state);
+                        }
+                        response
                     } else {
                         agent_hooks::settings_apply(&request, true)
                     }
@@ -1383,7 +1387,15 @@ async fn update_resources(
     state: &Arc<State>,
     update: airk_supervisor::project_supervisor::ResourceUpdate,
 ) -> ControlResponse {
-    state.supervisor.update_resources(update, None).await
+    #[cfg(feature = "local-inference")]
+    let before = workbench_scoring::runtime::resource_policy(state);
+    let response = state.supervisor.update_resources(update, None).await;
+    #[cfg(feature = "local-inference")]
+    if before != workbench_scoring::runtime::resource_policy(state) {
+        state.scoring_runtime.reset_resources();
+        workbench_scoring::runtime::prewarm(state);
+    }
+    response
 }
 
 async fn deliver_control_response(
@@ -1731,6 +1743,8 @@ async fn serve_with_admission(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
+    #[cfg(feature = "local-inference")]
+    workbench_scoring::runtime::prewarm(&state);
     let _ = reader_state.set(Arc::downgrade(&state));
     let mut http_task = if let Some((owner, task)) = http::Owner::start(&state, _ownership.clone())?
     {

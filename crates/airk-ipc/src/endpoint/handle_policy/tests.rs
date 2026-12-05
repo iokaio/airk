@@ -126,7 +126,11 @@ fn private_handle_policy_refuses_foreign_access_but_parent_allows_readers() -> R
     public_permissions(&held, false)?;
     assert!(require_private_directory_handle(&held).is_err());
     require_protected_parent_handle(&held)?;
+    #[cfg(windows)]
+    require_trusted_library_handle(&held)?;
     public_permissions(&held, true)?;
+    #[cfg(windows)]
+    assert!(require_trusted_library_handle(&held).is_err());
     assert!(require_private_directory_handle(&held).is_err());
     assert!(require_protected_parent_handle(&held).is_err());
     Ok(())

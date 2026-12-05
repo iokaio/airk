@@ -18,6 +18,9 @@ const IDS: [i64; 28] = [
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 const INT8_LOGIT: f32 = 3.270_627_3;
 const INT8_TOLERANCE: f32 = 1e-4;
+// Independent Python ORT 1.30.0 BASIC reference on the same FP16 graph.
+const FP16_LOGIT: f32 = 3.265_836_2;
+const FP16_TOLERANCE: f32 = 0.01;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(super) fn darwin_arm64_int8_witness() -> Result<[f32; 30]> {
@@ -71,8 +74,13 @@ pub(super) fn darwin_arm64_int8_witness() -> Result<[f32; 30]> {
     Ok(witness.scores_in_panel_order)
 }
 
-pub(crate) fn run() -> Result<serde_json::Value> {
-    let route = GteRoute::Cpu;
+pub(crate) fn run(gpu: bool) -> Result<serde_json::Value> {
+    let route = if gpu {
+        model::configured_gpu_route()
+            .context("gte GPU qualification refused: ProviderUnavailable")?
+    } else {
+        GteRoute::Cpu
+    };
     let budget = Duration::from_millis(GTE_COLD_MS);
     let deadline = Instant::now() + budget;
     let (finished, wait) = std::sync::mpsc::channel::<()>();
@@ -89,30 +97,47 @@ pub(crate) fn run() -> Result<serde_json::Value> {
             .map_err(|reason| anyhow::anyhow!("gte executable refused: {reason:?}"))?;
         let bundle = Bundle::load(&executable, route, deadline)
             .map_err(|reason| anyhow::anyhow!("gte payload refused: {reason:?}"))?;
-        let mut resident = Resident::open(bundle, route)
-            .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
+        let scratch = gpu.then(tempfile::tempdir).transpose()?;
+        let scratch_path = scratch
+            .as_ref()
+            .map_or(executable.as_path(), |dir| dir.path());
         let options = RunOptions::new()?;
+        let mut resident = Resident::open(bundle, route, scratch_path, &options, deadline)
+            .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let reference_logit = darwin_arm64_int8_witness()?[0];
+        let int8_reference = darwin_arm64_int8_witness()?[0];
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-        let reference_logit = INT8_LOGIT;
-        let error = (logit - reference_logit).abs();
-        ensure!(error <= INT8_TOLERANCE, "gte INT8 reference error {error}");
+        let int8_reference = INT8_LOGIT;
+        let (reference, tolerance) = match route {
+            GteRoute::Cpu => (int8_reference, INT8_TOLERANCE),
+            GteRoute::Cuda => (FP16_LOGIT, FP16_TOLERANCE),
+        };
+        let error = (logit - reference).abs();
+        ensure!(
+            error <= tolerance,
+            "gte {route:?} reference error {error} for logit {logit}"
+        );
         let peak = peak_rss_bytes().context("gte peak resident memory unavailable")?;
         ensure!(
             peak < (2 << 30),
             "gte resident memory exceeded its bound: {peak}"
         );
         ensure!(Instant::now() < deadline, "gte qualification timed out");
-        Ok(serde_json::json!({
+        let mut report = serde_json::json!({
             "backend": route.backend(),
             "logit": logit,
-            "reference_logit": reference_logit,
-            "tolerance": INT8_TOLERANCE,
+            "reference_logit": reference,
+            "tolerance": tolerance,
             "tolerance_passed": true,
             "peak_resident_bytes": peak,
-        }))
+        });
+        if gpu {
+            report["placement"] = resident
+                .placement_report()
+                .context("gte session lacked GPU placement evidence")?;
+        }
+        Ok(report)
     })();
     drop(finished);
     watchdog

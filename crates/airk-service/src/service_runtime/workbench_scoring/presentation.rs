@@ -12,9 +12,7 @@ use airk_core::{
     index_catalog::{IndexId, QueryProjectId},
     scoped_reads::{ScopeObservation, ScopeReadRefused, SelectionScopeRef},
     service::ToolResponseMode,
-    workbench_scoring::{
-        GteRoute, ReadRefusal, SEARCH_KEY, SEARCH_SCORING_META, ScoringUse, SearchScoring,
-    },
+    workbench_scoring::{ReadRefusal, SEARCH_KEY, SEARCH_SCORING_META, ScoringUse, SearchScoring},
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use anyhow::{Context, Result, ensure};
@@ -92,7 +90,11 @@ impl Search {
             return Ok(());
         }
         self.require_scope_live(context)?;
-        let Some((count, passages)) = self.passages(result) else {
+        #[cfg(feature = "local-inference")]
+        let limit = super::runtime::preferred_route(state).max_pairs();
+        #[cfg(not(feature = "local-inference"))]
+        let limit = airk_core::workbench_scoring::GteRoute::Cpu.max_pairs();
+        let Some((count, passages)) = self.passages(result, limit) else {
             return Err(SelectionRead::Refused(SCOPE_UNAVAILABLE));
         };
         if count == 0 {
@@ -149,10 +151,10 @@ impl Search {
         Ok(())
     }
 
-    fn passages(&self, result: &Value) -> Option<(usize, Vec<String>)> {
+    fn passages(&self, result: &Value, limit: usize) -> Option<(usize, Vec<String>)> {
         let body = canonical_body(result)?;
         if body["schema"] == airk_core::combined_reads::COMBINED_READ_SCHEMA {
-            self.combined_passages(&body).ok()
+            self.combined_passages(&body, limit).ok()
         } else {
             let observed = self.member_scope(&body)?;
             if self.indexes.len() != 1 || observed.members[0].index_id != self.indexes[0] {
@@ -164,7 +166,7 @@ impl Search {
             Some((
                 hits.len(),
                 hits.iter()
-                    .take(GteRoute::Cpu.max_pairs())
+                    .take(limit)
                     .map(|hit| passage(hit, self.code))
                     .collect::<Result<_>>()
                     .ok()?,
@@ -183,7 +185,7 @@ impl Search {
         Some(observation)
     }
 
-    fn combined_passages(&self, body: &Value) -> Result<(usize, Vec<String>)> {
+    fn combined_passages(&self, body: &Value, limit: usize) -> Result<(usize, Vec<String>)> {
         let observed = SelectedScopeObservation::deserialize(&body["selection"])?;
         ensure!(
             observed.selection == self.scope.observation()
@@ -205,7 +207,7 @@ impl Search {
         let mut observed = std::collections::BTreeMap::new();
         let mut pointers = std::collections::BTreeSet::new();
         let mut passages = Vec::new();
-        for row in ranking.iter().take(GteRoute::Cpu.max_pairs()) {
+        for row in ranking.iter().take(limit) {
             let origin = materialize_ranked_origin(body, row)?;
             let pointer = row["result_pointer"].as_str().context(ScopeReadRefused)?;
             let index = members_ids
@@ -279,7 +281,7 @@ impl Search {
             let job = super::runtime::Job {
                 owner: std::sync::Arc::downgrade(_state),
                 started: std::time::Instant::now(),
-                route: GteRoute::Cpu,
+                route: super::runtime::preferred_route(_state),
                 purpose: ScoringUse::Search,
                 expected_revision: self.revision.clone(),
                 ticket: self.ticket.clone(),
@@ -287,7 +289,7 @@ impl Search {
                 inputs: passages,
             };
             let score = _state.scoring_runtime.score(job, _context).await?;
-            if score.logits.len() != expected {
+            if score.logits.len() != expected.min(score.route.max_pairs()) {
                 return Err(ReadRefusal::Runtime);
             }
             Ok(SearchScoring::Scored {
@@ -441,7 +443,7 @@ mod tests {
     fn scope_absence_and_crossed_window_reply_refuse_scoring() {
         let search = search();
         let mut result = json!({"structuredContent":{"hits":[]}});
-        assert!(search.passages(&result).is_none());
+        assert!(search.passages(&result, 4).is_none());
         result["structuredContent"]["scope_observation"] = json!({
             "schema":1, "qualifier":"selected_subset", "fingerprint":"01".repeat(32),
             "selection": search.scope.observation(),
@@ -452,10 +454,10 @@ mod tests {
                 "source_revision":CatalogRevision::INITIAL, "policy_epoch":0, "policy_digest":null
             }]
         });
-        assert_eq!(search.passages(&result), Some((0, Vec::new())));
+        assert_eq!(search.passages(&result, 4), Some((0, Vec::new())));
         result["structuredContent"]["scope_observation"]["selection"]["scope_identity"] =
             json!("af".repeat(32));
-        assert!(search.passages(&result).is_none());
+        assert!(search.passages(&result, 4).is_none());
     }
 
     #[test]
