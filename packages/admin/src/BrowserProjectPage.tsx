@@ -164,7 +164,7 @@ export function BrowserProjectPage(props: { route: BrowserRoute }): JSX.Element 
         if (project.members.some(member=>member.id===id)) setSetup({params:new URLSearchParams({index:id}),seq:++sequence.current});
       }} setup={setupView}/>;
   }
-  return <div class="wb-project-shell">
+  return <div class="wb-project-shell wk-theme">
     <header>
       <strong>AIRK</strong>
       <a href={PICKER}>Project picker</a>

@@ -512,14 +512,14 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
   return <Panel title="Local scoring status">
     <p>Open Local model in a project Workbench to review the optional download. Additional settings are available in the AIRK CLI and VS Code Management.</p>
     {status?.schema === 'airk.workbench.scoring-status/1' && <>
-      <ul>
-        <li>Search reranking {status.search_enabled ? 'requested' : 'off'}</li>
-        <li>Screen-context selection {status.screen_context_enabled ? 'requested' : 'off'}</li>
-        <li>Target {status.target ?? 'unavailable'}</li>
-        {status.routes.map(route => <li key={route.vendor + route.backend}>
-          {route.vendor} · {route.backend} · {route.availability === 'verified' ? VERIFIED_SCORING_LABEL : route.availability}
-        </li>)}
-      </ul>
+      <dl class="admin-scoring">
+        <div><dt>Search reranking</dt><dd><span class="wk-badge">{status.search_enabled ? 'requested' : 'off'}</span></dd></div>
+        <div><dt>Screen-context selection</dt><dd><span class="wk-badge">{status.screen_context_enabled ? 'requested' : 'off'}</span></dd></div>
+        <div><dt>Target</dt><dd>{status.target ?? 'unavailable'}</dd></div>
+        {status.routes.map(route => <div key={route.vendor + route.backend}>
+          <dt>{route.vendor} · {route.backend}</dt><dd><span class="wk-badge">{route.availability === 'verified' ? VERIFIED_SCORING_LABEL : route.availability}</span></dd>
+        </div>)}
+      </dl>
       <p>{status.download ? <>{status.download.model} · {status.download.bytes.toLocaleString()} bytes · {status.download.adapter}. Local scoring may use your GPU.</>
         : 'No scoring model is available.'}</p>
       {status.ordinary_retrieval && <p>Ordinary retrieval is available.</p>}

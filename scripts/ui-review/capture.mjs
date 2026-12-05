@@ -47,6 +47,23 @@ async function captureAdminDestinations() {
   const reads = () => browser.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('/call/')).map(p=>p.split('/').at(-1))");
   await visit('/admin/spaces/service/manage/records', 'admin-records', projectLink('records'));
   assert.deepEqual([...new Set(await reads())].sort(), ['catalog.page', 'service.health']);
+  const surface = () => browser.evaluate(`(() => {
+    const card = document.querySelector('.admin-projects').closest('section');
+    const colors = [card, card.querySelector('a')].map(node => {
+      const style = getComputedStyle(node);
+      return [style.color, style.backgroundColor];
+    });
+    return colors;
+  })()`);
+  const light = await surface();
+  try {
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    const dark = await surface();
+    assert.notEqual(dark[0][1], light[0][1], 'The project card follows the system theme');
+    for (const [text, background] of [...light, ...dark]) assert.notEqual(text, background, 'Text and surface colors must differ');
+  } finally {
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  }
   const options = projectLink('search#local-scoring');
   await visit('/admin/spaces/service/manage/scoring', 'admin-local-scoring',
     options + ' && document.body.innerText.includes("Search reranking")');
@@ -57,10 +74,14 @@ async function captureAdminDestinations() {
   assert.equal(await browser.evaluate('location.hash'), '#local-scoring');
 }
 
-async function captureBrowserReview() {
+async function captureAdminLibraryAndHelp() {
   await capture('admin-index-library', "document.querySelector('a[href*=\"/workbench/search\"]')");
-  const projectRoute = '/admin/spaces/' + project;
   await visit('/admin/spaces/service/manage/help', 'admin-help', 'document.querySelector(".service-help input[type=search]")');
+}
+
+async function captureBrowserReview() {
+  const projectRoute = '/admin/spaces/' + project;
+  await captureAdminLibraryAndHelp();
   await visit(projectRoute + '/workbench/search', 'web-search', 'document.querySelector("#wb-query")');
   await browser.evaluate('document.querySelector("#wb-query").focus()');
   await browser.call('Input.insertText', { text: 'wb_probe' });
@@ -80,8 +101,11 @@ try {
   await browser.call('Network.enable');
   await browser.call('Emulation.setDeviceMetricsOverride', { width: 1520, height: 1000, deviceScaleFactor: 1, mobile: false });
   await browser.call('Page.navigate', { url: entry.href });
-  if (adminOnly) await captureAdminDestinations();
-  else await captureBrowserReview();
+  if (adminOnly) {
+    await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    await captureAdminLibraryAndHelp();
+    await captureAdminDestinations();
+  } else await captureBrowserReview();
 } finally {
   await browser.close();
 }

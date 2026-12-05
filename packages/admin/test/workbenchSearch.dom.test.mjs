@@ -1416,7 +1416,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
   calls.length = 0;
   await browser.call('Page.navigate', { url: origin + '/admin/spaces/service/manage/scoring' });
   const options = projectBase + '/workbench/search#local-scoring';
-  await browser.observed(link(options) + ' && document.body.innerText.includes("Target Fixture CPU")');
+  await browser.observed(link(options) + ' && [...document.querySelectorAll("dt")].some(term => term.innerText === "Target" && term.nextElementSibling?.innerText === "Fixture CPU")');
   assert.deepEqual([...calls].sort(), ['catalog.page', 'service.health', 'workbench.scoring_status']);
   assert.ok(await browser.evaluate('[...document.querySelectorAll("details")].some(node => !node.open && node.querySelector("summary")?.textContent === "Native scoring response")'));
   assert.deepEqual(await browser.evaluate('[...document.querySelectorAll("button, a")].map(node => node.innerText).filter(label => /download/i.test(label))'), []);

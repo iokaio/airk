@@ -1,3 +1,104 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 @import './app.css';
 @import '../../ui/src/workbench/shell.css';
+
+/* Browser management surfaces use the Workbench palette, type and card scale. */
+.wk-theme {
+  --airk-bg: var(--wk-white);
+  --airk-surface: var(--wk-white);
+  --airk-border: var(--wk-edge);
+  --airk-text: var(--wk-ink);
+  --airk-muted: var(--wk-muted);
+  --airk-accent: var(--wk-purple);
+  --airk-code-bg: var(--wk-canvas);
+  color: var(--wk-ink);
+  background: var(--wk-canvas);
+  font: 16px/1.4 var(--wk-font);
+  min-height: 100vh;
+}
+@media (prefers-color-scheme: dark) {
+  .wk-theme {
+    --wk-canvas: #111a28;
+    --wk-white: #1d293b;
+    --wk-ink: #edf1fa;
+    --wk-muted: #bcc8da;
+    --wk-edge: #42516a;
+    --wk-purple: #c1b6ff;
+    --wk-lilac: #35314e;
+    --wk-mint: #203f36;
+    --wk-green: #a6e0bf;
+  }
+}
+.wk-theme > header { background: var(--wk-white); }
+.wk-theme a { color: var(--wk-purple); text-underline-offset: .18em; }
+.wk-theme main h1 { font-size: var(--wk-title-size); line-height: 1.18; margin: 0 0 1.25rem; }
+.wk-theme :is(h1,h2,h3) { font-weight: 650; }
+.wk-theme :is(input,select,textarea) { font-family: inherit; max-width: 100%; }
+.wk-theme .panel { overflow-wrap: anywhere; }
+.wk-theme .panel > p { max-width: 82ch; }
+.wk-theme .panel > :last-child { margin-bottom: 0; }
+.wk-theme :is(button:not(.link), .admin-action) { border-radius: 6px; }
+.wk-theme .admin-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .375rem .85rem;
+  border: 1px solid var(--wk-purple);
+  background: var(--wk-purple);
+  color: var(--airk-accent-text);
+  font-size: .9rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+.wk-theme :is(.admin-action.secondary,button.secondary,button.small) {
+  background: var(--wk-white);
+  border-color: var(--wk-edge);
+  color: var(--wk-purple);
+}
+.wk-theme .admin-action:hover, .wk-theme button.secondary:enabled:hover {
+  border-color: var(--wk-purple);
+  text-decoration: underline;
+}
+.wk-theme :focus-visible { outline: 3px solid var(--wk-purple); outline-offset: 2px; }
+.admin-console .wk-navigation { background: var(--wk-navy); }
+.admin-console .wk-navigation h2 { color: #b5c4d9; font-size: .72rem; text-transform: uppercase; letter-spacing: .045em; }
+.admin-console .wk-navigation .nav { margin-block: 2px; }
+.admin-console .wk-brand { margin: 0; font-size: 1.25rem; gap: .6rem; }
+.admin-console .instance { font: 600 .8rem/1.4 var(--wk-font); color: var(--wk-muted); }
+.admin-console > main { max-width: 80rem; }
+.admin-console :is(.row, .actions) { row-gap: .5rem; }
+.admin-projects, .wk-theme .bundled-help details > ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.admin-projects li, .admin-scoring > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.5rem;
+  padding: .65rem 0;
+  border-top: 1px solid var(--wk-edge);
+}
+.admin-projects strong { min-width: 0; }
+.admin-project-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.admin-scoring { max-width: 46rem; }
+.admin-scoring dd { margin: 0; }
+.wk-theme .wk-badge { background: var(--wk-lilac); color: var(--wk-purple); }
+.wk-theme .item:not(.retired) .wk-badge { background: var(--wk-mint); color: var(--wk-green); }
+.wk-theme .facts { align-items: center; margin-block: .35rem; }
+.wk-theme .field { min-width: min(12rem, 100%); }
+.wk-theme .service-help .field.wide { max-width: 34rem; }
+.wk-theme .bundled-help .field { max-width: 34rem; margin-block: 1rem; }
+.wk-theme details > summary { padding-block: .35rem; color: var(--wk-purple); font-weight: 600; }
+.wk-theme .bundled-help details > ul { border-block: 1px solid var(--wk-edge); }
+.wk-theme .bundled-help details > ul > li { padding: .35rem .5rem; }
+.wk-theme .bundled-help details > ul > li + li { border-top: 1px solid var(--wk-edge); }
+.wk-theme .bundled-help nav, .wk-theme .service-help article nav { border: 0; align-items: flex-start; gap: .4rem; }
+@media (max-width: 720px) {
+  .wk-theme .panel { padding: 1rem; }
+  .admin-console .wk-brand { font-size: 1rem; }
+  .admin-projects li { align-items: flex-start; flex-direction: column; }
+}

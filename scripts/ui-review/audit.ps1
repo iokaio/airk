@@ -13,9 +13,9 @@ if ($ConsoleBoards) {
         throw 'Expected a text frame and rendered image for each console observation'
     }
 } elseif ($AdminDestinations) {
-    if ($Boards -or $frames.Count -or $images.Count -ne 2 -or
-        (Compare-Object ($images.Name | Sort-Object) @('admin-local-scoring.png', 'admin-records.png'))) {
-        throw 'Expected only the two public Admin destination captures'
+    if ($Boards -or $frames.Count -or $images.Count -ne 4 -or
+        (Compare-Object ($images.Name | Sort-Object) @('admin-help.png', 'admin-index-library.png', 'admin-local-scoring.png', 'admin-records.png'))) {
+        throw 'Expected the four public Admin destination captures'
     }
 } elseif ($Boards) {
     if (!$images.Count -or $frames.Count -or ($images | Where-Object { $_.Name -notmatch '^(0[1-9]|1[0-4])-[a-z0-9-]+-(web|vscode)\.png$' })) {

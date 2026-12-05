@@ -159,7 +159,9 @@ async function searchSelection() {
   assert.equal(await read(specBadge),'not published');
   const fits=await read(`[...document.querySelectorAll(".wk-project-tree > .wk-named-root > summary")].map(row=>{
     const name=row.querySelector("span[title]"),badge=row.querySelector(".wk-badge");
-    return name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1
+    const text=new Range();
+    text.selectNodeContents(badge);
+    return text.getClientRects().length===1 && name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1
       && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().left+row.closest(".wk-rail").clientWidth+1;
   })`);
   assert.deepEqual(fits,[true,true,true],'All three index names and badges fit the web rail');

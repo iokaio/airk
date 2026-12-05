@@ -234,15 +234,15 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   }
 
   return (
-    <div class="layout admin-console">
+    <div class="layout admin-console wk-theme">
       <header>
-        <span class="brand">AIRK Admin</span>
+        <span class="brand wk-brand"><i aria-hidden="true" />AIRK Admin</span>
         <span class="muted instance">Local service</span>
-        {browser ? <a href={PICKER}>Project spaces</a> : null}
+        {browser ? <a class="admin-action secondary" href={PICKER}>Project spaces</a> : null}
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
         {!browser ? <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>Close connection</button> : null}
       </header>
-      <nav id="console-navigation" class={menuOpen ? 'menu-open' : ''} aria-label="AIRK main navigation">
+      <nav id="console-navigation" class={'wk-navigation' + (menuOpen ? ' menu-open' : '')} aria-label="AIRK main navigation">
         {[
           { title: 'Manage', destinations: ['overview', 'indexes', 'activity', 'agents', 'service'] },
           { title: 'Investigate', destinations: ['search', 'code', 'docs', 'evidence', 'review', 'strategies'] },
@@ -307,7 +307,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         {browser && page === 'scoring' && <><BrowserScoringStatus allowDownload={false} /><BrowserProjects purpose="scoring" /></>}
         {view('search', browser ? <p><a href={PICKER}>Choose a project space to search its indexes.</a></p>
           : <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
-        {view('help', <>{browser && page === 'help' ? <details onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
+        {view('help', <>{browser && page === 'help' ? <details class="panel" onToggle={e => setFeedbackProjects(e.currentTarget.open)}>
           <summary>Report feedback or an issue</summary>{feedbackProjects ? <BrowserProjects purpose="feedback" /> : null}</details> : null}
           {browser ? <><BrowserServiceHelp /><BundledHelp params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} /></> : <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />}</>)}
       </main>

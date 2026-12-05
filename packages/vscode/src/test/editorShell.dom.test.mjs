@@ -29,6 +29,7 @@ test('the shipped editor shell visibly discloses the frozen turn, blocked previe
       await browser.observed(row+'?.querySelector(".wk-badge")?.textContent==="not published"');
       assert.ok(await browser.evaluate('(()=>{const row='+row+',name=row.querySelector("span[title]"),badge=row.querySelector(".wk-badge");return name.scrollWidth<=name.clientWidth+1 && name.getBoundingClientRect().right<=badge.getBoundingClientRect().left+1 && badge.getBoundingClientRect().right<=row.closest(".wk-rail").getBoundingClientRect().right;})()'), 'Payments spec and its full publication badge fit the rail');
       assert.ok(await browser.evaluate('(()=>{const name='+row+'.querySelector("span[title]"),word=new Range();word.setStart(name.firstChild,0);word.setEnd(name.firstChild,8);return word.getClientRects().length===1;})()'), 'Payments wraps at the space before spec');
+      assert.ok(await browser.evaluate('(()=>{const text=new Range();text.selectNodeContents('+row+'.querySelector(".wk-badge"));return text.getClientRects().length===1;})()'), 'The publication badge occupies one line');
       await present(initial.composer);
       await browser.observed('document.querySelector(".wk-project-tree > details > summary")?.innerText.includes("continuation unavailable")');
       await browser.evaluate('document.querySelector(".wk-project-tree > details").open=true');

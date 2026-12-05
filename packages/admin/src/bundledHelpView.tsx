@@ -42,7 +42,7 @@ export function BundledHelpView(props: BundledHelpProps & { manifest: typeof man
     <h2>Find a guide</h2>
     <p>Workbench, installation, indexes and recovery. Bundled AIRK {manifest.productVersion} guidance is available without a service connection.</p>
     <div class="actions" aria-label="Help starting tasks">{HELP_STARTING_TASKS.map(([id, label]) => <button type="button" class="secondary" key={id} onClick={() => navigate({ guide: id! })}>{label}</button>)}</div>
-    <label>Search complete guides<input ref={search} type="search" value={query} maxLength={256} onInput={event => navigate({ query: event.currentTarget.value }, true)} /></label>
+    <label class="field">Search complete guides<input ref={search} type="search" value={query} maxLength={256} onInput={event => navigate({ query: event.currentTarget.value }, true)} /></label>
     <p role="status">{counted(matches.length, 'matching guide')}</p>
     {matches.length === 0 ? <p>No guide matches. Your selected article and query remain available.</p> : null}
     <details open={selected === null}><summary>Guides</summary><ul>{matches.map(({ topic }) => <li key={topic.id}>
@@ -50,7 +50,7 @@ export function BundledHelpView(props: BundledHelpProps & { manifest: typeof man
       {query.trim() ? <p class="small muted"><Text value={topic.area} /> · Preview: <Text value={helpExcerpt(topic.body, query)} /></p> : null}
     </li>)}</ul></details>
     <details><summary>Bundled public tool reference</summary>
-      <label>Tool<select value={toolName} onChange={event => navigate({ tool: event.currentTarget.value })}><option value="">Choose a tool</option>
+      <label class="field">Tool<select value={toolName} onChange={event => navigate({ tool: event.currentTarget.value })}><option value="">Choose a tool</option>
         {manifest.tools.map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}</select></label>
       {tool ? renderHelpNode<VNode>((tag, children) => h(tag, null, ...children), helpToolPresentation(tool)) : null}
     </details>

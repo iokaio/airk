@@ -17,14 +17,14 @@ function ProjectLinks({ project, purpose }: { project: KnownProject; purpose: Pi
   const search = browserPath({ space, area: 'workbench', view: 'search' });
   switch (purpose) {
     case 'records':
-      return <a href={browserPath({ space, area: 'workbench', view: 'records' })}>{project.name} records</a>;
+      return <a class="admin-action" aria-label={project.name + ' records'} href={browserPath({ space, area: 'workbench', view: 'records' })}>View records</a>;
     case 'scoring':
-      return <a href={search + LOCAL_SCORING_ANCHOR}>{project.name} scoring options</a>;
+      return <a class="admin-action" aria-label={project.name + ' scoring options'} href={search + LOCAL_SCORING_ANCHOR}>Scoring options</a>;
     case 'feedback':
-      return <a href={browserPath({ space, area: 'manage', view: 'help' })}>Report feedback for {project.name}</a>;
+      return <a class="admin-action" aria-label={'Report feedback for ' + project.name} href={browserPath({ space, area: 'manage', view: 'help' })}>Report feedback</a>;
     case 'workspace':
-      return <><a href={search}>{project.name}</a>{' '}
-        <a href={browserPath({ space, area: 'manage', view: 'overview' })}>Manage {project.name}</a></>;
+      return <><a class="admin-action" aria-label={'Open Workbench for ' + project.name} href={search}>Open Workbench</a>
+        <a class="admin-action secondary" aria-label={'Manage ' + project.name} href={browserPath({ space, area: 'manage', view: 'overview' })}>Manage</a></>;
   }
 }
 
@@ -50,8 +50,9 @@ export function BrowserProjects({ purpose = 'workspace' }: { purpose?: PickerPur
     <h2 id={heading}>{pickerTitles[purpose]}</h2>
     {problem ? <p role="alert">{problem} <button type="button" class="secondary" onClick={() => setReload(n => n + 1)}>Reload projects</button></p>
       : projects === undefined ? <p role="status">Loading projects…</p>
-      : projects.length ? <ul>{projects.map(project => <li key={project.id}>
-        <ProjectLinks project={project} purpose={purpose} />
+      : projects.length ? <ul class="admin-projects">{projects.map(project => <li key={project.id}>
+        <strong>{project.name}</strong>
+        <div class="admin-project-actions"><ProjectLinks project={project} purpose={purpose} /></div>
       </li>)}</ul> : <p>No project spaces yet. Use Index Library to set up an index set.</p>}
   </section>;
 }

@@ -227,8 +227,8 @@ function ItemView(props: { item: Item; children?: ComponentChildren }): JSX.Elem
         </code>
       </div>
       <div class="facts">
-        {d.facts.map((fact) => (
-          <span class="fact">
+        {d.facts.map((fact, index) => (
+          <span class={props.item.kind === 'index' && index === 0 ? 'fact wk-badge' : 'fact'}>
             <Text value={fact} />
           </span>
         ))}

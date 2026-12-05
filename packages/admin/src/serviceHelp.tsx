@@ -70,17 +70,17 @@ export function ServiceHelp({ read }: { read: HelpReader }): JSX.Element {
   const hits = helpHits(search?.body, 'documents'), more = helpHits(search?.body, 'more');
   return <section class="panel service-help" aria-label="Service Help">
     <h2>Service Help</h2>
-    <form onSubmit={event => {
+    <form class="row" onSubmit={event => {
       event.preventDefault();
       const query = String(new FormData(event.currentTarget).get('lookup') ?? '').trim();
       if (!query && selector !== 'topic') return;
       setSearch(undefined); setGuide(undefined);
       void run({ [selector]: query || 'topics' });
     }}>
-      <label>Look up<select value={selector} onChange={event => {
+      <label class="field">Look up<select value={selector} onChange={event => {
         setSelector(event.currentTarget.value as Selector); setValue('');
       }}>{SELECTORS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>{selector === 'question' ? 'Help question' : 'Exact name'}<input name="lookup" type="search" maxLength={size}
+      <label class="field wide">{selector === 'question' ? 'Help question' : 'Exact name'}<input name="lookup" type="search" maxLength={size}
         value={value} onInput={event => setValue(event.currentTarget.value)} /></label>
       <button type="submit" disabled={!value.trim() && selector !== 'topic'}>{selector === 'question' ? 'Search Help' : 'Read Help'}</button>
     </form>

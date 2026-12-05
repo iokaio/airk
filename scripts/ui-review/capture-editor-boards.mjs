@@ -289,8 +289,9 @@ async function run(id) {
       }
     }
     if (id==='04') {
-      const badge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")?.textContent';
-      assert.equal(await read(badge),'not published');
+      const badge='[...document.querySelectorAll(".wk-project-tree > details > summary")].find(row=>row.querySelector("span[title]")?.textContent==="Payments spec")?.querySelector(".wk-badge")';
+      assert.equal(await read(badge+'?.textContent'),'not published');
+      assert.equal(await read('(()=>{const text=new Range();text.selectNodeContents('+badge+');return text.getClientRects().length;})()'),1,'Publication badge occupies one line');
     }
     if (id==='12') assert.match(await read(one('.wb-status')+'?.textContent'),/1 result from the index, across 1 root for/);
     if (!reviewBoards[id]) await photograph(false);
