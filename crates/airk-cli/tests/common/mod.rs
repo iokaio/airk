@@ -482,6 +482,22 @@ impl Service {
         Arc::new(|| airkctl::install::Discovery::NotFound)
     }
 
+    pub fn configure_reviewed_foreground(&self, command: &mut Command) -> anyhow::Result<()> {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        {
+            let managed = self
+                .reviewed
+                .as_ref()
+                .context("missing reviewed service fixture")?;
+            reviewed::configure_i4_foreground(managed, command)?;
+        }
+        #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
+        anyhow::bail!("reviewed foreground requires a debug test-i4-fixture build");
+        #[cfg(not(windows))]
+        let _ = command;
+        Ok(())
+    }
+
     pub fn shutdown_reviewed(&self) -> anyhow::Result<()> {
         if let Some(instance) = self.private_study_instance {
             let response = block_on(airk_cli::service_runtime::request_for_instance(
@@ -1344,6 +1360,40 @@ pub fn bind_data(control: &Path, data: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Give a standalone service its own disposable runtime layout on Windows.
+pub fn runtime_control(owner: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let root = owner.join(name);
+    #[cfg(windows)]
+    {
+        airk_cli::local_ipc::prepare_root(&root)?;
+        let state = root.join("state");
+        airk_cli::local_ipc::prepare_root(&state)?;
+        let control = state.join("control");
+        airk_cli::local_ipc::prepare_root(&control)?;
+        Ok(control)
+    }
+    #[cfg(not(windows))]
+    Ok(root)
+}
+
+/// Bind an explicit foreground child to the reviewed standalone runtime guard.
+pub fn configure_runtime_child(command: &mut Command, control: &Path) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        let root = control
+            .parent()
+            .and_then(Path::parent)
+            .filter(|root| root.join("state/control") == control)
+            .ok_or_else(|| {
+                anyhow::anyhow!("standalone fixture must use its private state/control")
+            })?;
+        reviewed::configure_runtime_fixture(command, root)?;
+    }
+    #[cfg(not(windows))]
+    let _ = (command, control);
+    Ok(())
+}
+
 /// A foreground service on a private control root with no project: the
 /// service an `airk` command needs when the pre-split `airk` command ran
 /// offline (model catalog, Explorer drafts). Dropping it stops the child.
@@ -1356,9 +1406,11 @@ pub struct BareService {
 impl BareService {
     pub fn start() -> Self {
         let owner = tempfile::tempdir().unwrap();
-        let control = owner.path().join("control");
+        let control = runtime_control(owner.path(), "control").unwrap();
         let log = std::fs::File::create(owner.path().join("stderr")).unwrap();
-        let child = native_command()
+        let mut command = native_command();
+        configure_runtime_child(&mut command, &control).unwrap();
+        let child = command
             .args(["__airk_role", "service-foreground", "--runtime-dir"])
             .arg(&control)
             .stdin(Stdio::null())

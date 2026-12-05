@@ -179,6 +179,21 @@ impl super::read_retry::Invocation for Ctl {
     }
 }
 
+/// Dispatch against exactly the supplied private fixture, or an absent installation.
+pub fn dispatch(
+    line: Vec<OsString>,
+    io: &mut airkctl::cli::Io<'_>,
+    discovery: Option<FixtureDiscovery>,
+) -> u8 {
+    airkctl::install::with_fixture_discovery(
+        move || match &discovery {
+            Some(discover) => discover(),
+            None => airkctl::install::Discovery::NotFound,
+        },
+        || airkctl::cli::run(line, io),
+    )
+}
+
 fn run(
     line: Vec<OsString>,
     full_responses: bool,
@@ -198,13 +213,7 @@ fn run(
             full_responses,
             window: route.as_mut(),
         };
-        airkctl::install::with_fixture_discovery(
-            move || match &discovery {
-                Some(discover) => discover(),
-                None => airkctl::install::Discovery::NotFound,
-            },
-            || airkctl::cli::run(line, &mut io),
-        )
+        dispatch(line, &mut io, discovery)
     };
     Output {
         status: exit_status(code),

@@ -1543,6 +1543,27 @@ pub(super) fn reviewed_scope(
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn configure_i4_foreground(
+    service: &ReviewedService,
+    command: &mut Command,
+) -> Result<()> {
+    let owner = service
+        .i4
+        .lock()
+        .map_err(|_| anyhow::anyhow!("fixture lifecycle lock poisoned"))?;
+    let installation = owner.installation();
+    ensure!(
+        Path::new(command.get_program()) == installation.airk,
+        "reviewed foreground command must use its own I4 service image"
+    );
+    command
+        .env_remove(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV)
+        .arg("--fixture-i4-root")
+        .arg(&installation.root);
+    Ok(())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub(super) fn fixture_discovery(service: &ReviewedService) -> super::ctl::FixtureDiscovery {
     let fixture = service.i4.lock().expect("reviewed I4 owner");
     std::sync::Arc::new(fixture.installation().discovery())

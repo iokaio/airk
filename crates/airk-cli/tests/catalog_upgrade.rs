@@ -51,11 +51,7 @@ fn private_fixture() -> Result<PrivateFixture> {
             .tempdir_in(base)?,
         None => tempfile::tempdir()?,
     };
-    let control = owner.path().join("native-control");
-    ensure!(
-        !control.exists(),
-        "native fixture control child already exists"
-    );
+    let control = common::runtime_control(owner.path(), "native-control")?;
     airk_cli::local_ipc::prepare_root(&control)?;
     Ok(PrivateFixture {
         _owner: owner,
@@ -130,6 +126,9 @@ impl Drop for FixtureService {
 #[test]
 fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore() -> Result<()> {
     let owner = private_fixture()?;
+    #[cfg(windows)]
+    let control = owner.path().to_owned();
+    #[cfg(not(windows))]
     let control = owner.path().join("control");
     let source = owner.path().join("source");
     let data = owner.path().join("data");
@@ -150,6 +149,7 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
     )?;
     let log = owner.path().join("service.log");
     let mut command = Command::new(candidate());
+    common::configure_runtime_child(&mut command, &control)?;
     // The private foreground service role (split Phase 4; was `airk serve`).
     command
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
@@ -348,6 +348,7 @@ fn in_place_upgrade_commands_are_refused_before_any_state_access() -> Result<()>
             // No client-side reader opens the store after the split (airk
             // reaches only the service), so only service startup is checked.
             let mut service = Command::new(&binary);
+            common::configure_runtime_child(&mut service, root.path())?;
             service
                 .args(["__airk_role", "service-foreground", "--runtime-dir"])
                 .arg(root.path());

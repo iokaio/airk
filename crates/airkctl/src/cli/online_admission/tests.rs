@@ -93,11 +93,12 @@ fn invoke(arguments: &[String]) -> (u8, String) {
         full_responses: false,
         window: None,
     };
-    let code = super::super::run(
-        std::iter::once(OsString::from("airk"))
-            .chain(arguments.iter().map(OsString::from))
-            .collect(),
-        &mut io,
+    let line = std::iter::once(OsString::from("airk"))
+        .chain(arguments.iter().map(OsString::from))
+        .collect();
+    let code = crate::install::with_fixture_discovery(
+        || crate::install::Discovery::NotFound,
+        || super::super::run(line, &mut io),
     );
     (code, String::from_utf8(stderr).unwrap())
 }

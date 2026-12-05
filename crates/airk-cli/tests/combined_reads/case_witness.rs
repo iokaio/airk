@@ -486,41 +486,41 @@ fn case_client_worker() -> Result<()> {
     let mut bytes = fs::File::open(input)?;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let status = airkctl::install::with_fixture_discovery(
-        move || {
-            airkctl::install::read(&pointer, |signing, _| {
-                if matches!(signing, airk_core::install_record::Signing::Windows { publisher, identity_eku }
+    let discovery: common::ctl::FixtureDiscovery = std::sync::Arc::new(move || {
+        airkctl::install::read(&pointer, |signing, _| {
+            if matches!(signing, airk_core::install_record::Signing::Windows { publisher, identity_eku }
                 if publisher == "AIRK disposable I4 fixture" && identity_eku == "0.0")
-                {
-                    Ok(())
-                } else {
-                    Err((
-                        "unverified_fixture".into(),
-                        "expected isolated I4 fixture signature".into(),
-                    ))
-                }
-            })
-        },
-        || {
-            let args = [
-                "airk",
-                "--service-runtime-dir",
-                control.to_str().unwrap(),
-                "--output",
-                "json",
-                "case",
-                "run",
-            ];
-            let mut io = airkctl::cli::Io {
-                read_attempt: None,
-                stdin: &mut bytes,
-                stdout: &mut stdout,
-                stderr: &mut stderr,
-                full_responses: true,
-                window: None,
-            };
-            airkctl::cli::run(args.into_iter().map(Into::into).collect(), &mut io)
-        },
+            {
+                Ok(())
+            } else {
+                Err((
+                    "unverified_fixture".into(),
+                    "expected isolated I4 fixture signature".into(),
+                ))
+            }
+        })
+    });
+    let args = [
+        "airk",
+        "--service-runtime-dir",
+        control.to_str().unwrap(),
+        "--output",
+        "json",
+        "case",
+        "run",
+    ];
+    let mut io = airkctl::cli::Io {
+        read_attempt: None,
+        stdin: &mut bytes,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: true,
+        window: None,
+    };
+    let status = common::ctl::dispatch(
+        args.into_iter().map(Into::into).collect(),
+        &mut io,
+        Some(discovery),
     );
     let receipt: Value = serde_json::from_slice(if status == 0 { &stdout } else { &stderr })?;
     fs::write(output, serde_json::to_vec(&(status, receipt))?)?;

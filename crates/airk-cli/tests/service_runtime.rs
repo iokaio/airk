@@ -22,7 +22,7 @@ fn configured_query_capacity_updates_live_worker_and_reads_through_matching_chan
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     use airk_core::service_resources::ResourceConfiguration;
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -107,7 +107,7 @@ fn service_owner_retires_pressured_receipts_without_console_polling() -> Result<
     };
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -185,7 +185,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
         service_logs::LogKind,
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     wait_ready(&root)?;
     tokio::runtime::Runtime::new()?.block_on(async {
@@ -274,7 +274,7 @@ fn process_logs_survive_shutdown_and_unknown_log_state_does_not_disable_health()
             .is_some_and(|record| record.kind == LogKind::ServiceStopped),
         "down-service diagnostics lost final lifecycle boundary"
     );
-    let other = owner.path().join("other-runtime");
+    let other = common::runtime_control(owner.path(), "other-runtime")?;
     airk_cli::local_ipc::prepare_root(&other)?;
     fs::create_dir(other.join("logs-1.4"))?;
     let unknown = other.join("logs-1.4/unknown.txt");
@@ -316,7 +316,7 @@ fn maintenance_preview_survives_restart_and_rejects_changed_settings_before_muta
         },
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -572,7 +572,7 @@ fn manually_changed_extra_roots_cannot_capture_another_projects_private_data() -
         ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let other_source = owner.path().join("other-source");
     let data = owner.path().join("data");
@@ -644,7 +644,7 @@ fn unavailable_source_ancestor_keeps_retained_evidence_and_cancelable_typed_reco
         ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source_parent = owner.path().join("source-volume");
     fs::create_dir(&source_parent)?;
     let source = source_parent.join("source");
@@ -1233,6 +1233,7 @@ fn start_command(root: &Path, mut process: Command) -> Result<Child> {
         use std::os::windows::process::CommandExt;
         process.creation_flags(0x08000000);
     }
+    common::configure_runtime_child(&mut process, root)?;
     // The private foreground service role (split Phase 4; was `airk serve`).
     Ok(process
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
@@ -1675,9 +1676,11 @@ fn start_qualified(service: &common::Service) -> Result<Child> {
             .context("qualified control parent missing")?,
     )?;
     let (_, path) = log.keep()?;
-    Ok(command
+    command
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
-        .arg(&service.control)
+        .arg(&service.control);
+    service.configure_reviewed_foreground(&mut command)?;
+    Ok(command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(fs::OpenOptions::new().append(true).open(path)?)
@@ -1765,8 +1768,10 @@ fn wait_exit(child: &mut Child) -> Result<bool> {
 fn on_demand_idle_exit_does_not_require_login_manager_and_health_does_not_extend_it() -> Result<()>
 {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
-    let child = command()
+    let root = common::runtime_control(owner.path(), "runtime")?;
+    let mut foreground = command();
+    common::configure_runtime_child(&mut foreground, &root)?;
+    let child = foreground
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&root)
         .args(["--idle-exit-seconds", "3"])
@@ -1802,13 +1807,15 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
         ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     let project = airk_kernel::service_projects::registration(&source, &data, "idle-watch")?;
-    let child = command()
+    let mut foreground = command();
+    common::configure_runtime_child(&mut foreground, &runtime)?;
+    let child = foreground
         .args(["__airk_role", "service-foreground", "--runtime-dir"])
         .arg(&runtime)
         .args(["--idle-exit-seconds", "3"])
@@ -2455,7 +2462,7 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
 fn racing_launchers_elect_one_service_and_restart_changes_instance_without_project_access()
 -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let missing = owner.path().join("missing");
     assert!(control(&missing, "health").is_err());
     assert!(!missing.exists(), "health must not initialize a runtime");
@@ -2783,7 +2790,7 @@ fn supervised_jobs_and_direct_queries_preserve_grants_and_stop_on_service_loss()
 #[test]
 fn foreign_registry_state_is_preserved_and_does_not_disable_native_health() -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     let path = root.join("service-1.4.sqlite3");
     let original = b"foreign metadata fixture must not be initialized or deleted";
@@ -2815,7 +2822,7 @@ fn restarted_service_defers_allocation_until_predecessor_ownership_releases() ->
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     use airk_store::service::{EmbeddingLease, ProjectLease, registry::ServiceRegistry};
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -2857,7 +2864,7 @@ fn late_child_with_buffered_initialization_cannot_open_collection_without_activa
     use airk_core::service::{JobKind, JobState, RequestKey};
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -2925,7 +2932,7 @@ fn private_worker_channel_renews_only_the_live_scoped_generation() -> Result<()>
     };
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("state");
     fs::create_dir(&source)?;
@@ -3145,7 +3152,7 @@ fn resource_configuration_failure_is_distinct_from_memory_and_cached_status_stay
         service_resources::{ResourceConfiguration, ResourcePreset},
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     fs::write(root.join("resources-1.4.json"), b"{invalid}")?;
     let mut children = Children(vec![start(&root)?]);
@@ -3228,7 +3235,7 @@ fn stored_enabled_gpu_default_resets_once_and_the_users_choice_survives_restart(
         service_resources::{GpuOptIn, ResourceConfiguration, SetGpuAllowed},
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     let stored = root.join("resources-1.4.json");
     fs::write(&stored, GPU_ENABLED_UNDER_EARLIER_DEFAULT)?;
@@ -3331,7 +3338,7 @@ fn answering_the_gpu_reset_notice_with_off_clears_it_and_new_state_starts_off() 
         .build()?;
     // A service with no stored configuration starts with GPU use off and
     // nothing to report.
-    let fresh = owner.path().join("fresh");
+    let fresh = common::runtime_control(owner.path(), "fresh")?;
     airk_cli::local_ipc::prepare_root(&fresh)?;
     let mut children = Children(vec![start(&fresh)?]);
     wait_ready(&fresh)?;
@@ -3343,7 +3350,7 @@ fn answering_the_gpu_reset_notice_with_off_clears_it_and_new_state_starts_off() 
     control(&fresh, "shutdown")?;
     ensure!(wait_exit(&mut children.0[0])?, "service did not stop");
 
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     airk_cli::local_ipc::prepare_root(&root)?;
     let stored = root.join("resources-1.4.json");
     fs::write(&stored, GPU_ENABLED_UNDER_EARLIER_DEFAULT)?;
@@ -3427,7 +3434,7 @@ fn denied_registered_source_keeps_direct_queries_and_fails_new_work_without_data
     let owner = tempfile::tempdir()?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     fs::create_dir(&source)?;
     fs::create_dir(&data)?;
     let original = "Original copper permission fixture.\n";
@@ -4044,8 +4051,8 @@ fn separate_services_cannot_register_the_same_owned_data_root_or_change_its_evid
 {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     let owner = tempfile::tempdir()?;
-    let first = owner.path().join("first-runtime");
-    let second = owner.path().join("second-runtime");
+    let first = common::runtime_control(owner.path(), "first-runtime")?;
+    let second = common::runtime_control(owner.path(), "second-runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -4280,7 +4287,7 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
         ControlMethod as Method, ControlResponse as Response, JobKind, JobState, RequestKey,
     };
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -4428,7 +4435,7 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
 fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> Result<()> {
     use airk_core::service::{ControlMethod as Method, ControlResponse as Response};
     let owner = tempfile::tempdir()?;
-    let runtime = owner.path().join("runtime");
+    let runtime = common::runtime_control(owner.path(), "runtime")?;
     let source = owner.path().join("source");
     let data = owner.path().join("data");
     fs::create_dir(&source)?;
@@ -4585,7 +4592,7 @@ fn metadata_relay_and_stdin_rpc_preserve_closed_projects_and_frame_bounds() -> R
     Ok(())
 }
 
-/// One `airk` command line run in process (`airkctl::cli::run`): exit
+/// One `airk` command line run through the in-process fixture adapter: exit
 /// code, stdout and stderr.
 fn airkctl(arguments: &[&str]) -> (u8, String, String) {
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -4601,7 +4608,7 @@ fn airkctl(arguments: &[&str]) -> (u8, String, String) {
         .chain(arguments.iter().copied())
         .map(std::ffi::OsString::from)
         .collect();
-    let code = airkctl::cli::run(line, &mut io);
+    let code = common::ctl::dispatch(line, &mut io, None);
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -4623,7 +4630,7 @@ fn health_identity(mut health: Value) -> Value {
 #[test]
 fn airkctl_service_health_and_shutdown_print_what_airk_printed() -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     let health = wait_ready(&root)?;
     let dir = root.to_str().context("runtime path")?;
@@ -4707,7 +4714,7 @@ impl Drop for ShutdownOnDrop {
 fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
     use airk_core::service::ControlResponse;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let dir = root.to_str().context("runtime path")?.to_owned();
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
@@ -4763,7 +4770,7 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
         service::{ControlMethod, ControlResponse},
     };
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let dir = root.to_str().context("runtime path")?.to_owned();
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
@@ -4861,7 +4868,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
     use airk_core::service_lifecycle::{LifecycleAction, LifecyclePhase};
     use airk_store::service::registry::ServiceRegistry;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let dir = root.to_str().context("runtime path")?.to_owned();
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
@@ -4918,7 +4925,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
 #[test]
 fn airkctl_service_logs_print_what_airk_printed() -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     let health = wait_ready(&root)?;
     let dir = root.to_str().context("runtime path")?.to_owned();
@@ -5029,7 +5036,7 @@ fn mask_log_text_times(text: &str) -> String {
 #[test]
 fn airkctl_service_status_reports_running_and_stopped() -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     let health = wait_ready(&root)?;
     let dir = root.to_str().context("runtime path")?.to_owned();
@@ -5085,7 +5092,7 @@ fn airkctl_with_input(arguments: &[&str], input: &[u8]) -> (u8, String, String) 
         .chain(arguments.iter().copied())
         .map(std::ffi::OsString::from)
         .collect();
-    let code = airkctl::cli::run(line, &mut io);
+    let code = common::ctl::dispatch(line, &mut io, None);
     (
         code,
         String::from_utf8(stdout).unwrap(),
@@ -5114,7 +5121,7 @@ fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
 fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
     use std::io::Write as _;
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let mut children = Children(vec![start(&root)?]);
     let health = wait_ready(&root)?;
     let dir = root.to_str().context("runtime path")?.to_owned();
@@ -5217,7 +5224,7 @@ fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
 fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     use airk_core::{install_record::StartMode, service_lifecycle::LifecycleAction};
     let owner = tempfile::tempdir()?;
-    let root = owner.path().join("runtime");
+    let root = common::runtime_control(owner.path(), "runtime")?;
     let dir = root.to_str().context("runtime path")?.to_owned();
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");

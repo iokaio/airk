@@ -5823,10 +5823,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 full_responses: true,
                 window: Some(&mut route),
             };
-            let code = airkctl::install::with_fixture_discovery(
-                move || discovery(),
-                || airkctl::cli::run(arguments, &mut io),
-            );
+            let code = common::ctl::dispatch(arguments, &mut io, Some(discovery));
             (code, stdout, stderr)
         })
         .await?;
@@ -5948,10 +5945,7 @@ async fn airkctl_routed(
             full_responses: true,
             window: route.as_mut(),
         };
-        let code = airkctl::install::with_fixture_discovery(
-            move || discovery(),
-            || airkctl::cli::run(arguments, &mut io),
-        );
+        let code = common::ctl::dispatch(arguments, &mut io, Some(discovery));
         (code, stdout, stderr)
     })
     .await?;

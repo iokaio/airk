@@ -2205,7 +2205,11 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
             full_responses: true,
             window: None,
         };
-        let code = airkctl::cli::run(line.into_iter().map(Into::into).collect(), &mut io);
+        let code = common::ctl::dispatch(
+            line.into_iter().map(Into::into).collect(),
+            &mut io,
+            Some(service.fixture_discovery()),
+        );
         assert_eq!(
             (
                 Some(i32::from(code)),
@@ -2392,7 +2396,7 @@ fn airkctl_jobs_and_requests_match_airk() -> anyhow::Result<()> {
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
-        let code = airkctl::cli::run(line, &mut io);
+        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
         (
             code,
             String::from_utf8(stdout).unwrap(),
@@ -2546,7 +2550,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
-        let code = airkctl::cli::run(line, &mut io);
+        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
         (code, String::from_utf8(stdout).unwrap(), stderr)
     };
     let old = |arguments: &[&str]| {
@@ -3006,7 +3010,7 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
-        let code = airkctl::cli::run(line, &mut io);
+        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
         (
             code,
             String::from_utf8(stdout).unwrap(),
@@ -3368,7 +3372,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
             .chain(arguments.iter().copied())
             .map(std::ffi::OsString::from)
             .collect();
-        let code = airkctl::cli::run(line, &mut io);
+        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
         (
             code,
             String::from_utf8(stdout).unwrap(),
@@ -4123,7 +4127,7 @@ fn airkctl_explorer_get_handoff_reads_a_published_handoff() -> anyhow::Result<()
         .into_iter()
         .map(std::ffi::OsString::from)
         .collect();
-        let code = airkctl::cli::run(line, &mut io);
+        let code = common::ctl::dispatch(line, &mut io, Some(service.fixture_discovery()));
         (
             code,
             String::from_utf8(stdout).unwrap(),

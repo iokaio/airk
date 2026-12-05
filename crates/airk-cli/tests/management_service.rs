@@ -243,10 +243,7 @@ fn cli(control: &Path, args: &[&str], input: &Value) -> Result<(u8, Value, Optio
     .chain(args.iter().copied())
     .map(std::ffi::OsString::from)
     .collect();
-    let code = airkctl::install::with_fixture_discovery(
-        || airkctl::install::Discovery::NotFound,
-        || airkctl::cli::run(args, &mut io),
-    );
+    let code = common::ctl::dispatch(args, &mut io, None);
     let stdout = if stdout.is_empty() {
         Value::Null
     } else {
