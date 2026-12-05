@@ -644,12 +644,16 @@ fn corrupt_model_blocks_enrichment_without_losing_base_evidence() -> Result<()> 
         .next()
         .expect("model object")?
         .path();
-    std::fs::write(object, b"corrupt fixture")?;
-    assert_eq!(kernel.run_scheduled_enrichment()?.state, "semantic_failed");
     assert_eq!(
         kernel.status()?.semantic_readiness.state,
         SemanticState::Pending
     );
+    std::fs::write(object, b"corrupt fixture")?;
+    assert_eq!(kernel.run_scheduled_enrichment()?.state, "semantic_failed");
+    let readiness = kernel.status()?.semantic_readiness;
+    assert_eq!(readiness.state, SemanticState::Failed);
+    assert_eq!(readiness.completed_artifacts, 0);
+    assert_summary_parity(&kernel)?;
     assert!(
         kernel
             .schedule_status()?
