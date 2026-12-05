@@ -1,5 +1,16 @@
 # Workbench native test removals
 
+## Qwen build and release tooling
+
+Decision 74 retired the hosted Qwen model lane and the Windows-only
+provider payload it built. `test_windows_payload.py` covered the old
+provider projection, static notice roster and workflow context.
+`test_signing_transfer.py` exercised the signed executable projection and
+assembly with separately restored vendor files. The current Windows
+installer still uses the existing PE signing checks. The package and
+release tests now exercise the built-in model catalog, install paths,
+compiled model hashes and portable manifests.
+
 ## Answer progress heartbeats
 
 Decision 72 retired Answer and Gather Context. Commit `bf9893113` removed the

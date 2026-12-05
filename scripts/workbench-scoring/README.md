@@ -43,3 +43,21 @@ Preflight a fresh `aggregate` directory under the provider output before
 sealing. A provider build receipt records compilation. Model qualification
 uses the packaged service's `--verify-workbench-scoring-runtime` command
 and the [native model lane](../../CONTRIBUTING.md#built-in-workbench-scoring).
+
+## Build cache
+
+The native build bundles the pinned Alibaba-NLP gte INT8 and FP16 graphs,
+tokenizer and configuration. The service and package validators use the same
+[catalog](gte-catalog.json). The package includes the adjacent Apache
+license and attribution.
+
+From the repository root, run
+`python -B scripts/package-workbench-model.py` to prepare or verify the
+ignored build cache. Use `AIRK_GTE_MODEL_CACHE` to select an existing
+verified cache. Service builds stage the six catalog files before signing
+and packaging. The installers and portable archives carry the model for
+offline use. [Build and release commands](../../docs/ci-and-builds.md)
+
+The Windows-only Qwen producer, its hosted signing transfer and its
+ephemeral scoring runner were retired by Decision 74. Earlier tool and
+qualification records are available at `36196d255`.

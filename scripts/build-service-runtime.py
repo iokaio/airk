@@ -598,7 +598,7 @@ def compiled_literal_inputs(files, audit=None):
     return dependencies
 
 
-def source_identity(*, scoring=False):
+def source_identity():
     names = subprocess.check_output([
         "git", "-c", f"safe.directory={ROOT.as_posix()}", "ls-files", "-z",
         "--cached", "--others", "--exclude-standard", "--", "Cargo.toml", "Cargo.lock",
@@ -616,11 +616,6 @@ def source_identity(*, scoring=False):
         "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
         "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
-    if scoring or os.environ.get("AIRK_SCORING_RUNTIME_SHA256"):
-        names += subprocess.check_output([
-            "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-            "scripts/workbench-scoring", "scripts/package-native.py", "scripts/ci-runtime.py",
-            "scripts/sign-native.py", "scripts/ci-windows-sign.py"], cwd=ROOT)
     result = hashlib.sha256()
     files = set(name for name in names.split(b"\0") if name)
     files.update(compiled_literal_inputs(files))
@@ -908,7 +903,7 @@ def sign_development_macos_bundle(staging):
 def qualify_staged_runtime(staging, version, operating_system, architecture, profile,
                            source, static_inputs, admin_inventory=None, admin_block=None,
                            observe_source=None, development_macos_signing=False, before_seal=None, cuda=None,
-                           scoring=None, gte_cache=None):
+                           gte_cache=None):
     """Qualify and seal the actual staged images, without invoking Cargo.
 
     Every producer freezes inputs before compiling and passes those observations
@@ -929,12 +924,6 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
             raise RuntimeError("CUDA static inputs differ before staging")
         stage_cuda_projection(cuda, staging)
     embedded_scorer = load_script("package-workbench-model")
-    if scoring is not None:
-        if embedded_scorer.required(version):
-            raise RuntimeError("The Workbench runtime requires its built-in model")
-        if cuda is not None or operating_system != "windows" or architecture != "x86_64" or not split:
-            raise RuntimeError("Workbench scoring requires a Windows x64 split runtime")
-        scoring.stage(staging)
     if embedded_scorer.required(version):
         embedded_scorer.stage(staging, operating_system, cache=gte_cache)
     # These are the producer's post-signing copies, before any probe can run.
@@ -952,19 +941,14 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
     imports = verify_static_imports(staging / service_executable(operating_system, version), operating_system)
     cli_imports = (verify_cli_imports(staging / runtime_executables(operating_system, version)[1], operating_system)
                    if split else None)
-    if scoring is not None:
-        verified = scoring.verify
-    elif cuda is not None:
+    if cuda is not None:
         verified = functools.partial(verify_static_inputs, cuda)
     else:
         verified = verify_static_inputs
     if verified() != static_inputs:
         raise RuntimeError("Static ORT compiled inputs changed during the build")
     if cuda is None:
-        if scoring is None:
-            stage_static_notices(staging, static_inputs)
-        else:
-            stage_static_notices(staging, scoring.baseline, scoring.baseline_environment["ORT_LIB_LOCATION"])
+        stage_static_notices(staging, static_inputs)
     else:
         verify_cuda_staged(cuda, staging)
     if any(digest(staging / name) != expected for name, expected in images.items()):
