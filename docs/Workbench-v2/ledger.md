@@ -1251,3 +1251,16 @@ Windows Nextest run `61e3e985-0093-46cc-b8ac-b7ece80562de` passed 29 tests
 with 3,518 filtered on `12cf9b773`. Windows Clippy and repository checks
 passed. The worker retained 57.59 GiB. The review report and exact receipts
 are in `wb-native-failures/temp/receipts/WB-NATIVE-POLICY-RECHECK2.md`.
+
+## 5 December 2026 · Retained source-policy receipt recheck
+
+Capsule status and registry receipt projections emit only
+`current_object_cleanup_failed`. The private diagnostic sink receives the
+original error. The regressions load path-bearing receipts, check status
+before another apply and verify exact read-only resume evidence. They compare
+the stored bytes before and after observation.
+
+Windows Nextest run `37395d98-2f9f-4f72-a969-48cb875b3c3d` passed 61 tests
+with 3,488 filtered. Scoped Windows Clippy with warnings denied, formatting
+and repository checks passed. The exact commands and run receipts are in
+`wb-native-failures/temp/receipts/WB-NATIVE-POLICY-RECHECK3.md`.

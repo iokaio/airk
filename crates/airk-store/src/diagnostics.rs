@@ -1,5 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Content-free cause codes for durable job receipts. Never format raw exceptions.
+/// Stable public outcome for a sweep that failed after publication.
+pub const INDEX_MAINTENANCE_ERROR_CODE: &str = "current_object_cleanup_failed";
+
+type PrivateMaintenanceLog = std::rc::Rc<dyn Fn(&anyhow::Error)>;
+thread_local! {
+    static PRIVATE_MAINTENANCE_LOG: std::cell::RefCell<Option<PrivateMaintenanceLog>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct MaintenanceLogScope(Option<PrivateMaintenanceLog>);
+
+impl Drop for MaintenanceLogScope {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let _ = PRIVATE_MAINTENANCE_LOG.try_with(|slot| slot.replace(previous));
+    }
+}
+
+/// Bind the owner-private diagnostic sink for a synchronous index operation.
+/// The sink observes raw causes only. It does not affect the operation result.
+pub fn with_private_index_maintenance_log<T>(
+    log: impl Fn(&anyhow::Error) + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    let _scope = MaintenanceLogScope(
+        PRIVATE_MAINTENANCE_LOG.with(|slot| slot.replace(Some(std::rc::Rc::new(log)))),
+    );
+    work()
+}
+
+pub fn record_private_index_error(error: &anyhow::Error) {
+    if let Some(log) = PRIVATE_MAINTENANCE_LOG.with(|slot| slot.borrow().clone()) {
+        log(error);
+    }
+}
+
+pub fn index_maintenance_error(error: anyhow::Error) -> String {
+    record_private_index_error(&error);
+    INDEX_MAINTENANCE_ERROR_CODE.to_owned()
+}
+
+/// Project a retained receipt without changing the durable evidence.
+pub fn project_policy_application(report: &mut airk_core::catalog_policy::SourcePolicyApplyReport) {
+    if let Some(error) = &mut report.cleanup_error {
+        *error = observed_cleanup_code(error).to_owned();
+    }
+}
+
+pub(crate) fn project_policy_result(result: &mut serde_json::Value) {
+    if let Some(error) = result.get_mut("cleanup_error")
+        && let Some(raw) = error.as_str()
+    {
+        *error = observed_cleanup_code(raw).into();
+    }
+}
+
+fn observed_cleanup_code(raw: &str) -> &'static str {
+    if raw != INDEX_MAINTENANCE_ERROR_CODE {
+        record_private_index_error(&anyhow::Error::msg(raw.to_owned()));
+    }
+    INDEX_MAINTENANCE_ERROR_CODE
+}
+
 pub fn failure_code(error: &anyhow::Error) -> Option<String> {
     if error.is::<crate::current::semantic_work::StaleVectorRegeneration>() {
         return Some(crate::current::semantic_work::STALE_VECTOR_REGENERATION_CODE.into());

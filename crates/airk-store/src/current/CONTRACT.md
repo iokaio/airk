@@ -31,7 +31,10 @@ snapshot returns typed reader contention and the durable deny stays pending.
 Recovery and receipt replay
 also exclude older readers before confirming success. Policy cleanup
 reports use the same content-free maintenance outcome and private
-diagnostic sink as ordinary index cleanup.
+diagnostic sink as ordinary index cleanup. Status and receipt lookups project
+retained cleanup errors as `current_object_cleanup_failed` and send the
+original detail to the bound private sink. Reading a capsule or registry
+receipt preserves its stored bytes.
 
 ## Collection-local models in the plain index
 

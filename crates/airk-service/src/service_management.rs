@@ -1427,33 +1427,46 @@ impl Management {
                         }
                         method => match registry.as_mut() {
                             Ok(registry) => {
-                                let routed = airk_catalog_control::catalog_split_control::execute(
-                                    registry, &root, &method,
-                                )
-                                .and_then(|split| match split {
-                                    Some(response) => Ok(Some(response)),
-                                    None => airk_catalog_control::catalog_index_setup_control::execute(
-                                        registry, &root, &method,
-                                    ),
-                                })
-                                .and_then(|setup| match setup {
-                                    Some(response) => Ok(Some(response)),
-                                    None => {
-                                        catalog_request(registry, &root, &method, catalog.as_mut())
-                                    }
-                                });
-                                let response = match routed {
-                                    Ok(Some(response)) => response,
-                                    Ok(None) => execute_request(registry, method),
-                                    Err(error) => {
-                                        let error=match &method {ControlMethod::CatalogApply{request,..}=>airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(registry,request,error),_=>error};
-                                        failure_response(error, request_is_read_only(&method))
+                                let log_root = root.clone();
+                                airk_store::diagnostics::with_private_index_maintenance_log(
+                                    move |error| {
+                                        let _ = airk_host::service_logs::record_service_error(
+                                            &log_root,
+                                            "index_maintenance",
+                                            airk_store::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
+                                            error,
+                                        );
                                     },
-                                };
-                                finalize_catalog_response(response, || match catalog.as_ref() {
-                                    Some(native) => native.reconcile(registry),
-                                    None => Ok(()),
-                                })
+                                    || {
+                                        let routed = airk_catalog_control::catalog_split_control::execute(
+                                            registry, &root, &method,
+                                        )
+                                        .and_then(|split| match split {
+                                            Some(response) => Ok(Some(response)),
+                                            None => airk_catalog_control::catalog_index_setup_control::execute(
+                                                registry, &root, &method,
+                                            ),
+                                        })
+                                        .and_then(|setup| match setup {
+                                            Some(response) => Ok(Some(response)),
+                                            None => {
+                                                catalog_request(registry, &root, &method, catalog.as_mut())
+                                            }
+                                        });
+                                        let response = match routed {
+                                            Ok(Some(response)) => response,
+                                            Ok(None) => execute_request(registry, method),
+                                            Err(error) => {
+                                                let error=match &method {ControlMethod::CatalogApply{request,..}=>airk_catalog_control::catalog_coordinator::CatalogApplyOutcomeUnknown::capture(registry,request,error),_=>error};
+                                                failure_response(error, request_is_read_only(&method))
+                                            },
+                                        };
+                                        finalize_catalog_response(response, || match catalog.as_ref() {
+                                            Some(native) => native.reconcile(registry),
+                                            None => Ok(()),
+                                        })
+                                    },
+                                )
                             }
                             Err(_) => ControlResponse::Failure {
                                 code: "registry_unavailable".into(),

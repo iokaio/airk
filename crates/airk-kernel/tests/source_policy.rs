@@ -1320,6 +1320,59 @@ fn permanent_trim_policy_binding_is_index_local_and_refuses_foreign_roots() -> R
 }
 
 #[test]
+fn reopened_policy_receipt_hides_retained_cleanup_path_before_apply() -> Result<()> {
+    let owned = owner()?;
+    let root = owned.path().join("source");
+    let data = owned.path().join("data");
+    fs::create_dir(&root)?;
+    fs::write(root.join("private.md"), b"private evidence\n")?;
+    let kernel = Kernel::open_service_collection(&root, Some(data.clone()), "default")?;
+    kernel.configure_vectors(false)?;
+    kernel.index_service_sources()?;
+    let policy = policy(&kernel, "private.md", PathScope::Exact)?;
+    let report = kernel.apply_source_policy(&policy, Incarnation::from_bytes([104; 16]))?;
+    drop(kernel);
+
+    let capsule = data.join("collections-1.4/default/source-policy.json");
+    let mut retained: serde_json::Value = serde_json::from_slice(&fs::read(&capsule)?)?;
+    let raw = "unlink C:/fixture-private/legacy-vector.f32 failed";
+    retained["application"]["cleanup_error"] = raw.into();
+    retained["application"]["physical_cleanup_pending"] = true.into();
+    let bytes = serde_json::to_vec(&retained)?;
+    fs::write(&capsule, &bytes)?;
+
+    let reopened = Kernel::open_service_collection(&root, Some(data), "default")?
+        .with_expected_source_policy(Some(policy))?;
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = log.clone();
+    let (typed, status) = airk_kernel::diagnostics::with_private_index_maintenance_log(
+        move |error| observed.borrow_mut().push(error.to_string()),
+        || -> Result<_> {
+            Ok((
+                reopened
+                    .source_policy_status()?
+                    .context("missing retained policy receipt")?,
+                reopened.status_summary()?,
+            ))
+        },
+    )?;
+    assert_eq!(typed.removal_publication, report.removal_publication);
+    assert_eq!(
+        typed.cleanup_error.as_deref(),
+        Some("current_object_cleanup_failed")
+    );
+    assert!(typed.physical_cleanup_pending);
+    assert_eq!(
+        status["source_policy"]["application"],
+        serde_json::to_value(typed)?
+    );
+    assert!(!serde_json::to_string(&status)?.contains("legacy-vector.f32"));
+    assert_eq!(log.borrow().as_slice(), [raw, raw]);
+    assert_eq!(fs::read(capsule)?, bytes);
+    Ok(())
+}
+
+#[test]
 fn service_policy_cleanup_releases_only_its_own_pin_and_preserves_actual_error_reports()
 -> Result<()> {
     let owned = owner()?;

@@ -957,6 +957,106 @@ fn retirement_materializes_a_pending_deny_and_preserves_its_exact_status_job() -
 }
 
 #[test]
+fn retained_policy_cleanup_receipts_project_only_the_public_code() -> Result<()> {
+    let (_temp, mut registry, original) = fixture()?;
+    apply(&mut registry, &original)?;
+    let id = index(&original);
+    let before = registry.catalog_policy_status(id)?.unwrap();
+    registry.connection.execute(
+        "UPDATE service_jobs SET state='failed',outcome=?1 WHERE id=?2",
+        params![
+            serde_json::to_vec(&JobOutcome::Failed {
+                code: "fixture_io_failure".into()
+            })?,
+            before.job.to_string()
+        ],
+    )?;
+    let key = RequestKey {
+        nonce: Incarnation::from_bytes([101; 16]),
+        ..original.key.clone()
+    };
+    let retry =
+        registry.catalog_resume_policy_job(id, before.operation_id, original.caller, &key)?;
+    registry.connection.execute(
+        "UPDATE service_jobs SET state='succeeded',outcome=?1 WHERE id=?2",
+        params![
+            serde_json::to_vec(&JobOutcome::Succeeded { revision: None })?,
+            retry.job.to_string()
+        ],
+    )?;
+    let raw = "unlink C:/fixture-private/legacy-vector.f32 failed";
+    let report = SourcePolicyApplyReport {
+        observed_unix_ms: 1,
+        policy_digest: before.policy.identity()?,
+        operation_id: before.operation_id,
+        removal_publication: None,
+        no_index: true,
+        removed_artifacts: 0,
+        retired_components: vec![],
+        physical_cleanup_pending: true,
+        reclaimed_files: 0,
+        reclaimed_bytes: Some(0),
+        cleanup_error: Some(raw.into()),
+    };
+    super::super::super::configuration::write_result(
+        &registry.connection,
+        retry.job,
+        &serde_json::to_vec(&report)?,
+    )?;
+    registry.catalog_record_policy_job(id, before.operation_id)?;
+    let stored = || -> Result<(Vec<u8>, Vec<u8>)> {
+        let snapshot = registry.connection.query_row(
+            "SELECT payload FROM index_source_policies WHERE index_id=?1",
+            [id.to_string()],
+            |row| row.get(0),
+        )?;
+        let result = registry.connection.query_row(
+            "SELECT result FROM service_configuration WHERE job=?1",
+            [retry.job.to_string()],
+            |row| row.get(0),
+        )?;
+        Ok((snapshot, result))
+    };
+    let bytes = stored()?;
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = log.clone();
+    let (snapshot, receipt, result) = crate::diagnostics::with_private_index_maintenance_log(
+        move |error| observed.borrow_mut().push(error.to_string()),
+        || -> Result<_> {
+            let (receipt, expired) = registry.catalog_policy_resume_receipt(
+                id,
+                before.operation_id,
+                original.caller,
+                &key,
+            )?;
+            assert!(!expired);
+            Ok((
+                registry.catalog_policy_status(id)?.unwrap(),
+                receipt.unwrap(),
+                registry.configuration_result(retry.job)?.unwrap(),
+            ))
+        },
+    )?;
+    assert_eq!(receipt.source_job, before.job);
+    assert_eq!(receipt.job.id, retry.job);
+    let mut expected = serde_json::to_value(report)?;
+    expected["cleanup_error"] = "current_object_cleanup_failed".into();
+    assert_eq!(receipt.result.as_ref(), Some(&expected));
+    assert_eq!(result, expected);
+    assert_eq!(serde_json::to_value(&snapshot.application)?, expected);
+    for response in [
+        serde_json::to_value(snapshot)?,
+        serde_json::to_value(receipt)?,
+        result,
+    ] {
+        assert!(!serde_json::to_string(&response)?.contains("legacy-vector.f32"));
+    }
+    assert_eq!(log.borrow().as_slice(), [raw, raw, raw]);
+    assert_eq!(stored()?, bytes);
+    Ok(())
+}
+
+#[test]
 fn exact_resume_receipt_survives_policy_supersession_without_replaying_work() -> Result<()> {
     for outcome in [
         JobOutcome::Failed {

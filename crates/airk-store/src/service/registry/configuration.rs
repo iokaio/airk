@@ -236,7 +236,25 @@ impl ServiceRegistry {
             .transpose()
     }
     pub fn configuration_result(&self, job: Sha256Digest) -> Result<Option<serde_json::Value>> {
-        result(&self.connection, job)
+        let Some(mut value) = result(&self.connection, job)? else {
+            return Ok(None);
+        };
+        let configuration =
+            work(&self.connection, job)?.context("completed configuration work is not retained")?;
+        match configuration.request.configuration {
+            airk_core::service_configuration::ProjectConfiguration::ApplySourcePolicy {
+                ..
+            } => {
+                crate::diagnostics::project_policy_result(&mut value);
+            }
+            airk_core::service_configuration::ProjectConfiguration::SplitWork { .. } => {
+                if let Some(report) = value.get_mut("policy_application") {
+                    crate::diagnostics::project_policy_result(report);
+                }
+            }
+            _ => {}
+        }
+        Ok(Some(value))
     }
     pub fn record_configuration_result(
         &mut self,

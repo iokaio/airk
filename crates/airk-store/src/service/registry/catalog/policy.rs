@@ -496,7 +496,7 @@ impl ServiceRegistry {
                 && *accepted_operation == operation_id,
             "policy receipt differs from requested index or operation"
         );
-        let result = super::super::configuration::result(&tx, job.id)?;
+        let mut result = super::super::configuration::result(&tx, job.id)?;
         if let Some(value) = &result {
             let report: SourcePolicyApplyReport = serde_json::from_value(value.clone())?;
             report.validate()?;
@@ -504,6 +504,10 @@ impl ServiceRegistry {
                 report.operation_id == operation_id && report.policy_digest == policy.identity()?,
                 "policy receipt result differs from accepted configuration"
             );
+        }
+        tx.commit()?;
+        if let Some(value) = &mut result {
+            crate::diagnostics::project_policy_result(value);
         }
         Ok((
             Some(airk_core::catalog_policy::PolicyResumeReceipt {
@@ -563,14 +567,14 @@ impl ServiceRegistry {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = resume_policy_job_in(&tx, id, operation_id, caller, key)?;
         tx.commit()?;
-        Ok(value)
+        Ok(project_snapshot(value))
     }
     pub fn catalog_policy_status(&self, id: IndexId) -> Result<Option<PolicySnapshot>> {
         let read = self.connection.unchecked_transaction()?;
         super::validate_existing(&read)?;
         let value = snapshot(&read, id)?;
         read.commit()?;
-        Ok(value)
+        Ok(value.map(project_snapshot))
     }
     pub fn catalog_source_policy(&self, id: IndexId) -> Result<Option<SourcePolicy>> {
         Ok(self
@@ -630,8 +634,15 @@ impl ServiceRegistry {
         current.last_error = None;
         write_snapshot(&tx, &current)?;
         tx.commit()?;
-        Ok(current)
+        Ok(project_snapshot(current))
     }
+}
+
+fn project_snapshot(mut snapshot: PolicySnapshot) -> PolicySnapshot {
+    if let Some(report) = &mut snapshot.application {
+        crate::diagnostics::project_policy_application(report);
+    }
+    snapshot
 }
 
 pub(super) fn resume_policy_job_in(

@@ -401,10 +401,15 @@ impl Kernel {
                 airk_core::scoped_reads::ScopeReadRefused
             );
         }
-        Ok(state
+        let mut application = state
             .capsule
             .as_ref()
-            .and_then(|capsule| capsule.application.clone()))
+            .and_then(|capsule| capsule.application.clone());
+        drop(state);
+        if let Some(report) = &mut application {
+            airk_store::diagnostics::project_policy_application(report);
+        }
+        Ok(application)
     }
 
     /// Metadata-only observation of the selected index; selectors/source paths
@@ -437,7 +442,12 @@ impl Kernel {
                 serde_json::to_value(airk_ingest::permanent_policy::control_dependencies())?;
         }
         if self.policy_observation_has_full_scope(policy) {
-            observation["application"] = serde_json::to_value(report)?;
+            let mut application = report.cloned();
+            drop(state);
+            if let Some(report) = &mut application {
+                airk_store::diagnostics::project_policy_application(report);
+            }
+            observation["application"] = serde_json::to_value(application)?;
         } else {
             observation["application"] = serde_json::Value::Null;
             observation["application_omission"] = serde_json::json!({"reason":"selected_scope","detail":"Index-wide removal and reclamation observations require complete source scope."});
