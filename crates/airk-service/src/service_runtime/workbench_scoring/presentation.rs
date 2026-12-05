@@ -340,10 +340,11 @@ fn passage(value: &Value, code: bool) -> Result<String> {
     if !code {
         return Ok(Hit::deserialize(value)?.text);
     }
-    let name = value["name"].as_str().context("code result name missing")?;
-    let signature = value["signature"].as_str().unwrap_or_default();
-    let why = value["why"].as_str().unwrap_or_default();
-    Ok(format!("{name}\n{signature}\n{why}"))
+    let hit = airk_core::agent_assist::tools::FindResult::deserialize(value)?;
+    airk_core::index_catalog::relative_path(&hit.path, false)?;
+    let name = hit.name.as_deref().unwrap_or(&hit.path);
+    let signature = hit.signature.as_deref().unwrap_or_default();
+    Ok(format!("{name}\n{signature}\n"))
 }
 
 #[cfg(any(test, feature = "local-inference"))]

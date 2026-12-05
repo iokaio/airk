@@ -38,6 +38,83 @@ fn capture_ui_review() -> Result<()> {
     capture
 }
 
+#[tokio::test]
+async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<()> {
+    let (install, fixture) = review_fixture()?;
+    let service = install.start()?;
+    let outcome = async {
+        let endpoint = http::HttpMcpSession::start(&fixture.control, http::Scope::none())?;
+        let clock = pipe::clock(&fixture.control).await?;
+        let project = fixture.projects[2];
+        let index = fixture.indexes[2];
+        let envelope = surface_closure::browser(
+            &fixture,
+            &endpoint.endpoint,
+            project,
+            "search.call",
+            json!({
+                "selection": {
+                    "namespace": clock.namespace,
+                    "expected_catalog_revision": clock.revision,
+                    "index_ids": [index],
+                    "project_ids": [project]
+                },
+                "method": {
+                    "tools_call": {
+                        "tool": "airk_find_code",
+                        "arguments": {
+                            "query": "wb_probe",
+                            "limit": 32,
+                            "max_bytes": 65536,
+                            "detail": true,
+                            "project_ids": [project],
+                            "index_ids": [index],
+                            "member_availability": "report"
+                        },
+                        "selection": "admin",
+                        "response_mode": "full",
+                        "usage_client": "unknown"
+                    }
+                }
+            }),
+        )
+        .await?;
+        assert_eq!(envelope["status"], "tool_result");
+        let result = body(&envelope["result"])?;
+        let ranking = result["ranking"]
+            .as_array()
+            .context("combined Code ranking")?;
+        ensure!(
+            ranking.iter().any(|row| {
+                row["result_pointer"]
+                    .as_str()
+                    .and_then(|path| result.pointer(path))
+                    .is_some_and(|hit| hit["path"] == "api/probe.rs" && hit["name"] == "wb_probe")
+            }),
+            "Code search lost the seeded wb_probe citation: {result}"
+        );
+        ensure!(
+            ranking.iter().any(|row| {
+                row["result_pointer"]
+                    .as_str()
+                    .and_then(|path| result.pointer(path))
+                    .is_some_and(|hit| {
+                        hit["path"] == "api/probe.rs"
+                            && hit["line"] == 1
+                            && hit["kind"] == "text"
+                            && hit.get("name").is_none()
+                    })
+            }),
+            "Code search lost the text citation without an enclosing definition: {result}"
+        );
+        eprintln!("Code search retained both source citations");
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    service.shutdown()?;
+    outcome
+}
+
 fn review_fixture() -> Result<(I4Fixture, Fixture)> {
     let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
     let mut install =
