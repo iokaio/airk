@@ -379,6 +379,32 @@ fn drain_adapter_keeps_both_committed_generation_and_cleanup_outcome() -> Result
 }
 
 #[test]
+fn public_resume_keeps_committed_generation_and_content_free_cleanup_outcome() -> Result<()> {
+    let (_directory, kernel) = pending_fixture()?;
+    let before = kernel.current_reader()?.token()?;
+    let blocked = kernel
+        .store
+        .directory()
+        .join("objects/models")
+        .join("f".repeat(64));
+    fs::create_dir(&blocked)?;
+
+    let result = kernel.resume_current_enrichment()?;
+    let after = kernel.current_reader()?.token()?;
+    assert_ne!(before, after);
+    assert_eq!(result.generation, Some(after.sequence));
+    assert_eq!(
+        result.maintenance_error.as_deref(),
+        Some("current_object_cleanup_failed")
+    );
+    let serialized = serde_json::to_string(&result)?;
+    let private_path = serde_json::to_string(blocked.to_str().unwrap())?;
+    assert!(!serialized.contains(&private_path[1..private_path.len() - 1]));
+    assert!(blocked.is_dir());
+    Ok(())
+}
+
+#[test]
 fn semantic_replacement_reports_cleanup_even_when_no_work_is_queued() -> Result<()> {
     let (_directory, kernel) = pending_fixture()?;
     let before = kernel.current_reader()?.token()?;
@@ -657,11 +683,10 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
     let _writer = kernel.store.lock()?;
     for scheduled in [false, true] {
         let error = if scheduled {
-            kernel.resume_current_enrichment_batches(1)
+            kernel.resume_current_enrichment_batches(1).unwrap_err()
         } else {
-            kernel.resume_current_enrichment()
-        }
-        .unwrap_err();
+            kernel.resume_current_enrichment().unwrap_err()
+        };
         let message = format!("{error:#}");
         assert!(
             message.contains("model object digest or length mismatch"),

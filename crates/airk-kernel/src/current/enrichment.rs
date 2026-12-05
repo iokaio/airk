@@ -76,6 +76,22 @@ impl PublicationReadiness {
     }
 }
 
+/// The generation observed by resume and any post-commit maintenance warning.
+#[derive(Debug, serde::Serialize)]
+pub struct EnrichmentResumeOutcome {
+    pub generation: Option<u64>,
+    pub maintenance_error: Option<String>,
+}
+
+impl EnrichmentResumeOutcome {
+    fn observed(generation: Option<u64>) -> Self {
+        Self {
+            generation,
+            maintenance_error: None,
+        }
+    }
+}
+
 /// The outcome is independent of a later status read, including when no
 /// semantic work was queued for the replacement.
 pub struct SemanticReplacement {
@@ -837,7 +853,7 @@ impl Kernel {
 
     /// Resume retained semantic inputs without reading live workspace files.
     /// Each batch publishes its vectors and reduced pending set in one transaction.
-    pub fn resume_current_enrichment(&self) -> Result<Option<u64>> {
+    pub fn resume_current_enrichment(&self) -> Result<EnrichmentResumeOutcome> {
         self.source_policy_for_work()?;
         crate::service_execution::checkpoint()?;
         let scope = self.current_scope()?.context("workspace is not indexed")?;
@@ -845,15 +861,19 @@ impl Kernel {
             .context("recover current before semantic enrichment")?;
         let read = self.store.current_read(&scope)?;
         let Some(work) = read_work(&read, &self.store)? else {
-            return Ok(None);
+            return Ok(EnrichmentResumeOutcome::observed(None));
         };
         if work.pending.is_empty() {
-            return Ok(Some(read.head().sequence));
+            return Ok(EnrichmentResumeOutcome::observed(Some(
+                read.head().sequence,
+            )));
         }
         if self.service_collection.is_some() && crate::service_execution::source_yield_requested() {
             // Yielding skips execution admission, not its existing storage/grant fence.
             crate::service_execution::plan(&self.data_root)?;
-            return Ok(Some(read.head().sequence));
+            return Ok(EnrichmentResumeOutcome::observed(Some(
+                read.head().sequence,
+            )));
         }
         let execution = match crate::execution::acquire(&self.data_root) {
             Ok(execution) => execution,
@@ -895,7 +915,10 @@ impl Kernel {
                 expected_publication: None,
             },
         )
-        .map(|result| result.generation)
+        .map(|result| EnrichmentResumeOutcome {
+            generation: result.generation,
+            maintenance_error: result.maintenance_error,
+        })
     }
 
     #[cfg(test)]

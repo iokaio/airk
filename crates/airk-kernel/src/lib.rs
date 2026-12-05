@@ -20,6 +20,7 @@ pub mod compression;
 mod continuity;
 pub mod coverage;
 pub mod current;
+pub use current::enrichment::EnrichmentResumeOutcome;
 pub mod diagnostics;
 mod discovery;
 mod execution;
