@@ -74,10 +74,29 @@ python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py portable \
   --output artifacts/gte-mac-unsigned-portable
 ```
 
-Use a fresh private output directory on the verified Mac. Current portable
+Use a fresh private output directory on the verified Mac. When the helper
+lives in a separate worktree, supply `--source-root` pointing to the exact
+checkout that built the native runtime. Current portable
 archives need the matching universal VSIX for the selected channel. Each
 output's `unsigned-candidate.json` records the artifact identity, complete
 inventory, and unsigned and unnotarized status.
+
+## Private managed runtime journey
+
+Extract the verified portable archive and pass its `runtime/` directory.
+The harness reuses the offline service-client fixture to stage and activate
+the exact tested pair under private roots. It indexes three short documents,
+checks CPU reranking and route status, then stops and uninstalls the fixture.
+Retain the search, health, Stop and uninstall receipts outside Cargo's target.
+
+```sh
+python3 -B scripts/workbench-scoring/gte-mac/check-private-journey.py \
+  --source-root "$source" --runtime-dir "$extracted/runtime" \
+  --out "$private_evidence/managed-journey"
+```
+
+The fixture uses explicit organization-digest admission. The separate macOS
+installer acceptance requires Developer ID signing and Apple's notarization.
 
 ## Frozen parity panel and Core ML
 

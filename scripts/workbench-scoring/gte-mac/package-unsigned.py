@@ -16,8 +16,8 @@ MAC_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 WARNING = "Unsigned development candidate. The installed signature checks still apply.\n"
 
 
-def load(filename):
-    spec = importlib.util.spec_from_file_location(filename, ROOT / "scripts" / f"{filename}.py")
+def load(source, filename):
+    spec = importlib.util.spec_from_file_location(filename, source / "scripts" / f"{filename}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -29,7 +29,7 @@ def write_json(path, document):
         stream.write("\n")
 
 
-def checked_output(path):
+def checked_output(path, source):
     if sys.platform != "darwin":
         raise ValueError("Use the native macOS packager")
     uid = os.getuid()
@@ -37,11 +37,11 @@ def checked_output(path):
         raise ValueError("macOS packaging requires the logged-in human UID")
     path = path.absolute()
     parent = path.parent.resolve(strict=True)
-    boundary = ROOT / "artifacts"
+    boundary = source / "artifacts"
     if parent != path.parent or path.name in (".", "..") or not path.is_relative_to(boundary) or path == boundary:
         raise ValueError("Use a fresh private candidate directory below artifacts/")
     for parent in (path.parent, *path.parent.parents):
-        if parent == ROOT.parent:
+        if parent == source.parent:
             break
         if not parent.is_dir() or parent.is_symlink() or parent.stat().st_uid != uid:
             raise ValueError(f"Unusable output parent: {parent}")
@@ -76,8 +76,8 @@ def unsigned_native(args, native):
     return runtime, receipt, receipt_path, images
 
 
-def dmg_candidate(runtime, receipt, output, native):
-    dmg = load("package-standalone-macos")
+def dmg_candidate(runtime, receipt, output, native, source):
+    dmg = load(source, "package-standalone-macos")
     version, target = receipt["version"], receipt["target"]
     contents = output / "contents"
     _, wrappers = dmg.stage_service(runtime, contents, receipt["payload"], version, target,
@@ -96,7 +96,7 @@ def dmg_candidate(runtime, receipt, output, native):
 
 
 def portable_candidate(runtime, receipt, receipt_path, images, output, args, native):
-    portable = load("package-portable")
+    portable = load(args.source_root, "package-portable")
     version, target = receipt["version"], receipt["target"]
     if not portable.contract.portable_required(version, args.channel):
         raise ValueError("This version does not ship a portable candidate")
@@ -104,7 +104,7 @@ def portable_candidate(runtime, receipt, receipt_path, images, output, args, nat
     if portable.contract.portable_bundles_extension(version):
         if args.vsix_dir is None:
             raise ValueError("The current portable format requires the matching universal VSIX")
-        promoter = load("promote-vsix")
+        promoter = load(args.source_root, "promote-vsix")
         extension, vsix = promoter.verified_universal(args.vsix_dir, receipt["commit"], version, receipt["tree"])
         if extension["pre_release"] != (args.channel == "preview") or vsix.stat().st_size > (48 << 20):
             raise ValueError("Portable VSIX channel or size differs")
@@ -115,11 +115,14 @@ def portable_candidate(runtime, receipt, receipt_path, images, output, args, nat
     if native.inventory(staged_runtime) != receipt["payload"]:
         raise ValueError("Portable staging changed the tested runtime")
     executable = {f"runtime/{name}" for name in images}
-    inventory = portable.layouts.payload_inventory(
-        staged_runtime, version, receipt["admin_assets"], target,
-        dict(zip(("airk", "airkctl"), images)), portable.inventory_signing(target))
-    inventory["channel"] = args.channel
-    write_json(stage / "payload-inventory.json", inventory)
+    signing = portable.inventory_signing(target)
+    inventory_path = stage / "payload-inventory.json"
+    if vsix is None:
+        inventory = portable.layouts.payload_inventory(
+            staged_runtime, version, receipt["admin_assets"], target,
+            dict(zip(("airk", "airkctl"), images)), signing)
+        inventory["channel"] = args.channel
+        write_json(inventory_path, inventory)
     if vsix is not None:
         (stage / "extension").mkdir()
         shutil.copyfile(vsix, stage / portable.extension_name(version))
@@ -136,16 +139,39 @@ def portable_candidate(runtime, receipt, receipt_path, images, output, args, nat
         (stage / name).write_bytes(body)
         if is_executable:
             executable.add(name)
-    write_json(stage / "portable-manifest.json", {
+    projected = portable.native_paths(receipt)
+    bound = native.inventory(stage)
+    if {name: bound.get(path) for name, path in projected.items()} != receipt["payload"]:
+        raise ValueError("Portable runtime differs from the native archive")
+    manifest = {
         "schema": "airk-portable/1", "version": version, "target": target,
         "runtime_prefix": "runtime/", "native_manifest_sha256": native.sha256(receipt_path),
-        "files": native.inventory(stage),
-    })
+        "files": bound,
+    }
+    write_json(stage / "portable-manifest.json", manifest)
+    if vsix is not None:
+        inventory = portable.layouts.payload_inventory(
+            stage, version, receipt["admin_assets"], target,
+            dict(zip(("airk", "airkctl"), ("runtime/" + name for name in images))), signing)
+        inventory["channel"] = args.channel
+        write_json(inventory_path, inventory)
     require_owned(stage)
     payload = native.inventory(stage)
     archive = output / f"airk-{version}-{target}-UNSIGNED-portable.zip"
     native.write_archive(stage, archive, payload, executable)
     require_owned(archive)
+    sizes, metadata = portable.read_archive(archive, payload, executable, portable.METADATA)
+    if (json.loads(metadata[inventory_path.name]) != inventory
+            or json.loads(metadata["portable-manifest.json"]) != manifest):
+        raise ValueError("Portable metadata differs from staging")
+    if vsix is not None:
+        archived_files = {name: {"sha256": digest, "bytes": sizes[name]}
+                          for name, digest in payload.items() if name != inventory_path.name}
+        if inventory["files"] != archived_files or payload[portable.extension_name(version)] != extension["archive_sha256"]:
+            raise ValueError("Portable inventory does not cover the archive and its verified VSIX")
+    scorer = native.runtime_builder().load_script("package-workbench-model")
+    if scorer.required(version):
+        scorer.verify_inventory("macos", receipt["payload"], lambda name: sizes[projected[name]])
     return archive, payload
 
 
@@ -158,15 +184,20 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--channel", choices=("stable", "preview"), default="stable")
     parser.add_argument("--vsix-dir", type=Path)
+    parser.add_argument("--source-root", type=Path, default=ROOT,
+                        help="Exact source checkout used to build the tested runtime")
     args = parser.parse_args()
     os.umask(0o077)
     sys.dont_write_bytecode = True
 
-    native = load("package-native")
+    args.source_root = args.source_root.resolve(strict=True)
+    native = load(args.source_root, "package-native")
     runtime, receipt, receipt_path, images = unsigned_native(args, native)
-    output = checked_output(args.output)
+    if native.runtime_builder().source_identity() != receipt["source"]:
+        raise ValueError("Packaging source differs from the tested runtime")
+    output = checked_output(args.output, args.source_root)
     if args.kind == "dmg":
-        archive, payload = dmg_candidate(runtime, receipt, output, native)
+        archive, payload = dmg_candidate(runtime, receipt, output, native, args.source_root)
     else:
         archive, payload = portable_candidate(runtime, receipt, receipt_path, images, output, args, native)
     require_owned(output)
