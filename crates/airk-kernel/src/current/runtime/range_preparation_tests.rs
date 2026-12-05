@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use airk_core::{evidence::EvidenceReadOptions, identity::framed_digest};
+use sha2::{Digest, Sha256};
 
 #[test]
 fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() -> Result<()> {
@@ -36,32 +37,9 @@ fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() 
         let path = path.as_str();
         let read = kernel.current_reader()?;
         let compact = read.artifact(path)?.context("fixture missing")?;
-        let artifact = kernel.current_artifact(&read, path, true)?;
-        let mut metadata = kernel.empty_snapshot();
-        metadata.generation = read.head().sequence;
-        let index = read.native_line_projection(&kernel.store, path)?;
-        if compact
-            .retained
-            .as_ref()
-            .and_then(|retained| retained.profile.as_ref())
-            .is_some_and(|profile| profile.contract_version == 2)
-        {
-            assert_eq!(
-                index
-                    .with_context(|| format!("producer omitted native line index: {path}"))?
-                    .lines(),
-                source.split_inclusive('\n').count()
-            );
-        } else {
-            assert!(index.is_none());
-            let retained_text = read
-                .text_range_projection(&kernel.store, path)?
-                .context("retained text producer omitted range pages")?;
-            assert_eq!(
-                retained_text.indexed_lines(),
-                source.split_inclusive('\n').count()
-            );
-        }
+        assert!(!read.private_query_eligible()?);
+        assert!(read.native_line_projection(&kernel.store, path)?.is_none());
+        assert!(read.text_range_projection(&kernel.store, path)?.is_none());
         let count = source.split_inclusive('\n').count();
         if count == 0 {
             assert!(kernel.read_file(path, 1, 1, 100).is_err());
@@ -69,25 +47,30 @@ fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() 
             continue;
         }
         for (start, end) in [(1, 1), (1, count), (count, count)] {
+            let selected: String = source
+                .split_inclusive('\n')
+                .skip(start - 1)
+                .take(end - start + 1)
+                .collect();
+            let source_hash = format!("{:x}", Sha256::digest(source.as_bytes()));
             for budget in [1, 3, 7, 65_536] {
-                let expected = Kernel::read_snapshot(
-                    Some(envelope(&read)?),
-                    &metadata,
-                    &artifact,
-                    path,
-                    start,
-                    end,
-                    budget,
-                )?;
+                let cut = selected.floor_char_boundary(budget.min(selected.len()));
                 let actual = kernel.read_file(path, start, end, budget)?;
+                assert_eq!(actual.hits.len(), 1);
+                let hit = &actual.hits[0];
+                assert_eq!(hit.text, selected[..cut], "{path}:{start}:{end}:{budget}");
+                assert_eq!(hit.citation.path, path);
+                assert_eq!(hit.citation.content_hash, source_hash);
                 assert_eq!(
-                    serde_json::to_value(&actual)?,
-                    serde_json::to_value(&expected)?,
-                    "{path}:{start}:{end}:{budget}"
+                    (hit.citation.start_line, hit.citation.end_line),
+                    (start, end)
                 );
+                assert_eq!(actual.truncated, cut < selected.len());
+                assert_eq!(hit.truncated, actual.truncated);
+                assert_eq!(actual.generation, read.head().sequence);
                 let conditional =
                     kernel.read_file_conditional(path, start, end, budget, &Default::default())?;
-                let mut representation = serde_json::to_value(&expected)?;
+                let mut representation = serde_json::to_value(&actual)?;
                 let fields = representation.as_object_mut().unwrap();
                 fields.remove("publication");
                 fields.remove("generation");
@@ -112,7 +95,7 @@ fn strict_selected_lines_match_chunked_values_and_exact_conditional_preimages() 
                 assert_eq!(conditional.read.validator, Some(validator));
                 assert_eq!(
                     serde_json::to_value(conditional.content)?,
-                    serde_json::to_value(Some(expected))?
+                    serde_json::to_value(Some(actual))?
                 );
                 let unchanged = kernel.read_file_conditional(
                     path,

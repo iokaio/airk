@@ -19,28 +19,23 @@ fn ordinary_readers_refuse_private_ranges_and_keep_exact_strict_values() -> Resu
     let read = kernel.current_reader()?;
     assert!(!read.private_query_eligible()?);
     for path in ["source.html", "document.txt"] {
-        let native = read.native_line_projection(&kernel.store, path)?;
-        let text = read.text_range_projection(&kernel.store, path)?;
-        for budget in [1, 7, 100] {
-            let expected = kernel.current_read_lines(
-                &read,
-                path,
-                LineSelection::Range { start: 1, end: 1 },
-                budget,
-            )?;
-            if let Some(native) = &native {
-                assert!(native.read_private(1, 1, budget).is_err());
-                let selected = native.read_strict(1, 1, budget)?;
-                assert_eq!(selected.text, expected.hits[0].text);
-                assert_eq!(selected.truncated, expected.truncated);
-            } else {
-                let text = text.as_ref().context("retained text range missing")?;
-                assert!(text.read_private(1, 1, budget).is_err());
-                let selected = text.read_strict(1, 1, budget)?;
-                assert_eq!(selected.text, expected.hits[0].text);
-                assert_eq!(selected.location, expected.hits[0].citation.location);
-                assert_eq!(selected.truncated, expected.truncated);
-            }
+        assert!(read.native_line_projection(&kernel.store, path)?.is_none());
+        assert!(read.text_range_projection(&kernel.store, path)?.is_none());
+        for (budget, text, truncated) in [
+            (1, "f", true),
+            (7, "first a", true),
+            (100, "first aé界🦀\n", false),
+        ] {
+            let selected = kernel.read_file(path, 1, 1, budget)?;
+            assert_eq!(selected.hits.len(), 1);
+            assert_eq!(selected.hits[0].text, text);
+            assert_eq!(selected.hits[0].citation.path, path);
+            assert_eq!(
+                selected.hits[0].citation.location,
+                airk_core::DocumentLocation::Lines { start: 1, end: 1 }
+            );
+            assert_eq!(selected.truncated, truncated);
+            assert_eq!(selected.hits[0].truncated, truncated);
         }
     }
     Ok(())
