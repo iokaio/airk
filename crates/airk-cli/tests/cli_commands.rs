@@ -61,7 +61,10 @@ fn replacement_json(owner: &Path, args: &[&str]) -> Result<Value> {
 fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_without_state()
 -> Result<()> {
     let owner = tempfile::tempdir()?;
-    let install = owner.path().join("install");
+    let fixture_owner = owner.path().canonicalize()?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let fixture_owner = common::replacement_runtime_fixture_root(&fixture_owner)?;
+    let install = fixture_owner.join("install");
     let install = install.to_str().context("UTF8 install path")?;
     let candidate = "a".repeat(64);
     let operation = "b".repeat(64);
@@ -79,7 +82,7 @@ fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_witho
         vec!["--generation-id", &operation],
     ] {
         let args = base.iter().copied().chain(flags).collect::<Vec<_>>();
-        let output = common::fixture_command(owner.path(), &args)?;
+        let output = common::fixture_command(&fixture_owner, &args)?;
         ensure!(
             !output.status.success(),
             "incomplete installer authorization accepted: {args:?}"
@@ -99,7 +102,7 @@ fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_witho
         &operation,
         "--apply",
     ]);
-    let admitted = replacement_json(owner.path(), &args)?;
+    let admitted = replacement_json(&fixture_owner, &args)?;
     ensure!(
         admitted["replaced"] == false && admitted["plan"]["reason"] == "no_installation",
         "{admitted}"
@@ -113,7 +116,7 @@ fn replacement_installation_flags_are_enforced_and_fresh_admission_replays_witho
         Path::new(install).join("successor.txt"),
         b"do not reset this successor",
     )?;
-    let replay = replacement_json(owner.path(), &args)?;
+    let replay = replacement_json(&fixture_owner, &args)?;
     ensure!(
         replay["replaced"] == false && replay["plan"]["reason"] == "installation_already_replaced",
         "{replay}"
