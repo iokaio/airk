@@ -1728,5 +1728,9 @@ Orca dispatch `ctx_f25b68c32225`.
 | `failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_data` | Possible product behavior. Status polling for the accepted index job returned a response other than `Job`. The test reported `job lost` and did not reach the explicit restart and custody assertions. | Native service and Store Registry owners. Record the exact status variant and job ID, correlate the registry and start-guard logs, and repeat the preservation assertions with the corrected diagnostic. |
 | `initialized_completed_reviewed_activation_replay_preserves_stopped_service_and_all_state` | Fixture process leak plus a possible product deadline issue. Nextest detected one private service process still alive after the test returned before sending Stop. The guarded Shutdown reached that exact process. No handle, data disclosure or installed AIRK involvement was observed. The shipped control client exhausted the installed-state baseline deadline before submitting RequestEpoch, so the focused replay pass leaves this final readiness gap open. | Installer and Native service owners. Capture the baseline registry check timeline and qualify replay under fixture activity. Add instance-bound test cleanup on errors. |
 
-Only the QA timing case is eligible for a release exception. The other four
-test results remain open pending evidence about the product paths.
+The coordinator accepted the QA timing exception and cleared the four
+safe-refusal cases for this candidate. All four remain open in the
+[known-issues table](known-issues.md#windows-native-validation) with
+their user-visible symptoms, safe behavior and next qualification steps.
+The fixture teardown fix and any product correction belong to a follow-up
+candidate. The Windows release report preserves the original failures.
