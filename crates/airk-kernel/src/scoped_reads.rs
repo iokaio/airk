@@ -2403,59 +2403,17 @@ mod tests {
         Ok(())
     }
 
-    /// Place a plain-store reader before its first configuration publication.
-    fn plain_genesis(admin: &Kernel) -> Result<airk_store::current::CurrentScope> {
-        use airk_store::{
-            current::{CurrentScope, plain_writer::SCOPE_KEY},
-            index::{DATABASE_FILE, IndexWriter},
-        };
-
-        let scope = CurrentScope {
-            root: admin.root_id(),
-            collection: admin.collection.clone(),
-            incarnation: Incarnation::from_bytes([11; 16]),
-        };
-        let _lock = admin.store.lock()?;
-        drop(IndexWriter::create(admin.store.directory())?);
-        // A normal plain publication writes the scope and state in one batch.
-        // Seed the scope without advancing generation zero to exercise the
-        // reader's admission of authenticated, yet unpublished roots.
-        let connection = rusqlite::Connection::open_with_flags(
-            admin.store.directory().join(DATABASE_FILE),
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
-        )?;
-        connection.execute(
-            "INSERT INTO meta(key,value) VALUES(?1,?2)",
-            rusqlite::params![SCOPE_KEY, serde_json::to_vec(&scope)?],
-        )?;
-        Ok(scope)
-    }
-
     #[test]
-    fn authenticated_genesis_waits_for_configuration_without_weakening_scope() -> Result<()> {
-        use airk_core::{
-            scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
-            service_resources::WaitReason,
-        };
-        use airk_store::{
-            current::{
-                collection::{CollectionConfiguration, CollectionState},
-                plain_writer::COLLECTION_STATE_KEY,
-            },
-            index::{Batch, IndexWriter},
-        };
+    fn atomic_genesis_publishes_configuration_without_weakening_scope() -> Result<()> {
+        use airk_core::scoped_reads::{SelectionOwnerKind, SelectionScopeRef};
+        use anyhow::Context;
 
         let directory = tempfile::tempdir()?;
         let source = directory.path().join("source");
         std::fs::create_dir(&source)?;
         let admin = Kernel::open(&source, Some(directory.path().join("data")))?;
         admin.configure_vectors(false)?;
-        let scope = plain_genesis(&admin)?;
-        {
-            let raw = admin.store.current_read(&scope)?;
-            assert_eq!(raw.head().sequence, 0);
-            assert!(raw.collection_state()?.is_none());
-        }
+        assert!(admin.current_scope()?.is_none());
         let template = fixture(&admin.root_id());
         let authority = OpenReadAuthority {
             schema: 1,
@@ -2481,21 +2439,21 @@ mod tests {
         let selected = admin.with_open_reads(authority.clone())?;
         for kernel in [&admin, &selected] {
             let error = kernel.status_summary().unwrap_err();
-            assert!(!error.is::<ScopeReadRefused>());
-            let hint =
-                crate::retrieval_retry::read_retry_hint(&error).expect("typed bootstrap admission");
-            assert_eq!(
-                serde_json::to_value(hint)?,
-                serde_json::json!({
-                    "status":"retry", "retryable":true, "code":"publication_busy",
-                    "retry_after_ms":25, "action":"repeat_same_request"
-                })
-            );
-            assert_eq!(
-                Kernel::service_enrichment_wait_reason(&error),
-                Some(WaitReason::Publication)
-            );
+            assert_eq!(error.to_string(), crate::WORKSPACE_NOT_INDEXED);
+            assert!(crate::retrieval_retry::read_retry_hint(&error).is_none());
         }
+        admin.initialize()?;
+        let scope = admin
+            .current_scope()?
+            .context("plain genesis scope missing")?;
+        let initialized = admin.store.current_read(&scope)?;
+        assert_eq!(initialized.head().sequence, 1);
+        let state = initialized
+            .collection_state()?
+            .context("plain genesis configuration missing")?;
+        assert!(state.configuration.roots.is_empty());
+        assert_eq!(state.counts.files, 0);
+        drop(initialized);
         let revoked = admin.with_open_reads(authority.clone())?;
         revoked.revoke_scoped_reads();
         let mut foreign_root = authority.clone();
@@ -2521,29 +2479,6 @@ mod tests {
                 .is::<ScopeReadRefused>()
         );
 
-        let policy = admin.rebuild_extraction_policy()?.policy;
-        let configuration = CollectionConfiguration {
-            retained_profile: policy.retained_profile,
-            source_policy_digest: None,
-            roots: BTreeMap::new(),
-            extractor_version: airk_core::EXTRACTOR_VERSION.into(),
-            extraction_policy_digest: crate::extraction::policy_digest(&policy)?,
-            index_detail: policy.legacy_detail(),
-            vector_selection: admin.vector_selection()?,
-            model: None,
-        };
-        {
-            let _lock = admin.store.lock()?;
-            let state = CollectionState {
-                version: 1,
-                configuration,
-                counts: Default::default(),
-            };
-            IndexWriter::open(admin.store.directory())?.apply(Batch {
-                meta: vec![(COLLECTION_STATE_KEY.into(), state.canonical_bytes()?)],
-                ..Default::default()
-            })?;
-        }
         let status = selected.status_summary()?;
         assert_eq!(status["index_state"], "available");
         assert_eq!(status["files"], 0);
@@ -2813,21 +2748,38 @@ mod tests {
         Ok(())
     }
 
-    /// Genesis: a multi-root authority whose roots are configured waits for
-    /// the first publication like a single-root one; an unconfigured root is
-    /// still a definite refusal.
+    /// The first plain publication installs its root configuration atomically.
+    /// Full index metadata still requires whole-root authority for every alias.
     #[test]
-    fn genesis_multi_root_scope_with_configured_roots_is_pending() -> Result<()> {
+    fn multi_root_plain_genesis_admits_whole_scope_and_refuses_unbound_roots() -> Result<()> {
+        use anyhow::Context;
+
         let roots = two_roots()?;
         let admin = &roots.admin;
         admin.add_root("docs", &roots.external)?;
-        plain_genesis(admin)?;
-        let configured = admin.configured_roots()?["docs"].clone();
-        let multi = admin.with_selection_reads(with_external(admin, configured)?)?;
-        let error = multi.status_summary().unwrap_err();
-        assert!(!error.is::<ScopeReadRefused>(), "{error:#}");
-        assert_eq!(hint_code(&error), Some("publication_busy"));
-        let foreign = admin.with_selection_reads(with_external(
+        let configured = roots
+            .external
+            .canonicalize()?
+            .to_str()
+            .context("fixture root is not UTF-8")?
+            .to_owned();
+        let whole = admin.with_selection_reads(with_whole_external(admin, configured.clone())?)?;
+        assert_eq!(
+            whole.status_summary().unwrap_err().to_string(),
+            crate::WORKSPACE_NOT_INDEXED
+        );
+
+        admin.initialize()?;
+        let status = whole.status_summary()?;
+        assert_eq!(status["index_state"], "available");
+        assert_eq!(status["generation"], 1);
+        assert_eq!(status["files"], 0);
+
+        let partial = admin.with_selection_reads(with_external(admin, configured)?)?;
+        let error = partial.status_summary().unwrap_err();
+        assert!(error.is::<ScopeReadRefused>(), "{error:#}");
+        assert!(hint_code(&error).is_none());
+        let foreign = admin.with_selection_reads(with_whole_external(
             admin,
             roots
                 ._directory

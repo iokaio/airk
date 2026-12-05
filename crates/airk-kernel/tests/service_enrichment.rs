@@ -14,7 +14,7 @@ use airk_retrieval::{
     model::{EmbeddingCacheStats, PlanningTokens},
 };
 use airk_store::service::model_files::ServiceModelFiles;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -599,7 +599,7 @@ fn source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded
     let hinted = Arc::new(AtomicBool::new(false));
     let hint_observed = hinted.clone();
     let yielding = current.clone().with_index_progress(move |event| {
-        if event.phase == "enrichment_prepared" {
+        if event.phase == "enrichment_committed" {
             hint_observed.store(
                 service_execution::control(
                     identity,
@@ -613,7 +613,8 @@ fn source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded
             );
         }
     });
-    let first = work(identity, 4, || yielding.service_enrichment_turn())?;
+    let first = work(identity, 4, || yielding.service_enrichment_turn())
+        .context("publish the first bounded enrichment batch after replacement")?;
     assert!(hinted.load(Ordering::Acquire));
     assert!(
         first.yield_to_source,
@@ -624,7 +625,8 @@ fn source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded
     assert_eq!(readiness.completed_artifacts, 32);
     assert_eq!(readiness.selected_artifacts, 40);
     outage_policy_matrix(&current, &transport, identity, SemanticState::Partial, 28)?;
-    work(identity, 5, || current.service_enrichment_turn())?;
+    work(identity, 5, || current.service_enrichment_turn())
+        .context("complete enrichment after the source-priority yield")?;
     assert_eq!(
         current.status()?.semantic_readiness.state,
         SemanticState::Ready
@@ -671,7 +673,7 @@ fn source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded
     // A turn publishes up to eight batches; a source hint after the first
     // batch keeps this regeneration partial between turns.
     let bounded = current.clone().with_index_progress(move |event| {
-        if event.phase == "enrichment_prepared" {
+        if event.phase == "enrichment_committed" {
             let _ = service_execution::control(
                 identity,
                 Incarnation::from_bytes([8; 16]),
@@ -681,7 +683,8 @@ fn source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded
             );
         }
     });
-    let partial = work(identity, 8, || bounded.service_enrichment_turn())?
+    let partial = work(identity, 8, || bounded.service_enrichment_turn())
+        .context("publish the first bounded batch for forced vector regeneration")?
         .semantic_readiness
         .unwrap();
     assert_eq!(partial.completed_artifacts, 32);

@@ -1356,11 +1356,18 @@ fn standalone_owner_prepares_and_holds_without_starting_an_agent() {
     assert!(reply["binding"]["intended_write_folder"].is_null());
     assert_eq!(reply["result"]["outcome"]["request"]["attachment_utf8"], "");
     assert_eq!(reply["result"]["outcome"]["receipt"]["attachment_bytes"], 0);
-    let claim = json!({"workbench_admission_claim":{"prepared":{
+    let mut claim = json!({"workbench_admission_claim":{"prepared":{
         "conversation_id":selected["conversation_id"],"click_id":selected["click_id"],
         "packet_id":reply["result"]["outcome"]["request"]["packet_id"],"current_scope":scope,
         "preview_binding":preview_binding,"current_binding":preview_binding,
     }}});
+    let warning = host.exchange(claim.clone());
+    assert_eq!(warning["status"], "snapshot_warning");
+    assert_eq!(
+        warning["sources"],
+        json!([{"index_id":scope["index_ids"][0],"status":"could_not_verify"}])
+    );
+    claim["workbench_admission_claim"]["prepared"]["send_anyway"] = json!(true);
     assert_eq!(host.exchange(claim)["status"], "workbench_admission_held");
     assert_eq!(
         host.exchange(json!({"read":{

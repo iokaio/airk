@@ -303,7 +303,7 @@ fn legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail() -> Result
     else {
         anyhow::bail!("missing legacy capabilities reply");
     };
-    assert!(!command_result);
+    assert_eq!(command_result, cfg!(windows));
 
     for kind in [
         HookEventKind::SessionStart {

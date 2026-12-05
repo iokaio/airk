@@ -61,6 +61,16 @@ head without configuration is outside this layout. Existing
 `configuration_ahead_of_the_publication_is_pending_reconcile_not_refusal`
 retains retry coverage for a deliberately advanced saved configuration.
 
+Decision 72 commit `062c32d85` seeded `plain_genesis` with a scope row at
+generation zero for
+`authenticated_genesis_waits_for_configuration_without_weakening_scope` and
+`genesis_multi_root_scope_with_configured_roots_is_pending`. The plain
+bootstrap in `3f3baa75a` writes scope, collection configuration and the lexical
+commit in the same batch. The service lifecycle from `227a80860` uses that
+same bootstrap. Before the batch, there is no authenticated scope row. The
+two atomic genesis tests above replace the seeding fixture and cover both
+single-root and multi-root admission.
+
 The source-priority check in `source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded_turns`
 requests a yield at `enrichment_committed`. The next batch observes the
 request. The test requires exactly 32 committed items before the yield and
