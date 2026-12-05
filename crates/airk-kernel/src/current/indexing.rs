@@ -7,7 +7,7 @@
 //! per file. A file whose stored record is unchanged needs no work.
 use super::{CurrentUpdater, enrichment, progress, update::PlainOptions, update::PlainPayloads};
 use crate::Kernel;
-use airk_core::{Artifact, identity::Incarnation};
+use airk_core::{Artifact, identity::Incarnation, readiness::SemanticState};
 use airk_retrieval::model::{EmbeddingCacheStats, EmbeddingModel};
 use airk_store::{
     WriterLock,
@@ -1006,17 +1006,16 @@ impl Kernel {
         {
             report.generation = generation;
         }
-        if semantic_work
-            .as_ref()
-            .is_none_or(|work| work.pending.is_empty())
-        {
-            report.fully_ready_us =
-                Some(u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX));
-        }
         report.publish_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         record_embedding_stats(&mut report, &stats);
         let read = self.store.plain_read()?;
-        report.semantic_readiness = Some(enrichment::plain_readiness(&read, &self.store)?);
+        let semantic_readiness = enrichment::plain_readiness(&read, &self.store)?;
+        report.fully_ready_us = matches!(
+            semantic_readiness.state,
+            SemanticState::Ready | SemanticState::Disabled
+        )
+        .then(|| u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX));
+        report.semantic_readiness = Some(semantic_readiness);
         report.discovery_readiness = Some(progress::plain_readiness(&read)?);
         report.indexed_vectors = Some(read.reader().vector_setup()?.map_or(0, |(_, _, rows)| rows));
         Ok(report)

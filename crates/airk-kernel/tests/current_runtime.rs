@@ -4,7 +4,7 @@ use airk_core::{
     readiness::{DefaultSearchPolicy, DiscoveryState, SemanticState},
 };
 use airk_kernel::Kernel;
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Model guards require real ancestors; macOS exposes temporary paths through /var.
@@ -342,14 +342,28 @@ fn direct_index_reports_one_lexical_write_for_one_semantic_file() -> Result<()> 
     model(&data.path().join("models/local"), 2)?;
     std::fs::write(root.path().join("a.txt"), "authenticate\n")?;
     let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
+    let started = std::time::Instant::now();
     let report = kernel.index()?;
+    let elapsed = started.elapsed();
     assert_eq!(report.current.expect("current work").lexical_documents, 1);
-    assert!(report.first_ready_us.is_some());
-    assert!(report.fully_ready_us.is_some());
+    let readiness = report
+        .semantic_readiness
+        .context("index readiness missing")?;
+    assert_eq!(readiness.state, SemanticState::Ready);
+    assert_eq!(
+        (readiness.selected_artifacts, readiness.completed_artifacts),
+        (1, 1)
+    );
     assert_eq!(
         kernel.status()?.semantic_readiness.state,
         SemanticState::Ready
     );
+    let first_ready = report.first_ready_us.context("base timestamp missing")?;
+    let fully_ready = report
+        .fully_ready_us
+        .context("semantic completion timestamp missing")?;
+    assert!(fully_ready >= first_ready);
+    assert!(u128::from(fully_ready) <= elapsed.as_micros());
     Ok(())
 }
 
