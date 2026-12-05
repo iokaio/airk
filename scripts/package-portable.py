@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Wrap an already verified canonical native candidate in a separate portable ZIP.
+"""Wrap an already verified canonical native candidate in a separate portable archive.
 This does not rebuild, sign, publish or claim installed qualification.
 """
 import argparse
+import gzip
+import hashlib
 import html
 import importlib.util
 import json
 from pathlib import Path
 import stat
 import shutil
+import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +28,72 @@ contract = module("portable_contract", "standalone-installer-contract.py")
 shortcuts = module("portable_shortcuts", "installer_shortcuts.py")
 
 
+METADATA = {"README.txt", "manual.html", "payload-inventory.json", "portable-manifest.json"}
+LEGAL = {"LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"}
+PORTABLE_EXTRA_BYTES = 64 << 20
+
+
+def extension_name(version):
+    return f"extension/airk-{version}.vsix"
+
+
+def images_for(target):
+    receipts = layouts.split_receipts()
+    images = receipts.IMAGES[receipts.platform_of(target)[0]]
+    return images["airk"], images["airkctl"]
+
+
+def write_tar(stage, archive, payload, executable):
+    with archive.open("xb") as output, gzip.GzipFile(filename="", mode="wb", fileobj=output, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as result:
+            for name in sorted(payload):
+                source = stage / name
+                entry = tarfile.TarInfo(name)
+                entry.size = source.stat().st_size
+                entry.mode = 0o755 if name in executable else 0o644
+                with source.open("rb") as member:
+                    result.addfile(entry, member)
+
+
+def read_archive(archive, payload, executable, small_members):
+    """Hash exact regular files with bounded metadata reads. Never extract a member."""
+    sizes, metadata = {}, {}
+    total = 0
+    is_tar = archive.name.endswith(".tar.gz")
+    container = tarfile.open(archive, "r|gz") if is_tar else zipfile.ZipFile(archive)
+    with container:
+        for member in container if is_tar else container.infolist():
+            if is_tar:
+                name, size, mode = member.name, member.size, member.mode
+                regular = member.type == tarfile.REGTYPE
+            else:
+                name, size = member.filename, member.file_size
+                mode = stat.S_IMODE(member.external_attr >> 16)
+                regular = stat.S_ISREG(member.external_attr >> 16)
+            if name not in payload or name in sizes or not regular:
+                raise ValueError("Unexpected, duplicate or special portable archive member")
+            if mode != (0o755 if name in executable else 0o644):
+                raise ValueError("Portable file mode differs: " + name)
+            total += size
+            if size < 0 or total > native.MAX_PAYLOAD_BYTES + PORTABLE_EXTRA_BYTES:
+                raise ValueError("Portable archive exceeds total payload budget")
+            sizes[name] = size
+            with (container.extractfile(member) if is_tar else container.open(member)) as source:
+                if name in small_members:
+                    if size > 4 << 20:
+                        raise ValueError("Portable metadata exceeds bound")
+                    data = source.read()
+                    metadata[name] = data
+                    actual = hashlib.sha256(data).hexdigest()
+                else:
+                    actual = hashlib.file_digest(source, "sha256").hexdigest()
+                if actual != payload[name]:
+                    raise ValueError("Portable archive member digest differs: " + name)
+    if sizes.keys() != payload.keys():
+        raise ValueError("Portable archive omits required files")
+    return sizes, metadata
+
+
 def instructions(version, target):
     windows = target.endswith("windows-msvc")
     mac = target.endswith("apple-darwin")
@@ -33,10 +102,45 @@ def instructions(version, target):
     recovery = (f'\nTo resume a retained setup operation, use the matching verified CLI:\n'
                 f'{prefix}"{cli}" service setup --resume "<absolute retained operation-request.json>" --portable\n'
                 'Keep the original request unchanged. Do not add location overrides or use a PID as authority.\n') if tuple(map(int, version.split('.'))) >= (1, 8, 201) else ""
-    shortcut = ("\nPackage-local shortcut: .\\rk.cmd --help\n" if windows else "\nPackage-local shortcut: ./rk --help\n") if shortcuts.enabled(version) else ""
+    shortcut = ("\nPackage-local shortcut: .\\rk.cmd --help\n" if windows else "\nPackage-local shortcut: ./rk --help\n") if shortcuts.portable(version, target) else ""
+    extra = ""
+    if contract.portable_bundles_extension(version):
+        path = (f'  $env:Path = (Resolve-Path "{Path(cli).parent.as_posix()}").Path + ";" + $env:Path'
+                if windows else f'  export PATH="$PWD/{Path(cli).parent.as_posix()}:$PATH"')
+        login = ""
+        if windows or mac:
+            login = ('After starting AIRK, opt in to user login startup with the same CLI and\n'
+                     'service login install. Remove it with service login uninstall.\n')
+        if mac:
+            login += "Approve the login item in macOS System Settings when prompted.\n"
+        extra = f"""
+To use airk by name in this shell session, run:
+{path}
+{login}
+Install the optional VS Code extension with:
+  code --install-extension "{extension_name(version)}"
+If code is unavailable, use Extensions: Install from VSIX in VS Code.
+
+To update, stop the service and expand the new archive into a fresh directory.
+Run its setup command with the new runtime path. If native setup requires
+predecessor removal, uninstall using the original route. Keep the prior files
+until native setup reports success. To consent to index purge during removal,
+use service uninstall --yes --purge-indexes.
+
+If execution is refused, preserve the files and the OS error. On Windows,
+inspect the executable with Get-AuthenticodeSignature and Get-Item -Stream
+Zone.Identifier. For a policy refusal or macOS Gatekeeper block, use your
+organization's approved installation process. On Linux, confirm that the
+extraction path is on an executable mount.
+
+"""
+    archive_kind = "tar.gz" if contract.portable_artifact(version, target).endswith(".tar.gz") else "ZIP"
+    model_summary = ("The bundled embedding and Workbench reranking models work offline. Source documents remain read-only."
+                     if contract.portable_bundles_extension(version)
+                     else "The bundled embedding model works offline; source documents remain read-only.")
     return f"""AIRK {version} portable ({target})
 
-Extract the complete ZIP into a private folder owned by your account. Keep every
+Extract the complete {archive_kind} into a private folder owned by your account. Keep every
 file together. You do not need VS Code, a developer toolchain or an installer.
 Use an absolute path for PROGRAM and quote paths containing spaces or Unicode.
 PROGRAM is the extracted runtime folder. The inventory is beside that folder.
@@ -49,7 +153,7 @@ PROGRAM is the extracted runtime folder. The inventory is beside that folder.
 Setup verifies the runtime, signatures where supported, inventory and locations.
 It does not add PATH, login startup or certificate trust. Run the CLI by its full
 path. Optional --data, --state, --cache and --logs accept absolute private roots.
-The bundled embedding model works offline; source documents remain read-only.
+{model_summary}
 Use CLI help for creating an index, indexing documents and evidence search.{shortcut}
 
 {prefix}"{cli}" service stop
@@ -59,7 +163,7 @@ Uninstall keeps index data by default. Review CLI help before explicitly purging
 Do not manually remove a running service or delete recovery receipts. If setup
 fails, retain its reported private operation and diagnostic paths. A stopped or
 damaged existing installation needs recovery; it is not permission to replace it.{recovery}
-Linux distributions must supply the documented system runtime libraries. OS
+{extra}Linux distributions must supply the documented system runtime libraries. OS
 signature checks may require the platform trust store. Internet is not needed for
 offline indexing once this complete verified package has been acquired.
 """
@@ -75,7 +179,7 @@ def inventory_signing(target):
     return dict(layouts.LINUX_SIGNING)
 
 
-def package(native_dir, output, channel="stable"):
+def package(native_dir, output, channel="stable", *, vsix_dir=None):
     native_dir = Path(native_dir).resolve(strict=True)
     receipt = native.bounded_json(native_dir / "manifest.json", 4 << 20)
     layouts.split_receipts().validate_native_candidate(receipt)
@@ -96,7 +200,17 @@ def package(native_dir, output, channel="stable"):
     expected_sums = f"{native.sha256(archive)}  {archive.name}\n{native.sha256(native_dir / 'manifest.json')}  manifest.json\n"
     if (native_dir / "SHA256SUMS").read_text(encoding="utf-8") != expected_sums:
         raise ValueError("Native candidate checksum roster differs")
-    images = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk") if target.endswith("apple-darwin") else ("airksvc.exe", "airk.exe") if target.endswith("windows-msvc") else ("airksvc", "airk")
+    images = images_for(target)
+    vsix = None
+    vsix_sha256 = None
+    if contract.portable_bundles_extension(version):
+        if vsix_dir is None:
+            raise ValueError("Current portable packages require the matching universal VSIX")
+        promoter = module("portable_vsix", "promote-vsix.py")
+        extension, vsix = promoter.verified_universal(Path(vsix_dir), receipt["commit"], version, receipt["tree"])
+        if extension["pre_release"] != (channel == "preview") or vsix.stat().st_size > (48 << 20):
+            raise ValueError("Portable VSIX channel or size differs")
+        vsix_sha256 = extension["archive_sha256"]
     for name in receipt["payload"]:
         layouts.safe_name(name)
     native.verify_archive(archive, receipt["payload"], images)
@@ -123,6 +237,11 @@ def package(native_dir, output, channel="stable"):
     inventory = layouts.payload_inventory(runtime,version,receipt["admin_assets"],target,
                                          dict(zip(("airk","airkctl"),images)),signing)
     inventory["channel"] = channel
+    if vsix is not None:
+        (stage / "extension").mkdir()
+        shutil.copyfile(vsix, stage / extension_name(version))
+        for name in LEGAL:
+            shutil.copyfile(runtime / name, stage / name)
     text = instructions(version,target)
     (stage / "README.txt").write_text(text,encoding="utf-8",newline="\n")
     (stage / "manual.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>AIRK portable manual</title><main><h1>AIRK portable</h1><pre style="white-space:pre-wrap">'+html.escape(text)+'</pre></main></html>\n',encoding="utf-8",newline="\n")
@@ -140,18 +259,24 @@ def package(native_dir, output, channel="stable"):
     publish = output / "publish"
     publish.mkdir()
     portable = publish / contract.portable_artifact(version,target)
-    native.write_archive(stage,portable,payload,tuple("runtime/"+name for name in images) + ((shortcut[0],) if shortcut is not None and shortcut[2] else ()))
+    executable = {"runtime/" + name for name in images}
+    if shortcut is not None and shortcut[2]:
+        executable.add(shortcut[0])
+    if portable.name.endswith(".tar.gz"):
+        write_tar(stage, portable, payload, executable)
+    else:
+        native.write_archive(stage, portable, payload, executable)
     manifest = publish / contract.portable_manifest(version,target)
     document = {"schema":"airk-portable-candidate/1","version":version,"target":target,"archive":portable.name,
                 "archive_sha256":native.sha256(portable),"payload":payload,"native_candidate_sha256":native.sha256(native_dir / "manifest.json"),
                 "qualification":"candidate only; extracted native/platform journeys required"}
     manifest.write_text(json.dumps(document,indent=2)+"\n",encoding="utf-8",newline="\n")
     (publish / "SHA256SUMS").write_text(f"{native.sha256(portable)}  {portable.name}\n{native.sha256(manifest)}  {manifest.name}\n",encoding="utf-8",newline="\n")
-    verify(publish,receipt,native.sha256(native_dir / "manifest.json"),channel=channel)
+    verify(publish,receipt,native.sha256(native_dir / "manifest.json"),channel=channel,vsix_sha256=vsix_sha256)
     return document
 
 
-def verify(publish_dir, native_receipt, native_manifest_sha256, published=False, channel=None):
+def verify(publish_dir, native_receipt, native_manifest_sha256, published=False, channel=None, *, vsix_sha256=None):
     """One portable format verifier, shared by release assembly and downloads."""
     import re
     publish_dir=Path(publish_dir).resolve(strict=True)
@@ -183,7 +308,16 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
     expected_names={"README.txt","manual.html","payload-inventory.json","portable-manifest.json"}|{"runtime/"+name for name in native_receipt["payload"]}
     if shortcut is not None:
         expected_names.add(shortcut[0])
-    if not isinstance(payload,dict) or set(payload)!=expected_names or len(payload)>native.MAX_PAYLOAD_FILES+5:
+    if not isinstance(payload, dict):
+        raise ValueError("Portable complete roster differs")
+    if contract.portable_bundles_extension(version):
+        expected_names |= LEGAL | {extension_name(version)}
+        if (not isinstance(vsix_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", vsix_sha256)
+                or payload.get(extension_name(version)) != vsix_sha256):
+            raise ValueError("Portable bundled VSIX differs from the verified universal VSIX")
+        if any(payload.get(name) != native_receipt["payload"].get(name) for name in LEGAL):
+            raise ValueError("Portable root legal files differ from the native candidate")
+    if set(payload)!=expected_names or len(payload)>native.MAX_PAYLOAD_FILES+9:
         raise ValueError("Portable complete roster differs")
     for name,digest in payload.items():
         layouts.safe_name(name)
@@ -191,40 +325,40 @@ def verify(publish_dir, native_receipt, native_manifest_sha256, published=False,
             raise ValueError("Invalid portable file digest")
     if {name.removeprefix("runtime/"):digest for name,digest in payload.items() if name.startswith("runtime/")}!=native_receipt["payload"]:
         raise ValueError("Portable canonical native runtime differs")
-    images = ("AIRK.app/Contents/MacOS/airksvc", "AIRK.app/Contents/MacOS/airk") if target.endswith("apple-darwin") else ("airksvc.exe", "airk.exe") if target.endswith("windows-msvc") else ("airksvc", "airk")
-    with zipfile.ZipFile(archive) as bounded:
-        if len(bounded.infolist())!=len(expected_names) or sum(info.file_size for info in bounded.infolist())>native.MAX_PAYLOAD_BYTES+(16<<20):
-            raise ValueError("Portable archive exceeds total payload budget")
-    native.verify_archive(archive,payload,tuple("runtime/"+name for name in images) + ((shortcut[0],) if shortcut is not None and shortcut[2] else ()))
-    with zipfile.ZipFile(archive) as zipped:
-        for info in zipped.infolist():
-            if stat.S_IFMT(info.external_attr>>16)!=stat.S_IFREG:
-                raise ValueError("Portable archive includes a non-regular entry")
-            executable_names = {"runtime/"+image for image in images}
-            if shortcut is not None and shortcut[2]:
-                executable_names.add(shortcut[0])
-            expected_mode=0o755 if info.filename in executable_names else 0o644
-            if stat.S_IMODE(info.external_attr>>16)!=expected_mode:
-                raise ValueError("Portable file mode differs")
-        for name in ("README.txt","manual.html","payload-inventory.json","portable-manifest.json"):
-            if zipped.getinfo(name).file_size>4<<20:
-                raise ValueError("Portable metadata exceeds bound")
-        if shortcut is not None and (zipped.getinfo(shortcut[0]).file_size != len(shortcut[1]) or zipped.read(shortcut[0]) != shortcut[1]):
-            raise ValueError("Portable launcher differs from reviewed bytes")
-        embedded=json.loads(zipped.read("portable-manifest.json"))
-        if embedded!={"schema":"airk-portable/1","version":version,"target":target,"runtime_prefix":"runtime/",
-                     "native_manifest_sha256":native_manifest_sha256,"files":{name:digest for name,digest in payload.items() if name!="portable-manifest.json"}}:
-            raise ValueError("Portable embedded manifest differs")
-        text=instructions(version,target)
-        expected_html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>AIRK portable manual</title><main><h1>AIRK portable</h1><pre style="white-space:pre-wrap">'+html.escape(text)+'</pre></main></html>\n'
-        if zipped.read("README.txt")!=text.encode("utf-8") or zipped.read("manual.html")!=expected_html.encode("utf-8"):
-            raise ValueError("Portable manual differs from reviewed instructions")
-        inventory=json.loads(zipped.read("payload-inventory.json"))
-        file_rows={name:{"sha256":digest,"bytes":zipped.getinfo("runtime/"+name).file_size} for name,digest in native_receipt["payload"].items()}
-        expected_inventory={"schema":layouts.INVENTORY_SCHEMA,"version":version,"channel":channel or inventory.get("channel"),"target":target,
-            "executables":dict(zip(("airk","airkctl"),images)),"files":file_rows,"admin_assets":native_receipt["admin_assets"],"signing":inventory_signing(target)}
-        if inventory.get("channel") not in ("stable","preview") or channel not in (None,"stable","preview") or inventory!=expected_inventory:
-            raise ValueError("Portable native inventory differs")
+    images = images_for(target)
+    executable = {"runtime/" + name for name in images}
+    small_members = set(METADATA)
+    if shortcut is not None:
+        small_members.add(shortcut[0])
+        if shortcut[2]:
+            executable.add(shortcut[0])
+    sizes, metadata = read_archive(archive, payload, executable, small_members)
+    scorer = native.runtime_builder().load_script("package-workbench-model")
+    if scorer.required(version):
+        os_name = layouts.split_receipts().platform_of(target)[0]
+        scorer.verify_inventory(os_name, native_receipt["payload"], lambda name: sizes["runtime/" + name])
+    if shortcut is not None and metadata[shortcut[0]] != shortcut[1]:
+        raise ValueError("Portable launcher differs from reviewed bytes")
+    embedded = json.loads(metadata["portable-manifest.json"])
+    if embedded != {"schema":"airk-portable/1", "version":version, "target":target, "runtime_prefix":"runtime/",
+                    "native_manifest_sha256":native_manifest_sha256,
+                    "files":{name:digest for name,digest in payload.items() if name!="portable-manifest.json"}}:
+        raise ValueError("Portable embedded manifest differs")
+    text = instructions(version, target)
+    expected_html = ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+                     '<title>AIRK portable manual</title><main><h1>AIRK portable</h1><pre style="white-space:pre-wrap">'
+                     + html.escape(text) + '</pre></main></html>\n')
+    if metadata["README.txt"] != text.encode("utf-8") or metadata["manual.html"] != expected_html.encode("utf-8"):
+        raise ValueError("Portable manual differs from reviewed instructions")
+    inventory = json.loads(metadata["payload-inventory.json"])
+    file_rows = {name: {"sha256":digest, "bytes":sizes["runtime/" + name]}
+                 for name,digest in native_receipt["payload"].items()}
+    expected_inventory = {"schema":layouts.INVENTORY_SCHEMA, "version":version,
+                          "channel":channel or inventory.get("channel"), "target":target,
+                          "executables":dict(zip(("airk", "airkctl"), images)), "files":file_rows,
+                          "admin_assets":native_receipt["admin_assets"], "signing":inventory_signing(target)}
+    if inventory.get("channel") not in ("stable", "preview") or channel not in (None, "stable", "preview") or inventory != expected_inventory:
+        raise ValueError("Portable native inventory differs")
     return receipt,archive
 
 
@@ -233,7 +367,8 @@ def main():
     parser.add_argument("--native-dir",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--channel",choices=("stable","preview"),default="stable")
+    parser.add_argument("--vsix-dir", type=Path, help="Verified matching universal VSIX directory")
     args=parser.parse_args()
-    print(json.dumps(package(args.native_dir,args.output,args.channel),indent=2))
+    print(json.dumps(package(args.native_dir,args.output,args.channel,vsix_dir=args.vsix_dir),indent=2))
 
 if __name__ == "__main__": main()

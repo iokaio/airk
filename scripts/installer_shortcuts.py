@@ -11,7 +11,7 @@ def enabled(version):
 
 def portable(version, target):
     """Return exact name, bytes and executable mode, or no historical shortcut."""
-    if not enabled(version):
+    if not enabled(version) and tuple(map(int, version.split("."))) < (1, 8, 213):
         return None
     if target == "x86_64-pc-windows-msvc":
         return ("rk.cmd", b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airk.exe" %*\r\nexit /b %errorlevel%\r\n', False)

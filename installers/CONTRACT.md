@@ -14,7 +14,21 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 
 ## Portable packages
 
-Each of the four supported native targets has a separate portable ZIP. Its `runtime/` is the unchanged canonical C7 native candidate, preserving its complete roster. Root README.txt, manual.html and payload-inventory.json explain `airk service setup --portable --program <absolute runtime>` and existing service start/status/stop/uninstall. A strict portable manifest binds every packaged file except itself. The original native ZIP remains unchanged. The native CLI verifies the C7 pair, signatures and actual image bytes and passes the bounded inventory to the existing native setup owner. Portable setup does not add PATH, login startup or certificate trust.
+Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
+`runtime/` holds the complete, unchanged C7 native candidate. The root
+manual gives the native `airk service setup --portable --program <absolute runtime>`
+command, on-demand startup, replacement, removal and optional VS Code extension
+installation. The portable manifest binds every member except itself, including
+the exact universal VSIX used by the release. The CLI verifies the C7 images,
+signatures and payload inventory through the native I4 owner. The default
+portable setup leaves PATH, login startup and certificate trust alone.
+
+The built-in INT8 Workbench model and its notices are covered by C7 and I4
+inventories. Windows and Linux install the `models/workbench-scoring/` subtree
+beside `service/`. macOS seals that subtree under `AIRK.app/Contents/Resources/`
+before app signing and notarization. Windows Authenticode applies to the pair,
+uninstaller and installer EXE. The model content is bound by its inventory
+and the catalog compiled into the service.
 
 A new portable setup operation accepts `--skip-path-alias-check` to record
 an explicit CLI alias probe opt-out in the native setup receipt. This includes
@@ -135,7 +149,7 @@ command; airk remains available. Native setup owns alias validation, conflict
 checks, exact target/byte receipts and conservative removal, as defined by its
 setup-role contract. Shell profiles are not edited.
 
-Portable ZIPs instead contain a package-local rk.cmd (Windows) or executable rk
+Portable archives contain a package-local rk.cmd (Windows) or executable rk
 (macOS/Linux), forwarding arguments and exit status to the canonical relative
 runtime path. Invoke these as .\rk.cmd or ./rk; they do not install an alias or
 change PATH. Their exact reviewed bytes and modes belong to the outer portable

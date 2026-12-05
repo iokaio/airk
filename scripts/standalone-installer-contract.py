@@ -38,10 +38,15 @@ def portable_required(version, channel):
     return tuple(map(int, version.split("."))) >= (1, 8, 35)
 
 
+def portable_bundles_extension(version):
+    return tuple(map(int, version.split("."))) >= (1, 8, 213)
+
+
 def portable_artifact(version, target):
     if target not in TARGETS:
         raise ValueError("Unsupported portable target")
-    return f"airk-{version}-{target}-portable.zip"
+    suffix = "tar.gz" if target == "x86_64-unknown-linux-gnu" and portable_bundles_extension(version) else "zip"
+    return f"airk-{version}-{target}-portable.{suffix}"
 
 
 def portable_manifest(version, target):

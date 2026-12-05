@@ -15,6 +15,17 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Native process helpers](cuda-native-execution/README.md): maintained owned
   execution primitives used by CUDA and model checks.
 - [Local build workflow](local-build-README.md): application build and packaging.
+- `python -B scripts/package-workbench-model.py` provisions or verifies build
+  inputs for the built-in gte reranker. It holds only the publisher INT8
+  graph, tokenizer and config in `temp/gte-embedded/` by default. Set
+  `AIRK_GTE_MODEL_CACHE` to use another verified build cache. The producer
+  stages those files and the tracked Apache license and attribution against
+  the [scorer catalog](workbench-scoring/gte-catalog.json).
+- `python -B scripts/package-portable.py --native-dir <C7 publish dir>
+  --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
+  produces a Windows or macOS ZIP or a Linux tar.gz with the selected
+  channel's VSIX. Its manifest binds the same native bytes used by the
+  corresponding installer. See the [portable plan](../docs/alt-installers.md).
 - [Bearing study tools](bearing-study/README.md): retained actor and replay tools,
   opportunity counting, pilot checks and route fixtures.
 

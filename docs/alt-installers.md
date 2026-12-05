@@ -8,7 +8,10 @@ Add verified, per-user alternatives to the signed Windows EXE, macOS DMG and Lin
 2. optional package-manager manifests and version-pinned bootstrap commands that unpack an archive and call the same native setup owner; and
 3. the existing signed installers as the default recommended route where policy permits them.
 
-AIRK already has most of the native foundation. `scripts/package-portable.py` wraps the exact verified native pair, records every file, and produces a ZIP with `README.txt`, `manual.html`, `payload-inventory.json` and `portable-manifest.json`. Portable setup is admitted by the native I4 owner. The new work should extend that path rather than create a second installer or third executable.
+The portable builder wraps the verified native pair and matching universal
+VSIX. Every archive includes `README.txt`, `manual.html`,
+`payload-inventory.json` and `portable-manifest.json`. Native I4 admits setup
+and performs the installation transaction.
 
 This plan builds on the [Workbench clean break](Workbench-v2/install-clean-break.md), the [I4 setup contract](../crates/airk-service/src/setup_role/CONTRACT.md), the [installer wrapper contract](../installers/CONTRACT.md), `installers/windows/airk-service.iss`, `installers/linux/install.sh.in` and `installers/macos/Install AIRK.command.in`. The current package owners are `scripts/package-standalone-windows.py`, `package-standalone-linux.py`, `package-standalone-macos.py`, `package-native.py`, `package-extension.py` and `package-portable.py`; `.github/workflows/github-release.yml` assembles and attests final release bytes.
 
@@ -19,7 +22,11 @@ This plan builds on the [Workbench clean break](Workbench-v2/install-clean-break
 - The existing I4 ownership, transaction, receipt, drain, recovery and clean-break rules remain authoritative. An archive never writes files directly over a running installation.
 - The VSIX remains UI-only and contains no native runtime, as enforced by `scripts/package-extension.py`.
 - No vendor DLLs are distributed. NVIDIA, cuDNN, Windows SDK/DXIL and similar vendor libraries remain outside GitHub Actions and release artifacts; this is decision 35 in [Workbench decisions](Workbench-v2/decisions.md).
-- Scoring model weights are not in the portable archive. They remain an explicit, verified download. The model fingerprints and opt-in behavior are controlled by decisions 47, 48 and 71. Decision 36 requires any unverified scoring target to remain labeled as unverified; packaging does not turn it into qualification. This base contains no decision 72, so implementation must confirm the current decision record before using any rule attributed to it.
+- Decision 74 includes the publisher INT8 gte graph, tokenizer, config, license
+  and attribution in every portable runtime and service installer. The build
+  verifies the pinned catalog before staging. AIRK can score offline as soon
+  as the service is installed. Platform and scoring qualification remain
+  separate checks.
 - The portable route must never unblock files, relax AppLocker/WDAC, disable Gatekeeper, clear quarantine, weaken script policy or otherwise bypass a host control. It can detect a refusal, explain it, and direct the user to an organization-approved trust path or the signed installer.
 
 ## 1. Portable archive per OS
@@ -48,7 +55,6 @@ airk-<version>-<target>-portable/
   LICENSE
   NOTICE
   THIRD_PARTY_NOTICES.md
-  notices/...
   runtime/
     airk[.exe]                  # Windows/Linux native layout
     airksvc[.exe]
@@ -56,18 +62,18 @@ airk-<version>-<target>-portable/
     airk-install.json
     airk-runtime.json
     airk-build.json
-    ...                         # complete unchanged native roster
+    notices/...                 # complete unchanged native legal roster
+    ...                         # models and remaining canonical runtime files
   extension/
     airk-<version>.vsix
   payload-inventory.json        # native I4 inventory
   portable-manifest.json        # binds every archive member, including VSIX
-  scripts/
-    install-airk.ps1            # Windows bootstrap, optional use
-    install-airk.sh             # Linux/macOS bootstrap, optional use
   rk.cmd | rk                   # package-local forwarding launcher
 ```
 
-The two bootstrap files are reviewed release inputs, not additional installation engines. They verify and orchestrate; native `airk service setup` owns the actual transaction. The Windows `rk.cmd` or Unix `rk` invokes the canonical client by a relative path and forwards every argument and exit status.
+The Windows `rk.cmd` or Unix `rk` invokes the canonical client by a relative
+path and forwards its arguments and exit status. Later bootstrap scripts
+will verify inputs and then call the same native setup command.
 
 Include:
 
@@ -82,7 +88,7 @@ Exclude:
 - the Inno EXE, DMG installer, PKG, MSI or their uninstall engines;
 - VS Code;
 - vendor CUDA/cuDNN/DXIL/shared libraries, per decision 35;
-- model weights, tokens, indexes, state, caches, recovery requests, user source or unrelated private data;
+- tokens, indexes, state, caches, recovery requests, user source and unrelated private data;
 - debug symbols, build tools, source, test fixtures and alternate or stale native images.
 
 The existing C7/native ZIP remains a developer release artifact. The new portable bundle is the supported user bundle. Keep their manifests and roles distinct, but prove that every `runtime/` member is byte-for-byte the verified C7 candidate.
@@ -211,7 +217,9 @@ Every automated route must print and record:
 - the state/data/cache/log roots; and
 - the native setup and recovery receipt paths.
 
-No route downloads an optional scoring model unless the existing user-facing opt-in is exercised after installation.
+Every route carries the same offline Workbench model in the verified runtime.
+Windows and Linux keep it under `models/workbench-scoring/`. macOS keeps it
+inside `AIRK.app/Contents/Resources/` so app signing covers the resources.
 
 ## 4. Integrity and trust
 
@@ -348,5 +356,7 @@ Suggested first milestone: one Windows x64 archive, one Linux x64 archive and bo
 - **Clean-break surprise:** replacement can discard an old catalog while a user expects an ordinary package update. Show the native plan and require reset acknowledgement; never silently replay or purge.
 - **Platform policy:** portable files do not work around AppLocker, WDAC, Gatekeeper, execution policy or `noexec`. Qualification and documentation must treat these as explicit, supported refusals.
 - **Archive drift:** adding a VSIX or bootstrap after native verification can invalidate provenance. Build manifests after all members are final and attest the exact final archive.
-- **Scoring payload growth:** embedding model weights or vendor libraries makes the route insecure, large and contrary to decisions. Enforce an allowlist and explicit absence tests.
+- **Scoring payload growth.** The approved INT8 bundle adds about 155 MB
+  before compression. Verify the five pinned files and keep vendor libraries
+  out of the service payload.
 - **False qualification:** packaging tests do not prove a service works after extraction. Keep host-installed journeys separate and required for each claim.
