@@ -97,10 +97,10 @@ fn locations(
         };
     #[cfg(windows)]
     let defaults = (
-        base.join("data/indexes"),
-        base.join("state/service"),
-        base.join("cache/service"),
-        base.join("logs/service"),
+        base.join("data").join("indexes"),
+        base.join("state").join("service"),
+        base.join("cache").join("service"),
+        base.join("logs").join("service"),
     );
     #[cfg(target_os = "macos")]
     let defaults = (

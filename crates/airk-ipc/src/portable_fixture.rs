@@ -97,7 +97,7 @@ impl Fixture {
     }
 
     pub fn control(&self) -> PathBuf {
-        self.root.join("state/control")
+        self.root.join("state").join("control")
     }
 
     pub fn source(&self) -> PathBuf {

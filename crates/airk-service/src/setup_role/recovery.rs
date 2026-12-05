@@ -185,6 +185,7 @@ pub(super) fn review(request: &SetupRequest, clock: Clock) -> Result<Setup> {
         host: Host::current(),
         readiness: None,
         owner,
+        purge_control: None,
         takeover: None,
         receipt,
     })

@@ -362,6 +362,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         host: Host::current(),
         readiness: None,
         owner: None,
+        purge_control: None,
         takeover: None,
     };
     let blocker = setup
@@ -965,6 +966,152 @@ fn an_expired_owner_without_a_readable_receipt_is_taken_over_only_after_expiry()
     assert!(!taken.failed);
     assert_eq!(taken.stage, Stage::Admitted);
     assert!(Owner::observe(&f.pointer)?.is_none());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_purge_admits_a_record_with_noncanonical_control_path() -> Result<()> {
+    use super::super::{Setup, plan};
+    use airk_core::install_record::payload_inventory::PayloadInventory;
+    use airk_store::service::{
+        ProjectLease, ServiceLease, collection::Collection, data_scope, registry::ServiceRegistry,
+    };
+
+    let mut f = fixture(false)?;
+    let control = Path::new(&f.operation.locations.state).join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let raw_state = format!("{}/control", f.operation.locations.state);
+    let control = control.canonicalize()?;
+    assert_ne!(Path::new(&raw_state), control);
+
+    let data = Path::new(&f.operation.locations.data).canonicalize()?;
+    let source = f._owner.path().canonicalize()?.join("source");
+    std::fs::create_dir(&source)?;
+    std::fs::write(source.join("original.txt"), b"retained source bytes")?;
+
+    let namespace = Incarnation::from_bytes([91; 16]);
+    let service = ServiceLease::acquire(&control)?;
+    let mut registry = ServiceRegistry::open(&control, namespace)?;
+    data_scope::bind(&data, &control, namespace)?;
+    let registration = airk_core::service::ProjectRegistration::new(
+        source.to_str().context("fixture source path")?.into(),
+        data.to_str().context("fixture data path")?.into(),
+        "fixture-index".into(),
+    )?;
+    registry.register(&registration)?;
+    let mut project = ProjectLease::acquire(&control, registration.binding)?;
+    registry.admit_worker(&mut project)?;
+    registry.record_watch_roots(&project, &[])?;
+    let collection = Collection::initialize(
+        &data,
+        &registration.root,
+        &registration.collection,
+        Incarnation::from_bytes([92; 16]),
+    )?;
+    drop(collection.selected_store()?.lock()?);
+    drop(project);
+    drop(registry);
+    drop(service);
+
+    let refused = data_scope::validate_clean_break_storage(
+        &data,
+        Path::new(&raw_state),
+        namespace,
+        std::slice::from_ref(&registration),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("native setup path changed"));
+
+    f.original.record.locations.state = raw_state;
+    f.original.record.installed_by.installer = Installer::Portable;
+    f.original.record.executables.airk.path = "runtime/airksvc.exe".into();
+    f.original.record.executables.airkctl.path = "runtime/airk.exe".into();
+    f.original.pointer.record_sha256 = files::digest_bytes(&canonical(&f.original.record));
+    f.original.validate().map_err(refusal)?;
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    write(
+        &Path::new(&f.original.record.locations.program).join(RECORD_FILE),
+        &canonical(&f.original.record),
+    )?;
+
+    let record = &f.original.record;
+    let inventory_bytes = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1",
+        "version": record.version,
+        "channel": "stable",
+        "target": record.target,
+        "executables": {"airk":"runtime/airksvc.exe", "airkctl":"runtime/airk.exe"},
+        "files": {
+            "runtime/airksvc.exe": { "bytes": record.executables.airk.bytes, "sha256": record.executables.airk.sha256 },
+            "runtime/airk.exe": { "bytes": record.executables.airkctl.bytes, "sha256": record.executables.airkctl.sha256 }
+        },
+        "admin_assets": record.admin_assets,
+        "signing": record.signing,
+    }))?;
+    let mut operation = f.operation;
+    operation.kind = OperationKind::Uninstall;
+    operation.requested_by = "airkctl".into();
+    operation.locations = record.locations.clone();
+    operation.options.login_startup = false;
+    operation.options.start = false;
+    operation.options.delete_indexes = IndexDeletion::Purge;
+    operation.acknowledgements.index_reset = true;
+    operation.payload_inventory_sha256 = files::digest_bytes(&inventory_bytes);
+    let inventory = PayloadInventory::decode(&inventory_bytes, operation.payload_inventory_sha256)?;
+    let installed = Installed {
+        pointer: f.original.pointer,
+        record: f.original.record,
+    };
+    let owner = Owner::admit(
+        &f.pointer,
+        &operation,
+        operation.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+    )?;
+    let mut setup = Setup {
+        receipt: SetupReceipt {
+            schema: SETUP_RECEIPT_SCHEMA.into(),
+            operation_id: operation.operation_id,
+            operation_sha256: files::digest_bytes(&canonical(&operation)),
+            kind: operation.kind,
+            expires_unix_ms: operation.expires_unix_ms,
+            steps: vec![],
+            retired: vec![],
+            leftovers: vec![],
+            failure: None,
+            closed: false,
+        },
+        operation,
+        operation_path: f.pointer.with_file_name("operation.json"),
+        mode: plan::Mode::Complete,
+        inventory,
+        existing: Some(installed),
+        clock: || 1_800_000_000_001,
+        host: plan::Host::Windows,
+        readiness: None,
+        owner: Some(owner),
+        purge_control: None,
+        takeover: None,
+    };
+    setup.bind_purge_control()?;
+    assert_eq!(setup.purge_control.as_deref(), Some(control.as_path()));
+    setup.lock()?;
+    assert!(setup.receipt.reached(SetupPhase::Locked));
+    let data_pin = setup
+        .owner
+        .as_ref()
+        .unwrap()
+        .pinned_root("data")?
+        .context("admitted data root")?;
+    assert!(super::super::effects::purge_held(&data_pin, &data, &[], &[])? > 0);
+    assert!(std::fs::read_dir(&data)?.next().is_none());
+    assert_eq!(
+        std::fs::read(source.join("original.txt"))?,
+        b"retained source bytes"
+    );
     Ok(())
 }
 

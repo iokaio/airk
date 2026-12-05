@@ -288,6 +288,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         host: Host::current(),
         readiness: None,
         owner,
+        purge_control: None,
         takeover,
     };
     if let Some(found) = setup.takeover.as_ref().filter(|_| !read_only) {
@@ -463,6 +464,9 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             "retired":0,"leftovers":[]})
         );
         return Ok(());
+    }
+    if let Err(error) = setup.bind_purge_control() {
+        return setup.fail(error);
     }
     let actions = plan::remaining(
         setup.operation.kind,
@@ -669,6 +673,8 @@ struct Setup {
     /// independent steps, never hidden (§9.6.4).
     readiness: Option<(String, String)>,
     owner: Option<transaction::Owner>,
+    /// Canonical state directory bound to the admitted purge operation's pinned root.
+    purge_control: Option<PathBuf>,
     /// An abandoned owner of another operation this setup takes over (Plan:
     /// what would be taken over).
     takeover: Option<transaction::Abandoned>,
@@ -693,6 +699,31 @@ impl Setup {
 
     fn state(&self) -> PathBuf {
         PathBuf::from(&self.operation.locations.state)
+    }
+
+    fn bind_purge_control(&mut self) -> Result<()> {
+        if !plan::removes(self.operation.kind)
+            || !plan::purges(self.operation.kind, &self.operation.options)
+            || self.receipt.reached(SetupPhase::PointerRemoved)
+        {
+            return Ok(());
+        }
+        let Some(pinned) = self
+            .owner
+            .as_ref()
+            .context("setup owner missing")?
+            .pinned_root("state")?
+        else {
+            return Ok(());
+        };
+        let canonical = self.state().canonicalize()?;
+        let resolved = airk_process::directory::OpenedDirectory::open(&canonical)?;
+        ensure!(
+            resolved.identity()? == pinned.identity()?,
+            "setup_owner_refused: canonical purge control differs from the admitted state"
+        );
+        self.purge_control = Some(canonical);
+        Ok(())
     }
 
     fn program(&self) -> PathBuf {
@@ -1768,17 +1799,18 @@ impl Setup {
                 .any(|item| item.item == "user certificate trust"),
             "purge_refused: legacy TLS retirement is incomplete; its state was preserved"
         );
-        let state = self.state();
-        let registry_path = state.join("service-1.4.sqlite3");
         let data = Path::new(&self.operation.locations.data);
-        if !registry_path.try_exists()? {
-            ensure!(
-                files::absent_or_empty(data)?,
-                "purge_refused: index storage has no completed catalog ownership proof"
-            );
-            return Ok(());
-        }
-        let registry = ServiceRegistry::open_saved(&state)?;
+        let state = match self.purge_control.as_deref() {
+            Some(state) if state.join("service-1.4.sqlite3").try_exists()? => state,
+            _ => {
+                ensure!(
+                    files::absent_or_empty(data)?,
+                    "purge_refused: index storage has no completed catalog ownership proof"
+                );
+                return Ok(());
+            }
+        };
+        let registry = ServiceRegistry::open_saved(state)?;
         let namespace = registry.incarnation()?;
         let registrations = registry
             .bindings()?
@@ -1791,7 +1823,13 @@ impl Setup {
             .collect::<Result<Vec<_>>>()?;
         let locations = plan::roles(&self.operation.locations)
             .into_iter()
-            .map(|(_, path)| canonical_location(&path))
+            .map(|(role, path)| {
+                if role == "state" {
+                    Ok(state.to_path_buf())
+                } else {
+                    canonical_location(&path)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         let data = canonical_location(data)?;
         let mut storage_roots = std::collections::BTreeSet::new();
@@ -1838,7 +1876,7 @@ impl Setup {
             for storage in storage_roots {
                 data_scope::validate_clean_break_storage(
                     &storage,
-                    &state,
+                    state,
                     namespace,
                     &registrations,
                 )?;

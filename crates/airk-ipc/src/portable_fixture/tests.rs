@@ -60,6 +60,11 @@ fn portable_fixture_refuses_login_and_foreign_state_before_any_state_lookup() ->
         .join("install-pointer/operations")
         .join(id.to_string())
         .join("operation.json");
+    let locations = fixture.locations();
+    assert_eq!(
+        locations.state,
+        format!("{}\\state\\control", root.display())
+    );
     let mut operation = SetupOperation {
         schema: SETUP_OPERATION_SCHEMA.into(),
         operation_id: id,
@@ -71,7 +76,7 @@ fn portable_fixture_refuses_login_and_foreign_state_before_any_state_lookup() ->
             predecessor_removal: false,
             index_reset: false,
         },
-        locations: fixture.locations(),
+        locations,
         payload_inventory_sha256: Sha256Digest::from_bytes([8; 32]),
         options: SetupOptions {
             login_startup: false,
