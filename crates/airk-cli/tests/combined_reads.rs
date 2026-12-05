@@ -7509,6 +7509,11 @@ async fn workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisi
 fn assert_empty_scoring_cache(status: &airk_core::workbench_scoring::Status) {
     use airk_core::workbench_scoring::{AcquisitionPhase, AcquisitionStatus};
 
+    assert_eq!(
+        status.acquisition.is_some(),
+        status.offer.is_some(),
+        "scoring status must pair an advertised profile with its cache state"
+    );
     match status.acquisition {
         Some(acquisition) => assert_eq!(
             acquisition,
