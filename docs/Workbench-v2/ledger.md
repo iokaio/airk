@@ -1370,3 +1370,11 @@ Combined split overlap were outside the validated scope.
 Scoped Windows Clippy, formatting and repository checks passed. The
 exact commands, disk measurements and JUnit receipts are under
 `wb-native-failures-b/temp/admin-split-030593388/`.
+
+### 5 December 2026 — Admin service styling and the project rail
+
+Commit `5a1d8618d` on `prep/admin-style` brings the Admin service pages onto the Workbench card, navigation, typography and action styles. The project chooser gives each project its own row. Both Workbench hosts keep the full “not published” label on one line. The [assessment](design/ui-review/final-assessment-inputs.md) compares the four refreshed service captures with the Workbench design and includes both new board 04 pairs.
+
+The Windows Edge suites passed 284 Admin tests (2 skipped), 252 shared UI tests (1 skipped) and 1,129 VS Code tests (2 skipped). The Admin drift and inventory checks, editor compile and staging, repository check and whitespace checks passed. The private I4 Admin run checked the project reads, followed the Local scoring link and exercised both theme settings on the Records chooser. The web and editor board 04 runs each measured the badge, opened index setup and returned to the retained search. All three I4 selections passed one test with 92 filtered. Windows OCR and rendered-text checks covered all six captures. Pixel comparisons verified that both panels of each board pair retain their source dimensions and content.
+
+The worker verified the interactive account and default owner as `TYAI\tdotn` (`S-1-5-21-3678370870-3858642417-826968105-1002`). AIRK MCP was unavailable. Rust 1.100.1 built the I4 tests in 3m 57s and the client in 1m 17s with development incremental compilation, Cargo timings and the private worktree target. The editor fixture required byte-identical libtest images staged in its checked directory. The successful run followed an initial activation failure with Cargo's build-unit paths. No paid model calls ran. Source and artifact hashes, commands and timings are in `temp/admin-style/receipt.json` in the worker checkout. Automatic command review blocked recursive cleanup of four disposable editor directories totaling 73,976,820 bytes. Coordinator review and integration remain.

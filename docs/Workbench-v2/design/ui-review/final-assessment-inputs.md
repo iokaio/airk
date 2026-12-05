@@ -1,6 +1,6 @@
 # Final Workbench UI assessment inputs
 
-The Windows I4 captures use two fictional role projects and deterministic local clients. Web and VS Code boards 04 and 12 use `761bb180a`. The light preview and sub-agent roster were recaptured on the console follow-up to `3f803e0dc`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
+The Windows I4 captures use two fictional role projects and deterministic local clients. The four Admin screens and both graphical captures of board 04 use `5a1d8618d`. Both board 12 captures use `761bb180a`. The light preview and sub-agent roster were recaptured on the console follow-up to `3f803e0dc`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
 
 Decision 72 removed the Arbiter destinations and deterministic Answer controls. The four Admin views show a continuous navigation rail with Records and Local scoring still reachable. Hook Focus ranking has no screen in this gallery. [Decision 72](../../decisions.md)
 
@@ -8,14 +8,14 @@ Payments spec now shows “not published” in the rail when its native read fin
 
 ## Admin
 
-The [images2 boards](../images2) depict project work. For these four service screens the reference is the earlier Admin capture named in the [UI inventory](../../ui-review-inventory.md).
+The service screens use the Workbench visual language. Compare the navy navigation rail, heading scale, card surfaces, violet actions and status badges with the project boards. The Records chooser also passed the system light and dark theme check in Edge.
 
 | Screen | Reference | Current capture | Verdict | Note |
 | --- | --- | --- | --- | --- |
-| Index library | [Earlier view](admin-index-library.png) | [Admin](parity/admin-index-library.png) | acceptable difference | The three fictional projects and their indexes remain visible. Records and Local scoring occupy adjacent navigation rows. |
-| Service Help | [Earlier view](admin-help.png) | [Admin](parity/admin-help.png) | acceptable difference | Help search and the guide list remain in place. The topic list and navigation reflect the retired controls. |
-| Records chooser | [Earlier view](admin-records.png) | [Admin](parity/admin-records.png) | matches | All three project links remain visible under the Records destination. |
-| Local scoring | [Earlier view](admin-local-scoring.png) | [Admin](parity/admin-local-scoring.png) | matches | Status, refresh and the project settings links retain their positions. The driver followed a link to the project scoring settings. |
+| Index library | [Workbench cards and controls](../images2/04-developer-search-selection.png) | [Admin](parity/admin-index-library.png) | matches | Each project row separates Open Workbench from Manage. The catalog below retains the index identities and revisions, with an active badge on each index. |
+| Service Help | [Workbench forms and disclosures](../images2/04-developer-search-selection.png) | [Admin](parity/admin-help.png) | matches | Service Help groups the lookup type, query and action in one card. The offline guides have their own search field, starting tasks and scrollable list. |
+| Records chooser | [Workbench list and actions](../images2/04-developer-search-selection.png) | [Admin](parity/admin-records.png) | matches | Each of the three fictional projects has a labeled row with a View records action. Records is selected in the navigation rail. |
+| Local scoring | [Workbench status badges](../images2/04-developer-search-selection.png) | [Admin](parity/admin-local-scoring.png) | matches | The status card pairs each setting and backend with its value. Refresh and the native response disclosure sit above the project rows. The driver followed a Scoring options link to its project. |
 
 ## Web Workbench and VS Code
 
@@ -29,8 +29,8 @@ Each pair shows the design on the left and the current view on the right at nati
 | VS Code | [Architect compares remedies](../images2/02-architect-compare-remedies.png) | [Pair](parity/02-architect-compare-remedies-vscode.png) | acceptable difference | Both remedies, their work and the decision owner share the web layout. The panel shows the recorded client turn. |
 | Web | [Architect records recommendation](../images2/03-architect-record-recommendation.png) | [Pair](parity/03-architect-record-recommendation-web.png) | acceptable difference | The recommendation names Maya and leaves approval pending. The reviewer can save and reopen the note. |
 | VS Code | [Architect records recommendation](../images2/03-architect-record-recommendation.png) | [Pair](parity/03-architect-record-recommendation-vscode.png) | acceptable difference | The two options sit above Maya’s pending decision. The native save confirmation follows the captured state. |
-| Web | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-web.png) | acceptable difference | The design shows the spec awaiting indexing. The registered fixture index has no publication, so its rail badge reads “not published.” After setup the same query searches all three indexes and the badge changes to “indexed.” |
-| VS Code | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-vscode.png) | acceptable difference | The full Payments spec name and “not published” badge fit the rail. The result shows two of three indexes searched and offers setup for the registered spec. |
+| Web | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-web.png) | acceptable difference | Payments spec shows “not published” on one line beside its full name. The search covers two of three indexes. After setup, the retained query covers all three. |
+| VS Code | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-vscode.png) | acceptable difference | The full Payments spec name fits beside a single-line “not published” badge. The partial result offers setup for that index. |
 | Web | [Developer traces posting date](../images2/05-developer-find-posting-date.png) | [Pair](parity/05-developer-find-posting-date-web.png) | acceptable difference | The workbook, consumer test and writer are retained. Native ranks and truncation move the source card lower on the page. |
 | VS Code | [Developer traces posting date](../images2/05-developer-find-posting-date.png) | [Pair](parity/05-developer-find-posting-date-vscode.png) | acceptable difference | The Context panel retains the same three sources. The editor shows native worksheet and symbol labels. |
 | Web | [Developer previews evidence](../images2/06-developer-preview-send.png) | [Pair](parity/06-developer-preview-send-web.png) | acceptable difference | The preview keeps the workbook and trimmed writer. The importer test appears in the local omission record. The byte count comes from the frozen attachment. |
@@ -52,7 +52,7 @@ Each pair shows the design on the left and the current view on the right at nati
 | Web | [Writer accepts wording](../images2/14-writer-approve-wording.png) | [Pair](parity/14-writer-approve-wording-web.png) | acceptable difference | The earlier guide and proposed sentence appear side by side. The decision cites the fixture and keeps Archive unresolved. |
 | VS Code | [Writer accepts wording](../images2/14-writer-approve-wording.png) | [Pair](parity/14-writer-approve-wording-vscode.png) | acceptable difference | The editor uses the shared wording decision. The attributed save and linked receipt are separate actions. |
 
-The board 04 access badge already appears in the accepted pairs. The board 12 plural labels predate those pairs in both hosts. The writer now searches for the guide’s phrase “All exports” because the broad “Cut scenes” result did not return that file on its first page. The narrower search retains the contract, guide and writer while making the single-result wording visible.
+The board 12 plural labels predate those pairs in both hosts. The writer now searches for the guide’s phrase “All exports” because the broad “Cut scenes” result did not return that file on its first page. The narrower search retains the contract, guide and writer while making the single-result wording visible.
 
 ## Console role journeys
 
