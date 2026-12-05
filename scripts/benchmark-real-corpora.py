@@ -131,17 +131,17 @@ def verify_runtime(runtime, approved):
     version = pair.get('version','')
     require(isinstance(version,str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version) is not None, 'runtime_schema')
     modern = tuple(map(int,version.split('.'))) >= (1,8,14)
-    split = pair.get('schema') == 3
-    builder = None
+    builder = clients().runtime_builder()
+    split = builder.split_pair_version(version)
     if split:
-        builder = clients().runtime_builder()
+        receipts = builder.split_receipts()
         try:
-            require(builder.split_pair_version(version), 'runtime_schema')
-            builder.split_receipts().validate_pair_metadata(pair)
-            builder.split_receipts().validate_build_receipt(build)
+            receipts.validate_pair_metadata(pair)
+            receipts.validate_build_receipt(build)
         except ValueError as error:
             raise CampaignError('runtime_schema') from error
-        require(install.get('schema') == 1, 'runtime_schema')
+        require(type(install.get('schema')) is int and install['schema'] == receipts.INSTALL_MANIFEST
+                and (install.get('os'), install.get('arch')) == (pair['os'], pair['arch']), 'runtime_schema')
     else:
         require(type(pair.get('schema')) is int and pair['schema'] == (2 if modern else 1)
                 and install.get('schema') == build.get('schema') == 1, 'runtime_schema')

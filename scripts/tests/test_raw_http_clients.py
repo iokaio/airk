@@ -51,7 +51,7 @@ class RawHttpClientContracts(unittest.TestCase):
         # U110: the local agent session lists scopes; there is no bound project.
         names = {
             "capabilities", "changes", "code_facts", "diagnostics", "document_facts", "file_info",
-            "find_definition", "find_identifier_occurrences", "gather_context", "get_handoff",
+            "find_definition", "find_identifier_occurrences", "get_handoff",
             "get_template", "help", "imports", "index_status", "list_indexed_files", "list_scopes",
             "list_templates", "outline_file", "parse", "proposal_status", "query_scope", "read_around",
             "read_indexed_range", "relationships", "search_passages", "validate_draft",

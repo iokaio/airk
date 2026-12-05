@@ -270,7 +270,10 @@ def retained_snapshot(fixture, journal, phase, include_processes=False):
 
 def semantic_pipeline(runtime):
     receipt = json.loads((runtime / "airk-runtime.json").read_text())
-    assert type(receipt.get("schema")) is int and receipt["schema"] in (2, 3), "Semantic shared-owner measurement requires a modern single service image or split pair"
+    pair_schema = clients.runtime_builder().split_receipts().PAIR_METADATA
+    assert type(receipt.get("schema")) is int and receipt["schema"] in (2, 3, pair_schema), (
+        "Semantic shared-owner measurement requires a modern single service image or split pair"
+    )
     smoke = json.loads((runtime / "airk-build.json").read_text()).get("embedded_model_smoke", {})
     pipeline = smoke.get("pipeline_digest")
     try:

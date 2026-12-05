@@ -1394,7 +1394,7 @@ class Fixture:
                 if row["client"] != "codex":
                     fields["type"] = "http"
                 if self.named_index_scope and row["client"] == "codex":
-                    # Core's manual entry allows 600 s for Answer plus 5 s for delivery.
+                    # Core's manual entry allows 125 seconds for a read and delivery.
                     fields["tool_timeout_sec"] = 125
                     timeout = value.get(container, {}).get("airk", {}).get("tool_timeout_sec")
                     assert type(timeout) is int, "Native manual text differs from token-free endpoint entry"
