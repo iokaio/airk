@@ -1,10 +1,10 @@
 # AIRK documentation
 
-See the [source rescue catalogue](arbiter/source-rescue.md) for maintained analysis/training/build code, historical versions, README links and audit limits.
+The [source rescue catalogue](arbiter/source-rescue.md) records earlier analysis, training and build sources. Decision 72 retired the legacy stack. The catalogue identifies its archived revisions.
 
 Agent work follows the [standing rules](../AGENTS.md) and mandatory [current assignment](agent-current-work.md). The [instruction preservation map](agent-rules-migration.md) records the 17 November reorganization.
 
-For model and native artifact implementation, see [research and reproduction source](../scripts/arbiter/README.md) and [build tooling](../scripts/README.md).
+See the [Workbench scoring contract](Workbench-v2/scoring-contract.md) and the [build tooling](../scripts/README.md) for the current model and native artifacts.
 
 **Current source version: 1.8.213.** The native and extension manifests and lockfiles agree. The [1.8.213 record](releases/release-1.8.213.md) identifies the source candidate for Bearing. See the [installed journey](Bearing/installed-journey.md), the [actor study and delivery follow-up](Bearing/reports/actor-study-2026-12-01.md), and the [agent tool and hook contracts](../crates/airk-core/src/agent_assist/CONTRACT.md). The [1.9 candidate notes](releases/release-1.9.0.md) and [agent integration results](arbiter/back-to-rust.md) retain the earlier Windows qualification scope. Version 1.9.0 is reserved for final delivery.
 

@@ -85,7 +85,7 @@ test('release selection pins official exact compatible stable release',() => {
     }
     const valid={...record,assets:completeAssets,installers:completeInstallers};
     assert.equal(selectInstaller(release,valid,target).name,name);
-    for (const mutation of [{...valid,schema:'airk-github-release/1'},{...valid,channel:'preview'},{...valid,tag:'v1.8.36'},{...valid,assets:{}}]) {assert.throws(()=>selectInstaller(release,mutation,target));}
+    for (const mutation of [{...valid,schema:'airk-github-release/1'},{...valid,schema:'airk-github-release/3',optional_models:{}},{...valid,channel:'preview'},{...valid,tag:'v1.8.36'},{...valid,assets:{}}]) {assert.throws(()=>selectInstaller(release,mutation,target));}
     assert.throws(()=>selectRelease([{tag_name:'v1.8.35',draft:true,prerelease:false,assets:[]}],'1.8.35'));
     assert.equal(targetOf('linux','arm64'),undefined);assert.equal(targetOf('darwin','arm64'),'aarch64-apple-darwin');
 });
@@ -145,53 +145,15 @@ test('native-owned successful receipt summary binds both current installation id
     assert.equal(nativeCompletionMatches(success,{...expected,installId:'04'.repeat(16)}),false);
 });
 
-test('publication /3 matches exact opaque native owner and preserves historical /2 semantics',()=>{
-    const source=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../../fixtures/split/receipts/publication_3.json'),'utf8')) as {owner:unknown;cases:{kind:string;name:string;input:unknown;accepted:boolean}[]};
-    const cases=source.cases.filter(row=>row.kind==='release');
-    assert.equal(cases.length,10);
-    for(const row of cases){let accepted=true;try{validatePublication(row.input,source.owner);}catch{accepted=false;}assert.equal(accepted,row.accepted,row.name);}
-    const accepted=cases.find(row=>row.accepted && (row.input as {channel:string}).channel==='stable')!.input;
-    assert.throws(()=>validatePublication(accepted,null),'missing native production capture refuses automatic /3');
-    const row=accepted as {tag:string;package_version:string;assets:Record<string,string>};
-    const target='x86_64-pc-windows-msvc',name=`airk-${row.package_version}-${target}-installer.exe`;
-    const release=selectRelease([{tag_name:row.tag,draft:false,prerelease:false,assets:[{name,size:5,digest:'sha256:'+row.assets[name],browser_download_url:`https://github.com/iokaio/airk/releases/download/${row.tag}/${name}`}]}],row.package_version);
-    assert.equal(selectInstaller(release,accepted,target,source.owner).name,name);
-    assert.throws(()=>selectInstaller(release,accepted,target,null));
-});
-
-test('publication /3 accepts empty and mixed GitHub part maps derived from the native owner and refuses roster drift',()=>{
-    // Hugging Face-only sources legitimately publish no GitHub part; the full compiled catalog digest still binds authority.
-    const source=JSON.parse(fs.readFileSync(path.resolve(__dirname,'../../../../fixtures/split/receipts/publication_3.json'),'utf8')) as {owner:{assets:Record<string,unknown>};cases:{kind:string;input:unknown;accepted:boolean}[]};
-    const base=source.cases.find(row=>row.kind==='release' && row.accepted && (row.input as {channel:string}).channel==='stable')!.input as {assets:Record<string,string>};
-    const names=Object.keys(source.owner.assets);
-    assert.ok(names.length>=2);
-    for(const kept of [[] as string[],[names[0]]]) {
-        const owner={...source.owner,assets:Object.fromEntries(kept.map(name=>[name,source.owner.assets[name]]))};
-        const published=Object.fromEntries(Object.entries(base.assets).filter(([name])=>kept.includes(name)||!names.includes(name)));
-        const input={...base,assets:published,optional_models:owner};
-        validatePublication(input,owner);
-        const stray={...input,assets:{...published,[names[1]]:base.assets[names[1]]}};
-        assert.throws(()=>validatePublication(stray,owner),'a part the native owner did not list is refused');
-        if(kept.length>0) {
-            const missing={...input,assets:Object.fromEntries(Object.entries(published).filter(([name])=>name!==kept[0]))};
-            assert.throws(()=>validatePublication(missing,owner),'a native-listed part must be published');
-        }
-    }
-});
-
-test('release bundle binds exact owning source bytes and refuses absent production authority',()=>{
-    const builder=require('../../scripts/build-bootstrap.cjs') as {compileRelease():Buffer;verifyReleaseBundle(bytes:Buffer,required?:boolean):void};
+test('release bundle binds exact owning source bytes and refuses modified bytes',()=>{
+    const builder=require('../../scripts/build-bootstrap.cjs') as {compileRelease():Buffer;verifyReleaseBundle(bytes:Buffer):void};
     const bytes=builder.compileRelease();
-    builder.verifyReleaseBundle(bytes,false);
+    builder.verifyReleaseBundle(bytes);
     const {spawnSync}=require('node:child_process') as typeof import('node:child_process');
     const file=path.resolve(__dirname,'../../scripts/build-bootstrap.cjs');
     const other=spawnSync(process.execPath,['-e',`process.stdout.write(require(${JSON.stringify(file)}).compileRelease())`],{cwd:path.resolve(__dirname,'../..'),maxBuffer:4*1024*1024});
     assert.equal(other.status,0,other.stderr.toString());assert.deepEqual(other.stdout,bytes,'npm and repository working directories produce identical sealed bytes');
-    assert.throws(()=>builder.verifyReleaseBundle(Buffer.concat([bytes,Buffer.from('\n/* changed after compilation */\n')]),false));
-    const finalSeries=/^1\.(?:9|[1-9][0-9]+)\./.test(String((require('../../package.json') as {version:string}).version))||!/^1\./.test(String((require('../../package.json') as {version:string}).version));
-    const captured=fs.existsSync(path.resolve(__dirname,'../../../../fixtures/arbiter/publication_catalog.json'));
-    if(!captured&&finalSeries){assert.throws(()=>builder.verifyReleaseBundle(bytes,true));}
-    if(!captured&&!finalSeries){builder.verifyReleaseBundle(bytes,true);}
+    assert.throws(()=>builder.verifyReleaseBundle(Buffer.concat([bytes,Buffer.from('\n/* changed after compilation */\n')])));
 });
 
 test('provenance owner rejects valid-JavaScript body changes and static imports after compilation',()=>{

@@ -59,7 +59,7 @@ PRE_SPLIT_INTEGERS = {"pair_metadata_4": (1, 2, 3), "build_receipt_2": (1,)}
 REQUIRED_CODES = {"ok", "schema_mismatch", "unknown_field", "digest_invalid"}
 LOCAL_CODES = {"hosted_provenance", "path_absolute"}
 LOCAL_FIXTURES = {"native-signing-local.json", "service-pair-signing-local.json", "standalone-installer-local.json"}
-SEMANTIC_FIXTURES = {"pair_metadata_3.json", "runtime_metadata_cases.json", "release_authority.json", "publication_2.json", "publication_3.json"}
+SEMANTIC_FIXTURES = {"pair_metadata_3.json", "runtime_metadata_cases.json", "release_authority.json", "publication_2.json"}
 
 
 def fixture(name):

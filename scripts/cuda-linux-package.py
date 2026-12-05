@@ -112,7 +112,7 @@ def verify_handoff(path, expected_sha256, repo_root, *, deadline=None):
 
 
 def execution_owner():
-    path = Path(__file__).parent / "arbiter/evaluation/linux_cuda/product_projection.py"
+    path = Path(__file__).parent / "cuda-native-execution/linux_package_projection.py"
     spec = importlib.util.spec_from_file_location("airk_linux_cuda_projection_owner", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

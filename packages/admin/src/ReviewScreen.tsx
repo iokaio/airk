@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Explicit browser change inputs over the same bounded Review algorithm as the editor.
-import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/readBudget';
 import {useEffect,useRef,useState} from 'preact/hooks';
 import {createReviewOperations,DEFAULT_TEST_PATTERN,type ReviewPage,type ChangeKind} from '../../ui/src/review';
 import {FactHandles} from '../../vscode/src/explorerFacts';

@@ -12638,7 +12638,7 @@ One nvcc 12.8.93 compile emitted a real sm_86 FP16 object with the expected
 cuDNN headers in 1.955 s. The object has 11,192 bytes and SHA-256
 e9f7e26bafd3834205aa10c3541543edeef738e00bad259324abbe21ccb85c50.
 Six Linux preparation tests passed. No CUDA initialization or model run
-took place. The [Linux preparation README](../../scripts/arbiter/evaluation/linux_cuda/README.md)
+took place. The Linux preparation README (`git show 609d3ae1e:scripts/arbiter/evaluation/linux_cuda/README.md`)
 records exact commands, identity, inputs, output roots and source roles.
 
 | Private evidence | SHA-256 |

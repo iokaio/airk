@@ -1,3 +1,0 @@
-// SPDX-License-Identifier: Apache-2.0
-const indexRequests = createIndexRequests({ runCatalog, runProjects, setRegistryKnown, setPartial, setIndexes });
-  const reload = indexRequests.reload;

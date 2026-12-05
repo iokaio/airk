@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Real stored files for the decision "Service-wide GPU use is opt-in" in the
-//! Core `arbiter/CONTRACT.md`. The stored bytes are written out by hand.
+//! Literal stored bytes for the service-wide GPU opt-in contract.
+
 use super::*;
 use airk_core::service_resources::GpuOptIn;
 use std::path::PathBuf;

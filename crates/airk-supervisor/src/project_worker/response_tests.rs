@@ -109,10 +109,6 @@ fn early_worker_errors_use_closed_native_envelopes() -> Result<()> {
         "control must exercise the real SDK constructor"
     );
     let sdk_value = serde_json::to_value(&sdk)?;
-    assert!(
-        airk_kernel::combined_reads::context_member_payload_bytes(&sdk_value).is_err(),
-        "the public SDK envelope is not an unreserved native frame"
-    );
     let native = scoped_worker_error(&scoped, &error, false);
     assert!(native.get("resultType").is_none());
     assert_eq!(body(&native), scoped_worker_error(&scoped, &error, true));
@@ -122,7 +118,7 @@ fn early_worker_errors_use_closed_native_envelopes() -> Result<()> {
         native, expected,
         "only the native/public discriminator differs"
     );
-    assert!(airk_kernel::combined_reads::context_member_payload_bytes(&native)? > 0);
+    assert_worker_error_frame(&native)?;
     assert_eq!(body(&native)["error"]["code"], "scoped_read_unavailable");
     let typed = anyhow::Error::new(airk_store::quota::QuotaContention);
     let sdk =
@@ -132,11 +128,27 @@ fn early_worker_errors_use_closed_native_envelopes() -> Result<()> {
     let mut expected = serde_json::to_value(sdk)?;
     expected.as_object_mut().unwrap().remove("resultType");
     assert_eq!(native, expected);
-    assert!(airk_kernel::combined_reads::context_member_payload_bytes(&native)? > 0);
+    assert_worker_error_frame(&native)?;
     let unknown = unscoped_worker_error(&anyhow::anyhow!("private/sentinel"));
     assert!(unknown.get("resultType").is_none());
-    assert!(airk_kernel::combined_reads::context_member_payload_bytes(&unknown)? > 0);
+    assert_worker_error_frame(&unknown)?;
     assert!(!unknown.to_string().contains("private/sentinel"));
+    Ok(())
+}
+
+fn assert_worker_error_frame(result: &Value) -> Result<()> {
+    assert_eq!(result["isError"], true);
+    assert!(result.get("resultType").is_none());
+    assert!(body(result).is_object());
+    let reply = protocol::QueryResult {
+        result: result.clone(),
+        ..admission_rejection(airk_core::service::AdmissionError::Busy)
+    };
+    let mut frame = Vec::new();
+    service_ipc::write_frame_limited(&mut frame, &reply, MAX_FRAME_BYTES)?;
+    let decoded: protocol::QueryResult =
+        service_ipc::read_frame_limited(&mut frame.as_slice(), MAX_FRAME_BYTES)?.unwrap();
+    assert_eq!(decoded.result, *result);
     Ok(())
 }
 
@@ -147,9 +159,7 @@ fn an_oversized_standard_reply_is_refused_typed() -> Result<()> {
     reply.result = json!({"content":[{"type":"text","text":text}],"isError":false});
     let mut frame = Vec::new();
     assert!(service_ipc::write_frame_limited(&mut frame, &reply, MAX_FRAME_BYTES).is_err());
-    for tool in ["airk_search", "airk_answer"] {
-        assert_eq!(airk_core::service::query_reply_frame(tool), 65_536);
-    }
+    assert_eq!(airk_core::service::query_reply_frame("airk_search"), 65_536);
     let refused = frame_exceeded(&reply, MAX_FRAME_BYTES);
     frame.clear();
     service_ipc::write_frame_limited(&mut frame, &refused, MAX_FRAME_BYTES)?;

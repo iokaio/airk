@@ -25,7 +25,6 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod accounting;
-pub mod arbiter;
 mod embedding_route;
 #[cfg(all(test, feature = "gpu-cuda", feature = "test-support"))]
 mod embedding_route_tests;

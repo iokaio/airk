@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import * as nodePath from 'node:path';
 import {randomUUID} from 'node:crypto';
 import * as vscode from 'vscode';

@@ -39,7 +39,6 @@ reads = _load("github_read", "github-read.py")
 contract = _load("airk_split_receipts", "split_receipts.py")
 authority = _load("airk_release_authority", "release-authority.py")
 publication = _load("publication_contract", "publication-contract.py")
-optional = _load("optional_publication", "optional-publication.py")
 
 
 def checkout_version():
@@ -407,7 +406,7 @@ def assembled_bundle(commit, run_id, maximum_attempt, *, branch="main"):
     return artifact, attempt
 
 
-def attest_signed_release(run_id, commit, *, branch="main", optional_projection=None):
+def attest_signed_release(run_id, commit, *, branch="main"):
     """Pin the canonical signed assembly, never an unsigned Marketplace rebuild."""
     run_id = positive(run_id)
     run = api(f"actions/runs/{run_id}")
@@ -424,53 +423,16 @@ def attest_signed_release(run_id, commit, *, branch="main", optional_projection=
     if branch != "main":
         result.update(schema="airk-signed-release-producer/2", source_branch=branch,
                       qualified_commit=commit, event="workflow_dispatch")
-    if optional_projection is not None:
-        result.update(schema=optional.SIGNED, optional_models=optional_projection,
-                      parts=attest_optional_parts(run_id, attempt, commit, optional_projection, branch))
-        optional.validate_signed(result, optional_projection)
     return result
 
 
-def attest_optional_parts(run_id, attempt, commit, owner, branch):
-    artifacts = run_artifacts(run_id)
-    jobs = [job for page in api(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", True)
-            for job in page["jobs"]]
-    selected = {}
-    for name in owner["assets"]:
-        artifact_name = optional.part_input(name, commit, run_id)
-        matches = [row for row in artifacts if row.get("name") == artifact_name]
-        uploads = [row for row in jobs if row.get("name") == "optional-parts / " + name]
-        if len(matches) != 1 or len(uploads) != 1 or uploads[0].get("conclusion") != "success":
-            raise ValueError("Optional part lacks exactly one successful same-run upload job")
-        artifact, job = matches[0], uploads[0]
-        origin = artifact.get("workflow_run", {})
-        if (artifact.get("expired") is not False or origin.get("id") != run_id
-                or origin.get("head_sha") != commit or origin.get("head_branch") != branch
-                or not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest", ""))):
-            raise ValueError("Optional part artifact provenance differs")
-        try:
-            started, created, completed = (datetime.fromisoformat(value.replace("Z", "+00:00"))
-                for value in (job["started_at"], artifact["created_at"], job["completed_at"]))
-            if any(value.tzinfo is None for value in (started, created, completed)) or not started <= created <= completed:
-                raise ValueError("Optional part upload outside successful job interval")
-        except (KeyError, TypeError, AttributeError, ValueError) as error:
-            raise ValueError("Optional part is not bound to the successful assembly attempt") from error
-        selected[name] = dict(id=positive(artifact["id"]), digest=artifact["digest"], artifact_name=artifact_name)
-    return selected
-
-
 def download_signed_release(record, commit, destination, version, channel, *, tree=None, published_only=False, full_bundle=False):
-    if (record.get("schema") not in ("airk-signed-release-producer/1", "airk-signed-release-producer/2", optional.SIGNED) or record.get("commit") != commit
+    if (record.get("schema") not in ("airk-signed-release-producer/1", "airk-signed-release-producer/2") or record.get("commit") != commit
             or record.get("repository") != REPOSITORY):
         raise ValueError("Signed producer record belongs to another commit/schema")
     branch = authority.record_branch(record)
     origin = {"branch": branch} if branch != "main" else {}
-    owner = None
-    if record.get("schema") == optional.SIGNED:
-        owner = optional.projection("v" + version)
-        optional.validate_signed(record, owner)
-        origin["optional_projection"] = owner
-    if branch != "main" and owner is None:
+    if branch != "main":
         fields = {"schema", "repository", "workflow_id", "commit", "run_id", "attempt", "artifact_name", "artifact",
                   "event", "source_branch", "qualified_commit"}
         if set(record) != fields or set(record.get("artifact", {})) != {"id", "digest"} or not split(version):
@@ -504,16 +466,6 @@ def download_signed_release(record, commit, destination, version, channel, *, tr
             verify_record(document["producer"], commit, **catalog_args(version))
             shutil.copytree(bundle, destination)
             release.verify_bundle(destination, commit, version, release.identity(version), record["run_id"], record["attempt"])
-            if owner is not None:
-                for name, artifact in record["parts"].items():
-                    part_directory = Path(temporary) / ("part-" + str(artifact["id"]))
-                    download({key: artifact[key] for key in ("id", "digest")}, part_directory)
-                    if {path.name for path in part_directory.iterdir()} != {name}:
-                        raise ValueError("Optional signed part artifact roster differs")
-                    optional.verify_part(part_directory / name, owner["assets"][name])
-                    shutil.copyfile(part_directory / name, destination / name)
-                    optional.verify_part(destination / name, owner["assets"][name])
-                release.verify_bundle(destination, commit, version, release.identity(version), record["run_id"], record["attempt"])
             if attest_signed_release(record["run_id"], commit, **origin) != record:
                 raise ValueError("Signed release changed before completed bundle handoff")
         else:
@@ -566,8 +518,6 @@ def release_input_names(commit, run_id, *, version=None):
         expected.add(f"airk-source-{target}-{commit}-{run_id}")
     if version is not None and publication.current(version, "stable"):
         expected |= publication.portable_inputs(commit, run_id)
-    if version is not None and optional.current(version):
-        expected |= optional.part_inputs(optional.projection("v" + version), commit, run_id)
     return expected
 
 
@@ -629,15 +579,12 @@ def verify_tag(tag, commit):
     if "sha256:" + hashlib.sha256(data).hexdigest() != receipts[0].get("digest"):
         raise ValueError("Release provenance digest differs")
     record = json.loads(data)
-    if record.get("commit") != commit or record.get("tag") != tag or record.get("schema") not in ("airk-github-release/1", publication.RELEASE, optional.RELEASE):
+    if record.get("commit") != commit or record.get("tag") != tag or record.get("schema") not in ("airk-github-release/1", publication.RELEASE):
         raise ValueError("Release provenance belongs to another source/tag")
     version = record.get("package_version")
     if not isinstance(version, str) or tag.split("-", 1)[0] != f"v{version}":
         raise ValueError("Release provenance names another package version")
-    optional_owner = optional.projection(tag) if optional.current(version) else None
-    if optional_owner is not None:
-        optional.validate_release(record, optional_owner)
-    elif publication.current(version, record.get("channel")):
+    if publication.current(version, record.get("channel")):
         publication.validate_release(record)
     elif record.get("schema") != "airk-github-release/1":
         raise ValueError("Historical release provenance schema differs")
@@ -645,8 +592,6 @@ def verify_tag(tag, commit):
     # The reviewed split catalog: per-target pair packages (and installers) and one universal VSIX.
     catalog = publication.catalog_names(version, record.get("channel"), commit, record["producer"],
                                      dict(run_id=record.get("run_id")))[2]
-    if optional_owner is not None:
-        catalog |= set(optional_owner["assets"])
     if set(record["assets"]) != catalog:
         raise ValueError("Release provenance differs from the split release catalog")
     assets = {asset["name"]: asset.get("digest") for asset in release["assets"]}
@@ -706,8 +651,6 @@ def main():
         print(f"Promoted PR #{record['pull_request']} CI {record['producer']['run_id']} for main tree {tree}")
     elif args.command == "signed-release":
         version = checkout_version()
-        if optional.current(version):
-            origin_args["optional_projection"] = optional.projection("v" + version)
         record = attest_signed_release(args.run_id, commit, **origin_args)
         args.record.parent.mkdir(parents=True, exist_ok=True)
         args.record.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

@@ -1110,18 +1110,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::CatalogSplitRecoveryReceipt { .. }
         | ControlMethod::EmbeddingStatus
         | ControlMethod::SourceStatus
-        | ControlMethod::Arbiter { .. }
-        | ControlMethod::ArbiterDeviceRead { .. }
-        | ControlMethod::ArbiterApplication { .. }
-        | ControlMethod::ArbiterNextRead { .. }
-        | ControlMethod::ArbiterContextAction { .. }
-        | ControlMethod::ArbiterFocusApplication { .. }
-        | ControlMethod::ArbiterFocusRank { .. }
-        | ControlMethod::ArbiterResidentFocusRank { .. }
-        | ControlMethod::ArbiterCardModel { .. }
-        | ControlMethod::ArbiterScoreCards { .. }
-        | ControlMethod::ArbiterFocusBatch { .. }
-        | ControlMethod::ArbiterImportDevice { .. }
         | ControlMethod::Resources
         | ControlMethod::Workers { .. }
         | ControlMethod::Worker { .. }

@@ -4233,13 +4233,13 @@ sources, which changed every profile's task policy identity and made the
 fixture refuse its installed models; the sources were restored byte for byte. A reply sub-need gains `origin`, present only when
 the caller stated it. Round one may hold one exact lookup per anchor, and the
 reply check allows 16.
-[Core contract](../../crates/airk-core/src/arbiter/CONTRACT.md#optional-caller-inputs-user-decision-26-november-2026)
+Core contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **Kernel.** A request with needs is one part with no Split and no Plan
 decision. The caller's statements are its sub-needs in order, each searched
 in its own words. Each anchor gets one exact lexical search in round one,
 and a failed lookup does not refuse the request.
-[Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md#caller-needs-and-anchors-26-november-2026)
+Kernel contract (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/CONTRACT.md`)
 
 **Generated.** The reviewed schema capture gained 88 lines and lost none.
 The TypeScript types were regenerated from it. One Rust-emitted refusal case
@@ -4272,7 +4272,7 @@ through the 1.9 line, with the same request bytes and digest. `task` with
 `answer_task_required`; a full request without its schema or budget keeps its
 former refusal text under `answer_request_incomplete`. `needs`, `anchors`,
 `deliverable` and `known` are advertised beside `task` and pass through.
-[Core contract](../../crates/airk-core/src/arbiter/CONTRACT.md#public-answer-call-user-decision-25-november-2026)
+Core contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **One conversion.** Core `answer_loop::AnswerCallV3::into_request` is the only
 mapping. MCP `AnswerArgs` deserializes through it (`#[serde(try_from)]`), so
@@ -4317,7 +4317,7 @@ The user approved building the proven gathering rules into the kernel on 26
 November 2026. On four real tasks with 21 required passages the kernel loop
 without a model delivered 1; a prototype outside the runtime that changed
 what is fetched and how it is offered delivered 14
-([prototype tool](../../scripts/arbiter-answer-eval/README.md#single-stage-arbiter-loop-prototype);
+(prototype tool (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`);
 its results page, `docs/arbiter/gather-context-loop.md`, is not on this
 branch yet).
 
@@ -4345,7 +4345,7 @@ the same reads as before.
 5. Every passage offered to every sub-need, after a cheap rare-word cut.
 6. Delivery by need inside one byte budget, half the reply frame.
 7. Per-stage counts and timings in every reply.
-[Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md#gathering-rules-user-decision-26-november-2026)
+Kernel contract (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/CONTRACT.md`)
 
 **Contract.** The request is unchanged. `SubNeedOrigin` gains `standing`
 (at most `MAX_STANDING_NEEDS`, 4, after the others, one-part replies only).
@@ -4355,7 +4355,7 @@ The round-one bound was 1 + 16 + sub-needs x 6 and is now 1 + 16 + 48
 report, whose reads and lookups equal `work.calls`. `MAX_SUB_NEEDS`,
 `MAX_NEEDS`, `MAX_DECISIONS`, the default and maximum calls and every card
 policy and digest source are unchanged.
-[Core contract](../../crates/airk-core/src/arbiter/CONTRACT.md#gathering-rules-on-the-wire-user-decision-26-november-2026)
+Core contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **Generated.** The reviewed schema capture gained 175 lines and lost none;
 `arbiter.ts` and `arbiter.d.ts` were regenerated from it (73 lines added and
@@ -4413,7 +4413,7 @@ a quarter of the budget free and made no read. After: retrieve 33 reads,
 129,357 bytes; guidance 3 reads, 16,593 bytes (2,354 lookup bytes); cited 2
 reads, 11,062 bytes; structure 3 reads, 20,279 bytes (9,147 lookup bytes);
 177,291 bytes in all.
-[Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md#gathering-rules-user-decision-26-november-2026)
+Kernel contract (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/CONTRACT.md`)
 
 **Not measured.** Canned reads only; the real indexes were not rerun.
 
@@ -4470,7 +4470,7 @@ the refusal case `skipped_gathering_stage_read` (76 refusals, was 75).
 added), `arbiter.ts` and `arbiter.d.ts` (11 lines each: the
 `GatheringSkip` union and the optional field), and
 `fixtures/split/arbiter/answer_loop_cases.json` (one refusal, 34 lines).
-[Core contract](../../crates/airk-core/src/arbiter/CONTRACT.md#gathering-rules-on-the-wire-user-decision-26-november-2026)
+Core contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **Not measured.** Canned reads only; the real indexes were not rerun.
 
@@ -4499,7 +4499,7 @@ headings (at most 100 lines and 4,096 bytes each), first those whose
 heading shares most words with a sub-need, then the rest in document
 order. The listing lookup is gone, so a guidance stage spends one lookup a
 file found instead of one a folder.
-[Kernel contract](../../crates/airk-kernel/src/arbiter/CONTRACT.md#gathering-rules-user-decision-26-november-2026)
+Kernel contract (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/CONTRACT.md`)
 
 **Tests.** Kernel
 `a_root_guidance_file_past_a_listing_page_is_found_and_its_late_rule_delivered`
@@ -4546,7 +4546,7 @@ digests and persisted formats. The Core delivery fence reads a brief's
 with narrower needs and `known` ranges, and what the default reply holds
 (1,037 bytes, was 1,115).
 [MCP response contract](../../crates/airk-mcp/src/response/CONTRACT.md#gather-context-brief-user-decision-27-november-2026) ·
-[Core contract](../../crates/airk-core/src/arbiter/CONTRACT.md#public-answer-reply-in-terse-mode-user-decision-27-november-2026)
+Core contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **Not in the kernel reply, worked around.** A location's reason can name
 only the read that fetched it (operation, query or name, its cause and

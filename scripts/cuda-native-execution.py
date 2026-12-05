@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""One actual NN0 package projection child; no model, resource or training alias."""
-import argparse,datetime,hashlib,importlib.util,json,math,os,sys,time
+"""Verify retained native CUDA package projection evidence."""
+import hashlib,importlib.util,json,math,sys,time
 from pathlib import Path
 sys.dont_write_bytecode=True
 SID='S-1-5-21-3678370870-3858642417-826968105-1002'
 SELECTOR='inference_engine::pool::arbiter::qualification::software_v2::cuda_qualification::emit_cuda_runtime_package_projection_from_held_native_closure'
 HELPERS={'reference_owned.py':'2d7a31a64eaba745e32ed83adfbeedb75983ab6f9b5c4cc82714e9371c1895a1','reference_parent_no_site_r2.py':'fe4cc990649d92e041b79cccb3fd7ef1129979a26432b7f02b2d8d28b586ed8d','reference_worker.py':'9c04be28ef06c0a06b8e2cffd4c274348ff141046114cc493d725ce527b694c7'}
-CAMPAIGN=datetime.datetime(2026,11,19,5,29,42,tzinfo=datetime.timezone.utc)
 def digest(p):
  with Path(p).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 def regular(p):
@@ -155,47 +154,6 @@ def finish_observation(receipt,started,deadline,proofs,clock=time.monotonic,hash
  now=clock();receipt['elapsed_seconds']=now-started;receipt['whole_phase_expired']=now>=deadline
  if receipt['whole_phase_expired']:receipt['complete']=False;receipt['failure']=receipt['failure'] or {'type':'TimeoutError','message':'original NN0 phase expired during final retention'}
 
-def run(plan_path,expected):
- started=time.monotonic();deadline=started+min(120,(CAMPAIGN-datetime.datetime.now(datetime.timezone.utc)).total_seconds())
- pp=regular(plan_path)
- if digest(pp)!=expected:raise ValueError('reviewed package plan differs')
- plan=read(pp)
- if Path(plan['parent_python']['path'])!=Path(sys.executable) or pin(sys.executable)!=plan['parent_python']:raise ValueError('actual parent interpreter bytes differ')
- preflight(plan);parent,owner=helpers(plan)
- if parent.worker.windows_sid()!=SID:raise ValueError('actual parent SID differs from logged-in human')
- if time.monotonic()>=deadline:raise TimeoutError('original NN0 phase expired during initial authentication')
- guard=load(plan['output_guard']['path'],'nn0_existing_output_guard');lock=read(plan['output_guard_lock']['path']);cpu=guard.cpu_owner(lock);out=Path(plan['output_root']);guard_lock=json.loads(json.dumps(lock));guard_lock['build_path']['fresh_child']=out.name;policy=guard.identity_and_parent(cpu,out,guard_lock);out.mkdir();(out/'temp').mkdir()
- output=out/'native-projection.json';log=out/'stdout-stderr.log';argv=[plan['native_image']['path'],'--exact',SELECTOR,'--ignored','--nocapture','--test-threads=1'];environment=dict(os.environ)
- for key in list(environment):
-  if key.upper().startswith(('AIRK_','ORT_','PYTHON','CUDA_','CUDNN_')):environment.pop(key)
- environment.update({'PATH':'C:/Windows/System32;C:/Windows','TEMP':str(out/'temp'),'TMP':str(out/'temp'),'TMPDIR':str(out/'temp'),'AIRK_CUDA_QUALIFICATION_INPUT':plan['native_input']['path'],'AIRK_CUDA_QUALIFICATION_INPUT_SHA256':plan['native_input']['sha256'],'AIRK_CUDA_QUALIFICATION_OUTPUT':str(output)})
- receipt={'schema':'airk.private.owned-cuda-package-projection/1','plan':pin(pp),'execution_user_sid':SID,'parent_pid':os.getpid(),'parent_python':pin(sys.executable),'command':argv,'input_seals':dict(plan['input_seals'],**{str(pp):expected}),'whole_phase_deadline_not_refreshed':True,'whole_phase_expired':False,'complete':False,'failure':None,'post_input_drift':[],'activation':False,'qualification':False,'output_policy':policy}
- try:
-  if time.monotonic()>=deadline:raise TimeoutError('original NN0 phase expired before native child')
-  def authenticate(api,job,info,child_deadline):return parent.suspended_authentication(api,info,deadline,child_deadline,SID,plan['native_image'],owner.image_proof)
-  with (out/'stdin.txt').open('xb') as f:f.flush()
-  with (out/'stdin.txt').open('rb') as initial,log.open('xb') as stdout:receipt['owned']=owner.run_windows_owned_training(argv,Path(plan['repository_root']),stdout,deadline-time.monotonic(),environment,initial,8<<30,before_resume=authenticate,absolute_deadline=deadline)
-  if not parent.settled(receipt['owned']) or receipt['owned']['peak_host_committed_bytes']>8<<30:raise ValueError('actual original native child did not naturally settle within bounds')
-  receipt['projection']=pin(output)
-  if receipt['projection']['bytes']>1<<20:raise ValueError('native projection exceeds1MiB')
-  receipt['native_emission']=pin(output.with_suffix('.receipt.json'));emission_facts(read(receipt['native_emission']['path']),plan,receipt['projection'],receipt['owned'])
-  for path,sha in receipt['input_seals'].items():
-   if digest(regular(path))!=sha:receipt['post_input_drift'].append(path)
-  preflight(plan)
-  if receipt['post_input_drift']:raise ValueError('actual NN0 source/input/runtime drift')
-  receipt['complete']=True
- except BaseException as exc:
-  receipt['failure']={'type':type(exc).__name__,'message':str(exc)};receipt['complete']=False
-  if hasattr(exc,'owned_cleanup'):receipt['actual_cleanup_failure']=exc.owned_cleanup
-  raise
- finally:
-  original_error=sys.exc_info()[1];finish_observation(receipt,started,deadline,{'projection':output,'native_emission':output.with_suffix('.receipt.json'),'stdout':log})
-  with (out/'execution.json').open('x') as f:json.dump(receipt,f,indent=2);f.write('\n')
-  if original_error is None and receipt['failure'] is not None:raise ValueError(receipt['failure'])
- return receipt
 
-def main():
- ap=argparse.ArgumentParser();ap.add_argument('--execute-reviewed-nn0',action='store_true');ap.add_argument('--plan',type=Path,required=True);ap.add_argument('--plan-sha256',required=True);ap.add_argument('--approved-script-sha256',required=True);a=ap.parse_args()
- if not a.execute_reviewed_nn0 or digest(__file__)!=a.approved_script_sha256:raise ValueError('explicit reviewed NN0 wrapper required')
- run(a.plan,a.plan_sha256)
-if __name__=='__main__':main()
+if __name__ == "__main__":
+    raise SystemExit("No current optional CUDA provider receipt producer. Existing receipt verification remains separate.")

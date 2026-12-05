@@ -32,11 +32,13 @@ The separate public GitHub CLI fixture proves the real cryptographic library/roo
 
 Mac automatic bootstrap additionally requires built-in `/usr/sbin/spctl --assess --type open --context context:primary-signature` to report a notarized Developer ID image before mounting or launching it. C10 codesign verification still binds AIRK's team. No Xcode tools are required and a local policy override without the notarized-source result does not qualify. See [Apple TN2206](https://developer.apple.com/library/archive/technotes/tn2206/) and [Apple notarization assessment](https://developer.apple.com/videos/play/wwdc2019/703/).
 
-## Publication /3 opaque binding
+## Release bundle
 
-Historical publication /2 validation retains its complete roster and headless semantics. /3 adds only the exact opaque Rust-emitted optional publication projection bound into the existing release.js bundle. TypeScript does not decode Profile or reimplement native publication policy. It compares the entire projection with the sealed build input, adds exactly its part basename/SHA entries, and validates the unchanged complete /2 base inventory. Hypothetical owner injection is a pure test seam; the application uses only its compiled binding.
-
-The owning Node build binds publication_catalog.json, exact compiled native catalog bytes, version and release parser source into the release bundle. Missing production capture is allowed for development output and makes /3 automatic offers unavailable; manual/defer continue. Final packaging invokes --verify-release-stdin on already captured bytes and requires the actual native production projection for this version/catalog. It never substitutes an evaluation or hypothetical capture. Both release and provenance verification compare exact deterministic source compilation and reject added executable/static/dynamic import code; source labels alone are insufficient. Native model qualification and actual released-byte installation remain separate required evidence.
+Automatic installation validates the complete release /2 roster and the headless
+installer declarations. Final packaging invokes `--verify-release-stdin` on the
+captured bytes. Both release and provenance verification compare exact
+deterministic source compilation and reject executable changes and added imports.
+Installer signature, publisher, and native completion checks still apply.
 
 ## Proposed Workbench successor bootstrap
 

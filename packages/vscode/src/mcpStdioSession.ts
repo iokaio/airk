@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { requireNativeExecution } from './nativeGate';
-import { READ_OPERATION_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_OPERATION_DEADLINE_MS } from './generated/readBudget';
 
 export class McpSessionError extends Error {
     constructor(readonly code: 'exited' | 'invalid_json' | 'oversize' | 'timeout' | 'closed' | 'rpc' | 'overloaded' | 'stdio_mcp_retired', message: string, readonly detail?: unknown) {

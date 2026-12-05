@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { InstallerOffer } from './controller';
-// The owning Node build replaces this with the exact Rust-emitted projection.
-// Unbundled development output has no /3 automatic installation authority.
-declare const __AIRK_OPTIONAL_PUBLICATION__: unknown;
-const optionalPublication:unknown=typeof __AIRK_OPTIONAL_PUBLICATION__==='undefined'?undefined:__AIRK_OPTIONAL_PUBLICATION__;
-
 export const RELEASE_API = 'https://api.github.com/repos/iokaio/airk/releases';
 export function targetOf(platform: string, arch: string): string | undefined {
     if (platform === 'win32' && arch === 'x64') { return 'x86_64-pc-windows-msvc'; }
@@ -46,28 +41,8 @@ function exactKeys(value: Record<string,unknown>, expected: readonly string[]): 
 }
 /** Publication-only Python owner: scripts/publication-contract.py.
  * Complete literal semantic cases qualify this projection separately from I1/I2/I4. */
-function canonicalOpaque(value:unknown):string {
-    if(Array.isArray(value)){return '['+value.map(canonicalOpaque).join(',')+']';}
-    if(value!==null && typeof value==='object'){
-        const row=record(value);return '{'+Object.keys(row).sort().map(key=>JSON.stringify(key)+':'+canonicalOpaque(row[key])).join(',')+'}';
-    }
-    const result=JSON.stringify(value);if(result===undefined){throw new Error('Invalid opaque publication value.');}return result;
-}
-export function validatePublication(value: unknown, expectedOptional:unknown=optionalPublication): void {
+export function validatePublication(value: unknown): void {
     const row=record(value);
-    if(row.schema==='airk-github-release/3') {
-        if(!exactKeys(row,['schema','tag','package_version','commit','tree','channel','run_id','attempt','assets','producer','installers','optional_models']) || !expectedOptional || canonicalOpaque(row.optional_models)!==canonicalOpaque(expectedOptional)) {throw new Error('Optional publication differs from the sealed native projection or is unavailable.');}
-        const native=record(expectedOptional);
-        if(native.tag!==row.tag){throw new Error('Optional native publication tag differs.');}
-        const assets={...record(row.assets)};
-        for(const [name,part] of Object.entries(record(native.assets))){
-            if(assets[name]!==record(part).sha256){throw new Error('Optional published part digest differs.');}
-            delete assets[name];
-        }
-        const base:Record<string,unknown>={...row,schema:'airk-github-release/2',assets};delete base.optional_models;
-        validatePublication(base);
-        return;
-    }
     if (!exactKeys(row,['schema','tag','package_version','commit','tree','channel','run_id','attempt','assets','producer','installers']) || row.schema !== 'airk-github-release/2') { throw new Error('Invalid publication fields.'); }
     const version=row.package_version;
     if (typeof version !== 'string' || !/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(version)) { throw new Error('Invalid publication version.'); }
@@ -99,10 +74,10 @@ export function validatePublication(value: unknown, expectedOptional:unknown=opt
     if (!exactKeys(assets,expectedAssets) || Object.values(assets).some(digest=>typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))) { throw new Error('Publication asset roster differs.'); }
 }
 
-export function selectInstaller(release: OfficialRelease, value: unknown, target: string, expectedOptional:unknown=optionalPublication): InstallerOffer {
-    validatePublication(value,expectedOptional);
+export function selectInstaller(release: OfficialRelease, value: unknown, target: string): InstallerOffer {
+    validatePublication(value);
     const row = record(value);
-    if (!['airk-github-release/2','airk-github-release/3'].includes(String(row.schema)) || row.tag !== release.tag || row.package_version !== release.tag.slice(1) || row.channel !== 'stable') { throw new Error('This release does not declare verified headless installers.'); }
+    if (row.schema !== 'airk-github-release/2' || row.tag !== release.tag || row.package_version !== release.tag.slice(1) || row.channel !== 'stable') { throw new Error('This release does not declare verified headless installers.'); }
     const installers = record(row.installers), hashes = record(row.assets), item = record(installers[target]);
     const suffix = target.endsWith('windows-msvc') ? 'exe' : target.endsWith('apple-darwin') ? 'dmg' : target === 'x86_64-unknown-linux-gnu' ? 'tar.gz' : undefined;
     if (!suffix) { throw new Error('Unsupported installer target.'); }

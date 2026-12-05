@@ -236,7 +236,7 @@ fn fixture_with_instance(port: u16, instance: Incarnation) -> anyhow::Result<Fix
         &endpoint,
         validate,
         NativeAdmission {
-            delivery_guard_factory: Arc::new(|_, _| Ok(Arc::new(PassDelivery))),
+            delivery_guard_factory: Arc::new(|_| Ok(Arc::new(PassDelivery))),
             closed: Arc::new(move || fence.load(Ordering::SeqCst)),
             gate: native_gate,
             admit: Arc::new(|| Ok(Arc::new(()))),

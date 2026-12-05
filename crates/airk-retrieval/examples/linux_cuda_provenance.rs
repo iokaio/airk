@@ -13,7 +13,7 @@ fn main() -> anyhow::Result<()> {
 
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     if arguments.len() == 1 && arguments[0] == "--payload-names" {
-        for name in airk_retrieval::arbiter::runtime::cuda::linux_cuda_payload_names() {
+        for name in airk_retrieval::cuda::linux_cuda_payload_names() {
             writeln!(std::io::stdout().lock(), "{name}")?;
         }
         return Ok(());
@@ -34,8 +34,7 @@ fn main() -> anyhow::Result<()> {
             .to_str()
             .context("expected scientific SHA-256")?
             .parse()?;
-        let output =
-            airk_retrieval::arbiter::runtime::cuda::encode_empty_product(&bytes, expected)?;
+        let output = airk_retrieval::cuda::encode_empty_product(&bytes, expected)?;
         std::io::stdout().lock().write_all(&output)?;
         return Ok(());
     }
@@ -55,9 +54,8 @@ fn main() -> anyhow::Result<()> {
     let inputs: [Vec<u8>; 7] = rows
         .try_into()
         .map_err(|_| anyhow::anyhow!("receipt count"))?;
-    let output = airk_retrieval::arbiter::runtime::cuda::encode_build_provenance(
-        inputs.each_ref().map(Vec::as_slice),
-    )?;
+    let output =
+        airk_retrieval::cuda::encode_build_provenance(inputs.each_ref().map(Vec::as_slice))?;
     std::io::stdout().lock().write_all(&output)?;
     Ok(())
 }

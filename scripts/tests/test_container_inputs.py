@@ -304,8 +304,8 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
     def test_budget_metadata_and_native_semantic_fixture_have_exact_container_admission(self):
         manifest = json.loads((ROOT / "scripts/container-inputs.json").read_text())
         rules = (ROOT / ".dockerignore").read_text().splitlines()
-        metadata = "packages/vscode/src/generated/arbiterBudget.ts"
-        fixture = "fixtures/split/arbiter/budget_cases.json"
+        metadata = "packages/vscode/src/generated/readBudget.ts"
+        fixture = "fixtures/split/i2/transport_budget.json"
         self.assertIn(metadata, relative_frontend_inputs(ROOT))
         for name in (metadata, fixture):
             with self.subTest(required=name):

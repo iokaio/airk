@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Render coverage one relationship at a time. A filename by itself does not establish coverage.
-mod ranking;
-#[cfg(test)]
-mod study;
 use super::{Context, Wording, covering_read, read_within, settings, tool_reply};
 use airk_core::agent_assist::{
     hook::{HookReason, HookReply, Observation, line_sha256},
@@ -42,27 +39,13 @@ fn fact_id(kind: &str, fields: &[&str]) -> String {
 /// used to interpret an observed line only if they still match the indexed reference witnesses.
 struct WorkingFiles {
     sources: BTreeMap<String, Option<String>>,
-    order: Vec<(String, String)>,
-    #[cfg(test)]
-    study: Option<study::Decision>,
 }
 
 impl WorkingFiles {
-    fn priority(&self, path: &str, test: &str) -> usize {
-        self.order
-            .iter()
-            .position(|(p, t)| p == path && t == test)
-            .unwrap_or(usize::MAX)
-    }
     fn read(reply: &Value, root: &Path) -> Self {
         let mut files = BTreeMap::new();
         let Ok(root) = root.canonicalize() else {
-            return Self {
-                sources: files,
-                order: Vec::new(),
-                #[cfg(test)]
-                study: None,
-            };
+            return Self { sources: files };
         };
         for link in items(reply, "links") {
             let Some(path) = link["path"].as_str() else {
@@ -79,12 +62,7 @@ impl WorkingFiles {
                 .and_then(|expected| verified_source(real, expected));
             files.insert(path.to_owned(), source);
         }
-        Self {
-            sources: files,
-            order: Vec::new(),
-            #[cfg(test)]
-            study: None,
-        }
+        Self { sources: files }
     }
 }
 
@@ -172,7 +150,7 @@ fn selection_id(
         .iter()
         .map(|(path, text)| (path, text.is_some()))
         .collect();
-    let mut input = serde_json::json!([
+    let input = serde_json::json!([
         reply["links"],
         reply["commands"],
         live,
@@ -185,11 +163,6 @@ fn selection_id(
         options.wording.wiki,
         options.wording.max_bytes
     ]);
-    if !files.order.is_empty()
-        && let Some(fields) = input.as_array_mut()
-    {
-        fields.push(serde_json::json!(files.order));
-    }
     fact_id("cover-selection", &[root, target, &input.to_string()])
 }
 
@@ -200,9 +173,6 @@ struct Addition {
     already_supplied: bool,
     named_paths: BTreeSet<String>,
     skipped: usize,
-    chosen: Option<String>,
-    ambiguous_pair: Option<[String; 2]>,
-    second: Option<String>,
 }
 
 impl Addition {
@@ -217,7 +187,7 @@ impl Addition {
         true
     }
 
-    /// Render the first proved example and, for an explicitly ambiguous study pair, its runner-up.
+    /// Render the first proved example in source order.
     fn representative(
         &mut self,
         reply: &Value,
@@ -227,17 +197,8 @@ impl Addition {
         known: impl Fn(&str) -> bool,
         saw_reference: impl Fn(&str, u32, &str) -> bool,
     ) {
-        let mut rows: Vec<_> = items(reply, "links")
-            .flat_map(|link| items(link, "verified_references").map(move |r| (link, r)))
-            .collect();
-        if !files.order.is_empty() {
-            rows.sort_by_key(|(link, r)| {
-                files.priority(
-                    link["path"].as_str().unwrap_or(""),
-                    r["test"].as_str().unwrap_or(""),
-                )
-            });
-        }
+        let rows = items(reply, "links")
+            .flat_map(|link| items(link, "verified_references").map(move |row| (link, row)));
         for (link, reference) in rows {
             let Some(path) = link["path"].as_str() else {
                 continue;
@@ -264,46 +225,22 @@ impl Addition {
             {
                 continue;
             }
-            let candidate = fact_id("cover-candidate", &[target, path, test]);
-            if self.chosen.is_some()
-                && self
-                    .ambiguous_pair
-                    .as_ref()
-                    .is_none_or(|pair| pair[1] != candidate)
-            {
-                continue;
-            }
             let fact = fact_id("cover-test", &[root, target, path, test]);
             if known(&fact) {
                 self.already_supplied = true;
                 return;
             }
             let bullet = format!("- {}:{line}: {test} uses {symbol}", wording.path(path));
-            let text = if self.chosen.is_some() {
-                bullet
-            } else {
-                format!(
-                    "Representative test for {}{}:\n{bullet}",
-                    wording.path(target),
-                    wording.source()
-                )
-            };
+            let text = format!(
+                "Representative test for {}{}:\n{bullet}",
+                wording.path(target),
+                wording.source()
+            );
             if !self.append(&text, wording.max_bytes) {
                 return;
             }
             self.facts.insert(fact);
-            if self.chosen.is_some() {
-                self.second = Some(candidate);
-                return;
-            }
-            let seek_second = self
-                .ambiguous_pair
-                .as_ref()
-                .is_some_and(|pair| pair[0] == candidate);
-            self.chosen = Some(candidate);
-            if !seek_second {
-                return;
-            }
+            return;
         }
     }
 
@@ -349,11 +286,6 @@ impl Addition {
             if before == rows.len() {
                 rows.push((link, None));
             }
-        }
-        if !files.order.is_empty() {
-            rows.sort_by_key(|(link, test)| {
-                files.priority(link["path"].as_str().unwrap_or(""), test.unwrap_or(""))
-            });
         }
         for (link, test) in rows {
             let Some(path) = link["path"].as_str() else {
@@ -432,11 +364,6 @@ impl Addition {
                 has_header = true;
                 eligible.insert((path, test));
                 self.named_paths.insert(path.to_owned());
-                if self.chosen.is_none()
-                    && let Some(test) = test
-                {
-                    self.chosen = Some(fact_id("cover-candidate", &[target, path, test]));
-                }
             }
         }
 
@@ -493,99 +420,6 @@ impl Addition {
     }
 }
 
-fn query_for(hooks: &super::Hooks, key: &airk_core::agent_assist::session::SessionKey) -> String {
-    let mut query = String::new();
-    if let Some(work) = hooks.sessions.get(key).and_then(|r| r.working.as_ref()) {
-        for term in work.clues.terms() {
-            if !query.is_empty() {
-                query.push(' ');
-            }
-            query.push_str(term);
-        }
-    }
-    query
-}
-
-/// Anchor a ranked read to the actual members it returned; a second identical read cannot
-/// successively exhaust a shortlist merely because its previous winner is now supplied.
-fn read_choice(
-    reply: &Value,
-    files: &WorkingFiles,
-    root: &str,
-    target: &str,
-    lines: &BTreeSet<u32>,
-    mode: &str,
-    query: &str,
-) -> String {
-    let candidates = ranking::candidates(reply, files, target, Some(lines), |_, _, _, _| true);
-    let context = serde_json::json!([
-        reply["target_hash"],
-        reply["links"],
-        candidates.iter().map(|c| &c.id).collect::<Vec<_>>()
-    ])
-    .to_string();
-    fact_id("cover-read", &[root, target, mode, query, &context])
-}
-
-fn eligible_rows(
-    hooks: &super::Hooks,
-    key: &airk_core::agent_assist::session::SessionKey,
-    (root, target): (&str, &str),
-    reply: &Value,
-    files: &WorkingFiles,
-    returned: Option<&BTreeSet<u32>>,
-) -> Vec<ranking::Candidate> {
-    ranking::candidates(
-        reply,
-        files,
-        target,
-        returned,
-        |path, test, source, link| {
-            let id = fact_id("cover-test", &[root, target, path, test]);
-            hooks.sessions.decide(&hooks.policy, key, &id) == Decision::Supply
-                && !items(link, "verified_references").any(|r| {
-                    r["test"].as_str() == Some(test)
-                        && positive_line(r, "line").is_some_and(|n| {
-                            hooks
-                                .sessions
-                                .observed_live_range(key, root, path, n, n, source)
-                        })
-                })
-        },
-    )
-}
-
-fn rank_decision(
-    cx: &Context<'_>,
-    _reply: &Value,
-    files: &mut WorkingFiles,
-    rows: &[ranking::Candidate],
-    (_target, query): (&str, &str),
-) -> Option<Value> {
-    let mode = cx.s.prompt_ranking.as_str();
-    let trace = cx.s.trace_level != "off";
-    if mode == "off" && !trace {
-        return None;
-    }
-    if rows.len() < 2 {
-        return None;
-    }
-    let source = if mode == "off" { "off" } else { "literal" };
-    let reason = if mode == "off" {
-        "disabled"
-    } else if query.is_empty() {
-        "no_clues"
-    } else {
-        files.order = ranking::literal_order(query, rows);
-        "literal"
-    };
-    #[cfg(test)]
-    if let Some(audit) = study::apply(cx, _reply, files, _target, query, rows) {
-        return Some(audit);
-    }
-    trace.then(|| ranking::audit(mode, source, rows, &files.order, None, reason))
-}
-
 pub(super) async fn covering_after_tool(
     cx: &Context<'_>,
     folder: &Located,
@@ -598,17 +432,6 @@ pub(super) async fn covering_after_tool(
         max_files: settings::usize_of(cx.s.covering_max_tests),
         include_commands: cx.s.covering_include_command,
         working_folder_only: cx.s.covering_working_folder_only,
-    };
-    #[cfg(test)]
-    let query = if cx.s.prompt_ranking == "off" {
-        String::new()
-    } else {
-        cx.state
-            .agent_hooks
-            .lock()
-            .ok()
-            .map(|hooks| query_for(&hooks, cx.key))
-            .unwrap_or_default()
     };
     let mut replies = Vec::new();
     let mut reason = HookReason::NothingToAdd;
@@ -642,23 +465,6 @@ pub(super) async fn covering_after_tool(
                 continue;
             }
             let files = WorkingFiles::read(&reply, root);
-            #[cfg(test)]
-            let files = {
-                let decision = study::evaluate(
-                    cx,
-                    folder,
-                    target,
-                    &reply,
-                    &files,
-                    returned.as_ref(),
-                    &query,
-                )
-                .await;
-                WorkingFiles {
-                    study: decision,
-                    ..files
-                }
-            };
             replies.push((target, reply, files, returned));
         }
     }
@@ -670,8 +476,7 @@ pub(super) async fn covering_after_tool(
         .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
     let policy = hooks.policy.clone();
     let mut addition = Addition::default();
-    let mut audits = Vec::new();
-    for (target, reply, mut files, returned) in replies {
+    for (target, reply, files, returned) in replies {
         // Older A5 records delivered all links for an edited path under this single identifier.
         match hooks
             .sessions
@@ -684,47 +489,6 @@ pub(super) async fn covering_after_tool(
             Decision::BudgetSpent => return Ok(HookReply::nothing(HookReason::BudgetSpent)),
             Decision::Supply => {}
         }
-        // A new prompt can arrive while the reads are in flight. Use only its current clues.
-        let active_query = if cx.s.prompt_ranking == "off" {
-            String::new()
-        } else {
-            query_for(&hooks, cx.key)
-        };
-        let choice = returned
-            .as_ref()
-            .filter(|_| cx.s.prompt_ranking != "off" && !active_query.is_empty())
-            .map(|lines| {
-                read_choice(
-                    &reply,
-                    &files,
-                    &folder.root,
-                    target,
-                    lines,
-                    &cx.s.prompt_ranking,
-                    &active_query,
-                )
-            });
-        if choice.as_ref().is_some_and(|id| {
-            hooks.sessions.decide(&policy, cx.key, id) == Decision::AlreadySupplied
-        }) {
-            addition.already_supplied = true;
-            continue;
-        }
-        addition.chosen = None;
-        let audit_needed = cx.s.trace_level != "off" || cx.s.prompt_ranking != "off";
-        let rows = if audit_needed {
-            eligible_rows(
-                &hooks,
-                cx.key,
-                (&folder.root, target),
-                &reply,
-                &files,
-                returned.as_ref(),
-            )
-        } else {
-            Vec::new()
-        };
-        let mut audit = rank_decision(cx, &reply, &mut files, &rows, (target, &active_query));
         let known =
             |id: &str| hooks.sessions.decide(&policy, cx.key, id) == Decision::AlreadySupplied;
         let saw = |path: &str, line, source: &str| {
@@ -733,9 +497,6 @@ pub(super) async fn covering_after_tool(
                 .observed_live_range(cx.key, &folder.root, path, line, line, source)
         };
         if let Some(lines) = returned {
-            addition.ambiguous_pair = audit
-                .as_ref()
-                .and_then(|a| serde_json::from_value(a.get("ambiguous_pair")?.clone()).ok());
             addition.representative(
                 &reply,
                 &files,
@@ -747,24 +508,9 @@ pub(super) async fn covering_after_tool(
         } else {
             addition.render(&reply, &files, (&folder.root, target), &options, known, saw);
         }
-        if addition.chosen.is_some()
-            && let Some(choice) = choice
-        {
-            addition.facts.insert(choice);
-        }
-        if let Some(mut audit) = audit.take() {
-            audit["selected"] = serde_json::json!(addition.chosen.take());
-            if let Some(second) = addition.second.take() {
-                audit["selected_second"] = serde_json::json!(second);
-            }
-            audits.push(audit);
-        }
         if read.is_some() && !addition.facts.is_empty() {
             break;
         }
-    }
-    if let Ok(mut ranking) = cx.ranking.lock() {
-        ranking.extend(audits);
     }
     if addition.facts.is_empty() {
         return Ok(HookReply::nothing(if addition.already_supplied {
@@ -852,108 +598,6 @@ mod tests {
             |path, line, text| path == "Spec.cs" && text == SOURCE && seen.contains(&line),
         );
         addition
-    }
-
-    #[test]
-    fn prompt_clues_order_proved_tests_by_method_or_witness_without_admitting_distractors() {
-        let (root, mut reply) = fixture();
-        let source = "fn Alpha\nWidget.make()\nfn Beta\nWidget.make(); assert_error(EPIPE)\nfn Distractor\nEPIPE\n";
-        std::fs::write(root.path().join("Spec.cs"), source).unwrap();
-        let link = &mut reply["links"][0];
-        link["content_hash"] = json!(format!("{:x}", Sha256::digest(source.as_bytes())));
-        link["tests"] = json!(["Alpha", "Beta", "Distractor"]);
-        link["witnesses"] = json!([{"test":"Distractor","symbol":"Widget","line":6}]);
-        let lines = BTreeSet::from([2]);
-        let mut files = WorkingFiles::read(&reply, root.path());
-        let rows =
-            ranking::candidates(&reply, &files, "Widget.cs", Some(&lines), |_, _, _, _| true);
-        assert_eq!(
-            rows.iter().map(|r| r.test.as_str()).collect::<Vec<_>>(),
-            ["Alpha", "Beta"]
-        );
-        let read = |files: &WorkingFiles| {
-            let mut addition = Addition::default();
-            addition.representative(
-                &reply,
-                files,
-                ("root", "Widget.cs"),
-                (&lines, Wording::default()),
-                |_| false,
-                |_, _, _| false,
-            );
-            addition.text
-        };
-        assert!(read(&files).contains("Alpha uses Widget")); // off
-        files.order = ranking::literal_order("connection EPIPE", &rows);
-        assert!(read(&files).contains("Beta uses Widget"));
-        for clue in ["", "unmatched", "Widget"] {
-            files.order = ranking::literal_order(clue, &rows);
-            assert!(read(&files).contains("Alpha uses Widget"));
-        }
-        reply["links"][0]["verified_references"][1]["source_start"] = json!(20);
-        reply["links"][0]["verified_references"][1]["source_end"] = json!(30);
-        assert!(!ranking::shared_member(&reply));
-        let only =
-            ranking::candidates(&reply, &files, "Widget.cs", Some(&lines), |_, _, _, _| true);
-        assert_eq!(
-            only.iter().map(|r| r.test.as_str()).collect::<Vec<_>>(),
-            ["Alpha"]
-        );
-    }
-
-    #[test]
-    fn second_hint_requires_a_delivered_leader_and_an_unseen_complete_verified_runner_up() {
-        let (root, reply) = fixture();
-        let alpha = fact_id("cover-candidate", &["Widget.cs", "Spec.cs", "Alpha"]);
-        let beta = fact_id("cover-candidate", &["Widget.cs", "Spec.cs", "Beta"]);
-        let beta_fact = fact_id("cover-test", &["root", "Widget.cs", "Spec.cs", "Beta"]);
-        let read = |pair, limit, known_beta, seen_beta| {
-            let mut addition = Addition {
-                ambiguous_pair: pair,
-                ..Default::default()
-            };
-            let files = WorkingFiles::read(&reply, root.path());
-            addition.representative(
-                &reply,
-                &files,
-                ("root", "Widget.cs"),
-                (
-                    &BTreeSet::from([2]),
-                    Wording {
-                        max_bytes: limit,
-                        ..Wording::default()
-                    },
-                ),
-                |fact| known_beta && fact == beta_fact,
-                |_, line, _| seen_beta && line == 4,
-            );
-            addition
-        };
-        let baseline = read(None, 4096, false, false);
-        assert_eq!(baseline.facts.len(), 1);
-        let pair = || Some([alpha.clone(), beta.clone()]);
-        let both = read(pair(), 4096, false, false);
-        assert_eq!(both.chosen, Some(alpha.clone()));
-        assert_eq!(both.second, Some(beta.clone()));
-        assert!(both.text.starts_with(&baseline.text));
-        assert!(both.text.ends_with("Spec.cs:4: Beta uses Widget"));
-        assert_eq!(both.facts.len(), 2);
-        for suppressed in [
-            read(pair(), both.text.len() - 1, false, false),
-            read(pair(), 4096, true, false),
-            read(pair(), 4096, false, true),
-            read(Some([beta.clone(), alpha]), 4096, false, false),
-        ] {
-            assert_eq!(suppressed.text, baseline.text);
-            assert_eq!(suppressed.facts, baseline.facts);
-            assert_eq!(suppressed.second, None);
-        }
-        std::fs::write(root.path().join("Spec.cs"), "stale").unwrap();
-        assert!(
-            read(Some([String::new(), beta]), 4096, false, false)
-                .facts
-                .is_empty()
-        );
     }
 
     #[test]

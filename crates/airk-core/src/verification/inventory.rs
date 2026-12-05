@@ -68,7 +68,7 @@ impl ReferenceInventory {
             complete: true,
             ..Self::default()
         };
-        inventory.visit(value, "", None, false, 0, true);
+        inventory.visit(value, "", None, false, 0);
         inventory
     }
 
@@ -169,10 +169,6 @@ impl ReferenceInventory {
         inherited: Option<RevisionToken>,
         historical: bool,
         depth: usize,
-        // Only root reads and known native envelope/member/step results may
-        // qualify a context response. Producer evidence rows never gain this
-        // authority by coincidentally containing context-shaped attributes.
-        read_projection: bool,
     ) {
         self.visited += 1;
         if depth > 32 || self.visited > 32_768 {
@@ -182,138 +178,6 @@ impl ReferenceInventory {
         let Some(object) = value.as_object() else {
             return;
         };
-        if read_projection
-            && object.get("schema").and_then(Value::as_str)
-                == Some(crate::arbiter::context_action::CONTEXT_SCHEMA_V2)
-        {
-            let Some(records) = object.get("records").and_then(Value::as_array) else {
-                self.complete = false;
-                return;
-            };
-            if records.len() > 32 {
-                self.complete = false;
-            }
-            let mut ids = std::collections::BTreeSet::new();
-            let mut partition = None;
-            for (index, raw) in records.iter().take(32).enumerate() {
-                let Ok(record) =
-                    serde_json::from_value::<crate::arbiter::EvidenceRecord>(raw.clone())
-                else {
-                    self.complete = false;
-                    continue;
-                };
-                let scope = &record.scope;
-                let publication = &scope.publication;
-                if !ids.insert(record.id)
-                    || partition.as_ref().is_some_and(|prior| prior != scope)
-                    || self
-                        .member_index
-                        .is_some_and(|member| member != scope.index_id)
-                    || publication.collection.is_empty()
-                    || publication.collection.len() > 128
-                    || publication.incarnation != publication.token.incarnation
-                    || publication.generation != publication.token.generation
-                    || publication.revision != publication.token.revision
-                    || inherited.is_some_and(|prior| prior != publication.token)
-                    || record
-                        .canonical_result
-                        .get("publication")
-                        .is_some_and(|raw| {
-                            !matches!(
-                                serde_json::from_value::<crate::evidence::RevisionEnvelope>(raw.clone()),
-                                Ok(actual) if actual == *publication
-                            )
-                        })
-                {
-                    self.complete = false;
-                    continue;
-                }
-                partition = Some(scope.clone());
-                // Only this closed native record owns a canonical result. Neither
-                // request arguments nor role/gap prose are evidence locators.
-                self.visit(
-                    &record.canonical_result,
-                    &format!("{pointer}/records/{index}/canonical_result"),
-                    Some(publication.token),
-                    historical,
-                    depth + 1,
-                    true,
-                );
-                if self.visited > 32_768 || self.references_lower_bound > MAX_REFERENCES {
-                    self.complete = false;
-                    break;
-                }
-            }
-            return;
-        }
-        if read_projection
-            && object.get("schema").and_then(Value::as_str)
-                == Some(crate::arbiter::answer_loop::CONTEXT_SCHEMA_V3)
-        {
-            // Answer /3: one reply scope; each record is a span projection
-            // of one canonical read at that publication. Only the records
-            // carry locators; parts, needs and paragraphs cite record ids.
-            let scope = object.get("scope").and_then(|raw| {
-                serde_json::from_value::<crate::arbiter::ScopeBinding>(raw.clone()).ok()
-            });
-            let records = object.get("records").and_then(Value::as_array);
-            let (Some(scope), Some(records)) = (scope, records) else {
-                self.complete = false;
-                return;
-            };
-            let publication = &scope.publication;
-            if self
-                .member_index
-                .is_some_and(|member| member != scope.index_id)
-                || publication.collection.is_empty()
-                || publication.collection.len() > 128
-                || publication.incarnation != publication.token.incarnation
-                || publication.generation != publication.token.generation
-                || publication.revision != publication.token.revision
-                || inherited.is_some_and(|prior| prior != publication.token)
-            {
-                self.complete = false;
-                return;
-            }
-            let limit = crate::arbiter::answer_loop::MAX_CANDIDATES;
-            if records.len() > limit {
-                self.complete = false;
-            }
-            let token = publication.token.to_string();
-            for (index, record) in records.iter().take(limit).enumerate() {
-                let result = &record["canonical_result"];
-                if result
-                    .get("revision")
-                    .filter(|revision| !revision.is_null())
-                    .is_some_and(|revision| revision.as_str() != Some(token.as_str()))
-                {
-                    self.complete = false;
-                    continue;
-                }
-                // A projection's spans are its hit locators (path and content
-                // hash at the reply's publication); its location rows carry
-                // no content hash and, as in a /2 read body, are not
-                // references.
-                let spans = result.get("spans").and_then(Value::as_array);
-                for (offset, span) in spans.into_iter().flatten().enumerate() {
-                    self.visited += 1;
-                    if span.get("path").is_some() && span.get("content_hash").is_some() {
-                        self.add(
-                            span,
-                            format!("{pointer}/records/{index}/canonical_result/spans/{offset}"),
-                            "citation",
-                            Some(publication.token),
-                            historical,
-                        );
-                    }
-                }
-                if self.visited > 32_768 || self.references_lower_bound > MAX_REFERENCES {
-                    self.complete = false;
-                    break;
-                }
-            }
-            return;
-        }
         if object.get("schema").and_then(Value::as_str) == Some("airk.combined-read/1") {
             self.contains_combined = true;
             let Some(members) = object.get("members").and_then(Value::as_array) else {
@@ -351,7 +215,6 @@ impl ReferenceInventory {
                             None,
                             historical,
                             depth + 1,
-                            read_projection,
                         ),
                         Err(_) => {
                             // Preserve honest known inline locator lower bounds,
@@ -364,7 +227,6 @@ impl ReferenceInventory {
                                 None,
                                 historical,
                                 depth + 1,
-                                false,
                             );
                         }
                     }
@@ -392,7 +254,6 @@ impl ReferenceInventory {
                 inherited,
                 historical,
                 depth + 1,
-                read_projection,
             );
         }
         let previous_origin = self.member_origin.clone();
@@ -509,7 +370,7 @@ impl ReferenceInventory {
                     {
                         self.add(row, row_pointer, "file_path", publication, historical);
                     } else {
-                        self.visit(row, &row_pointer, publication, historical, depth + 1, false);
+                        self.visit(row, &row_pointer, publication, historical, depth + 1);
                     }
                     if self.visited > 32_768 || self.references_lower_bound > MAX_REFERENCES {
                         self.complete = false;
@@ -543,7 +404,6 @@ impl ReferenceInventory {
                             publication,
                             historical,
                             depth + 1,
-                            false,
                         );
                         if self.visited > 32_768 || self.references_lower_bound > MAX_REFERENCES {
                             self.complete = false;
@@ -557,7 +417,6 @@ impl ReferenceInventory {
                         publication,
                         historical,
                         depth + 1,
-                        false,
                     );
                 }
             }
@@ -571,7 +430,6 @@ impl ReferenceInventory {
                         publication,
                         historical,
                         depth + 1,
-                        read_projection,
                     );
                 }
                 if self.visited > 32_768 || self.references_lower_bound > MAX_REFERENCES {
@@ -591,33 +449,6 @@ mod tests {
 
     /// An Answer /3 reply's span projections are its locators; nothing else
     /// in the reply (needs, paragraphs, arguments) is.
-    #[test]
-    fn answer_v3_inventory_takes_projection_spans_at_the_reply_publication() {
-        let cases: Value = serde_json::from_slice(include_bytes!(
-            "../../../../fixtures/split/arbiter/answer_loop_cases.json"
-        ))
-        .unwrap();
-        let mut reply = cases["response_cases"][0]["response"].clone();
-        let token = reply["scope"]["publication"]["token"].clone();
-        let hash = "ab".repeat(32);
-        reply["records"][0]["canonical_result"] = json!({"revision":token,
-            "spans":[{"path":"src/a.rs","content_hash":hash,"start_line":1,"end_line":2,"text":"x"}],
-            "rows":[{"path":"src/b.rs","start_line":1,"end_line":1,"text":"b"}]});
-        reply["records"][1]["canonical_result"] = json!({"revision":token,"spans":[]});
-        reply["paragraphs"][0]["path"] = json!("never-a-locator.rs");
-        reply["paragraphs"][0]["content_hash"] = json!(hash);
-        let inventory = ReferenceInventory::collect(&reply);
-        assert!(inventory.complete);
-        assert_eq!(inventory.references.len(), 1);
-        assert_eq!(
-            inventory.references[0].pointer,
-            "/records/0/canonical_result/spans/0"
-        );
-        // A projection from another publication is not complete evidence.
-        reply["records"][1]["canonical_result"]["revision"] = json!("airk-r1:other");
-        assert!(!ReferenceInventory::collect(&reply).complete);
-    }
-
     #[test]
     fn combined_inventory_preserves_member_identity_and_counts_retained_evidence_once() {
         let index_id = IndexId::from_identity(crate::identity::Incarnation::from_bytes([1; 16]));
@@ -701,81 +532,6 @@ mod tests {
         );
         let source_text = json!({"facts":[{"statement":origin,"attributes":{"origin":origin}}]});
         assert!(!ReferenceInventory::collect(&source_text).contains_combined);
-    }
-
-    #[test]
-    fn joint_context_inventory_follows_only_native_records_with_exact_scope_publication() {
-        use crate::{arbiter::*, evidence::RevisionEnvelope, identity::Incarnation};
-        let token = RevisionToken {
-            incarnation: Incarnation::from_bytes([7; 16]),
-            generation: 3,
-            revision: Sha256Digest::from_bytes([8; 32]),
-        };
-        let scope = ScopeBinding {
-            installation: Sha256Digest::from_bytes([1; 32]),
-            catalog: Incarnation::from_bytes([2; 16]),
-            index_id: IndexId::from_identity(Incarnation::from_bytes([3; 16])),
-            authorization: Sha256Digest::from_bytes([4; 32]),
-            configuration_revision: 1,
-            publication: RevisionEnvelope::new("fixture".into(), token),
-        };
-        let record = EvidenceRecord {
-            id: Sha256Digest::from_bytes([9; 32]),
-            scope: scope.clone(),
-            operation: NativeRead::Search,
-            arguments: std::collections::BTreeMap::from([(
-                "path".into(),
-                json!("never-read-arguments.rs"),
-            )]),
-            role: EvidenceRole::Unknown,
-            canonical_result: json!({"publication":scope.publication,"hits":[{"citation":{
-                "path":"public/a.rs","content_hash":"a".repeat(64)}}]}),
-        };
-        let packet = json!({"schema":context_action::CONTEXT_SCHEMA_V2,"records":[record],
-            "paragraphs":[{"text":"source prose","path":"never-read-prose.rs","content_hash":"b".repeat(64)}]});
-        let inventory = ReferenceInventory::collect(&packet);
-        assert!(inventory.complete && !inventory.contains_combined);
-        assert_eq!(inventory.references.len(), 1);
-        assert_eq!(inventory.references[0].path.as_deref(), Some("public/a.rs"));
-        assert_eq!(inventory.references[0].publication, Some(token));
-        assert_eq!(
-            inventory.references[0].pointer,
-            "/records/0/canonical_result/hits/0/citation"
-        );
-        assert!(packet.pointer(&inventory.references[0].pointer).is_some());
-        let combined = json!({"schema":"airk.combined-read/1","members":[{
-            "index_id":scope.index_id,"result":packet}],
-            "publication_vector":{"members":[{"index_id":scope.index_id,"publication":scope.publication}]}});
-        let inventory = ReferenceInventory::collect(&combined);
-        assert!(inventory.complete && inventory.contains_combined);
-        assert_eq!(inventory.references.len(), 1);
-        assert_eq!(inventory.references[0].index_id, Some(scope.index_id));
-        assert_eq!(inventory.references[0].publication, Some(token));
-        assert!(combined.pointer(&inventory.references[0].pointer).is_some());
-        let mut foreign = packet.clone();
-        foreign["records"][0]["canonical_result"]["publication"]["generation"] = json!(4);
-        assert!(!ReferenceInventory::collect(&foreign).complete);
-        let mut duplicate = packet.clone();
-        duplicate["records"]
-            .as_array_mut()
-            .unwrap()
-            .push(packet["records"][0].clone());
-        assert!(!ReferenceInventory::collect(&duplicate).complete);
-        let mut malformed = packet.clone();
-        malformed["records"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("scope");
-        assert!(!ReferenceInventory::collect(&malformed).complete);
-        let mut wrong_member = combined.clone();
-        wrong_member["members"][0]["index_id"] =
-            json!(IndexId::from_identity(Incarnation::from_bytes([22; 16])));
-        assert!(!ReferenceInventory::collect(&wrong_member).complete);
-        assert!(
-            ReferenceInventory::collect(&json!({"facts":[{"statement":packet.to_string()}]}))
-                .references
-                .is_empty()
-        );
     }
 
     #[test]

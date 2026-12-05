@@ -135,8 +135,6 @@ pub struct Working {
     research_reads: ResearchReads,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
-    /// Bounded clues from the current prompt, kept in working memory only.
-    pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
@@ -777,7 +775,6 @@ impl Sessions {
             record.request_bytes = 0;
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = record.working.as_mut() {
-                working.clues = PromptClues::default();
                 working.clear_activation();
                 working.tasks.remove(&TaskKind::TestReceipt);
                 working.research_reads = ResearchReads::default();
@@ -1091,12 +1088,6 @@ impl Sessions {
                     });
                 }
             }
-        }
-    }
-
-    pub fn set_clues(&mut self, key: &SessionKey, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.clues.clone_from(clues);
         }
     }
 

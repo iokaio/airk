@@ -47,6 +47,20 @@ def service_image(owner, log):
     return owner.plain(matches[0], regular=True)
 
 
+def require_smoke_selection(owner, executable, directory, environment):
+    log = directory / "service-selection.log"
+    result = owner.run_owned(
+        [executable, "--exact", TEST, "--ignored", "--list"], directory, log, 30, environment,
+    )
+    if not owner.successful(result):
+        raise ValueError("Could not list the pinned Windows scoring smoke test")
+    with owner.plain(log, regular=True).open("rb") as source:
+        output = source.read(8193)
+    selected = [line for line in output.splitlines() if line.endswith(b": test")]
+    if len(output) > 8192 or selected != [f"{TEST}: test".encode("ascii")]:
+        raise ValueError(f"Expected exactly one ignored Windows scoring smoke test: {TEST}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-env", type=Path, required=True)
@@ -119,8 +133,10 @@ def main():
         image_record = copy_asset(owner, image, output)
         receipt["service_image"] = image_record
         receipt["runtime_dlls"] = [copy_asset(owner, path, output) for path in assets]
+        executable = output / image_record["file"]
+        require_smoke_selection(owner, executable, output, env)
         receipt["run"] = owner.run_owned(
-            [output / image_record["file"], "--exact", TEST, "--ignored", "--nocapture"],
+            [executable, "--exact", TEST, "--ignored", "--nocapture"],
             output, output / "service.log", 600,
             {**env, "ORT_LOG": "verbose", "AIRK_WB_SMOKE_EXPORT": str(args.export),
              "AIRK_WB_SMOKE_EXPORT_SHA256": args.export_sha256,

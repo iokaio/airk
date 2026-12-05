@@ -8,8 +8,7 @@ rejects Origin and permits `Sec-Fetch-Site` only when absent, `same-origin` or
 `none`. It sends `X-Frame-Options: DENY` and `Cross-Origin-Resource-Policy: same-origin`.
 The gateway
 mints the transport read-attempt context and bounds each response stream with
-its `OutputBody` (32 MiB output budget, 120 s or, for a call marked an Answer,
-Answer's ceiling).
+its `OutputBody` (32 MiB output budget and 120 s ordinary deadline).
 
 ## Public stdio
 
@@ -27,7 +26,7 @@ test exercises process stdin and stdout.
   `idle_timeout` (300 s by default) after its last message.
 - Idle expiry is this manager's lease (`expire`, `touch`), not rmcp's
   `keep_alive`, which is off: rmcp closed a session after the idle timeout
-  even while an Answer ran with no message. Each open response stream holds an
+  when a read sent no messages before that timeout. Each open response stream holds an
   `InFlight` guard. A session with one never idles out; the lease is renewed
   and restarts when the last stream ends.
 
@@ -69,60 +68,12 @@ test exercises process stdin and stdout.
 - **Evidence:** private receipts under `answer-loop\mcp-idle` (logs listed in
   `docs/arbiter/answer-loop-changes.md` entry 18).
 
-## Answer and progress after the agent catalog change (29 November 2026)
+## Supported reads and delivery
 
 The resident agent MCP endpoint admits exactly the names returned by
 `tools/list`: `find_code`, `related_code`, `airk_help`, `trail_query`, `read_work`
 and `read_document`. Other spellings and operator-only calls return
 `UNKNOWN_TOOL` before backend dispatch.
-The gateway checks that a supported read carrying a progress token completes
-with its own result and does not emit an Answer heartbeat.
-
-The operator JSON read at `POST /api/v1/tools/gather_context` returns its
-completed canonical packet. The real HTTP/1.1 connection test holds that
-read for 130 seconds. A separate delayed-stream check applies the 120-second
-ordinary bound and the widened Answer bound at both the stream and socket
-write. Native request cancellation continues to fence delivery at the socket.
-The progress reporter's token and notification ordering are checked in
-`progress::tests`. The streaming MCP behavior described below was exercised
-against the catalog in use on 22 November.
-
-## Closed gap: a live HTTPS Answer past 120 s (L2 deviation 10, 22 November 2026)
-
-- **Fault:** nothing showed that a live TLS connection keeps an Answer open
-  past 120 s to its result. Two bounds apply on that connection:
-  - the gateway's `OutputBody` stream bound;
-  - the connection fence's IO deadline, checked at every socket write.
-
-  Both are widened only after rmcp has returned the event-stream head. The
-  one end-to-end test held for 2 s, and a test on `OutputBody` alone did not
-  reach the fence. The fence also read the system clock while `OutputBody`
-  read Tokio's, so under paused time the IO deadline could not be exercised
-  at all.
-- **Change:**
-  - The fence's IO deadline now reads Tokio's clock (`http_gateway.rs`
-    `io_now`), the same clock as the stream bound it is widened and
-    tightened from. Outside paused tests this is the system monotonic
-    clock, so production behaviour is unchanged.
-  - The per-connection serve is extracted into one function
-    (`Gateway::serve_accepted`), shared by the listener and the test.
-  - Test builds of the gateway can turn rmcp's real-clock keep-alive off.
-- **Evidence:**
-  `http_gateway::tests::a_live_http_connection_keeps_an_answer_open_past_120_seconds_to_its_result`
-  (renamed from `a_live_tls_connection_…` by local trust plan C, which removed
-  TLS) covers the real per-connection serve, HTTP/1.1 over an in-memory
-  socket under paused time.
-  - The response head arrives within 1 s, so the stream bound and the IO
-    deadline are both set before the 120 s mark.
-  - An Answer held for 130 s then delivers its progress and its result
-    after at least 130 s.
-  - Every body read is bounded at 256 KiB, with a 300 s timeout.
-  - **Mutation check:** with the fence widening
-    (`ConnectionFence::widen_output_deadline`) disabled, the test fails with
-    "error reading a body from connection". So it depends on the IO deadline
-    as well as on the stream bound.
-  - A search is no control for this test. Without progress, rmcp sends a
-    search's head only with its result, so the search's stream bound starts
-    at that point.
-  - Receipts: `answer-loop\L2b` (`nextest-g2-live`,
-    `nextest-g3-mutation-no-fence-widen`). The change log is entry 18.
+Read context retains the original deadline and cancellation state through
+stream and socket writes. Native service liveness and source-delivery
+authority are checked at each applicable write.

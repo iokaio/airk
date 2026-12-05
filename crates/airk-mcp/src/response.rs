@@ -5,7 +5,6 @@ use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub mod brief;
 #[cfg(test)]
 mod identity_tests;
 mod open_status;
@@ -14,26 +13,15 @@ pub use open_status::OpenStatusSession;
 mod open_status_tests;
 use std::sync::Mutex;
 
-/// The rendered reply ceiling of one tool call: Answer /3's
-/// `MAX_ANSWER_RESPONSE_BYTES` (131,072) for Answer, `MAX_RESPONSE_BYTES`
-/// (65,536) for every other tool.
-pub fn reply_limit(operation: airk_core::usage::UsageOperation) -> usize {
-    if operation == airk_core::usage::UsageOperation::Answer {
-        airk_core::arbiter::answer_loop::MAX_ANSWER_RESPONSE_BYTES
-    } else {
-        airk_core::MAX_RESPONSE_BYTES
-    }
-}
-
 /// The scoped reply ceiling of one materialized result. A Parse result follows
 /// its own validated plan output allowance (`plan.output.max_bytes`, which
 /// plan validation bounds by `workbench::MAX_OUTPUT_BYTES`), never below the
-/// ordinary 65,536-byte frame. Every other operation keeps [`reply_limit`].
+/// ordinary 65,536-byte frame, which also bounds every other operation.
 pub fn reply_limit_for(
     operation: airk_core::usage::UsageOperation,
     logical: Option<&Value>,
 ) -> usize {
-    let ordinary = reply_limit(operation);
+    let ordinary = airk_core::MAX_RESPONSE_BYTES;
     if operation != airk_core::usage::UsageOperation::Parse {
         return ordinary;
     }
@@ -206,16 +194,6 @@ fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToo
     if let Some(typed) = error.downcast_ref::<airk_core::agent_assist::tools::AgentToolError>() {
         return Some(rmcp::model::CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(typed.body().to_string()),
-        ]));
-    }
-    if let Some(stale) = error.downcast_ref::<airk_kernel::arbiter::JointPostExecutionStale>() {
-        return Some(rmcp::model::CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(stale.receipt().to_string()),
-        ]));
-    }
-    if let Some(stale) = error.downcast_ref::<airk_kernel::arbiter::AnswerPostExecutionStale>() {
-        return Some(rmcp::model::CallToolResult::error(vec![
-            rmcp::model::ContentBlock::text(stale.receipt().to_string()),
         ]));
     }
     if let Some(advanced) = error.downcast_ref::<airk_core::scoped_reads::PublicationAdvanced>() {
@@ -528,21 +506,6 @@ impl Session {
         terse_envelope(object);
     }
 
-    /// [`Self::display`], then, for a terse Answer reply, its brief
-    /// ([`brief`]). Full mode and every other tool keep `display` alone.
-    pub(crate) fn display_for(
-        &self,
-        value: &mut Value,
-        mode: ResponseMode,
-        include_status: bool,
-        operation: airk_core::usage::UsageOperation,
-    ) {
-        self.display(value, mode, include_status);
-        if mode == ResponseMode::Terse && operation == airk_core::usage::UsageOperation::Answer {
-            brief::project(value);
-        }
-    }
-
     fn status(&self, object: &mut Map<String, Value>, explicit: bool) {
         // Binding a status digest to the collection/incarnation prevents a new
         // project or rebuild from inheriting another observation's omission.
@@ -646,16 +609,8 @@ pub(crate) fn terse_envelope(object: &mut Map<String, Value>) {
     if diagnostic_execution(object) || object.contains_key("adapters") {
         return;
     }
-    // Native delivery facts retain their canonical revision identity through
-    // the outer write fence. An invalid fact must also survive for that owner
-    // to refuse it, rather than disappearing in a display transformation.
-    let retain_revision =
-        airk_core::combined_context::context_delivery_bindings(&Value::Object(object.clone()))
-            .map_or(true, |bindings| !bindings.is_empty());
-    if !retain_revision {
-        object.remove("generation");
-        publication_once(object);
-    }
+    object.remove("generation");
+    publication_once(object);
     if let Some(indexing) = object.get_mut("indexing").and_then(Value::as_object_mut) {
         // The selected indexing level remains; its static explanation is in
         // capabilities/Full. Do not erase arbitrary failure or coverage fields.
@@ -784,14 +739,10 @@ mod tests {
             reply_limit_for(UsageOperation::Parse, Some(&serde_json::json!({}))),
             65_536
         );
-        // Ordinary reads and Answer keep their own ceilings whatever they carry.
+        // Ordinary reads retain their ceiling even when they contain a plan field.
         for operation in [UsageOperation::Search, UsageOperation::CodeFacts] {
             assert_eq!(reply_limit_for(operation, Some(&plan(262_144))), 65_536);
         }
-        assert_eq!(
-            reply_limit_for(UsageOperation::Answer, Some(&plan(524_288))),
-            131_072
-        );
         assert_eq!(airk_core::service::query_reply_frame("airk_search"), 65_536);
         for tool in ["airk_parse", "parse"] {
             assert_eq!(

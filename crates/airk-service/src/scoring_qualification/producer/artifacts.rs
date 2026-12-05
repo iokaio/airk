@@ -563,7 +563,7 @@ fn primary_part(url: &str) -> bool {
     url.starts_with("https://huggingface.co/iokaio/airk-arbiter-models/resolve/")
         && matches!(
             airk_core::workbench_scoring::download_origin(url),
-            Ok(airk_core::arbiter::DownloadOrigin::HuggingFace)
+            Ok(airk_core::workbench_scoring::DownloadOrigin::HuggingFace)
         )
 }
 
@@ -571,7 +571,7 @@ fn release_part(url: &str, release: &str) -> bool {
     url.starts_with(release)
         && matches!(
             airk_core::workbench_scoring::download_origin(url),
-            Ok(airk_core::arbiter::DownloadOrigin::GitHubRelease)
+            Ok(airk_core::workbench_scoring::DownloadOrigin::GitHubRelease)
         )
 }
 

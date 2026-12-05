@@ -292,7 +292,6 @@ struct Outcome {
     resolved: Option<settings::Resolved>,
     /// In shadow mode, the text that would have been added.
     shadowed: Option<String>,
-    ranking: Vec<Value>,
 }
 
 impl Outcome {
@@ -301,7 +300,6 @@ impl Outcome {
             reply,
             resolved: None,
             shadowed: None,
-            ranking: Vec::new(),
         }
     }
 }
@@ -337,15 +335,6 @@ fn trace(
         "digest": resolved.digest,
         "label": resolved.settings.trace_label,
     });
-    if !outcome.ranking.is_empty() {
-        let mut ranking = outcome.ranking.clone();
-        if added.is_none() {
-            for item in &mut ranking {
-                item["selected"] = Value::Null;
-            }
-        }
-        record["ranking"] = Value::Array(ranking);
-    }
     if level == "full"
         && let Some(text) = added
     {
@@ -673,7 +662,6 @@ async fn answer(
             reply,
             resolved: Some(first.clone()),
             shadowed: None,
-            ranking: Vec::new(),
         })
     };
     if !event_enabled(&s, &event.event) {
@@ -692,9 +680,7 @@ async fn answer(
                     tasks: Vec::new(),
                 },
             ) != PromptFinish::Stale
-            {
-                hooks.sessions.set_clues(&key, &Default::default());
-            }
+            {}
         }
         return plain(HookReply::nothing(HookReason::Disabled));
     }
@@ -1074,9 +1060,6 @@ async fn answer(
                         hooks.sessions.set_diagnose_root(&key, root, clues);
                     }
                 }
-                if prompt_folder.is_some() && s.prompt_ranking != "off" {
-                    hooks.sessions.set_clues(&key, clues);
-                }
                 if s.prompt_use_names {
                     hooks.sessions.note_names(&policy, &key, names);
                 }
@@ -1149,8 +1132,6 @@ async fn answer(
         s: &s,
         profile: event.profile.clone(),
         wording: Wording::of(&s),
-        model: model_allowed(state, &s),
-        ranking: std::sync::Mutex::new(Vec::new()),
         ticket,
     };
     let receipt_deadline = started + std::time::Duration::from_millis(s.deadline_after_tool_ms);
@@ -1314,21 +1295,18 @@ async fn answer(
         _ => HookReply::nothing(HookReason::Observed),
     };
     failure_link::shadow_ordinary(&cx, failure, &reply);
-    let ranking = cx.ranking.into_inner().unwrap_or_default();
     // Shadow mode: everything was decided and recorded, but nothing reaches the session.
     if s.shadow && reply.reason == HookReason::Added {
         return Ok(Outcome {
             shadowed: reply.add,
             reply: HookReply::nothing(HookReason::Shadow),
             resolved: Some(resolved),
-            ranking,
         });
     }
     Ok(Outcome {
         reply,
         resolved: Some(resolved),
         shadowed: None,
-        ranking,
     })
 }
 
@@ -1354,20 +1332,8 @@ struct Context<'a> {
     s: &'a AssistSettings,
     profile: Option<String>,
     wording: Wording,
-    /// Whether a hook may use the local model now (`model.hook`, `model.hooksOnCpu`, `model.hooksYield`).
-    model: bool,
-    ranking: std::sync::Mutex<Vec<Value>>,
     /// The session turn at this event's admission, for a post-tool event (decision A16).
     ticket: Option<airk_core::agent_assist::session::Ticket>,
-}
-
-/// `model.hook`, then the Arbiter's own gate: busy or CPU-only stages are skipped as the settings say.
-fn model_allowed(state: &Arc<State>, s: &AssistSettings) -> bool {
-    s.model_hook
-        && state
-            .arbiter
-            .as_ref()
-            .is_some_and(|owner| owner.hook_model_gate(s.model_hooks_on_cpu, s.model_hooks_yield))
 }
 
 /// Paths inside the working tree, relative to its top, which is also their indexed path.
@@ -1419,7 +1385,7 @@ fn covering_read(cx: &Context<'_>, relative: &str) -> (&'static str, Map<String,
     if let Some(profile) = &cx.profile {
         arguments.insert("assist_profile".into(), json!(profile));
     }
-    arguments.insert("assist_hook".into(), json!(cx.model));
+    arguments.insert("assist_hook".into(), json!(true));
     ("airk_covering_tests", arguments)
 }
 
@@ -1539,11 +1505,7 @@ async fn after_tool(
                     .is_some_and(|record| record.expired)
             };
             let deadline = tokio::time::Instant::now()
-                + std::time::Duration::from_millis(if cx.model {
-                    s.deadline_after_tool_model_ms
-                } else {
-                    s.deadline_after_tool_ms
-                });
+                + std::time::Duration::from_millis(s.deadline_after_tool_ms);
             // A completed read of a generated file: its maintained owner, before the first edit
             // (decision A16). It shares this event's after-tool window with what follows; only an
             // addition or the end of the window stops the ordinary path.

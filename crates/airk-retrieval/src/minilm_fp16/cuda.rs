@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{BatchInputs, MiniLmCudaModel, placement, pool};
-use crate::arbiter::runtime::cuda::{
-    CudaDevice, CudaRuntime, PlacementObservation, process_poisoned,
-};
+use crate::cuda::{CudaDevice, CudaRuntime, PlacementObservation, process_poisoned};
 use airk_core::identity::Sha256Digest;
 use anyhow::{Context, Result, ensure};
 use ort::{

@@ -283,5 +283,5 @@ Receipts are in the private campaign folder under `passes/06-gate-lg/`
 agreement and outcome files, `performance.json`) and
 `sessions/06-gate-lg/`; the detail report lists their SHA-256 digests. The
 commands that reproduce the series are in the
-[harness README](../../../scripts/arbiter-answer-eval/README.md), "The loop:
+harness README (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`), "The loop:
 gates (LG) and the new baseline (L7)".

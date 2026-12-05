@@ -243,13 +243,13 @@ the actual writer's checks, with refusal coverage retained separately.
 ## Codex tool timeout (final plan 12.4, step L2, 22 November 2026)
 
 Codex cuts a tool call off after 60 s by default (`tool_timeout_sec`). A
-connected Codex table carries `tool_timeout_sec = 605` after its `url`
+connected Codex table carries `tool_timeout_sec = 125` after its `url`
 (Answer's 600 s plus 5 s for delivery, `CODEX_TOOL_TIMEOUT_SEC`). Repair sets
 it when the entry has none or a smaller value, and keeps a larger one the user
 chose. `agents repair` also selects an otherwise healthy (`Class::Ok`) Codex
-entry whose timeout is missing or below 605 (`codex_timeout_short`), edits only
-that field, and reports `"toolTimeoutSec": 605` on its action; entries that are
-healthy and already at 605 or more see no edit attempt. The shared
+entry whose timeout is missing or below 125 (`codex_timeout_short`), edits only
+that field, and reports `"toolTimeoutSec": 125` on its action; entries that are
+healthy and already at 125 or more see no edit attempt. The shared
 `fixtures/split/agents/config_cases.json` connect and repair expectations
 include it; recognition and removal are unchanged.
 

@@ -13,21 +13,6 @@ use ort::{
 #[cfg(target_os = "macos")]
 #[path = "onnx_macos.rs"]
 mod process_environment;
-#[cfg(target_os = "macos")]
-pub(crate) use process_environment::SessionLease as SessionEnvironmentLease;
-#[cfg(not(target_os = "macos"))]
-pub(crate) struct SessionEnvironmentLease;
-
-pub(crate) fn acquire_session_environment() -> Result<SessionEnvironmentLease> {
-    #[cfg(target_os = "macos")]
-    {
-        process_environment::SessionLease::acquire()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(SessionEnvironmentLease)
-    }
-}
 use std::{path::Path, sync::Mutex};
 use tokenizers::{Encoding, PostProcessor, Tokenizer, TruncationDirection};
 
@@ -535,16 +520,13 @@ fn new_session(bytes: &[u8], manifest: &OnnxManifest) -> Result<Session> {
 }
 
 /// Initialize the engine linked into the authenticated service image. No
-/// ambient search path or external ORT image is read. Optional G5 math settings
-/// are observed before initialization; this path never changes the environment.
+/// ambient search path or external ORT image is read.
 pub(crate) fn initialize_runtime() -> Result<()> {
     crate::native_inference::require_service_compute()?;
     static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
     READY
         .get_or_init(|| {
             (|| -> Result<()> {
-                #[cfg(feature = "gpu-cuda")]
-                crate::arbiter::runtime::cuda::capture_at_runtime_init();
                 // SAFETY: the pinned static ONNX Runtime API base and its version
                 // string have process lifetime. Neither call creates an OrtEnv.
                 let version = unsafe {

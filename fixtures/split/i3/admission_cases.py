@@ -574,8 +574,6 @@ NEVER = [
     {"item": "workbench_scoring_owner", "methods": [
         f"WorkbenchScoring.{action}" for action in ("Provision", "Import", "Cancel", "Recover", "Remove")],
      "reason": "Workbench scoring acquisition and cache changes require the private owner channel."},
-    {"item": "native_arbiter_scope", "methods": ["Arbiter", "ArbiterDeviceRead", "ArbiterApplication", "ArbiterNextRead", "ArbiterContextAction", "ArbiterFocusApplication", "ArbiterFocusRank", "ArbiterResidentFocusRank", "ArbiterImportDevice"],
-     "reason": "Legacy Arbiter management and native evaluation are owner-pipe internal."},
     {"item": "bearer_credentials", "methods": [],
      "reason": "Bearer tokens and credential files never leave the owner plane."},
     {"item": "connection_grants", "methods": ["Connect", "ConnectScoped"], "reason": "Raw ConnectionGrant."},

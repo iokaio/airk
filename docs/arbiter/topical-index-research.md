@@ -5,7 +5,7 @@ describes is authorized ("Let's build the prototype of the topical index and
 real-time reads"). Nothing here changes the product until a decision at one
 of the gates below.
 
-[Governing strategy](retrieval-strategy-combined.md#strategy-from-27-november-2026) · [Ledger](../simplify/one-process-ledger.md) · [Evaluation tooling](../../scripts/arbiter-answer-eval/README.md)
+[Governing strategy](retrieval-strategy-combined.md#strategy-from-27-november-2026) · [Ledger](../simplify/one-process-ledger.md) · Evaluation tooling (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`)
 
 ## Proposed amendment for review on 28 November 2026
 

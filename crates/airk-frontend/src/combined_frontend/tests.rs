@@ -548,9 +548,7 @@ fn selection_fixture() -> Backend<SelectionScope> {
             issue: Arc::new(
                 |_: &SelectionScopeRef,
                  _: Sha256Digest,
-                 _: Sha256Digest,
-                 _: &[airk_core::combined_context::ContextDeliveryBinding],
-                 _: Option<&airk_mcp::read_attempt::ReadAttemptContext>|
+                 _: Sha256Digest|
                  -> Result<CombinedDeliveryReceipt> {
                     Err(ScopeReadRefused.into())
                 },
@@ -681,9 +679,7 @@ fn open_fixture() -> Backend<OpenScope> {
             issue: Arc::new(
                 |_: &SelectionScopeRef,
                  _: Sha256Digest,
-                 _: Sha256Digest,
-                 _: &[airk_core::combined_context::ContextDeliveryBinding],
-                 _: Option<&airk_mcp::read_attempt::ReadAttemptContext>|
+                 _: Sha256Digest|
                  -> Result<CombinedDeliveryReceipt> {
                     Err(ScopeReadRefused.into())
                 },
@@ -890,7 +886,7 @@ async fn unflagged_index_page_matches_the_base_bytes() -> Result<()> {
         index_ids: indexes.clone(),
     };
     backend.selection.selection_ref.catalog_revision = revision;
-    backend.selection.issue = Arc::new(move |scope, identity, result_digest, _, _| {
+    backend.selection.issue = Arc::new(move |scope, identity, result_digest| {
         Ok(CombinedDeliveryReceipt {
             schema: 1,
             service_instance: scope.service_instance,
@@ -1122,11 +1118,8 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     Ok(())
 }
 
-/// Change-log entry 67: a member projection refused because a newer
-/// publication replaced the member's is told apart from other failures, as
-/// the native read renders it; read-only work is read again, model work is
-/// the nonreplayable `publication_advanced`, and a publication still moving
-/// is the retryable `publication_busy`.
+/// Distinguish a moving member publication from scope refusal and unrelated
+/// failures. An ordinary read can retry under the same authority.
 #[test]
 fn moved_member_publication_is_classified_by_its_typed_native_receipt() -> Result<()> {
     let moved = anyhow::anyhow!("a newer publication replaced the expected one")
@@ -1143,13 +1136,6 @@ fn moved_member_publication_is_classified_by_its_typed_native_receipt() -> Resul
     assert!(!projection_publication_moved(&untyped), "{untyped}");
 
     let search = native_envelope(json!({"hits":[],"publication":{"token":"t"}}));
-    assert!(!member_spent_model_work(&search));
-
-    let advanced = canonical_body(&publication_advanced_failure(&search));
-    assert_eq!(advanced["error"]["code"], "publication_advanced");
-    assert_eq!(advanced["error"]["retryable"], false);
-    assert_eq!(advanced["error"]["query_replay_safe"], false);
-    assert!(advanced["error"].get("action").is_none());
     let busy = canonical_body(&publication_busy_failure(&search));
     assert_eq!(busy["error"]["code"], "publication_busy");
     assert_eq!(busy["error"]["retryable"], true);

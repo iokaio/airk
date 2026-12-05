@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Pure native read-retry validation shared by every host consumer.
  * Importing this module opens no transport and performs no startup work. */
-import { READ_OPERATION_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_OPERATION_DEADLINE_MS } from './generated/readBudget';
 import { isDeepStrictEqual } from 'node:util';
 import type { WindowSelection } from './generated/i2';
 

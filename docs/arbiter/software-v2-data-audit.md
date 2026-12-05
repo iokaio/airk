@@ -396,7 +396,7 @@ measures the 8,192-token stratum against the original remaining budgets
 and retains all refusals. Human reviewers adjudicate complete evidence
 sets without precision or output identities. The 98% decision still
 needs a powered, clustered paired comparison on admitted inputs.
-[Native visibility and collector requirements](../../scripts/arbiter/analysis/public_source_admission/README.md#context-fp16-confirmation-source-censuses)
+Native visibility and collector requirements (`git show 609d3ae1e:scripts/arbiter/analysis/public_source_admission/README.md`)
 
 ### Source validation results for the confirmation candidate pools
 
@@ -690,7 +690,7 @@ Private inventory digest
 
 ### Delivered evidence on the exposed DEV_Q002 pilot
 
-The static-512 pilot returned 24 hits in six records. One hit cited the publisher's gold document (lines 1–27). Its delivered excerpt covered bytes [0,749), overlapping 43 of the 154 required bytes [706,860). The exact-span rubric therefore records incomplete evidence on this Answer. This observation concerns the original width-selection pilot only. It supplies no held-out or paired estimate for the revised Focus profile.
+The static-512 pilot returned 24 hits in six records. One hit cited the publisher's gold document (lines 1–27). Its delivered excerpt covered bytes 0,749), overlapping 43 of the 154 required bytes [706,860). The exact-span rubric therefore records incomplete evidence on this Answer. This observation concerns the original width-selection pilot only. It supplies no held-out or paired estimate for the revised Focus profile.
 
 On the exposed static-1024 DEV_Q002 run, Focus forwarded and the native compiler admitted a Context input. The Answer returned 20 hits in five records. It again delivered only [0,749) of the publisher document, covering the same 43 of 154 required bytes. This run observed the Context input before a forward. Increasing Focus width resolved the admission failure on this case; the delivered evidence remained incomplete. Receipt f43aa0c9f1ec6b870de18dd1b6f09f000536b9f368cb123eb55d26ee2c619565.
 
@@ -730,8 +730,8 @@ The retained TRAIN fence excluded these three issue IDs from its 450 original ca
 | `googlecontainertools__jib-2688` | `7b36544eca5e72aba689760118b98419ef4dd179` | The two positive files have Apache headers. The 1,022-blob tree (7,275,989 bytes) contains third-party Gradle wrapper JARs across examples. Full-source bytes and applicable third-party notices remain to be verified. |
 | `angular__angular-37561` | `f7997256fc23e202e08df39997afd360d202f9f1` | Two positive files passed a file-header, package and root MIT review. The 9,064-blob tree (64,935,082 bytes) includes a separately licensed Bazel protobuf source. Full-source bytes and their governing notices remain to be verified. |
 
-The single fixed-revision public Rayon download has SHA-256 `6a6cea18c3cc94ef8479f555e4cb5a35dea2306b6ffa6f22a2461a35d72392d0`. The complete private blob inventory and rights-review signals have SHA-256 `dffbfec80e3a1bf7d34597d90b3439e0be0e4b37f9400925bb47490ec1e808a0`. No new complete native menu, confirmation outcome or review packet was issued. [Rayon source check](../../scripts/arbiter/analysis/public_source_admission/audit_contextbench_rayon_source.py)
+The single fixed-revision public Rayon download has SHA-256 `6a6cea18c3cc94ef8479f555e4cb5a35dea2306b6ffa6f22a2461a35d72392d0`. The complete private blob inventory and rights-review signals have SHA-256 `dffbfec80e3a1bf7d34597d90b3439e0be0e4b37f9400925bb47490ec1e808a0`. No new complete native menu, confirmation outcome or review packet was issued. [Rayon source check (`git show 609d3ae1e:scripts/arbiter/analysis/public_source_admission/audit_contextbench_rayon_source.py`)
 
 ### Replacement repository source screen, 20 November 2026
 
-The retained publisher shards contain commit links for all 50 selected repository cases and nine reserves. Across all 59, the tree URL identifies the same base commit independently resolved in the original screen. For the 35 selected cases whose bases were dated later, the retained ancestry evidence connects each base to its merge. None of the 35 recorded merge IDs appears in its case's publisher commit list. These locators supply neither file-level state at the judgment point nor an independent judgment identifying acceptable supporting spans. The screen added zero cases to the eligible confirmation roster. The 24 ambiguous AWS cases remain excluded, and the 98% paired Answer comparison remains unmeasured. [Publisher commit check and reproduction](../../scripts/arbiter/analysis/public_source_admission/README.md)
+The retained publisher shards contain commit links for all 50 selected repository cases and nine reserves. Across all 59, the tree URL identifies the same base commit independently resolved in the original screen. For the 35 selected cases whose bases were dated later, the retained ancestry evidence connects each base to its merge. None of the 35 recorded merge IDs appears in its case's publisher commit list. These locators supply neither file-level state at the judgment point nor an independent judgment identifying acceptable supporting spans. The screen added zero cases to the eligible confirmation roster. The 24 ambiguous AWS cases remain excluded, and the 98% paired Answer comparison remains unmeasured. Publisher commit check and reproduction (`git show 609d3ae1e:scripts/arbiter/analysis/public_source_admission/README.md`)

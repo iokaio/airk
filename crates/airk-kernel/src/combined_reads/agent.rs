@@ -74,7 +74,6 @@ pub fn compose_agent(
         request,
         members,
         false,
-        None,
         Some(AgentComposition { operation, reads }),
     )
 }

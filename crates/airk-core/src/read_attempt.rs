@@ -4,21 +4,17 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// The read attempt of every tool except Answer: the 120 s operation plus 5 s
-/// for delivery. Transports mint at most this for a non-Answer tool.
-pub const MAX_READ_BUDGET: Duration = Duration::from_secs(125);
-/// The original operation deadline, including scope admission, for an exact document read.
+/// Time the native read owns before transport delivery.
+pub const READ_OPERATION_BUDGET: Duration = Duration::from_secs(120);
+/// Time reserved for delivery of the completed result.
+pub const READ_DELIVERY_OVERHEAD: Duration = Duration::from_secs(5);
+/// Upper allowance for an ordinary native read and its delivery.
+pub const MAX_READ_BUDGET: Duration = READ_OPERATION_BUDGET.saturating_add(READ_DELIVERY_OVERHEAD);
+/// The complete allowance for an exact document read.
 pub const DOCUMENT_READ_BUDGET: Duration = Duration::from_secs(5);
-/// Answer /3's operation ceiling (`arbiter::answer_loop::MAX_DEADLINE_MS`).
-pub const MAX_ANSWER_DEADLINE: Duration =
-    Duration::from_millis(crate::arbiter::answer_loop::MAX_DEADLINE_MS);
-/// Answer's read attempt: its 600 s operation ceiling plus the same 5 s for
-/// delivery that [`MAX_READ_BUDGET`] keeps over 120 s (final plan 12.4).
-pub const MAX_ANSWER_READ_BUDGET: Duration =
-    Duration::from_millis(crate::arbiter::answer_loop::MAX_DEADLINE_MS + 5_000);
-/// The Arbiter IPC remaining-time ceiling of Answer-only methods (Context
-/// actions and the loop's card scoring). Focus methods keep 120,000 ms.
-pub const MAX_ANSWER_ARBITER_REMAINING_MS: u64 = crate::arbiter::answer_loop::MAX_DEADLINE_MS;
+
+#[cfg(test)]
+mod budget_cases;
 
 /// The native read allowance for a tool. An exact document read has its own deadline.
 pub fn read_budget_for_tool(tool: &str) -> Duration {

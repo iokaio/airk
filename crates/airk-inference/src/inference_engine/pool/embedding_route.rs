@@ -82,7 +82,7 @@ mod cuda {
     use airk_core::identity::Sha256Digest;
     use airk_core::model_objects::ModelAssetName;
     use airk_retrieval::{
-        arbiter::runtime::cuda::process_poisoned,
+        cuda::process_poisoned,
         embedding_batch::{MAX_BATCH_CHUNKS, MAX_INFERENCE_WORKERS, pooled_model_bytes},
         embedding_worker::ModelLocation,
         minilm_fp16::{CudaBatchFailure, MiniLmCudaModel, MiniLmCudaSession},

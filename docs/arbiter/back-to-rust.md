@@ -3200,7 +3200,7 @@ Costs no agent credits. Its steps may start while Gecko runs.
 | 4.3 | Optional reranking with the local model, only when it is resident and the candidate set is large enough for order to matter; ordered by rule otherwise | `agent_assist`, through `NativeController` |
 | 4.4 | After a search or a read on tracing work, the after-tool hook offers two to four related locations, sparingly | Session module |
 | 4.5 | `MCP_TOOLS` becomes the two tools; pins, fixtures, help content, schemas, TypeScript types and the Explorer catalog are regenerated; the agent manual and skill text leave the agent path | `airk-core/src/tool_names.rs` and the generated outputs of 10.2 |
-| 4.6 | Measure cold and cached tokens for the two read definitions, `airk_help`, the three-tool catalog and each injection under the [measurement protocol](../../scripts/arbiter-answer-eval/surface_token_measurement.md) | Study harness |
+| 4.6 | Measure cold and cached tokens for the two read definitions, `airk_help`, the three-tool catalog and each injection under the measurement protocol (`git show 609d3ae1e:scripts/arbiter-answer-eval/surface_token_measurement.md`) | Study harness |
 
 - **Contract decisions first:** `airk.agent.find/1` and
   `airk.agent.related/1`, with their time limits and typed errors, in the

@@ -44,7 +44,7 @@ TOOLS = {"airk_" + name for name in (
 # The one mapping between native and public MCP tool names (completion plan decision 12, 26 November
 # 2026), read from the Rust-emitted table through the evaluation harness module.
 _TOOL_NAMES_SPEC = importlib.util.spec_from_file_location(
-    "airk_tool_names", Path(__file__).resolve().parent / "arbiter-answer-eval" / "tool_names.py")
+    "airk_tool_names", Path(__file__).resolve().parent / "tool_names.py")
 tool_names = importlib.util.module_from_spec(_TOOL_NAMES_SPEC)
 _TOOL_NAMES_SPEC.loader.exec_module(tool_names)
 
@@ -1396,7 +1396,7 @@ class Fixture:
                     fields["type"] = "http"
                 if self.named_index_scope and row["client"] == "codex":
                     # Core's manual entry allows 600 s for Answer plus 5 s for delivery.
-                    fields["tool_timeout_sec"] = 605
+                    fields["tool_timeout_sec"] = 125
                     timeout = value.get(container, {}).get("airk", {}).get("tool_timeout_sec")
                     assert type(timeout) is int, "Native manual text differs from token-free endpoint entry"
                 assert value == {container: {"airk": fields}}, "Native manual text differs from token-free endpoint entry"

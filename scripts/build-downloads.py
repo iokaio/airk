@@ -44,9 +44,6 @@ _spec.loader.exec_module(help_site)
 _spec = importlib.util.spec_from_file_location("publication_contract", ROOT / "scripts/publication-contract.py")
 publication = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publication)
-_spec = importlib.util.spec_from_file_location("optional_publication", ROOT / "scripts/optional-publication.py")
-optional = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(optional)
 RECORD_FILES = {"release.json", "release-notes.md", "SHA256SUMS"}
 RECORD_BYTES = 1 << 20
 
@@ -82,9 +79,6 @@ def split_metadata(release, tag, version, published, record):
     """The exact split catalog (split_receipts.release_assets), verified against release.json."""
     channel = "preview" if release["prerelease"] else "stable"
     expected = publication.release_assets(version, channel) | RECORD_FILES
-    owner = optional.projection(tag) if optional.current(version) else None
-    if owner is not None:
-        expected |= set(owner["assets"])
     assets = release["assets"]
     names = {asset["name"] for asset in assets}
     if names != expected or len(names) != len(assets):
@@ -96,16 +90,12 @@ def split_metadata(release, tag, version, published, record):
             raise ValueError(f"{tag}: release.json differs from its published digest")
         document = json.loads(record)
         published_assets = document.get("assets") if isinstance(document, dict) else None
-        if (not isinstance(document, dict) or document.get("schema") != (optional.RELEASE if owner is not None else publication.RELEASE if publication.current(version, channel) else "airk-github-release/1") or document.get("tag") != tag
+        if (not isinstance(document, dict) or document.get("schema") != (publication.RELEASE if publication.current(version, channel) else "airk-github-release/1") or document.get("tag") != tag
                 or document.get("package_version") != version or document.get("channel") != channel
                 or not isinstance(published_assets, dict) or set(published_assets) != expected - RECORD_FILES
                 or any(by_name[name]["digest"] != "sha256:" + str(value) for name, value in published_assets.items())):
             raise ValueError(f"{tag}: published assets differ from the release build record")
-        if owner is not None:
-            optional.validate_release(document, owner)
-            if any(by_name[name]["size"] != asset["bytes"] for name, asset in owner["assets"].items()):
-                raise ValueError(f"{tag}: optional published part size differs from native pins")
-        elif publication.current(version, channel):
+        if publication.current(version, channel):
             publication.validate_release(document)
         verified = True
     installers = {}
@@ -119,9 +109,7 @@ def split_metadata(release, tag, version, published, record):
     extension = {"url": by_name[vsix]["browser_download_url"],
                  "manifest": by_name[vsix + "-manifest.json"]["browser_download_url"]} if verified else None
     return {"tag": tag, "version": version, "published": published, "installers": installers,
-            "channel": channel, "verified": verified, "extension": extension,
-            "optional_models": {name: {"url": by_name[name]["browser_download_url"], "bytes": asset["bytes"], "sha256": asset["sha256"]}
-                                for name, asset in owner["assets"].items()} if owner is not None and verified else {}}
+            "channel": channel, "verified": verified, "extension": extension}
 
 
 def published_record(release):
@@ -201,9 +189,6 @@ def render_split(record):
         vsix = '<span class="button unavailable-download" aria-disabled="true">Extension not verified</span>'
     date = record["published"].date().isoformat()
     note = ("Preview builds are for early testing. " if channel == "preview" else "")
-    optional_links = ''.join(f'<li><a href="{escape(asset["url"], quote=True)}">{escape(name)}</a> · {asset["bytes"]:,} bytes · SHA-256 <code>{escape(asset["sha256"])}</code></li>'
-                             for name, asset in sorted(record.get("optional_models", {}).items()))
-    optional_section = ('<details><summary>Optional local model assets</summary><p>Choose and provision optional models in AIRK. Native compiled catalog pins validate every part and the complete model; these downloads do not activate a model.</p><ul>' + optional_links + '</ul></details>') if optional_links else ''
     return f"""<section class="release-block" aria-labelledby="{channel}-title">
         <div class="release-heading">
           <h3 id="{channel}-title"><span class="badge {channel}">{channel.capitalize()}</span> {tag}</h3>
@@ -217,7 +202,7 @@ def render_split(record):
             <p class="installer-signing">One universal VSIX with no native code; it connects to the AIRK Service from step 1.</p>
             {vsix}
           </article></div>
-        {optional_section}
+
         <div class="release-links">
           <a href="{GITHUB}/releases/tag/{tag}">Release notes ↗</a>
           <a href="{base}/SHA256SUMS">SHA-256 checksums ↓</a>

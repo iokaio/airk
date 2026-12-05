@@ -100,45 +100,19 @@ to the launch. These checks compile only for Windows debug builds with
 
 ## Stop and upgrade wait
 
-The stop runs its stages in this order, each at its own bound
+Shutdown stops scoring acquisition and closes the scoring runtime before
+draining service connections. The native drain has these stages
 (`stop_budget.rs`):
-1. With `local-inference`, the arbiter's shared shutdown cutoff of 30 s from
-   the start of the stop (`ARBITER_SHUTDOWN`). The next two stages run
-   inside it.
-2. Ingress stops, and the connection drain waits up to 10 s
-   (`CONNECTION_DRAIN`).
-3. The selection revoke waits up to 5 s (`SELECTION_REVOKE`).
-4. Dropping the state drops the supervisor. Its actor notices within one
-   250 ms turn and asks every in-process owner to stop at once. An owner that
-   has not exited by the supervisor's 10 s grace plus 20 s drain is
-   quarantined; the owners are polled every 100 ms.
 
-The worst case is therefore about 60.25 s with the arbiter, and 45.25 s
-without it. `airk service stop|restart` (`airkctl::lifecycle::EXIT`) and
-the setup drain (`setup_role::effects::EXIT`) wait 90 s for the process to
-exit, the worst case with a 29 s margin. Both waits are the same constant
-value.
+1. Stop ingress and give open connections up to 10 s to drain.
+2. Wait up to 5 s for the selection owner to revoke ended grants.
+3. Drop the supervisor. Its actor notices within 250 ms and asks in-process
+   owners to stop together. It polls them every 100 ms, with a 10 s grace
+   and a 20 s drain before quarantine.
 
-**Closed gap (L2 M3, 22 November 2026, branch `loop/l2b-2`).**
-- **Fault:** both waiters gave up after 60 s. A stop that stayed within every
-  one of its own bounds could still be reported as `lifecycle_exit_unobserved`
-  or `service_drain_timeout`.
-- **Change:** the waits are raised to 90 s, and their messages name the
-  bound. The service's stage bounds became named constants, which the stop
-  path itself uses.
-- **Why the stages were not overlapped:** the owners stop only when the
-  supervisor is dropped, and that happens after the arbiter's settlement.
-  Overlapping the stages needs a supervisor API, and the supervisor's own
-  10 s and 20 s figures are private. Both changes belong to airk-supervisor,
-  which is being edited for L3-10 (b). The owner figure is therefore recorded
-  in `stop_budget.rs` as `OWNER_STOP`. The follow-up is for the supervisor to
-  export it, so that the test reads the supervisor's constant instead.
-- **Evidence:**
-  `stop_budget::tests::the_worst_stop_exceeded_sixty_seconds_and_fits_the_stop_wait`
-  steps an injected clock through the stages in source order. It asserts a
-  worst case of 60,250 ms, which exceeds 60 s, and that both waits are equal
-  and at least 20 s above that worst case. This models the bounds; it does
-  not time a running service stop.
+The drain model takes about 45.25 s at these limits. Service stop, restart
+and setup drain each wait 90 s for process exit. The stop budget test
+checks the modeled native drain and both waiters.
 
 ## Project diagnostics and retry delay
 
@@ -218,11 +192,9 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-Current Arbiter device control explicitly dispatches Core's eight Device
-operations and ArbiterImportDevice to the native typed status3 owner. Historical
-operations retain status2 and refuse configuration4 with a typed failure. No
-wildcard treats a device operation as a legacy CPU operation. Ordinary service
-and CPU embedding remain available when the optional CUDA runtime is absent.
+The Workbench scoring owner exposes its own status, opt-in and acquisition
+controls. Native model management methods for the retired stack are outside
+the control table. CPU embedding remains available when CUDA is absent.
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 

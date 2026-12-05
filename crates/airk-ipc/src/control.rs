@@ -115,8 +115,7 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     } else if matches!(method, ControlMethod::Connect { .. }) {
         Duration::from_secs(20)
     } else if let ControlMethod::ToolsCall { tool, .. } = method {
-        // The service runs the call under the tool's context (125 s, or
-        // Answer's 605 s), plus 10 s for the reply.
+        // The tool keeps its native read allowance plus 10 seconds for this reply.
         airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
     } else {
         Duration::from_secs(5)
@@ -126,80 +125,6 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
 /// The absolute deadline a request carries from its original read attempt, if any.
 fn native_deadline(method: &ControlMethod) -> Result<Option<tokio::time::Instant>> {
     Ok(match method {
-        ControlMethod::ArbiterFocusRank { request }
-        | ControlMethod::ArbiterResidentFocusRank { request } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = arbiter_remaining(
-                Some(request.read_attempt),
-                request.remaining_ms,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("Focus native deadline overflow")?,
-            )
-        }
-        ControlMethod::ArbiterContextAction { request } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = answer_arbiter_remaining(
-                Some(request.read_attempt),
-                request.remaining_ms,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("Joint Arbiter native deadline overflow")?,
-            )
-        }
-        // Answer /3 loop calls: Answer's ceiling, from the original attempt.
-        ControlMethod::ArbiterScoreCards { request } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = answer_arbiter_remaining(
-                Some(request.read_attempt),
-                request.remaining_ms,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("loop card native deadline overflow")?,
-            )
-        }
-        ControlMethod::ArbiterFocusBatch { request } => {
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = answer_arbiter_remaining(
-                Some(request.read_attempt),
-                request.remaining_ms,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("batched Focus native deadline overflow")?,
-            )
-        }
-        ControlMethod::ArbiterNextRead { request } => {
-            // Sample Tokio first so clock conversion can only shorten the
-            // original same-host absolute expiry, never add sampling time.
-            let sampled_at = tokio::time::Instant::now();
-            let remaining = arbiter_remaining(
-                request.read_attempt,
-                request.remaining_ms,
-                host_read_clock(),
-                airk_process::monotonic::now_ns()?,
-            )?;
-            Some(
-                sampled_at
-                    .checked_add(remaining)
-                    .context("Arbiter native deadline overflow")?,
-            )
-        }
         ControlMethod::ToolsCall {
             tool,
             read_attempt: Some(attempt),
@@ -302,56 +227,6 @@ fn read_remaining(
     now_ns: u64,
 ) -> Result<Duration> {
     let remaining = attempt.remaining_for_tool(tool, clock, now_ns)?;
-    ensure!(
-        !remaining.is_zero(),
-        "Original native read deadline exhausted before send"
-    );
-    Ok(remaining)
-}
-
-/// Focus and next-read methods: 120,000 ms, even inside an Answer attempt.
-fn arbiter_remaining(
-    attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
-    remaining_ms: u64,
-    clock: airk_core::read_attempt::ReadClock,
-    now_ns: u64,
-) -> Result<Duration> {
-    arbiter_remaining_within(attempt, remaining_ms, 120_000, clock, now_ns)
-}
-
-/// Answer-only methods (Context actions, and the loop's card scoring added in
-/// L4): Answer's ceiling, `MAX_ANSWER_ARBITER_REMAINING_MS` (600,000 ms).
-fn answer_arbiter_remaining(
-    attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
-    remaining_ms: u64,
-    clock: airk_core::read_attempt::ReadClock,
-    now_ns: u64,
-) -> Result<Duration> {
-    arbiter_remaining_within(
-        attempt,
-        remaining_ms,
-        airk_core::read_attempt::MAX_ANSWER_ARBITER_REMAINING_MS,
-        clock,
-        now_ns,
-    )
-}
-
-fn arbiter_remaining_within(
-    attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
-    remaining_ms: u64,
-    ceiling_ms: u64,
-    clock: airk_core::read_attempt::ReadClock,
-    now_ns: u64,
-) -> Result<Duration> {
-    ensure!(
-        (1..=ceiling_ms).contains(&remaining_ms),
-        "invalid Arbiter remaining budget"
-    );
-    let remaining = attempt
-        .context("native Arbiter attempt budget required")?
-        .remaining_at(clock, now_ns)?
-        .min(Duration::from_millis(remaining_ms))
-        .min(Duration::from_millis(ceiling_ms));
     ensure!(
         !remaining.is_zero(),
         "Original native read deadline exhausted before send"

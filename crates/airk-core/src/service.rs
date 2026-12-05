@@ -12,23 +12,6 @@ pub use crate::service_records::{
     RegisteredProject, RequestKey, WorkerIdentity,
 };
 
-/// I1 native adapter input. Scope metadata is inert until the service validates
-/// the exact installed worker lease carried alongside it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativeNextReadRequest {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_attempt: Option<crate::read_attempt::ReadAttemptBudget>,
-    pub worker: crate::service_records::WorkerIdentity,
-    pub authority: ScopedReadRef,
-    pub scope: crate::arbiter::ScopeBinding,
-    pub question: String,
-    pub records: Vec<crate::arbiter::EvidenceRecord>,
-    pub choices: Vec<crate::arbiter::ReadChoice>,
-    pub remaining_ms: u64,
-    pub remaining_input_tokens: usize,
-}
-
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 65_536;
 /// The worker query reply frame that carries a Parse result: the hard plan
@@ -109,55 +92,6 @@ pub enum ControlMethod {
     },
     AdminNativeClose {
         session: crate::native_admin::NativeAdminSessionSecret,
-    },
-    Arbiter {
-        request: crate::arbiter::ManagementRequest,
-    },
-    ArbiterDeviceRead {
-        worker: WorkerIdentity,
-        authority: ScopedReadRef,
-        publication: crate::evidence::RevisionEnvelope,
-        read_attempt: crate::read_attempt::ReadAttemptBudget,
-    },
-    ArbiterApplication {
-        worker: WorkerIdentity,
-        authority: ScopedReadRef,
-        publication: crate::evidence::RevisionEnvelope,
-    },
-    ArbiterNextRead {
-        request: Box<NativeNextReadRequest>,
-    },
-    ArbiterContextAction {
-        request: Box<crate::native_context_action::NativeContextActionRequest>,
-    },
-    ArbiterFocusApplication {
-        worker: WorkerIdentity,
-        authority: ScopedReadRef,
-        publication: crate::evidence::RevisionEnvelope,
-    },
-    ArbiterFocusRank {
-        request: Box<crate::native_focus::NativeFocusRequest>,
-    },
-    /// Admit only an already-resident, idle Focus runtime; never reload or wait in its queue.
-    ArbiterResidentFocusRank {
-        request: Box<crate::native_focus::NativeFocusRequest>,
-    },
-    /// Answer /3: the Context model that would score loop card calls now.
-    ArbiterCardModel {
-        worker: WorkerIdentity,
-        authority: ScopedReadRef,
-        publication: crate::evidence::RevisionEnvelope,
-    },
-    /// Answer /3: one batched loop card call.
-    ArbiterScoreCards {
-        request: Box<crate::native_loop::NativeCardRequest>,
-    },
-    /// Answer /3: one batched Focus call with per-candidate questions.
-    ArbiterFocusBatch {
-        request: Box<crate::native_loop::NativeFocusRequestV3>,
-    },
-    ArbiterImportDevice {
-        request: Box<crate::native_offline_import::NativeOfflineImportRequest>,
     },
     PrepareUpgradeCheckpoint {
         operation_id: Incarnation,
@@ -725,20 +659,6 @@ impl ControlMethod {
         // The console never receives an evidence bearer credential. Evidence
         // brokerage remains on the dedicated scoped read transports.
         match method {
-            Self::Arbiter { .. }
-            | Self::ArbiterDeviceRead { .. }
-            | Self::ArbiterApplication { .. }
-            | Self::ArbiterNextRead { .. }
-            | Self::ArbiterContextAction { .. }
-            | Self::ArbiterFocusApplication { .. }
-            | Self::ArbiterFocusRank { .. }
-            | Self::ArbiterResidentFocusRank { .. }
-            | Self::ArbiterCardModel { .. }
-            | Self::ArbiterScoreCards { .. }
-            | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImportDevice { .. } => {
-                return Some("console_private_setup_forbidden");
-            }
             Self::Connect { .. } => {
                 return Some("console_brokerage_forbidden");
             }
@@ -1159,15 +1079,6 @@ impl ControlMethod {
     /// service writer and the client reader apply it.
     pub fn response_frame_budget(&self) -> usize {
         match self {
-            Self::Arbiter { .. }
-            | Self::ArbiterDeviceRead { .. }
-            | Self::ArbiterFocusApplication { .. }
-            | Self::ArbiterFocusRank { .. }
-            | Self::ArbiterResidentFocusRank { .. }
-            | Self::ArbiterCardModel { .. }
-            | Self::ArbiterScoreCards { .. }
-            | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImportDevice { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::AdminNativeCall { .. } | Self::AdminNativeRead { .. } => {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
@@ -1188,16 +1099,6 @@ impl ControlMethod {
     /// drops a larger request unanswered, as it drops any oversize frame.
     pub fn request_frame_budget(&self) -> usize {
         match self {
-            Self::Arbiter { .. }
-            | Self::ArbiterNextRead { .. }
-            | Self::ArbiterContextAction { .. }
-            | Self::ArbiterFocusApplication { .. }
-            | Self::ArbiterFocusRank { .. }
-            | Self::ArbiterResidentFocusRank { .. }
-            | Self::ArbiterCardModel { .. }
-            | Self::ArbiterScoreCards { .. }
-            | Self::ArbiterFocusBatch { .. }
-            | Self::ArbiterImportDevice { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             Self::AdminNativeCall { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
             Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
@@ -1295,42 +1196,6 @@ pub enum ControlResponse {
     },
     AdminNativeCancelled {},
     AdminNativeClosed {},
-    ArbiterDeviceRead {
-        observation: Box<crate::arbiter::device::ScopedDeviceStatus>,
-    },
-    ArbiterApplication {
-        application: Box<crate::arbiter::IndexApplication>,
-    },
-    ArbiterAdvice {
-        advice: Option<Box<crate::arbiter::Advice>>,
-    },
-    ArbiterContextActionAdvice {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        advice: Option<Box<crate::arbiter::context_action::ContextActionAdvice>>,
-    },
-    ArbiterFocusApplication {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        application: Option<Box<crate::arbiter::FocusApplication>>,
-    },
-    ArbiterFocusRank {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        response: Option<Box<crate::native_focus::NativeFocusResponse>>,
-    },
-    ArbiterCardModel {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        model: Option<crate::native_loop::NativeCardModel>,
-    },
-    ArbiterCardAdvice {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        advice: Option<Box<crate::arbiter::answer_loop::CardAdvice>>,
-    },
-    ArbiterFocusBatch {
-        #[serde(deserialize_with = "crate::arbiter::context_action::required_nullable")]
-        response: Option<Box<crate::native_loop::NativeFocusResponseV3>>,
-    },
-    ArbiterDevice {
-        observation: Box<crate::arbiter::device::DeviceStatus>,
-    },
     UpgradeCheckpoint {
         observation: Box<crate::service_checkpoint::UpgradeCheckpointObservation>,
     },

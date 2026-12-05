@@ -89,7 +89,7 @@ The command-line client `airkctl` is the same binary in every image
 (`28d20587…711182d`). The manifests' SHA-256 values are in section 9.
 
 The fixture that starts and stops the service, `scripts/arbiter-answer-eval/fixture.py`
-([FIXTURE.md](../../../scripts/arbiter-answer-eval/FIXTURE.md)), runs one
+(FIXTURE.md (`git show 609d3ae1e:scripts/arbiter-answer-eval/FIXTURE.md`)), runs one
 service *lifetime* at a time with a deadline, and restarts the same
 installation from the previous lifetime's settled closure. Fourteen
 lifetimes ran between 15:39 UTC on 21 November and 22:44 UTC, four of them on
@@ -408,7 +408,7 @@ checks each file against the freeze. No correction has been made since.
 
 ### 2.5 The harness
 
-The harness is in [scripts/arbiter-answer-eval/](../../../scripts/arbiter-answer-eval/README.md)
+The harness is in scripts/arbiter-answer-eval/ (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`)
 (Python 3.13, standard library only, with its own tests on synthetic data).
 It is excluded from the airk index. In outline:
 

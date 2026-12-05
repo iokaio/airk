@@ -123,7 +123,6 @@ fn diagnostic(stage: &str) {
 pub struct Service {
     child: Mutex<Option<Child>>,
     reviewed: Option<reviewed::ReviewedService>,
-    private_study_instance: Option<airk_core::identity::Incarnation>,
     /// The reviewed fixture's cached window (see [`Service::window`]).
     window: Mutex<Option<pipe::Window>>,
     owner: tempfile::TempDir,
@@ -383,62 +382,6 @@ pub fn setup_fixture_project_scope(
 }
 
 impl Service {
-    /// Attach only to the authenticated test service process that created this study receipt.
-    pub fn private_study_host(host: &Path, root: &Path, data: &Path) -> anyhow::Result<Arc<Self>> {
-        let host = host.canonicalize()?;
-        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../artifacts")
-            .canonicalize()?;
-        anyhow::ensure!(
-            host.starts_with(artifacts),
-            "invalid private study directory"
-        );
-        let control = host.join("state/control").canonicalize()?;
-        let receipt: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(host.join("ready.json"))?)?;
-        let instance = serde_json::from_value(receipt["instance"].clone())?;
-        let expected = std::env::var("AIRK_STUDY_4B_HOST_SHA256")?;
-        anyhow::ensure!(
-            receipt["schema"] == "airk.study.4b.host/1"
-                && receipt["image_sha256"] == expected
-                && Path::new(
-                    receipt["control"]
-                        .as_str()
-                        .context("missing study control")?
-                )
-                .canonicalize()?
-                    == control,
-            "private study host receipt mismatch"
-        );
-        let observed = block_on(airk_cli::service_runtime::request_for_instance(
-            &control,
-            Method::Health,
-            instance,
-        ))?;
-        let Response::Health { observation } = observed else {
-            anyhow::bail!("private study health missing")
-        };
-        anyhow::ensure!(
-            observation.instance == instance
-                && observation.executable_sha256 == expected
-                && receipt["pid"].as_u64() == Some(u64::from(observation.process_id))
-                && observation.catalog_clock.is_some()
-                && serde_json::to_value(observation.catalog_clock)?["namespace"]
-                    == receipt["clock"]["namespace"],
-            "private study host changed"
-        );
-        let project = setup_fixture_project(&control, root, data, "default")?;
-        Ok(Arc::new(Self {
-            child: Mutex::new(None),
-            reviewed: None,
-            private_study_instance: Some(instance),
-            window: Mutex::new(None),
-            owner: tempfile::tempdir()?,
-            control,
-            project,
-        }))
-    }
-
     /// Fresh catalog fixture backed by an owner-private installation.
     /// Existing indexed data must use an explicit retained-state test journey.
     pub fn reviewed(root: &Path, data: &Path, collection: &str) -> Arc<Self> {
@@ -463,7 +406,6 @@ impl Service {
             control: managed.control.clone(),
             project: managed.project.clone(),
             reviewed: Some(managed),
-            private_study_instance: None,
             window: Mutex::new(None),
             owner,
         });
@@ -497,18 +439,6 @@ impl Service {
     }
 
     pub fn shutdown_reviewed(&self) -> anyhow::Result<()> {
-        if let Some(instance) = self.private_study_instance {
-            let response = block_on(airk_cli::service_runtime::request_for_instance(
-                &self.control,
-                Method::Shutdown,
-                instance,
-            ))?;
-            anyhow::ensure!(
-                matches!(response, Response::Stopping),
-                "private study host refused shutdown"
-            );
-            return Ok(());
-        }
         reviewed::shutdown(
             self.reviewed
                 .as_ref()
@@ -641,18 +571,6 @@ impl Service {
         data: &Path,
         collection: &str,
     ) -> anyhow::Result<ProjectRegistration> {
-        if self.private_study_instance.is_some() {
-            let scope = PathBuf::from(
-                std::env::var_os("AIRK_STUDY_4B_SCOPE_ROOT").context("missing study scope")?,
-            )
-            .canonicalize()?;
-            anyhow::ensure!(
-                root.canonicalize()?.starts_with(&scope)
-                    && data.canonicalize()?.starts_with(&scope),
-                "study registration escaped the assigned campaign root"
-            );
-            return setup_fixture_project(&self.control, root, data, collection);
-        }
         reviewed::additional_project(
             self.reviewed
                 .as_ref()
@@ -721,7 +639,6 @@ impl Service {
         let service = Arc::new(Self {
             child: Mutex::new(Some(child)),
             reviewed: None,
-            private_study_instance: None,
             window: Mutex::new(None),
             owner,
             control,
@@ -816,14 +733,6 @@ impl Service {
         )
     }
     pub fn request(&self, method: Method) -> Response {
-        if let Some(instance) = self.private_study_instance {
-            return block_on(airk_cli::service_runtime::request_for_instance(
-                &self.control,
-                method,
-                instance,
-            ))
-            .expect("private study instance");
-        }
         rpc(&self.control, method)
     }
     pub fn request_until(&self, method: Method, until: Instant) -> anyhow::Result<Response> {
@@ -836,16 +745,7 @@ impl Service {
             .build()?
             .block_on(async {
                 tokio::time::timeout_at(until.into(), async {
-                    if let Some(instance) = self.private_study_instance {
-                        airk_cli::service_runtime::request_for_instance(
-                            &self.control,
-                            method,
-                            instance,
-                        )
-                        .await
-                    } else {
-                        airk_cli::service_runtime::request(&self.control, method).await
-                    }
+                    airk_cli::service_runtime::request(&self.control, method).await
                 })
                 .await
                 .context("fixture metadata deadline exhausted")?
@@ -1475,9 +1375,6 @@ impl Drop for BareService {
 
 impl Drop for Service {
     fn drop(&mut self) {
-        if self.private_study_instance.is_some() {
-            return;
-        }
         let retain_http = self.control.join("http-fixture-failure.json").exists();
         if retain_http {
             self.owner.disable_cleanup(true);

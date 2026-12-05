@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Version-one identity primitives. Allocation and ancestry verification belong to the kernel.
 use anyhow::{Result, bail, ensure};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
 
 pub const IDENTITY_CONTRACT_VERSION: u32 = 1;
 
@@ -243,3 +244,21 @@ mod tests {
         );
     }
 }
+
+macro_rules! identity_schema {
+    ($type:ty, $name:literal, $pattern:literal) => {
+        impl JsonSchema for $type {
+            fn schema_name() -> Cow<'static, str> { Cow::Borrowed($name) }
+            fn json_schema(_: &mut SchemaGenerator) -> Schema {
+                json_schema!({"type":"string","pattern":$pattern})
+            }
+        }
+    };
+}
+identity_schema!(Incarnation, "Incarnation", "^[0-9a-f]{32}$");
+identity_schema!(Sha256Digest, "Sha256Digest", "^[0-9a-f]{64}$");
+identity_schema!(
+    RevisionToken,
+    "RevisionToken",
+    "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$"
+);

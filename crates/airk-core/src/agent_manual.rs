@@ -117,7 +117,7 @@ pub fn entry_scoped(
                 format!(
                     "[mcp_servers.{key}]\nurl = {}\ntool_timeout_sec = {}\n\n[mcp_servers.{key}.http_headers]\n\"X-AIRK-Response-Mode\" = \"terse\"\n{scope_line}",
                     serde_json::to_string(&url)?,
-                    crate::read_attempt::MAX_ANSWER_READ_BUDGET.as_secs()
+                    crate::read_attempt::MAX_READ_BUDGET.as_secs()
                 ),
             )
         }

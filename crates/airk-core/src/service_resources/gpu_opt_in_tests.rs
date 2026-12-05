@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Literal stored bytes for the decision "Service-wide GPU use is opt-in" in
-//! `arbiter/CONTRACT.md`. Every expectation is written out by hand.
+//! Literal cases for the service-wide opt-in contract.
+
 use super::*;
 
 const OFF: &str = r#"{"allow_gpu":false,"query_concurrency":16,"preset":"balanced","extraction_threads":null,"inference_threads":null,"memory_bytes":null,"background_io_bytes_per_second":null}"#;

@@ -1092,7 +1092,7 @@ signing and installed commands. Select real platform/features from live source.
 
 ### Maintained harness owners and required operational transitions
 
-Use the [maintained Section 7 source mapping](../../scripts/arbiter/evaluation/research_history/SECTION7.md)
+Use the maintained Section 7 source mapping (`git show 609d3ae1e:scripts/arbiter/evaluation/research_history/SECTION7.md`)
 for the exact historical CAL, certificate, raw Context, selected A6 and composed
 source versions. The original artifact paths are provenance references only:
 never execute or import ignored historical implementations for a remaining run.
@@ -1705,7 +1705,7 @@ original commands, graph, input, runtime, numerical rows, limits and
 settlement. Current native G5 Clippy and the separately retained focused
 Nextest/JUnit evidence passed on Windows. Wrong-model, incomplete and
 over-budget receipts are refused before conversion.
-[Current conversion contract](../../scripts/arbiter-fp16-execution/CONTRACT.md)
+Current conversion contract (`git show 609d3ae1e:scripts/arbiter-fp16-execution/CONTRACT.md`)
 
 | Model | FP32 evidence to bind | Effect on FP16 |
 | --- | --- | --- |
@@ -1841,8 +1841,8 @@ native execution.
    the smallest reproducing case before spending time on a full run. Repeat
    the sequence for Large after Compact passes and bind Large's own verified
    prerequisites. Qualify Focus independently on the user-selected 1,024-token pair path.
-   [Exporter contract](../../scripts/arbiter-fp16-export/CONTRACT.md) ·
-   [Conversion custody and prerequisites](../../scripts/arbiter-fp16-execution/CONTRACT.md) ·
+   Exporter contract (`git show 609d3ae1e:scripts/arbiter-fp16-export/CONTRACT.md`) ·
+   Conversion custody and prerequisites (`git show 609d3ae1e:scripts/arbiter-fp16-execution/CONTRACT.md`) ·
    [ONNX Runtime fused attention](https://onnxruntime.ai/blogs/accelerating-llama-2)
 
 2. **Measure implementation parity and precision loss separately.** Compare
@@ -1866,7 +1866,7 @@ native execution.
    population, report maximum, p50 and p95 drift, decision flips and
    non-finite counts by width, with denominators. Freeze the batch cost
    using measured calls and setup time.
-   [Independent graph and reference contract](../../scripts/arbiter-fp16-reference/CONTRACT.md)
+   Independent graph and reference contract (`git show 609d3ae1e:scripts/arbiter-fp16-reference/CONTRACT.md`)
 
 3. **Measure user-facing speed and memory fit.** After numerical and placement
    checks pass, collect unprofiled cold-load timings and 20 warm samples.
@@ -1903,7 +1903,7 @@ original criteria.
 
 The observed Large 0.000328064 error at 8,192 tokens is an FP32 comparison.
 Retain each result under the criteria frozen for its run.
-[FP16 exporter limits](../../scripts/arbiter-fp16-export/CONTRACT.md)
+FP16 exporter limits (`git show 609d3ae1e:scripts/arbiter-fp16-export/CONTRACT.md`)
 
 Use the pinned independent original FP32 scores as the cross-provider
 anchor, with the same loss budget and request population. Use an independent

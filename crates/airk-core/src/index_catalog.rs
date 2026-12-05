@@ -112,6 +112,17 @@ macro_rules! catalog_id {
 }
 catalog_id!(QueryProjectId, "prj_");
 catalog_id!(IndexId, "idx_");
+
+impl schemars::JsonSchema for IndexId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("IndexId")
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({"type":"string","pattern":"^idx_[0-9a-f]{32}$"})
+    }
+}
+
 catalog_id!(SourceRootId, "src_");
 catalog_id!(ContextId, "ctx_");
 catalog_id!(DenyId, "deny_");

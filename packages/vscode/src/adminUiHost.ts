@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { admitAdminUiRequest, parseAdminUiRequest, type AdminUiContext, type AdminUiObservation, type Operation } from './adminUiContract';
 import { AirkctlSession, type AdminIdentity } from './airkctl/session';
-import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import type { MutationPreparation, SuccessEnvelope } from './generated/i3';
 
 type Pending = { operation: Operation; body: unknown; acknowledgment: { kind: 'ok'; status: number; envelope: SuccessEnvelope }; preparation: MutationPreparation };

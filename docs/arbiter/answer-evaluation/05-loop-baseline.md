@@ -276,7 +276,7 @@ size matched at entry and at child exit.
 The baseline uses Windows CUDA and the 20 development scenarios. The
 private R3 receipts retain the prompts, exact source and model
 identities, publications and tool payloads. Coverage, judging and strict
-grading ran through the [evaluation harness](../../../scripts/arbiter-answer-eval/README.md).
+grading ran through the evaluation harness (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`).
 The 200 verdicts took 578.9 seconds in the judging step. The final
 strict grade used the frozen empty second-job roster and existing
 verdicts. It launched no additional judge sessions.

@@ -387,3 +387,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod stream_tests;

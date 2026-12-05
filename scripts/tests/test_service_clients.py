@@ -1569,7 +1569,7 @@ class TokenlessHttpsTests(unittest.TestCase):
                 fixture.compatibility = {"topology": "split_pair" if split else "single_image"}
                 transport = Mock()
                 transport.read_endpoint.return_value = endpoint
-                codex = legacy + ("tool_timeout_sec = 605\n" if split else "") + mode
+                codex = legacy + ("tool_timeout_sec = 125\n" if split else "") + mode
                 manual = [
                     {"client": "claude", "scope": "project", "file": ".mcp.json",
                      "format": "json", "text": claude},
@@ -1584,7 +1584,7 @@ class TokenlessHttpsTests(unittest.TestCase):
                     command.return_value = subprocess.CompletedProcess(
                         [], 0, json.dumps({**endpoint, "manual": manual}), "")
                     self.assertEqual(fixture.http_endpoint(), {**endpoint, "manual": manual})
-                    wrong_timeout = legacy + ("tool_timeout_sec = 60\n" if split else "tool_timeout_sec = 605\n") + mode
+                    wrong_timeout = legacy + ("tool_timeout_sec = 60\n" if split else "tool_timeout_sec = 125\n") + mode
                     for text in (wrong_timeout, codex + 'Authorization = "unexpected"\n'):
                         tampered = copy.deepcopy(manual)
                         tampered[1]["text"] = text

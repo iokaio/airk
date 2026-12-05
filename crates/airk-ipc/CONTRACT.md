@@ -26,22 +26,6 @@ descriptor and socket observation. Ambiguous or unavailable evidence fails close
 
 ## Purpose
 
-Combined ContextAction delivery extends private native validation with bounded
-expected ScopeBinding/profile facts and an optional ORIGINAL read budget.
-Nonempty facts require that budget; no fresh-ID/clock fallback exists. Metadata
-relays refuse this private variant. The local receipt and later actual outer
-write retain native custody: receipt validation alone cannot authorize a later
-stale M3/Admin/HTTP chunk. Each actual poll repeats policy/source checks. A revoked
-partial exchange closes without fallback or replay.
-
-The private `ArbiterContextAction` callback uses the same original-attempt
-deadline conversion as `ArbiterNextRead`, with a REQUIRED original budget.
-Supervisor preserves its request ID, clock and absolute expiry while only
-shortening remaining time; it never mints a replacement assessment attempt.
-Connection, write and response waits all consume that earliest deadline, with
-one send and no retry/replay. Metadata relays and generic public control refuse
-this native-only method; bounded frame admission does not grant source authority.
-
 The same-user local transport between `airk` and its clients:
 
 - `endpoint`: owner-only control roots and endpoints (Windows named pipes,
@@ -242,24 +226,6 @@ current-image/C10, mutation, process or cleanup authority. R10 requires this
 proof and exact raw digest before copying full runtime inventory. Missing proof
 preserves legacy artifacts and reports original/manual removal guidance.
 
-## Optional native next-read original deadline (2026-11-14)
-
-`ArbiterNextRead` is sent once. Its I1 exchange requires the existing typed
-same-host `ReadAttemptBudget`: schema, clock and bounds validate before connect.
-The adapter intersects its absolute remaining time with `remaining_ms` and the
-D06 120-second optional ceiling, sampling Tokio before the native clock so
-conversion cannot add time. One retained absolute Tokio deadline covers connect,
-encoding, write and response; connect/write retain their five-second ceilings.
-After encoding and before the first write, expired work refuses without sending.
-The response may arrive after five seconds only within that original deadline;
-no fresh 120-second response window or retry is created. Other control methods keep their existing deadlines. ToolsCall without an
-attempt retains its legacy135-second response window; the supplied-attempt
-variant follows the original allowance documented below.
-Tests use the actual framed duplex exchange, observed request barriers and paused
-Tokio time to prove delayed response acceptance, original-deadline refusal and
-one request without replay. They do not qualify an OS endpoint or model outcome.
-
-
 ## Original ToolsCall allowance (A6 correction)
 
 Core owns the optional read_attempt carrier and strict old-reader/None byte
@@ -267,44 +233,15 @@ rules in [its contract](../airk-core/src/read_attempt/CONTRACT.md). A validated
 Some uses its existing same-host absolute expiry and sender ceiling for one
 connect/encode/write/read exchange; validation, clock conversion and expiry
 checks occur before any endpoint/backend work, then again before write and
-read/model dispatch. Native/Tokio sampling is conservative. Existing shorter
+read dispatch. Native/Tokio sampling is conservative. Existing shorter
 connect/write caps and all frame/input limits remain unchanged. No timeout,
 unknown response or old closed-reader refusal creates a retry or None fallback.
-Generic queries can retain budgets above30s, up to Core's existing125s ceiling.
-Answer intersects its serialized 120000-ms operation ceiling; optional next-read
-and Focus/Context callbacks intersect that same approved D06 ceiling with the
-original caller expiry. None remains 125s canonical/135s response behavior.
-Service scope/backend resolution, frontend/MCP capacity handling, native member
-reads, Kernel and scorer share the earliest decoded parent context. Existing
+Ordinary reads allow up to 125 seconds, including 5 seconds for delivery.
+An exact document read has 5 seconds total. Without a supplied deadline,
+the adapter adds 10 seconds to the tool's response allowance. The service,
+frontend and member reads share the original parent context. Existing
 accepted-work ownership and cleanup/settlement guards remain in force.
 
-
-## Independent Focus original deadline (2026-11-15)
-
-ArbiterFocusApplication and ArbiterFocusRank are private native-worker callbacks;
-metadata relays and browser Admin cannot invoke them. FocusRank carries Core's
-original ReadAttemptBudget, actual worker/source scope, immutable publication,
-exact full-hit/order/window bindings, original parent/partition allocation and
-one-use local read ordinal. The once-only I1 exchange uses the same conservative
-clock conversion as ContextAction: connect, encode, write and read share the
-earliest captured deadline, at most 120 seconds under D06, with unchanged shorter connect/write
-ceilings and128KiB request/4MiB response limits. No timeout or uncertain response
-allows replay, a new attempt, a fresh allowance or an unprotected fallback.
-
-The native service independently verifies authority and common stage budget
-ledger before optional dispatch. A profile hash, typed request or receipt alone
-grants no read authority, resident charge or permission to tokenize another index.
-
-
-Private ArbiterImportDevice carries Core NativeOfflineImportRequest on the
-owner pipe and returns a required native ArbiterDevice Status/3 observation.
-It is forbidden to metadata relays, generic forwarding and HTTP management. The
-native original directory is retained verbatim for backend nofollow/local-volume
-checks. Structural decode grants neither profile qualification nor filesystem
-custody. Existing 128KiB tool request and 4MiB response bounds apply. Acceptance
-starts owned bounded background import; a lost response retains unknown outcome,
-not rollback or automatic retry authorization. No public ManagementRequest path
-field or new untrusted model manifest authority is introduced.
 
 ## Final-plan D04 endpoint presentation
 
@@ -316,73 +253,6 @@ strict decode, schema and source identity remain unchanged. Local control and
 Admin preserve the complete vector; I2 flattens only the descriptor as before
 and appends the same `manual` field.
 
-
-## Final-plan D06 budget propagation
-
-The shipping Arbiter operation is one shared 8192-input-token/120000-ms request.
-The generic read attempt retains its 125000-ms maximum: the extra 5000 ms is
-transport/response overhead and never a new native-work window. The optional
-callback intersects its requested remaining time with the original same-host
-absolute expiry and the 120000-ms operation ceiling. Metadata callbacks, grant
-TTL, installer timers and unrelated short safety caps retain their own rules.
-Historical 2048/30000 requests remain explicit controls; their old evidence is
-not qualification at the larger shipping default. Core's
-[runtime budget decision](../../docs/arbiter/runtime-budget-contract.md) records
-the additive fixture and unchanged graph/publication requirements.
-
-
-## Native device management
-
-ControlMethod::Arbiter carries the seven Core management operations
-StatusDevice, InitializeDevice, ConfigureDevice, ProvisionDevice, CancelDevice,
-RemoveDevice and RecoverDevice. The native response is ArbiterDevice Status/3
-with configuration/5 and actual per-stage observations. Request and response
-frame caps, same-user owner admission, uncertainty handling and original
-deadline and settlement obligations apply. Device views are generated from
-the owning Core schema. The store refuses configuration/3 and /4 documents
-with their bytes intact.
-
-## G4 scoped device diagnostics (additive read contract)
-
-Canonical airk_diagnostics may carry scoped_device_status, schema
-airk.arbiter.scoped-device-status/1. Its exact ScopeBinding and per-stage
-IndexApplication distinguish this index's eligibility from complete native
-DeviceStageStatus residency/selection observations. No configuration document or
-global enrollment list is serialized. Typed unavailable uses revision0 and no
-invented stage/model state. Observations are descriptive, never execution or
-qualification capabilities. Scalar status and Search/Answer schemas are unchanged.
-
-The native read-only ArbiterDeviceRead method carries actual worker/scope, pinned
-publication and original ReadAttemptBudget; response uses the same typed name.
-Service repeats actual scope gates and original monotonic budget before/after;
-Kernel repeats actual scope/publication fences. Only strict current4 reads and
-metadata snapshots are permitted: no migration/CAS/rebind, model/device load or
-probe, downloads or native continuation. Default absent controller/original
-attempt omits the optional observation. Native absent/retained/corrupt4 yields
-truthful unavailable, never fake disabled/current configuration.
-
-Combined diagnostics keeps the complete observation under each corresponding
-member.result; it never fuses authorities or global enrollment state. Complete
-copy/export retains precision, native fallback reasons and all variant metadata.
-The additional observation is bounded256KiB inside unchanged original reply/frame
-ceilings. No retries or replacement clock are introduced.
-
-
-## Answer's own ceiling (final plan 12.4, step L2, 22 November 2026)
-
-[Core's read-attempt contract](../airk-core/src/read_attempt/CONTRACT.md)
-gives Answer a 605,000-ms read attempt. In this adapter: a ToolsCall's
-supplied attempt is admitted with `remaining_for_tool`, so only `airk_answer`
-may carry more than 125,000 ms, and the ToolsCall response window is the
-tool's ceiling plus 10 s (135 s, or 615 s for Answer). The adapter's
-`ArbiterContextAction` clamp is `MAX_ANSWER_ARBITER_REMAINING_MS` (600,000 ms,
-`answer_arbiter_remaining`), but the /2 Context-action path itself stays at
-120,000 ms: `NativeContextActionRequest` still validates `remaining_ms` in
-`1..=120_000` (`native_context_action.rs`) against a /2 `Budget` of at most
-120 s, and the legacy handler is unchanged. Only the v3 card and Focus paths
-that L3 and L4 build reach 600,000 ms; L4's card-scoring method uses the same
-helper. `ArbiterFocusRank` and `ArbiterNextRead` keep the 120,000-ms ceiling
-even inside an Answer attempt.
 
 ### Workbench loopback disclosure
 

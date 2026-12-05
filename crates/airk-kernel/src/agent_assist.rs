@@ -38,11 +38,11 @@ thread_local! {
     static ASSIST: std::cell::RefCell<Option<(settings::Resolved, Caller)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Who asked: a tool call through MCP or the CLI, or a hook (which may not use the model).
+/// Who asked: a tool call through MCP or the CLI, or a hook requesting source witnesses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Caller {
     Tool,
-    Hook { model: bool },
+    Hook,
 }
 
 /// Run `work` with `resolved` as the settings of every agent assistance read it makes.
@@ -124,15 +124,13 @@ impl Kernel {
         let catalog = test_catalog::catalog();
         let mut reply = CoveringTests {
             schema: TESTS_SCHEMA.into(),
-            hook_publication: if matches!(caller(), Caller::Hook { .. }) {
+            hook_publication: if matches!(caller(), Caller::Hook) {
                 Some(find::revision(&read)?)
             } else {
                 None
             },
-            hook_ranking: None,
             target: target.clone(),
-            target_hash: matches!(caller(), Caller::Hook { .. })
-                .then(|| compact.content_hash.clone()),
+            target_hash: matches!(caller(), Caller::Hook).then(|| compact.content_hash.clone()),
             role,
             language: language.clone(),
             catalog_entry: String::new(),
@@ -272,7 +270,7 @@ impl Kernel {
             reply.more_links = links.len() - MAX_LINKS;
             links.truncate(MAX_LINKS);
         }
-        if matches!(caller(), Caller::Hook { .. }) && !links.is_empty() {
+        if matches!(caller(), Caller::Hook) && !links.is_empty() {
             match entry.id.as_str() {
                 "dotnet" => self.verify_csharp_calls(&read, &compact, &symbols, &mut links)?,
                 "python" => python::verify(&read, &compact, &symbols, &mut links)?,
@@ -346,7 +344,7 @@ impl Kernel {
         let mut tests = Vec::new();
         let mut inside = false;
         let mut witnesses = Vec::new();
-        let include_witnesses = matches!(caller(), Caller::Hook { .. });
+        let include_witnesses = matches!(caller(), Caller::Hook);
         for (line, names) in &lines_using {
             let innermost = definitions
                 .iter()
@@ -452,7 +450,7 @@ impl Kernel {
         let mut out: Vec<TestCommand> = Vec::new();
         for link in links {
             let project = self.project_for(read, entry, &link.path)?;
-            if matches!(caller(), Caller::Hook { .. }) {
+            if matches!(caller(), Caller::Hook) {
                 if let Some(project) = &project
                     && entry.id == "dotnet"
                     && link.framework.as_deref() == Some("xunit")

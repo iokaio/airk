@@ -22,7 +22,6 @@ fn coverage(source: &str) -> CoveringTests {
         },
         target_hash: Some(digest(source).to_string()),
         hook_publication: Some("fixture-publication".into()),
-        hook_ranking: None,
         role: FileRole::Source,
         language: "rust".into(),
         catalog_entry: "rust".into(),

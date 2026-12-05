@@ -15,16 +15,12 @@ pub fn admit(
     root: &std::path::Path,
     manifest: &std::path::Path,
     deadline: Instant,
-) -> Result<Arc<airk_retrieval::arbiter::runtime::cuda::CudaRuntime>> {
+) -> Result<Arc<airk_retrieval::cuda::CudaRuntime>> {
     anyhow::ensure!(
         (root.to_owned(), manifest.to_owned()) == installed_paths()?,
         "GPU runtime location is not the native image layout"
     );
     // SAFETY: real exclusive service lease; Retrieval independently requires
     // ServiceComputeScope and retains this exact lease through native work.
-    unsafe {
-        airk_retrieval::arbiter::runtime::cuda::CudaRuntime::from_native_lease(
-            lease, root, manifest, deadline,
-        )
-    }
+    unsafe { airk_retrieval::cuda::CudaRuntime::from_native_lease(lease, root, manifest, deadline) }
 }

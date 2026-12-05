@@ -16,9 +16,6 @@ pub(in crate::service_runtime) enum Failure {
     Deadline,
 }
 impl Failure {
-    pub(super) fn can_fallback(&self) -> bool {
-        matches!(self, Self::Source(_) | Self::Integrity(_))
-    }
     pub(super) fn class(&self) -> &'static str {
         match self {
             Self::Source(_) | Self::Integrity(_) => "source_failure",
@@ -78,7 +75,7 @@ impl PartBudget {
         self.live()
     }
     fn redirect(&mut self) -> Result<()> {
-        ensure!(self.redirects < 4, "Arbiter original part redirect limit");
+        ensure!(self.redirects < 4, "Model original part redirect limit");
         self.redirects += 1;
         Ok(())
     }
@@ -94,19 +91,19 @@ fn approved(url: &str, initial: bool) -> Result<::http::Uri> {
     let uri: ::http::Uri = url.parse()?;
     ensure!(
         uri.scheme_str() == Some("https"),
-        "Arbiter download requires HTTPS"
+        "Model download requires HTTPS"
     );
-    let authority = uri.authority().context("Arbiter download host missing")?;
+    let authority = uri.authority().context("Model download host missing")?;
     ensure!(
         !authority.as_str().contains('@')
-            && authority.as_str() == uri.host().context("Arbiter download host missing")?,
-        "Arbiter download authority refused"
+            && authority.as_str() == uri.host().context("Model download host missing")?,
+        "Model download authority refused"
     );
     if initial || download_origin(url).is_ok() {
         download_origin(url)?;
         return Ok(uri);
     }
-    let host = uri.host().context("Arbiter download host missing")?;
+    let host = uri.host().context("Model download host missing")?;
     let path = uri.path();
     let github = (host == "release-assets.githubusercontent.com"
         && path.starts_with("/github-production-release-asset/"))
@@ -134,7 +131,7 @@ fn approved(url: &str, initial: bool) -> Result<::http::Uri> {
     };
     ensure!(
         github || hf_cdn || hf_cache,
-        "Arbiter download redirected outside approved hosts/routes"
+        "Model download redirected outside approved hosts/routes"
     );
     Ok(uri)
 }
@@ -143,7 +140,7 @@ fn redirect_url(original: &str, location: &str) -> Result<String> {
     let next = if location.starts_with('/') && !location.starts_with("//") {
         ensure!(
             origin == DownloadOrigin::HuggingFace,
-            "Arbiter relative release redirect refused"
+            "Model relative release redirect refused"
         );
         format!("https://huggingface.co{location}")
     } else {
@@ -158,13 +155,13 @@ fn redirect_url(original: &str, location: &str) -> Result<String> {
                     | "release-assets.githubusercontent.com"
                     | "objects.githubusercontent.com"
             )),
-            "Arbiter release redirect crossed source origin"
+            "Model release redirect crossed source origin"
         ),
         DownloadOrigin::HuggingFace => {
             ensure!(
                 uri.host()
                     .is_some_and(|host| matches!(host, "huggingface.co" | "us.aws.cdn.hf.co")),
-                "Arbiter HF redirect crossed source origin"
+                "Model HF redirect crossed source origin"
             );
             if uri.host() == Some("huggingface.co") {
                 let original_uri: ::http::Uri = original.parse()?;
@@ -176,7 +173,7 @@ fn redirect_url(original: &str, location: &str) -> Result<String> {
                 ensure!(
                     uri.path() == original_path
                         || uri.path() == format!("/api/resolve-cache/models/{suffix}"),
-                    "Arbiter HF redirect changed immutable source"
+                    "Model HF redirect changed immutable source"
                 );
             }
         }
@@ -221,7 +218,7 @@ async fn response(url: &str) -> Result<(hyper::Response<hyper::body::Incoming>, 
                 .as_str(),
         )
         .header("Host", host)
-        .header("User-Agent", "AIRK-Arbiter-native")
+        .header("User-Agent", "AIRK-native")
         .header("Accept-Encoding", "identity")
         .body(Empty::<bytes::Bytes>::new())?;
     Ok((sender.send_request(request).await?, connection))
@@ -255,7 +252,7 @@ where
         check()?;
         let Some(frame) = tokio::time::timeout(Duration::from_secs(30), body.frame())
             .await
-            .context("Arbiter asset idle deadline")
+            .context("Model asset idle deadline")
             .map_err(Failure::Source)?
         else {
             break;
@@ -264,14 +261,14 @@ where
         let frame = frame.map_err(|error| Failure::Source(anyhow::Error::new(error)))?;
         let data = frame
             .into_data()
-            .map_err(|_| Failure::Source(anyhow::anyhow!("Arbiter asset trailers refused")))?;
+            .map_err(|_| Failure::Source(anyhow::anyhow!("Model asset trailers refused")))?;
         bytes = bytes
             .checked_add(u64::try_from(data.len()).map_err(|error| Failure::Source(error.into()))?)
-            .context("Arbiter asset byte overflow")
+            .context("Model asset byte overflow")
             .map_err(Failure::Source)?;
         if bytes > part.bytes {
             return Err(Failure::Integrity(anyhow::anyhow!(
-                "Arbiter part exceeds approved bytes"
+                "Model part exceeds approved bytes"
             )));
         }
         hash.update(&data);
@@ -285,7 +282,7 @@ where
         || airk_core::identity::Sha256Digest::from_bytes(hash.finalize().into()) != part.sha256
     {
         return Err(Failure::Integrity(anyhow::anyhow!(
-            "Arbiter part digest differs"
+            "Model part digest differs"
         )));
     }
     check()?;
@@ -325,7 +322,7 @@ pub(in crate::service_runtime) async fn part(
     part.validate().map_err(Failure::Local)?;
     let original = part
         .source_url(ordinal)
-        .context("Arbiter complete source ordinal absent")
+        .context("Model complete source ordinal absent")
         .map_err(Failure::Local)?;
     approved(original, true).map_err(Failure::Local)?;
     budget.admit(cancel)?;
@@ -339,7 +336,7 @@ pub(in crate::service_runtime) async fn part(
             let (response, connection) =
                 tokio::time::timeout(Duration::from_secs(30), response(&url))
                     .await
-                    .context("Arbiter response deadline")
+                    .context("Model response deadline")
                     .map_err(Failure::Source)?
                     .map_err(Failure::Source)?;
             if response.status().is_redirection() {
@@ -347,10 +344,10 @@ pub(in crate::service_runtime) async fn part(
                 let next = response
                     .headers()
                     .get(::http::header::LOCATION)
-                    .context("Arbiter redirect missing location")
+                    .context("Model redirect missing location")
                     .map_err(Failure::Source)?
                     .to_str()
-                    .context("Arbiter redirect location encoding")
+                    .context("Model redirect location encoding")
                     .map_err(Failure::Source)?;
                 url = redirect_url(original, next).map_err(Failure::Source)?;
                 drop(response);
@@ -359,7 +356,7 @@ pub(in crate::service_runtime) async fn part(
             }
             if response.status() != ::http::StatusCode::OK {
                 return Err(Failure::Source(anyhow::anyhow!(
-                    "Arbiter asset HTTP status {}",
+                    "Model asset HTTP status {}",
                     response.status()
                 )));
             }
@@ -369,23 +366,23 @@ pub(in crate::service_runtime) async fn part(
                 .is_some_and(|value| value != "identity")
             {
                 return Err(Failure::Source(anyhow::anyhow!(
-                    "Arbiter compressed transport refused"
+                    "Model compressed transport refused"
                 )));
             }
             let declared = response
                 .headers()
                 .get(::http::header::CONTENT_LENGTH)
-                .context("Arbiter asset length missing")
+                .context("Model asset length missing")
                 .map_err(Failure::Source)?
                 .to_str()
-                .context("Arbiter asset length encoding")
+                .context("Model asset length encoding")
                 .map_err(Failure::Source)?
                 .parse::<u64>()
-                .context("Arbiter asset length invalid")
+                .context("Model asset length invalid")
                 .map_err(Failure::Source)?;
             if declared != part.bytes {
                 return Err(Failure::Integrity(anyhow::anyhow!(
-                    "Arbiter part Content-Length differs"
+                    "Model part Content-Length differs"
                 )));
             }
             consume_checked(response.into_body(), part, writer, || budget.admit(cancel)).await?;
@@ -403,10 +400,9 @@ pub(in crate::service_runtime) async fn part(
 mod tests {
     use super::*;
     #[test]
-    fn native_emitted_canonical_source_cases_enter_transport_without_invented_backups() -> Result<()>
-    {
+    fn exact_source_cases_enter_transport_without_invented_backups() -> Result<()> {
         let cases: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../../fixtures/split/arbiter/download_origin_cases.json"
+            "../../../../fixtures/workbench-v2/scoring-download-origins.json"
         ))?;
         for name in [
             "hf_primary_no_backup",
@@ -439,9 +435,12 @@ mod tests {
     }
     #[test]
     fn canonical_hf_sources_and_only_observed_origin_bound_redirects_are_accepted() -> Result<()> {
-        let source = "https://huggingface.co/Qwen/Qwen3-1.7B/resolve/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/tokenizer.json";
+        let source = "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/resolve/e61197ed45024b0ed8a2d74b80b4d909f1255473/tokenizer.json";
         approved(source, true)?;
-        let cache = "/api/resolve-cache/models/Qwen/Qwen3-1.7B/70d244cc86ccca08cf5af4e1e306ecf908b1ad5e/tokenizer.json?etag=opaque";
+        for retired in ["Qwen3-1.7B", "Qwen3-4B", "Qwen3-0.6B-Base"] {
+            assert!(approved(&source.replace("Qwen3-Reranker-0.6B", retired), true).is_err());
+        }
+        let cache = "/api/resolve-cache/models/Qwen/Qwen3-Reranker-0.6B/e61197ed45024b0ed8a2d74b80b4d909f1255473/tokenizer.json?etag=opaque";
         redirect_url(source, cache)?;
         redirect_url(
             source,
@@ -456,13 +455,13 @@ mod tests {
         ] {
             assert!(redirect_url(source, bad).is_err(), "{bad}");
         }
-        let airk = "https://huggingface.co/iokaio/airk-arbiter-models/resolve/0123456789abcdef0123456789abcdef01234567/airk-arbiter-focus.fixture.bin";
-        let airk_cache = "/api/resolve-cache/models/iokaio/airk-arbiter-models/0123456789abcdef0123456789abcdef01234567/airk-arbiter-focus.fixture.bin?etag=opaque";
+        let airk = "https://huggingface.co/iokaio/airk-arbiter-models/resolve/0123456789abcdef0123456789abcdef01234567/workbench-scoring.fixture.bin";
+        let airk_cache = "/api/resolve-cache/models/iokaio/airk-arbiter-models/0123456789abcdef0123456789abcdef01234567/workbench-scoring.fixture.bin?etag=opaque";
         approved(airk, true)?;
         redirect_url(airk, airk_cache)?;
         for different in [
             airk_cache.replace("0123456789", "1123456789"),
-            airk_cache.replace("focus.fixture.bin", "large.fixture.bin"),
+            airk_cache.replace("scoring.fixture.bin", "large.fixture.bin"),
             airk_cache.replace("iokaio", "other"),
         ] {
             assert!(redirect_url(airk, &different).is_err());
@@ -515,10 +514,6 @@ mod tests {
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(matches!(budget.live(), Err(Failure::Deadline)));
         assert_eq!(budget.deadline, original);
-        assert!(Failure::Source(anyhow::anyhow!("network")).can_fallback());
-        assert!(!Failure::Local(anyhow::anyhow!("custody")).can_fallback());
-        assert!(!Failure::Canceled.can_fallback());
-        assert!(!Failure::Deadline.can_fallback());
         Ok(())
     }
     #[test]

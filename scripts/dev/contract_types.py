@@ -23,7 +23,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = {
-    "arbiter": ROOT / "packages/contracts-gen/arbiter.schema.json",
     "i2": ROOT / "packages/vscode/src/generated/i2.schema.json",
     "i3": ROOT / "packages/contracts-gen/i3.schema.json",
     "workbench_packet": ROOT / "packages/contracts-gen/workbench_packet.schema.json",
@@ -215,7 +214,7 @@ def declaration_only(source, contract):
 def declaration_target(contract):
     # The editor's src-only rootDir consumes the same native types without
     # compiling another runtime module or maintaining a second DTO definition.
-    return ROOT / f"packages/vscode/src/generated/{contract}.d.ts" if contract in {"i3", "arbiter"} else None
+    return ROOT / f"packages/vscode/src/generated/{contract}.d.ts" if contract == "i3" else None
 
 
 def main(argv=None):

@@ -15,23 +15,8 @@ fn grant(identity: WorkerIdentity, turn: u8) -> WorkAllowance {
     }
 }
 
-fn on_helper<T: Send>(inherited: &Inherited, probe: impl FnOnce() -> T + Send) -> T {
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let _bound = inherited.bind();
-                probe()
-            })
-            .join()
-            .expect("helper probe panicked")
-    })
-}
-
-/// A helper thread of accepted work (graph insertion beside inference) must
-/// stop at its own checkpoints as the grant's thread does, and a paused grant
-/// must be observable without parking at a batch boundary.
 #[test]
-fn helper_threads_inherit_the_grant_and_pause_is_observable_without_waiting() -> Result<()> {
+fn cancellation_precedes_pause_and_releasing_a_pause_is_local_to_the_turn() -> Result<()> {
     let root = tempfile::tempdir()?;
     let identity = WorkerIdentity {
         service: Incarnation::from_bytes([1; 16]),
@@ -42,16 +27,13 @@ fn helper_threads_inherit_the_grant_and_pause_is_observable_without_waiting() ->
     let scope = ExecutionScope::new();
     scope.install(root.path(), identity)?;
     let _bound = scope.bind_thread();
-    let outside = Inherited::capture();
-    assert!(on_helper(&outside, || checkpoint().is_ok() && !paused_at_boundary()));
 
     let canceled = grant(identity, 4);
     activate(&canceled)?;
     run(canceled.clone(), || {
-        let inherited = Inherited::capture();
-        assert!(on_helper(&inherited, || checkpoint().is_ok()));
+        checkpoint()?;
         control(identity, canceled.id, true, true, false)?;
-        let stop = on_helper(&inherited, checkpoint).expect_err("helper ignored cancellation");
+        let stop = checkpoint().expect_err("worker ignored cancellation");
         assert!(stop.is::<Canceled>(), "{stop:#}");
         assert!(
             !paused_at_boundary(),
@@ -59,8 +41,7 @@ fn helper_threads_inherit_the_grant_and_pause_is_observable_without_waiting() ->
         );
         Ok(())
     })?;
-    // The helper binding is restored when the helper's guard drops.
-    assert!(on_helper(&outside, || checkpoint().is_ok()));
+    checkpoint()?;
 
     let paused = grant(identity, 5);
     activate(&paused)?;
@@ -68,8 +49,6 @@ fn helper_threads_inherit_the_grant_and_pause_is_observable_without_waiting() ->
         assert!(!paused_at_boundary());
         control(identity, paused.id, true, false, false)?;
         assert!(paused_at_boundary());
-        let inherited = Inherited::capture();
-        assert!(on_helper(&inherited, paused_at_boundary));
         // A turn that ended on the pause finishes its bookkeeping without parking,
         // and still stops for cancellation.
         {
@@ -84,7 +63,7 @@ fn helper_threads_inherit_the_grant_and_pause_is_observable_without_waiting() ->
         assert!(paused_at_boundary());
         control(identity, paused.id, false, false, false)?;
         assert!(!paused_at_boundary());
-        assert!(on_helper(&inherited, || checkpoint().is_ok()));
+        checkpoint()?;
         Ok(())
     })?;
     assert!(!paused_at_boundary(), "no grant outside accepted work");

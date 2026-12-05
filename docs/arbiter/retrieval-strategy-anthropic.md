@@ -1410,7 +1410,7 @@ section 4.
 this branch, and the prior tool inventory in the Search plan. The installed
 build is older than the evaluation candidate, so a newer build may differ in
 detail.
-[Existing readers](search-improvement-plan.md#how-airks-existing-tools-can-improve-search) · [Loop types](../../crates/airk-core/src/arbiter/answer_loop.rs) · [Loop recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs)
+[Existing readers](search-improvement-plan.md#how-airks-existing-tools-can-improve-search) · Loop types (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`) · Loop recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`)
 
 | Operation | What it matches or returns | Limits that matter for section 1 |
 | --- | --- | --- |

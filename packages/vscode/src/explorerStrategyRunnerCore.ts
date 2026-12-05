@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Runs a validated strategy against one pinned publication. Every call goes through the
 // Explorer's evidence session; nothing here writes files, runs commands or calls an agent.
-import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import type { LiveCheck } from './explorerContracts';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure, type EvidenceReadPort, type NativeTool, type ToolResult } from './explorerEvidenceCore';

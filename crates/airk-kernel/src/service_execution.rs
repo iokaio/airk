@@ -142,53 +142,8 @@ impl ExecutionScope {
     }
 }
 
-/// The calling thread's worker bindings, carried into a helper thread that
-/// performs part of the same work. Unbound threads carry nothing, so a child
-/// process keeps observing its process owner and connector.
-/// A helper thread also carries the accepted grant's allowance, so its
-/// [`checkpoint`] observes cancellation, stall, expiry and pause exactly as the
-/// grant's own thread does. Byte pacing and source hints stay with that thread.
-pub(crate) struct Inherited {
-    execution: Option<ExecutionScope>,
-    connector: Option<airk_retrieval::embedding_worker::ConnectorScope>,
-    grant_ttl_ms: Option<u64>,
-}
-thread_local! { static HELPER_TTL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) }; }
-/// Restores the helper thread's previous inherited allowance when dropped.
-pub(crate) struct HelperGrant(Option<u64>);
-impl Drop for HelperGrant {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        let _ = HELPER_TTL.try_with(|slot| slot.set(previous));
-    }
-}
 fn grant_ttl_ms() -> Option<u64> {
     WORK.with(|slot| slot.borrow().as_ref().map(|work| work.grant.ttl_ms))
-        .or_else(|| HELPER_TTL.with(std::cell::Cell::get))
-}
-impl Inherited {
-    pub(crate) fn capture() -> Self {
-        Self {
-            execution: ExecutionScope::current(),
-            connector: airk_retrieval::embedding_worker::ConnectorScope::current(),
-            grant_ttl_ms: grant_ttl_ms(),
-        }
-    }
-    pub(crate) fn bind(
-        &self,
-    ) -> (
-        Option<ScopeBinding>,
-        Option<airk_retrieval::embedding_worker::ConnectorBinding>,
-        HelperGrant,
-    ) {
-        (
-            self.execution.as_ref().map(ExecutionScope::bind_thread),
-            self.connector
-                .as_ref()
-                .map(airk_retrieval::embedding_worker::ConnectorScope::bind_thread),
-            HelperGrant(HELPER_TTL.with(|slot| slot.replace(self.grant_ttl_ms))),
-        )
-    }
 }
 
 /// The calling thread's owner: its bound scope's, otherwise the process owner.

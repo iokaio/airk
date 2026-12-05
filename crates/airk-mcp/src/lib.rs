@@ -313,7 +313,7 @@ pub struct SessionMapArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_profile: Option<String>,
-    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    /// Hook requests can include source witnesses; this marker is not advertised.
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
@@ -342,8 +342,8 @@ fn assist_scope(
 ) {
     let root = kernel.root().to_string_lossy().into_owned();
     let resolved = airk_core::agent_assist::settings::resolve(profile, Some(&root));
-    let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |model| {
-        airk_kernel::AssistCaller::Hook { model }
+    let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |_| {
+        airk_kernel::AssistCaller::Hook
     });
     (resolved, caller)
 }
@@ -357,7 +357,7 @@ pub struct CoveringTestsArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_profile: Option<String>,
-    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    /// Hook requests can include source witnesses; this marker is not advertised.
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
@@ -381,7 +381,7 @@ pub struct FindCodeArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_profile: Option<String>,
-    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    /// Hook requests can include source witnesses; this marker is not advertised.
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
@@ -410,7 +410,7 @@ pub struct RelatedCodeArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_profile: Option<String>,
-    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    /// Hook requests can include source witnesses; this marker is not advertised.
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
@@ -1170,7 +1170,6 @@ impl AirkServer {
         args.response.include_status = true;
         let runtime = self.runtime.read().ok().and_then(|runtime| runtime.clone());
         let work = self.work.read().ok().and_then(|work| work.clone());
-        let deadline = self.read_attempt.as_ref().map(|context| context.deadline());
         self.execute_response(UsageOperation::Status, args.response, move |kernel| {
             let mut status = match kernel.status() {
                 Ok(status) => {
@@ -1197,9 +1196,6 @@ impl AirkServer {
             );
             status["work"] = work
                 .unwrap_or_else(|| serde_json::json!({"error":"native_work_context_unavailable"}));
-            if let Some(observation) = kernel.scoped_device_status(deadline)? {
-                status["scoped_device_status"] = serde_json::to_value(observation)?;
-            }
             if status.get("rebuild").is_none() && status.get("rebuild_unavailable").is_none() {
                 status = kernel.attach_rebuild_observation(status)?;
             }
@@ -1709,15 +1705,6 @@ fn render<T: Serialize>(
         .as_ref()
         .ok()
         .and_then(|value| serde_json::to_value(value).ok());
-    // An Answer carries its reads' status once, at reply level; a terse reply
-    // keeps it only when the caller asked for status (change-log entry 54).
-    if matches!(operation, UsageOperation::Answer)
-        && mode != response::ResponseMode::Full
-        && !include_status
-        && let Some(object) = logical.as_mut().and_then(serde_json::Value::as_object_mut)
-    {
-        object.remove("read_status");
-    }
     // A readiness observation still contended after its bounded repeats
     // fails the read with its typed retry hint (change-log entry 54).
     let mut readiness_error = None;
@@ -1811,7 +1798,7 @@ fn render<T: Serialize>(
         // Do not acknowledge observations that the client never receives.
         if verification_error.is_none() {
             match kernel.scoped_read_fingerprint() {
-                Ok(_) => responses.display_for(display, mode, include_status, operation),
+                Ok(_) => responses.display(display, mode, include_status),
                 Err(error) => verification_error = Some(error),
             }
         }

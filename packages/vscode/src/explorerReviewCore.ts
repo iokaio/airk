@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // One review algorithm. Editor Git/filesystem/configuration and browser manual-input adapters supply capabilities.
-import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_OPERATION_DEADLINE_MS, READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import type {LiveCheck} from './explorerContracts';
 import {absentFromIndex,EvidenceFailure,PublicationChanged,samePublication,type EvidenceReadPort} from './explorerEvidenceCore';
 import {explorerError} from './explorerErrors';

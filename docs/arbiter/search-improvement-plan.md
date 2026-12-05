@@ -692,7 +692,7 @@ inventory, and a saved hit from a verified current file.
   another implementation reference for issuing follow-up excerpts,
   outlines and governing-document checks from inspected hits. The
   Search comparison can reuse those patterns while keeping Arbiter off.
-  [Prepared plan bindings](../read-interface-parity.md#regression-evidence) · [Answer retrieval implementation](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs)
+  [Prepared plan bindings](../read-interface-parity.md#regression-evidence) · Answer retrieval implementation (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`)
 
 If the composed workflow consistently recovers evidence the current
 Search misses, test a bounded version inside Search. Try separate
@@ -759,7 +759,7 @@ Code Facts, Document Facts, or Relationships entries. Using those
 operations in Answer would require an explicit, reviewed change to the
 relevant dispatch and evidence contracts. It does not require a second
 implementation of the underlying reads.
-[Answer retrieval recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs) · [Governing-document checks](../../crates/airk-kernel/src/arbiter/answer.rs) · [Canonical loop-read roster](../../crates/airk-core/src/arbiter/answer_loop.rs)
+Answer retrieval recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · Governing-document checks (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer.rs`) · Canonical loop-read roster (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
 
 The current recipes are Search-led, and the judged results show that
 their follow-ups have yet to take enough work off the agent. In the
@@ -774,7 +774,7 @@ after the opening call in earlier Search sessions illustrate how much
 work can sit beyond the first response. Answer's own Search recipes
 use explicit limits, so its internal calls do not inherit Step 8's
 omitted-limit behavior.
-[Judged Change Set 1 results](answer-evaluation/06-loop-change-set-1.md#first-sample-results) · [Search results and follow-up evidence](#search-quality-from-an-ai-agents-perspective) · [Answer Search argument construction](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs)
+[Judged Change Set 1 results](answer-evaluation/06-loop-change-set-1.md#first-sample-results) · [Search results and follow-up evidence](#search-quality-from-an-ai-agents-perspective) · Answer Search argument construction (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`)
 
 ### How an Answer retrieval plan should run
 
@@ -830,7 +830,7 @@ sources, unresolved relationships and unrun follow-ups in the reply.
 Keep the deterministic path useful with both models disabled. Focus
 ranks eligible passages for a need. Arbiter helps choose which gaps to
 check or follow up. Evaluate each against those responsibilities.
-[Answer stages and model roles](final-plan-fp16.md#122-how-the-models-take-part) · [Answer contract](../../crates/airk-core/src/arbiter/CONTRACT.md)
+[Answer stages and model roles](final-plan-fp16.md#122-how-the-models-take-part) · Answer contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 ### Path back into the completion plan
 
@@ -1041,7 +1041,7 @@ the task depends on current bytes. Native code decides admissibility
 and executes the action. Context cannot widen the scope or certify
 coverage from its score alone. Keep the deterministic fallback for
 model unavailability, abstention and deadline pressure.
-[Answer model decisions](../../crates/airk-kernel/src/arbiter/answer/model.rs) · [Loop model roles](final-plan-fp16.md#122-how-the-models-take-part)
+Answer model decisions (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/model.rs`) · [Loop model roles](final-plan-fp16.md#122-how-the-models-take-part)
 
 The checked code uses **8,192 bytes** as the ordinary Search default
 and as the Search benchmark budget. It also uses 8,192 bytes in some
@@ -1057,7 +1057,7 @@ quarter of agents' later reads went back to evidence Answer had
 already delivered cut, despite median first replies of 82–91 KB.
 That supports testing which excerpts get more room and which evidence
 is worth delivering.
-[Search default](../../crates/airk-mcp/src/lib.rs) · [Internal Search and excerpt recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs) · [Answer budget contract](../../crates/airk-core/src/arbiter/answer_loop.rs) · [Windows gate findings](answer-evaluation/04-gate-lg.md#6-what-was-bad)
+[Search default](../../crates/airk-mcp/src/lib.rs) · Internal Search and excerpt recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · Answer budget contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`) · [Windows gate findings](answer-evaluation/04-gate-lg.md#6-what-was-bad)
 
 **Replace fixed per-read defaults inside Answer with allocations based
 on the evidence need and the remaining attempt budget.** Use small

@@ -798,7 +798,6 @@ fn search_replies_report_truncation_and_the_file_cap() {
     let clock = AtomicBool::new(false);
     let time = budget(&clock);
     let reply = |count: usize, truncated: bool| SearchResponse {
-        focus: None,
         execution: None,
         publication: None,
         semantic_readiness: None,

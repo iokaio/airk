@@ -136,7 +136,7 @@ and inherited repository instructions. Reconcile the offered tools and
 attempted calls, including refusals, with the wrapper log. Preserve failure,
 timeout and discard outcomes. If the runner cannot establish isolation or
 serve a selected model, record the blocker before collecting benchmark data.
-[Agent launcher](../../scripts/arbiter-answer-eval/run_session.py) · [Judge launcher](../../scripts/arbiter-answer-eval/judge.py) · [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/)
+Agent launcher (`git show 609d3ae1e:scripts/arbiter-answer-eval/run_session.py`) · Judge launcher (`git show 609d3ae1e:scripts/arbiter-answer-eval/judge.py`) · [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive/)
 
 **Freeze and reporting.** Pin the runner version and executable hash,
 provider, model IDs, effort, prompts, tools and verdict schema for every role
@@ -155,7 +155,7 @@ before grouping rows, including resumed sessions, reused controls and
 close-call samples. Test one synthetic scenario where Sol wins and Astra
 loses against their respective controls. Each pass must report its own
 outcome in either processing order. A mixed pass must fail explicitly.
-[Grader](../../scripts/arbiter-answer-eval/grade.py) · [Pass and reuse checks](../../scripts/arbiter-answer-eval/run_pass.py) · [Prompt freeze](../../scripts/arbiter-answer-eval/prompts_freeze.py) · [Judge and adjudication](answer-evaluation/rubrics.md#the-judge)
+Grader (`git show 609d3ae1e:scripts/arbiter-answer-eval/grade.py`) · Pass and reuse checks (`git show 609d3ae1e:scripts/arbiter-answer-eval/run_pass.py`) · Prompt freeze (`git show 609d3ae1e:scripts/arbiter-answer-eval/prompts_freeze.py`) · [Judge and adjudication](answer-evaluation/rubrics.md#the-judge)
 
 ### Task kinds the gate judges
 
@@ -677,7 +677,7 @@ ordinary workload, including its observed mix of repair attempts.
    observation. Keep work under authorized roots.
    [Checked Windows execution](../../CONTRIBUTING.md#checked-windows-execution)
    · [Campaign paths and private state](../agent-current-work.md#build-targets-and-private-state)
-   · [Linux build and WSL runbook](../../scripts/arbiter/evaluation/linux_cuda/README.md)
+   · Linux build and WSL runbook (`git show 609d3ae1e:scripts/arbiter/evaluation/linux_cuda/README.md`)
 4. **Freeze clean evaluation inputs.** Use munarium `9948345d` and
    bookbuilder-v2 `238b22a7`. Use their verified settled plain-store and
    semantic publications as the indexing control. For Answer, use the exact
@@ -695,9 +695,9 @@ ordinary workload, including its observed mix of repair attempts.
    publication IDs in the series receipt. Keep these inputs and any
    training examples outside Git and release payloads.
    [Settled restart proof](../simplify/one-process-ledger.md#25-november-2026--reuse-settled-development-indexes) · [Scenario inventory](answer-evaluation/scenarios.md)
-   · [Harness and freeze procedure](../../scripts/arbiter-answer-eval/README.md)
-   · [CUDA fixture runbook](../../scripts/arbiter-answer-eval/GPU_FIXTURE.md)
-   · [L7 template](../../scripts/arbiter-answer-eval/l7_plan_template.json)
+   · Harness and freeze procedure (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`)
+   · CUDA fixture runbook (`git show 609d3ae1e:scripts/arbiter-answer-eval/GPU_FIXTURE.md`)
+   · L7 template (`git show 609d3ae1e:scripts/arbiter-answer-eval/l7_plan_template.json`)
 
 ## 2. Prove Windows CUDA and complete Windows L6
 
@@ -709,7 +709,7 @@ ordinary workload, including its observed mix of repair attempts.
    across the configuration publication transition that previously refused
    a status read. Exercise a deadline case with disclosed gathered
    evidence and verify clean fixture settlement.
-   [Four-switch runbook](../../scripts/arbiter-answer-eval/README.md#the-four-switch-combinations-on-one-lifetime-lh-acceptance)
+   Four-switch runbook (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`)
    · [Ledger and switch-sequence history](../simplify/one-process-ledger.md)
 2. **Record cold, warm and reload behavior.** Capture Windows placement,
    stage and end-to-end latency, peak device memory, and reload behavior.
@@ -743,7 +743,7 @@ benchmark before freezing the baseline. Run the
 [Sol complete-evidence experiment](#what-the-gate-needs-and-how-to-steer-toward-it)
 first and apply its review trigger before starting the matched baseline.
 Report the two experiments separately.
-[Decisions for this review](#decisions-for-the-user-at-this-review) · [Core loop limits](../../crates/airk-core/src/arbiter/answer_loop.rs)
+[Decisions for this review](#decisions-for-the-user-at-this-review) · Core loop limits (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
 
 1. **Measure the current stack before changing Answer.** The earlier Windows
    baseline and Change Set 1 were judged. In that first change set, Search
@@ -823,7 +823,7 @@ Report the two experiments separately.
    eligible pairs from both repositories, protect scenario exclusions, retain
    original weights and general replay controls, and verify native parity of
    any new export before judging.
-   [Model roles](#retrieval-rounds-inside-one-answer) · [Training exclusions](final-plan-fp16.md#54-training-data-for-model-weights) · [Focus tools](../../scripts/arbiter/training/focus_answer_eval_r1/README.md) · [Arbiter tools](../../scripts/arbiter/training/context_answer_eval_r1/README.md)
+   [Model roles](#retrieval-rounds-inside-one-answer) · [Training exclusions](final-plan-fp16.md#54-training-data-for-model-weights) · Focus tools (`git show 609d3ae1e:scripts/arbiter/training/focus_answer_eval_r1/README.md`) · Arbiter tools (`git show 609d3ae1e:scripts/arbiter/training/context_answer_eval_r1/README.md`)
 4. **Change set 3 — close the largest remaining task failures.** Select from
    the preceding traces. A failure to reach a passage, an incomplete function
    in the reply, and a confidently wrong claim about a caller need different
@@ -884,7 +884,7 @@ bindings and transport fixtures when extending the roster.
 Distinguish identifier occurrences, provider-resolved edges and source-verified
 call sites. Keep collection, root and publication identity on every hop,
 including when two indexes contain the same path.
-[Current recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs) · [Core loop types](../../crates/airk-core/src/arbiter/answer_loop.rs) · [Existing AIRK readers](search-improvement-plan.md#how-airks-existing-tools-can-improve-search)
+Current recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · Core loop types (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`) · [Existing AIRK readers](search-improvement-plan.md#how-airks-existing-tools-can-improve-search)
 
 **Choose the next read from what the last read established.** Schedule
 independent needs within the shared budget. Focus ranks candidate passages
@@ -901,7 +901,7 @@ deadline. The Windows comparison keeps three rounds. When today's single
 follow-up per open need cuts a productive chain short, trace whether a
 second follow-up finds the missing evidence and which other needs still
 receive their share of the same budget.
-[Loop model roles](final-plan-fp16.md#122-how-the-models-take-part) · [Native limits](../../crates/airk-core/src/arbiter/answer_loop.rs)
+[Loop model roles](final-plan-fp16.md#122-how-the-models-take-part) · Native limits (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
 
 **Use current files when the question requires current files.** This
 capability is deferred until after the Windows review. It needs a new
@@ -933,7 +933,7 @@ and some targeted reads get 3,072. Answer defaults to 256 KiB of retention,
 has a 128 KiB reply ceiling subject to the request budget, and Context admits
 up to **8,192 input tokens per call**. Record which limit actually cut each
 source or stopped an action.
-[Read recipes](../../crates/airk-kernel/src/arbiter/answer/retrieve.rs) · [Evidence budget analysis](search-improvement-plan.md#context-inference-and-evidence-budgets)
+Read recipes (`git show 609d3ae1e:crates/airk-kernel/src/arbiter/answer/retrieve.rs`) · [Evidence budget analysis](search-improvement-plan.md#context-inference-and-evidence-budgets)
 
 In the need-based allocation comparison, use small discovery reads and
 larger reads for decisive functions, tests and document sections.
@@ -1037,10 +1037,10 @@ applies under each of the three outcomes above.
    settings. Prove the same four-switch shakedown on the A6000. The old
    successful GNU link leaves the current model profiles and live loop to
    prove. Keep separate Windows and Linux receipts.
-   [Fixture launcher](../../scripts/arbiter-answer-eval/fixture.py)
+   Fixture launcher (`git show 609d3ae1e:scripts/arbiter-answer-eval/fixture.py`)
    · [Math startup contract](../../crates/airk-cli/src/startup_math/CONTRACT.md)
-   · [GNU CUDA contract](../../scripts/arbiter/evaluation/linux_cuda/CONTRACT.md)
-   · [Linux FP16 runbook](../../scripts/arbiter/evaluation/linux_cuda/FP16_QUALIFICATION.md)
+   · GNU CUDA contract (`git show 609d3ae1e:scripts/arbiter/evaluation/linux_cuda/CONTRACT.md`)
+   · Linux FP16 runbook (`git show 609d3ae1e:scripts/arbiter/evaluation/linux_cuda/FP16_QUALIFICATION.md`)
 2. **Complete Linux L6.** Apply the same workspace matrix used for Windows
    to the matching GNU candidate, including applicable platform tests.
    Capture placement, cold and warm timing, reload, peak memory, a
@@ -1087,7 +1087,7 @@ A passing gate therefore shows what Answer does when it is called the
 wrapper's way. It does not show that an agent holding the product's tools
 chooses Answer, or can call it. The installed service may be older than
 the candidate, so the first step below records the candidate's own catalog.
-[Wrapper tool lists](../../scripts/arbiter-answer-eval/README.md) · [Server guidance](../../crates/airk-mcp/src/unified.rs) · [Public catalog](../../crates/airk-mcp/src/combined.rs) · [Answer request](../../crates/airk-core/src/arbiter/answer_loop.rs)
+Wrapper tool lists (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`) · [Server guidance](../../crates/airk-mcp/src/unified.rs) · [Public catalog](../../crates/airk-mcp/src/combined.rs) · Answer request (`git show 609d3ae1e:crates/airk-core/src/arbiter/answer_loop.rs`)
 
 **Approved public Answer call for the Stage A baseline.** The user selected
 option A on 25 November 2026. Advertise `task` as the only required argument.
@@ -1103,7 +1103,7 @@ contract and remove the wrapper's injected schema and budget. Send the same
 question, schema and every effective budget field at the service. Exercise
 an omitted budget and an explicit non-default valid budget, then check the
 existing full request against its equivalent `task` call.
-[Answer contract](../../crates/airk-core/src/arbiter/CONTRACT.md)
+Answer contract (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
 
 **Step 1. Record the candidate's catalog.** From the accepted build, save
 the public tool list as an MCP client receives it. Report the tool count,
@@ -1219,7 +1219,7 @@ the sealed confirmation on it.
   changed job policy, record it as an evaluated change. Report open
   items at inspection with their next executable action.
   Job contract (historical, see `crates/airk-service/src/service_runtime/answer_jobs/CONTRACT.md` at `2a455bffd`)
-  · [Answer contract and continuation proposal](../../crates/airk-core/src/arbiter/CONTRACT.md)
+  · Answer contract and continuation proposal (`git show 609d3ae1e:crates/airk-core/src/arbiter/CONTRACT.md`)
   · Combined Answer contract (historical, see `crates/airk-frontend/src/combined_frontend/answer/CONTRACT.md` at `2a455bffd`)
   · [Read parity selections](../read-interface-parity.md)
 - **L5b, measured capacity.** Complete same-session CUDA concurrency and
@@ -1232,7 +1232,7 @@ the sealed confirmation on it.
   behavior. Run these checks outside the frozen L7 measurements.
   [Capacity design](final-plan-fp16.md#1251-using-local-resources-at-runtime-with-one-copy-of-each-model)
   · [Known capacity gap](answer-loop-changes.md#26-l5b-runtime-capacity-the-rule-is-built-concurrent-runs-are-not)
-  · [Inference contract](../../crates/airk-inference/src/inference_engine/pool/arbiter/CONTRACT.md)
+  · Inference contract (`git show 609d3ae1e:crates/airk-inference/src/inference_engine/pool/arbiter/CONTRACT.md`)
 
 ## 5. After accepted Windows and Linux CUDA results, close FP16
 
@@ -1339,7 +1339,7 @@ the sealed confirmation on it.
    each target. Keep WebGPU as the GPU qualification path for these targets.
 
    [Named hardware and booking rules](../agent-current-work.md)
-   · [WebGPU probes and receipts](../../scripts/arbiter-webgpu-probe/README.md)
+   · WebGPU probes and receipts (`git show 609d3ae1e:scripts/arbiter-webgpu-probe/README.md`)
    · [WebGPU platform scope](final-plan-fp16.md#11-decisions-in-force)
 3. **Explicit CPU and automatic CPU fallback.** Qualify the exact CPU
    artifacts and composed Answer on the approved CPU class, measuring

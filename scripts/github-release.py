@@ -34,7 +34,6 @@ authority = module("release_authority", "release-authority.py")
 standalone = module("standalone_contract", "standalone-installer-contract.py")
 inno = module("release_inno_setup", "inno_setup.py")
 publication = module("publication_contract", "publication-contract.py")
-optional = module("optional_publication", "optional-publication.py")
 # The C7 owner of the split threshold, receipt validators and release catalog names.
 receipts = extension.package.receipts
 SIGNED_TARGETS = {"x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"}
@@ -643,16 +642,6 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
         record["schema"] = publication.RELEASE
         record["installers"] = publication.installer_rows(version, channel)
         publication.validate_release(record)
-    if optional.current(version):
-        owner = optional.projection(tag)
-        for name, asset in owner["assets"].items():
-            part_dir = directory / optional.part_input(name, commit, run_id)
-            if part_dir.is_symlink() or not part_dir.is_dir() or {path.name for path in part_dir.iterdir()} != {name}:
-                raise ValueError("Optional same-run part input roster differs")
-            optional.verify_part(part_dir / name, asset)
-        record.update(schema=optional.RELEASE, optional_models=owner)
-        record["assets"].update({name: asset["sha256"] for name, asset in owner["assets"].items()})
-        optional.validate_release(record, owner)
     (output / "release.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     notes = (f"AIRK {tag} ({channel})\n\n"
              "**Give Claude Code, Codex, Gemini CLI/Antigravity, GitHub Copilot and other MCP-capable agents "
@@ -677,8 +666,6 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
     notes += interface_previews(version, commit)
     (output / "release-notes.md").write_text(notes, encoding="utf-8")
     sums = {path.name: digest(path) for path in output.iterdir()}
-    if record["schema"] == optional.RELEASE:
-        sums.update({name: asset["sha256"] for name, asset in owner["assets"].items()})
     checksums = "".join(f"{value}  {name}\n" for name, value in sorted(sums.items()))
     (output / "SHA256SUMS").write_text(checksums, encoding="utf-8")
     return record
@@ -709,16 +696,13 @@ def require_unused_tag(tag):
 
 def verify_bundle(directory, commit, version, tag, run_id, attempt):
     record = extension.read_receipt(directory / "release.json")
-    optional_owner = optional.projection(tag) if optional.current(version) else None
-    expected_schema = optional.RELEASE if optional_owner is not None else publication.RELEASE if publication.current(version, record.get("channel")) else "airk-github-release/1"
+    expected_schema = publication.RELEASE if publication.current(version, record.get("channel")) else "airk-github-release/1"
     if (record.get("schema") != expected_schema or record.get("commit") != commit
             or record.get("tag") != tag or record.get("package_version") != version
             or record.get("run_id") != str(run_id) or record.get("attempt") != str(attempt)
             or record.get("channel") not in ("preview", "stable")):
         raise ValueError("Release bundle belongs to another run or commit")
-    if optional_owner is not None:
-        optional.validate_release(record, optional_owner)
-    elif expected_schema == publication.RELEASE:
+    if expected_schema == publication.RELEASE:
         publication.validate_release(record)
     if not receipts.split_version(version):
         raise ValueError("Release bundle requires the current native and universal VSIX catalog")
@@ -726,28 +710,18 @@ def verify_bundle(directory, commit, version, tag, run_id, attempt):
         raise ValueError("Release bundle lacks its authenticated producer")
     expected = set(publication.catalog_names(version, record["channel"], commit, record["producer"],
                                             dict(run_id=str(run_id)))[2])
-    if optional_owner is not None:
-        expected.update(optional_owner["assets"])
     if set(record["assets"]) != expected:
         raise ValueError("Release bundle asset set differs")
     expected.update(("release.json", "release-notes.md", "SHA256SUMS"))
     actual_names = set(p.name for p in directory.iterdir())
-    part_names = set(optional_owner["assets"]) if optional_owner is not None else set()
-    small_names = expected - part_names
-    if directory.is_symlink() or actual_names not in (expected, small_names):
+    if directory.is_symlink() or actual_names != expected:
         raise ValueError("Unexpected release bundle files")
-    parts_present = actual_names == expected
     if any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
         raise ValueError("Release bundle links rejected")
     for name, value in record["assets"].items():
-        if name in part_names:
-            if parts_present:
-                optional.verify_part(directory / name, optional_owner["assets"][name])
-        elif digest(directory / name) != value:
+        if digest(directory / name) != value:
             raise ValueError("Release bundle digest mismatch")
     sums = {p.name: digest(p) for p in directory.iterdir() if p.name != "SHA256SUMS"}
-    if optional_owner is not None:
-        sums.update({name: asset["sha256"] for name, asset in optional_owner["assets"].items()})
     if (directory / "SHA256SUMS").read_text(encoding="utf-8") != "".join(f"{value}  {name}\n" for name, value in sorted(sums.items())):
         raise ValueError("Release bundle checksums differ")
     vsix = extension.read_receipt(directory / f"airk-{version}.vsix-manifest.json")
@@ -794,12 +768,6 @@ def stage_marketplace_bundle(directory, output, commit, version, channel, run_id
         assets = published.get("assets", [])
         actual = {asset.get("name"): asset.get("digest") for asset in assets}
         expected = {path.name: "sha256:" + digest(path) for path in directory.iterdir()}
-        if record["schema"] == optional.RELEASE:
-            owner = optional.projection(identity(version))
-            expected.update({name: "sha256:" + asset["sha256"] for name, asset in owner["assets"].items()})
-            if any(asset.get("size") != owner["assets"][asset["name"]]["bytes"]
-                   for asset in assets if asset.get("name") in owner["assets"]):
-                raise ValueError("Published optional part size differs from native pins")
         if len(actual) != len(assets) or actual != expected:
             raise ValueError("Published GitHub assets differ from the selected signed producer")
     if output.exists():
@@ -837,8 +805,6 @@ def qualified_signed_preflight(run_id):
     if producers.positive(run_id) == producers.positive(os.environ["GITHUB_RUN_ID"]):
         raise ValueError("Retained signed publication needs an earlier successful run")
     origin = {"branch": authority.CAMPAIGN_BRANCH}
-    if optional.current(version):
-        origin["optional_projection"] = optional.projection(tag)
     record = producers.attest_signed_release(run_id, commit, **origin)
     return commit, version, tag, record
 
@@ -868,8 +834,6 @@ def publish_qualified(signed_producer, expected_producer, channel, resume=False)
         producers.verify_record(record["producer"], commit, **producers.catalog_args(version))
         authority.verify_campaign_publisher(producers.api, os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], commit)
         origin = {"branch": authority.CAMPAIGN_BRANCH}
-        if optional.current(version):
-            origin["optional_projection"] = optional.projection(tag)
         final_signed = producers.attest_signed_release(signed_producer["run_id"], commit, **origin)
         if authority.canonical(final_signed) != authority.canonical(signed_producer):
             raise ValueError("Qualified signed assembly changed before publication")
@@ -978,9 +942,7 @@ def main():
             selected.write_text(json.dumps(signed, indent=2) + "\n", encoding="utf-8")
         else:
             require_unused_tag(tag)
-        owner = optional.projection(tag) if optional.current(version) else None
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write("optional_parts=" + json.dumps(sorted(owner["assets"]) if owner is not None else [], separators=(",", ":")) + "\n")
             output.write(f"version={version}\ntag={tag}\nportable={str(publication.current(version, 'stable')).lower()}\n")
             if args.signed_run_id:
                 output.write("action=publish-qualified\n")

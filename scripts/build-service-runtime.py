@@ -518,8 +518,8 @@ CUDA_SOURCE_INPUTS = ("scripts/cuda-runtime-environment.py", "scripts/cuda-packa
                       "scripts/cuda-static-archive.py", "scripts/cuda-static-aggregate.py",
                       "scripts/cuda-static-continuation.py", "scripts/cuda-static-continuation-r12.py",
                       "scripts/cuda-static-checkpointed.py", "scripts/cuda-linux-package.py",
-                      "scripts/arbiter/evaluation/linux_cuda/product_projection.py",
-                      "scripts/arbiter/evaluation/linux_cuda/fp16_process.py")
+                      "scripts/cuda-native-execution/linux_package_projection.py",
+                      "scripts/cuda-native-execution/fp16_process.py")
 
 
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
@@ -540,15 +540,13 @@ FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
                    "packages/vscode/src/explorerStrategyDrafts.ts",
                    "packages/vscode/src/explorerStrategyPlanner.ts",
                    "packages/vscode/src/explorerStrategyRunnerCore.ts",
-                   "packages/vscode/src/generated/arbiter.d.ts",
-                   "packages/vscode/src/generated/arbiterBudget.ts",
+                   "packages/vscode/src/generated/readBudget.ts",
                    "packages/vscode/src/indexingCatalog.ts",
                    "packages/vscode/src/nativeMessageLimits.ts",
                    "packages/vscode/src/nativeMetadataCodec.d.ts",
                    "packages/vscode/src/nativeMetadataCodec.js",
                    "packages/vscode/src/publications.ts",
                    "packages/vscode/src/sourceVerification.ts",
-                   "packages/vscode/src/workbenchAnswerNavigation.ts",
                    "packages/vscode/src/workbenchContracts.ts",
                    "packages/vscode/src/workbenchRender.ts",
                    "packages/vscode/src/uiPilotContract.ts", "packages/vscode/src/adminUiContract.ts", "packages/vscode/src/generated/i2.ts",

@@ -20,10 +20,8 @@ pub mod catalog_split;
 pub mod catalog_split_draft;
 pub mod changes;
 pub mod code;
-pub mod combined_context;
 pub mod combined_reads;
 pub mod compression;
-mod context_records;
 pub mod continuity;
 pub mod discovery;
 pub mod embedding;
@@ -39,10 +37,6 @@ pub mod location;
 pub mod mapped_binding;
 pub mod model_objects;
 pub mod native_admin;
-pub mod native_context_action;
-pub mod native_focus;
-pub mod native_loop;
-pub mod native_offline_import;
 pub mod native_reads;
 pub mod profile_families;
 pub mod publication;
@@ -247,8 +241,6 @@ pub struct Hit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub focus: Option<arbiter::FocusObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution: Option<search_execution::SearchExecution>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -465,7 +457,6 @@ pub trait EmbeddingProvider: Send + Sync {
     fn embed(&self, text: &[String]) -> anyhow::Result<Vec<Vec<f32>>>;
 }
 
-pub mod arbiter;
 pub mod folder_browse;
 pub mod service_console;
 pub mod service_lifecycle;

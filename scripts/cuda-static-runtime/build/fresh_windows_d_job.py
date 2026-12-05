@@ -27,16 +27,16 @@ require = d["require"]
 
 
 def runtime():
-    return runpy.run_path(str(ROOT / "scripts/arbiter/evaluation/windows_cpu_ort.py"))["runtime"]()
+    return runpy.run_path(str(ROOT / "scripts/cuda-static-runtime/build/windows_cpu_ort.py"))["runtime"]()
 
 
 def sources():
     return [Path(__file__).resolve(), HERE / "fresh_windows_d.py", ROOT / "scripts/cuda-runtime-environment.py",
             *[HERE / name for name in d["SOURCE_SHA"]], ROOT / "scripts/cuda-component-execution.py",
             ROOT / "scripts/dev/assert-human-execution.ps1", ROOT / "scripts/cuda-native-execution.py",
-            ROOT / "scripts/arbiter/evaluation/windows_cpu_ort.py",
+            ROOT / "scripts/cuda-static-runtime/build/windows_cpu_ort.py",
             ROOT / "scripts/arbiter/analysis/public_source_admission/aws_normal_service.py",
-            ROOT / "scripts/arbiter/evaluation/selected_goal/cal_capture/timing/affinity.py",
+            ROOT / "scripts/cuda-static-runtime/build/windows_affinity.py",
             ROOT / "scripts/cuda-component-execution/ballast_host_commit.py"]
 
 
@@ -195,7 +195,7 @@ def choose_cores(physical, caches, busy, excluded):
 
 
 def native_placement(excluded):
-    affinity = runpy.run_path(str(ROOT/"scripts/arbiter/evaluation/selected_goal/cal_capture/timing/affinity.py"))
+    affinity = runpy.run_path(str(ROOT/"scripts/cuda-static-runtime/build/windows_affinity.py"))
     first = affinity["load_counters"]()
     time.sleep(1)
     last = affinity["load_counters"]()

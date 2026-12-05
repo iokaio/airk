@@ -717,27 +717,24 @@ fn covering_fixture_read_search_edit_and_prompt_hooks_stay_silent() -> Result<()
     let fresh_file = "tests/Notebook.Tests/MarginTests.cs";
     const PROJECT: &str = "tests/Notebook.Tests/Notebook.Tests.csproj";
     const KNOWN: &str = include_str!(
-        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/BookmarkTests.cs"
+        "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/BookmarkTests.cs"
     );
     const FRESH: &str = include_str!(
-        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/MarginTests.cs"
+        "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs"
     );
-    const SOURCE: &str = include_str!(
-        "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/PageCursor.cs"
-    );
+    const SOURCE: &str =
+        include_str!("../../../fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs");
     write(root.path(), target, SOURCE)?;
     write(
         root.path(),
         "src/Notebook/Notebook.csproj",
-        include_str!(
-            "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/Notebook.csproj"
-        ),
+        include_str!("../../../fixtures/split/agents/covering-tree/src/Notebook/Notebook.csproj"),
     )?;
     write(
         root.path(),
         PROJECT,
         include_str!(
-            "../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/Notebook.Tests.csproj"
+            "../../../fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj"
         ),
     )?;
     write(root.path(), known_file, KNOWN)?;
@@ -910,19 +907,13 @@ fn covering_fixture_read_search_edit_and_prompt_hooks_stay_silent() -> Result<()
     read(all_known, &edited, SOURCE, 4, 1)?;
     edit(all_known)?;
     edit(all_known)?;
-    replay_prompt_profiles(
-        &service,
-        |session, prompt| {
-            adapter(
-                json!({
-                    "cwd":cwd, "session_id":session, "hook_event_name":"UserPromptSubmit", "prompt":prompt
-                }),
-                prompt_marker(),
-            )
-        },
-        |session| read(session, &edited, SOURCE, 4, 1),
-        |session| read(session, &known, KNOWN, 1, KNOWN.lines().count()),
+    let prompted = "replay-after-prompt";
+    adapter(
+        json!({"cwd":cwd,"session_id":prompted,"hook_event_name":"UserPromptSubmit",
+            "prompt":"Inspect RestoresPlace."}),
+        prompt_marker(),
     )?;
+    read(prompted, &edited, SOURCE, 4, 1)?;
 
     // Replay a read and edit with the old onRead setting turned off.
     let ControlResponse::AgentSettings { document } =
@@ -955,366 +946,6 @@ fn covering_fixture_read_search_edit_and_prompt_hooks_stay_silent() -> Result<()
     Ok(())
 }
 
-fn replay_prompt_profiles(
-    service: &common::Service,
-    submit: impl Fn(&str, &str) -> Result<()>,
-    read_source: impl Fn(&str) -> Result<()>,
-    read_bookmarks: impl Fn(&str) -> Result<()>,
-) -> Result<()> {
-    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
-    use serde_json::json;
-
-    for mode in ["off", "literal", "qwen"] {
-        let ControlResponse::AgentSettings { document } =
-            service.request(ControlMethod::AgentSettings {
-                section: String::new(),
-            })
-        else {
-            anyhow::bail!("missing prompt ranking settings")
-        };
-        let changes = [
-            ("hooks.prompt.ranking", json!(mode)),
-            ("hooks.prompt.useNames", json!(false)),
-            // Require deterministic fallback even on a host with resident weights.
-            ("model.hook", json!(false)),
-            ("hooks.deadlineMs.afterTool", json!(3000)),
-            ("trace.level", json!("summary")),
-        ]
-        .into_iter()
-        .map(|(key, value)| SettingChange {
-            key: key.into(),
-            value: Some(value),
-        })
-        .collect();
-        let configured = service.request(ControlMethod::AgentSettingsApply {
-            request: SettingsApply {
-                expected_revision: document.revision,
-                section: String::new(),
-                changes,
-                restore_all: false,
-                remove_section: false,
-            },
-        });
-        anyhow::ensure!(
-            matches!(configured, ControlResponse::AgentSettings { .. }),
-            "ranking profile {mode} refused: {}",
-            serde_json::to_string(&configured)?
-        );
-        let replay = |suffix, prompts: &[&str]| {
-            let session = format!("ranking-{mode}-{suffix}");
-            for prompt in prompts {
-                submit(&session, prompt)?;
-            }
-            read_source(&session)
-        };
-        replay("no-clue", &[])?;
-        replay("ambiguous", &["Inspect AdvancePage."])?;
-        replay("restore", &["Inspect RestoresPlace."])?;
-        replay("margin", &["Inspect FindsMargin."])?;
-        if mode != "off" {
-            replay(
-                "replacement",
-                &["Inspect FindsMargin.", "Inspect RestoresPlace."],
-            )?;
-            replay("cleared", &["Inspect RestoresPlace.", "Thanks."])?;
-        }
-        let single = format!("ranking-{mode}-one-candidate");
-        read_bookmarks(&single)?;
-        submit(&single, "Inspect RestoresPlace.")?;
-        read_source(&single)?;
-    }
-    assert!(!service.control.join("agent-trace.jsonl").exists());
-    Ok(())
-}
-
-fn write_heron_receipt(path: &Path, value: &serde_json::Value) -> Result<()> {
-    use std::io::Write;
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().context("receipt parent")?)?;
-    serde_json::to_writer_pretty(&mut file, value)?;
-    file.flush()?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)?;
-    Ok(())
-}
-
-fn heron_profiles(
-    service: &common::Service,
-) -> Result<std::collections::BTreeMap<String, serde_json::Value>> {
-    use airk_core::agent_assist::settings::{SETTINGS_FILE, SettingChange, SettingsApply, Store};
-    use serde_json::json;
-    let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings {
-            section: String::new(),
-        })
-    else {
-        anyhow::bail!("cannot read fixture settings");
-    };
-    anyhow::ensure!(!document.exists, "fixture settings already exist");
-    let response = service.request(ControlMethod::AgentSettingsApply {
-        request: SettingsApply {
-            expected_revision: document.revision,
-            section: String::new(),
-            changes: vec![SettingChange {
-                key: "trace.level".into(),
-                value: Some(json!("summary")),
-            }],
-            restore_all: false,
-            remove_section: false,
-        },
-    });
-    let ControlResponse::AgentSettings { document } = response else {
-        anyhow::bail!(
-            "cannot enable summary tracing: {}",
-            serde_json::to_string(&response)?
-        );
-    };
-    let mut revision = document.revision;
-    let mut profiles = std::collections::BTreeMap::new();
-    // Ibis (back-to-rust.md 7.1): `whole-product` turns every hook addition on.
-    for (name, map, scale, on_read, ranking, related) in [
-        ("cover-only", false, 1.0, true, None, false),
-        ("edit-only", false, 1.0, false, None, false),
-        ("small-map", true, 0.5, true, None, false),
-        ("default-map", true, 1.0, true, None, false),
-        ("whole-product", true, 1.0, true, None, true),
-        ("ranking-off", false, 1.0, true, Some("off"), false),
-        ("ranking-literal", false, 1.0, true, Some("literal"), false),
-        ("ranking-qwen", false, 1.0, true, Some("qwen"), false),
-        ("study-no4b", false, 1.0, true, Some("literal"), false),
-        ("study-4b", false, 1.0, true, Some("literal"), false),
-    ] {
-        let changes = [
-            ("hooks.facts.map", json!(map)),
-            ("hooks.facts.subagentMap", json!(map)),
-            ("hooks.facts.coveringTests", json!(true)),
-            ("hooks.covering.onRead", json!(on_read)),
-            ("hooks.facts.related", json!(related)),
-            ("hooks.prompt.useNames", json!(false)),
-            ("map.budget.scale", json!(scale)),
-            ("trace.label", json!(name)),
-        ]
-        .into_iter()
-        .chain(ranking.map(|mode| ("hooks.prompt.ranking", json!(mode))))
-        .chain(ranking.map(|_| ("model.hooksOnCpu", json!(true))))
-        .map(|(key, value)| SettingChange {
-            key: key.into(),
-            value: Some(value),
-        })
-        .collect();
-        let response = service.request(ControlMethod::AgentSettingsApply {
-            request: SettingsApply {
-                expected_revision: revision,
-                section: format!("[profile:{name}]"),
-                changes,
-                restore_all: false,
-                remove_section: false,
-            },
-        });
-        let ControlResponse::AgentSettings { document } = response else {
-            anyhow::bail!(
-                "cannot set profile {name}: {}",
-                serde_json::to_string(&response)?
-            );
-        };
-        revision = document.revision;
-        let resolved = Store::new(service.control.join(SETTINGS_FILE)).resolve(Some(name), None);
-        let settings = resolved.settings;
-        anyhow::ensure!(
-            resolved.profile == name
-                && settings.trace_level == "summary"
-                && settings.fact_map == map
-                && settings.fact_subagent_map == map
-                && settings.fact_covering
-                && settings.covering_on_read == on_read
-                && settings.prompt_ranking == ranking.unwrap_or("off")
-                && (ranking.is_none() || settings.model_hook && settings.model_hooks_on_cpu)
-                && settings.fact_related == related
-                && !settings.prompt_use_names
-                && settings.map_budget_scale == scale,
-            "fixture settings mismatch for {name}"
-        );
-        profiles.insert(
-            name.into(),
-            json!({"profile": name, "settings_digest": resolved.digest,
-            "map_enabled": settings.fact_map, "map_budget_scale": settings.map_budget_scale,
-            "trace_level": settings.trace_level, "covering_enabled": settings.fact_covering,
-            "covering_on_read": settings.covering_on_read, "related_enabled": settings.fact_related,
-            "prompt_ranking": settings.prompt_ranking, "prompt_use_names": settings.prompt_use_names,
-            "model_hook": settings.model_hook, "model_hooks_on_cpu": settings.model_hooks_on_cpu}),
-        );
-    }
-    Ok(profiles)
-}
-
-fn heron_index(
-    service: &common::Service,
-    project: &airk_core::service::ProjectRegistration,
-) -> Result<airk_core::identity::RevisionToken> {
-    use airk_core::service::JobKind;
-    let response = service.request(ControlMethod::Enqueue {
-        project: project.binding,
-        caller: airk_kernel::service_broker::new_instance_id()?,
-        key: service.key(),
-        kind: JobKind::Index,
-    });
-    let ControlResponse::Job { job } = response else {
-        anyhow::bail!("index not accepted: {}", serde_json::to_string(&response)?)
-    };
-    anyhow::ensure!(
-        job.project == project.binding && job.kind == JobKind::Index,
-        "index admission scope mismatch"
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1200);
-    let record = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        service.wait_outcome_until(job.id, deadline)
-    }))
-    .map_err(|_| anyhow::anyhow!("could not observe indexed publication for job {}", job.id))?;
-    anyhow::ensure!(
-        record.id == job.id && record.project == project.binding && record.kind == JobKind::Index,
-        "completed job scope mismatch"
-    );
-    published_heron_revision(record.outcome)
-}
-
-fn published_heron_revision(
-    outcome: Option<airk_core::service::JobOutcome>,
-) -> Result<airk_core::identity::RevisionToken> {
-    use airk_core::service::JobOutcome;
-    match outcome {
-        Some(JobOutcome::Succeeded {
-            revision: Some(revision),
-        }) => Ok(revision),
-        other => anyhow::bail!("index did not publish a revision: {other:?}"),
-    }
-}
-
-#[test]
-fn heron_requires_a_successful_index_with_a_publication() -> Result<()> {
-    use airk_core::service::JobOutcome;
-    for outcome in [
-        None,
-        Some(JobOutcome::Canceled),
-        Some(JobOutcome::Failed {
-            code: "fixture_failure".into(),
-        }),
-        Some(JobOutcome::Succeeded { revision: None }),
-    ] {
-        assert!(published_heron_revision(outcome).is_err());
-    }
-    let token = format!("airk-r1:{}:1:{}", "01".repeat(16), "02".repeat(32)).parse()?;
-    assert_eq!(
-        published_heron_revision(Some(JobOutcome::Succeeded {
-            revision: Some(token)
-        }))?,
-        token
-    );
-    Ok(())
-}
-
-/// Private service for Heron. A request supplies root, data, label and profile. Every success
-/// identifies the indexed publication and the frozen treatment. Create stop to close the fixture.
-#[test]
-#[ignore = "long-lived fixture for the Heron series"]
-fn heron_fixture() -> Result<()> {
-    use serde_json::json;
-    let receipt_dir = std::path::PathBuf::from(
-        std::env::var_os("AIRK_HERON_FIXTURE").context("AIRK_HERON_FIXTURE")?,
-    );
-    anyhow::ensure!(
-        receipt_dir.is_absolute() && fs::read_dir(&receipt_dir)?.next().is_none(),
-        "fixture requires a fresh empty absolute directory"
-    );
-    let seed = receipt_dir.join("seed");
-    let seed_data = receipt_dir.join("seed-data");
-    let requests = receipt_dir.join("requests");
-    let responses = receipt_dir.join("responses");
-    fs::create_dir_all(seed.join("src"))?;
-    fs::create_dir(&seed_data)?;
-    fs::create_dir(&requests)?;
-    fs::create_dir(&responses)?;
-    fs::write(
-        seed.join("src/seed.py"),
-        "def seed_value():\n    return 1\n",
-    )?;
-    let service = match std::env::var_os("AIRK_STUDY_4B_HOST") {
-        Some(host) => common::Service::private_study_host(Path::new(&host), &seed, &seed_data)?,
-        None => common::Service::reviewed(&seed, &seed_data, "default"),
-    };
-    let profiles = heron_profiles(&service)?;
-    let revision = heron_index(&service, &service.project)?;
-    write_heron_receipt(
-        &receipt_dir.join("ready.json"),
-        &json!({"control": service.control, "pid": std::process::id(),
-        "root": folder(&seed)?, "binding": service.project.binding, "revision": revision, "publication": revision, "trace_level": "summary", "profiles": profiles}),
-    )?;
-    while !receipt_dir.join("stop").exists() {
-        let mut pending = Vec::new();
-        for entry in fs::read_dir(&requests)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|e| e == "json")
-                && !responses
-                    .join(path.file_name().context("request filename")?)
-                    .exists()
-            {
-                pending.push(path);
-            }
-        }
-        pending.sort();
-        for request in pending {
-            let started = std::time::Instant::now();
-            let outcome = (|| -> Result<serde_json::Value> {
-                let spec: serde_json::Value = serde_json::from_slice(&fs::read(&request)?)?;
-                let root = Path::new(spec["root"].as_str().context("root")?);
-                let data = Path::new(spec["data"].as_str().context("data")?);
-                anyhow::ensure!(
-                    root.is_absolute() && data.is_absolute(),
-                    "root and data must be absolute"
-                );
-                let label = spec["label"].as_str().context("label")?;
-                let profile = spec["profile"].as_str().context("profile")?;
-                let mut receipt = profiles
-                    .get(profile)
-                    .context("unknown Heron profile")?
-                    .clone();
-                let canonical_root = folder(root)?;
-                let store = airk_core::agent_assist::settings::Store::new(
-                    service
-                        .control
-                        .join(airk_core::agent_assist::settings::SETTINGS_FILE),
-                );
-                let effective = store.resolve(Some(profile), Some(&canonical_root));
-                anyhow::ensure!(
-                    receipt["settings_digest"] == effective.digest && effective.profile == profile,
-                    "effective treatment changed for {canonical_root}"
-                );
-                fs::create_dir_all(data)?;
-                let project = service.additional_project(root, data, label)?;
-                let revision = heron_index(&service, &project)?;
-                receipt["ok"] = json!(true);
-                receipt["root"] = json!(canonical_root);
-                receipt["binding"] = json!(project.binding);
-                receipt["revision"] = json!(revision);
-                receipt["publication"] = json!(revision);
-                receipt["seconds"] = json!(started.elapsed().as_secs_f64());
-                Ok(receipt)
-            })()
-            .unwrap_or_else(|error| json!({"ok": false, "error": format!("{error:#}")}));
-            write_heron_receipt(
-                &responses.join(request.file_name().context("request filename")?),
-                &outcome,
-            )?;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-    }
-    service.shutdown_reviewed()?;
-    Ok(())
-}
-/// Bearing C2 through the real `airk hook claude-code` adapter and a private service (decision
-/// A16): after a completed read of a checked-in generated file, the maintained owner of the
-/// requested change is added once, as the conditional hint whatever the request; a handwritten
-/// neighbor gets nothing; `hooks.facts.generatedOwner` (default off) off restores the ordinary path. A fictional
-/// fixture shaped like a generated API client; the generator below runs as written and writes
-/// exactly CLIENT. Expected lines are counted by hand in the fixture.
 #[test]
 fn generated_and_handwritten_file_hooks_stay_silent() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply};

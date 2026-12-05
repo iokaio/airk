@@ -66,7 +66,7 @@ test('shared guided management bundles complete pure evidence workflows while re
     build.checkInputs('guided-management regression',result.metafile!,allowed);
     const inputs=Object.keys(result.metafile!.inputs);
     for(const required of ['../admin/src/EvidenceToolsScreen.tsx','../admin/src/ReviewScreen.tsx','../admin/src/StrategiesScreen.tsx',
-        'src/generated/arbiterBudget.ts','src/explorerFacts.ts','src/explorerReviewCore.ts','src/explorerStrategyRunnerCore.ts','src/explorerPlanFiles.ts'])assert.ok(inputs.includes(required),required);
+        'src/generated/readBudget.ts','src/explorerFacts.ts','src/explorerReviewCore.ts','src/explorerStrategyRunnerCore.ts','src/explorerPlanFiles.ts'])assert.ok(inputs.includes(required),required);
     for(const forbidden of ['src/explorerEvidence.ts','src/serviceClient.ts','src/nativeSession.ts','src/intentJournal.ts']){
         assert.ok(!inputs.includes(forbidden),forbidden);
         assert.throws(()=>build.checkInputs('injected host controller',{inputs:{[forbidden]:{}}},allowed),/outside the allowlist/);
@@ -145,7 +145,7 @@ test('the standalone uninstall bundle retains no Indexing controller, Preact or 
 test('native read retry validators retain a pure shared dependency boundary',()=>{
     const file=path.join(source,'readRetry.ts');
     // Rust I2 owns caller binding/selection types; this import emits no runtime dependency.
-    assert.deepEqual(imports(file),['./generated/arbiterBudget','node:util','./generated/i2']);
+    assert.deepEqual(imports(file),['./generated/readBudget','node:util','./generated/i2']);
     assert.equal(typeOnly(file,'./generated/i2'),true);
     assert.ok(imports(path.join(source,'explorerEvidence.ts')).includes('./readRetry'));
     const tree=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);

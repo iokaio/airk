@@ -101,7 +101,7 @@ covering graph still calls the resident Focus entry and service identity
 check. Sequence its removal with `wb-scoring`, preserving those callers
 until their owners can validate the closure. The reviewed historical
 actor host and coordinator come from the pinned campaign revision.
-[Heron reproduction](../../scripts/arbiter-answer-eval/heron_ranking.md#local-4b-study)
+Heron reproduction (`git show 609d3ae1e:scripts/arbiter-answer-eval/heron_ranking.md`)
 
 The frozen cases, prompt, receipts and trace rows that depend on live bound
 hook appends remain with `wb-host` and the trail owner.

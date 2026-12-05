@@ -341,7 +341,10 @@ fn current_transport_envelope_is_separate_from_the_literal_operation_budget() {
     assert_eq!(current["operation_deadline_ms"], 120_000);
     assert_eq!(current["max_invoke_deadline_ms"], 125_000);
     assert_eq!(current["max_invoke_deadline_ms"], MAX_INVOKE_DEADLINE_MS);
-    assert_eq!(airk_core::arbiter::Budget::default().deadline_ms, 120_000);
+    assert_eq!(
+        airk_core::read_attempt::READ_OPERATION_BUDGET.as_millis(),
+        120_000
+    );
     let historical = json(FRAMES);
     assert_eq!(historical["budgets"]["max_invoke_deadline_ms"], 120_000);
 }

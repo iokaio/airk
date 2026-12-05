@@ -1,5 +1,11 @@
 # Narrow package metadata parent custody
 
+Decision 72 retired the evidence producer. This contract records the required
+receipt and unchanged checks for optional CUDA package verification. The
+standard installer requires neither the optional payload nor this receipt.
+
+## Historical production procedure
+
 This approved additive parent wrapper reuses the retained authenticated suspended launch, same-human SID/image checks, original Job/retained HANDLE settlement and unchanged five-second cleanup owner. Its new receipt schema is airk.private.owned-cuda-package-projection/1. It is not a reference/training/resource result and does not reinterpret any existing direct-child-only receipt.
 
 One exact ignored native Inference selector emits Rust-owned package projection metadata. A reviewed private plan binds its preserved native image/source build packet, opaque native request, descriptor, complete explicit runtime-file byte census, exact parent/helper source pins and fresh protected output. The original whole phase is120 seconds including pre/post hashing; Job committed ceiling8GiB, log64MiB. Parent image/SID is authenticated before resume. Exactly one child must naturally settle with exit0, no timeout/force, retained original exit and empty original Job/HANDLE closure. The native emission must bind actual input/descriptor/projection/PID/SID and expressly report no model request or runtime admission dispatch, unknown forward count, activation=false and qualification=false.

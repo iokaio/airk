@@ -503,7 +503,7 @@ words: related_code arguments, related_code parameters, target, change, purpose,
 - deadline_ms: 1 to 30,000; the default is 15 seconds.
 - detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).
 
-When the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when).
+The reply reports its rule order. Workbench scoring applies to its own Search and Screen context paths.
 
 ## related-cli
 title: How do I run related_code from the terminal?
@@ -626,7 +626,7 @@ A fact, such as the map or the tests for a file, is added once. The exception is
 title: Where are the agent settings kept?
 words: agent settings, settings file, agent-settings.json, where are settings, settings location, tuning, configuration file, agent assistance settings
 
-Agent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.
+Agent assistance (hooks, the session map, and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.
 
 Use Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.
 
@@ -672,7 +672,7 @@ words: disable hook event, hook events, hooks.events, hook timeout, timeoutsecon
 
 Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.
 
-hooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.
+hooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000) and afterTool (3,000) are service-side: an addition not ready by then is dropped.
 
 ## settings-map
 title: How do I change the session map?

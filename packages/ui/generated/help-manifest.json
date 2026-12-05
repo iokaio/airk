@@ -1890,7 +1890,7 @@
         "related-code-args"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What can I ask related_code for?\n\n- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when)."
+      "body": "# What can I ask related_code for?\n\n- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nThe reply reports its rule order. Workbench scoring applies to its own Search and Screen context paths."
     },
     {
       "id": "engine.related-cli",
@@ -2183,7 +2183,7 @@
         "settings-where"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Where are the agent settings kept?\n\nAgent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys."
+      "body": "# Where are the agent settings kept?\n\nAgent assistance (hooks, the session map, and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys."
     },
     {
       "id": "engine.settings-admin",
@@ -2263,7 +2263,7 @@
         "settings-events"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I turn a hook event off, or change hook timeouts?\n\nEach event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped."
+      "body": "# How do I turn a hook event off, or change hook timeouts?\n\nEach event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000) and afterTool (3,000) are service-side: an addition not ready by then is dropped."
     },
     {
       "id": "engine.settings-map",
@@ -17905,7 +17905,7 @@
       },
       {
         "id": "related-code-args",
-        "text": "- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when).",
+        "text": "- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nThe reply reports its rule order. Workbench scoring applies to its own Search and Screen context paths.",
         "title": "What can I ask related_code for?"
       },
       {
@@ -17995,7 +17995,7 @@
       },
       {
         "id": "settings-where",
-        "text": "Agent assistance (hooks, the session map, the local model and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.",
+        "text": "Agent assistance (hooks, the session map, and the find and related tools) is tuned by one JSON file, agent-settings.json, in the service's control folder. The Admin Agent settings page shows its exact path. It is shaped like a VS Code settings file: flat dotted keys such as find.defaultLimit, and only values that differ from the default are stored. With no file every value is its default.\n\nUse Workbench Management to inspect local record and scoring policies. The Composer exposes the settings that apply to a turn. Browser Admin shows Agent settings and their exact native keys.",
         "title": "Where are the agent settings kept?"
       },
       {
@@ -18020,7 +18020,7 @@
       },
       {
         "id": "settings-events",
-        "text": "Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.",
+        "text": "Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airk agents hooks repair after changing one. hooks.deadlineMs.start (5,000) and afterTool (3,000) are service-side: an addition not ready by then is dropped.",
         "title": "How do I turn a hook event off, or change hook timeouts?"
       },
       {

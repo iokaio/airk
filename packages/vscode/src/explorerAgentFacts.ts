@@ -2,7 +2,7 @@
 // Host side of the agent facts (step 5.2): one call through the window's evidence session, which sends
 // `airk tools call <tool> --args <json>` with the reviewed selection named, exactly as every other
 // read does. Used by the Explorer controller and the Workbench view so both show the same reply.
-import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import { agentFactFailure, agentFactView, AgentFactInputError, type AgentFactRequest, type AgentFactView } from './agentFacts';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure, type EvidenceReadPort } from './explorerEvidenceCore';

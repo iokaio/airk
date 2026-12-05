@@ -31,14 +31,8 @@ pub trait ReadDeliveryGuard: Send + Sync {
         effect: &mut dyn FnMut() -> std::task::Poll<std::io::Result<usize>>,
     ) -> std::task::Poll<std::io::Result<usize>>;
 }
-pub type ReadDeliveryGuardFactory = Arc<
-    dyn Fn(
-            &[airk_core::combined_context::ContextDeliveryBinding],
-            &ReadAttemptContext,
-        ) -> anyhow::Result<Arc<dyn ReadDeliveryGuard>>
-        + Send
-        + Sync,
->;
+pub type ReadDeliveryGuardFactory =
+    Arc<dyn Fn(&ReadAttemptContext) -> anyhow::Result<Arc<dyn ReadDeliveryGuard>> + Send + Sync>;
 #[derive(Default)]
 struct DeliveryCustody(std::sync::Mutex<Option<Arc<dyn ReadDeliveryGuard>>>);
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -406,16 +400,15 @@ impl ReadAttemptContext {
         self.delivery_factory = Some(factory);
         self
     }
-    /// Called on the complete known Search/Answer value, before transport rendering
-    /// or SSE/chunk buffering. Ordinary external clients retain their existing
-    /// native handoff boundary; native server planes install the owning factory.
-    pub fn retain_delivery_for(&self, value: &serde_json::Value) -> anyhow::Result<()> {
+    /// Retain the native owner's lifetime after the read completes, before
+    /// rendering and buffering for the transport's original write.
+    pub fn retain_delivery(&self) -> anyhow::Result<()> {
         if let Some(factory) = &self.delivery_factory {
-            let expected = airk_core::combined_context::context_delivery_bindings(value)?;
-            self.retain_delivery_guard(factory(&expected, self)?)?;
+            self.retain_delivery_guard(factory(self)?)?;
         }
         Ok(())
     }
+
     /// Copy the opaque owner out before entering policy/native locks. Pending
     /// releases every policy lock; later polls repeat the same original fence.
     pub fn poll_delivery(

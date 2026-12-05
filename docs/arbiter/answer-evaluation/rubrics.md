@@ -277,7 +277,7 @@ finishes correctly, choose the one that covered more essential notes across
 the session, then the one that took fewer session turns, then Search. Use
 the selected control's adjudicated grade in the task-kind average. The
 22 November baseline report records this rule and the grader implements it.
-[Baseline comparison](01-baseline.md) · [Comparator](../../../scripts/arbiter-answer-eval/grade.py) · [Comparator test](../../../scripts/arbiter-answer-eval/test_harness.py)
+[Baseline comparison](01-baseline.md) · Comparator (`git show 609d3ae1e:scripts/arbiter-answer-eval/grade.py`) · Comparator test (`git show 609d3ae1e:scripts/arbiter-answer-eval/test_harness.py`)
 
 | Case | How it counts |
 | --- | --- |

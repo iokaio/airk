@@ -52,44 +52,24 @@ function verifyJavaScript(text,permitted){
 }
 
 const RELEASE_SOURCE='packages/vscode/src/airkctl/bootstrap/release.ts';
-const PROJECTION='fixtures/arbiter/publication_catalog.json';
-const CATALOG='crates/airk-retrieval/src/arbiter/release-catalog.json';
-function nativeProjection(required=false){
-    const source=path.join(repository,PROJECTION);
-    if(!fs.existsSync(source)){if(required){throw new Error('Qualified native optional publication capture is required for this package');}return undefined;}
-    const bytes=fs.readFileSync(source);
-    if(bytes.length>1024*1024){throw new Error('Native optional projection exceeds build-input bound');}
-    const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-    const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
-    if(value.schema!=='airk.arbiter.publication/1'||value.tag!=='v'+version||value.compiled_catalog_sha256!==crypto.createHash('sha256').update(fs.readFileSync(path.join(repository,CATALOG))).digest('hex')){throw new Error('Native optional publication capture is stale for this exact version/catalog');}
-    return value;
-}
 function releaseSeal(){
     const hash=crypto.createHash('sha256').update('AIRK-BOOTSTRAP-RELEASE-1\0');
-    for(const name of [RELEASE_SOURCE,'packages/vscode/package.json','packages/vscode/scripts/build-bootstrap.cjs',CATALOG,PROJECTION]){
-        const source=path.join(repository,name);hash.update(name).update('\0').update(fs.existsSync(source)?fs.readFileSync(source):Buffer.from('absent')).update('\0');
+    for(const name of [RELEASE_SOURCE,'packages/vscode/package.json','packages/vscode/scripts/build-bootstrap.cjs']){
+        const source=path.join(repository,name);hash.update(name).update('\0').update(fs.readFileSync(source)).update('\0');
     }
     return hash.digest('hex');
 }
 function compileRelease(){
-    const projection=nativeProjection();
     const header='/* SPDX-License-Identifier: Apache-2.0 */\n/* AIRK bootstrap release source-sha256: '+releaseSeal()+' */\n';
-    const result=esbuild.buildSync({absWorkingDir:root,entryPoints:[path.join(repository,RELEASE_SOURCE)],outfile:path.join(root,'out/airkctl/bootstrap/release.js'),bundle:true,write:false,platform:'node',format:'cjs',target:'node20',metafile:true,banner:{js:header},define:{__AIRK_OPTIONAL_PUBLICATION__:JSON.stringify(projection??null)}});
+    const result=esbuild.buildSync({absWorkingDir:root,entryPoints:[path.join(repository,RELEASE_SOURCE)],outfile:path.join(root,'out/airkctl/bootstrap/release.js'),bundle:true,write:false,platform:'node',format:'cjs',target:'node20',metafile:true,banner:{js:header}});
     if(result.outputFiles.length!==1||Object.values(result.metafile.outputs).some(value=>value.imports.length)){throw new Error('Release bootstrap has unexpected runtime imports/outputs');}
     for(const name of Object.keys(result.metafile.inputs)){if(path.resolve(root,name)!==path.join(repository,RELEASE_SOURCE)){throw new Error('Release bootstrap has an unreviewed source');}}
     verifyJavaScript(new TextDecoder('utf-8',{fatal:true}).decode(result.outputFiles[0].contents),new Set());
     return Buffer.from(result.outputFiles[0].contents);
 }
-function finalSeries(){
-    const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version.split('.').map(Number);
-    return version[0]>1||(version[0]===1&&version[1]>=9);
-}
-function verifyReleaseBundle(bytes,required=true){
+function verifyReleaseBundle(bytes){
     if(bytes.length>4*1024*1024){throw new Error('Release bootstrap bundle exceeds bound');}
-    // Local 1.8.x candidates may omit the qualified native publication capture (docs/arbiter/relaxations.md);
-    // the reserved final series (>= 1.9.0) still requires it.
-    if(required&&finalSeries()){nativeProjection(true);}
-    if(!Buffer.from(bytes).equals(compileRelease())){throw new Error('Release bootstrap differs from exact source and native projection');}
+    if(!Buffer.from(bytes).equals(compileRelease())){throw new Error('Release bootstrap differs from exact source compilation');}
 }
 function compileProvenance(){
     const banner=header()+'/*!\nAIRK bootstrap provenance dependencies\n'+noticesText()+'\n*/';
@@ -110,7 +90,7 @@ function build(){
     verifyBundle(result.outputFiles[0].contents,sourceSeal(),false);
     fs.writeFileSync(path.join(root,'out/airkctl/bootstrap/provenance.js'),result.outputFiles[0].contents);
     fs.writeFileSync(path.join(root,'out/airkctl/bootstrap/provenance.meta.json'),JSON.stringify(result.metafile,null,2)+'\n');
-    const release=compileRelease();verifyReleaseBundle(release,false);
+    const release=compileRelease();verifyReleaseBundle(release);
     fs.writeFileSync(path.join(root,'out/airkctl/bootstrap/release.js'),release);
 }
 function boundedStdin(){

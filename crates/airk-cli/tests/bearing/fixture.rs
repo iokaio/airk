@@ -15,7 +15,7 @@ use std::{
 macro_rules! cover_ranking {
     ($($path:literal),+ $(,)?) => {
         &[$(($path, include_bytes!(concat!(
-            "../../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/",
+            "../../../../fixtures/split/agents/covering-tree/",
             $path
         )).as_slice())),+]
     };

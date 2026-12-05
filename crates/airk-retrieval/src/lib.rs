@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local persistent candidate engines and bounded evidence responses.
-pub mod arbiter;
 pub mod bounded;
-#[cfg(all(test, feature = "local-inference"))]
-mod context_census;
+#[cfg(feature = "gpu-cuda")]
+pub mod cuda;
 pub mod embedding_batch;
 pub mod embedding_worker;
 pub mod intent;
@@ -68,7 +67,6 @@ impl LexicalIndex {
             }
         }
         let mut response = SearchResponse {
-            focus: None,
             execution: None,
             publication: None,
             semantic_readiness: None,

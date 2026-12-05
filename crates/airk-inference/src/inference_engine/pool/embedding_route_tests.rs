@@ -3,7 +3,7 @@
 use airk_core::identity::Sha256Digest;
 use airk_kernel::inference_owner::NativeInferenceOwner;
 use airk_retrieval::{
-    arbiter::runtime::cuda::process_poisoned,
+    cuda::process_poisoned,
     minilm_fp16::{MiniLmCudaModel, MiniLmCudaProbe},
     model::{EmbeddingCacheContext, EmbeddingCacheStats, EmbeddingModel},
 };

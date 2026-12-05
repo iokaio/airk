@@ -461,9 +461,8 @@ export type FailureEnvelope = {
 };
 
 /**
- * The record kept beside `allow_gpu` now that GPU use is opt-in. Absent when
- * GPU use is off and no notice is pending. The owning decision is "Service-wide
- * GPU use is opt-in" in `arbiter/CONTRACT.md`.
+ * Records the service-wide GPU opt-in beside `allow_gpu`. It is absent
+ * when GPU use is off and no notice is pending.
  */
 export type GpuOptIn = "user_choice" | "default_reset";
 

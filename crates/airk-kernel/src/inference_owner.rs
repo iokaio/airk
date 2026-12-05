@@ -11,14 +11,6 @@ use std::sync::Arc;
 pub struct NativeInferenceOwner(Arc<airk_store::service::ServiceLease>);
 #[cfg(feature = "local-inference")]
 impl NativeInferenceOwner {
-    /// Private native calibration fixture: acquire the actual exclusive lease,
-    /// never a serialized role or execution flag.
-    #[cfg(feature = "test-support")]
-    pub fn admit_private_fixture(control: &std::path::Path) -> Result<Self> {
-        Self::admit(Arc::new(airk_store::service::ServiceLease::acquire(
-            control,
-        )?))
-    }
     pub fn admit(ownership: Arc<airk_store::service::ServiceLease>) -> Result<Self> {
         ownership.admit_inference_owner()?;
         Ok(Self(ownership))
@@ -44,10 +36,6 @@ impl NativeInferenceOwner {
             drop(scope);
             Ok(result)
         })?
-    }
-    /// Native identity comparison, never a serialized ownership claim.
-    pub fn same_lease(&self, lease: &Arc<airk_store::service::ServiceLease>) -> bool {
-        Arc::ptr_eq(&self.0, lease)
     }
     pub fn run<T>(&self, work: impl FnOnce() -> T) -> Result<T> {
         // SAFETY: the opaque owner retains the actual exclusive service lease
@@ -75,25 +63,3 @@ pub fn run_service_inference<T>(
 ) -> Result<T> {
     anyhow::bail!("native inference is not linked into this image")
 }
-
-/// Only a private native fixture holding the actual lease can attach candidates.
-#[cfg(all(feature = "local-inference", feature = "test-support"))]
-pub fn evaluation_catalog(
-    lease: Arc<airk_store::service::ServiceLease>,
-    profiles: Vec<airk_core::arbiter::Profile>,
-) -> Result<airk_retrieval::arbiter::runtime::EvaluationCatalog> {
-    // SAFETY: the typed lease is the actual exclusive service owner and remains
-    // strongly retained in every derived execution capability and scorer.
-    unsafe {
-        airk_retrieval::arbiter::runtime::EvaluationCatalog::from_native_lease(lease, profiles)
-    }
-}
-
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod evaluation_tests;
-
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod context_action_tests;
-
-#[cfg(all(test, feature = "local-inference", feature = "test-support"))]
-mod context_action_calibration_tests;

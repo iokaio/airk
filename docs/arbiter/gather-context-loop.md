@@ -5,7 +5,7 @@ This page shows how the single-stage Arbiter loop works in the prototype of
 prototype runs outside the AIRK runtime. One model, Qwen3-Reranker-4B in
 FP16, does every judging job. The kernel does not work this way yet. The
 prototype exists to settle the design before it is built there.
-[Prototype tool](../../scripts/arbiter-answer-eval/README.md#single-stage-arbiter-loop-prototype) · [Design](retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) · [Results record](../simplify/one-process-ledger.md)
+Prototype tool (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`) · [Design](retrieval-strategy-combined.md#windows-cuda-model-comparison-and-iteration) · [Results record](../simplify/one-process-ledger.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="gather-context-loop-dark.svg">

@@ -23,64 +23,9 @@ fn request() -> ControlRequest {
     }
 }
 
-#[test]
-fn arbiter_native_response_budget_uses_original_clock_and_never_refreshes_it() -> Result<()> {
-    assert_eq!(
-        arbiter_remaining(
-            Some(attempt()),
-            30_000,
-            ReadClock::UnixMonotonic,
-            23_000_000_000
-        )?,
-        Duration::from_secs(7)
-    );
-    assert_eq!(
-        arbiter_remaining(
-            Some(attempt()),
-            3000,
-            ReadClock::UnixMonotonic,
-            23_000_000_000
-        )?,
-        Duration::from_secs(3)
-    );
-    assert!(
-        arbiter_remaining(
-            Some(attempt()),
-            30_000,
-            ReadClock::UnixMonotonic,
-            30_000_000_000
-        )
-        .is_err()
-    );
-    assert!(
-        arbiter_remaining(
-            Some(attempt()),
-            30_000,
-            ReadClock::WindowsPerformanceCounter,
-            0
-        )
-        .is_err()
-    );
-    assert!(arbiter_remaining(None, 30_000, ReadClock::UnixMonotonic, 0).is_err());
-    assert!(arbiter_remaining(Some(attempt()), 120_001, ReadClock::UnixMonotonic, 0).is_err());
-    assert_eq!(
-        arbiter_remaining(
-            Some(attempt()),
-            120_000,
-            ReadClock::UnixMonotonic,
-            23_000_000_000
-        )?,
-        Duration::from_secs(7)
-    );
-    let mut malformed = attempt();
-    malformed.schema = 2;
-    assert!(arbiter_remaining(Some(malformed), 30_000, ReadClock::UnixMonotonic, 0).is_err());
-    Ok(())
-}
-
 #[tokio::test(start_paused = true)]
-async fn arbiter_framed_response_can_arrive_after_five_seconds_inside_original_deadline()
--> Result<()> {
+async fn read_framed_response_can_arrive_after_five_seconds_inside_original_deadline() -> Result<()>
+{
     let (mut client, mut peer) = tokio::io::duplex(4096);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let task = tokio::spawn(async move {
@@ -116,7 +61,7 @@ async fn arbiter_framed_response_can_arrive_after_five_seconds_inside_original_d
 }
 
 #[tokio::test(start_paused = true)]
-async fn arbiter_framed_response_stops_at_original_deadline_without_replay() -> Result<()> {
+async fn read_framed_response_stops_at_original_deadline_without_replay() -> Result<()> {
     let (mut client, mut peer) = tokio::io::duplex(4096);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
     let task = tokio::spawn(async move {
@@ -146,7 +91,7 @@ async fn arbiter_framed_response_stops_at_original_deadline_without_replay() -> 
 }
 
 #[tokio::test(start_paused = true)]
-async fn arbiter_expired_after_held_connect_refuses_before_writing_any_request() -> Result<()> {
+async fn read_expired_after_held_connect_refuses_before_writing_any_request() -> Result<()> {
     let (mut client, mut peer) = tokio::io::duplex(4096);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     tokio::time::advance(Duration::from_secs(6)).await;
@@ -198,27 +143,17 @@ fn tools_call_remaining_keeps_long_queries_and_never_refreshes_short_parents() -
 }
 
 #[test]
-fn answer_methods_run_to_answer_ceiling_and_focus_keeps_120_seconds() -> Result<()> {
-    let mut long = attempt();
-    long.expires_monotonic_ns = 605_000_000_000;
-    long.remaining_ns = 605_000_000_000;
-    // ToolsCall: the tool's own ceiling.
+fn reads_enforce_the_general_transport_ceiling() -> Result<()> {
+    let mut limit = attempt();
+    limit.expires_monotonic_ns = 125_000_000_000;
+    limit.remaining_ns = 125_000_000_000;
     assert_eq!(
-        read_remaining("airk_answer", long, ReadClock::UnixMonotonic, 0)?,
-        Duration::from_secs(605)
+        read_remaining("airk_search", limit, ReadClock::UnixMonotonic, 0)?,
+        Duration::from_secs(125)
     );
-    assert!(read_remaining("airk_search", long, ReadClock::UnixMonotonic, 0).is_err());
-    // Context actions: up to 600,000 ms; Focus and next-read stay at 120,000.
-    assert_eq!(
-        answer_arbiter_remaining(Some(long), 600_000, ReadClock::UnixMonotonic, 0)?,
-        Duration::from_secs(600)
-    );
-    assert!(answer_arbiter_remaining(Some(long), 600_001, ReadClock::UnixMonotonic, 0).is_err());
-    assert_eq!(
-        arbiter_remaining(Some(long), 120_000, ReadClock::UnixMonotonic, 0)?,
-        Duration::from_secs(120)
-    );
-    assert!(arbiter_remaining(Some(long), 120_001, ReadClock::UnixMonotonic, 0).is_err());
+    limit.expires_monotonic_ns += 1;
+    limit.remaining_ns += 1;
+    assert!(read_remaining("airk_search", limit, ReadClock::UnixMonotonic, 0).is_err());
     Ok(())
 }
 
@@ -275,33 +210,30 @@ async fn tools_call_frame_retains_original_parent_until_response_and_sends_once(
 }
 
 #[test]
-fn device_management_frame_keeps_exact_policy_precision_and_legacy_cpu_separate() -> Result<()> {
-    let literal = serde_json::json!({"arbiter":{"request":{"operation":"configure_device","stage":"context","expected_revision":7,"configuration":{"enabled":false,"selected_model":"arbiter","device_policy":"auto","gpu_precision":"fp16","indexes":[]}}}});
-    let method: airk_core::service::ControlMethod = serde_json::from_value(literal.clone())?;
-    assert_eq!(serde_json::to_value(method)?, literal);
-    let legacy = serde_json::json!({"arbiter":{"request":{"operation":"configure","stage":"focus","expected_revision":7,"enabled":false,"selected_profile":null,"indexes":[]}}});
-    let method: airk_core::service::ControlMethod = serde_json::from_value(legacy.clone())?;
-    assert_eq!(serde_json::to_value(method)?, legacy);
-    let mut foreign = literal.clone();
-    foreign["arbiter"]["request"]["configuration"]["gpu_precision"] = serde_json::json!("bf16");
-    assert!(serde_json::from_value::<airk_core::service::ControlMethod>(foreign).is_err());
-    let mut legacy_gpu = legacy;
-    legacy_gpu["arbiter"]["request"]["gpu_precision"] = serde_json::json!("fp16");
-    assert!(serde_json::from_value::<airk_core::service::ControlMethod>(legacy_gpu).is_err());
-    Ok(())
-}
-
-#[test]
-fn current_private_import_preserves_directory_and_cannot_become_public_management() -> Result<()> {
-    let directory = if cfg!(windows) {
-        r"D:\AIRK Models\verified"
-    } else {
-        "/opt/AIRK Models/verified"
-    };
-    let literal = serde_json::json!({"arbiter_import_device":{"request":{"expected_revision":7,"profile":"1111111111111111111111111111111111111111111111111111111111111111","directory":directory}}});
-    let method: airk_core::service::ControlMethod = serde_json::from_value(literal.clone())?;
-    assert_eq!(serde_json::to_value(method)?, literal);
-    assert!(serde_json::from_value::<airk_core::arbiter::ManagementRequest>(serde_json::json!({"operation":"import_device","expected_revision":7,"profile":"1111111111111111111111111111111111111111111111111111111111111111","directory":directory})).is_err());
+fn removed_model_operations_are_rejected_at_control_decode() -> Result<()> {
+    let control = serde_json::from_value::<ControlMethod>(serde_json::json!("resources"))?;
+    assert!(matches!(control, ControlMethod::Resources));
+    for name in [
+        "arbiter",
+        "arbiter_import_device",
+        "arbiter_application",
+        "arbiter_focus_rank",
+        "arbiter_resident_focus_rank",
+        "arbiter_focus_batch",
+        "arbiter_next_read",
+        "arbiter_context_action",
+    ] {
+        let frame = serde_json::json!({(name): {}});
+        let Err(error) = serde_json::from_value::<ControlMethod>(frame) else {
+            anyhow::bail!("removed operation still deserializes: {name}");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("unknown variant `{name}`")),
+            "{error}"
+        );
+    }
     Ok(())
 }
 

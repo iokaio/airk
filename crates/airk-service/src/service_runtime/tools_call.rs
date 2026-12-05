@@ -13,7 +13,7 @@ use airk_frontend::tool_call::{
     call_with_context, is_local_help, local_help, project_backend, require_envelope,
 };
 use airk_mcp::{read_attempt::ReadAttemptContext, remote::RemoteTools, response::ResponseMode};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde_json::{Map, Value};
 use std::{path::Path, sync::Arc};
 
@@ -208,11 +208,9 @@ pub(super) async fn selection_read(
     arguments: Map<String, Value>,
     mode: ToolResponseMode,
     client: airk_core::usage::ClientFamily,
-    context: ReadAttemptContext,
+    mut context: ReadAttemptContext,
     caller: crate::workbench_records::reads::Caller,
 ) -> std::result::Result<Value, SelectionRead> {
-    require_live(&context).map_err(SelectionRead::Failed)?;
-    let mut context = context;
     require_live(&context).map_err(SelectionRead::Failed)?;
     if crate::workbench_records::reads::is_read(&tool) {
         let listing = super::open_reads::listing(state, true)
@@ -228,7 +226,7 @@ pub(super) async fn selection_read(
         };
         return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
     }
-    if matches!(airk_core::tool_names::operation(&tool), "answer" | "search") {
+    if airk_core::tool_names::operation(&tool) == "search" {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
     }
@@ -595,7 +593,7 @@ pub(super) async fn combined_selection_backend(
         selection_ref: grant.selection_ref,
         window_selection: grant.selection.clone(),
         connect: selection_connect(state),
-        issue: selection_issue(state, gate, state.instance),
+        issue: selection_issue(gate, state.instance),
     };
     let inner =
         airk_frontend::combined_frontend::resolve_selection(state.control_root.clone(), scope)
@@ -646,7 +644,7 @@ pub(super) async fn open_combined_backend(
                 })
             },
         ),
-        issue: selection_issue(state,gate, state.instance),
+        issue: selection_issue(gate, state.instance),
     };
     let inner = airk_frontend::combined_frontend::resolve_open(state.control_root.clone(), scope)
         .await
@@ -665,18 +663,14 @@ pub(super) async fn open_combined_backend(
 /// gate's clock at exactly the selection's revision, then an issue ticket
 /// and the live nonce checked together under the gate lock.
 fn selection_issue(
-    state: &Arc<super::State>,
     gate: airk_catalog_control::catalog_admission::NativeCatalogAdmission,
     instance: airk_core::identity::Incarnation,
 ) -> airk_frontend::combined_frontend::SelectionIssue {
     use airk_core::scoped_reads::ScopeReadRefused;
-    let factory = super::arbiter::policy_delivery::factory(state);
     Arc::new(
         move |selection: &airk_core::scoped_reads::SelectionScopeRef,
               scope_identity: airk_core::identity::Sha256Digest,
-              result_digest: airk_core::identity::Sha256Digest,
-              expected: &[airk_core::combined_context::ContextDeliveryBinding],
-              context: Option<&ReadAttemptContext>|
+              result_digest: airk_core::identity::Sha256Digest|
               -> Result<airk_core::service::CombinedDeliveryReceipt> {
             let clock = gate.catalog_clock().ok_or(ScopeReadRefused)?;
             ensure!(
@@ -684,44 +678,16 @@ fn selection_issue(
                 ScopeReadRefused
             );
             let ticket = gate.begin_issue(clock.namespace, clock.revision)?;
-            let receipt = || {
-                gate.with_live_selection(ticket, selection, || {
-                    airk_core::service::CombinedDeliveryReceipt {
-                        schema: 1,
-                        service_instance: instance,
-                        namespace: clock.namespace,
-                        catalog_revision: clock.revision,
-                        scope_identity,
-                        result_digest,
-                    }
-                })
-            };
-            if let Some(context) = context {
-                let guard = factory(expected, context)?;
-                let mut delivered = None;
-                let result = guard.poll(&mut || match receipt() {
-                    Ok(value) => {
-                        delivered = Some(value);
-                        std::task::Poll::Ready(Ok(0))
-                    }
-                    Err(_) => std::task::Poll::Ready(Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "native selection delivery revoked",
-                    ))),
-                });
-                ensure!(
-                    matches!(result, std::task::Poll::Ready(Ok(_))),
-                    "context delivery policy stale; original work must not replay"
-                );
-                context.retain_delivery_guard(guard)?;
-                delivered.context("native selection delivery receipt unavailable")
-            } else {
-                ensure!(
-                    expected.is_empty(),
-                    "context delivery requires original attempt"
-                );
-                receipt()
-            }
+            gate.with_live_selection(ticket, selection, || {
+                airk_core::service::CombinedDeliveryReceipt {
+                    schema: 1,
+                    service_instance: instance,
+                    namespace: clock.namespace,
+                    catalog_revision: clock.revision,
+                    scope_identity,
+                    result_digest,
+                }
+            })
         },
     )
 }

@@ -1444,7 +1444,10 @@ fn current_i2_transport_budget_cases_match_native_invoke_and_admin_admission() {
             let later = context.live_budget().unwrap();
             assert_eq!(later.expires_monotonic_ns, first.expires_monotonic_ns);
             assert_eq!(later.remaining_ns, (deadline - 5) * 1_000_000);
-            assert_eq!(airk_core::arbiter::Budget::default().deadline_ms, 120_000);
+            assert_eq!(
+                airk_core::read_attempt::READ_OPERATION_BUDGET.as_millis(),
+                120_000
+            );
             0
         }));
         client.ask(&hello());

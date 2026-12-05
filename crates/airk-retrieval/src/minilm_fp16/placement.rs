@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact native MiniLM placement, limited to reviewed integer shape controls.
-use crate::arbiter::runtime::cuda::{PlacedNode, PlacementObservation};
+use crate::cuda::{PlacedNode, PlacementObservation};
 use airk_core::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, bail, ensure};
 use std::collections::BTreeSet;

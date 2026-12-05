@@ -67,7 +67,6 @@ use remote_tokenization as tokenization;
 pub mod usage;
 /// Moved to `airk-core` (split plan C1); re-exported so existing paths resolve.
 pub use airk_core::usage_page;
-pub mod arbiter;
 pub mod vectors;
 pub mod verification;
 pub mod watcher;
@@ -117,7 +116,6 @@ pub struct Kernel {
     lexical_repair_reservation: Option<LexicalRepairReservation>,
     progress: Option<ProgressObserver>,
     rebuild_observer: Option<Arc<rebuild_observation::RebuildObserver>>,
-    arbiter_context: Option<Arc<arbiter::NativeContext>>,
     root: PathBuf,
     collection: String,
     data_root: PathBuf,
@@ -442,7 +440,6 @@ impl Kernel {
             lexical_repair_reservation: None,
             progress: None,
             rebuild_observer: None,
-            arbiter_context: None,
             root,
             collection: collection.into(),
             data_root: directory.clone(),
@@ -506,7 +503,6 @@ impl Kernel {
             lexical_repair_reservation: None,
             progress: None,
             rebuild_observer: None,
-            arbiter_context: None,
             root: PathBuf::from(&registration.root),
             collection: registration.collection.clone(),
             data_root: PathBuf::from(&registration.data_root),
@@ -846,7 +842,6 @@ impl Kernel {
     ) -> Result<SearchResponse> {
         let (text, truncated) = Self::indexed_range_text(start_line, end_line, lines, max_bytes);
         Ok(SearchResponse {
-            focus: None,
             publication,
             execution: None,
             semantic_readiness: None,
@@ -1138,7 +1133,6 @@ impl Kernel {
         let read = self.current_reader()?;
         let snapshot = self.current_scan_projection(&read)?;
         let mut evidence = SearchResponse {
-            focus: None,
             execution: None,
             publication: Some(current::runtime::envelope(&read)?),
             semantic_readiness: Some(current::enrichment::readiness(&read, &self.store)?),

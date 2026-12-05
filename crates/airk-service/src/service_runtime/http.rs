@@ -146,7 +146,7 @@ impl Owner {
                 gate,
                 admit,
                 settle: state.supervisor.read_settlement_requester(),
-                delivery_guard_factory: super::arbiter::policy_delivery::factory(state),
+                delivery_guard_factory: super::read_delivery::factory(state),
             },
         )?;
         airk_ipc::http_access::initialize(&state.control_root, &descriptor)?;

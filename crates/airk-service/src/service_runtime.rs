@@ -18,10 +18,7 @@ use tokio::{
 mod agent_hooks;
 mod agent_plane;
 mod agents;
-mod arbiter;
 mod browser_workbench;
-#[cfg(all(feature = "local-inference", feature = "test-support"))]
-pub use arbiter::evaluation::{EvaluationOwner, EvaluationResult};
 mod case_receipts;
 pub(crate) mod checkpoint;
 mod configuration;
@@ -39,6 +36,7 @@ mod model_download;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
+mod read_delivery;
 mod record_transfer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod recording;
@@ -87,7 +85,6 @@ struct State {
     scoring_acquisition: Arc<workbench_scoring::acquisition::Owner>,
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     scoring_runtime: workbench_scoring::runtime::Owner,
-    arbiter: Option<arbiter::Owner>,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
@@ -508,9 +505,9 @@ async fn connection(
             ControlMethod::ToolsCall {
                 tool, read_attempt, ..
             } => match tools_call::read_context(tool, *read_attempt) {
-                Ok(context) => Some(
-                    context.with_delivery_guard_factory(arbiter::policy_delivery::factory(&state)),
-                ),
+                Ok(context) => {
+                    Some(context.with_delivery_guard_factory(read_delivery::factory(&state)))
+                }
                 Err(error) => {
                     return local_ipc::write_message_limited(
                         &mut stream,
@@ -859,7 +856,6 @@ fn canonical_control(
             ));
         }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
-        let resident_only = matches!(method, ControlMethod::ArbiterResidentFocusRank { .. });
         let response = match method {
             method @ (ControlMethod::AdminNativeOpen { .. }
             | ControlMethod::AdminNativeCall { .. }
@@ -963,152 +959,6 @@ fn canonical_control(
                 state.supervisor.stop_embedding(worker, force).await
             }
             ControlMethod::SourceStatus => state.sources.status(),
-            ControlMethod::Arbiter { request } => match &state.arbiter {
-                Some(owner) => match owner
-                    .manage_device(request, &state.supervisor, effect_check.clone())
-                    .await
-                {
-                    Ok(observation) => ControlResponse::ArbiterDevice {
-                        observation: Box::new(observation),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "scoring_profile_retired".into(),
-                },
-            },
-            ControlMethod::ArbiterImportDevice { request } => match &state.arbiter {
-                Some(owner) => match owner
-                    .import_device(*request, &state.supervisor, effect_check.clone())
-                    .await
-                {
-                    Ok(observation) => ControlResponse::ArbiterDevice {
-                        observation: Box::new(observation),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "scoring_profile_retired".into(),
-                },
-            },
-            ControlMethod::ArbiterDeviceRead {
-                worker,
-                authority,
-                publication,
-                read_attempt,
-            } => match &state.arbiter {
-                Some(owner) => {
-                    match owner.device_read_status(worker, authority, publication, read_attempt) {
-                        Ok(observation) => ControlResponse::ArbiterDeviceRead {
-                            observation: Box::new(observation),
-                        },
-                        Err(error) => arbiter::failure(error),
-                    }
-                }
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterApplication {
-                worker,
-                authority,
-                publication,
-            } => match &state.arbiter {
-                Some(owner) => match owner.application(worker, authority, publication) {
-                    Ok(application) => ControlResponse::ArbiterApplication {
-                        application: Box::new(application),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "scoring_profile_retired".into(),
-                },
-            },
-            ControlMethod::ArbiterFocusApplication {
-                worker,
-                authority,
-                publication,
-            } => match &state.arbiter {
-                Some(owner) => match owner.focus_application(worker, authority, publication) {
-                    Ok(application) => ControlResponse::ArbiterFocusApplication {
-                        application: application.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::ArbiterFocusApplication { application: None },
-            },
-            ControlMethod::ArbiterFocusRank { request }
-            | ControlMethod::ArbiterResidentFocusRank { request } => match &state.arbiter {
-                Some(owner) => match owner
-                    .focus_rank(*request, resident_only, &state.supervisor)
-                    .await
-                {
-                    Ok(response) => ControlResponse::ArbiterFocusRank {
-                        response: response.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterCardModel {
-                worker,
-                authority,
-                publication,
-            } => match &state.arbiter {
-                Some(owner) => match owner.card_model(worker, authority, publication) {
-                    Ok(model) => ControlResponse::ArbiterCardModel { model },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterScoreCards { request } => match &state.arbiter {
-                Some(owner) => match owner.score_cards(*request, &state.supervisor).await {
-                    Ok(advice) => ControlResponse::ArbiterCardAdvice {
-                        advice: advice.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterFocusBatch { request } => match &state.arbiter {
-                Some(owner) => match owner.focus_batch(*request, &state.supervisor).await {
-                    Ok(response) => ControlResponse::ArbiterFocusBatch {
-                        response: response.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterNextRead { request } => match &state.arbiter {
-                Some(owner) => match owner.next_read(*request, &state.supervisor).await {
-                    Ok(advice) => ControlResponse::ArbiterAdvice {
-                        advice: advice.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
-            ControlMethod::ArbiterContextAction { request } => match &state.arbiter {
-                Some(owner) => match owner.context_action(*request, &state.supervisor).await {
-                    Ok(advice) => ControlResponse::ArbiterContextActionAdvice {
-                        advice: advice.map(Box::new),
-                    },
-                    Err(error) => arbiter::failure(error),
-                },
-                None => ControlResponse::Failure {
-                    code: "arbiter_catalog_required".into(),
-                },
-            },
             ControlMethod::Resources => state.supervisor.resource_status(),
             ControlMethod::ConfigureResources { configuration } => {
                 update_resources(
@@ -1552,28 +1402,17 @@ async fn update_resources(
     state: &Arc<State>,
     update: airk_supervisor::project_supervisor::ResourceUpdate,
 ) -> ControlResponse {
-    #[cfg(feature = "local-inference")]
-    let change = (state.arbiter.is_some()
-        || cfg!(all(
-            windows,
-            target_arch = "x86_64",
-            feature = "workbench-scoring-windows"
-        )))
-    .then(|| {
+    #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
+    let change = {
         let state = Arc::downgrade(state);
-        let runtime = tokio::runtime::Handle::current();
-        Arc::new(move |allowed| {
+        Some(Arc::new(move |allowed| {
             let state = state.upgrade().context("service has stopped")?;
-            #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
             state.scoring_runtime.settings_changed(allowed);
-            if let Some(arbiter) = &state.arbiter {
-                let _entered = runtime.enter();
-                arbiter.set_gpu_allowed(allowed, &state.supervisor)?;
-            }
             Ok(())
-        }) as airk_supervisor::project_supervisor::GpuPolicyChange
-    });
-    #[cfg(not(feature = "local-inference"))]
+        })
+            as airk_supervisor::project_supervisor::GpuPolicyChange)
+    };
+    #[cfg(not(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")))]
     let change = None;
     let response = state.supervisor.update_resources(update, change).await;
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
@@ -1697,37 +1536,10 @@ pub async fn serve_i4_fixture(
     serve_with_idle(control, idle_grace).await
 }
 
-#[cfg(all(feature = "local-inference", feature = "test-support"))]
-pub type EvaluationFactory = Box<
-    dyn FnOnce(
-            Arc<airk_store::service::ServiceLease>,
-            airk_catalog_control::catalog_admission::NativeCatalogAdmission,
-        ) -> Result<EvaluationOwner>
-        + Send,
->;
-enum OwnerFactory {
-    Product,
-    #[cfg(all(feature = "local-inference", feature = "test-support"))]
-    Evaluation(EvaluationFactory),
-}
-/// Private native fixture only. Startup still acquires the actual single-instance
-/// lease, baseline admission, catalog gate, workers and canonical transports.
-#[cfg(all(feature = "local-inference", feature = "test-support"))]
-pub async fn serve_evaluation_fixture(root: &Path, factory: EvaluationFactory) -> Result<()> {
-    serve_owned(root, None, None, OwnerFactory::Evaluation(factory)).await
-}
 async fn serve_with_admission(
     root: &Path,
     idle_grace: Option<Duration>,
     admission: Option<airk_core::install_record::StartMode>,
-) -> Result<()> {
-    serve_owned(root, idle_grace, admission, OwnerFactory::Product).await
-}
-async fn serve_owned(
-    root: &Path,
-    idle_grace: Option<Duration>,
-    admission: Option<airk_core::install_record::StartMode>,
-    owner_factory: OwnerFactory,
 ) -> Result<()> {
     let setup_start_guard = crate::setup_role::start_gate(root)?;
     airk_host::install_layout::validate_control_root(root)?;
@@ -1900,12 +1712,12 @@ async fn serve_owned(
         .with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()))
         .with_browser_event_source(browser_workbench::event_source(reader_state.clone()));
     let policy_state = reader_state.clone();
-    let admin = admin.with_delivery_guard_factory(Arc::new(move |expected, context| {
+    let admin = admin.with_delivery_guard_factory(Arc::new(move |context| {
         let state = policy_state
             .get()
             .and_then(std::sync::Weak::upgrade)
             .context("native policy service unavailable")?;
-        arbiter::policy_delivery::factory(&state)(expected, context)
+        read_delivery::factory(&state)(context)
     }));
     let admin = match catalog_gate.clone() {
         Some(gate) => admin
@@ -1913,29 +1725,12 @@ async fn serve_owned(
             .with_selection_reader(admin_selection_reader(reader_state.clone())),
         None => admin,
     };
-    let arbiter: Option<arbiter::Owner> = match owner_factory {
-        // Product scoring has its own owner and never opens predecessor
-        // profile configuration, assets, or runtime state.
-        OwnerFactory::Product => None,
-        #[cfg(all(feature = "local-inference", feature = "test-support"))]
-        OwnerFactory::Evaluation(factory) => {
-            let gate = catalog_gate.clone().ok_or_else(|| {
-                anyhow::anyhow!("private evaluation requires the actual activated native catalog")
-            })?;
-            let owner = factory(_ownership.clone(), gate.clone())?;
-            Some(owner.into_owner_for(&_ownership, &gate)?)
-        }
-    };
-    let arbiter = arbiter
-        .map(|owner| owner.with_source_diagnostics(log.clone()))
-        .transpose()?;
     let state = Arc::new(State {
         draining: std::sync::atomic::AtomicBool::new(false),
         #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
         scoring_acquisition: Arc::default(),
         #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
         scoring_runtime: Default::default(),
-        arbiter,
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
         control_root: root.canonicalize()?,
@@ -1972,18 +1767,7 @@ async fn serve_owned(
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     let _recording = recording::Recording::start(&state).ok();
     agent_hooks::install_settings(&state.control_root);
-    #[cfg(feature = "local-inference")]
-    if let Some(owner) = &state.arbiter {
-        let allowed = matches!(state.supervisor.resource_status(),
-            ControlResponse::Resources { observation, configuration_error: false, .. }
-            if observation.configuration.allow_gpu);
-        owner.set_gpu_allowed(allowed, &state.supervisor)?;
-    }
     let _ = reader_state.set(Arc::downgrade(&state));
-    #[cfg(feature = "local-inference")]
-    if let Some(owner) = &state.arbiter {
-        owner.restore_verified(&state.supervisor).await?;
-    }
     let mut http_task = if let Some((owner, task)) = http::Owner::start(&state, _ownership.clone())?
     {
         state
@@ -2072,11 +1856,6 @@ async fn serve_owned(
             _ = connections.join_next(), if !connections.is_empty() => {},
         }
     }
-    #[cfg(feature = "local-inference")]
-    let arbiter_shutdown = state
-        .arbiter
-        .as_ref()
-        .map(|owner| owner.begin_shutdown(Instant::now() + stop_budget::ARBITER_SHUTDOWN));
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
@@ -2124,12 +1903,6 @@ async fn serve_owned(
             )
             .await;
         }
-    }
-    #[cfg(feature = "local-inference")]
-    if let (Some(owner), Some(shutdown)) = (&state.arbiter, arbiter_shutdown) {
-        // Original shared cutoff includes ingress/connection waits. Queue
-        // acceptance and dropping State/runtime never prove native settlement.
-        owner.shutdown(shutdown).await?;
     }
     let accepted = state
         .lifecycle

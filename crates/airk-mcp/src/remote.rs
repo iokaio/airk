@@ -896,7 +896,7 @@ async fn call_at_capacity(
         Err(_) => direct_observation_failure("direct_observation_unavailable"),
     };
     if matches!(airk_core::tool_names::operation(&tool), "answer" | "search") {
-        context.retain_delivery_for(&value)?;
+        context.retain_delivery()?;
     }
     let mut result = serde_json::from_value::<CallToolResult>(value).unwrap_or_else(|_| {
         serde_json::from_value(direct_observation_failure("direct_response_invalid"))

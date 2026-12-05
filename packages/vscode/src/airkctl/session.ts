@@ -20,7 +20,7 @@ import type {
 } from '../generated/i2';
 import { airkctlEnvironment, EXIT_CLASSES, parseErrorLine } from './runner';
 import { createAdminChunks } from './adminChunks';
-import { READ_TRANSPORT_DEADLINE_MS } from '../generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from '../generated/readBudget';
 
 export const SESSION_PROTOCOL = 2;
 export const CLIENT_NAME = 'airk-vscode';

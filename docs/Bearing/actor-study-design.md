@@ -162,7 +162,7 @@ The ledger records each study's observed spend as it settles.
 
 ## Harness reuse
 
-The study reuses the agent-study harness in `scripts/arbiter-answer-eval/` (see its [README](../../scripts/arbiter-answer-eval/README.md)). It runs as the verified human with private receipts outside the checkout.
+The study reuses the agent-study harness in `scripts/arbiter-answer-eval/` (see its README (`git show 609d3ae1e:scripts/arbiter-answer-eval/README.md`)). It runs as the verified human with private receipts outside the checkout.
 
 | Piece | Use here |
 | --- | --- |

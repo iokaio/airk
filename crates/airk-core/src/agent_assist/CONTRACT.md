@@ -476,7 +476,7 @@ Output, `RelatedReply`:
 | `more` | Further locations found beyond the cut |
 | `tests`, `commands` | The covering test files (path, tests inside, evidence) and the commands that run only those, from `covering_tests` of the target |
 | `changed` | Cited files whose live bytes differ from the index, found by the freshness check (decision A15) |
-| `order` | `rule`, or `model` when the local model reranked (decision A12) |
+| `order` | `rule` for the related-location order |
 | `dropped`, `limit_reached`, `note` | As in A9; `note` says why nothing was found |
 
 Rules for both tools:
@@ -638,42 +638,14 @@ and value equality across MCP, CLI and native when they use the same
 publication and scope. The reply and cursor are transient and add no
 persisted state format.
 
-## Decision A12: optional reranking with the local model
+## Related-location order
 
-Workbench v2 decision 12 supersedes this behavior. Find and Related use
-ordinary retrieval and their existing rule order and role weights. The
-service-owned Search and Screen-context preferences are independent of these
-tools. The following paragraphs describe the predecessor.
-
-`related_code` for `change` reorders its candidates with the resident local
-model only when the native owner reports the model ready (no load is waited
-for) and there are at least 12 candidates; the model sees the change text (or
-the target name) and the indexed text of each candidate's file through the
-canonical Focus path (`Kernel::focus_search`). Otherwise the order is by rule:
-definition, then callers and callees with facts before candidates, then
-configuration, then documents, each by path and line. The reply's `order`
-says which applied.
-
-### Resident Focus ranking for verified hook recommendations
-
-With `hooks.prompt.ranking=qwen` and `model.hook` enabled, a pre-tool
-covering read may rank two to sixteen verified test recommendations for one
-source member. The service issues a single-use in-process permit bound to
-the target path, source digest, publication and bounded prompt clues. The
-native Focus compiler receives the authenticated test method windows and
-the clues. The service uses a finished result only for the original scope,
-publication, matching candidates and still-resident profile. Partial, tied,
-cold, busy and late results leave the deterministic order in place.
-
-The internal `ArbiterResidentFocusRank` control method carries the ordinary
-Focus model input with the original worker, authority, publication and deadline.
-An older service rejects the unknown method. Ordinary reads use `ArbiterFocusRank`.
-For a hook, both the lifecycle owner and the
-queue refuse competing work without acquiring a reload. `hook_ranking`
-carries the actual Focus profile identity, native input and candidate IDs,
-measured inference time, the original and ranked native digest orders and the complete permutation. Source and prompt
-text are excluded from this field. Ordinary tool clients cannot mint a
-permit or enable a ranking by supplying private arguments.
+`find_code` and `related_code` use ordinary retrieval, rule order and role
+weights. Related locations list the definition first, followed by callers
+and callees, configuration and documents. Structural facts precede
+candidates, with paths and lines ordering equivalent locations. The reply
+identifies its rule order. Workbench Search and Screen context have their
+own local scoring controls.
 
 ## Decision A13: the agent surface becomes the two tools
 
@@ -684,19 +656,13 @@ The user's decision on question 22 (28 November 2026): the seven tools
 and no replacement notice. `MCP_TOOLS` (`airk-core/src/tool_names.rs`) is
 exactly `find_code` and `related_code`, native `airk_find_code` and
 `airk_related_code`; their public and operation names are the same, so they
-need no rename row. Every other operation, the seven included, stays in the
-native catalog for the CLI (`airk tools call`), Explorer and Workbench,
-and an MCP call to any of them is refused as an unknown tool.
+need no rename row. The surviving native reads remain in the catalog for the CLI (`airk tools call`),
+Explorer and Workbench. Decision 72 retires Answer and Gather Context across
+those surfaces.
 
-The MCP server instructions, the only AIRK text an MCP client places in an
-agent's context, become one short statement of what the two tools return.
-`airk agents connect` writes only MCP and hook configuration; no product
-code installs a skill (checked 28 November 2026). The one skill file in the
-tree, `crates/airkctl/skills/airk-tools/SKILL.md`, still describes the seven
-dropped tools; only the study harness (`scripts/arbiter-answer-eval/`) reads
-it, and the running Gecko series checks its digest, so it is left in place
-and its removal is a follow-up for the harness owner. Help for people
-(`airk_help`, CLI help, Explorer help) keeps every operation.
+The resident MCP instructions describe its tools. `airk agents connect`
+writes MCP and hook configuration. Workbench uses its owned base instructions
+and tool guidance for the selected agent. Help documents the current tools.
 
 Amended 28 November 2026 (question 29, approved for Phase 5): `airk_help` is
 a third MCP tool. It answers how AIRK works from the bundled help documents
@@ -775,27 +741,6 @@ command. `hooks.covering.includeCommand` controls commands after an edit.
 The existing file and section formats accept either flag independently.
 An older settings file inherits the new flag's compiled default.
 
-The private scored 4B study permits one additional first-read relationship
-when its scoped broker starts with `AIRK_STUDY_4B_SECOND_HINT=1`. The switch
-defaults off. The shipping reranker reports ordinal positions only, so this
-experiment has no public setting while its utility is being evaluated. Both
-candidates must independently pass the same live proof and visibility checks.
-The authenticated model scores must select an exclusive leading tie, or the
-model and literal overlap scores must strictly prefer opposite winners from the
-same unique top two. A third tie at the boundary disqualifies that pair. The
-literal winner must have positive overlap for a reversal. Source order and
-missing scores cannot establish ambiguity. The reply uses the existing byte,
-test and session budgets and records only complete delivered rows. A trace for
-an opted-in scored ranking records literal overlap counts aligned to candidate IDs.
-An eligible pair records its reason and IDs, and includes `selected_second`
-only if the runner-up reached the hook reply.
-
-The independent setting `hooks.prompt.ranking` accepts `off` (the default),
-`literal` and `qwen`. The last two modes may rank the existing verified
-read-hint candidates using clues for the current prompt. The local Qwen path
-requires an eligible resident reranker and a result within the hook deadline.
-`hooks.prompt.useNames` separately controls the older related-location preference.
-
 A4 prompt events may include a `clues` object beside the existing `names`.
 A17 adds the closed intent `change_configuration` for an explicit positive
 change request naming `Knowledge:AllowLocalHttp` and one supported Compose
@@ -808,9 +753,9 @@ values. Identifiers are bounded code-shaped names or relative paths. Errors
 are recognized codes or standard phrases. Symptoms, constraints and the optional
 task intent use a closed vocabulary. Adapters omit unsupported input, credential
 contexts and arbitrarily quoted values. The service validates the fields, keeps
-them only in transient session working state when ranking is enabled and clears
-previous clues at the next prompt. The default retains the original ordering.
-The state file and hook traces omit prompt clues. No model runs on submission.
+the supported inputs in transient session working state for relevant checks
+and clears previous clues at the next prompt. The state file and hook traces
+omit prompt clues.
 
 **Receipts.** Every hook reply, `find_code`, `related_code`,
 `covering_tests` and session map reply carries `settings`
@@ -835,29 +780,13 @@ profile, digest, label; `full` adds the text), renamed to
   client's cap, the sub-agent focus words, the facts prefix and path style
   are settings; the map is cached by settings digest, cap and working folder
   too; `map.center.*` centers a large index's components on the working folder.
-- A9, A10: `Live::Unchecked` when `tools.liveCheck` samples or is off; role
-  weights reorder text matches and related locations only when changed from
-  their defaults; `find.vectorFallback` adds vector matches; `model.find`
-  reranks text matches.
-- A12: reranking follows `model.*`. `model.instruction` is a phrase put before
-  the query text; the Focus model's own instruction recipe is unchanged.
-  `model.order` blend mixes model and rule ranks (hits carry no scores, so no
-  score floor exists). A hook may rerank only with `model.hook`, and not while
-  the Focus stage has queued or running calls (`model.hooksYield`), nor on a
-  stage whose device policy is CPU unless `model.hooksOnCpu` (a CPU-only host
-  under the `auto` policy is not detected). `model.idleUnloadSeconds` sets
-  the Arbiter idle rule (default 30 minutes, as before) at each model use,
-  except under the private evaluation; `model.loadWhenCold` off leaves an
-  unloaded stage unloaded.
+- A9, A10: `Live::Unchecked` when `tools.liveCheck` samples or is off. A custom
+  role weight can reorder text matches and related locations. Vector fallback
+  follows `find.vectorFallback`.
 - The four MCP handlers accept `assist_profile` and `assist_hook` (and for the
   map `max_tokens` and `folder`) from the hook path; they are not in the
   advertised schemas. MCP calls from an agent carry no session profile: they
   use `profile.active` and the repository section.
-
-**Not built.** A setting to defer the model's load at service start (the
-start warm is a lifecycle route of its own), and test catalog overrides from
-a file (the catalog is a compiled value that indexing also reads). Neither
-key exists, so nothing claims an effect it lacks.
 
 ### Workbench v2 settings
 
@@ -1183,7 +1112,7 @@ documented in the resolver.
 - **Settings.** `hooks.facts.configurationOverrides` defaults off and is
   repository/profile scoped. The key is a normal A14 digest input. Adding it
   changed the default digest from `7f226c0918d33d2a` to `c261bcd38887257f`.
-  Clues used for C3 stay in working memory independently of prompt ranking.
+  Clues used for C3 stay in working memory for its own session checks.
   The event and reply fields and the persisted session format are unchanged.
 
 ## Decision A18: explain the active source conditional (Bearing N20)
@@ -1723,7 +1652,7 @@ a protected sibling and a concurrency test on the first relevant Rust read.
 The owner is `airk-service/src/service_runtime/agent_hooks/contention.rs`.
 
 - **Intent.** A14 adds `fix_contended_write`. The root-bound intent is
-  transient, independent of prompt ranking, and closes on the first edit,
+  transient and closes on the first edit,
   new prompt or compaction. An older service rejects the intent and the
   adapter fails open without retrying.
 - **Evidence.** A returned SQL line must still match its fingerprint in the
@@ -2043,7 +1972,7 @@ An explicit request to document one Rust field or setting adds the closed
 A14 intent `document_api`. It carries one field or `Owner.field` and an
 optional stable version tag in the bounded identifier list. An older service
 rejects the intent and the adapter fails open without retry. The hook stores
-a transient, root-bound slot independently of prompt ranking and clears it
+a transient, root-bound slot for its own session checks and clears it
 on the first edit, new prompt or compaction.
 
 The strict trigger does not fire on the verified N11 public prompt, which

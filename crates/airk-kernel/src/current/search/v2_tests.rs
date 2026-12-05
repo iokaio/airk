@@ -222,7 +222,7 @@ fn semantic_subqueries_keep_short_search_and_the_pinned_publication() -> Result<
 
     let split = "How does the provider guide work? Where does the class use code?";
     assert_eq!(
-        crate::arbiter::independent_parts(split),
+        super::independent_parts(split),
         vec![
             "How does the provider guide work?",
             "Where does the class use code?"
@@ -231,7 +231,7 @@ fn semantic_subqueries_keep_short_search_and_the_pinned_publication() -> Result<
     let result = with_profile(&kernel, split, SemanticSubqueries)?;
     assert_eq!(result.token, unchanged.token);
     assert!(!result.hits.is_empty() && result.hits.len() <= 10);
-    assert!(crate::arbiter::independent_parts("Find the class and provider code").is_empty());
+    assert!(super::independent_parts("Find the class and provider code").is_empty());
     Ok(())
 }
 

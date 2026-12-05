@@ -6,7 +6,7 @@ Build, verification and model-reproduction implementation belongs in tracked
 source folders. Generated artifacts, datasets, weights, caches and execution
 receipts remain separate inputs/outputs; they are not a substitute for source.
 
-- [Arbiter research and reproduction](arbiter/README.md): training, export,
+- Arbiter research and reproduction (`git show 609d3ae1e:scripts/arbiter/README.md`): training, export,
   evaluation, analysis, versioned recipes and source provenance.
 - [CUDA static runtime](cuda-static-runtime/README.md): native build verification
   and the final optimized graph collector.
@@ -15,9 +15,8 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Native process helpers](cuda-native-execution/README.md): maintained owned
   execution primitives used by CUDA and model checks.
 - [Local build workflow](local-build-README.md): application build and packaging.
-- [Bearing actor study](bearing-study/README.md): arm profiles, sealed task
-  loading and schedule, exposure extraction and harm sheets for the integrated
-  actor comparison.
+- [Bearing study tools](bearing-study/README.md): retained opportunity counting,
+  pilot checks and independent route fixtures.
 
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.

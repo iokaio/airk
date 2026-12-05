@@ -52,7 +52,7 @@ records. The product decision moved to real software tasks because those
 experiments could not show whether Answer helped an agent finish its work.
 [Final plan and decisions](final-plan.md#1-recorded-authority-and-decisions) ·
 [Weights experiment plan](weights-v2-plan.md) ·
-[FP16 exporter contract](../../scripts/arbiter-fp16-export/CONTRACT.md) ·
+FP16 exporter contract (`git show 609d3ae1e:scripts/arbiter-fp16-export/CONTRACT.md`) ·
 [Evaluation redirection](final-plan.md#evaluation-direction-21-november-2026-americadenver)
 
 ### 3. One-turn Answer exposed the need for follow-up · 21–22 November
@@ -196,7 +196,7 @@ to solve before integrating the model into the service.
 [Prototype measurements](../simplify/one-process-ledger.md#26-november-2026--single-stage-loop-prototype-outside-the-runtime-first-results)
 
 The [native CLI contract](../../crates/airkctl/src/contract/CONTRACT.md#d08-additive-native-device-management-transport)
-and [generated schema](../../packages/contracts-gen/arbiter.schema.json) track
+and generated schema (`git show 609d3ae1e:packages/contracts-gen/arbiter.schema.json`) track
 the management interface.
 
 ## Research credits and permitted-use boundaries

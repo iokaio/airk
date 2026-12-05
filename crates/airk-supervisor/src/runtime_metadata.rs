@@ -5,7 +5,6 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::OnceLock};
-mod arbiter;
 #[cfg(test)]
 mod build_tests;
 pub(crate) mod split_build;
@@ -219,7 +218,6 @@ pub fn project_worker_hooks() -> crate::project_worker::Hooks {
         runtime_bundle: observe_runtime_bundle,
         runtime_work: observe_runtime_work,
         rebuild_observation: airk_installer::runtime_install::rebuild_observation_for_control,
-        arbiter_controller: arbiter::controller,
     }
 }
 

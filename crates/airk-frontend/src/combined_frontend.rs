@@ -141,8 +141,6 @@ struct Delivery<'a> {
     scope_identity: Sha256Digest,
     result_digest: Sha256Digest,
     deadline: Instant,
-    context_bindings: &'a [airk_core::combined_context::ContextDeliveryBinding],
-    context: Option<&'a airk_mcp::read_attempt::ReadAttemptContext>,
 }
 
 /// The steps that depend on where a combined session's authority comes from.
@@ -209,13 +207,7 @@ pub type SelectionConnect =
 /// one gate lock. It is the selection analogue of `ValidateCombinedDelivery`,
 /// which no selection crosses a pipe for (F4).
 pub type SelectionIssue = Arc<
-    dyn Fn(
-            &SelectionScopeRef,
-            Sha256Digest,
-            Sha256Digest,
-            &[airk_core::combined_context::ContextDeliveryBinding],
-            Option<&airk_mcp::read_attempt::ReadAttemptContext>,
-        ) -> Result<CombinedDeliveryReceipt>
+    dyn Fn(&SelectionScopeRef, Sha256Digest, Sha256Digest) -> Result<CombinedDeliveryReceipt>
         + Send
         + Sync,
 >;
@@ -342,8 +334,6 @@ async fn deliver_in_process<S: Session>(
         scope_identity,
         result_digest,
         deadline,
-        context_bindings,
-        context,
     } = delivery;
     let current = tokio::time::timeout_at(
         tokio::time::Instant::from_std(deadline),
@@ -355,14 +345,7 @@ async fn deliver_in_process<S: Session>(
         current.identity == scope_identity && current.revision == revision,
         ScopeReadRefused
     );
-    validate_context_members(&current, namespace, context_bindings)?;
-    let receipt = issue(
-        selection_ref,
-        scope_identity,
-        result_digest,
-        context_bindings,
-        context,
-    )?;
+    let receipt = issue(selection_ref, scope_identity, result_digest)?;
     ensure!(
         receipt.schema == 1
             && receipt.service_instance == selection_ref.service_instance
@@ -815,29 +798,6 @@ fn now_ms() -> u64 {
         .map_or(0, |time| time.as_millis().min(u64::MAX as u128) as u64)
 }
 
-fn validate_context_members<A: MemberAuthority, C>(
-    snapshot: &Snapshot<A, C>,
-    namespace: Incarnation,
-    bindings: &[airk_core::combined_context::ContextDeliveryBinding],
-) -> Result<()> {
-    ensure!(bindings.len() <= snapshot.members.len(), ScopeReadRefused);
-    let mut seen = std::collections::BTreeSet::new();
-    for binding in bindings {
-        ensure!(seen.insert(binding.scope.index_id), ScopeReadRefused);
-        let member = snapshot
-            .members
-            .iter()
-            .find(|member| member.index.id == binding.scope.index_id)
-            .ok_or(ScopeReadRefused)?;
-        ensure!(
-            binding.scope.catalog == namespace
-                && binding.scope.authorization == member.authority.member_fingerprint()?,
-            ScopeReadRefused
-        );
-    }
-    Ok(())
-}
-
 /// The combined facade of an in-memory window/admin selection of more than
 /// one index (selection authority spec §3.6), for the service's own M3
 /// handler. The selection's current snapshot is checked first; every member connects through
@@ -953,33 +913,6 @@ impl<S: Session> Backend<S> {
         deadline: Instant,
         budget: ReplyBudget,
     ) -> Result<Value> {
-        self.finalize_bound(
-            selected,
-            scope_identity,
-            result,
-            deadline,
-            budget,
-            (&[], None),
-        )
-        .await
-    }
-
-    async fn finalize_bound(
-        &self,
-        selected: &QuerySelection,
-        scope_identity: Sha256Digest,
-        result: Value,
-        deadline: Instant,
-        budget: ReplyBudget,
-        delivery_context: (
-            &[airk_core::combined_context::ContextDeliveryBinding],
-            Option<&airk_mcp::read_attempt::ReadAttemptContext>,
-        ),
-    ) -> Result<Value> {
-        let (context_bindings, context) = delivery_context;
-        if let Some(context) = context {
-            context.retain_delivery_for(&result)?;
-        }
         ensure!(
             !self.closed.load(std::sync::atomic::Ordering::Acquire),
             ScopeReadRefused
@@ -1003,8 +936,6 @@ impl<S: Session> Backend<S> {
                     scope_identity,
                     result_digest,
                     deadline,
-                    context_bindings,
-                    context,
                 },
             )
             .await?;
@@ -1743,10 +1674,6 @@ impl<S: Session> Backend<S> {
             if !moved {
                 break (result, published_sources);
             }
-            // Model work is never replayed; read-only work is read again.
-            if member_spent_model_work(&result) {
-                break (publication_advanced_failure(&result), Vec::new());
-            }
             if attempts >= MEMBER_PUBLICATION_ATTEMPTS {
                 break (publication_busy_failure(&result), Vec::new());
             }
@@ -2483,24 +2410,6 @@ fn projection_publication_moved(projection: &Value) -> bool {
     let body = canonical_body(projection);
     body.get("code").and_then(Value::as_str) == Some("publication_busy")
         || body.pointer("/error/code").and_then(Value::as_str) == Some("publication_busy")
-}
-
-/// Whether a member result carries optional model work (a delivery binding
-/// of Focus or Context). An unreadable result counts as model work, so it is
-/// never read again.
-fn member_spent_model_work(result: &Value) -> bool {
-    airk_core::combined_context::context_delivery_bindings(&canonical_body(result))
-        .map_or(true, |bindings| !bindings.is_empty())
-}
-
-/// A member whose publication moved after its model work: the typed,
-/// nonreplayable `publication_advanced`, never `repeat_same_request`.
-fn publication_advanced_failure(result: &Value) -> Value {
-    let mut body = canonical_body(result);
-    let mut error = airk_core::scoped_reads::PublicationAdvanced.receipt()["error"].take();
-    error["query_submitted"] = true.into();
-    body["error"] = error;
-    native_envelope(body)
 }
 
 /// A read-only member whose publication kept moving through every read:

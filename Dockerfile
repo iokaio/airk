@@ -70,7 +70,6 @@ COPY packages/admin/src/guidedEvidence.ts ./packages/admin/src/guidedEvidence.ts
 COPY packages/admin/src/strategyRunner.ts ./packages/admin/src/strategyRunner.ts
 COPY packages/admin/src/strategyWorkspace.ts ./packages/admin/src/strategyWorkspace.ts
 COPY packages/admin/src/workflowLifetime.ts ./packages/admin/src/workflowLifetime.ts
-COPY packages/ui/src/answerPresentation.ts ./packages/ui/src/answerPresentation.ts
 COPY packages/ui/src/evidenceCore.ts ./packages/ui/src/evidenceCore.ts
 COPY packages/ui/src/nativeMetadataCodec.ts ./packages/ui/src/nativeMetadataCodec.ts
 COPY packages/ui/src/review.ts ./packages/ui/src/review.ts
@@ -92,37 +91,23 @@ COPY packages/vscode/src/explorerStrategies.ts ./packages/vscode/src/explorerStr
 COPY packages/vscode/src/explorerStrategyDrafts.ts ./packages/vscode/src/explorerStrategyDrafts.ts
 COPY packages/vscode/src/explorerStrategyPlanner.ts ./packages/vscode/src/explorerStrategyPlanner.ts
 COPY packages/vscode/src/explorerStrategyRunnerCore.ts ./packages/vscode/src/explorerStrategyRunnerCore.ts
-COPY packages/vscode/src/generated/arbiter.d.ts ./packages/vscode/src/generated/arbiter.d.ts
-COPY packages/vscode/src/generated/arbiterBudget.ts ./packages/vscode/src/generated/arbiterBudget.ts
+COPY packages/vscode/src/generated/readBudget.ts ./packages/vscode/src/generated/readBudget.ts
 COPY packages/vscode/src/indexingCatalog.ts ./packages/vscode/src/indexingCatalog.ts
 COPY packages/vscode/src/nativeMessageLimits.ts ./packages/vscode/src/nativeMessageLimits.ts
 COPY packages/vscode/src/nativeMetadataCodec.d.ts ./packages/vscode/src/nativeMetadataCodec.d.ts
 COPY packages/vscode/src/nativeMetadataCodec.js ./packages/vscode/src/nativeMetadataCodec.js
 COPY packages/vscode/src/publications.ts ./packages/vscode/src/publications.ts
 COPY packages/vscode/src/sourceVerification.ts ./packages/vscode/src/sourceVerification.ts
-COPY packages/vscode/src/workbenchAnswerNavigation.ts ./packages/vscode/src/workbenchAnswerNavigation.ts
 COPY packages/vscode/src/workbenchContracts.ts ./packages/vscode/src/workbenchContracts.ts
 COPY packages/vscode/src/workbenchRender.ts ./packages/vscode/src/workbenchRender.ts
 
 # Exact external test inputs are reviewed in scripts/container-inputs.json.
-COPY fixtures/split/arbiter/public_answer_cases.json ./fixtures/split/arbiter/public_answer_cases.json
-COPY fixtures/split/arbiter/context_action_cases.json ./fixtures/split/arbiter/context_action_cases.json
-COPY fixtures/split/arbiter/native_context_action_cases.json ./fixtures/split/arbiter/native_context_action_cases.json
-COPY fixtures/split/arbiter/budget_cases.json ./fixtures/split/arbiter/budget_cases.json
-COPY fixtures/split/arbiter/answer_loop_cases.json ./fixtures/split/arbiter/answer_loop_cases.json
-COPY fixtures/split/arbiter/download_origin_cases.json ./fixtures/split/arbiter/download_origin_cases.json
-COPY fixtures/split/arbiter/focus_only_allowance_cases.json ./fixtures/split/arbiter/focus_only_allowance_cases.json
-COPY fixtures/split/arbiter/native_focus_request.json ./fixtures/split/arbiter/native_focus_request.json
+COPY fixtures/workbench-v2/scoring-download-origins.json ./fixtures/workbench-v2/scoring-download-origins.json
 COPY fixtures/split/i2/transport_budget.json ./fixtures/split/i2/transport_budget.json
 COPY packages/admin/src/dataRootDefault.ts ./packages/admin/src/dataRootDefault.ts
-COPY fixtures/split/arbiter/combined_answer_cases.json ./fixtures/split/arbiter/combined_answer_cases.json
 COPY packages/admin/src/preparedActions.tsx ./packages/admin/src/preparedActions.tsx
 COPY packages/admin/src/preparedMutations.ts ./packages/admin/src/preparedMutations.ts
 COPY packages/ui/src/usagePresentation.ts ./packages/ui/src/usagePresentation.ts
-COPY fixtures/arbiter/publication_catalog.json ./fixtures/arbiter/publication_catalog.json
-COPY fixtures/arbiter/profile-downloads.json ./fixtures/arbiter/profile-downloads.json
-COPY fixtures/arbiter/cpu-fit-16.json ./fixtures/arbiter/cpu-fit-16.json
-COPY fixtures/arbiter/cpu-fit-24.json ./fixtures/arbiter/cpu-fit-24.json
 COPY fixtures/split/i3/events_and_rates.json ./fixtures/split/i3/events_and_rates.json
 COPY packages/vscode/src/adminUiContract.ts ./packages/vscode/src/adminUiContract.ts
 COPY packages/ui/src/navigation.ts ./packages/ui/src/navigation.ts
@@ -130,7 +115,6 @@ COPY packages/ui/src/nativeSessionLifetime.ts ./packages/ui/src/nativeSessionLif
 COPY packages/ui/src/apiPort.ts ./packages/ui/src/apiPort.ts
 COPY packages/admin/src/generatedActions.ts ./packages/admin/src/generatedActions.ts
 COPY fixtures/split/i4/inno_handoff.json ./fixtures/split/i4/inno_handoff.json
-COPY fixtures/arbiter/configuration-disabled-v2.json ./fixtures/arbiter/configuration-disabled-v2.json
 COPY fixtures/models/model-policy.json ./fixtures/models/model-policy.json
 COPY fixtures/split/native_admin/chunks.json ./fixtures/split/native_admin/chunks.json
 COPY fixtures/split/catalog/split_grouping.json ./fixtures/split/catalog/split_grouping.json
@@ -213,9 +197,13 @@ COPY fixtures/split/i3/recovery_reviews.json ./fixtures/split/i3/recovery_review
 COPY fixtures/split/i4/i4_cases.json ./fixtures/split/i4/i4_cases.json
 COPY fixtures/split/i1/control_methods.json ./fixtures/split/i1/control_methods.json
 COPY fixtures/split/i1/tools_call_read_attempt.json ./fixtures/split/i1/tools_call_read_attempt.json
-COPY fixtures/split/i1/combined_context_allowance.json ./fixtures/split/i1/combined_context_allowance.json
 COPY fixtures/split/i1/window_plane.json ./fixtures/split/i1/window_plane.json
 COPY fixtures/split/i1/admin_launch_code.json ./fixtures/split/i1/admin_launch_code.json
+COPY fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs ./fixtures/split/agents/covering-tree/src/Notebook/PageCursor.cs
+COPY fixtures/split/agents/covering-tree/src/Notebook/Notebook.csproj ./fixtures/split/agents/covering-tree/src/Notebook/Notebook.csproj
+COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/BookmarkTests.cs ./fixtures/split/agents/covering-tree/tests/Notebook.Tests/BookmarkTests.cs
+COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs ./fixtures/split/agents/covering-tree/tests/Notebook.Tests/MarginTests.cs
+COPY fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj ./fixtures/split/agents/covering-tree/tests/Notebook.Tests/Notebook.Tests.csproj
 COPY fixtures/split/agents/config_cases.json ./fixtures/split/agents/config_cases.json
 COPY fixtures/split/agents/config_edits/cases.json ./fixtures/split/agents/config_edits/cases.json
 COPY fixtures/split/agents/config_edits/linux-conflict.json ./fixtures/split/agents/config_edits/linux-conflict.json
@@ -242,7 +230,6 @@ COPY fixtures/split/i4/interruptions.json ./fixtures/split/i4/interruptions.json
 COPY fixtures/split/i4/setup_recovery.json ./fixtures/split/i4/setup_recovery.json
 COPY fixtures/split/i4/setup_active.json ./fixtures/split/i4/setup_active.json
 COPY fixtures/split/i4/portable_cases.json ./fixtures/split/i4/portable_cases.json
-COPY fixtures/arbiter/configuration-disabled-v1.json ./fixtures/arbiter/configuration-disabled-v1.json
 COPY fixtures/split/ui_pilot ./fixtures/split/ui_pilot
 COPY fixtures/split/receipts/runtime_metadata_cases.json ./fixtures/split/receipts/runtime_metadata_cases.json
 COPY fixtures/split/receipts/pair_metadata_3.json ./fixtures/split/receipts/pair_metadata_3.json
@@ -269,8 +256,6 @@ COPY packages/ui/src/pilotProjection.ts ./packages/ui/src/pilotProjection.ts
 COPY packages/vscode/src/generated/i2.ts ./packages/vscode/src/generated/i2.ts
 COPY packages/vscode/src/uiPilotContract.ts ./packages/vscode/src/uiPilotContract.ts
 COPY packages/contracts-gen/i3.schema.json ./packages/contracts-gen/i3.schema.json
-COPY packages/contracts-gen/arbiter.schema.json ./packages/contracts-gen/arbiter.schema.json
-COPY packages/contracts-gen/arbiter.ts ./packages/contracts-gen/arbiter.ts
 COPY packages/vscode/src/generated/i2.schema.json ./packages/vscode/src/generated/i2.schema.json
 COPY scripts/check-container.py ./scripts/check-container.py
 COPY scripts/check-macos-direct-runtime.py ./scripts/check-macos-direct-runtime.py

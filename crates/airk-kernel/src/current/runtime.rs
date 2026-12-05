@@ -464,7 +464,6 @@ impl Kernel {
             },
         )?;
         let response = SearchResponse {
-            focus: None,
             execution: Some(evidence.execution),
             publication: Some(RevisionEnvelope::new(
                 self.collection.clone(),
@@ -647,7 +646,6 @@ impl Kernel {
             };
             if let Some((start, end, location, text, truncated)) = selected {
                 return Ok(SearchResponse {
-                    focus: None,
                     execution: None,
                     publication: Some(envelope(read)?),
                     semantic_readiness: None,

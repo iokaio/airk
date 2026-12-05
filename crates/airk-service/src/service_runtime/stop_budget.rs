@@ -4,11 +4,6 @@
 //! (L2 gap M3, service_runtime CONTRACT.md "Stop and upgrade wait").
 use std::time::Duration;
 
-/// The arbiter's shared shutdown cutoff, from the start of the stop. The
-/// ingress, connection and selection-revoke stages run inside it. The
-/// arbiter exists only with `local-inference`.
-#[cfg(any(test, feature = "local-inference"))]
-pub(super) const ARBITER_SHUTDOWN: Duration = Duration::from_secs(30);
 /// Open connection handlers, after ingress stops.
 pub(super) const CONNECTION_DRAIN: Duration = Duration::from_secs(10);
 /// Revoking the ended window and agent grants in the selection owner.
@@ -39,10 +34,6 @@ mod tests {
         fn wait(&mut self, bound: Duration) {
             self.0 += bound;
         }
-        /// Wait until an absolute deadline from the start of the stop.
-        fn until(&mut self, deadline: Duration) {
-            self.0 = self.0.max(deadline);
-        }
         /// Poll every `period` until `done` holds.
         fn poll(&mut self, period: Duration, done: impl Fn(Duration) -> bool) {
             while !done(self.0) {
@@ -53,14 +44,10 @@ mod tests {
 
     /// The service's stop in its source order (`service_runtime.rs`, after
     /// the main loop), with every stage at its bound.
-    fn worst_case_stop(local_inference: bool) -> Duration {
+    fn worst_case_stop() -> Duration {
         let mut clock = Clock(Duration::ZERO);
-        let arbiter_deadline = local_inference.then_some(ARBITER_SHUTDOWN);
         clock.wait(CONNECTION_DRAIN);
         clock.wait(SELECTION_REVOKE);
-        if let Some(deadline) = arbiter_deadline {
-            clock.until(deadline);
-        }
         // Dropping the state drops the supervisor: its actor notices on its
         // next turn and asks every in-process owner to stop at once.
         clock.wait(ACTOR_NOTICE);
@@ -70,14 +57,9 @@ mod tests {
     }
 
     #[test]
-    fn the_worst_stop_exceeded_sixty_seconds_and_fits_the_stop_wait() {
-        let worst = worst_case_stop(true);
-        // 30 s arbiter cutoff, 0.25 s actor turn, 30 s owner stop: the old
-        // 60 s waits reported a stop that was still within its bounds as
-        // failed (L2 gap M3).
-        assert_eq!(worst, Duration::from_millis(60_250));
-        assert!(worst > Duration::from_secs(60));
-        assert!(worst_case_stop(false) < worst);
+    fn service_stop_wait_covers_the_native_drain_and_owner_join() {
+        let worst = worst_case_stop();
+        assert_eq!(worst, Duration::from_millis(45_250));
         // Both waiters now wait for the stop's bound with margin.
         let margin = Duration::from_secs(20);
         assert!(crate::setup_role::effects::EXIT >= worst + margin);

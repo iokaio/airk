@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readRetryDelay } from './readRetry';

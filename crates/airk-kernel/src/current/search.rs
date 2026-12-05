@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One request gate for lexical selection, exact vector ranking and citations.
+mod clause_split;
 use super::{MAX_LEXICAL_VALIDATION_BYTES, open_selected_lexical};
 use airk_core::scoped_reads::CompiledReadScope;
 use airk_core::search_execution::{
@@ -15,6 +16,7 @@ use airk_store::{
     },
 };
 use anyhow::{Context, Result, ensure};
+use clause_split::independent_parts;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -759,11 +761,6 @@ fn search_with_switch(
         #[cfg(feature = "test-support")]
         {
             trace_shortlist(query, &token, &shortlist, &selected);
-            if profile == v2::SearchProfile::WideShortlist
-                && std::env::var("AIRK_PRIVATE_FOCUS_SHORTLIST").is_ok_and(|value| value == "1")
-            {
-                trace_focus_shortlist_inputs(query, &token, &shortlist, &selected);
-            }
         }
         incomplete |= shortlist.len() > selected.len();
         hits = selected
@@ -1027,7 +1024,7 @@ fn vector_candidates(
         .context("semantic retrieval not ready: no recognized model tokens")?;
     let mut embeddings = vec![vector];
     let parts = if decompose {
-        crate::arbiter::independent_parts(&query.text)
+        independent_parts(&query.text)
     } else {
         Vec::new()
     };
@@ -1350,45 +1347,6 @@ fn trace_shortlist(
             "query_sha256": format!("{:x}", Sha256::digest(query.text.as_bytes())),
             "publication": publication,
             "candidates": citations,
-            "selected": selected,
-        })
-    );
-}
-
-#[cfg(feature = "test-support")]
-fn trace_focus_shortlist_inputs(
-    query: &SearchQuery,
-    publication: &CurrentToken,
-    candidates: &[(Hit, bool)],
-    selected: &[usize],
-) {
-    use airk_core::arbiter::resource_policy::ResourcePolicy;
-    use sha2::{Digest, Sha256};
-
-    let pair_input_tokens = ResourcePolicy::focus_static1024().focus_pair_input_tokens;
-    let candidates: Vec<_> = candidates
-        .iter()
-        .enumerate()
-        .map(|(ordinal, (hit, _))| {
-            let (utf8_start, utf8_end) =
-                crate::arbiter::software::focus_window(&hit.text, &query.text, pair_input_tokens);
-            serde_json::json!({
-                "ordinal": ordinal,
-                "citation": &hit.citation,
-                "hit_text_sha256": format!("{:x}", Sha256::digest(hit.text.as_bytes())),
-                "utf8_start": utf8_start,
-                "utf8_end": utf8_end,
-                "window_text": &hit.text[utf8_start..utf8_end],
-            })
-        })
-        .collect();
-    eprintln!(
-        "AIRK_FOCUS_SHORTLIST_INPUTS {}",
-        serde_json::json!({
-            "query_sha256": format!("{:x}", Sha256::digest(query.text.as_bytes())),
-            "publication": publication,
-            "pair_input_tokens": pair_input_tokens,
-            "candidates": candidates,
             "selected": selected,
         })
     );

@@ -2108,38 +2108,24 @@ fn body_with_budgets(
             let members = value["members"]
                 .as_array()
                 .context("combined member allocations missing")?;
-            if let Some(context) = value.get("context") {
-                let summary: airk_core::combined_context::CombinedContext =
-                    serde_json::from_value(context.clone())?;
-                let indexes = members
-                    .iter()
-                    .map(|member| serde_json::from_value::<IndexId>(member["index_id"].clone()))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                summary.validate(&indexes)?;
-                for member in members {
-                    let allocation: airk_core::combined_reads::MemberAllocation =
-                        serde_json::from_value(member["allocation"].clone())?;
-                    ensure!(
-                        allocation.deadline_ms <= summary.deadline_ms(),
-                        "context member exceeds its one shared original deadline"
-                    );
-                }
-            } else {
-                let deadline = members
-                    .iter()
-                    .try_fold(0u64, |total, member| -> Result<u64> {
-                        let part = member["allocation"]["deadline_ms"]
-                            .as_u64()
-                            .context("combined deadline allocation missing")?;
-                        total
-                            .checked_add(part)
-                            .context("combined deadline allocation overflow")
-                    })?;
-                ensure!(
-                    deadline <= 120_000,
-                    "allocated member deadlines exceeded the 120000 ms request deadline ceiling"
-                );
-            }
+            ensure!(
+                value.get("context").is_none(),
+                "retired context allocation in an ordinary read"
+            );
+            let deadline = members
+                .iter()
+                .try_fold(0u64, |total, member| -> Result<u64> {
+                    let part = member["allocation"]["deadline_ms"]
+                        .as_u64()
+                        .context("combined deadline allocation missing")?;
+                    total
+                        .checked_add(part)
+                        .context("combined deadline allocation overflow")
+                })?;
+            ensure!(
+                deadline <= 120_000,
+                "allocated member deadlines exceeded the 120000 ms request deadline ceiling"
+            );
         }
     }
     Ok(value)
@@ -7476,14 +7462,6 @@ async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor
         assert!(result.get("focus").is_none_or(Value::is_null), "{result}");
         Ok::<_, anyhow::Error>((result, SearchScoring::from_tool_result(&envelope)))
     };
-    let old = airk_cli::service_runtime::request(
-        &fixture.control,
-        ControlMethod::Arbiter {
-            request: airk_core::arbiter::ManagementRequest::StatusDevice,
-        },
-    )
-    .await?;
-    assert!(matches!(old, ControlResponse::Failure { code } if code == "scoring_profile_retired"));
     let initial = read_status().await?;
     assert!(initial.search_enabled && initial.screen_context_enabled);
     let (fallback, order) = read_search().await?;

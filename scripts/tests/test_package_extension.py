@@ -85,11 +85,11 @@ class VsixContracts(unittest.TestCase):
             self.assertEqual(modules - matched, set(), "VSCE must ship every module in the verified runtime closure")
 
     def test_native_budget_constants_have_one_exact_reviewed_module_and_loader_path(self):
-        self.assertIn("generated/arbiterBudget.js", package.MODULES)
-        self.assertIn("out/generated/arbiterBudget.js", package.update_inventory_paths())
-        self.assertEqual(package.resolve_import("workbenchContracts.js", "./generated/arbiterBudget"), "generated/arbiterBudget.js")
-        self.assertEqual(package.resolve_import("airkctl/session.js", "../generated/arbiterBudget"), "generated/arbiterBudget.js")
-        self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/generated/arbiterBudget.js"))
+        self.assertIn("generated/readBudget.js", package.MODULES)
+        self.assertIn("out/generated/readBudget.js", package.update_inventory_paths())
+        self.assertEqual(package.resolve_import("workbenchContracts.js", "./generated/readBudget"), "generated/readBudget.js")
+        self.assertEqual(package.resolve_import("airkctl/session.js", "../generated/readBudget"), "generated/readBudget.js")
+        self.assertIsNotNone(package.LOADER_NAME.fullmatch("out/generated/readBudget.js"))
         for name in ("out/workbench/index.js", "out/workbench/export.js", "out/workbench/panel.js", "out/workbench/contracts.js", "out/workbench/model.js", "out/workbench/webview.js"):
             self.assertIsNotNone(package.LOADER_NAME.fullmatch(name))
         self.assertEqual(package.resolve_import("workbench/webview.js", "./releaseInstructions"), "workbench/releaseInstructions.js")
@@ -116,7 +116,7 @@ class VsixContracts(unittest.TestCase):
         ]:
             self.assertEqual(package.resolve_import(importer, request), module)
             self.assertIn(f"out/{module}", package.update_inventory_paths())
-        for name in ("out/generated/other.js", "out/generated/arbiterbudget.js", "out/generated/arbiterBudget.json", "out/generated/arbiterBudget.js/other.js", "out/generated/../arbiterBudget.js"):
+        for name in ("out/generated/other.js", "out/generated/readbudget.js", "out/generated/readBudget.json", "out/generated/readBudget.js/other.js", "out/generated/../readBudget.js"):
             with self.subTest(name=name):
                 self.assertIsNone(package.LOADER_NAME.fullmatch(name))
         self.assertIsNone(package.resolve_import("workbenchContracts.js", "./generated/other"))
@@ -132,12 +132,12 @@ class VsixContracts(unittest.TestCase):
         source = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))
         result = package.runtime_package(source)
         self.assertEqual([name for name in result["files"] if "generated" in name],
-                         ["out/generated/arbiterBudget.js"])
+                         ["out/generated/readBudget.js"])
         for refused in ("out/generated/*.js", "out/generated/**", "out/**/*.js",
                         "out/generated/i2.js", "out/generated/other.js"):
             with self.subTest(refused=refused):
                 self.assertNotIn(refused, result["files"])
-        self.assertNotIn("out/generated/arbiterBudget.js", source["files"],
+        self.assertNotIn("out/generated/readBudget.js", source["files"],
                          "packaging must not mutate the source manifest")
 
     def test_native_budget_module_closure_is_staged_exactly_and_missing_or_extra_import_refuses(self):
@@ -146,44 +146,29 @@ class VsixContracts(unittest.TestCase):
             compiled = root / "compiled"
             (compiled / "generated").mkdir(parents=True)
             consumer = compiled / "workbenchContracts.js"
-            budget = compiled / "generated/arbiterBudget.js"
-            consumer.write_text('require("./generated/arbiterBudget");', encoding="utf-8")
+            budget = compiled / "generated/readBudget.js"
+            consumer.write_text('require("./generated/readBudget");', encoding="utf-8")
             expected = b"exports.READ_OPERATION_DEADLINE_MS=120000;"
             budget.write_bytes(expected)
-            with mock.patch.object(package, "MODULES", ("workbenchContracts.js", "generated/arbiterBudget.js")):
+            with mock.patch.object(package, "MODULES", ("workbenchContracts.js", "generated/readBudget.js")):
                 package.stage_runtime_modules(compiled, root / "stage")
-                self.assertEqual((root / "stage/generated/arbiterBudget.js").read_bytes(), expected)
+                self.assertEqual((root / "stage/generated/readBudget.js").read_bytes(), expected)
                 consumer.write_text('require("./generated/other");', encoding="utf-8")
                 (compiled / "generated/other.js").write_text("exports.unreviewed=true;", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Runtime import outside allowlisted stage"):
                     package.stage_runtime_modules(compiled, root / "unreviewed")
                 self.assertFalse((root / "unreviewed").exists())
-                consumer.write_text('require("./generated/arbiterBudget");', encoding="utf-8")
+                consumer.write_text('require("./generated/readBudget");', encoding="utf-8")
                 budget.unlink()
-                with self.assertRaisesRegex(ValueError, "Invalid or oversized runtime module: generated/arbiterBudget.js"):
+                with self.assertRaisesRegex(ValueError, "Invalid or oversized runtime module: generated/readBudget.js"):
                     package.stage_runtime_modules(compiled, root / "missing")
                 self.assertFalse((root / "missing").exists())
 
-    def test_workbench_answer_navigation_is_an_exact_required_host_module(self):
-        self.assertIn("workbenchAnswerNavigation.js", package.MODULES)
-        self.assertEqual(package.resolve_import("workbenchView.js", "./workbenchAnswerNavigation"), "workbenchAnswerNavigation.js")
-        self.assertEqual(package.resolve_import("workbenchRender.js", "./workbenchAnswerNavigation"), "workbenchAnswerNavigation.js")
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            compiled = root / "compiled"
-            compiled.mkdir()
-            # Tiny fixture isolates the literal host import closure. Explicit
-            # source names are independent of the production module roster.
-            names = ("workbenchView.js", "workbenchRender.js", "workbenchAnswerNavigation.js")
-            for name in names:
-                (compiled / name).write_text('require("./workbenchAnswerNavigation");' if name != names[2] else 'exports.navigate = true;', encoding="utf-8")
-            with mock.patch.object(package, "MODULES", names):
-                package.stage_runtime_modules(compiled, root / "stage")
-                self.assertEqual({p.name for p in (root / "stage").iterdir()}, set(names))
-                (compiled / names[2]).unlink()
-                with self.assertRaisesRegex(ValueError, "Invalid or oversized runtime module: workbenchAnswerNavigation.js"):
-                    package.stage_runtime_modules(compiled, root / "missing")
-                self.assertFalse((root / "missing").exists())
+    def test_retired_answer_host_modules_are_outside_the_update_inventory(self):
+        retired = {"answerDeadline.js", "answerPresentation.js",
+                   "workbenchAnswerClient.js", "workbenchAnswerNavigation.js"}
+        self.assertTrue(retired.isdisjoint(package.MODULES))
+        self.assertTrue({"out/" + name for name in retired}.isdisjoint(package.update_inventory_paths()))
 
     def test_agent_facts_is_an_exact_runtime_dependency_and_rejects_extra_modules(self):
         self.assertIn("agentFacts.js", package.MODULES)

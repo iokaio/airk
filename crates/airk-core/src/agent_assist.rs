@@ -151,32 +151,6 @@ pub struct TestCommand {
     pub preconditions: Vec<String>,
 }
 
-/// One canonical, verified hook candidate; text and prompt clues never enter the audit record.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct RankedHookCandidate {
-    pub path: String,
-    pub test: String,
-    pub symbol: String,
-    pub line: usize,
-    pub test_hash: String,
-}
-
-/// A complete, measured resident Focus run over precisely these source-backed candidates.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct HookRanking {
-    pub candidates: Vec<RankedHookCandidate>,
-    pub ranked: Vec<usize>,
-    pub identity: crate::arbiter::FocusIdentity,
-    pub input_digest: crate::identity::Sha256Digest,
-    pub native_original_order: Vec<crate::identity::Sha256Digest>,
-    pub native_ranked_order: Vec<crate::identity::Sha256Digest>,
-    pub inference_us: u64,
-    pub publication: String,
-    pub scope: crate::arbiter::ScopeBinding,
-}
-
 /// The `covering_tests` reply (`airk.agent.tests/1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,8 +162,6 @@ pub struct CoveringTests {
     pub target_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_publication: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_ranking: Option<HookRanking>,
     pub role: FileRole,
     pub language: String,
     /// Catalog entry of the target's language.

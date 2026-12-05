@@ -774,12 +774,10 @@ The new M3 field follows [Core's owner contract](../../../airk-core/src/read_att
 missing/None old bytes remain identical, Some uses old strict refusal without a
 fallback or fabricated capability gate. Same-version identity alone does not
 prove an older development service supports the field. A sent/lost response
-retains existing nonretryable/unknown classification. Core's125s read maximum
-and ordinary budgets above30s remain supported; Answer intersects its original
-parent remaining with its serialized120000ms ceiling (relaxed from 30000ms in 1.8.201), and NativeNextRead keeps
-the approved 120s operation cap. None retains125s canonical/135s transport
-response behavior; the 125s I2 envelope does not extend native work. It is a
-bound on waiting/delivery, not a fresh per-stage allowance.
+retains existing nonretryable/unknown classification. Ordinary reads share
+a 125-second maximum including delivery, and exact document reads keep their
+5-second allowance. The I2 envelope bounds waiting and delivery. It does
+not extend native work.
 
 Generic Invoke can perform nonread operations too. Do not interpret this read
 carrier or session timeout/cancel as proof an admitted mutation did not run,
@@ -793,24 +791,6 @@ session_deadline_exceeded path; it never grants a minimum1ms after exhaustion.
 A changed compiled SDK requires a new scientific protocol/input freeze. Earlier
 calls, samples and unknown failures remain immutable under their old identities.
 
-
-Arbiter management uses Core configuration/5 and Status/3. Configure files
-carry one explicit stage and complete native per-stage choices/enrollments.
-Cancel and Recover require `--stage focus|context` and the actual common expected
-revision; profile-bound Provision/Remove derive the stage from native admitted
-profile or original retained custody. `arbiter initialize` is explicit and
-accepts `--expected-legacy-configuration SHA` when retained legacy configuration
-exists; omission means actual absence, never permission to migrate or overwrite.
-Status/startup never initializes optional state or enables/downloads a model.
-
-
-`arbiter import --expected-revision N --profile SHA --directory ABSOLUTE` uses
-the private native ArbiterImportDevice request and its typed Status/3 response.
-The CLI passes the exact original UTF-8 native absolute directory string through
-Core validation; it never pre-canonicalizes alias/traversal evidence. The owning
-service opens and verifies that local bundle read-only against the actual
-compiled qualified profile. A caller path supplies no profile/code/consent or
-network authority. This operation has no public Admin management counterpart.
 
 ## Final-plan D04 additive agent setup output
 

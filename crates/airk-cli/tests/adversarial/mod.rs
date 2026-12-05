@@ -388,16 +388,10 @@ fn isolation(switch: &str) -> Vec<SettingChange> {
             key: spec.key.into(),
             value: Some((spec.key == switch).into()),
         })
-        .chain(
-            [
-                "hooks.deadlineMs.afterTool",
-                "hooks.deadlineMs.afterToolWithModel",
-            ]
-            .map(|key| SettingChange {
-                key: key.into(),
-                value: Some(60_000.into()),
-            }),
-        )
+        .chain(std::iter::once(SettingChange {
+            key: "hooks.deadlineMs.afterTool".into(),
+            value: Some(60_000.into()),
+        }))
         .collect()
 }
 

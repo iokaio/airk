@@ -136,7 +136,7 @@ fn hook_mention_without_a_test_definition_carries_the_indexed_digest() -> Result
     assert!(ordinary.links[0].content_hash.is_none());
     let hook = airk_kernel::with_assist(
         airk_core::agent_assist::settings::resolve(None, None),
-        airk_kernel::AssistCaller::Hook { model: false },
+        airk_kernel::AssistCaller::Hook,
         read,
     )?;
     assert_eq!(hook.links.len(), 1);
@@ -167,7 +167,7 @@ fn hook_file_command_selects_only_a_literal_file_level_relationship() -> Result<
     ])?;
     let reply = airk_kernel::with_assist(
         airk_core::agent_assist::settings::resolve(None, None),
-        airk_kernel::AssistCaller::Hook { model: false },
+        airk_kernel::AssistCaller::Hook,
         || kernel.covering_tests(&target("pkg/parser.py")),
     )?;
     assert_eq!(reply.links.len(), 3, "{:?}", reply.links);

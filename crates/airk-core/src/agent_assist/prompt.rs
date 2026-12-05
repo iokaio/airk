@@ -5441,37 +5441,4 @@ mod tests {
         invalid.symptoms.push("arbitrary free form text".into());
         assert!(!invalid.valid());
     }
-
-    #[test]
-    fn a_new_turn_clears_previous_clues_and_the_saved_record_omits_them() {
-        let key = SessionKey {
-            client: HookClient::ClaudeCode,
-            session: "turns".into(),
-            agent: None,
-        };
-        let mut sessions = Sessions::default();
-        sessions.observe(&Policy::default(), &key, "/work", 100);
-        let (_, first) = extract_prompt("Fix SocketFactory timeout");
-        sessions.set_clues(&key, &first);
-        let saved = serde_json::to_string(&sessions.persisted()).unwrap();
-        assert!(!saved.contains("SocketFactory") && !saved.contains("timeout"));
-        sessions.prompt(&key);
-        assert!(
-            sessions
-                .get(&key)
-                .unwrap()
-                .working
-                .as_ref()
-                .unwrap()
-                .clues
-                .is_empty()
-        );
-        let (_, second) = extract_prompt("Trace FileWriter failure");
-        sessions.set_clues(&key, &second);
-        let latest = &sessions.get(&key).unwrap().working.as_ref().unwrap().clues;
-        assert_eq!(latest.identifiers, ["FileWriter"]);
-    }
 }
-
-#[cfg(test)]
-mod source_grounding_study;

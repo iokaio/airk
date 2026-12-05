@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser adapter only: scope, metadata decoding and all read authority stay
 // with the existing Search capture and canonical I3 operation.
-import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/arbiterBudget';
+import { READ_TRANSPORT_DEADLINE_MS } from '../../vscode/src/generated/readBudget';
 import {runStrategy,validateStrategy,type RunRequest,type RunResult} from '../../ui/src/strategies';
 import {EvidenceFailure,publicationOf,publicationValues,type EvidenceReadPort,type ToolResult} from '../../ui/src/evidenceCore';
 import {FactHandles} from '../../vscode/src/explorerFacts';

@@ -672,7 +672,7 @@ class SplitPairBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             subprocess.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
-            budget = root / "packages/vscode/src/generated/arbiterBudget.ts"
+            budget = root / "packages/vscode/src/generated/readBudget.ts"
             budget.parent.mkdir(parents=True)
             original_bytes = b"export const READ_OPERATION_DEADLINE_MS = 120000;\n"
             budget.write_bytes(original_bytes)
