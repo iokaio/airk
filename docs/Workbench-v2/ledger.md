@@ -1378,3 +1378,64 @@ Commit `5a1d8618d` on `prep/admin-style` brings the Admin service pages onto the
 The Windows Edge suites passed 284 Admin tests (2 skipped), 252 shared UI tests (1 skipped) and 1,129 VS Code tests (2 skipped). The Admin drift and inventory checks, editor compile and staging, repository check and whitespace checks passed. The private I4 Admin run checked the project reads, followed the Local scoring link and exercised both theme settings on the Records chooser. The web and editor board 04 runs each measured the badge, opened index setup and returned to the retained search. All three I4 selections passed one test with 92 filtered. Windows OCR and rendered-text checks covered all six captures. Pixel comparisons verified that both panels of each board pair retain their source dimensions and content.
 
 The worker verified the interactive account and default owner as `TYAI\tdotn` (`S-1-5-21-3678370870-3858642417-826968105-1002`). AIRK MCP was unavailable. Rust 1.100.1 built the I4 tests in 3m 57s and the client in 1m 17s with development incremental compilation, Cargo timings and the private worktree target. The editor fixture required byte-identical libtest images staged in its checked directory. The successful run followed an initial activation failure with Cargo's build-unit paths. No paid model calls ran. Source and artifact hashes, commands and timings are in `temp/admin-style/receipt.json` in the worker checkout. Automatic command review blocked recursive cleanup of four disposable editor directories totaling 73,976,820 bytes. Coordinator review and integration remain.
+
+## 5 December 2026 · GTE-S2 packaging and portable phase 1
+
+The Windows packaging seat prepared `prep/gte-packaging` from
+`tylerje/wb-integ` at `36196d25582ecb28d647dd315022951a9be3d1a5`.
+The final INT8 catalog came from signed scorer commit `696cc451a`. The
+packaging changes are in `402669ea1`, `72e3c6f79`, `35713e694`,
+`1b41f56c7`, `8eebd6549` and `bffd55cb7`. Security review covers the
+model allowlist and signed custody, the old Qwen release lane removal,
+and the portable manifests and VSIX. The Windows fixture has a separate
+[security proposal](portable-i4-fixture-proposal.md) at `6ab2063f6`.
+
+The guarded shell and active Explorer session used `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The default owner and all
+new cache and staging files matched that SID. The three publisher inputs
+in the ignored `temp/gte-embedded` cache were checked against the pinned
+revision and the final catalog. The seat reclaimed the obsolete
+299,592,530-byte local graph copy after verifying the retained publisher
+original. C: had 664,612,036,608 free bytes before the one staging copy,
+with a reservation of 154,468,767 bytes and a 150 GiB floor. The verified
+staging copy was removed and measured free space was 664,612,024,320 bytes.
+The small test folders settled and the three-file build cache remains
+available for a follow-up build.
+
+Five files were staged and independently checked through the native
+Windows and Linux inventory path. Those files add 154,468,767 bytes before
+compression to every service payload. The macOS app has the same resource
+increase. A streaming compression measurement on only those five files
+gave 111,144,674 bytes with ZIP deflate (Windows and both macOS portable
+targets), 111,115,882 bytes with gzip (Linux installer and portable),
+and 109,384,656 bytes with an LZMA2 XZ proxy for the Windows Inno installer.
+These figures exclude archive framing, the portable VSIX and changes to
+the native images. Measuring the complete signed files and the notarized
+DMG remains part of artifact qualification. The standalone VSIX has no
+model contribution.
+
+Validation ran on Windows with Python 3.13 and private temporary roots.
+`python -B scripts/package-workbench-model.py --cache temp/gte-embedded`
+verified all build inputs, and `pwsh -NoProfile -File scripts/check-repo.ps1`
+and `git diff --check` passed. The workflow parsed as YAML with nine jobs.
+The expanded packaging and release-contract run selected 204 tests and
+skipped 13. Its errors were three target subcases in the existing trained
+model notice test because the fixture had no gte files. The fixture now
+supplies independently pinned bytes and still checks the original notice
+assertions. `python -B -m unittest scripts.tests.test_package_native` then
+passed 17 tests in 8.011 seconds.
+
+The expanded container-related run selected 170 tests and skipped 10.
+Three failures also reproduced in 1.874 seconds on clean
+`tylerje/wb-integ` at `ef7557ea4970d3a6da6e91e67a36739dcd5137e4`. The
+Docker input lists omit Admin imports such as `RunEvidenceReview.tsx`,
+external Rust fixtures such as `window_connection.json`, and the
+`tool_names.py` import of the smoke driver. Those defects predate the gte
+input additions. Docker execution and correction of those base gaps
+remain outside this evidence.
+
+No Cargo target was used. The current Windows journey awaits the
+integrated signed pair and the approved debug-only fixture implementation
+before expansion, setup, service startup, a reranked search, replacement
+and removal can be exercised. Installed qualification, platform signing
+and notarization remain open. No publication ran.

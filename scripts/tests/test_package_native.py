@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -352,6 +353,35 @@ def seal_split(root, pair, build):
     (root / "airk-install.json").write_text(json.dumps(install), encoding="utf-8")
 
 
+@contextmanager
+def workbench_model_fixture():
+    """Keep the real model verification path with a small, independent pin set."""
+    payload = {
+        "model_int8.onnx": b"fixture model graph",
+        "tokenizer.json": b"fixture tokenizer",
+        "config.json": b"fixture model configuration",
+        "LICENSE-Apache-2.0.txt": b"fixture model license",
+        "NOTICE.md": b"fixture attribution",
+    }
+    pins = {name: (len(body), hashlib.sha256(body).hexdigest()) for name, body in payload.items()}
+    builder = package.runtime_builder()
+    load = builder.load_script
+    model = load("package-workbench-model")
+
+    def stage(root, target):
+        prefix = "AIRK.app/Contents/Resources/" if target.endswith("apple-darwin") else ""
+        directory = root / (prefix + "models/workbench-scoring/gte-reranker-modernbert-base")
+        directory.mkdir(parents=True)
+        for name, body in payload.items():
+            (directory / name).write_bytes(body)
+
+    with patch.object(package, "runtime_builder", return_value=builder), \
+         patch.object(builder, "load_script", side_effect=lambda name: (
+             model if name == "package-workbench-model" else load(name))), \
+         patch.object(model, "read_catalog", return_value=pins):
+        yield stage
+
+
 class SplitPairContracts(unittest.TestCase):
     source = {"sha256": "1" * 64, "files": 4}
 
@@ -361,9 +391,10 @@ class SplitPairContracts(unittest.TestCase):
             "minilm-LICENSE.txt": ("LICENSE", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
         }
         for target in SPLIT_IMAGES:
-            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary, workbench_model_fixture() as stage:
                 root = Path(temporary)
                 pair, build = split_runtime(root, target, self.source, version="1.9.0")
+                stage(root, target)
                 notice_root = root / "notices/all-MiniLM-L6-v2"
                 for source_name, (name, digest) in companions.items():
                     content = (package.ROOT / "third_party/models" / source_name).read_bytes()
