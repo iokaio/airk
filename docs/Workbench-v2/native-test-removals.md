@@ -185,7 +185,7 @@ credit. [Store split contract](../../crates/airk-store/src/service/registry/cata
 | `post_p14_completed_shared_root_current_owned_destination_can_retire_without_changing_original` | `39231d519` removed the separate funded journal child for a plain split. The new shared-root case checks live cutover, immediate parent settlement, ordinary credit and native destination retirement. |
 | `post_p14_interrupted_final_funding_retirement_preserves_ordinary_current_progress` | `39231d519` retired the separate Current child that the test expected to outlive plain cutover. Its replacement interrupts actual parent acknowledgment after cutover, reopens across the durable gap after physical settlement, and verifies one exact acknowledgment with the original credit intact. |
 
-## Decision 74 · Built-in INT8 gte (5 December 2026)
+## Decision 74 · Built-in gte (5 December 2026)
 
 | Retired native tests | Reason |
 | --- | --- |
@@ -196,3 +196,11 @@ credit. [Store split contract](../../crates/airk-store/src/service/registry/cata
 | `first_install_scoring_downloads_only_after_owner_opt_in_with_verified_fallback` | Its two real download origins and import/cache state have no product counterpart. The missing-payload fallback and owner status are exercised by the retained service and transport tests. |
 | `workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisition_binding` and the browser owner confirmation tests | Offer confirmation, profile-binding arguments and cache controls were removed. The real owner pipe, CLI and Admin status still compare full results, and the browser decode control rejects the retired operations. |
 | Console `scoring_download_requires_run_after_entering_the_offer_answer` and CLI `workbench_scoring_confirmation_binds_exact_offer_and_cancel_starts_nothing` | The console and CLI now toggle the native owner settings directly. A download answer no longer invokes a command. |
+
+| `scripts/workbench-scoring/test_qwen_graph.py` and `scripts/tests/test_workbench_scoring_smoke_launcher.py` | The export graph and the Qwen-specific ignored selector retired. The gte model test feature exercises the publisher graph through the active production runtime. |
+
+The release workflow and container input list move to gte in the packaging
+stack. The retired release wrappers, reference generator, model locks,
+manual catalog and origin fixture had no active consumer after that change.
+The independent gte witnesses replace the native smoke tensors. The
+Windows provider builders remain available for their ORT build receipts.

@@ -1,8 +1,0 @@
-Qwen3-Reranker-0.6B is published by the Qwen Team under Apache-2.0.
-
-Source: https://huggingface.co/Qwen/Qwen3-Reranker-0.6B/tree/e61197ed45024b0ed8a2d74b80b4d909f1255473
-Model report: https://arxiv.org/abs/2506.05176
-
-AIRK exported these derivatives as ONNX graphs with two-logit scoring
-outputs. The transformer weight matrices were quantized to eight or four
-bits for the specified execution provider. See the accompanying LICENSE.
