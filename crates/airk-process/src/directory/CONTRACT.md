@@ -47,7 +47,9 @@ reviewed Rust receipt contracts. No runtime or recovery consumer lands here.
   privacy/ownership checks. The API deliberately exposes no path-as-authority
   shortcut. No check here proves current user/SID, private ACL/mode, same-volume
   publication, signature, ignore eligibility, root enrollment or receipt truth.
-  Those remain the owning adapter's prerequisites.
+  Those remain the owning adapter's prerequisites. `ancestor_files()` exposes
+  the pinned ancestors in immediate-parent-first order for those same
+  handle-based checks.
 - `sync_all()` flushes the pinned directory object. Unix syncs the held
   descriptor. Windows opens a separate write-capable, nofollow directory
   handle while all ancestor name pins remain live, checks its exact native

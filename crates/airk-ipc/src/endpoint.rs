@@ -16,6 +16,8 @@ mod unix;
 use self::unix as platform;
 pub use platform::require_existing_root;
 mod handle_policy;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use handle_policy::require_fixture_parent;
 #[cfg(target_os = "macos")]
 pub(crate) use handle_policy::require_no_extended_acl;
 #[cfg(windows)]

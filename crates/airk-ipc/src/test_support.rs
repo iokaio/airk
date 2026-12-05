@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Private native test fixtures. These helpers never change the calling process's environment.
 
+use airk_process::directory::{ObjectIdentity, OpenedDirectory};
 use anyhow::{Context, Result};
 use std::{
     env,
+    ffi::{OsStr, OsString},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
-/// Create scratch beside the test executable, under a verified parent. The
-/// inner directory inherits no foreign grants from the runner's TEMP.
+/// Scratch on a pinned, same-user parent with protected ancestry.
 pub struct PrivateTempDir {
-    _container: tempfile::TempDir,
+    parent: OpenedDirectory,
+    name: OsString,
+    identity: ObjectIdentity,
     path: PathBuf,
 }
 
@@ -24,29 +28,67 @@ impl PrivateTempDir {
         Self::new_in(parent)
     }
 
-    pub fn new_in(parent: &Path) -> Result<Self> {
-        #[cfg(windows)]
-        crate::endpoint::require_not_writable_by_others(parent)?;
-        #[cfg(unix)]
-        crate::endpoint::require_protected_parent_handle(&std::fs::File::open(parent)?)?;
+    pub fn new_in(parent_path: &Path) -> Result<Self> {
+        let parent = OpenedDirectory::open(parent_path)?;
+        crate::endpoint::require_fixture_parent(&parent)?;
 
-        let container = tempfile::Builder::new()
-            .prefix("airk-private-fixture-")
-            .tempdir_in(parent)?;
-        let path = container.path().join("private");
-        #[cfg(windows)]
-        crate::endpoint::create_root(&path)?;
-        #[cfg(unix)]
-        crate::endpoint::prepare_root(&path)?;
-        crate::endpoint::require_existing_root(&path)?;
-        Ok(Self {
-            _container: container,
-            path,
-        })
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+        let name = OsString::from(format!(
+            "airk-private-fixture-{:032x}",
+            u128::from_ne_bytes(bytes)
+        ));
+        let container = create_private_child(&parent, &name)?;
+        let fixture = Self {
+            parent,
+            identity: container.identity()?,
+            path: parent_path.join(&name).join("private"),
+            name,
+        };
+        create_private_child(&container, OsStr::new("private"))?;
+        Ok(fixture)
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+fn create_private_child(parent: &OpenedDirectory, name: &OsStr) -> Result<OpenedDirectory> {
+    let child = parent.create_child_directory(name, 0o700, |path| {
+        #[cfg(windows)]
+        {
+            crate::endpoint::create_root(path).map_err(|error| io::Error::other(error.to_string()))
+        }
+        #[cfg(unix)]
+        {
+            let _ = path;
+            unreachable!("Unix uses rooted mkdirat")
+        }
+    })?;
+    crate::endpoint::require_private_directory_handle(child.as_file())?;
+    Ok(child)
+}
+
+impl Drop for PrivateTempDir {
+    fn drop(&mut self) {
+        let Some(container) = self.path.parent() else {
+            return;
+        };
+        let checked = self.parent.open_child(&self.name);
+        if checked.as_ref().is_ok_and(|directory| {
+            directory.identity().ok() == Some(self.identity)
+                && crate::endpoint::require_private_directory_handle(directory.as_file()).is_ok()
+                && OpenedDirectory::open(container)
+                    .and_then(|named| named.identity())
+                    .ok()
+                    == Some(self.identity)
+        }) {
+            // Windows cleanup requires our child pin to be released. The
+            // verified parent and its ancestor name pins remain held.
+            drop(checked);
+            let _ = fs::remove_dir_all(container);
+        }
     }
 }
 
@@ -107,4 +149,58 @@ pub fn enter_isolated_git_test() -> bool {
         String::from_utf8_lossy(&result.stderr)
     );
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_scratch_refuses_foreign_mutation_before_creating() -> Result<()> {
+        let fixture = PrivateTempDir::new()?;
+        let parent = fixture.path().join("foreign-writable");
+        fs::create_dir(&parent)?;
+        #[cfg(windows)]
+        {
+            let status = Command::new("icacls")
+                .arg(&parent)
+                .args(["/grant", "*S-1-5-32-545:(OI)(CI)(M)", "/q"])
+                .status()?;
+            assert!(status.success());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o770))?;
+        }
+        let refusal = PrivateTempDir::new_in(&parent)
+            .err()
+            .context("writable parent accepted")?;
+        assert!(refusal.to_string().contains("foreign mutation"));
+        assert_eq!(parent.read_dir()?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn private_scratch_refuses_linked_ancestry_before_creating() -> Result<()> {
+        let fixture = PrivateTempDir::new()?;
+        let target = fixture.path().join("actual");
+        let parent = target.join("empty");
+        fs::create_dir_all(&parent)?;
+        let link = fixture.path().join("linked");
+        #[cfg(windows)]
+        {
+            let status = Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(&target)
+                .status()?;
+            assert!(status.success());
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link)?;
+        assert!(PrivateTempDir::new_in(&link.join("empty")).is_err());
+        assert_eq!(parent.read_dir()?.count(), 0);
+        Ok(())
+    }
 }

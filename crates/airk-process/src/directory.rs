@@ -43,7 +43,7 @@ struct Node {
     file: File,
     // Windows must retain every ancestor's no-delete-share handle. Unix also
     // keeps this chain, but directory renames remain possible there.
-    _parent: Option<Arc<Node>>,
+    parent: Option<Arc<Node>>,
 }
 
 /// A directory opened without following any path component's redirection.
@@ -162,10 +162,7 @@ impl OpenedDirectory {
         let file = platform::open_root(&root)?;
         require_directory(&file)?;
         let mut directory = Self {
-            node: Arc::new(Node {
-                file,
-                _parent: None,
-            }),
+            node: Arc::new(Node { file, parent: None }),
             path: root,
         };
         for name in names {
@@ -182,7 +179,7 @@ impl OpenedDirectory {
         Ok(Self {
             node: Arc::new(Node {
                 file,
-                _parent: Some(Arc::clone(&self.node)),
+                parent: Some(Arc::clone(&self.node)),
             }),
             path,
         })
@@ -190,6 +187,12 @@ impl OpenedDirectory {
 
     pub fn identity(&self) -> io::Result<ObjectIdentity> {
         identity(&self.node.file)
+    }
+
+    /// Pinned ancestors, starting with the immediate parent.
+    pub fn ancestor_files(&self) -> impl Iterator<Item = &File> {
+        std::iter::successors(self.node.parent.as_deref(), |node| node.parent.as_deref())
+            .map(|node| &node.file)
     }
 
     /// The pinned object for handle-based native policy checks. No named path
