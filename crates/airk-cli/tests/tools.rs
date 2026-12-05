@@ -1229,20 +1229,49 @@ fn current_assert_tool(
     expected: (airk_core::service::ControlResponse, u64),
     actual: Output,
     local_help: bool,
+    workbench_projection: bool,
     label: &str,
 ) -> anyhow::Result<bool> {
     use airk_core::service::ControlResponse;
     use airkctl::contract::{ErrorLine, ExitClass};
+    use anyhow::Context;
     let finished = current_unix_ms()?;
     let (expected, started) = expected;
     let error = match expected {
         ControlResponse::ToolResult { result } => {
             assert_eq!(
-                current_observation(serde_json::from_slice(&actual.stdout)?, started, finished)?,
+                current_observation(
+                    serde_json::from_slice(&actual.stdout).with_context(|| {
+                        format!(
+                            "{label}: expected native tool envelope, exit {:?}: {}",
+                            actual.status.code(),
+                            String::from_utf8_lossy(&actual.stderr)
+                        )
+                    })?,
+                    started,
+                    finished,
+                )?,
                 current_observation(result.clone(), started, finished)?,
                 "{label}: full native envelope"
             );
-            if result["isError"] == true {
+            let body = &result["structuredContent"];
+            let code = body["error"]["code"]
+                .as_str()
+                .or_else(|| body["code"].as_str());
+            if result["isError"] == true
+                && code == Some("scoped_read_unavailable")
+                && (workbench_projection || body["error"]["query_submitted"] == false)
+            {
+                let mut line = ErrorLine::new(
+                    ExitClass::Refused,
+                    "scoped_read_unavailable",
+                    false,
+                    "Workbench read refused. See the native result.",
+                );
+                line.native =
+                    Some(json!({"schema":1,"code":"scoped_read_unavailable","retryable":false}));
+                Some(line)
+            } else if result["isError"] == true {
                 Some(ErrorLine::new(
                     ExitClass::Refused,
                     "tool_failed",
@@ -1897,6 +1926,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
                 expected,
                 current_ctl_routed(&service.control, routed, &flags, &line)?,
                 help,
+                false,
                 &format!("{name} {tool}"),
             )?;
             if name != "project" && *tool != "help" {
@@ -1926,6 +1956,7 @@ fn control_tool_calls_answer_what_the_cli_printed() -> anyhow::Result<()> {
                 &["tools", "call", "help", "--args", &text],
             )?,
             true,
+            false,
             "unselected help",
         )?;
     }
@@ -1963,7 +1994,6 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
     let arguments_file = arguments_file.to_str().unwrap();
     // Independent CLI-to-native input catalog. Do not derive it from the CLI mapper.
     let reads: Vec<(Vec<&str>, &str, Value)> = vec![
-        (vec!["status"], "airk_status", json!({})),
         (
             vec!["parse", "where is the password recovered"],
             "airk_parse",
@@ -2067,6 +2097,11 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
             json!({}),
         ),
         (
+            vec!["tools", "call", "airk_capabilities"],
+            "airk_capabilities",
+            json!({}),
+        ),
+        (
             vec![
                 "tools",
                 "call",
@@ -2144,12 +2179,13 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
                 current_tool(&service.control, selected, tool, arguments)?,
                 current_ctl_routed(&service.control, routed, &flags, &line)?,
                 help,
+                matches!(line[0], "search" | "find" | "related" | "read-document"),
                 &format!("{label} {line:?}"),
             )?);
             compared += 1;
         }
     }
-    assert_eq!(compared, 40, "complete independent read/input catalog");
+    assert_eq!(compared, 38, "complete independent read/input catalog");
     assert!(
         accepted >= 18,
         "successful indexed results must accompany refusal cases"
@@ -2199,7 +2235,11 @@ fn airkctl_resolves_the_project_its_folder_names() -> anyhow::Result<()> {
         "ctl-resolve",
     ];
     for (line, tool, arguments) in [
-        (vec!["status"], "airk_status", json!({})),
+        (
+            vec!["tools", "call", "airk_status"],
+            "airk_status",
+            json!({}),
+        ),
         (
             vec!["files", "--verification", "off"],
             "airk_list_files",
@@ -2243,6 +2283,7 @@ fn airkctl_resolves_the_project_its_folder_names() -> anyhow::Result<()> {
             )?,
             current_ctl(&service.control, &flags, &line)?,
             false,
+            false,
             &format!("folder resolution {line:?}"),
         )?;
     }
@@ -2273,7 +2314,7 @@ fn airkctl_resolves_the_project_its_folder_names() -> anyhow::Result<()> {
             "--collection",
             "ctl-resolve",
         ],
-        &["status"],
+        &["tools", "call", "airk_status"],
     )?;
     assert_eq!(actual.status.code(), Some(1));
     assert!(actual.stdout.is_empty());
@@ -2337,6 +2378,9 @@ fn airkctl_project_commands_print_what_airk_printed() -> anyhow::Result<()> {
             "--service-project",
             &binding,
         ];
+        if matches!(command[0], "pause" | "resume" | "watch") {
+            line.push("index");
+        }
         line.extend(command.iter().copied());
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let mut io = airkctl::cli::Io {
@@ -2656,7 +2700,7 @@ fn command_in(_control: &str, arguments: &[&str]) -> Output {
 }
 
 /// The last stderr line without its program prefix (`Error: ` for `airk`,
-/// `airkctl: ` for `airk`): the message both print for a refusal.
+/// `airk: ` for the current client): the message both print for a refusal.
 fn refusal_message(stderr: &[u8], prefix: &str) -> String {
     let text = String::from_utf8_lossy(stderr);
     let line = text.lines().last().unwrap_or_default();
@@ -2842,7 +2886,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
                     parity
                         .canonical(&String::from_utf8_lossy(&stderr))
                         .as_bytes(),
-                    "airkctl: "
+                    "airk: "
                 ),
                 refusal_message(before.stderr.as_bytes(), "Error: "),
                 "{arguments:?}"
@@ -2912,7 +2956,7 @@ fn airkctl_registration_matches_airk() -> anyhow::Result<()> {
                     parity
                         .canonical(&String::from_utf8_lossy(&stderr))
                         .as_bytes(),
-                    "airkctl: "
+                    "airk: "
                 ),
                 refusal_message(before.stderr.as_bytes(), "Error: "),
                 "{binding}"
@@ -3239,7 +3283,7 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
         assert!(!succeeded && code != 0, "{arguments:?}");
         assert_eq!(parity.canonical(&new_stdout), stdout, "{arguments:?}");
         assert_eq!(
-            message(&parity.canonical(&new_stderr), "airkctl: "),
+            message(&parity.canonical(&new_stderr), "airk: "),
             message(&old_stderr, "Error: "),
             "{arguments:?}"
         );
@@ -3367,11 +3411,11 @@ fn airkctl_usage_documents_match_airk() -> anyhow::Result<()> {
     let binding = service.project.binding.to_string();
     let reads = [
         (
-            vec!["settings", "roots"],
+            vec!["settings", "project", "roots"],
             json!({"settings":{"view":"roots"}}),
         ),
         (
-            vec!["settings", "vector_status"],
+            vec!["settings", "project", "vector_status"],
             json!({"settings":{"view":"vector_status"}}),
         ),
         (vec!["usage", "policy"], json!("policy")),
@@ -3598,7 +3642,7 @@ fn airkctl_explorer_matches_airk() -> anyhow::Result<()> {
                     .lines()
                     .last()
                     .unwrap_or_default()
-                    .strip_prefix("airkctl: "),
+                    .strip_prefix("airk: "),
                 before
                     .stderr
                     .lines()
@@ -3719,6 +3763,13 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         }
         for key in hook_homes {
             child.env(key, HOOK_HOME);
+        }
+        // The reviewed config editor refuses any inherited Git override.
+        // Fixture Git has only its private repository configuration.
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                child.env_remove(key);
+            }
         }
         let result = child.output()?;
         anyhow::ensure!(
@@ -3852,14 +3903,26 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             "airk",
             url.parse()?,
         )?;
-        let requested = success(ctl(&["manual", "--client", name, "--project", folder])?);
+        let requested = success(ctl(&[
+            "manual",
+            "--client",
+            name,
+            "--project-folder",
+            folder,
+        ])?);
         assert_eq!(requested, serde_json::to_value(&manual)?);
         assert_eq!(
             fs::read_to_string(&file)?,
             original,
             "manual must be read-only"
         );
-        let connected = success(ctl(&["connect", "--client", name, "--project", folder])?);
+        let connected = success(ctl(&[
+            "connect",
+            "--client",
+            name,
+            "--project-folder",
+            folder,
+        ])?);
         let flavor = match client {
             ManualClient::Claude => "claude",
             ManualClient::Codex => "codex",
@@ -3887,7 +3950,13 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
                 "unexpected credential marker {retired}: {text}"
             );
         }
-        let unchanged = success(ctl(&["connect", "--client", name, "--project", folder])?);
+        let unchanged = success(ctl(&[
+            "connect",
+            "--client",
+            name,
+            "--project-folder",
+            folder,
+        ])?);
         let mut expected = connected;
         expected["changed"] = json!(false);
         assert_eq!(unchanged, expected);
@@ -3895,7 +3964,12 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         connected_files.push((client, file, text));
     }
     let list = || -> anyhow::Result<Value> {
-        Ok(success(ctl(&["list", "--project", folder, "--no-user"])?))
+        Ok(success(ctl(&[
+            "list",
+            "--project-folder",
+            folder,
+            "--no-user",
+        ])?))
     };
     let listed = list()?;
     assert_eq!(listed["findings"], json!([]), "{listed}");
@@ -3924,7 +3998,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             "missing-selection.json",
         ],
     ] {
-        let mut arguments = vec!["connect", "--client", "claude", "--project", folder];
+        let mut arguments = vec!["connect", "--client", "claude", "--project-folder", folder];
         arguments.extend(retired);
         let output = ctl(&arguments)?;
         assert!(!output.status.success());
@@ -3972,7 +4046,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
                 && finding["detail"].as_str().unwrap().contains("U110")),
         "{stale}"
     );
-    let repaired = success(ctl(&["repair", "--project", folder, "--no-user"])?);
+    let repaired = success(ctl(&["repair", "--project-folder", folder, "--no-user"])?);
     assert_eq!(repaired["schema"], 1);
     assert_eq!(repaired["blockers"], json!([]));
     let actions = repaired["actions"].as_array().unwrap();
@@ -4016,7 +4090,7 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
                 && finding["url"] == legacy.as_str()),
         "{old}"
     );
-    let repaired = success(ctl(&["repair", "--project", folder, "--no-user"])?);
+    let repaired = success(ctl(&["repair", "--project-folder", folder, "--no-user"])?);
     let actions = repaired["actions"].as_array().unwrap();
     assert_eq!(actions.len(), 3, "{repaired}");
     for action in actions {
@@ -4028,9 +4102,9 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         assert_eq!(fs::read_to_string(file)?, *text);
     }
     assert_eq!(list()?["findings"], json!([]));
-    let no_op = success(ctl(&["repair", "--project", folder, "--no-user"])?);
+    let no_op = success(ctl(&["repair", "--project-folder", folder, "--no-user"])?);
     assert_eq!(no_op, json!({"schema":1,"actions":[],"blockers":[]}));
-    let removed = success(ctl(&["remove", "--project", folder, "--no-user"])?);
+    let removed = success(ctl(&["remove", "--project-folder", folder, "--no-user"])?);
     assert_eq!(removed["actions"].as_array().unwrap().len(), 3, "{removed}");
     assert!(
         removed["actions"]
@@ -4069,10 +4143,16 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
         "manual",
         "--client",
         "claude",
-        "--project",
+        "--project-folder",
         unsafe_folder,
     ])?);
-    let refused = ctl(&["connect", "--client", "claude", "--project", unsafe_folder])?;
+    let refused = ctl(&[
+        "connect",
+        "--client",
+        "claude",
+        "--project-folder",
+        unsafe_folder,
+    ])?;
     assert!(!refused.status.success());
     assert!(refused.stdout.is_empty());
     let refused: Value = serde_json::from_slice(&refused.stderr)?;

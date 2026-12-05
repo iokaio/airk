@@ -365,7 +365,7 @@ fn session_and_edit_hooks_stay_silent_in_indexed_and_unindexed_folders() -> Resu
     else {
         anyhow::bail!("missing hook capabilities reply");
     };
-    assert!(!command_result, "receipt consumption defaults off");
+    assert_eq!(command_result, cfg!(windows), "private recorder capability");
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("missing service health reply");
     };
@@ -1122,7 +1122,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         Ok((instance, command_result))
     };
     let (instance, enabled) = caps()?;
-    assert!(!enabled);
+    assert_eq!(enabled, cfg!(windows));
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("missing service health reply");
     };
@@ -1280,7 +1280,7 @@ fn command_receipt_hooks_stay_silent_and_keep_native_admission_fences() -> Resul
         },
     });
     assert!(matches!(response, ControlResponse::AgentSettings { .. }));
-    assert_eq!(caps()?, (instance, false));
+    assert_eq!(caps()?, (instance, cfg!(windows)));
     send("disabled", prompt(), None, false)?;
 
     // Replay old adapters without an extension or instance and newer fenced observations.

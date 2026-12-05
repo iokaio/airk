@@ -98,6 +98,7 @@ pub(super) fn retained(
                             .as_str()
                             .context("project")?,
                         "settings",
+                        "project",
                         "quota_status",
                     ],
                     &envelope["result"]["document"],

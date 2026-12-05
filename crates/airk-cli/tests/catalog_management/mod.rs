@@ -370,7 +370,7 @@ fn catalog_pages_and_project_settings_match_http_framed_editor_and_cli() -> Resu
             let (status, envelope) = catalog.both("usage.document", &input)?;
             ensure!(status == 200, "settings {view}: {envelope}");
             let (code, named) = catalog.cli(
-                &["--service-project", &binding, "settings", view],
+                &["--service-project", &binding, "settings", "project", view],
                 &Value::Null,
             )?;
             ensure!(

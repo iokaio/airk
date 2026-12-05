@@ -437,12 +437,12 @@ impl Catalog<'_> {
         // between the source review and apply. The manual source jobs still run.
         let binding = service.project.binding.to_string();
         let (code, watch) = self.cli(
-            &["--service-project", &binding, "watch", "off"],
+            &["--service-project", &binding, "index", "watch", "off"],
             &Value::Null,
         )?;
         ensure!(
             code == 0 && watch.len() == 1 && watch[0]["status"] != "failure",
-            "disable fixture watch before changing source roots"
+            "disable fixture watch before changing source roots: exit={code}, {watch:?}"
         );
         let detail = self.compare_read("catalog.detail",json!({"catalog_detail":{"entity":{"kind":"index","id":id},"expected_catalog_revision":null}}))?;
         ensure!(

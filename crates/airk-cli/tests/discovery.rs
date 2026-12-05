@@ -69,7 +69,7 @@ fn cli_and_mcp_resume_the_same_compact_outline_and_fact_pages() -> Result<()> {
     assert_eq!(first["items"][0]["name"], "alpha");
     assert_eq!(next["items"][0]["name"], "beta");
     assert_eq!(next["truncated"], false);
-    let schema = cli(&["tools", "help", "airk_outline", "--json"])?;
+    let schema = cli(&["tools", "help", "airk_outline", "--output", "json"])?;
     // The public help schema exposes the additive inputs used above.
     let schema_text = serde_json::to_string(&schema)?;
     assert!(schema_text.contains("compact") && schema_text.contains("cursor"));

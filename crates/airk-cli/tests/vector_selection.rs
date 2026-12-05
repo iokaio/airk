@@ -24,7 +24,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
         root.path(),
         state.path(),
         "default",
-        &["settings", "vector_selection"],
+        &["settings", "project", "vector_selection"],
     )?;
     assert_eq!(initial["origin"], "default");
     assert_eq!(initial["pending_reindex"], false);
@@ -37,6 +37,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
         "default",
         &[
             "settings",
+            "project",
             "vector_selection",
             "--validate-file",
             file.to_str().unwrap(),
@@ -48,7 +49,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
             root.path(),
             state.path(),
             "default",
-            &["settings", "vector_selection"]
+            &["settings", "project", "vector_selection"]
         )?["digest"],
         initial["digest"]
     );
@@ -74,7 +75,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
         root.path(),
         state.path(),
         "default",
-        &["settings", "vector_selection"],
+        &["settings", "project", "vector_selection"],
     )?;
     assert_eq!(applied["digest"], preview["digest"]);
     assert_eq!(applied["applied_digest"], preview["digest"]);
@@ -84,7 +85,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
             root.path(),
             state.path(),
             "default",
-            &["settings", "vector_status"]
+            &["settings", "project", "vector_status"]
         )?["enabled"],
         false
     );
@@ -118,7 +119,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
                 root.path(),
                 state.path(),
                 "default",
-                &["settings", "vector_status"]
+                &["settings", "project", "vector_status"]
             )?["enabled"],
             false
         );
@@ -128,7 +129,7 @@ fn native_selection_preserves_opt_out_and_publishes_through_source_jobs() -> Res
             root.path(),
             state.path(),
             "default",
-            &["settings", "vector_selection"]
+            &["settings", "project", "vector_selection"]
         )?["digest"],
         preview["digest"]
     );
@@ -156,7 +157,7 @@ fn native_selection_rejects_invalid_bounded_inputs_and_supports_explicit_reset()
         root.path(),
         state.path(),
         "default",
-        &["settings", "vector_selection"],
+        &["settings", "project", "vector_selection"],
     )?;
     let file = input.path().join("selection.json");
     for invalid in [
@@ -169,7 +170,7 @@ fn native_selection_rejects_invalid_bounded_inputs_and_supports_explicit_reset()
         fs::write(&file, invalid)?;
         assert!(
             !common::command(root.path(), state.path(), "default")
-                .args(["settings", "vector_selection", "--validate-file"])
+                .args(["settings", "project", "vector_selection", "--validate-file"])
                 .arg(&file)
                 .output()?
                 .status
@@ -181,7 +182,7 @@ fn native_selection_rejects_invalid_bounded_inputs_and_supports_explicit_reset()
     fs::write(&file, vec![b' '; 131073])?;
     assert!(
         !common::command(root.path(), state.path(), "default")
-            .args(["settings", "vector_selection", "--validate-file"])
+            .args(["settings", "project", "vector_selection", "--validate-file"])
             .arg(&file)
             .output()?
             .status
@@ -196,16 +197,23 @@ fn native_selection_rejects_invalid_bounded_inputs_and_supports_explicit_reset()
             root.path(),
             state.path(),
             "default",
-            &["settings", "vector_selection"]
+            &["settings", "project", "vector_selection"]
         )?["digest"],
         before["digest"]
     );
     let wrong = "fe".repeat(32);
     assert!(
         !common::ctl::Ctl::new()
+            .with_fixture_discovery(service.fixture_discovery())
             .arg("--service-runtime-dir")
             .arg(&service.control)
-            .args(["--service-project", &wrong, "settings", "vector_selection"])
+            .args([
+                "--service-project",
+                &wrong,
+                "settings",
+                "project",
+                "vector_selection"
+            ])
             .output()?
             .status
             .success()
@@ -223,7 +231,7 @@ fn native_selection_rejects_invalid_bounded_inputs_and_supports_explicit_reset()
             root.path(),
             state.path(),
             "default",
-            &["settings", "vector_selection"]
+            &["settings", "project", "vector_selection"]
         )?["policy"]["exclusions"],
         json!([])
     );

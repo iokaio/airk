@@ -647,15 +647,30 @@ fn native_http_endpoint_remains_and_connection_commands_are_removed() -> Result<
             .arg(service.install_dir());
         command
     };
-    let output = runtime("http-endpoint").output()?;
+    use airk_core::service::{ControlMethod, ControlResponse};
+    let ControlResponse::AgentEndpoint { endpoint, manual } =
+        service.request(ControlMethod::AgentEndpoint {})
+    else {
+        anyhow::bail!("fixture did not publish its agent endpoint");
+    };
+    endpoint.validate()?;
+    let output = common::ctl::Ctl::new()
+        .with_fixture_discovery(service.fixture_discovery())
+        .arg("--service-runtime-dir")
+        .arg(&service.control)
+        .args(["agents", "endpoint"])
+        .output()?;
     ensure!(
         output.status.success(),
         "native HTTP endpoint read failed: {}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let endpoint: Value = serde_json::from_slice(&output.stdout)?;
-    assert_eq!(endpoint["state"], "ready");
+    let actual: Value = serde_json::from_slice(&output.stdout)?;
+    let mut expected = serde_json::to_value(endpoint)?;
+    expected["manual"] = serde_json::to_value(manual)?;
+    assert_eq!(actual["state"], "ready");
+    assert_eq!(actual, expected);
     let id = "01".repeat(16);
     for removed in [
         "http-connection",
@@ -826,8 +841,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         "indexed citation missing: {search}"
     );
     for args in [
-        &["status"][..],
-        &["files"],
+        &["files"][..],
         &["read", "notes.md", "--start-line", "1", "--end-line", "2"],
         &["info", "notes.md"],
         &["outline", "lib.rs"],
@@ -839,16 +853,18 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         &["code-facts"],
         &["relationships", "record_tide"],
         &["parse", "find copper harbor"],
-        &["tools", "list", "--json"],
+        &["tools", "list", "--output", "json"],
         &["tools", "call", "airk_status", "--args", "{}"],
     ] {
         headless_read(&source, &data, args).with_context(|| format!("airk {}", args.join(" ")))?;
     }
     // Settings are a per-project Usage document, read through the project
     // binding (the session route has no project to name).
-    let output = common::read_retry::output(
-        common::command(&source, &data, "demo").args(["settings", "scan_limits"]),
-    )?;
+    let output = common::read_retry::output(common::command(&source, &data, "demo").args([
+        "settings",
+        "project",
+        "scan_limits",
+    ]))?;
     ensure!(
         output.status.success(),
         "airk settings scan_limits failed: {}{}",
@@ -860,14 +876,15 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         &["usage", "policy"][..],
         &["usage", "report"],
         &["inspect"],
-        &["pause"],
-        &["resume"],
-        &["watch", "on"],
-        &["watch", "off"],
+        &["index", "status"],
+        &["index", "pause"],
+        &["index", "resume"],
+        &["index", "watch", "on"],
+        &["index", "watch", "off"],
     ] {
         common::call(&source, &data, "demo", args)
             .with_context(|| format!("owner command airk {}", args.join(" ")))?;
-        if args == ["watch", "on"] {
+        if args == ["index", "watch", "on"] {
             // Observe the enabled watch's reconciliation before disabling it.
             // A disable that overtakes it leaves requested > completed (ledger
             // follow-up, Phase 4); the pre-split CLI's start-up time hid that.
@@ -910,38 +927,34 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         "demo",
         &["usage", "configure", "--mode", "diagnostic_events"],
     )?;
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let request_id = loop {
-        let found = headless_read(
-            &source,
-            &data,
-            &["search", "copper harbor", "--mode", "lexical"],
-        )?;
-        // The tool envelope carries the logical result as JSON text.
-        let payload: Value = match found["content"][0]["text"].as_str() {
-            Some(text) => serde_json::from_str(text)?,
-            None => Value::Null,
-        };
-        if let Some(id) = payload["request_id"].as_str() {
-            break id.to_owned();
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "no request_id while usage is recorded: {found}"
-        );
-        std::thread::sleep(Duration::from_millis(250));
-    };
+    let found = headless_read(
+        &source,
+        &data,
+        &["search", "copper harbor", "--mode", "lexical"],
+    )?;
+    let request_id = found["request_id"]
+        .as_str()
+        .with_context(|| format!("recorded search omitted its request_id: {found}"))?;
     common::call(
         &source,
         &data,
         "demo",
-        &["usage", "feedback", &request_id, "--usefulness", "useful"],
+        &["usage", "feedback", request_id, "--usefulness", "useful"],
     )?;
     common::call(&source, &data, "demo", &["usage", "clear"])?;
     // Durable client requests: prepare saves without submitting; list, forget and retry act on it.
     let requests = ["service", "requests", "--runtime-dir", &control_text];
     let request = |args: &[&str]| ctl_json_ok(&[&requests[..], args].concat());
-    let saved = request(&["prepare", "--project", &binding, "--kind", "inspect"])?;
+    let prepare = || {
+        request(&[
+            "prepare",
+            "--service-project",
+            &binding,
+            "--kind",
+            "inspect",
+        ])
+    };
+    let saved = prepare()?;
     let nonce = saved["prepared"]
         .as_str()
         .context("prepared nonce")?
@@ -950,7 +963,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     ensure!(request(&["list"])?.to_string().contains(&nonce));
     request(&["forget", &nonce])?;
     ensure!(!request(&["list"])?.to_string().contains(&nonce));
-    let again = request(&["prepare", "--project", &binding, "--kind", "inspect"])?;
+    let again = prepare()?;
     request(&["retry", again["prepared"].as_str().context("nonce")?])?;
     service.settle_reviewed_index(&source, &data, Instant::now() + Duration::from_secs(90))?;
     // A legacy unregister request cannot bypass the current catalog's source
@@ -981,7 +994,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         .retire_index()
         .context("reviewed native Index retirement")?;
     let retired = common::evidence_command(&source, &data, "demo")
-        .arg("status")
+        .args(["tools", "call", "airk_status"])
         .output()?;
     ensure!(
         !retired.status.success(),
@@ -992,7 +1005,7 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
     if retired.stdout.is_empty() {
         assert_eq!(
             String::from_utf8_lossy(&retired.stderr).trim(),
-            "airkctl: scoped_read_unavailable"
+            "airk: scoped_read_unavailable"
         );
     } else {
         let retired_reply: Value = serde_json::from_slice(&retired.stdout)?;
