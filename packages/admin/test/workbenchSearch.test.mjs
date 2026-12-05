@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { describe, indexes, namespace, project, query, respond, revision, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
+import { describe, indexes, namespace, project, query, respond, revision, scopeIdentity, workspace } from '../../ui/test/fixtures/workbenchSearch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const compiled = await build({ absWorkingDir: root,
@@ -34,6 +34,38 @@ test('a scoped singleton uses the combined owner and keeps its complete I3 evide
     project_ids: [project], index_ids: [indexes[0].id], member_availability: 'report',
   }]);
   assert.deepEqual(result.native.map(packet => packet.response), reads.map(read => read.reply));
+});
+
+test('Code search binds scores to their native locations and discloses ordinary fallback', async () => {
+  const scope = { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision };
+  const metadata = { state: 'scored', scope, availability: 'verified', profile_sha256: '09'.repeat(32),
+    ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
+  let annotation = metadata;
+  const port = browserWorkbenchSearch(projectObservation(describe(), project),
+    async (operation, request) => ok(operation, respond(operation, request)),
+    async (_id, operation, request) => {
+      const value = respond(operation, request), body = value.result.structuredContent;
+      body.ranking = indexes.slice(0, 2).map((index, position) => {
+        const member = body.members[position].result.structuredContent.scope_observation.members[0];
+        member.source_root_ids = [index.rootId];
+        member.memberships = [{ project_id: project }];
+        return { index_id: index.id, result_pointer: '/members/' + position + '/result/structuredContent/results/0',
+          origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+            source_relative_path: ['src/csv.rs', 'tests/payout.rs'][position], publication: index.publication } };
+      });
+      value.result._meta = { 'airk.workbench.search-scoring/1': annotation };
+      return ok(operation, value);
+    });
+  const rated = await port.search(query, undefined, unchanged);
+  assert.deepEqual(rated.scoring, metadata);
+  assert.deepEqual(rated.scoredCodeIds.map(id => rated.citations.find(row => row.key === id)?.title),
+    ['reads_v1_payout', 'write_payout_row']);
+  assert.equal(rated.citations.length, 4, 'the two supporting locations remain in ordinary order');
+  annotation = { state: 'ordinary', scope, reason: 'timed_out' };
+  const fallback = await port.search(query, undefined, unchanged);
+  assert.deepEqual(fallback.scoring, annotation);
+  assert.deepEqual(fallback.citations, rated.citations);
+  assert.equal(fallback.scoredCodeIds, undefined);
 });
 
 test('an unrelated project reply cannot surface in the bookmark or dispatch a stale follow-up', async () => {

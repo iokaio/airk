@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { HitView, PassageView, SearchResultView, SearchScopeSummary, SemanticState, WebviewMessageOf } from './explorerContracts';
 import { orderSearchHitsByRank } from './explorerContracts';
+import type { SearchLocation, SearchState } from './workbench/contracts';
 import type { WorkbenchSearchScoring } from './generated/i3';
 import { VERIFIED_SCORING_LABEL } from './scoringPresentation';
 export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
@@ -81,6 +82,24 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     return value as unknown as WorkbenchSearchScoring;
 }
 
+export function projectScoredCode(
+    payload: Record<string, unknown>,
+    ordinary: readonly Pick<SearchLocation, 'id' | 'indexId' | 'resultPointer'>[],
+    scoring: WorkbenchSearchScoring,
+): Pick<SearchState, 'scoredCodeIds' | 'codeScoring'> {
+    if (scoring.state !== 'scored') return { codeScoring: scoring };
+    const ranking = payload.ranking;
+    if (!Array.isArray(ranking)) throw new Error('The native code ranking was missing.');
+    const byPointer = new Map(ordinary.map(row => [row.resultPointer, row]));
+    const ids = scoring.scored.map(({ ordinary_rank }) => {
+        const item = obj(ranking[ordinary_rank - 1]);
+        const row = typeof item.result_pointer === 'string' && byPointer.get(item.result_pointer);
+        if (!row || row.indexId !== item.index_id) throw new Error('The scored code result was not in the ordinary view.');
+        return row.id;
+    });
+    if (new Set(ids).size !== ids.length) throw new Error('The native code ranking repeated a result.');
+    return { codeScoring: scoring, scoredCodeIds: ids };
+}
 export function scoringMessage(scoring: WorkbenchSearchScoring): string {
     if (scoring.state === 'scored') {
         const label = scoring.availability === 'verified' ? VERIFIED_SCORING_LABEL : scoring.availability;

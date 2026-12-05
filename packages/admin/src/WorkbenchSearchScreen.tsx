@@ -260,13 +260,22 @@ export function WorkbenchSearchScreen(props: {
     setViewer(undefined);
   }
 
+  const codeRanks = result?.scoredCodeIds && new Map(result.scoredCodeIds.map((key, index) => [key, index]));
+  const visibleCitations = result && (codeRanks && !ordinaryOrder
+    ? [...result.citations].sort((left, right) => (codeRanks.get(left.key) ?? codeRanks.size) - (codeRanks.get(right.key) ?? codeRanks.size))
+    : orderSearchHits(result.citations, result.scoring, ordinaryOrder));
+
   function card(citation: SearchCitation) {
     const inContext = kept.Context.some(value => value.key === citation.key);
     const pinned = kept.Brief.some(value => value.key === citation.key);
     const found = result?.citations.find(value => value.key === citation.key);
-    const ordinaryRank = result && found ? result.citations.indexOf(found) + 1 : 0;
-    const score = !ordinaryOrder && result?.scoring?.state === 'scored'
-      ? result.scoring.scored.find(row => row.ordinary_rank === ordinaryRank)?.score : undefined;
+    const position = result && found ? result.citations.indexOf(found) + 1 : 0;
+    const ranked = !ordinaryOrder && result?.scoring?.state === 'scored'
+      ? codeRanks ? result.scoring.scored[codeRanks.get(citation.key) ?? -1]
+        : result.scoring.scored.find(row => row.ordinary_rank === position)
+      : undefined;
+    const score = ranked?.score;
+    const ordinaryRank = ranked?.ordinary_rank;
     if (props.graphical && activity === 'Search') {
       const collected = props.chatItems?.find(row => row.key === retainedKey(citation) && !row.evidence.removed);
       const trigger = (event?: Event) => {
@@ -457,7 +466,7 @@ export function WorkbenchSearchScreen(props: {
     {activity === 'Search' && result ? <section aria-labelledby="wb-results">
       <h2 id="wb-results" class={props.graphical ? "wk-sr" : undefined}>Search results</h2>
       {exportPages.length ? <WorkbenchExportControls project={props.project.id} kind="evidence" pages={exportPages}/> : null}
-      {result.citations.length ? <ul class="wb-citations">{orderSearchHits(result.citations, result.scoring, ordinaryOrder).map(card)}</ul> : <p>No cited locations were returned.</p>}
+      {visibleCitations?.length ? <ul class="wb-citations">{visibleCitations.map(card)}</ul> : <p>No cited locations were returned.</p>}
       {result.titleReads?.length ? <details><summary>Indexed source outlines</summary><pre>{JSON.stringify(result.titleReads,null,2)}</pre></details> : null}
       {result.native.length ? <details><summary>Complete native search responses</summary>
         <pre>{JSON.stringify(result.native, null, 2)}</pre>

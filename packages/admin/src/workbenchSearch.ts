@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Browser Workbench reads use explicit per-request scope for the bookmarked project.
 import type { QualifiedOrigin, WorkbenchSearchScoring } from '../../contracts-gen/i3';
-import { combinedRows, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { combinedRows, projectScoredCode, scoredSearch, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 import { citationRead, defaultCodeSearch, selectedEvidenceIndexes, type EvidenceRequest, type VerifiedRead } from '../../vscode/src/workbench/evidenceReads';
 import { watchLabel, type TreeFile, type TreeSearch } from './browserProjectTree';
 import { call, callProject, type CallResult } from './api';
@@ -243,6 +243,7 @@ export type WorkbenchSearchResult = {
   native: NativePacket[];
   selection?: Selection;
   scoring?: WorkbenchSearchScoring;
+  scoredCodeIds?: readonly string[];
 };
 
 export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = call, scoped: typeof callProject = callProject) {
@@ -438,10 +439,18 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };
       const projectResults = kind === 'code' ? projectCode : projectDocuments;
       try {
-        const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet));
+        let annotation: WorkbenchSearchScoring | undefined;
+        const raw = await read(selection, input.tool, input.arguments, check, packet => result.native.push(packet),
+          kind === 'code' ? value => { annotation = value; } : undefined);
         discloseLimits(raw);
         const projected = projectResults(raw, scope.indexes);
-        result.citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+        const citations = [...new Map(projected.citations.map(citation => [citation.key, citation])).values()];
+        if (annotation) {
+          const mapped = projectScoredCode(raw, citations.map(row => ({ id: row.key, indexId: row.indexId, resultPointer: row.resultPointer })), annotation);
+          result.scoredCodeIds = mapped.scoredCodeIds;
+          result.scoring = annotation;
+        }
+        result.citations = citations;
         result.coverage.push(...projected.coverage);
         result.partial ||= projected.partial;
       } catch (error) {

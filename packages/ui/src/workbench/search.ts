@@ -98,6 +98,7 @@ export type SearchIndex = {
 };
 export type SearchCitation = {
   key: string;
+  resultPointer?: string;
   indexId: string;
   indexName: string;
   rootId: string;
@@ -241,7 +242,7 @@ export function projectCode(body: Fields, indexes: readonly SearchIndex[]): Sear
         invalid = true;
         continue;
       }
-      citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines, liveRange,
+      citations.push(citationKey({ ...path, resultPointer: pointer, indexId: index.id, indexName: index.name, revision, range: lines, liveRange,
         title: string(row.name) || path.relative.split('/').at(-1)!, label: lineLabel(lines),
         kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
         sourceState, text: string(row.why) || string(row.signature) || undefined, excerpt: string(row.signature) || undefined }));
