@@ -274,10 +274,7 @@ pub(super) fn hook_failed_suite(
     // The tool can report a target directory outside the checkout. Retain a
     // path-free label and never resolve or open that reported executable.
     let (target, hash) = hook_crate_parts(filename).ok_or_else(invalid)?;
-    let build_unit = matches!(
-        directory.rsplitn(5, '/').collect::<Vec<_>>().as_slice(),
-        ["out", unit, package, "build", _] if *unit == hash && code_token(package, MAX_NAME)
-    );
+    let build_unit = build_unit_package(directory, hash).is_some();
     if !(directory.ends_with("/deps") || build_unit) || !bounded_text(&executable, MAX_RECORD_BYTES)
     {
         return Err(invalid());
@@ -372,6 +369,25 @@ fn hook_crate_parts(filename: &str) -> Option<(&str, &str)> {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
     .then_some((name, hash))
+}
+
+fn build_unit_package<'a>(directory: &'a str, hash: &str) -> Option<&'a str> {
+    match directory.rsplitn(5, '/').collect::<Vec<_>>().as_slice() {
+        ["out", unit, package, "build", _] if *unit == hash && code_token(package, MAX_NAME) => {
+            Some(*package)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_cargo_build_unit_executable(identity: &TargetIdentity) -> bool {
+    let Some((directory, filename)) = identity.executable.rsplit_once('/') else {
+        return false;
+    };
+    hook_crate_parts(filename).is_some_and(|(target, hash)| {
+        target == identity.target
+            && build_unit_package(directory, hash) == Some(identity.package.as_str())
+    })
 }
 
 pub(super) fn is_hook_executable(target: &TargetIdentity) -> bool {

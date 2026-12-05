@@ -256,21 +256,35 @@ impl ChildJob {
                 listed: 0,
                 ids: [0; 64],
             };
-            anyhow::ensure!(
-                unsafe {
-                    QueryInformationJobObject(
-                        self.0.as_raw_handle(),
-                        JobObjectBasicProcessIdList,
-                        (&mut list as *mut ProcessList).cast(),
-                        std::mem::size_of_val(&list) as u32,
-                        std::ptr::null_mut(),
-                    )
-                } != 0
-                    && list.assigned <= process_limit
-                    && list.listed == list.assigned,
-                "owned descendant snapshot unavailable: {}",
-                std::io::Error::last_os_error()
-            );
+            // SAFETY: the Job handle is retained and the process-list buffer is writable.
+            if unsafe {
+                QueryInformationJobObject(
+                    self.0.as_raw_handle(),
+                    JobObjectBasicProcessIdList,
+                    (&mut list as *mut ProcessList).cast(),
+                    std::mem::size_of_val(&list) as u32,
+                    std::ptr::null_mut(),
+                )
+            } == 0
+            {
+                let error = std::io::Error::last_os_error();
+                return Err(anyhow::anyhow!(
+                    "owned descendant snapshot unavailable: {error}"
+                ));
+            }
+            if list.assigned > process_limit || list.listed != list.assigned {
+                // The PID census can disagree while an exiting process is being
+                // retired. After closing admission, confirm emptiness with the
+                // kernel's live count before dispensing with waitable handles.
+                anyhow::ensure!(
+                    self.active_process_count()? == 0,
+                    "owned descendant snapshot incomplete (assigned {}, listed {}, ceiling {})",
+                    list.assigned,
+                    list.listed,
+                    process_limit
+                );
+                list.listed = 0;
+            }
             let mut captured = Vec::new();
             for &pid in &list.ids[..list.listed as usize] {
                 let pid: u32 = pid.try_into()?;

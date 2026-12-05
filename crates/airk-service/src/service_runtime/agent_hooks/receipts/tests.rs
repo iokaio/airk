@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use airk_core::agent_assist::receipt::{
-    CommandResult, CommandResultInput, ResultFormat, Runner, TargetIdentity, Termination,
-    ToolVersions, UnknownReason, parse_command_result,
+    CommandResult, CommandResultInput, ResultFormat, Runner, Termination, ToolVersions,
+    UnknownReason, parse_command_result,
 };
 
 const NAME: &str = "tests::reopens";
@@ -184,6 +184,8 @@ fn receipt_r3_edit_and_r4_sibling_actor_keep_candidate_unverified() {
     let (historical, observation) = cache.select(&actor, &scope, NAME, None).unwrap();
     let text = summary(&observation, NAME, historical.edited);
     assert!(text.contains("The summary is historical."));
+    assert!(text.contains("fixture/fixture: tests::reopens executed."));
+    assert!(!text.contains("56494abcd1234a20"));
     assert!(text.contains("Candidate revision unverified."));
     assert!(!text.contains("passed"));
 }
@@ -193,7 +195,8 @@ fn receipt_keeps_ignored_and_incomplete_results_out_of_pass_claims() {
     let f = Fixture::new();
     let ignored = summary(&result(f.input("ignored", IGNORED)), NAME, false);
     assert!(ignored.contains("1 selected, 0 executed, 1 ignored"));
-    assert!(ignored.contains("ignored. Execution is unverified"));
+    assert!(ignored.contains("fixture/fixture: tests::reopens ignored. Execution is unverified"));
+    assert!(!ignored.contains("56494abcd1234a20"));
     let large = " ".repeat(64 * 1024 + 1);
     for (stdout, capture, termination, cause) in [
         (
@@ -385,13 +388,23 @@ fn receipt_guards_adapter_labels_and_refuses_truncated_rendering() {
             .is_none()
         );
         assert!(render(&original, NAME, false, 48, scan).is_none());
-        for variant in 0..3 {
+        for variant in 0..5 {
             let mut observation = original.clone();
             let identity = &mut observation.targets[0].identity;
             match variant {
                 0 => identity.package = credential.into(),
                 1 => identity.target = credential.into(),
-                _ => identity.executable = format!("target/debug/deps/{hex}.exe"),
+                2 => identity.executable = format!("target/debug/deps/{hex}.exe"),
+                3 => {
+                    identity.executable =
+                        "target/debug/build/fixture/0000000000000000/out/fixture-56494abcd1234a20.exe"
+                            .into();
+                }
+                _ => {
+                    identity.executable = format!(
+                        "target/{hex}/debug/build/fixture/56494abcd1234a20/out/fixture-56494abcd1234a20.exe"
+                    );
+                }
             }
             assert!(render(&observation, NAME, false, 4096, scan).is_none());
         }

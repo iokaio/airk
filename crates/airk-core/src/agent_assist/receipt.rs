@@ -129,6 +129,11 @@ pub struct TargetIdentity {
 }
 
 impl TargetIdentity {
+    /// Whether the executable has Cargo's Windows build-unit shape for this target.
+    pub fn is_cargo_build_unit_executable(&self) -> bool {
+        self.valid() && cargo::is_cargo_build_unit_executable(self)
+    }
+
     fn valid(&self) -> bool {
         code_token(&self.package, MAX_NAME)
             && code_token(&self.target, MAX_NAME)

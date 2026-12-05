@@ -14,8 +14,8 @@ use airk_core::{
         locate::{self, Located},
         receipt::{
             CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation,
-            Completion, Coverage, ExecutionDirectory, Selection, TargetRow, Termination,
-            TestOutcome,
+            Completion, Coverage, ExecutionDirectory, Selection, TargetIdentity, TargetRow,
+            Termination, TestOutcome,
         },
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
     },
@@ -491,17 +491,33 @@ fn word(text: &mut FactText, kind: TokenKind, value: &str) -> Option<()> {
     text.push(&render_token(kind, value)?)
 }
 
-fn executable_label(text: &mut FactText, label: &str, scan: &ScanBudget<'_>) -> Option<()> {
+fn executable_label(
+    text: &mut FactText,
+    identity: &TargetIdentity,
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
+    let label = &identity.executable;
     if !valid_relative_path(label) {
         return None;
     }
-    // Guard the opaque runs within each component. A label is not a file citation.
-    for part in scan.iter(label.split('/').enumerate()) {
-        let (index, component) = part.ok()?;
-        if index != 0 {
+    let mut components = scan.iter(label.rsplit('/'));
+    let filename = render_token(TokenKind::Value, components.next()?.ok()?);
+    if filename.is_none() && !identity.is_cargo_build_unit_executable() {
+        return None;
+    }
+    let directories: Vec<_> = components
+        .map(|part| render_token(TokenKind::Value, part.ok()?))
+        .collect::<Option<_>>()?;
+    // A matching Cargo unit hash can make its generated filename opaque.
+    // Keep the checked outcome without exposing any part of that label.
+    if let Some(filename) = filename {
+        text.literal(" (")?;
+        for part in directories.iter().rev() {
+            text.push(part)?;
             text.literal("/")?;
         }
-        word(text, TokenKind::Value, component)?;
+        text.push(&filename)?;
+        text.literal(")")?;
     }
     Some(())
 }
@@ -546,9 +562,7 @@ fn render(
             text.literal("\n")?;
             word(&mut text, TokenKind::Value, &row.identity.target)?;
             if result.is_pinned_cargo_libtest() {
-                text.literal(" (")?;
-                executable_label(&mut text, &row.identity.executable, scan)?;
-                text.literal(")")?;
+                executable_label(&mut text, &row.identity, scan)?;
             }
             // The live hook capture's executable label contains an internal
             // correlation digest. Its single reconciled row names the target.
@@ -602,10 +616,9 @@ fn render(
         word(&mut text, TokenKind::Value, &row.identity.package)?;
         text.literal("/")?;
         word(&mut text, TokenKind::Value, &row.identity.target)?;
-        text.literal(" (")?;
         // This is the adapter's executable label. No file read is claimed.
-        executable_label(&mut text, &row.identity.executable, scan)?;
-        text.literal("): ")?;
+        executable_label(&mut text, &row.identity, scan)?;
+        text.literal(": ")?;
         word(&mut text, TokenKind::Identifier, name)?;
         text.literal(" ")?;
         text.literal(disposition)?;
