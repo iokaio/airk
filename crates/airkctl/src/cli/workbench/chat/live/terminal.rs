@@ -22,6 +22,132 @@ pub(super) use windows::Terminal;
 const ENTER: &str = "\x1b[?1049h\x1b[?25l";
 const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?1049l";
 
+#[derive(Default)]
+pub(super) struct Editor {
+    pub composer: String,
+    pub filter: Option<String>,
+    pub resuming: bool,
+}
+
+impl Editor {
+    pub fn visible(&self) -> &str {
+        self.filter.as_deref().unwrap_or(&self.composer)
+    }
+
+    // Disconnected input can edit the focused field or quit. No action is queued.
+    pub fn edit_offline(&mut self, key: Input) -> bool {
+        if matches!(key, Input::Quit | Input::Stop) {
+            return false;
+        }
+        if let Some(filter) = &mut self.filter {
+            edit_filter(filter, &key);
+        } else {
+            edit_text(&mut self.composer, &key);
+        }
+        true
+    }
+
+    pub fn drain_offline(
+        &mut self,
+        mut read: impl FnMut() -> Result<Option<Input>, ErrorLine>,
+    ) -> Result<bool, ErrorLine> {
+        while let Some(key) = read()? {
+            if !self.edit_offline(key) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub(super) fn edit_filter(filter: &mut String, key: &Input) -> bool {
+    match key {
+        Input::Character(_) | Input::Backspace => {}
+        #[cfg(any(unix, test))]
+        Input::Paste { .. } => {}
+        _ => return false,
+    }
+    edit_text(filter, key);
+    true
+}
+
+pub(super) fn edit_text(text: &mut String, key: &Input) {
+    match key {
+        Input::Character(ch) if text.len() + ch.len_utf8() <= super::INPUT_LIMIT => text.push(*ch),
+        Input::Backspace => {
+            text.pop();
+        }
+        Input::Newline if text.len() < super::INPUT_LIMIT => text.push('\n'),
+        #[cfg(any(unix, test))]
+        Input::Paste { text: pasted, .. } => {
+            for ch in pasted.chars() {
+                if text.len() + ch.len_utf8() > super::INPUT_LIMIT {
+                    break;
+                }
+                text.push(ch);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Terminal {
+    pub(super) fn read_pending(&mut self) -> Result<Option<Input>, ErrorLine> {
+        while self.has_pending_input()? {
+            if let Some(key) = self.read()? {
+                return Ok(Some(key));
+            }
+        }
+        #[cfg(unix)]
+        self.finish_recovery_input();
+        Ok(None)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Event {
+    Refresh,
+    Idle,
+    Run(String),
+    Key(Input),
+}
+
+impl Event {
+    pub fn poll(
+        refresh_due: bool,
+        composer: Option<&mut String>,
+        read: impl FnOnce() -> Result<Option<Input>, ErrorLine>,
+    ) -> Result<Self, ErrorLine> {
+        // Leave the terminal queue untouched while the service observes scope.
+        if refresh_due {
+            return Ok(Self::Refresh);
+        }
+        Ok(match (read()?, composer) {
+            // Physical F2 submits once, even if its admission check refuses.
+            (Some(Input::Command), Some(text)) => Self::Run(std::mem::take(text)),
+            (Some(key), _) => Self::Key(key),
+            (None, _) => Self::Idle,
+        })
+    }
+
+    pub fn checks_scope(&self) -> bool {
+        matches!(
+            self,
+            Self::Refresh
+                | Self::Run(_)
+                | Self::Key(
+                    Input::Up
+                        | Input::Down
+                        | Input::Full
+                        | Input::Command
+                        | Input::Preview
+                        | Input::Enter
+                        | Input::Send
+                )
+        )
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Input {
     Character(char),
@@ -96,6 +222,36 @@ fn frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_refresh_keeps_queued_input_in_order_until_one_run() {
+        use std::collections::VecDeque;
+
+        let mut queue: VecDeque<_> = "/exc".chars().map(Input::Character).collect();
+        let mut text = String::new();
+        let poll = |refresh, text: &mut String, queue: &mut VecDeque<Input>| {
+            Event::poll(refresh, Some(text), || Ok(queue.pop_front())).unwrap()
+        };
+        while let Event::Key(Input::Character(ch)) = poll(false, &mut text, &mut queue) {
+            text.push(ch);
+        }
+        assert_eq!(text, "/exc");
+        queue.extend("erpt 1".chars().map(Input::Character));
+        queue.push_back(Input::Command);
+        assert_eq!(poll(true, &mut text, &mut queue), Event::Refresh);
+        assert_eq!(text, "/exc");
+        let submitted = loop {
+            match poll(false, &mut text, &mut queue) {
+                Event::Key(Input::Character(ch)) => text.push(ch),
+                Event::Run(line) => break line,
+                event => panic!("Unexpected input event: {event:?}"),
+            }
+        };
+        assert_eq!(submitted, "/excerpt 1");
+        assert!(text.is_empty());
+        assert_eq!(poll(true, &mut text, &mut queue), Event::Refresh);
+        assert_eq!(poll(false, &mut text, &mut queue), Event::Idle);
+    }
 
     #[test]
     #[ignore = "driven inside its own terminal by terminal_restore.py"]

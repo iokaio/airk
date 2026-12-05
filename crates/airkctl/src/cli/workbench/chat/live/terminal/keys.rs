@@ -5,6 +5,7 @@ use super::Input;
 #[derive(Default)]
 pub(super) struct Keys {
     escape: Vec<u8>,
+    discard_escape_action: bool,
     utf8: Vec<u8>,
     paste: Option<Paste>,
 }
@@ -98,13 +99,18 @@ impl PasteReview {
 }
 
 impl Keys {
+    pub(super) fn finish_recovery(&mut self) {
+        // The final byte of an offline function key may arrive after re-admission.
+        self.discard_escape_action = !self.escape.is_empty();
+    }
+
     pub(super) fn expire_escape(&mut self) -> Option<Input> {
         if self.paste.as_ref().is_some_and(|paste| paste.ended) {
             return self.paste.take().map(Paste::finish);
         }
         if self.escape == b"\x1b" {
             self.escape.clear();
-            return Some(Input::Clear);
+            return (!std::mem::take(&mut self.discard_escape_action)).then_some(Input::Clear);
         }
         None
     }
@@ -115,13 +121,19 @@ impl Keys {
             return None;
         }
         if byte == b'\x1b' {
+            self.discard_escape_action = false;
             self.utf8.clear();
             self.escape.clear();
             self.escape.push(byte);
             return None;
         }
         if !self.escape.is_empty() {
-            return self.sequence(byte);
+            let action = self.sequence(byte);
+            return if self.discard_escape_action {
+                None
+            } else {
+                action
+            };
         }
         if byte.is_ascii() {
             self.utf8.clear();
@@ -215,6 +227,29 @@ mod tests {
             assert!(!gate.accept(Input::Character(ch)));
         }
         assert!(gate.accept(Input::Enter));
+    }
+
+    #[test]
+    fn recovery_boundary_keeps_unicode_and_suppresses_an_incomplete_action() {
+        let mut keys = Keys::default();
+        for byte in b"\x1b[12" {
+            assert!(keys.push(*byte).is_none());
+        }
+        keys.finish_recovery();
+        assert!(keys.push(b'~').is_none());
+        assert_eq!(
+            b"\x1bOQ"
+                .iter()
+                .filter_map(|b| keys.push(*b))
+                .collect::<Vec<_>>(),
+            [Input::Command]
+        );
+        assert!(keys.push(0x1b).is_none());
+        keys.finish_recovery();
+        assert!(keys.expire_escape().is_none());
+        assert!(keys.push(0xc3).is_none());
+        keys.finish_recovery();
+        assert_eq!(keys.push(0xa9), Some(Input::Character('é')));
     }
 
     #[test]

@@ -110,6 +110,27 @@ impl Terminal {
         Ok(Some(key))
     }
 
+    pub(super) fn has_pending_input(&self) -> Result<bool, ErrorLine> {
+        if !self.bytes.is_empty() {
+            return Ok(true);
+        }
+        let mut ready = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialized poll record, checked without waiting.
+        match unsafe { libc::poll(&mut ready, 1, 0) } {
+            -1 => interrupted(io::Error::last_os_error()).map(|_| true),
+            0 => Ok(false),
+            _ => Ok(true),
+        }
+    }
+
+    pub(super) fn finish_recovery_input(&mut self) {
+        self.keys.finish_recovery();
+    }
+
     fn raw_key(&mut self) -> Result<Option<Input>, ErrorLine> {
         while let Some(byte) = self.bytes.pop_front() {
             if let Some(key) = self.keys.push(byte) {

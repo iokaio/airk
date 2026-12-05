@@ -16,6 +16,11 @@ import win32console
 from console import cells, key, wait_for
 
 
+def wait_for_composer(child, line):
+    frame = wait_for(child, 120, "> " + line)
+    assert any(row.strip() == "▌ > " + line for row in frame.splitlines()), frame
+
+
 def observe(child, rendezvous, stage):
     (rendezvous / (stage + ".ready")).touch()
     deadline = time.monotonic() + 45
@@ -43,12 +48,15 @@ def exercise(client, control, source, rendezvous):
             env=environment,
         )
     try:
+        def type_text(text):
+            for ch in text:
+                key(ord(ch.upper()), ch)
+
         def run(line, expected):
             verb = line.split(maxsplit=1)[0]
             assert verb in {"/search", "/draft", "/evidence", "/send", "SEND", "/preview", "/excerpt", "/more"}
             (rendezvous / "driver-step.txt").write_text(verb, encoding="ascii")
-            for ch in line:
-                key(ord(ch.upper()), ch)
+            type_text(line)
             wait_for(child, 120, "> " + line)
             key(win32con.VK_F2)
             if expected:
@@ -98,6 +106,9 @@ def exercise(client, control, source, rendezvous):
         before_drop = await_receipt(ready, "Expected a ready preview with indexed evidence")
         key(ord("X"), "x")
         wait_for(child, 120, "> x")
+        key(win32con.VK_F1)
+        type_text("exc")
+        wait_for_composer(child, "exc")
         # Only terminate the isolated owner under this driver’s own foreground client.
         image = Path(client).resolve(strict=True)
         assert image.parent.name == "program" and image.parent.parent.name == "i4"
@@ -108,6 +119,9 @@ def exercise(client, control, source, rendezvous):
         peers[0].kill()
         peers[0].wait(timeout=10)
         frame = wait_for(child, 120, "Press F5 to review the draft.")
+        assert "> exc" in frame
+        key(win32con.VK_F1)
+        frame = wait_for(child, 120, "> x")
         assert "> x" in frame
         key(win32con.VK_BACK)
         run("/send", "Review a native preview before Send.")
@@ -197,14 +211,29 @@ def exercise(client, control, source, rendezvous):
         refreshed = wait_for(child, 120, "Indexed passages", empty_composer=True)
         if "Query: settlement" not in refreshed:
             raise ValueError("The original query was not retained across publication invalidation")
+        def refusals(rows):
+            return [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
+
+        # The prefix is already painted when the fixture revokes this grant.
+        (rendezvous / "driver-step.txt").write_text("/excerpt", encoding="ascii")
+        type_text("/exc")
+        wait_for_composer(child, "/exc")
         observe(child, rendezvous, "scope")
-        run("/excerpt 1", "Workbench response")
+        expected = ["workbench_preview_required", "scoped_read_unavailable"]
+        await_receipt(lambda rows: refusals(rows) == expected, "Missing idle scope refusal")
+        wait_for(child, 120, "Run /search to refresh this query.")
+        wait_for_composer(child, "/exc")
+        type_text("erpt 1")
+        wait_for_composer(child, "/excerpt 1")
+        assert refusals(documents()) == expected, "The partial command ran without F2"
+        key(win32con.VK_F2)
+        expected.append("workbench_search_unavailable")
+        await_receipt(lambda rows: refusals(rows) == expected, "The submitted excerpt was not refused once")
         run("/more", "Search before selecting a passage")
-        rows = [json.loads(line) for line in lane_path.read_text(encoding="utf-8").splitlines() if line]
-        failures = [row["code"] for row in rows if "code" in row and row.get("status") != "recording_gap"]
-        expected = ["workbench_preview_required", "scoped_read_unavailable", "workbench_search_unavailable"]
-        if failures != expected:
-            raise ValueError("Unexpected refusal codes " + repr(failures))
+        expected.append("workbench_search_unavailable")
+        await_receipt(lambda rows: refusals(rows) == expected, "Missing continuation refusal")
+        failures = refusals(documents())
+        assert failures == expected, failures
         (rendezvous / "scope-refusal.txt").write_text(failures[1], encoding="utf-8")
         key(win32con.VK_F10)
         if child.wait(timeout=10):

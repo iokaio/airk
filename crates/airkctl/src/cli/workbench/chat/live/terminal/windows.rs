@@ -158,6 +158,15 @@ impl Terminal {
         }
     }
 
+    pub(super) fn has_pending_input(&self) -> Result<bool, ErrorLine> {
+        // SAFETY: input is the borrowed console handle used by read.
+        match unsafe { WaitForSingleObject(self.input, 0) } {
+            WAIT_TIMEOUT => Ok(false),
+            WAIT_OBJECT_0 => Ok(true),
+            _ => Err(input_error()),
+        }
+    }
+
     pub(in super::super) fn read(&mut self) -> Result<Option<Input>, ErrorLine> {
         if EXIT.load(Ordering::Acquire) {
             self.suspend();

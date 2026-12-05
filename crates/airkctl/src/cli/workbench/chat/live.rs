@@ -170,6 +170,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
     let outcome = (|| {
         let control = window_control_path(&selection)?;
         let mut terminal = Terminal::open()?;
+        let mut editor = terminal::Editor::default();
         let Some(project) = project::select(&control, &mut terminal, options.project)? else {
             return Ok(());
         };
@@ -182,10 +183,11 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
                 if reconnect::protocol_error(&error) && cx.output == Output::Json {
                     check_output(json_line(cx, &error))?;
                 }
-                let Some(mut fresh) = reconnect::reconnect(&mut terminal, &error, false, || {
-                    let project = project::selected(&control, project_id, None)?;
-                    Chat::open(control.clone(), &selection, project, options.clone(), None)
-                })?
+                let Some(mut fresh) =
+                    reconnect::reconnect(&mut terminal, &mut editor, &error, false, || {
+                        let project = project::selected(&control, project_id, None)?;
+                        Chat::open(control.clone(), &selection, project, options.clone(), None)
+                    })?
                 else {
                     return Ok(());
                 };
@@ -196,7 +198,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, options: ConsoleOption
             }
             Err(error) => return Err(error),
         };
-        chat.run(cx, &mut terminal, &selection, initial_mode)
+        chat.run(cx, &mut terminal, &selection, initial_mode, &mut editor)
     })();
     match outcome {
         Ok(()) => ExitClass::Success.code(),
@@ -293,7 +295,7 @@ impl Chat {
         terminal: &mut Terminal,
         selection: &Selection,
         initial_mode: Option<crate::workbench::ConsoleEditMode>,
-        input: &mut String,
+        editor: &mut terminal::Editor,
         reconnected: Option<bool>,
     ) -> Result<(), ErrorLine> {
         let mut view = "Projects and scope";
@@ -326,7 +328,6 @@ impl Chat {
         let mut reported_grant_refusal = None;
         let mut selected = 0usize;
         let mut raw = false;
-        let mut filter: Option<String> = None;
         let mut case_note = None;
         let mut activity = String::new();
         let mut scroll = 0;
@@ -358,6 +359,17 @@ impl Chat {
                     _ => {}
                 }
             }
+            // Edits buffered during admission still belong to the disconnected screen.
+            if std::mem::take(&mut editor.resuming)
+                && !editor.drain_offline(|| terminal.read_pending())?
+            {
+                return Ok(());
+            }
+            let terminal::Editor {
+                composer: input,
+                filter,
+                ..
+            } = &mut *editor;
             let palette = filter.as_deref().map(Panels::palette);
             let observed_panels = match view {
                 "Search" if self.search.binding.is_some() => {
@@ -392,6 +404,17 @@ impl Chat {
                 display.screen(view, &header, body, selected)
             };
             screen.disclosures = self.disclosures(view, selected, observed_binding.as_ref());
+            if filter.is_some() {
+                let notice = match view {
+                    "Reconnected" => Some(detail.as_str()),
+                    "Workbench response" => detail.lines().next(),
+                    _ => None,
+                };
+                if let Some(notice) = notice {
+                    screen.disclosures.push('\n');
+                    screen.disclosures.push_str(notice);
+                }
+            }
             screen.status = Some(self.terminal_status());
             if filter.is_none() && !raw && view == "QA case review" {
                 screen.qualified_case = self.cases.qualified_view();
@@ -424,21 +447,9 @@ impl Chat {
                 },
             )?;
             scroll = offset;
-            let event = terminal.read()?;
-            if refresh
-                || matches!(
-                    event,
-                    Some(
-                        Input::Up
-                            | Input::Down
-                            | Input::Full
-                            | Input::Command
-                            | Input::Preview
-                            | Input::Enter
-                            | Input::Send
-                    )
-                )
-            {
+            let composer = filter.is_none().then_some(&mut *input);
+            let event = terminal::Event::poll(refresh, composer, || terminal.read())?;
+            if event.checks_scope() {
                 let current = self.scope.search_binding();
                 if let Err(error) = &current
                     && reconnect::drop_class(error).is_some()
@@ -482,10 +493,6 @@ impl Chat {
                         check_output(json_line(cx, &error))?;
                     }
                     panels = Panels::default();
-                    if !input.starts_with("/search ") {
-                        input.clear();
-                    }
-                    filter = None;
                     activity.clear();
                     selected = 0;
                     scroll = 0;
@@ -500,29 +507,24 @@ impl Chat {
                     continue;
                 }
             }
-            let Some(key) = event else {
-                continue;
+            let (key, mut submitted) = match event {
+                terminal::Event::Key(key) => (key, None),
+                terminal::Event::Run(line) => (Input::Command, Some(line)),
+                terminal::Event::Refresh | terminal::Event::Idle => continue,
             };
-            if let Some(query) = &mut filter {
+            if let Some(query) = filter.as_mut() {
                 match key {
-                    Input::Character(ch) if query.len() + ch.len_utf8() <= INPUT_LIMIT => {
-                        query.push(ch);
-                        selected = 0;
-                    }
-                    Input::Backspace => {
-                        query.pop();
-                        selected = 0;
-                    }
+                    _ if terminal::edit_filter(query, &key) => selected = 0,
                     Input::Up => selected = selected.saturating_sub(1),
                     Input::Down => selected = selected.saturating_add(1),
                     Input::Clear | Input::Commands => {
-                        filter = None;
+                        *filter = None;
                         selected = 0;
                     }
                     Input::Enter => {
                         if let Some(item) = display.choices.get(selected) {
                             *input = format!("{} ", item.command);
-                            filter = None;
+                            *filter = None;
                             selected = 0;
                         }
                     }
@@ -533,7 +535,7 @@ impl Chat {
                 continue;
             }
             let key = if view == "Review decision"
-                && input.is_empty()
+                && submitted.as_deref().unwrap_or(input).is_empty()
                 && !raw
                 && let Some((armed, decision)) = self.decision.save_action()
             {
@@ -543,7 +545,7 @@ impl Chat {
                         Input::Command
                     }
                     Input::Command if armed => {
-                        *input = format!("/review confirm {decision}");
+                        submitted = Some(format!("/review confirm {decision}"));
                         Input::Command
                     }
                     Input::Clear if armed => {
@@ -586,9 +588,12 @@ impl Chat {
                         scroll = 0;
                         continue;
                     }
-                    Input::Command if input.trim().is_empty() => continue,
                     Input::Command => {
-                        *input = format!("/case accept {decision} Local QA | {}", input.trim());
+                        let note = submitted.as_deref().unwrap_or(input).trim();
+                        if note.is_empty() {
+                            continue;
+                        }
+                        submitted = Some(format!("/case accept {decision} Local QA | {note}"));
                         case_note = None;
                     }
                     Input::Character(_)
@@ -630,27 +635,15 @@ impl Chat {
                 Input::Quit => return Ok(()),
                 #[cfg(windows)]
                 Input::Resize => {}
-                Input::Character(ch) => {
-                    if input.len() + ch.len_utf8() <= INPUT_LIMIT {
-                        input.push(ch);
-                    }
+                Input::Character(_) | Input::Backspace | Input::Newline => {
+                    terminal::edit_text(input, &key);
                 }
                 #[cfg(any(unix, test))]
-                Input::Paste { text, .. } => {
+                Input::Paste { .. } => {
                     self.confirmation = None;
                     self.scoring_confirmation = None;
-                    for ch in text.chars() {
-                        if input.len() + ch.len_utf8() > INPUT_LIMIT {
-                            break;
-                        }
-                        input.push(ch);
-                    }
+                    terminal::edit_text(input, &key);
                 }
-                Input::Backspace => {
-                    let _ = input.pop();
-                }
-                Input::Newline if input.len() < INPUT_LIMIT => input.push('\n'),
-                Input::Newline => {}
                 Input::Clear => {
                     input.clear();
                     self.confirmation = None;
@@ -659,7 +652,7 @@ impl Chat {
                     follow = true;
                 }
                 Input::Commands => {
-                    filter = Some(String::new());
+                    *filter = Some(String::new());
                     selected = 0;
                     scroll = 0;
                 }
@@ -681,7 +674,8 @@ impl Chat {
                 }
                 Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
                     panels = Panels::default();
-                    let answer = scoring_choice(&key, std::mem::take(input));
+                    let answer =
+                        scoring_choice(&key, submitted.unwrap_or_else(|| std::mem::take(input)));
                     let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
                     result?;
                     view = "Local scoring";
@@ -701,7 +695,7 @@ impl Chat {
                     selected = 0;
                     let mut command = String::new();
                     if matches!(key, Input::Command) {
-                        command = std::mem::take(input);
+                        command = submitted.unwrap_or_else(|| std::mem::take(input));
                     } else if matches!(key, Input::Send) && input.is_empty() {
                         command.push_str("/send");
                     } else if matches!(key, Input::Stop) {

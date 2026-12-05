@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Re-admit a disconnected terminal window. Only the local composer survives.
-use super::{Chat, Context, ErrorLine, Input, Screen, Selection, Terminal};
+//! Re-admit a disconnected terminal window while preserving local edits and focus.
+use super::{Chat, Context, ErrorLine, Input, Screen, Selection, Terminal, terminal::Editor};
 use crate::workbench::{ConsoleEditMode, ConsoleOptions};
 use airk_core::service::WindowConnectionClass as Class;
 use std::time::{Duration, Instant};
@@ -36,25 +36,33 @@ pub(super) fn interrupted(error: &ErrorLine) -> bool {
 
 fn recover<T>(
     mut manual_notice: Option<&'static str>,
+    editor: &mut Editor,
     now: impl Fn() -> Instant,
-    mut poll: impl FnMut(&str) -> Result<Option<Input>, ErrorLine>,
+    mut poll: impl FnMut(&str, &str) -> Result<Option<Input>, ErrorLine>,
     mut attempt: impl FnMut() -> Result<T, ErrorLine>,
 ) -> Result<Option<T>, ErrorLine> {
     let mut tries = 0;
     let mut due = now();
     loop {
-        match poll(manual_notice.unwrap_or(CONNECTING))? {
-            Some(Input::Quit | Input::Stop) => return Ok(None),
+        match poll(manual_notice.unwrap_or(CONNECTING), editor.visible())? {
             Some(Input::Character('r' | 'R')) if manual_notice.is_some() => {
                 manual_notice = None;
                 tries = 0;
                 due = now();
             }
-            _ => {}
+            Some(key) => {
+                if !editor.edit_offline(key) {
+                    return Ok(None);
+                }
+            }
+            None => {}
         }
         if manual_notice.is_none() && now() >= due {
             match attempt() {
-                Ok(value) => return Ok(Some(value)),
+                Ok(value) => {
+                    editor.resuming = true;
+                    return Ok(Some(value));
+                }
                 Err(error) if protocol_error(&error) => manual_notice = Some(INVALID),
                 Err(_) => match BACKOFF.get(tries) {
                     Some(delay) => {
@@ -70,21 +78,23 @@ fn recover<T>(
 
 pub(super) fn reconnect<T>(
     terminal: &mut Terminal,
+    editor: &mut Editor,
     cause: &ErrorLine,
     unknown: bool,
     attempt: impl FnMut() -> Result<T, ErrorLine>,
 ) -> Result<Option<T>, ErrorLine> {
     recover(
         protocol_error(cause).then_some(INVALID),
+        editor,
         Instant::now,
-        |notice| {
+        |notice, text| {
             let mut screen = Screen::new("Connection", "Workbench", "Connection", notice);
             if unknown {
                 screen.disclosures =
                     "The interrupted turn outcome is unknown. Check it before sending again."
                         .into();
             }
-            terminal.paint(&screen, "", 0)?;
+            terminal.paint(&screen, text, 0)?;
             terminal.read()
         },
         attempt,
@@ -98,11 +108,11 @@ impl Chat {
         terminal: &mut Terminal,
         selection: &Selection,
         mode: Option<ConsoleEditMode>,
+        editor: &mut Editor,
     ) -> Result<(), ErrorLine> {
-        let mut input = String::new();
         let mut restored = None;
         loop {
-            let error = match self.connected(cx, terminal, selection, mode, &mut input, restored) {
+            let error = match self.connected(cx, terminal, selection, mode, editor, restored) {
                 Ok(()) => return Ok(()),
                 Err(error) => error,
             };
@@ -132,8 +142,9 @@ impl Chat {
                             )
                         })
             });
-            let replacement =
-                reconnect(terminal, &error, unknown, || self.reopen(selection, mode))?;
+            let replacement = reconnect(terminal, editor, &error, unknown, || {
+                self.reopen(selection, mode)
+            })?;
             let Some(mut fresh) = replacement else {
                 return Ok(());
             };
@@ -199,6 +210,90 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn reconnect_edits_the_focused_field_and_only_a_fresh_run_submits() {
+        use crate::cli::workbench::chat::live::terminal::Event;
+        for palette in [false, true] {
+            let mut editor = Editor {
+                composer: if palette { "retained draft" } else { "/exc" }.into(),
+                filter: palette.then(|| "/exc".to_owned()),
+                ..Default::default()
+            };
+            let mut keys = [
+                Input::Character('e'),
+                Input::Command,
+                Input::Send,
+                Input::Character('é'),
+                Input::Backspace,
+                Input::Character('r'),
+            ]
+            .into_iter()
+            .peekable();
+            let start = Instant::now();
+            let due = Cell::new(start);
+            let attempts = Cell::new(0);
+            let reopened = recover(
+                None,
+                &mut editor,
+                || due.get(),
+                |notice, text| {
+                    assert_eq!(notice, CONNECTING);
+                    assert!(text.starts_with("/exc"));
+                    let key = keys.next().expect("reconnect should have completed");
+                    if keys.peek().is_none() {
+                        due.set(start + Duration::from_secs(1));
+                    }
+                    Ok(Some(key))
+                },
+                || {
+                    attempts.set(attempts.get() + 1);
+                    if attempts.get() == 1 {
+                        Err(super::super::channel_lost())
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(reopened, Some(()));
+            assert!(editor.resuming);
+            assert_eq!(editor.visible(), "/excer");
+
+            // These events arrived while the new window was being admitted.
+            let mut queued = [
+                Input::Character('p'),
+                Input::Paste {
+                    text: "t 1".into(),
+                    limited: false,
+                },
+                Input::Command,
+                Input::Send,
+                Input::Enter,
+                Input::Preview,
+            ]
+            .into_iter();
+            assert!(editor.drain_offline(|| Ok(queued.next())).unwrap());
+            assert_eq!(editor.visible(), "/excerpt 1");
+            assert_eq!(editor.filter.is_some(), palette);
+            if palette {
+                assert_eq!(editor.composer, "retained draft");
+            } else {
+                assert_eq!(
+                    Event::poll(false, Some(&mut editor.composer), || Ok(None)).unwrap(),
+                    Event::Idle
+                );
+                assert_eq!(
+                    Event::poll(false, Some(&mut editor.composer), || Ok(Some(
+                        Input::Command
+                    )))
+                    .unwrap(),
+                    Event::Run("/excerpt 1".into())
+                );
+                assert!(editor.composer.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn owner_protocol_errors_keep_the_draft_for_manual_reopen_without_a_drop_report() {
         let error = super::super::owner_error(crate::workbench::broker::PROTOCOL, "invalid reply");
         assert!(interrupted(&error));
@@ -208,8 +303,9 @@ mod tests {
         let attempts = Cell::new(0);
         let recovered = recover(
             protocol_error(&error).then_some(INVALID),
+            &mut Editor::default(),
             Instant::now,
-            |notice| {
+            |notice, _| {
                 assert_eq!(notice, INVALID);
                 assert_eq!(attempts.get(), 0);
                 Ok(Some(keys.next().unwrap()))
@@ -226,8 +322,9 @@ mod tests {
         let mut notices = Vec::new();
         let result = recover(
             None,
+            &mut Editor::default(),
             Instant::now,
-            |notice| {
+            |notice, _| {
                 notices.push(notice.to_owned());
                 Ok((notice == INVALID).then_some(Input::Quit))
             },
@@ -247,8 +344,9 @@ mod tests {
         let draft = String::from("unsent review");
         let result = recover(
             None,
+            &mut Editor::default(),
             || clock + Duration::from_secs(tick.get()),
-            |notice| {
+            |notice, _| {
                 tick.set(tick.get() + 1);
                 if notice == FAILED {
                     manual_polls += 1;
@@ -277,8 +375,9 @@ mod tests {
             let mut key = Some(key);
             let quit = recover(
                 None,
+                &mut Editor::default(),
                 Instant::now,
-                |_| Ok(key.take()),
+                |_, _| Ok(key.take()),
                 || -> Result<(), ErrorLine> { panic!("quit must not reconnect") },
             )
             .unwrap();
