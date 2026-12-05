@@ -660,6 +660,35 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     Ok(())
 }
 
+// The plain index no longer leaves a standalone Current journal allowance.
+// Retain the predecessor's grant through the quota owner, with the real
+// fixture service stopped and the exact selected collection locked.
+fn retain_predecessor_current_grant(
+    registration: &airk_core::service::ProjectRegistration,
+    quota: &airk_store::quota::Quota,
+    transaction: [u8; 32],
+) -> Result<airk_store::quota::CurrentGrantScope> {
+    use airk_store::{quota::CurrentGrantScope, service::collection::Collection};
+
+    let collection = Collection::existing(
+        Path::new(&registration.data_root),
+        &registration.root,
+        &registration.collection,
+    )?;
+    let store = collection.selected_store()?;
+    let writer = store.lock()?;
+    let scope = CurrentGrantScope {
+        collection: registration.collection.clone(),
+        incarnation: store
+            .service_incarnation()?
+            .context("fixture incarnation")?,
+        transaction: airk_core::identity::Sha256Digest::from_bytes(transaction),
+    };
+    let grant = quota.reserve_current(&writer, scope.clone(), 1024 * 1024)?;
+    assert_eq!(grant.capacity(), 1024 * 1024);
+    Ok(scope)
+}
+
 #[tokio::test]
 async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_healthy_shared_root()
 -> Result<()> {
@@ -677,6 +706,9 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
         data == Path::new(&f.registrations[1].data_root),
         "fixture did not share quota root"
     );
+    let quota = airk_store::quota::Quota::open_service(data)?;
+    retain_predecessor_current_grant(&registration, &quota, [0xa1; 32])?;
+    retain_predecessor_current_grant(&f.registrations[1], &quota, [0xb2; 32])?;
     let grants = data.join(".quota-1.4/current-grants");
     let inventory = |collection: &str| -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let mut rows = Vec::new();
@@ -693,15 +725,14 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
     };
     let a_rows = inventory(&registration.collection)?;
     ensure!(
-        !a_rows.is_empty(),
-        "fixture did not leave real native durable Current allowance; do not claim grant recovery without a paid native fixture"
+        a_rows.len() == 1,
+        "fixture did not retain the retired collection's single durable allowance"
     );
     let b_rows = inventory(&f.registrations[1].collection)?;
     ensure!(
-        !b_rows.is_empty(),
-        "healthy native Current allowance fixture is vacuous"
+        b_rows.len() == 1,
+        "fixture did not retain the healthy collection's single durable allowance"
     );
-    let quota = airk_store::quota::Quota::open_service(data)?;
     let previous_policy = quota.policy()?;
     let capacity = quota.status()?;
     let mut constrained = previous_policy.clone();
@@ -845,9 +876,11 @@ pub(crate) async fn retire_completed_destination(
     let token = healthy_deletion_read(f, &mut mcp, 120).await?;
     drop(mcp);
     stop_deletion_service(f, service).await?;
-    // The original already owns a standalone native WAL allowance. The split
-    // reuses it; only the newly created destination consumes funded Current.
+    // Only the destination consumes split-funded Current. Retain an
+    // independent predecessor allowance on the original before retirement.
     let original_registration = &complete.request.original_registration;
+    let _ordinary_scope =
+        retain_predecessor_current_grant(original_registration, &quota, [0xb3; 32])?;
     let ordinary_inventory = || -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let mut rows = Vec::new();
         for entry in
@@ -870,13 +903,9 @@ pub(crate) async fn retire_completed_destination(
     };
     let ordinary_before = ordinary_inventory()?;
     ensure!(
-        !ordinary_before.is_empty(),
-        "original native standalone WAL credit missing"
+        ordinary_before.len() == 1,
+        "fixture did not retain the original's single standalone allowance"
     );
-    #[cfg(windows)]
-    let ordinary_scope: airk_store::quota::CurrentGrantScope = serde_json::from_value(
-        serde_json::from_slice::<Value>(&ordinary_before[0].1)?["scope"].clone(),
-    )?;
     let parent_path = Path::new(&destination.data_root)
         .join(".quota-1.4/split-allocations")
         .join(format!("f-{operation}.json"));
@@ -1022,14 +1051,14 @@ pub(crate) async fn retire_completed_destination(
         let mut grants = quota.current_grants(&writer)?;
         let grant = grants
             .iter_mut()
-            .find(|grant| grant.scope() == &ordinary_scope)
+            .find(|grant| grant.scope() == &_ordinary_scope)
             .context("exact healthy original standalone Current grant not found")?;
         let capacity = grant.capacity();
         ensure!(capacity > 1, "real Current fixture lacks resize headroom");
         grant.resize(&writer, capacity - 1)?;
         ensure!(
             quota
-                .current_grant(&writer, &ordinary_scope)?
+                .current_grant(&writer, &_ordinary_scope)?
                 .context("resized grant missing")?
                 .capacity()
                 == capacity - 1
