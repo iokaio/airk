@@ -1246,6 +1246,65 @@ mod tests {
     }
 
     #[test]
+    fn source_measurements_are_small_and_refuse_invalid_retained_bytes() -> Result<()> {
+        use airk_store::current::map::MapDomain;
+        let source_text = format!("authenticate {}", "p".repeat(4083));
+        let source_hash = format!("{:x}", Sha256::digest(source_text.as_bytes()));
+        for files in [16, 256] {
+            let root = tempfile::tempdir()?;
+            let data = tempfile::tempdir()?;
+            for index in 0..files {
+                std::fs::write(
+                    root.path().join(format!("file{index:03}.txt")),
+                    &source_text,
+                )?;
+            }
+            let kernel = crate::Kernel::open(root.path(), Some(data.path().into()))?;
+            kernel.configure_vectors(false)?;
+            kernel.index()?;
+            let read = kernel.current_reader()?;
+            let raw = read
+                .map_get(MapDomain::SourceMeasurement, b"file000.txt")?
+                .context("source measurement missing")?;
+            assert!(raw.len() < 1024);
+            let size: SourceContextSize = serde_json::from_slice(&raw)?;
+            assert_eq!(size.source_hash, source_hash);
+            let generation = read.head().sequence;
+            drop(read);
+
+            let response = kernel.read_file("file000.txt", 1, 1, 16)?;
+            assert_eq!(response.hits[0].text, &source_text[..16]);
+            let value = serde_json::to_value(&response)?;
+            let representation = ResponseRepresentation::LogicalResultJson;
+            let (before, _) = kernel
+                .usage_baseline(&value, Some(generation), representation)
+                .map_err(|reason| {
+                    anyhow::anyhow!("baseline refused original measurement: {reason:?}")
+                })?;
+            assert_eq!(before.unique_sources, 1);
+
+            let db = rusqlite::Connection::open_with_flags(
+                kernel.store.directory().join("index.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            )?;
+            assert_eq!(
+                db.execute(
+                    "UPDATE resources SET body=x'00' WHERE key=?1",
+                    ["source-measurement/file000.txt"]
+                )?,
+                1
+            );
+            assert!(matches!(
+                kernel.usage_baseline(&value, Some(generation), representation),
+                Err(airk_core::usage::BaselineUnavailable::MeasurementError)
+            ));
+            let after = kernel.read_file("file000.txt", 1, 1, 16)?;
+            assert_eq!(serde_json::to_value(&after)?, value);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn source_measurements_match_full_json_with_escaping_documents_and_duplicate_citations()
     -> Result<()> {
         let root = tempfile::tempdir()?;
