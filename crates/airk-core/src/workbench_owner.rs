@@ -73,8 +73,6 @@ pub enum WorkbenchOwnerRequest {
         #[serde(skip_serializing_if = "Option::is_none")]
         child_id: Option<Incarnation>,
     },
-    ScoringReview {},
-    ScoringDownload(WorkbenchScoringConfirmation),
     ProjectDisposition {
         #[schemars(with = "String")]
         project: crate::index_catalog::QueryProjectId,
@@ -91,13 +89,6 @@ pub enum WorkbenchOwnerRequest {
         review_id: Incarnation,
     },
     CloseOwner {},
-}
-
-#[derive(Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WorkbenchScoringConfirmation {
-    pub profile_id: String,
-    pub confirmed: bool,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -330,6 +321,8 @@ pub enum WorkbenchOwnerOutcome {
         preview_binding: Option<Box<WorkbenchPublicationBinding>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         evidence_warnings: Vec<WorkbenchEvidenceWarning>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen_context_scoring: Option<crate::workbench_scoring::ContextSelection>,
         billing: WorkbenchBilling,
     },
     WorkbenchAdmissionHeld {},
@@ -354,10 +347,6 @@ pub enum WorkbenchOwnerOutcome {
     Child {
         child: Box<WorkbenchChildSnapshot>,
     },
-    ScoringReviewed {
-        download: crate::workbench_scoring::DownloadOffer,
-    },
-    ScoringStarted {},
     FeedbackPrepared {
         review: Box<WorkbenchFeedbackReview>,
     },

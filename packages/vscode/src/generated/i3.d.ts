@@ -11,18 +11,6 @@ export type AcknowledgedMutationCall = {
     acknowledged: string;
 };
 
-export type AcquisitionFailure = "canceled" | "stale_settings" | "source_unavailable" | "integrity" | "import_refused" | "storage_pressure" | "cache_refused";
-
-export type AcquisitionPhase = "absent" | "running" | "ready" | "failed";
-
-export type AcquisitionSource = "hugging_face" | "github_release" | "import" | "verified_cache";
-
-export type AcquisitionStatus = {
-    failure?: AcquisitionFailure | null;
-    phase: AcquisitionPhase;
-    source?: AcquisitionSource | null;
-};
-
 /**
  * Codes the admin plane itself produces. Native refusals keep their own
  * code with class `refused`.
@@ -211,6 +199,7 @@ export type BrowserPreview = {
     evidence_warnings: Array<WorkbenchEvidenceWarning>;
     outcome: BrowserPreviewOutcome;
     owner_generation: Incarnation;
+    screen_context_scoring?: WorkbenchContextSelection | null;
 };
 
 export type BrowserPreviewBinding = {
@@ -1290,6 +1279,23 @@ export type WorkbenchChildSnapshot = {
     vendor_turn_id: string | null;
 };
 
+export type WorkbenchContextScoring = {
+    state: "disabled";
+} | {
+    reason: ReadRefusal;
+    state: "ordinary";
+} | {
+    ordinary_count: number;
+    profile_sha256: string;
+    ranked_item_ids: Array<string>;
+    state: "scored";
+};
+
+export type WorkbenchContextSelection = {
+    ordinary_selected_item_ids: Array<string>;
+    scoring: WorkbenchContextScoring;
+};
+
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchEventResume = {
@@ -1443,19 +1449,6 @@ export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verif
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
-export type WorkbenchScoringConfirmation = {
-    confirmed: boolean;
-    profile_id: string;
-};
-
-export type WorkbenchScoringDownload = {
-    adapter: string;
-    backend: WorkbenchScoringBackend;
-    bytes: number;
-    model: string;
-    profile_id: string;
-};
-
 export type WorkbenchScoringRouteStatus = {
     availability: WorkbenchScoringAvailability;
     backend: WorkbenchScoringBackend;
@@ -1463,21 +1456,24 @@ export type WorkbenchScoringRouteStatus = {
 };
 
 export type WorkbenchScoringStatus = {
-    acquisition?: AcquisitionStatus | null;
+    active_route: WorkbenchScoringRouteStatus | null;
+    catalog_sha256: string;
     configuration_revision: string;
-    download?: WorkbenchScoringDownload | null;
-    offer: string | null;
+    model: string;
+    model_revision: string;
     ordinary_retrieval: boolean;
-    routes: Array<WorkbenchScoringRouteStatus>;
     schema: string;
     screen_context_enabled: boolean;
     search_enabled: boolean;
     target: WorkbenchScoringTarget | null;
+    verification: WorkbenchScoringVerification;
 };
 
 export type WorkbenchScoringTarget = "x86_64-pc-windows-msvc" | "x86_64-unknown-linux-gnu" | "aarch64-apple-darwin" | "x86_64-apple-darwin";
 
 export type WorkbenchScoringVendor = "nvidia" | "radeon" | "intel" | "apple" | "other";
+
+export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" | "integrity_failed";
 
 /**
  * Optional metadata in the tool envelope. The original canonical response

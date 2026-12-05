@@ -2,35 +2,15 @@
 use super::*;
 
 #[test]
-fn scoring_confirmation_has_only_a_profile_and_confirmation_on_the_project_route() {
-    use crate::admin_contract::local::route;
-    let op = "workbench.scoring.download";
-    let route_path =
-        "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.scoring.download";
-    assert!(route(route_path).unwrap().requires_retained_peer());
-    assert!(route("/admin/api/v1/call/workbench.scoring.download").is_none());
-    assert!(matches!(
-        decode(op, br#"{"profile_id":"catalog-profile","confirmed":true}"#),
-        Ok(BrowserWorkbenchCall::ScoringDownload(input)) if input.confirmed && input.profile_id == "catalog-profile"
-    ));
-    for body in [
-        br#"{"profile_id":"catalog-profile"}"#.as_slice(),
-        br#"{"profile_id":"catalog-profile","confirmed":true,"bytes":42}"#,
-        br#"{"profile_id":"catalog-profile","confirmed":true,"url":"https://other.invalid"}"#,
-    ] {
-        assert!(matches!(
-            decode(op, body),
-            Err(AdminCode::AdminMalformedRequest)
-        ));
-    }
-    assert!(matches!(
-        decode("workbench.scoring.review", b"{}"),
-        Ok(BrowserWorkbenchCall::ScoringReview)
-    ));
-    assert!(matches!(
-        decode("workbench.scoring.review", br#"{"confirmed":true}"#),
-        Err(AdminCode::AdminMalformedRequest)
-    ));
+fn retired_scoring_acquisition_cannot_reach_a_browser_owner() {
+    assert!(decode("workbench.scoring.review", b"{}").is_err());
+    assert!(
+        decode(
+            "workbench.scoring.download",
+            br#"{"profile_id":"fixture","confirmed":true}"#
+        )
+        .is_err()
+    );
 }
 
 #[test]

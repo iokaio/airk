@@ -9,13 +9,15 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fmt};
 
 mod assets;
+mod bundle;
+pub use bundle::*;
 mod control;
 mod proof;
 pub use assets::{Asset, AssetDownload, AssetPart, AssetRole, DownloadOrigin, download_origin};
 pub use control::{
-    AcquisitionFailure, AcquisitionPhase, AcquisitionSource, AcquisitionStatus, Availability,
-    CONTEXT_KEY, DownloadOffer, MODEL_NAME, ReadRefusal, Request, RouteStatus, SEARCH_KEY,
-    SEARCH_SCORING_META, ScoredSearchPosition, ScoringUse, SearchScoring, Status,
+    Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, ContextSelection, ReadRefusal,
+    Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA, ScoredSearchPosition,
+    ScoringUse, SearchScoring, Status, Verification,
 };
 pub use proof::{
     Comparison, ComparisonPolicy, Disposition, MeasuredComparison, PackageBinding, Qualification,

@@ -14,68 +14,6 @@
       ],
       "type": "object"
     },
-    "AcquisitionFailure": {
-      "enum": [
-        "canceled",
-        "stale_settings",
-        "source_unavailable",
-        "integrity",
-        "import_refused",
-        "storage_pressure",
-        "cache_refused"
-      ],
-      "type": "string"
-    },
-    "AcquisitionPhase": {
-      "enum": [
-        "absent",
-        "running",
-        "ready",
-        "failed"
-      ],
-      "type": "string"
-    },
-    "AcquisitionSource": {
-      "enum": [
-        "hugging_face",
-        "github_release",
-        "import",
-        "verified_cache"
-      ],
-      "type": "string"
-    },
-    "AcquisitionStatus": {
-      "additionalProperties": false,
-      "properties": {
-        "failure": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AcquisitionFailure"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "phase": {
-          "$ref": "#/$defs/AcquisitionPhase"
-        },
-        "source": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/AcquisitionSource"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "phase"
-      ],
-      "type": "object"
-    },
     "AdminCode": {
       "description": "Codes the admin plane itself produces. Native refusals keep their own\ncode with class `refused`.",
       "oneOf": [
@@ -914,6 +852,16 @@
         },
         "owner_generation": {
           "$ref": "#/$defs/Incarnation"
+        },
+        "screen_context_scoring": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchContextSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -4921,6 +4869,89 @@
       ],
       "type": "object"
     },
+    "WorkbenchContextScoring": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "disabled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ReadRefusal"
+            },
+            "state": {
+              "const": "ordinary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ordinary_count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile_sha256": {
+              "type": "string"
+            },
+            "ranked_item_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "state": {
+              "const": "scored",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "profile_sha256",
+            "ranked_item_ids",
+            "ordinary_count"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchContextSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "ordinary_selected_item_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scoring": {
+          "$ref": "#/$defs/WorkbenchContextScoring"
+        }
+      },
+      "required": [
+        "scoring",
+        "ordinary_selected_item_ids"
+      ],
+      "type": "object"
+    },
     "WorkbenchEditMode": {
       "enum": [
         "full_access",
@@ -5541,52 +5572,6 @@
       ],
       "type": "string"
     },
-    "WorkbenchScoringConfirmation": {
-      "additionalProperties": false,
-      "properties": {
-        "confirmed": {
-          "type": "boolean"
-        },
-        "profile_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "profile_id",
-        "confirmed"
-      ],
-      "type": "object"
-    },
-    "WorkbenchScoringDownload": {
-      "additionalProperties": false,
-      "properties": {
-        "adapter": {
-          "type": "string"
-        },
-        "backend": {
-          "$ref": "#/$defs/WorkbenchScoringBackend"
-        },
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "model": {
-          "type": "string"
-        },
-        "profile_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "profile_id",
-        "model",
-        "bytes",
-        "adapter",
-        "backend"
-      ],
-      "type": "object"
-    },
     "WorkbenchScoringRouteStatus": {
       "additionalProperties": false,
       "properties": {
@@ -5610,44 +5595,30 @@
     "WorkbenchScoringStatus": {
       "additionalProperties": false,
       "properties": {
-        "acquisition": {
+        "active_route": {
           "anyOf": [
             {
-              "$ref": "#/$defs/AcquisitionStatus"
+              "$ref": "#/$defs/WorkbenchScoringRouteStatus"
             },
             {
               "type": "null"
             }
           ]
+        },
+        "catalog_sha256": {
+          "type": "string"
         },
         "configuration_revision": {
           "type": "string"
         },
-        "download": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WorkbenchScoringDownload"
-            },
-            {
-              "type": "null"
-            }
-          ]
+        "model": {
+          "type": "string"
         },
-        "offer": {
-          "pattern": "^[0-9a-f]{64}$",
-          "type": [
-            "string",
-            "null"
-          ]
+        "model_revision": {
+          "type": "string"
         },
         "ordinary_retrieval": {
           "type": "boolean"
-        },
-        "routes": {
-          "items": {
-            "$ref": "#/$defs/WorkbenchScoringRouteStatus"
-          },
-          "type": "array"
         },
         "schema": {
           "type": "string"
@@ -5667,6 +5638,9 @@
               "type": "null"
             }
           ]
+        },
+        "verification": {
+          "$ref": "#/$defs/WorkbenchScoringVerification"
         }
       },
       "required": [
@@ -5675,8 +5649,11 @@
         "search_enabled",
         "screen_context_enabled",
         "target",
-        "routes",
-        "offer",
+        "model",
+        "model_revision",
+        "catalog_sha256",
+        "verification",
+        "active_route",
         "ordinary_retrieval"
       ],
       "type": "object"
@@ -5697,6 +5674,15 @@
         "intel",
         "apple",
         "other"
+      ],
+      "type": "string"
+    },
+    "WorkbenchScoringVerification": {
+      "enum": [
+        "unchecked",
+        "verified",
+        "missing",
+        "integrity_failed"
       ],
       "type": "string"
     },
@@ -6291,7 +6277,6 @@
     "PermissionQuery",
     "PermissionReview",
     "PermissionUpdate",
-    "WorkbenchScoringConfirmation",
     "WorkbenchScoringStatus",
     "WorkbenchSearchScoring",
     "BrowserPrepareTurn",

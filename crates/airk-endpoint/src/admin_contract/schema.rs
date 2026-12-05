@@ -62,7 +62,6 @@ pub fn document() -> serde_json::Value {
     root::<PermissionQuery>(&mut generator, &mut roots);
     root::<PermissionReview>(&mut generator, &mut roots);
     root::<PermissionUpdate>(&mut generator, &mut roots);
-    root::<airk_core::workbench_owner::WorkbenchScoringConfirmation>(&mut generator, &mut roots);
     root::<airk_core::workbench_scoring::Status>(&mut generator, &mut roots);
     root::<airk_core::workbench_scoring::SearchScoring>(&mut generator, &mut roots);
     root::<super::local::workbench::BrowserPrepareTurn>(&mut generator, &mut roots);

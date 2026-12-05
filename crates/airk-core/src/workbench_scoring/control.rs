@@ -1,45 +1,62 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{Backend, Target, Vendor};
-use crate::identity::Sha256Digest;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::identity::{Incarnation, Sha256Digest};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
-pub const MODEL_NAME: &str = "Qwen3-Reranker-0.6B";
 pub const SEARCH_KEY: &str = "workbench.scoring.search";
 pub const CONTEXT_KEY: &str = "workbench.scoring.screenContext";
+pub const STATUS_SCHEMA: &str = "airk.workbench.scoring-status/2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Status,
-    /// The owner accepted the download for this exact offer and settings revision.
-    Enable {
-        expected_revision: String,
-        profile_sha256: Sha256Digest,
-        purpose: ScoringUse,
+    ScoreScreenContext {
+        query: String,
+        ordinary_count: usize,
+        candidates: Vec<ContextCandidate>,
     },
-    Provision {
-        expected_revision: String,
-        profile_sha256: Sha256Digest,
+}
+
+impl Request {
+    pub const fn requires_owner(&self) -> bool {
+        matches!(self, Self::ScoreScreenContext { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextCandidate {
+    pub item_id: Incarnation,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchContextScoring")]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContextScoring {
+    Disabled,
+    Ordinary {
+        reason: ReadRefusal,
     },
-    Import {
-        expected_revision: String,
+    Scored {
+        #[schemars(with = "String")]
         profile_sha256: Sha256Digest,
-        directory: String,
+        #[schemars(with = "Vec<String>")]
+        ranked_item_ids: Vec<Incarnation>,
+        ordinary_count: usize,
     },
-    Cancel {
-        expected_revision: String,
-        profile_sha256: Sha256Digest,
-    },
-    Recover {
-        expected_revision: String,
-        profile_sha256: Sha256Digest,
-    },
-    Remove {
-        expected_revision: String,
-        profile_sha256: Sha256Digest,
-    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchContextSelection")]
+#[serde(deny_unknown_fields)]
+pub struct ContextSelection {
+    pub scoring: ContextScoring,
+    #[schemars(with = "Vec<String>")]
+    pub ordinary_selected_item_ids: Vec<Incarnation>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,40 +71,6 @@ impl ScoringUse {
         match self {
             Self::Search => SEARCH_KEY,
             Self::ScreenContext => CONTEXT_KEY,
-        }
-    }
-}
-
-impl Request {
-    pub fn owner_binding(&self) -> Option<(&str, Sha256Digest)> {
-        match self {
-            Self::Status => None,
-            Self::Enable {
-                expected_revision,
-                profile_sha256,
-                ..
-            }
-            | Self::Provision {
-                expected_revision,
-                profile_sha256,
-            }
-            | Self::Import {
-                expected_revision,
-                profile_sha256,
-                ..
-            }
-            | Self::Cancel {
-                expected_revision,
-                profile_sha256,
-            }
-            | Self::Recover {
-                expected_revision,
-                profile_sha256,
-            }
-            | Self::Remove {
-                expected_revision,
-                profile_sha256,
-            } => Some((expected_revision.as_str(), *profile_sha256)),
         }
     }
 }
@@ -121,54 +104,13 @@ pub struct RouteStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringVerification")]
 #[serde(rename_all = "snake_case")]
-pub enum AcquisitionPhase {
-    Absent,
-    Running,
-    Ready,
-    Failed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AcquisitionSource {
-    HuggingFace,
-    GithubRelease,
-    Import,
-    VerifiedCache,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AcquisitionFailure {
-    Canceled,
-    StaleSettings,
-    SourceUnavailable,
-    Integrity,
-    ImportRefused,
-    StoragePressure,
-    CacheRefused,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct AcquisitionStatus {
-    pub phase: AcquisitionPhase,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source: Option<AcquisitionSource>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub failure: Option<AcquisitionFailure>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[schemars(rename = "WorkbenchScoringDownload")]
-#[serde(deny_unknown_fields)]
-pub struct DownloadOffer {
-    pub profile_id: String,
-    pub model: String,
-    pub bytes: u64,
-    pub adapter: String,
-    pub backend: Backend,
+pub enum Verification {
+    Unchecked,
+    Verified,
+    Missing,
+    IntegrityFailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -181,14 +123,14 @@ pub struct Status {
     pub screen_context_enabled: bool,
     #[schemars(required, schema_with = "nullable_target")]
     pub target: Option<Target>,
-    pub routes: Vec<RouteStatus>,
-    #[schemars(required, schema_with = "nullable_offer")]
-    pub offer: Option<Sha256Digest>,
+    pub model: String,
+    pub model_revision: String,
+    #[schemars(with = "String")]
+    pub catalog_sha256: Sha256Digest,
+    pub verification: Verification,
+    #[schemars(required, schema_with = "nullable_route")]
+    pub active_route: Option<RouteStatus>,
     pub ordinary_retrieval: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub download: Option<DownloadOffer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acquisition: Option<AcquisitionStatus>,
 }
 
 /// The optional ordering of a canonical frozen Search reply. Positions index
@@ -261,6 +203,6 @@ fn nullable_target(generator: &mut SchemaGenerator) -> Schema {
     generator.subschema_for::<Option<Target>>()
 }
 
-fn nullable_offer(_: &mut SchemaGenerator) -> Schema {
-    json_schema!({"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"})
+fn nullable_route(generator: &mut SchemaGenerator) -> Schema {
+    generator.subschema_for::<Option<RouteStatus>>()
 }

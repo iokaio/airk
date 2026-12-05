@@ -1665,6 +1665,9 @@ pub enum ControlResponse {
     WorkbenchScoring {
         scoring: crate::workbench_scoring::Status,
     },
+    WorkbenchContextScoring {
+        scoring: crate::workbench_scoring::ContextScoring,
+    },
     /// Owner-pipe policy result with the warning shown on every read or change.
     WorkbenchRecordDisclosure {
         full_text: bool,

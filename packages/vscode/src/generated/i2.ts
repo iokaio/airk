@@ -536,6 +536,8 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
+export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
+
 export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 
 export type RecordLineRange = {
@@ -1191,6 +1193,23 @@ export type WorkbenchClientCapability = {
     write_root_enforced: boolean;
 };
 
+export type WorkbenchContextScoring = {
+    state: "disabled";
+} | {
+    reason: ReadRefusal;
+    state: "ordinary";
+} | {
+    ordinary_count: number;
+    profile_sha256: string;
+    ranked_item_ids: Array<string>;
+    state: "scored";
+};
+
+export type WorkbenchContextSelection = {
+    ordinary_selected_item_ids: Array<string>;
+    scoring: WorkbenchContextScoring;
+};
+
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
 
 export type WorkbenchEvidenceWarning = {
@@ -1329,6 +1348,7 @@ export type WorkbenchOwnerOutcome = {
     evidence_warnings?: Array<WorkbenchEvidenceWarning>;
     preview_binding?: WorkbenchPublicationBinding | null;
     result: TurnResult;
+    screen_context_scoring?: WorkbenchContextSelection | null;
     status: "turn_prepared";
 } | {
     status: "workbench_admission_held";
@@ -1352,11 +1372,6 @@ export type WorkbenchOwnerOutcome = {
 } | {
     child: WorkbenchChildSnapshot;
     status: "child";
-} | {
-    download: WorkbenchScoringDownload;
-    status: "scoring_reviewed";
-} | {
-    status: "scoring_started";
 } | {
     review: WorkbenchFeedbackReview;
     status: "feedback_prepared";
@@ -1438,11 +1453,6 @@ export type WorkbenchOwnerRequest = {
         conversation_id: Incarnation;
     };
 } | {
-    scoring_review: {
-    };
-} | {
-    scoring_download: WorkbenchScoringConfirmation;
-} | {
     project_disposition: {
         project: string;
         request: ProjectDispositionRequest;
@@ -1508,21 +1518,6 @@ export type WorkbenchRecordingAddress = {
     index_id: IndexId;
     session_id: WorkbenchId;
     write_folder_outside_project?: boolean;
-};
-
-export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
-
-export type WorkbenchScoringConfirmation = {
-    confirmed: boolean;
-    profile_id: string;
-};
-
-export type WorkbenchScoringDownload = {
-    adapter: string;
-    backend: WorkbenchScoringBackend;
-    bytes: number;
-    model: string;
-    profile_id: string;
 };
 
 export type WorkbenchSendTurn = {

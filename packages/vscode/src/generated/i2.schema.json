@@ -2254,6 +2254,23 @@
       ],
       "type": "object"
     },
+    "ReadRefusal": {
+      "enum": [
+        "unsupported",
+        "model_absent",
+        "integrity",
+        "insufficient_host_memory",
+        "insufficient_discrete_memory",
+        "insufficient_shared_memory",
+        "shared_budget_unavailable",
+        "budget",
+        "busy",
+        "timed_out",
+        "configuration_changed",
+        "runtime"
+      ],
+      "type": "string"
+    },
     "RecordClass": {
       "enum": [
         "conversation",
@@ -4951,6 +4968,89 @@
       ],
       "type": "object"
     },
+    "WorkbenchContextScoring": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "disabled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ReadRefusal"
+            },
+            "state": {
+              "const": "ordinary",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ordinary_count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "profile_sha256": {
+              "type": "string"
+            },
+            "ranked_item_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "state": {
+              "const": "scored",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "profile_sha256",
+            "ranked_item_ids",
+            "ordinary_count"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchContextSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "ordinary_selected_item_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scoring": {
+          "$ref": "#/$defs/WorkbenchContextScoring"
+        }
+      },
+      "required": [
+        "scoring",
+        "ordinary_selected_item_ids"
+      ],
+      "type": "object"
+    },
     "WorkbenchEditMode": {
       "enum": [
         "full_access",
@@ -5575,6 +5675,16 @@
             "result": {
               "$ref": "#/$defs/TurnResult"
             },
+            "screen_context_scoring": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchContextSelection"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "status": {
               "const": "turn_prepared",
               "type": "string"
@@ -5721,36 +5831,6 @@
           "required": [
             "status",
             "child"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "download": {
-              "$ref": "#/$defs/WorkbenchScoringDownload"
-            },
-            "status": {
-              "const": "scoring_reviewed",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status",
-            "download"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "status": {
-              "const": "scoring_started",
-              "type": "string"
-            }
-          },
-          "required": [
-            "status"
           ],
           "type": "object"
         },
@@ -6182,31 +6262,6 @@
         {
           "additionalProperties": false,
           "properties": {
-            "scoring_review": {
-              "additionalProperties": false,
-              "type": "object"
-            }
-          },
-          "required": [
-            "scoring_review"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
-            "scoring_download": {
-              "$ref": "#/$defs/WorkbenchScoringConfirmation"
-            }
-          },
-          "required": [
-            "scoring_download"
-          ],
-          "type": "object"
-        },
-        {
-          "additionalProperties": false,
-          "properties": {
             "project_disposition": {
               "additionalProperties": false,
               "properties": {
@@ -6469,62 +6524,6 @@
       "required": [
         "index_id",
         "session_id"
-      ],
-      "type": "object"
-    },
-    "WorkbenchScoringBackend": {
-      "enum": [
-        "cpu",
-        "cuda",
-        "d3d12",
-        "vulkan",
-        "metal"
-      ],
-      "type": "string"
-    },
-    "WorkbenchScoringConfirmation": {
-      "additionalProperties": false,
-      "properties": {
-        "confirmed": {
-          "type": "boolean"
-        },
-        "profile_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "profile_id",
-        "confirmed"
-      ],
-      "type": "object"
-    },
-    "WorkbenchScoringDownload": {
-      "additionalProperties": false,
-      "properties": {
-        "adapter": {
-          "type": "string"
-        },
-        "backend": {
-          "$ref": "#/$defs/WorkbenchScoringBackend"
-        },
-        "bytes": {
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "model": {
-          "type": "string"
-        },
-        "profile_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "profile_id",
-        "model",
-        "bytes",
-        "adapter",
-        "backend"
       ],
       "type": "object"
     },

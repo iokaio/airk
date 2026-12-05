@@ -470,8 +470,8 @@ settings! {
     workbench_records_review_note_retention: String = "days_90".to_owned(), "workbench.records.reviewNote.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for review note records.";
     workbench_records_activity_retention: String = "days_90".to_owned(), "workbench.records.activity.retention", "Workbench", Limit::OneOf(WORKBENCH_RETENTIONS), true, "Retention for activity records.";
     workbench_read_work_loopback_full_text: bool = false, "workbench.readWork.loopbackFullText", "Workbench", Limit::Flag, true, "Allow full saved-work text to local programs on the loopback MCP endpoint.";
-    workbench_scoring_search: bool = false, "workbench.scoring.search", "Local model", Limit::Flag, true, "Score Workbench search results with the local Qwen model.";
-    workbench_scoring_screen_context: bool = false, "workbench.scoring.screenContext", "Local model", Limit::Flag, true, "Select Workbench screen context with the local Qwen model.";
+    workbench_scoring_search: bool = true, "workbench.scoring.search", "Local model", Limit::Flag, true, "Score Workbench search results with the built-in gte model. Relevance can vary.";
+    workbench_scoring_screen_context: bool = true, "workbench.scoring.screenContext", "Local model", Limit::Flag, true, "Select Workbench screen context with the built-in gte model. Relevance can vary.";
 }
 
 /// Pairs that must hold together; a broken pair falls back to both defaults.
@@ -686,15 +686,6 @@ pub struct SettingsApply {
 }
 
 impl SettingsApply {
-    pub fn enables_workbench_scoring(&self) -> bool {
-        self.changes.iter().any(|change| {
-            matches!(
-                change.key.as_str(),
-                crate::workbench_scoring::SEARCH_KEY | crate::workbench_scoring::CONTEXT_KEY
-            ) && change.value.as_ref().and_then(Value::as_bool) == Some(true)
-        })
-    }
-
     pub fn changes_workbench_scoring(&self) -> bool {
         (self.section.is_empty() && self.restore_all)
             || self.changes.iter().any(|change| {
@@ -1544,7 +1535,7 @@ mod tests {
     use super::*;
 
     // Independently hashed compact A14 JSON, including the four saved-query and read-plan defaults.
-    const DEFAULT_SETTINGS_DIGEST: &str = "0013475530de9362";
+    const DEFAULT_SETTINGS_DIGEST: &str = "cc86aa13c4a69c7b";
 
     #[test]
     fn workbench_child_policy_rechecks_private_read_with_unchanged_stamp() {
@@ -1843,10 +1834,10 @@ mod tests {
         };
         // Independent compact UTF-8 JSON vectors in A14 declaration order.
         for (search, context, digest) in [
-            (false, false, DEFAULT_SETTINGS_DIGEST),
+            (false, false, "0013475530de9362"),
             (true, false, "47b4f75dbd50e960"),
             (false, true, "5001144e2ba8d59b"),
-            (true, true, "cc86aa13c4a69c7b"),
+            (true, true, DEFAULT_SETTINGS_DIGEST),
         ] {
             request.changes = [(SEARCH_KEY, search), (CONTEXT_KEY, context)]
                 .into_iter()

@@ -72,6 +72,8 @@ pub struct BrowserPreview {
     pub outcome: BrowserPreviewOutcome,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub evidence_warnings: Vec<airk_core::workbench_admission::WorkbenchEvidenceWarning>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen_context_scoring: Option<airk_core::workbench_scoring::ContextSelection>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -176,8 +178,6 @@ pub enum BrowserWorkbenchCall {
     ChangeSkill(airk_core::workbench_skills::SkillChange),
     ReviewPermission(PermissionQuery),
     UpdatePermission(PermissionUpdate),
-    ScoringReview,
-    ScoringDownload(airk_core::workbench_owner::WorkbenchScoringConfirmation),
 }
 
 #[cfg(test)]
@@ -237,13 +237,6 @@ pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, Admi
                 Ok(BrowserWorkbenchCall::UpdatePermission(update))
             }
         }
-        "workbench.scoring.review"
-            if closed::<serde_json::Value>(body)? == serde_json::json!({}) =>
-        {
-            Ok(BrowserWorkbenchCall::ScoringReview)
-        }
-        "workbench.scoring.review" => Err(AdminCode::AdminMalformedRequest),
-        "workbench.scoring.download" => closed(body).map(BrowserWorkbenchCall::ScoringDownload),
         PERMISSION_DECISION_OPERATION => closed(body).map(BrowserWorkbenchCall::DecidePermission),
         _ => Err(AdminCode::AdminOperationUnknown),
     }
