@@ -27,7 +27,7 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
     // Backtrace environment/exit coverage lives in airkctl/tests/error_outcomes.rs,
     // where the actual executable receives the environment in a child process.
     for arguments in [
-        vec!["status"],
+        vec!["index", "status"],
         vec!["index"],
         vec!["outline", "fixture.txt"],
     ] {
@@ -85,7 +85,7 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
         .arg(root.path())
         .arg("--data-dir")
         .arg(data.path())
-        .args(["status"])
+        .args(["index", "status"])
         .env("AIRK_ERROR_FORMAT", "json")
         .output()?;
     // airk never opens project storage, so an invalid owner file cannot
@@ -102,7 +102,7 @@ fn cli_service_refusal_preserves_locked_legacy_storage() -> Result<()> {
         .arg(root.path())
         .arg("--data-dir")
         .arg(data.path())
-        .args(["status"])
+        .args(["index", "status"])
         .env_remove("AIRK_ERROR_FORMAT")
         .output()?;
     assert_eq!(output.status.code(), Some(3), "text refusal: {output:?}");

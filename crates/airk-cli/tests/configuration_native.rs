@@ -142,7 +142,7 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
         source.path(),
         data.path(),
         "quota-a",
-        &["settings", "quota_policy"],
+        &["settings", "project", "quota_policy"],
     )?;
     let project =
         airk_kernel::service_projects::registration(other.path(), data.path(), "quota-b")?;
@@ -234,7 +234,7 @@ fn shared_quota_configuration_rejects_a_stale_project_preview_and_preserves_lega
             source.path(),
             data.path(),
             "quota-a",
-            &["settings", "quota_policy"]
+            &["settings", "project", "quota_policy"]
         )?,
         b
     );

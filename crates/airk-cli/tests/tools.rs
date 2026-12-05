@@ -53,16 +53,32 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
     let command = |root: &Path, state: &Path| offline(root, state, &service);
     let list = success(
         command(&root, &state)
-            .args(["tools", "list", "--json"])
+            .args(["tools", "list", "--output=json"])
             .output()
             .unwrap(),
     );
     let tools = list["tools"].as_array().unwrap();
-    common::assert_unified_mcp_catalog_names(tools);
-    assert_eq!(
-        list["tools"],
-        serde_json::to_value(airk_mcp::unified::tools()).unwrap()
-    );
+    let native_additions = ["read_document", "read_work", "trail_query"];
+    let mut observed_additions = Vec::new();
+    let original_roster: Vec<_> = tools
+        .iter()
+        .filter(|tool| {
+            let name = tool["name"].as_str().expect("catalog tool name");
+            if native_additions.contains(&name) {
+                observed_additions.push(name);
+                false
+            } else {
+                true
+            }
+        })
+        .cloned()
+        .collect();
+    observed_additions.sort_unstable();
+    assert_eq!(observed_additions, native_additions);
+    common::assert_unified_mcp_catalog_names(&original_roster);
+    let mut canonical = airk_mcp::unified::tools();
+    canonical.extend(airk_mcp::workbench_reads::tools());
+    assert_eq!(list["tools"], serde_json::to_value(canonical).unwrap());
     assert!(tools.iter().any(|tool| tool["name"] == "help"));
     let query_scope = tools
         .iter()
@@ -159,7 +175,12 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
     for tool in tools {
         let help = success(
             command(&root, &state)
-                .args(["tools", "help", tool["name"].as_str().unwrap(), "--json"])
+                .args([
+                    "tools",
+                    "help",
+                    tool["name"].as_str().unwrap(),
+                    "--output=json",
+                ])
                 .output()
                 .unwrap(),
         );
@@ -4318,8 +4339,9 @@ fn workbench_help_resolves_a_frozen_guide_without_project_on_cli() {
         evidence(
             offline(&root, &state, &service)
                 .args([
-                    "workbench",
-                    "help",
+                    "tools",
+                    "call",
+                    "airk_help",
                     "--output",
                     "json",
                     "--args",
