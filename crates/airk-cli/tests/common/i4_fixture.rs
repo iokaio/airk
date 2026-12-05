@@ -47,7 +47,12 @@ pub(crate) struct I4Fixture {
     pub airk: PathBuf,
     pub airkctl: PathBuf,
     image_hash: Sha256Digest,
-    reviewed_owner: Option<PathBuf>,
+    git_owner: Option<FixtureGitOwner>,
+}
+
+struct FixtureGitOwner {
+    root: PathBuf,
+    reviewed: bool,
 }
 
 impl I4Fixture {
@@ -204,12 +209,22 @@ impl I4Fixture {
             airk,
             airkctl: paired,
             image_hash,
-            reviewed_owner: None,
+            git_owner: None,
         })
     }
 
     pub(super) fn set_reviewed_owner(&mut self, owner: &Path) {
-        self.reviewed_owner = Some(owner.to_owned());
+        self.git_owner = Some(FixtureGitOwner {
+            root: owner.to_owned(),
+            reviewed: true,
+        });
+    }
+
+    pub(crate) fn set_source_git_owner(&mut self, owner: &Path) {
+        self.git_owner = Some(FixtureGitOwner {
+            root: owner.to_owned(),
+            reviewed: false,
+        });
     }
 
     pub(super) fn retain_under_parent(mut self) -> (PathBuf, PathBuf, PathBuf) {
@@ -266,12 +281,14 @@ impl I4Fixture {
             .retain(|key, _| !key.eq_ignore_ascii_case("TMP") && !key.eq_ignore_ascii_case("TEMP"));
         environment.insert("TMP".into(), scratch.clone());
         environment.insert("TEMP".into(), scratch);
-        if let Some(owner) = &self.reviewed_owner {
+        if let Some(owner) = &self.git_owner {
             let mut command = std::process::Command::new(&self.airk);
-            super::reviewed::git_environment(&mut command, owner);
-            command
-                .env_remove("AIRK_USAGE_MODE")
-                .env("AIRK_MCP_RESPONSE_MODE", "full");
+            super::reviewed::git_environment(&mut command, &owner.root);
+            if owner.reviewed {
+                command
+                    .env_remove("AIRK_USAGE_MODE")
+                    .env("AIRK_MCP_RESPONSE_MODE", "full");
+            }
             for (key, value) in command.get_envs() {
                 let key = key
                     .to_str()
@@ -491,7 +508,7 @@ fn isolated_i4_spawn_failure_cleans_up_unstarted_fixture() -> Result<()> {
         airk: root.join("missing-airk.exe"),
         airkctl: root.join("airk.exe"),
         image_hash: Sha256Digest::from_bytes([0; 32]),
-        reviewed_owner: None,
+        git_owner: None,
         root: root.clone(),
     };
     fs::write(&fixture.airkctl, b"disposable companion")?;

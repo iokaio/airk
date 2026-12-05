@@ -83,6 +83,60 @@ fn binary() -> PathBuf {
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_airksvc").into())
 }
 
+fn source_fixture_owner() -> Result<SourceFixtureOwner> {
+    let parent = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    ensure!(
+        parent.is_absolute(),
+        "fixture scratch needs an absolute temporary parent"
+    );
+    let parent = parent.canonicalize()?;
+    for ancestor in parent.ancestors() {
+        let marker = ancestor.join(".git");
+        match fs::symlink_metadata(&marker) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("inspect {}", marker.display()));
+            }
+            Ok(_) => anyhow::bail!(
+                "fixture source scratch is inside a checkout at {}; select an owned AIRK_PRIVATE_CENSUS_BASE outside it",
+                ancestor.display()
+            ),
+        }
+    }
+    let _parent = airk_process::directory::OpenedDirectory::open(&parent)?;
+    #[cfg(windows)]
+    let parent = Path::new(
+        parent
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\"))
+            .context("fixture scratch needs a local Windows drive path")?,
+    );
+    ensure!(
+        parent.is_absolute(),
+        "fixture scratch needs a local temporary parent"
+    );
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("airk-combined-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let scratch = builder.tempdir_in(parent)?;
+    let root = scratch.path().join("fixture");
+    #[cfg(windows)]
+    airk_ipc::endpoint::create_root(&root)?;
+    #[cfg(unix)]
+    airk_ipc::endpoint::prepare_root(&root)?;
+    common::reviewed::git_configuration(&root)?;
+    Ok(SourceFixtureOwner {
+        _scratch: scratch,
+        root,
+    })
+}
+
 fn fixture_candidate(base: &Path, inference: bool) -> Result<PathBuf> {
     let candidate = binary();
     // A supplied immutable image retains its existing build provenance.
@@ -300,8 +354,19 @@ impl airk_mcp::remote::RemoteTools for SessionReads {
     }
 }
 
+struct SourceFixtureOwner {
+    _scratch: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl SourceFixtureOwner {
+    fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
 struct Fixture {
-    owner: tempfile::TempDir,
+    owner: SourceFixtureOwner,
     candidate: PathBuf,
     control: PathBuf,
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -315,7 +380,7 @@ struct Fixture {
     projects: Vec<QueryProjectId>,
 }
 struct FixtureSeed {
-    owner: tempfile::TempDir,
+    owner: SourceFixtureOwner,
     candidate: PathBuf,
     control: PathBuf,
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -1348,12 +1413,7 @@ impl Fixture {
             (3..=32).contains(&count),
             "fixture index count outside bound"
         );
-        let owner = match std::env::var_os("AIRK_PRIVATE_CENSUS_BASE") {
-            Some(base) => tempfile::Builder::new()
-                .prefix("airk-combined-")
-                .tempdir_in(base)?,
-            None => tempfile::tempdir()?,
-        };
+        let owner = source_fixture_owner()?;
         let base = owner.path().canonicalize()?;
         let (candidate, control) = match installed {
             Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
@@ -1644,6 +1704,7 @@ impl Fixture {
         for (key, value) in env {
             command.env(key, value);
         }
+        common::reviewed::git_environment(&mut command, self.owner.path());
         // The private foreground service role (split Phase 4; was `airk serve`).
         command
             .args(["__airk_role", "service-foreground", "--runtime-dir"])
@@ -9730,11 +9791,13 @@ mod surface_closure {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     #[test]
     fn isolated_i4_recipe_routes_compare_browser_editor_and_cli() -> Result<()> {
-        let parent = std::env::temp_dir().canonicalize()?;
-        let i4 = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+        let owner = source_fixture_owner()?;
+        let mut i4 =
+            common::i4_fixture::I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
+        i4.set_source_git_owner(owner.path());
         let fixture = Fixture::seed_catalog(
             FixtureSeed {
-                owner: tempfile::tempdir_in(&parent)?,
+                owner,
                 candidate: i4.airk.clone(),
                 control: i4.control.clone(),
                 evidence_sources: false,

@@ -40,7 +40,8 @@ fn capture_ui_review() -> Result<()> {
 
 fn review_fixture() -> Result<(I4Fixture, Fixture)> {
     let client = std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("select the matching CLI")?;
-    let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
+    let mut install =
+        I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: true,
@@ -53,6 +54,7 @@ fn review_fixture() -> Result<(I4Fixture, Fixture)> {
         },
         Some((&install.airk, &install.control)),
     )?;
+    install.set_source_git_owner(fixture.owner.path());
     // The console picker opens the selected project's defaults on F2.
     Connection::open(install.control.join("service-1.4.sqlite3"))?.execute(
         "INSERT INTO project_default_indexes VALUES(?1,?2)",

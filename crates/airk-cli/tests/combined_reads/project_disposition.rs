@@ -31,11 +31,12 @@ pub(super) fn with_project_image(
     prepare: fn(&Fixture) -> Result<()>,
     run: impl FnOnce(&Fixture) -> Result<()>,
 ) -> Result<()> {
-    let parent = std::env::temp_dir().canonicalize()?;
-    let install = I4Fixture::prepare(&parent, image)?;
+    let owner = source_fixture_owner()?;
+    let mut install = I4Fixture::prepare(owner.path(), image)?;
+    install.set_source_git_owner(owner.path());
     let fixture = Fixture::seed_catalog(
         FixtureSeed {
-            owner: tempfile::tempdir_in(&parent)?,
+            owner,
             candidate: install.airk.clone(),
             control: install.control.clone(),
             evidence_sources: false,

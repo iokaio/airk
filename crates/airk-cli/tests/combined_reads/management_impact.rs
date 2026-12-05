@@ -20,7 +20,7 @@ fn management_impact_compares_live_i4_transports() -> Result<()> {
     let parent = std::env::temp_dir().canonicalize()?;
     let companion =
         std::env::var_os("AIRK_TEST_I4_AIRKCTL").context("I4 CLI image was not provisioned")?;
-    let installation = I4Fixture::prepare(&parent, Path::new(&companion))?;
+    let mut installation = I4Fixture::prepare(&parent, Path::new(&companion))?;
     let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: false,
@@ -33,6 +33,7 @@ fn management_impact_compares_live_i4_transports() -> Result<()> {
         },
         Some((&installation.airk, &installation.control)),
     )?;
+    installation.set_source_git_owner(fixture.owner.path());
     let registered = &fixture.registrations[2];
     let root = Path::new(&registered.root);
     fs::write(

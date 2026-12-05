@@ -10,7 +10,7 @@ pub mod i4_fixture;
 pub mod parity;
 pub mod pipe;
 pub mod read_retry;
-mod reviewed;
+pub(crate) mod reviewed;
 use airk_core::service::{
     ControlMethod as Method, ControlResponse as Response, JobKind, JobOutcome, JobRecord,
     ProjectRegistration, RequestKey,

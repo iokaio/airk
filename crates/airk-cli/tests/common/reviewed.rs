@@ -48,7 +48,7 @@ fn nonce() -> Result<String> {
     Ok(airk_kernel::service_broker::new_instance_id()?.to_string())
 }
 
-pub(super) fn git_environment(command: &mut Command, owner: &Path) {
+pub(crate) fn git_environment(command: &mut Command, owner: &Path) {
     command
         .env("GIT_CONFIG_GLOBAL", owner.join("git.config"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -57,7 +57,7 @@ pub(super) fn git_environment(command: &mut Command, owner: &Path) {
         .env_remove("GIT_CONFIG");
 }
 
-fn git_configuration(owner: &Path) -> Result<()> {
+pub(crate) fn git_configuration(owner: &Path) -> Result<()> {
     let excludes = owner.join("git-empty-excludes");
     fs::OpenOptions::new()
         .write(true)

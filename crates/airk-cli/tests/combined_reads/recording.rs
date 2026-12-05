@@ -23,7 +23,8 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
     let parent = fixture.owner.path().canonicalize()?;
     // The paired image is present for I4 identity only. Hook callbacks below
     // run the actual CLI parser without consulting the user's installation.
-    let isolated = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let mut isolated = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    isolated.set_source_git_owner(fixture.owner.path());
     seed_recording_catalog(&fixture, &isolated)?;
     fixture.control = isolated.control.clone();
     let service = tokio::task::spawn_blocking(move || isolated.start()).await??;

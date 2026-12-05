@@ -127,7 +127,8 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
     })
     .context("select the matched worktree client image")?;
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let install = I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
+    let mut install =
+        I4Fixture::prepare(&std::env::temp_dir().canonicalize()?, Path::new(&client))?;
     let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: !unpublished_payments,
@@ -140,6 +141,7 @@ fn capture_role_fixture(unpublished_payments: bool, boards: &str) -> Result<()> 
         },
         Some((&install.airk, &install.control)),
     )?;
+    install.set_source_git_owner(fixture.owner.path());
     let input = repo.join("fixtures/workbench-v2/workspace");
     let mut catalog = Connection::open(install.control.join("service-1.4.sqlite3"))?;
     let tx = catalog.transaction()?;

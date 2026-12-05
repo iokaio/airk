@@ -5,13 +5,14 @@ use common::i4_fixture::I4Fixture;
 
 #[test]
 fn installed_case_witness_checks_the_run_and_reopens_the_exact_decision() -> Result<()> {
-    let parent = std::env::temp_dir().canonicalize()?;
-    let installed = I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let owner = source_fixture_owner()?;
+    let mut installed = I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
+    installed.set_source_git_owner(owner.path());
     let client = installed.airkctl.clone();
     let pointer = installed.pointer.clone();
     let fixture = Fixture::seed_catalog(
         FixtureSeed {
-            owner: tempfile::tempdir_in(&parent)?,
+            owner,
             candidate: installed.airk.clone(),
             control: installed.control.clone(),
             evidence_sources: false,

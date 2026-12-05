@@ -422,7 +422,7 @@ fn owner_neutral(raw: &Value) -> Result<Value> {
 #[test]
 fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
     let parent = std::env::temp_dir().canonicalize()?;
-    let installation = I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let mut installation = I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
     let fixture = Fixture::prepare_topology(
         RuntimeTopology {
             dedicated_is_indexed: false,
@@ -435,6 +435,7 @@ fn management_evidence_reads_the_same_owned_i4_publication() -> Result<()> {
         },
         Some((&installation.airk, &installation.control)),
     )?;
+    installation.set_source_git_owner(fixture.owner.path());
     let registration = &fixture.registrations[0];
     let source = Path::new(&registration.root).join("api");
     let rename_hash =
@@ -534,11 +535,12 @@ async fn publish_evidence(fixture: &Fixture) -> Result<()> {
 
 #[test]
 fn read_document_preserves_native_cli_and_mcp_results_and_scope() -> Result<()> {
-    let parent = std::env::temp_dir().canonicalize()?;
-    let i4 = I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    let owner = source_fixture_owner()?;
+    let mut i4 = I4Fixture::prepare(owner.path(), &std::env::current_exe()?)?;
+    i4.set_source_git_owner(owner.path());
     let fixture = Fixture::seed_catalog(
         FixtureSeed {
-            owner: tempfile::tempdir_in(&parent)?,
+            owner,
             candidate: i4.airk.clone(),
             control: i4.control.clone(),
             evidence_sources: false,
