@@ -19,6 +19,17 @@ candidates, public page/detail and the service's actual catalog listing caller.
 Ordinary `.airk/data` backing assets remain supported. Windows passes do not
 qualify Unix native aliases or other platform transports.
 
+## Collection-local models in the plain index
+
+A plain publication owns its local model objects by digest under
+`objects/models`. The existing writer and exclusive reader gate cover a
+model replacement from vector setup through publication and the bounded
+model-object sweep. An active reader holding the prior publication
+prevents this replacement. The sweep uses the committed configuration to
+preserve referenced assets and omits shared models. Explicit maintenance
+defers while a reader is pinned. Publication remains committed if the
+post-commit sweep fails, with the failure in `maintenance_error`.
+
 ## Graph update proof-cache bound (22 November 2026)
 
 The update-local base-proof cache in `graph.rs` is bounded only by its

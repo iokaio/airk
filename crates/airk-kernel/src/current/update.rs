@@ -228,6 +228,12 @@ impl CurrentUpdater<'_> {
             }
         }
         drop(read);
+        let model_replacement = if self.configuration.is_some() {
+            self.store
+                .begin_local_model_replacement(self.writer, self.scope, model)?
+        } else {
+            None
+        };
         let mut writer = self.store.plain_writer(self.writer)?;
         // Vectors follow the applied model: a new pipeline starts an empty
         // generation and returns every selected file to pending.
@@ -262,10 +268,13 @@ impl CurrentUpdater<'_> {
             .context("publish current batch")?;
         crate::service_execution::progress_committed(changes.len() as u64);
         observer(CurrentUpdateStage::Committed);
+        let maintenance_error = model_replacement
+            .and_then(|replacement| replacement.reclaim().err())
+            .map(|error| format!("current model cleanup: {error:#}"));
         Ok(CurrentUpdateResult {
             commit: CurrentCommit {
                 token: committed.token,
-                maintenance_error: None,
+                maintenance_error,
             },
             lexical: LexicalPublicationWork {
                 changed: airk_store::current::lexical::LexicalWork {

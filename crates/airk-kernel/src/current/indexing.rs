@@ -92,6 +92,7 @@ struct ProgressiveBase<'a> {
     committed: u64,
     published_any: bool,
     current: airk_ingest::CurrentIndexWork,
+    maintenance_error: Option<String>,
     first_ready_us: Option<u64>,
     started: std::time::Instant,
 }
@@ -243,6 +244,10 @@ impl ProgressiveBase<'_> {
             );
         }
         self.published_any = true;
+        if self.maintenance_error.is_none() {
+            self.maintenance_error
+                .clone_from(&result.commit.maintenance_error);
+        }
         self.current.changed_artifacts = self
             .current
             .changed_artifacts
@@ -708,6 +713,7 @@ impl Kernel {
             committed: 0,
             published_any: false,
             current: Default::default(),
+            maintenance_error: None,
             first_ready_us: None,
             started: index_started,
         };
@@ -989,6 +995,7 @@ impl Kernel {
         report.first_ready_us = progressive.first_ready_us.or_else(|| {
             Some(u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX))
         });
+        report.maintenance_error = progressive.maintenance_error.take();
         drop(progressive);
         drop(writer);
         drop(reservation);
