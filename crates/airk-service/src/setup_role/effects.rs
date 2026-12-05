@@ -153,8 +153,10 @@ pub(crate) fn old_extension_blocker(version: &str) -> Option<String> {
     if airk_ipc::portable_fixture::selected().is_some() {
         return None;
     }
-    let audit =
-        airk_installer::legacy_processes::audit_where(&super::plan::pre_split_extension_image);
+    let audit = airk_installer::legacy_processes::audit_where(
+        &super::plan::pre_split_extension_image,
+        &super::plan::pre_split_extension_comm,
+    );
     if !audit.complete {
         return Some(format!(
             "process_observation_incomplete: running editor extensions could not all be observed ({})",

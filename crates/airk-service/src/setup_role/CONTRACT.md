@@ -279,14 +279,25 @@ at the same path is never adopted as the original root.
   another account) or invalid parameter (87, exited) is not a miss, nor is a
   failed image or owner query on a process whose open handle reports an exit
   code other than `STILL_ACTIVE`. On Linux, `ENOENT` or `ESRCH` from process
-  metadata or the executable link indicates an exited process. `EACCES` on
-  the executable link of a confirmed same-UID process covers protected
-  processes such as the user session's PAM helper. AIRK images run without
-  setuid bits or file capabilities and do not clear dumpability. Other
-  failures remain unobserved. The wait observes an incomplete scan again
-  within the same 15 s and reports `installation_files_in_use` for a running
-  image or `process_observation_incomplete` for an incomplete scan at the
-  deadline.
+  metadata, the executable link or a follow-up status or stat read indicates
+  an exited process. For `EACCES` on a same-UID executable link, compare
+  status credentials from that same pinned proc task. The target's real,
+  effective or saved UID or GID must differ from the caller's filesystem UID
+  or GID, respectively, or the target's permitted capability set must contain
+  a bit absent from the caller's permitted set. A caller with
+  `CAP_SYS_PTRACE` or matching credentials supplies no credential evidence.
+  Unreadable or invalid target status remains unobserved. For a same-UID
+  executable-link `EACCES` with valid target status but without credential
+  evidence, read the pinned task's `stat` name. A name that differs from
+  every expected executable basename truncated to 15 bytes is outside the
+  candidate set.
+  Matching names, unreadable or malformed `stat` and other lookup failures
+  remain unobserved. AIRK does not rename its main thread. If an LSM or
+  namespace policy denies the executable-link read, the audit can miss an
+  AIRK image launched through a differently named symlink or hardlink.
+  The wait observes an incomplete scan again within the same 15 s and reports
+  `installation_files_in_use` for a running image or
+  `process_observation_incomplete` for an incomplete scan at the deadline.
 - Old editor extensions: for placing kinds, `--plan` reports and `--prepare`
   refuses (`old_extension_running`) while any process runs the native `airk`
   of a pre-split AIRK editor extension (`plan::pre_split_extension_image`:

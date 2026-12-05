@@ -4,9 +4,12 @@ use anyhow::Result;
 #[cfg(any(windows, target_os = "macos", test))]
 use anyhow::ensure;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
 #[cfg(any(windows, target_os = "macos"))]
 use std::path::PathBuf;
+use std::{ffi::OsStr, path::Path};
+#[cfg(target_os = "linux")]
+mod linux_credentials;
+
 const MAX_SCANNED: usize = 16384;
 const MAX_MATCHES: usize = 64;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,11 +73,32 @@ fn matches(actual: &Path, expected: &Path) -> bool {
     }
 }
 pub fn audit(executable: &Path) -> Audit {
-    audit_where(&|actual| matches(actual, executable))
+    audit_where(&|actual| matches(actual, executable), &|comm| {
+        executable
+            .file_name()
+            .is_none_or(|name| comm_matches(comm, name))
+    })
 }
+
+fn comm_matches(comm: &[u8], basename: &OsStr) -> bool {
+    let bytes = basename.as_encoded_bytes();
+    comm == &bytes[..bytes.len().min(15)]
+}
+
 /// Same-user processes whose executable path satisfies `matcher`.
-pub fn audit_where(matcher: &dyn Fn(&Path) -> bool) -> Audit {
-    let mut result = platform(matcher).unwrap_or_else(|_| Audit::unavailable());
+/// On Linux, `possible_comm` must accept every expected exec-time name.
+pub fn audit_where(
+    matcher: &dyn Fn(&Path) -> bool,
+    possible_comm: &dyn Fn(&[u8]) -> bool,
+) -> Audit {
+    #[cfg(target_os = "linux")]
+    let audit = platform(matcher, possible_comm);
+    #[cfg(not(target_os = "linux"))]
+    let audit = {
+        let _ = possible_comm;
+        platform(matcher)
+    };
+    let mut result = audit.unwrap_or_else(|_| Audit::unavailable());
     result.matching_executable_pids.sort_unstable();
     result.matching_executable_pids.dedup();
     result
@@ -90,21 +114,20 @@ fn proc_executable_matches(actual: &Path, matcher: &dyn Fn(&Path) -> bool) -> bo
             .is_some_and(|bytes| matcher(Path::new(std::ffi::OsStr::from_bytes(bytes))))
 }
 #[cfg(target_os = "linux")]
-fn linux_lookup_missed(errno: Option<i32>, same_uid_executable: bool) -> bool {
-    match errno {
-        Some(libc::ENOENT | libc::ESRCH) => false,
-        // AIRK images are not setuid, have no file capabilities, and never
-        // clear dumpability. Protected same-user processes can deny this read.
-        Some(libc::EACCES) if same_uid_executable => false,
-        _ => true,
-    }
-}
+fn platform(
+    matcher: &dyn Fn(&Path) -> bool,
+    possible_comm: &dyn Fn(&[u8]) -> bool,
+) -> Result<Audit> {
+    use airk_process::directory::OpenedDirectory;
+    use linux_credentials::{
+        Disposition, denied_disposition, disposition, read_distinct_comm, read_status,
+    };
+    use std::{os::fd::AsRawFd, os::unix::fs::MetadataExt, path::PathBuf};
 
-#[cfg(target_os = "linux")]
-fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
-    use std::os::unix::fs::MetadataExt;
     // SAFETY: read-only native effective-user identity, independent of environment.
     let uid = unsafe { libc::geteuid() };
+    let caller = read_status(Path::new("/proc/thread-self/status")).ok();
+    let proc = OpenedDirectory::open(Path::new("/proc"))?;
     let mut result = Audit::empty();
     for entry in std::fs::read_dir("/proc")? {
         if result.scanned as usize == MAX_SCANNED {
@@ -127,10 +150,16 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         else {
             continue;
         };
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
+        let candidate = proc.open_child(&entry.file_name()).and_then(|directory| {
+            directory
+                .as_file()
+                .metadata()
+                .map(|metadata| (directory, metadata))
+        });
+        let (directory, metadata) = match candidate {
+            Ok(candidate) => candidate,
             Err(error) => {
-                if linux_lookup_missed(error.raw_os_error(), false) {
+                if disposition(error.raw_os_error(), None, None) == Disposition::Unobserved {
                     result.missed();
                 }
                 continue;
@@ -139,10 +168,25 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         if metadata.uid() != uid {
             continue;
         }
-        match std::fs::read_link(entry.path().join("exe")) {
+        // Hold the task directory across both reads so PID reuse cannot supply
+        // another process's credentials after a denied executable observation.
+        let task = PathBuf::from(format!("/proc/self/fd/{}", directory.as_file().as_raw_fd()));
+        match std::fs::read_link(task.join("exe")) {
             Ok(path) if proc_executable_matches(&path, matcher) => result.matched(pid),
-            Err(error) if linux_lookup_missed(error.raw_os_error(), true) => result.missed(),
-            _ => (),
+            Ok(_) => (),
+            Err(error) => {
+                let errno = error.raw_os_error();
+                let observed = if errno == Some(libc::EACCES) {
+                    denied_disposition(caller, read_status(&task.join("status")), || {
+                        read_distinct_comm(&task.join("stat"), pid, possible_comm)
+                    })
+                } else {
+                    disposition(errno, None, None)
+                };
+                if observed == Disposition::Unobserved {
+                    result.missed();
+                }
+            }
         }
     }
     Ok(result)
@@ -399,29 +443,18 @@ fn platform(_matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
     #[test]
-    fn linux_exited_process_is_not_a_miss_at_either_lookup() {
-        for errno in [libc::ENOENT, libc::ESRCH] {
-            assert!(!linux_lookup_missed(Some(errno), false));
-            assert!(!linux_lookup_missed(Some(errno), true));
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_access_denied_is_excused_only_for_a_same_uid_executable() {
-        assert!(linux_lookup_missed(Some(libc::EACCES), false));
-        assert!(!linux_lookup_missed(Some(libc::EACCES), true));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_unknown_lookup_errors_remain_misses() {
-        for errno in [Some(libc::EIO), Some(libc::EPERM), None] {
-            assert!(linux_lookup_missed(errno, false));
-            assert!(linux_lookup_missed(errno, true));
-        }
+    fn exec_comm_compares_the_basename_at_the_kernel_byte_limit() {
+        assert!(comm_matches(b"airk", OsStr::new("airk")));
+        assert!(comm_matches(
+            b"long-airk-launc",
+            OsStr::new("long-airk-launcher")
+        ));
+        assert!(!comm_matches(b"(sd-pam)", OsStr::new("airk")));
+        assert!(!comm_matches(
+            b"long-airk-launcher",
+            OsStr::new("long-airk-launcher")
+        ));
     }
 
     #[cfg(target_os = "linux")]

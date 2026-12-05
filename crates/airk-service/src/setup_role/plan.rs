@@ -91,13 +91,25 @@ pub(crate) enum Action {
 pub(crate) fn pre_split_extension_image(path: &Path) -> bool {
     let text = path.to_string_lossy().to_lowercase();
     let parts: Vec<&str> = text.split(['/', '\\']).collect();
-    let named_airk = parts
-        .last()
-        .is_some_and(|name| *name == "airk" || *name == "airk.exe");
+    let named_airk = parts.last().is_some_and(|name| pre_split_name(name));
     named_airk
         && parts
             .windows(2)
             .any(|pair| pair[0] == "extensions" && pair[1].starts_with("iokaio.airk-"))
+}
+
+const PRE_SPLIT_IMAGE_NAMES: [&str; 2] = ["airk", "airk.exe"];
+
+fn pre_split_name(name: &str) -> bool {
+    PRE_SPLIT_IMAGE_NAMES.contains(&name)
+}
+
+pub(crate) fn pre_split_extension_comm(comm: &[u8]) -> bool {
+    let name = String::from_utf8_lossy(comm).to_lowercase();
+    PRE_SPLIT_IMAGE_NAMES.iter().any(|basename| {
+        let bytes = basename.as_bytes();
+        name.as_bytes() == &bytes[..bytes.len().min(15)]
+    })
 }
 
 pub(crate) fn removes(kind: OperationKind) -> bool {

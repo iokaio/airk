@@ -953,3 +953,74 @@ fn owned_alias_repairs_modified_bytes_but_refuses_changed_stage() {
         0o700
     );
 }
+
+#[test]
+fn pre_split_extension_comm_requires_an_expected_exec_time_name() {
+    let unrelated = b"service-daemonx";
+    assert_eq!(unrelated.len(), 15);
+    assert!(!plan::pre_split_extension_comm(unrelated));
+    for expected in ["airk", "airk.exe", "AIRK.EXE"] {
+        let bytes = expected.as_bytes();
+        assert!(plan::pre_split_extension_comm(
+            &bytes[..bytes.len().min(15)]
+        ));
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+#[ignore = "run explicitly against the live desktop with a free install pointer"]
+async fn live_linux_setup_plan_observes_desktop_processes() -> anyhow::Result<()> {
+    use super::{SetupMode, SetupRequest, files, own_image, run, system_clock};
+    use airk_core::install_record::canonical;
+    use serde_json::json;
+
+    let pointer = files::pointer_path()?;
+    anyhow::ensure!(
+        !pointer.try_exists()?,
+        "live setup plan requires an unused install pointer"
+    );
+    let workspace = tempfile::tempdir()?;
+    let root = workspace.path().canonicalize()?;
+    let (image, digest) = own_image()?;
+    let bytes = image.metadata()?.len();
+    let inventory = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1",
+        "version": env!("CARGO_PKG_VERSION"),
+        "channel": "stable",
+        "target": "x86_64-unknown-linux-gnu",
+        "executables": {"airk": "service/airksvc", "airkctl": "bin/airk"},
+        "files": {
+            "service/airksvc": {"sha256": digest, "bytes": bytes},
+            "bin/airk": {"sha256": digest, "bytes": bytes},
+        },
+        "admin_assets": {"bundle_sha256": digest, "inventory_sha256": digest},
+        "signing": {"platform": "linux", "signed": false, "integrity": "record-sha256"},
+    }))?;
+    let mut op = operation(OperationKind::Install);
+    op.created_unix_ms = system_clock();
+    op.expires_unix_ms = op.created_unix_ms + 600_000;
+    op.locations = locations(root.to_str().expect("UTF-8 fixture path"));
+    op.requested_by = "install-sh".into();
+    op.options.login_startup = false;
+    op.options.start = false;
+    op.payload_inventory_sha256 = files::digest_bytes(&inventory);
+    files::write_owner_file(&root, "payload-inventory.json", &inventory)?;
+    files::write_owner_file(&root, "operation.json", &canonical(&op))?;
+
+    run(SetupRequest {
+        operation: root.join("operation.json"),
+        mode: SetupMode::Plan,
+        wrapper_script: None,
+        wrapper_silent: true,
+        cli_alias: None,
+        cli_alias_search_path: None,
+    })
+    .await?;
+    let plan: Value = serde_json::from_slice(&std::fs::read(root.join("plan.json"))?)?;
+    println!("{}", serde_json::to_string(&plan)?);
+    assert_eq!(plan["blockers"], json!([]));
+    assert_eq!(plan["location_problems"], json!([]));
+    assert!(!pointer.try_exists()?);
+    Ok(())
+}

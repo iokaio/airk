@@ -6,12 +6,24 @@ retain their exact-process/image/lease authority and require a complete empty
 observation before destructive retirement. Unexplained observation failures
 remain a refusal. `Audit` retains its existing serialized fields and shapes.
 
-On Linux, `ENOENT` or `ESRCH` from process metadata or the executable link
-indicates an exited process. `EACCES` at the executable link of a process
-already observed as same-UID is treated as a protected process outside the
-AIRK candidate set. AIRK images run without setuid bits or file capabilities
-and do not clear dumpability. Other failures, including `EACCES` from
-metadata, count as unobserved.
+On Linux, `ENOENT` or `ESRCH` from process metadata, the executable link,
+or a follow-up status or stat read indicates an exited process. Hold the proc
+task directory across the executable, status and stat reads so PID reuse
+cannot mix observations. For `EACCES` on the executable link of a same-UID
+task, read its `status` credentials and compare them with the caller's. The
+target's real, effective or saved UID or GID must differ from the caller's
+corresponding filesystem ID, or the target's `CapPrm` must contain a bit
+absent from the caller's `CapPrm`. A caller with `CAP_SYS_PTRACE` retains
+the credential refusal. AIRK's normal images run without setuid bits or
+file capabilities. A target filesystem-ID difference alone and matching
+credentials supply no credential evidence. For a same-UID executable-link
+`EACCES` with valid target status but without credential evidence, use the
+pinned task's `stat` name. A name that differs from every expected exec-time
+executable basename truncated to 15 bytes is outside the candidate set.
+A matching name, unreadable or malformed status or stat, and other lookup
+failures remain unobserved. AIRK does not rename its main thread. If an LSM
+or namespace policy denies the executable-link read, the audit can miss an
+AIRK image launched through a differently named symlink or hardlink.
 
 On macOS, same-effective-user enumeration is followed by bounded native path
 queries. Clear/capture errno at the actual query boundary. A failed path query
