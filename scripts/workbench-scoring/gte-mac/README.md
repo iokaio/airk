@@ -77,9 +77,12 @@ python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py portable \
 Use a fresh private output directory on the verified Mac. When the helper
 lives in a separate worktree, supply `--source-root` pointing to the exact
 checkout that built the native runtime. Current portable
-archives need the matching universal VSIX for the selected channel. Each
-output's `unsigned-candidate.json` records the artifact identity, complete
-inventory, and unsigned and unnotarized status.
+archives need the matching universal VSIX for the selected channel. After
+a native-only fix, supply `--vsix-source-commit` for the approved ancestor
+that built the unchanged VSIX. The helper checks the extension inputs
+between those commits and validates the original VSIX receipt. Each
+`unsigned-candidate.json` records the archive and source identities, file
+inventory, signature status and any VSIX comparison.
 
 ## Private managed runtime journey
 
