@@ -1590,3 +1590,112 @@ The final ownership audit verified 31,119 target, extension output, private capt
 On integration candidate `2a64fa958`, the Admin navigation fixture now supplies the default-on settings and checks both rendered labels after Local scoring opens. Its service-read and project-navigation assertions still apply. The focused case passed. The full Admin suite on Windows Edge with Node 24.15.0 (`node --test --test-concurrency=1 packages/admin/test/*.test.mjs`) passed 285 tests in 56.25 s. Two tests require a separate private native scope capture and were skipped. The harness left no browser profiles or markers. The receipt is `temp/gte-admin-edge-2a64fa958/admin-edge.log` (SHA-256 `3ab134b26f5495818e8602da6474fe10b22f2499e3c9f710743092424e0e1164`).
 
 On integration candidate `58acc2e6a`, the Windows console review drivers and the debug I4 client use the portable layout from decision 75. The four drivers require the exact client in the same fixture as the control state. The native example, vendor binding and observation journal locate that root through the portable executable contract. Client, service, state and owner-stdio checks still apply. On 5 December 2026, the stale-passage journey passed in 62.986 s and the T07 command palette rendered at 120 and 80 columns in 31.993 s. Each Nextest run selected one test, filtered 524 and used zero retries. Four incorrect client paths were refused. Repository checks passed for 5,150 public files. The commands, toolchain, target, timings, image fingerprints and ownership audit are in `temp/gte-console-i4-layout/` in the surfaces worktree.
+
+## 5 December 2026 · CLEAN-TESTS Windows validation
+
+The isolated `prep/clean-tests` worktree starts at `ef7557ea4`. The shell,
+active Explorer session and default owner all resolve to `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
+Desktop fixture tests use the private I4 companion and the approved
+`wb-clean-tests-source-scratch` sibling. No paid calls ran.
+
+The source baseline checked out and owner-audited 5,178 tracked paths. C:
+reported 660,525,056,000 free bytes after checkout. The first native compile
+reserved 100 GiB for the worker's target, Cargo global cache and child scratch
+above the 150 GiB floor. Cargo reported 14m 29s for compilation. The guarded
+command and output audit took 1,016.4 seconds and kept the Cargo timing file.
+The native baseline reserved another 25 GiB for test scratch. C: reported
+511,979,483,136 free bytes during the baseline. The baseline uses Rust 1.100.1, Nextest
+0.9.148, the local `target` and `CARGO_INCREMENTAL=1`. It started 6,050 cases
+across 113 binaries, with 139 skipped including three CI-profile exclusions
+and the dispatch's GTE-S1 selectors. The exact build and run commands, images,
+elapsed time, exit status and JUnit are recorded in local `temp/receipts`.
+The integration predecessor's receipt contains 72 failures. The fresh Windows
+baseline ran all 6,050 selected cases, with 5,977 passes, 73 failures and 139
+filtered cases. Nextest took 5,000.4 seconds after compilation. Seventy-one
+failure identities matched the predecessor, and the Admin shutdown witness
+passed on this run.
+
+| Class | Observed result | Local commit |
+| --- | --- | --- |
+| Edge FileList fixture | Baseline Admin stopped at the Evidence tree test with 283 passes, one failure and two skips. Using native `paths` and its exact result pointer passed the focused Edge case. Two serialized full runs each passed 284 Admin, 252 shared UI and 1,129 editor tests, with 2, 1 and 2 skips. Each run verified 32 browser jobs with zero active members or leftover profiles. | `d3d256dff` |
+| Container COPY closure and shared tool-name import | Exact Cargo test inputs and transitive Admin source now enter the public COPY list. The isolated copied harness resolves the existing Rust-emitted name table. Four baseline findings covered two inventory assertions, the copied smoke import and the discovery import. On the final candidate, container inventory, provenance and smoke contracts passed 31 tests with one Windows symlink skip. | `49b7ad197` |
+| Hosted Help receipt validator | Removed reference to the retired optional release path. The same strict current publication validator checks the receipt. Three tests passed. | `4fff59ccb` |
+| Packaging contracts and VSIX stage | On the final candidate, 174 cases passed and three Linux ELF cases skipped. The verified compiled extension stage is in `artifacts/clean-tests-vsix-stage`. | Validation evidence only |
+| Rust source formatting | Rustfmt found 15 paths at `ef7557ea4`. The mechanical commit fixes all 15 and retains a path roster in the receipt. | `b7a47a640` |
+| Tests of archived features | The predecessor receipt attributed 42 of 72 native failures to the retired Bearing prompt checks and replay. Decision 72 retired the implementations used by 24 stale Python modules and three cases in mixed modules. The recorded removals name the preserved revisions and surviving coverage. | `e6935e009`, `5b8f82225` |
+| Private build and upgrade harness | The staged script closure carries the existing split receipt validator, metadata and owner checks. The validator resolves its sibling in an isolated interpreter. | `41814bfee` |
+| Benchmark and client fixtures | The benchmark validates the current pair and installation identities. The raw HTTP fixture drops the retired Gather Context operation and the U110 fixture pins the qualified timeout independently. | `d921e1b39` |
+| Python discovery | The baseline reported 1,540 tests, four failures, 52 errors and 24 skips. The first correction reduced the remaining failures and errors to four each. With 24 archived modules removed, GTE-S1 excluded, Node 24.15.0 on PATH and the guarded installer-alias fixture set, final discovery on `3e0139e5a` ran 1,765 cases in 335.6 seconds, with 1,744 passes, 21 skips and zero failures. The receipt reports unchanged consumed inputs. | `49b7ad197`, `4fff59ccb`, `e6935e009`, `41814bfee`, `d921e1b39`, `5b8f82225` |
+| Repository and source policy | The repository check on the native candidate passed for 5,141 public files, including equality of AGENTS.md and CLAUDE.md. Workbench Help retained four tracked pending rows and reported zero errors. The Cargo source guard reported success for 417 registry and Git packages. | Validation evidence only |
+
+Security review covers the browser wire fixture, the container and staged
+source custody, the published Help receipt check and the native service,
+wire and custody fixtures. Docker image compilation and signing are outside
+the recorded Windows inventory and staging checks. GTE-S1 owns
+`workbench_scoring`, `scoring_qualification`, `model_download` and the Qwen
+witnesses. No private model inputs entered the tracked patch.
+
+The baseline test binaries were built from `ef7557ea4`. Nextest reported
+startup before the native source removals and fixture edits. The baseline
+console case used the ordinary I4 CLI and stopped before Preview with no
+verified vendor permission. The matching `i4_console.exe` is the repository's
+verified fixture adapter for that case. The candidate uses the isolated CLI
+for service fixtures and the isolated console for console journeys. Focused
+regressions will use the native candidate after the baseline runner exits
+and releases the worker's target. Further release judgments belong in the
+known-issues table.
+
+| Native baseline cause | Cases | Correction or pending decision |
+| --- | --- | --- |
+| Retired automatic Bearing hook additions and replay | 42 | The removal record names each case and the retained revisions. `e6935e009` |
+| Moved CLI commands, flags and project selection | 14 | Use the current settings, index, agent and tools routes with the same independent input and output checks. `d0652f8f8`, `3e0139e5a` |
+| Reviewed fixture installation and retained storage ownership | 7 | Keep the subprocess and restart in the private fixture. Exercise recovery on the original catalog owner and verify the plain index's committed revision. `3e0139e5a` |
+| Refusal text and Explorer template request | 3 | Compare the complete refusal with the current CLI prefix and preserve the recorded missing-template case. `d0652f8f8` |
+| Legacy hook capability expectations | 2 | Assert the private recorder's platform capability and preserve receipt, wrong-instance, wrong-image and silence checks. `d0652f8f8` |
+| Retained-only read routes | 2 | Hold the actual selection manifest for contention. Compare provider outage through native and CLI, and assert former HTTPS operations return `UNKNOWN_TOOL`. `3e0139e5a` |
+| Native MCP catalog inventory | 1 | Include the independently specified `read_document` operation from decision 64 and compare both Workbench read definitions in the CLI catalog. `3e0139e5a` |
+| Console fixture image | 1 | Select the verified console adapter that binds a private vendor; the remaining fixtures use the ordinary isolated CLI. `3e0139e5a` |
+| Split-status registry timeout | 1 | The read returned `registry_response_unknown_retry_with_key`, the documented concurrent retirement defect. The unchanged witness passed in the final suite. The recurring risk remains in the existing split-and-retirement issue. |
+
+Self-review checked the current source contracts, preserved typed negative
+cases and compared the candidate to the historical failure receipts. Every
+one of the 33 focused cases passed on corrected inputs. Scoped Clippy passed
+with warnings denied for the changed CLI test targets. The dependency build
+still reports the excluded scorer's dead-code warnings. The compile-only
+workspace run and the owner audit of 282 native executables and libraries
+completed before the final workspace run on `3e0139e5a`.
+
+| Security review area | Commits | Boundary to review |
+| --- | --- | --- |
+| CLI and Admin wire fixtures | `d3d256dff`, `d0652f8f8` | File-list response pointer, project and window selection, exact failure envelopes, and private agent-config recovery eligibility. |
+| Native service and custody fixtures | `3e0139e5a` | Separate service and console clients, file-backed installer observations, child shutdown, read-admission lock and interrupted plain-index recovery. |
+| Build and staging source custody | `49b7ad197`, `41814bfee`, `d921e1b39` | Public COPY closure and source seal, isolated validator imports, and reviewed runtime and source probe receipts. |
+| Help publication receipt | `4fff59ccb` | The existing strict release validator admits the published Help inputs. |
+
+The Windows Nextest run on `3e0139e5a` executed 5,947 tests across 110
+binaries. It recorded 5,942 passes, five failures and 143 skips, including
+the three CI-profile measurement exclusions. Nextest took 1,861.786 seconds.
+The prepared commands and audit took 1,887.949 seconds. The receipt sealed
+the consumed native, frontend, harness and fixture inputs, retained the Cargo
+timings and JUnit, and recorded exit status 100. The separate Cargo doctest
+command exited successfully with zero runnable cases. The receipt runner
+recorded exit 4 for the empty selection. The checked version was 1.8.213 for
+native, extension and lockfiles. C: reported 377,270,493,184 free bytes after
+Nextest and 375,990,128,640 after doctests.
+
+The original final receipts are in `temp/receipts/native-final/` and
+`temp/receipts/native-doctests-final/`. Three of the final failures share
+test identities with the baseline but reached later assertions and returned
+different errors. The other two passed at baseline. The five latest case
+observations and their qualification limits are in the
+[known-issues table](known-issues.md#windows-native-validation).
+
+Nextest reported a process leak in the reviewed-activation fixture. The new
+private Cargo-built service was still running because the integration test
+returned on the RequestEpoch error before constructing its Stop request.
+The worker verified the process SID, creation time and exact fixture image,
+and independently matched the native health process and instance. The worker
+sent Shutdown to that private control root and verified zero remaining
+native writers. `temp/receipts/native-final-activation-cleanup.json`
+records the cleanup separately from the failed replay witness.
