@@ -425,8 +425,7 @@ fn output_value(command: &mut common::ctl::Ctl) -> Result<(bool, Value)> {
         matches!(output.status.code(), Some(0 | 1)),
         "native client exited unexpectedly: {output:?}"
     );
-    let value: Value = serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("native output: {}", String::from_utf8_lossy(&output.stderr)))?;
+    let value = command.decode_json(&output)?;
     Ok((output.status.success(), payload(&value)?))
 }
 

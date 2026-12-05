@@ -1648,14 +1648,15 @@ pub fn scoped_call(
     collection: &str,
     args: &[&str],
 ) -> anyhow::Result<serde_json::Value> {
-    let output = read_retry::output(scoped_command(root, data, collection).args(args))?;
+    let mut command = scoped_command(root, data, collection);
+    let output = read_retry::output(command.args(args))?;
     anyhow::ensure!(
         output.status.success(),
         "{}\n{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    command.decode_json(&output)
 }
 
 pub fn call(
@@ -1721,7 +1722,7 @@ fn call_until(
     let mut invocation_started = false;
     let mut invocation_returned = false;
     let read = evidence_arguments(args);
-    let output = loop {
+    let (command, output) = loop {
         if !invocation_started {
             diagnostic("first native CLI invocation started");
             invocation_started = true;
@@ -1749,7 +1750,7 @@ fn call_until(
             std::thread::sleep(delay);
             continue;
         }
-        break output;
+        break (native, output);
     };
     if !output.status.success() {
         let scope = (
@@ -1794,7 +1795,7 @@ fn call_until(
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let value = command.decode_json(&output)?;
     if args == ["index"] {
         let scope = (
             root.canonicalize()?,

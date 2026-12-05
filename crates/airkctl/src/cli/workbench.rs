@@ -753,11 +753,11 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         other => return fail(cx, &crate::service::refusal(&other)),
     };
     let body = native_body(&result);
-    if matches!(cx.output, Output::Text) {
-        let printed = print_scoring_order(cx, &result);
-        if printed != ExitClass::Success.code() {
-            return printed;
-        }
+    if matches!(cx.output, Output::Text)
+        && let Some(observation) =
+            airk_core::workbench_scoring::SearchScoring::from_tool_result(&result)
+    {
+        let _ = writeln!(cx.io.stderr, "{}", scoring_order_text(&observation));
     }
     let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
     let printed = match cx.output {
@@ -806,15 +806,6 @@ fn scoring_fallback(reason: airk_core::workbench_scoring::ReadRefusal) -> String
     }
     let reason = serde_json::to_value(reason).unwrap_or(Value::Null);
     format!("was unavailable ({})", reason.as_str().unwrap_or("runtime"))
-}
-
-fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
-    let Some(observation) = airk_core::workbench_scoring::SearchScoring::from_tool_result(result)
-    else {
-        return ExitClass::Success.code();
-    };
-    let written_line = writeln!(cx.io.stdout, "{}", scoring_order_text(&observation));
-    super::written(cx, written_line)
 }
 
 fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring) -> String {

@@ -257,6 +257,54 @@ fn workbench_read_json_keeps_retry_and_truncation_on_one_line() {
     );
 }
 
+#[test]
+fn workbench_search_scoring_guidance_keeps_stdout_json() {
+    use super::super::{Context, Output};
+    use airk_core::{service::ControlResponse, workbench_scoring::SEARCH_SCORING_META};
+    use serde_json::json;
+
+    let body = json!({"hits": [{"text": "Saved passage"}]});
+    let envelope = json!({
+        "isError": false,
+        "structuredContent": body,
+        "_meta": {(SEARCH_SCORING_META): {
+            "state": "ordinary",
+            "reason": "timed_out",
+            "scope": {"owner": "window", "scope_identity": "ab".repeat(32), "catalog_revision": 1}
+        }}
+    });
+    for (output, expected, guidance) in [
+        (
+            Output::Text,
+            &body,
+            "Showing ordinary order because local scoring missed its deadline (timed_out).
+",
+        ),
+        (Output::Json, &envelope, ""),
+    ] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut streams = Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output,
+            io: &mut streams,
+        };
+        let result = ControlResponse::ToolResult {
+            result: envelope.clone(),
+        };
+        assert_eq!(super::read_response(&mut cx, result), 0);
+        assert_eq!(&serde_json::from_slice::<Value>(&stdout).unwrap(), expected);
+        assert_eq!(stderr, guidance.as_bytes());
+    }
+}
+
 // A native titles-only Activity page does not grant access to its saved body.
 #[test]
 fn workbench_lists_titles_only_activity_and_replays_native_json() {

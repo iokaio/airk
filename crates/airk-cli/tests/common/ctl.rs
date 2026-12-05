@@ -14,6 +14,7 @@
 //! bytes given to `input` (empty otherwise). Every run, including `output`,
 //! happens on its own thread, so a caller inside an async runtime does not
 //! nest airk's own runtime in it.
+use anyhow::Context;
 use std::{
     ffi::{OsStr, OsString},
     io,
@@ -132,6 +133,20 @@ impl Ctl {
     }
     pub fn status(&mut self) -> io::Result<ExitStatus> {
         self.output().map(|output| output.status)
+    }
+    /// Decode a fixture reply and retain both output streams on failure.
+    pub fn decode_json(&self, output: &Output) -> anyhow::Result<serde_json::Value> {
+        serde_json::from_slice(&output.stdout).with_context(|| {
+            format!(
+                "CLI {:?} returned invalid stdout JSON ({})
+stdout={:?}
+stderr={:?}",
+                self.command_line(),
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            )
+        })
     }
     /// As `output`, but give up at `deadline` (the run's thread is left to
     /// finish; nothing is killed).

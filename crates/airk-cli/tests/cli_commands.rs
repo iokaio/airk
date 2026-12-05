@@ -417,7 +417,7 @@ fn headless_read(root: &Path, data: &Path, args: &[&str]) -> Result<Value> {
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    command.decode_json(&output)
 }
 
 /// `init` acknowledges compatibility registration; it cannot create a catalog

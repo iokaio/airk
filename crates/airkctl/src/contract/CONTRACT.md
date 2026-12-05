@@ -839,6 +839,12 @@ Provision, Cancel, Remove and Recover use the current device operations. The
 shared Core schema and semantic cases define the full native responses. The CLI
 preserves their fields and original failure and deadline semantics.
 
+## Workbench search and find-code streams
+
+Text output writes the evidence body as JSON on stdout and reports scored
+order or ordinary-order fallback on stderr. JSON output writes the full
+response envelope, including its scoring metadata, on stdout.
+
 ## Invoke deadline
 
 Invoke and AdminCall use the 125,000 ms transport ceiling. The VS Code
