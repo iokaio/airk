@@ -902,13 +902,18 @@ impl SharedSplitCredit {
         Ok(())
     }
 
-    fn require_only_credit(&self) -> Result<()> {
+    fn require_only_credit(&self, fixture: &Fixture, destination: &str) -> Result<()> {
         self.require_original_record()?;
         let registration = &self.registration;
-        let data = Path::new(&registration.data_root);
-        let quota = airk_store::quota::Quota::open_service(data)?;
+        let data = Path::new(&registration.data_root).canonicalize()?;
+        let owner = fixture.owner.path().canonicalize()?;
+        ensure!(
+            data != owner && data.starts_with(&owner),
+            "plain split quota must belong to this fixture's private data root"
+        );
+        let quota = airk_store::quota::Quota::open_service(&data)?;
         let collection = airk_store::service::collection::Collection::existing(
-            data,
+            &data,
             &registration.root,
             &registration.collection,
         )?;
@@ -921,19 +926,78 @@ impl SharedSplitCredit {
                 && grants[0].capacity() == PREDECESSOR_CURRENT_CREDIT,
             "plain split changed the exact original ordinary credit"
         );
-        let remaining = fs::read_dir(data.join(".quota-1.4/reservations"))?
+        let ledger = data.join(".quota-1.4/reservations");
+        let mut observed = Vec::new();
+        for entry in fs::read_dir(&ledger)?.take(8) {
+            let entry = entry?;
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "lease")
+            {
+                continue;
+            }
+            ensure!(
+                entry.file_type()?.is_file() && entry.metadata()?.len() <= 1024,
+                "invalid regular record in the split fixture"
+            );
+            let record: Value = serde_json::from_slice(&fs::read(&path)?)?;
+            let scope = record["collection"]
+                .as_str()
+                .context("regular record collection")?;
+            ensure!(
+                scope == registration.collection || scope == destination,
+                "regular record belongs to an unrelated collection: {record}"
+            );
+            let lease = match fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path.with_extension("lease"))
+            {
+                Ok(lease) => match lease.try_lock() {
+                    Ok(()) => "unheld",
+                    Err(std::fs::TryLockError::WouldBlock) => "held",
+                    Err(error) => return Err(error.into()),
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => "missing",
+                Err(error) => return Err(error.into()),
+            };
+            observed.push(json!({"file": entry.file_name().to_string_lossy(),
+                "collection":scope,"bytes":record["bytes"],"lease":lease}));
+        }
+        if !observed.is_empty() {
+            eprintln!(
+                "plain split ordinary quota before owner sweep at {}: {observed:?}",
+                data.display()
+            );
+        }
+        // Best-effort usage writers can leave unlocked records for the next
+        // quota-owner observation. That observation must reclaim every dead record.
+        let status = quota.status()?;
+        let remaining = fs::read_dir(&ledger)?
             .take(8)
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<std::io::Result<Vec<_>>>()?;
         ensure!(
-            remaining.is_empty(),
-            "plain split leaked ordinary quota records: {remaining:?}"
+            status.root == data
+                && status.active_reservations == 1
+                && status.reserved_bytes == PREDECESSOR_CURRENT_CREDIT
+                && status
+                    .collections
+                    .get(&registration.collection)
+                    .is_some_and(|quota| quota.reserved_bytes == PREDECESSOR_CURRENT_CREDIT)
+                && remaining.is_empty(),
+            "plain split left excess quota after owner sweep: status={status:?}; records={remaining:?}"
         );
-        let status = quota.status()?;
-        ensure!(
-            status.active_reservations == 1 && status.reserved_bytes == PREDECESSOR_CURRENT_CREDIT,
-            "plain split left extra or missing credit: {status:?}"
-        );
+        if !observed.is_empty() {
+            eprintln!(
+                "plain split ordinary quota after owner sweep at {}: active={}, reserved_bytes={}, regular_records={}",
+                data.display(),
+                status.active_reservations,
+                status.reserved_bytes,
+                remaining.len()
+            );
+        }
         Ok(())
     }
 }
@@ -989,7 +1053,7 @@ pub(crate) async fn retire_completed_destination(
     )
     .await?;
     ordinary
-        .require_only_credit()
+        .require_only_credit(f, &destination.collection)
         .context("verify ordinary credit before destination loss")?;
 
     let logical = Path::new(&destination.data_root)
@@ -1062,7 +1126,7 @@ pub(crate) async fn retire_completed_destination(
     drop(mcp);
     stop_split_service(f, service.take().context("split service after retirement")?).await?;
     ordinary
-        .require_only_credit()
+        .require_only_credit(f, &destination.collection)
         .context("verify ordinary credit after destination retirement")?;
 
     *service = Some(f.start().await?);
@@ -1086,7 +1150,7 @@ pub(crate) async fn retire_completed_destination(
     stop_split_service(f, service.take().context("reopened split service")?).await?;
     require_no_split_funding_parent(&parent)?;
     ordinary
-        .require_only_credit()
+        .require_only_credit(f, &destination.collection)
         .context("verify ordinary credit after reopening")
 }
 
