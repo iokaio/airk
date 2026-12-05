@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canonical case qualification over pinned source and retained output bytes.
 use crate::workbench_records::{Lookup, RecordRepository, RecordScope};
+#[cfg(windows)]
+use airk_core::workbench_records::CASE_BUILD_LIMIT;
 use airk_core::{
     agent_scope::CatalogListing,
     catalog_management::CatalogSource,
@@ -8,8 +10,8 @@ use airk_core::{
     identity::Sha256Digest,
     index_catalog::{IndexDefinition, IndexId, QueryProjectId, SourceRootId, relative_path},
     workbench_records::{
-        AssertionOutcome, CASE_BUILD_LIMIT, CASE_FIXTURE_LIMIT, CASE_OUTPUT_LIMIT, CaseRefusal,
-        CaseSelection, CaseWitness, Observation, SnapshotStatus, TrailEvent, WorkbenchId,
+        AssertionOutcome, CASE_FIXTURE_LIMIT, CASE_OUTPUT_LIMIT, CaseRefusal, CaseSelection,
+        CaseWitness, Observation, SnapshotStatus, TrailEvent, WorkbenchId,
     },
 };
 use airk_ipc::{
@@ -18,11 +20,11 @@ use airk_ipc::{
 };
 use airk_store::service::workbench_records::{CitationUnavailable, DispositionPublication};
 use sha2::{Digest, Sha256};
-use std::{
-    ffi::OsStr,
-    path::{Path, PathBuf},
-};
+#[cfg(windows)]
+use std::path::PathBuf;
+use std::{ffi::OsStr, path::Path};
 
+#[cfg(windows)]
 pub(super) struct CheckedInputs {
     pub build_path: PathBuf,
     pub fixture_path: PathBuf,
@@ -95,6 +97,7 @@ fn scoped_sources<'a>(
     Ok((build_root, fixture_root))
 }
 
+#[cfg(windows)]
 pub(super) fn checked_inputs(
     listing: &CatalogListing,
     resolved: &ResolvedSelection,
