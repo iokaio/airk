@@ -1170,6 +1170,14 @@ The worker branch `prep/native-failures` started at `cc6a1a7dd`. The 103-case Wi
 
 Commit `25acdad4e` reports semantic completion timing from the committed readiness. Security review covers `a49f0ff92` for source-policy authority before legacy disposal, `e6bd3f45a` for model custody, `b3933b020` for plain-owner relocation and integrity, and `d49ea89b8` and `dd45e29b4` for service diagnostic and cleanup fixtures. The unchanged model relocation test passed once the current owner was read under the relocation freeze. Corrupt plain scope and vector settings were refused at their respective stages before publication.
 
-The 113 held cases include 59 combined reads and 26 service-runtime tests. The approved FixtureDiscovery commits had not reached `tylerje/wb-integ` at `4a6b7cbd2`, so the full native run remains pending. The private `wb-native-failures/temp/receipts/WB-NATIVE-FAILURES.md` report records the class counts, exact failures, review boundaries, commands and disk measurements.
+The 113 held cases include 59 combined reads and 26 service-runtime tests. The approved FixtureDiscovery commits had not reached `tylerje/wb-integ` at `4a6b7cbd2`, so the initial worker run left the full native selection pending. The private `wb-native-failures/temp/receipts/WB-NATIVE-FAILURES.md` report records the class counts, exact failures, review boundaries, commands and disk measurements.
 
 The verified Windows account and default owner were `TYAI\tdotn` with SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Rust 1.98.0 used a separate 25.88 GiB Cargo target inside the checkout. No paid calls ran.
+
+### Rebased native validation
+
+The fix stack on integration base `40482d23b` completed the Windows native suite at `3fc0483bba09a2905e927e03a8b8d9224d67a960`. Nextest run `782de8c3-d153-48b7-9a65-96fb3358f633` selected 7,303 tests across 115 binaries. It recorded 7,196 passes, 107 failures and 448 filtered cases. The run preserved the reviewed safety exclusions and the 156 B1 Store exclusions. The 27-case focused integration batch passed, including all 22 agent-config cases. The lifecycle batch passed all six cases before the four approved custody commits landed.
+
+The related CLI integration targets remain with the B seat. The private `wb-native-failures/temp/receipts/WB-NATIVE-FAILURES.md` report records exact B1 identities, the remaining fixture and contract decisions, and the commits for security review. The final Windows shipping graph excluded the I4 fixture feature and its release cfg excluded debug assertions. Repository and whitespace checks passed. Workspace formatting reported drift in 31 files outside the fix-stack diff.
+
+Rust 1.98.0 used the worker-local target and incremental compilation. C: had 938279178240 free bytes before the completed batch and 864360620032 afterward. The largest measured total across preparations and execution was 62193458268 worker bytes. The shell and default owner matched `TYAI\tdotn` and the verified desktop identity. No paid calls ran.
