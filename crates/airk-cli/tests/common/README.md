@@ -11,6 +11,8 @@ exercises scoring, set `AIRK_TEST_I4_GTE_PAYLOAD` to the absolute path of a
 private verified cache. The fixture copies the six catalog files and verifies
 their lengths and SHA-256 fingerprints under
 `program/models/workbench-scoring/gte-reranker-modernbert-base/`.
+The three fallback cases select `GtePayload::Absent` before staging, so the
+fixture's program tree has no GTE payload even when the lane supplies one.
 A test can prepare its catalog or cache there before calling `start`. Use the returned
 service's instance-bound `request` method for I1 operations. For CLI
 comparisons, use the fixture's explicit control directory and the applicable

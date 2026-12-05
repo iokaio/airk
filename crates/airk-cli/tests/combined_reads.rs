@@ -3,6 +3,7 @@
 //! component-format fixture. This is not Genesis or installer qualification.
 mod common;
 use common::{
+    GtePayload,
     ctl::{Ctl, FixtureDiscovery},
     http, read_retry, set_agent_tool,
 };
@@ -1403,10 +1404,38 @@ impl Fixture {
         )
     }
 
+    fn without_gte_payload(dedicated_is_indexed: bool, agent_code: bool) -> Result<Self> {
+        Self::prepare_topology_with_gte(
+            RuntimeTopology {
+                dedicated_is_indexed,
+                count: 3,
+                helper: false,
+                removed_last_parent: None,
+                shared: false,
+                same_source_aliases: false,
+                agent_code,
+            },
+            None,
+            GtePayload::Absent,
+        )
+    }
+
     fn prepare_topology(
         topology: RuntimeTopology,
         installed: Option<(&Path, &Path)>,
     ) -> Result<Self> {
+        Self::prepare_topology_with_gte(topology, installed, GtePayload::FromEnvironment)
+    }
+
+    fn prepare_topology_with_gte(
+        topology: RuntimeTopology,
+        installed: Option<(&Path, &Path)>,
+        gte_payload: GtePayload,
+    ) -> Result<Self> {
+        ensure!(
+            !matches!(gte_payload, GtePayload::Absent) || installed.is_none(),
+            "model-absent fixtures require a fresh private installation"
+        );
         let RuntimeTopology {
             dedicated_is_indexed,
             count,
@@ -1426,13 +1455,32 @@ impl Fixture {
             Some((image, control)) => (image.to_path_buf(), control.to_path_buf()),
             None => (fixture_candidate(&base, helper)?, base.join("control")),
         };
+        #[cfg(unix)]
+        let candidate = if matches!(gte_payload, GtePayload::Absent) {
+            // The scorer resolves models relative to the running image. Copy
+            // only the service into this test's fresh program layout.
+            #[cfg(target_os = "macos")]
+            let runtime = base.join("program/runtime/AIRK.app/Contents/MacOS");
+            #[cfg(not(target_os = "macos"))]
+            let runtime = base.join("program/runtime");
+            fs::create_dir_all(&runtime)?;
+            let image = runtime.join(airk_cli::install_files::main_name());
+            fs::copy(candidate, &image)?;
+            image
+        } else {
+            candidate
+        };
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         let isolated_i4 = if installed.is_none() {
             let client = common::i4_fixture::isolated_client(std::env::var_os(
                 "AIRK_ISOLATED_FIXTURE_CLIENT",
             ))?;
-            let fixture =
-                common::i4_fixture::I4Fixture::prepare_with_service(&base, &candidate, &client)?;
+            let fixture = common::i4_fixture::I4Fixture::prepare_with_service(
+                &base,
+                &candidate,
+                &client,
+                gte_payload,
+            )?;
             if helper {
                 let payload = airk_cli::runtime_pair::payload_root(&candidate)?;
                 let metadata = fs::read(payload.join("airk-runtime.json"))?;
@@ -7520,7 +7568,7 @@ async fn scoring_preserves_ordinary_search_when_the_built_in_model_is_missing() 
         CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
     };
 
-    let fixture = Fixture::new(true)?;
+    let fixture = Fixture::without_gte_payload(true, false)?;
     let predecessor = fixture.control.join("arbiter-v3");
     fs::create_dir(&predecessor)?;
     let settings_path = predecessor.join("configuration.json");
@@ -7599,7 +7647,7 @@ async fn screen_context_scoring_refuses_a_missing_payload_and_honors_opt_out() -
         CONTEXT_KEY, ContextCandidate, ContextScoring, ReadRefusal, Request,
     };
 
-    let fixture = Fixture::new(false)?;
+    let fixture = Fixture::without_gte_payload(false, false)?;
     let _service = fixture.start().await?;
     let request = || ControlMethod::WorkbenchScoring {
         request: Request::ScoreScreenContext {
@@ -10631,7 +10679,7 @@ mod surface_closure {
             workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
         };
 
-        let fixture = Fixture::with_runtime_topology(true, 3, false, None, false, false, true)?;
+        let fixture = Fixture::without_gte_payload(true, true)?;
         seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
         let _service = fixture.start().await?;
         let project = fixture.projects[2];

@@ -1871,3 +1871,13 @@ This was a parity-test scheduling defect. The isolated baseline passed in
 12.804 seconds. The CI override gives this case all Nextest test threads
 while it runs and leaves its full-result assertion and native budgets in
 place. It passed in 14.389 seconds under the two-thread scheduler.
+
+**Missing GTE payload.** Decision 74 ships GTE in the program layout. Each
+negative witness now uses its own program layout with the install-relative
+payload absent. The I4 fixture bypasses environment staging for those
+witnesses. The Unix fixture copies the service into a fresh program layout.
+The original tests still cover ordinary Search, Screen context opt-out and the
+Browser's selected project. With the verified ambient cache supplied, the
+unmodified Windows cases failed in 17.828, 13.744 and 12.961 seconds in that
+order. The corrected cases passed in 8.818, 7.866 and 16.833 seconds.
+All 14 selected `i4_fixture` cases passed with ambient staging available.

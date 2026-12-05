@@ -65,13 +65,19 @@ impl I4Fixture {
     /// `airk` is an explicit local companion, copied without executing it.
     /// Prepare the owned state before start when a test needs a seeded catalog.
     pub fn prepare(parent: &Path, airkctl: &Path) -> Result<Self> {
-        Self::prepare_with_service(parent, Path::new(env!("CARGO_BIN_EXE_airksvc")), airkctl)
+        Self::prepare_with_service(
+            parent,
+            Path::new(env!("CARGO_BIN_EXE_airksvc")),
+            airkctl,
+            super::GtePayload::FromEnvironment,
+        )
     }
 
     pub(crate) fn prepare_with_service(
         parent: &Path,
         service: &Path,
         airkctl: &Path,
+        gte_payload: super::GtePayload,
     ) -> Result<Self> {
         let _parent = OpenedDirectory::open(parent)?;
         let owner = tempfile::tempdir_in(parent)?;
@@ -220,10 +226,18 @@ impl I4Fixture {
             image_hash,
             git_owner: None,
         };
-        if let Some(source) =
-            std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").filter(|value| !value.is_empty())
-        {
-            fixture.stage_gte_model(Path::new(&source))?;
+        match gte_payload {
+            super::GtePayload::FromEnvironment => {
+                if let Some(source) =
+                    std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").filter(|value| !value.is_empty())
+                {
+                    fixture.stage_gte_model(Path::new(&source))?;
+                }
+            }
+            super::GtePayload::Absent => ensure!(
+                !program.join(GTE_INSTALL_DIR).try_exists()?,
+                "model-absent I4 fixture contains a GTE payload"
+            ),
         }
         Ok(fixture)
     }

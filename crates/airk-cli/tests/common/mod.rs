@@ -3,6 +3,12 @@
 //! transports; reviewed fixtures use a real private managed installation and
 //! canonical catalog setup. Neither qualifies release signatures or predecessors.
 #![allow(dead_code)]
+
+pub(crate) enum GtePayload {
+    FromEnvironment,
+    Absent,
+}
+
 pub mod ctl;
 pub mod http;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
