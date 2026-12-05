@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fictional payloads prove packaging boundaries, never native qualification."""
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from scripts.tests import test_package_standalone_linux as fixtures
 
@@ -13,7 +16,7 @@ spec=importlib.util.spec_from_file_location("package_portable_tests",ROOT / "scr
 package=importlib.util.module_from_spec(spec);spec.loader.exec_module(package)
 
 
-def candidate(base, version="1.8.35"):
+def candidate(base, version="1.8.35", *, model_files=None):
     target="x86_64-unknown-linux-gnu"
     runtime=base / "runtime";runtime.mkdir()
     source={"sha256":"1"*64,"files":4}
@@ -23,6 +26,11 @@ def candidate(base, version="1.8.35"):
         (notices / "LICENSE").write_bytes((ROOT / "third_party/models/minilm-LICENSE.txt").read_bytes())
         (notices / "provenance.json").write_bytes((ROOT / "crates/airk-retrieval/src/model_catalog.json").read_bytes())
         package.native.runtime_builder().load_script("license-notices").stage_research_notices(ROOT,runtime / "notices")
+        if model_files is not None:
+            directory = runtime / "models/workbench-scoring/gte-reranker-modernbert-base"
+            directory.mkdir(parents=True)
+            for name, contents in model_files.items():
+                (directory / name).write_bytes(contents)
         fixtures.native_tests.seal_split(runtime,pair,build)
     files,images=package.native.validate_runtime(runtime,version,target,source)
     native=base / "native";native.mkdir();archive=native / f"airk-{version}-{target}.zip"
@@ -56,19 +64,97 @@ class PortablePackage(unittest.TestCase):
                 self.assertIn(b"service setup --portable --program",archive.read("README.txt"))
             self.assertEqual({path.name for path in (base / "first/publish").iterdir()},{first["archive"],package.contract.portable_manifest("1.8.35",original["target"]),"SHA256SUMS"})
 
-    def test_new_portable_shortcut_is_outer_manifest_only(self):
+    def test_current_linux_bundle_binds_model_legal_files_extension_and_modes(self):
+        model_files = {
+            "model_int8.onnx": b"fixture CPU",
+            "tokenizer.json": b"fixture tokenizer",
+            "config.json": b"fixture configuration",
+            "LICENSE-Apache-2.0.txt": b"fixture license",
+            "NOTICE.md": b"fixture attribution",
+        }
+        pins = {name: (len(contents), hashlib.sha256(contents).hexdigest())
+                for name, contents in model_files.items()}
+        builder = package.native.runtime_builder()
+        model = builder.load_script("package-workbench-model")
+        original_load = builder.load_script
+        original_module = package.module
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
-            base=Path(directory);native,original=candidate(base, "1.9.0")
-            result=package.package(native,base / "pack")
-            with zipfile.ZipFile(base / "pack/publish" / result["archive"]) as archive:
-                self.assertIn("rk", result["payload"])
-                self.assertEqual(archive.read("rk"), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" "$@"\n')
-                self.assertEqual((archive.getinfo("rk").external_attr >> 16) & 0o777, 0o755)
-                self.assertNotIn("rk", json.loads(archive.read("payload-inventory.json"))["files"])
-                self.assertEqual(set(original["payload"]),set(json.loads(archive.read("payload-inventory.json"))["files"]))
+            base = Path(directory)
+            extension = base / "airk-1.9.0.vsix"
+            extension.write_bytes(b"verified VSIX fixture")
+            vsix_sha256 = hashlib.sha256(extension.read_bytes()).hexdigest()
+            promoter = mock.Mock()
+            promoter.verified_universal.return_value = (
+                {"pre_release": False, "archive_sha256": vsix_sha256}, extension)
+            with mock.patch.object(model, "read_catalog", return_value=pins), \
+                 mock.patch.object(package.native, "runtime_builder", return_value=builder), \
+                 mock.patch.object(builder, "load_script", side_effect=lambda name: (
+                     model if name == "package-workbench-model" else original_load(name))), \
+                 mock.patch.object(package, "module", side_effect=lambda name, filename: (
+                     promoter if filename == "promote-vsix.py" else original_module(name, filename))):
+                native, original = candidate(base, "1.9.0", model_files=model_files)
+                pack = base / "pack"
+                with self.assertRaisesRegex(ValueError, "require the matching universal VSIX"):
+                    package.package(native, pack)
+                result = package.package(native, pack, vsix_dir=base)
+            self.assertEqual(result["archive"], "airk-1.9.0-x86_64-unknown-linux-gnu-portable.tar.gz")
+            self.assertEqual(result["payload"]["extension/airk-1.9.0.vsix"], vsix_sha256)
+            self.assertEqual(result["payload"]["LICENSE"], original["payload"]["LICENSE"])
+            with tarfile.open(pack / "publish" / result["archive"], "r:gz") as archive:
+                launcher = archive.getmember("rk")
+                self.assertEqual(launcher.mode, 0o755)
+                self.assertEqual(archive.extractfile(launcher).read(), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" "$@"\n')
+                inventory = json.load(archive.extractfile("payload-inventory.json"))
+                self.assertEqual(set(original["payload"]), set(inventory["files"]))
+                self.assertNotIn("rk", inventory["files"])
+                for name, contents in model_files.items():
+                    relative = "models/workbench-scoring/gte-reranker-modernbert-base/" + name
+                    entry = archive.getmember("runtime/" + relative)
+                    self.assertEqual(entry.mode, 0o644)
+                    self.assertEqual(archive.extractfile(entry).read(), contents)
+                    self.assertEqual(inventory["files"][relative],
+                                     {"bytes": len(contents), "sha256": pins[name][1]})
+            with self.assertRaisesRegex(ValueError, "bundled VSIX differs"):
+                package.verify(pack / "publish", original, package.native.sha256(native / "manifest.json"),
+                               vsix_sha256="1" * 64)
+
+    def test_model_catalog_is_required_for_every_native_layout(self):
+        model = package.native.runtime_builder().load_script("package-workbench-model")
+        pins = model.read_catalog()
+        expected = {"model_int8.onnx", "tokenizer.json", "config.json",
+                    "LICENSE-Apache-2.0.txt", "NOTICE.md"}
+        self.assertEqual(set(pins), expected)
+        self.assertEqual(pins["model_int8.onnx"], (150871837,
+                         "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"))
+        self.assertEqual(sum(size for size, _ in pins.values()), 154468767)
+        for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
+            with self.subTest(os_name=os_name):
+                directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"
+                rows = {directory + name: pin for name, pin in pins.items()}
+                hashes = {name: pin[1] for name, pin in rows.items()}
+                size = lambda name: rows[name][0]
+                self.assertEqual(model.verify_inventory(os_name, hashes, size), set(rows))
+                self.assertEqual(package.layouts.layout_names(hashes, os_name), {name: name for name in rows})
+                with self.assertRaisesRegex(ValueError, "Missing built-in Workbench model file.*NOTICE"):
+                    model.verify_inventory(os_name, {path: value for path, value in hashes.items()
+                                                     if path != directory + "NOTICE.md"}, size)
+                with self.assertRaisesRegex(ValueError, "SHA-256 differs.*model_int8"):
+                    model.verify_inventory(os_name, {**hashes, directory + "model_int8.onnx": "0" * 64}, size)
+                with self.assertRaisesRegex(ValueError, "length differs"):
+                    model.verify_inventory(os_name, hashes, lambda name: size(name) + 1)
+                with self.assertRaisesRegex(ValueError, "Unexpected Workbench model payload file"):
+                    model.verify_inventory(os_name, {**hashes, directory + "other.onnx": "0" * 64}, size)
+
+    def test_universal_vsix_refuses_service_model_assets(self):
+        extension = package.module("portable_extension_test", "package-extension.py")
+        self.assertEqual(extension.native_content("runtime-data/arbitrary.onnx", b"onnx", 0),
+                         "service model payload")
+        self.assertEqual(extension.native_content(
+            "models/workbench-scoring/gte-reranker-modernbert-base/tokenizer.json", b"{}", 0),
+            "service model payload")
 
     def test_shortcut_target_literals_and_historical_absence(self):
-        self.assertIsNone(package.shortcuts.portable("1.8.999", "x86_64-pc-windows-msvc"))
+        self.assertIsNone(package.shortcuts.portable("1.8.212", "x86_64-pc-windows-msvc"))
         name,body,executable=package.shortcuts.portable("1.9.0", "x86_64-pc-windows-msvc")
         self.assertEqual(name,"rk.cmd");self.assertFalse(executable)
         self.assertEqual(body,b'@REM SPDX-License-Identifier: Apache-2.0\r\n@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ERRORLEVEL="\r\n"%~dp0runtime\\airk.exe" %*\r\nexit /b %errorlevel%\r\n')

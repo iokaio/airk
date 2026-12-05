@@ -233,8 +233,9 @@ class WindowsInstallerContracts(unittest.TestCase):
         profile = "certificate-profile-name: WritingForgePro"
         self.assertEqual(workflow[uninstaller:build].count(profile), 1)
         self.assertEqual(workflow[installer:record].count(profile), 1)
-        # The native pair and standalone runtime signing steps also use this profile.
-        self.assertEqual(workflow.count(profile), 4)
+        # The native pair and the two Inno Authenticode steps are the complete roster.
+        self.assertEqual(workflow.count(profile), 3)
+        self.assertNotIn("scoring-windows-sign", workflow)
 
     def test_attestations_bind_final_validated_bytes_without_changing_release_asset_inventory(self):
         workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
@@ -253,16 +254,18 @@ class WindowsInstallerContracts(unittest.TestCase):
         verify = names.index("name: Verify complete signed platform set and stage public downloads")
         vsix = names.index("name: Attest the final GitHub-hosted VSIX bytes")
         linux = names.index("name: Attest the final standalone Linux installer bytes")
+        portable = names.index("name: Attest the final portable archives and manifests")
         bundles = names.index("name: Retain the verification bundles separately from the immutable release asset set")
         assets = len(steps) - 1
-        self.assertTrue(verify < vsix < linux < bundles < assets)
+        self.assertTrue(verify < vsix < linux < portable < bundles < assets)
 
         attest = "actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26"
-        self.assertEqual(workflow.count("uses: actions/attest@"), 2)
+        self.assertEqual(workflow.count("uses: actions/attest@"), 3)
         for index, step_id, subject in (
             (vsix, "vsix_attestation", "artifacts/github-release/*.vsix"),
             (linux, "linux_attestation",
              "artifacts/github-release/airk-${{ needs.preflight.outputs.version }}-x86_64-unknown-linux-gnu-installer.tar.gz"),
+            (portable, "portable_attestation", "artifacts/github-release/*-portable.*"),
         ):
             with self.subTest(attestation=step_id):
                 action, inputs = steps[index].split("\n        with:\n", 1)
@@ -281,6 +284,7 @@ class WindowsInstallerContracts(unittest.TestCase):
             "          path: |",
             "            ${{ steps.vsix_attestation.outputs.bundle-path }}",
             "            ${{ steps.linux_attestation.outputs.bundle-path }}",
+            "            ${{ steps.portable_attestation.outputs.bundle-path }}",
             "          if-no-files-found: error",
             "          retention-days: 90",
         ])
