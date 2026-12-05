@@ -316,14 +316,40 @@ async fn missing_storage_reads(f: &Fixture, mcp: &mut McpSession, first_id: u64)
     Ok(())
 }
 
-async fn stop_deletion_service(f: &Fixture, service: &mut Option<OwnedProcess>) -> Result<()> {
+async fn request_deletion_shutdown(f: &Fixture) -> Result<()> {
     let response = airk_cli::service_runtime::request(&f.control, ControlMethod::Shutdown).await?;
     ensure!(
         !matches!(response, ControlResponse::Failure { .. }),
         "owned service shutdown refused: {}",
         serde_json::to_string(&response)?
     );
+    Ok(())
+}
+
+async fn stop_deletion_service(f: &Fixture, service: &mut Option<OwnedProcess>) -> Result<()> {
+    request_deletion_shutdown(f).await?;
     drop(service.take());
+    Ok(())
+}
+
+#[cfg(feature = "local-inference")]
+pub(crate) async fn stop_split_service(f: &Fixture, service: OwnedProcess) -> Result<()> {
+    request_deletion_shutdown(f).await?;
+    #[cfg(windows)]
+    {
+        // Stopping is only acceptance. Let the native owner release ordinary
+        // reservations before the fixture job drains any remaining descendants.
+        let process = service.child.id();
+        let exited = tokio::task::spawn_blocking(move || {
+            airk_process::detached::wait_for_exit(process, airkctl::lifecycle::EXIT)
+        })
+        .await??;
+        ensure!(
+            exited,
+            "plain split fixture service did not exit after shutdown"
+        );
+    }
+    drop(service);
     Ok(())
 }
 
@@ -869,7 +895,7 @@ impl SharedSplitCredit {
 
     pub(crate) fn require_original_record(&self) -> Result<()> {
         ensure!(
-            fs::read(&self.path)? == self.bytes,
+            fs::symlink_metadata(&self.path)?.is_file() && fs::read(&self.path)? == self.bytes,
             "plain split changed the original ordinary grant at {}",
             self.path.display()
         );
@@ -895,11 +921,13 @@ impl SharedSplitCredit {
                 && grants[0].capacity() == PREDECESSOR_CURRENT_CREDIT,
             "plain split changed the exact original ordinary credit"
         );
+        let remaining = fs::read_dir(data.join(".quota-1.4/reservations"))?
+            .take(8)
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
         ensure!(
-            fs::read_dir(data.join(".quota-1.4/reservations"))?
-                .next()
-                .is_none(),
-            "plain split leaked a regular quota reservation"
+            remaining.is_empty(),
+            "plain split leaked ordinary quota records: {remaining:?}"
         );
         let status = quota.status()?;
         ensure!(
@@ -953,8 +981,16 @@ pub(crate) async fn retire_completed_destination(
     let mut mcp = McpSession::start(f)?;
     let token = healthy_deletion_read(f, &mut mcp, 120).await?;
     drop(mcp);
-    stop_deletion_service(f, service).await?;
-    ordinary.require_only_credit()?;
+    stop_split_service(
+        f,
+        service
+            .take()
+            .context("split service before destination loss")?,
+    )
+    .await?;
+    ordinary
+        .require_only_credit()
+        .context("verify ordinary credit before destination loss")?;
 
     let logical = Path::new(&destination.data_root)
         .join("collections-1.4")
@@ -1024,8 +1060,10 @@ pub(crate) async fn retire_completed_destination(
     );
     f.assert_sources_unchanged()?;
     drop(mcp);
-    stop_deletion_service(f, service).await?;
-    ordinary.require_only_credit()?;
+    stop_split_service(f, service.take().context("split service after retirement")?).await?;
+    ordinary
+        .require_only_credit()
+        .context("verify ordinary credit after destination retirement")?;
 
     *service = Some(f.start().await?);
     let mut mcp = McpSession::start(f)?;
@@ -1045,9 +1083,11 @@ pub(crate) async fn retire_completed_destination(
         "retired plain destination worker restarted"
     );
     drop(mcp);
-    stop_deletion_service(f, service).await?;
+    stop_split_service(f, service.take().context("reopened split service")?).await?;
     require_no_split_funding_parent(&parent)?;
-    ordinary.require_only_credit()
+    ordinary
+        .require_only_credit()
+        .context("verify ordinary credit after reopening")
 }
 
 // Same-Project isolation: keep the unavailable index inside the reviewed union.

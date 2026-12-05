@@ -270,7 +270,7 @@ async fn draft_with_readiness_at_root(
     Ok(*draft)
 }
 
-async fn accept(f: &Fixture, draft: &SplitDraft) -> Result<Incarnation> {
+async fn submit_split(f: &Fixture, draft: &SplitDraft) -> Result<Incarnation> {
     // Submit mutation once. Observe immutable exact-key receipt on uncertainty.
     let response = airk_cli::service_runtime::request(
         &f.control,
@@ -288,7 +288,14 @@ async fn accept(f: &Fixture, draft: &SplitDraft) -> Result<Incarnation> {
         "native split apply refused: {}",
         serde_json::to_string(&response)?
     );
-    let operation = draft.request.operation_id()?;
+    draft.request.operation_id()
+}
+
+async fn require_split_acceptance(
+    f: &Fixture,
+    draft: &SplitDraft,
+    operation: Incarnation,
+) -> Result<()> {
     let response = airk_cli::service_runtime::request(
         &f.control,
         ControlMethod::CatalogSplitReceipt {
@@ -302,6 +309,12 @@ async fn accept(f: &Fixture, draft: &SplitDraft) -> Result<Incarnation> {
         if snapshot.receipt.operation_id == operation && snapshot.request == draft.request),
         "exact acceptance receipt missing"
     );
+    Ok(())
+}
+
+async fn accept(f: &Fixture, draft: &SplitDraft) -> Result<Incarnation> {
+    let operation = submit_split(f, draft).await?;
+    require_split_acceptance(f, draft, operation).await?;
     Ok(operation)
 }
 
@@ -491,14 +504,14 @@ struct InterruptedFunding {
 #[cfg(all(windows, feature = "local-inference"))]
 async fn interrupt_plain_funding_acknowledgment(
     f: &Fixture,
-    operation: Incarnation,
+    draft: &SplitDraft,
     service: OwnedProcess,
     mut observer: airk_ipc::endpoint::Listener,
     ordinary: &super::permanent_trim::deleted_source_recovery::SharedSplitCredit,
     deadline: Instant,
 ) -> Result<(OwnedProcess, InterruptedFunding)> {
     use super::permanent_trim::deleted_source_recovery::{
-        require_no_split_funding_parent, split_funding_parent,
+        require_no_split_funding_parent, split_funding_parent, stop_split_service,
     };
     use airk_core::catalog_split::{
         SplitRecoveryAction, SplitRecoveryOutcome, SplitRecoveryRequest,
@@ -507,6 +520,7 @@ async fn interrupt_plain_funding_acknowledgment(
     use airk_store::quota::Quota;
     use std::os::windows::fs::OpenOptionsExt;
 
+    let operation = draft.request.operation_id()?;
     let root = Path::new(&f.registrations[2].data_root);
     let parent = split_funding_parent(root, operation);
     let quota = Quota::open_service(root)?;
@@ -539,6 +553,11 @@ async fn interrupt_plain_funding_acknowledgment(
         completed_turn == Some(true),
         "fixture did not finish the split turn"
     );
+    tokio::time::timeout_at(
+        deadline.into(),
+        require_split_acceptance(f, draft, operation),
+    )
+    .await??;
     let interrupted = tokio::time::timeout_at(deadline.into(), state(f, operation)).await??;
     ensure!(
         interrupted.receipt.stage == SplitStage::Complete
@@ -557,10 +576,10 @@ async fn interrupt_plain_funding_acknowledgment(
     );
     ordinary.require_original_record()?;
 
-    // Drain the private service job before releasing the handle. The actual
-    // quota owner now completes the physical step without updating the catalog,
-    // leaving the same durable gap as a stop between unlink and acknowledgment.
-    drop(service);
+    // Wait for the private owner to stop while the handle still blocks unlink.
+    // The quota owner then completes the physical step without updating the
+    // catalog, leaving the durable gap between unlink and acknowledgment.
+    tokio::time::timeout_at(deadline.into(), stop_split_service(f, service)).await??;
     let registry = ServiceRegistry::open_saved(&f.control)?;
     ensure!(
         registry.catalog_split_status(operation)?.as_ref() == Some(&interrupted)
@@ -1074,7 +1093,13 @@ async fn provider_cutover_with_retirement(
     if let Some(observer) = capture.as_mut() {
         observer.destination(&f, &reviewed)?;
     }
-    let operation = accept(&f, &reviewed).await?;
+    // The registry may reach the gate before another control request can
+    // run. Read the exact acceptance receipt after releasing that turn.
+    let operation = if interrupt_acknowledgment {
+        submit_split(&f, &reviewed).await?
+    } else {
+        accept(&f, &reviewed).await?
+    };
     let deadline = Instant::now() + Duration::from_secs(180);
     #[cfg(windows)]
     let interrupted = if let Some(observer) = observer {
@@ -1082,7 +1107,7 @@ async fn provider_cutover_with_retirement(
             .as_ref()
             .context("missing seeded ordinary credit")?;
         let (reopened, witness) = interrupt_plain_funding_acknowledgment(
-            &f, operation, _service, observer, ordinary, deadline,
+            &f, &reviewed, _service, observer, ordinary, deadline,
         )
         .await?;
         _service = reopened;
