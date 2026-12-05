@@ -1881,3 +1881,65 @@ Browser's selected project. With the verified ambient cache supplied, the
 unmodified Windows cases failed in 17.828, 13.744 and 12.961 seconds in that
 order. The corrected cases passed in 8.818, 7.866 and 16.833 seconds.
 All 14 selected `i4_fixture` cases passed with ambient staging available.
+
+**Split destination.** The isolated baseline failed after 23.737 seconds
+with the exact destination Configure child failed and the split in
+`Building`. The owner-private export returned zero bytes for that child.
+The follow-up failed after 31.807 seconds when Apply returned
+`registry_response_unknown_retry_with_key`. The fixture stopped before it
+observed an acceptance receipt, so the destination failure remains open.
+The two observations and the distinction from the configuration-inspection
+and RequestEpoch failures are in the [Windows native validation table](known-issues.md#windows-native-validation).
+An earlier Admin fixture captured `ignore_control_git_reference` for a
+similarly coded destination failure from inside a linked checkout. The
+current scratch preflight verified that its source fixture had no checkout
+ancestor, and its raw worker error remains unobserved.
+
+The Windows shell, active RDP Explorer and default owner matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The seat used Rust 1.100.1 and its existing `temp/cargo-gte-decision76`
+target with `CARGO_INCREMENTAL=1`. It built the matched CLI and console with
+`cargo build --no-default-features -p airkctl --bin airk --example i4_console --features test-support --locked --offline --timings`
+in 79.154 seconds. The tests and Clippy used the verified static ORT handoff
+and retained MiniLM and GTE inputs. No paid calls or installed-runtime
+operations ran.
+
+- Baseline (`952ca835d42245c729d0f362b5c5d553e227c9d2`), Nextest run
+  `f5c64362-3dfd-4849-a520-fe81b7baadd2`.
+  `cargo nextest run --profile ci --locked --offline --timings --no-fail-fast --retries 0 --no-tests fail --no-default-features -j 1 -p airk-cli --test combined_reads --features airk-cli/local-inference,airk-cli/test-i4-fixture`
+  used an exact-name filter for the five assigned cases. It reported 1 pass,
+  4 failures and 98 skipped in 81.077 seconds, with 327.456 seconds elapsed
+  including the build and input verification.
+- Follow-up, Nextest run `6137d1f5-662b-4b37-8726-890c0e7d3c04`.
+  The same command used `-j 2`, added `--test i4_fixture` and selected that
+  entire binary in addition to the five assigned cases. It reported 18
+  passes, 1 failure and 98 skipped in 56.780 seconds, with 108.462 seconds
+  elapsed including the build and input verification. C: started the batch
+  with 190,699,331,584 free bytes and fell below the 175 GiB floor during the
+  run. The batch completed before the stop attempt took effect. Further
+  Cargo work was unavailable at 186,719,793,152 free bytes.
+- `cargo fmt --all -- --check`, repository and whitespace checks passed.
+  `cargo clippy --locked --offline --timings --no-default-features -p airk-cli --test combined_reads --test i4_fixture --features airk-cli/local-inference,airk-cli/test-i4-fixture -- -D warnings`
+  passed in the 161.741-second checked batch. The seat-written logs and
+  compiler timing paths are under `temp/targeted-failures-receipts/`.
+
+After the free space recovered, Nextest run
+`7930141d-2de3-4212-9baa-3ff4b496fcad` used the same verified inputs and
+Combined Reads command with `-j 4`. Its filter excluded the five assigned
+cases already run and the two cases assigned to other workers. All 85
+remaining selected cases passed (one slow, 18 skipped) in 458.817 seconds.
+The batch took 486.147 seconds and C: had 586,499,325,952 free bytes before
+the batch and 721,677,897,728 afterward. The plain destination cutover,
+cancellation and both shared-root retirement cases passed. The landing
+comparison already recorded the same two semantic destination codes in
+Stack A. The broader run did not select the semantic-ready destination a
+second time.
+
+The follow-up service SHA-256 was
+`b98651c8945ef6137d2409c8bc38acc783adeaacb68d19ba35c2f62d88f575d2`.
+The Combined Reads and I4 test image SHA-256 values were
+`a421443179b202006cce7dea89c8f3a1de562ba43c5fe7bb211b9cf87e3272a8` and
+`f57f0d6d3b7e6aa25a3a01ddc1845bf4bee94cad97b587ae52b8c49949d6bd0b`.
+The checked ownership audit covered 8,326 changed target, temporary and
+Cargo cache entries. AIRK MCP was unavailable in this session. Local source
+and retained receipts supplied the evidence.
