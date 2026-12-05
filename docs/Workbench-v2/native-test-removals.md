@@ -215,3 +215,45 @@ stack. The retired release wrappers, reference generator, model locks,
 manual catalog and origin fixture had no active consumer after that change.
 The independent gte witnesses replace the native smoke tensors. The
 Windows provider builders remain available for their ORT build receipts.
+
+## Python tests for the archived Arbiter research
+
+Decision 72 retired the Arbiter and Focus research implementations. The
+following discovery modules still imported those implementations in the
+Workbench checkout. Use `git show af034101d^:scripts/tests/<module>.py` to
+inspect the original tests alongside the implementation at that revision.
+The current Workbench and its published formats have their own test suites.
+[Decision 72](decisions.md) · [Study data retention](../arbiter/study-data-retention.md)
+
+| Area | Removed modules | Retired boundary |
+| --- | --- | --- |
+| Source admission and review | `test_active_confirmation_groups`, `test_aws_native_source_reads`, `test_repository_premerge_topology` | Retired Arbiter source-admission and topology studies |
+| Compact training and Cutlass | `test_compact_cutlass_bound_reference`, `test_compact_cutlass_cal`, `test_compact_train_batch_reference` | Retired Compact training, calibration and reference runners |
+| ContextBench | `test_contextbench_confirmation_rights`, `test_contextbench_derived_spans`, `test_contextbench_fd_inventory`, `test_contextbench_native_source_reads` | Retired ContextBench fixture admission and source verification |
+| Retained training installations | `test_development_reuse_installation`, `test_grouped_train_reuse` | Retired Arbiter training installation reuse harness |
+| TechQA | `test_techqa_delivered_evidence`, `test_techqa_full_menus`, `test_techqa_menu_exposure`, `test_techqa_menu_freeze`, `test_techqa_native_source_reads`, `test_techqa_normal_visibility`, `test_techqa_predispatch_pilot`, `test_techqa_publisher_judgments`, `test_techqa_stage_arms`, `test_techqa_validation_metadata` | Retired TechQA corpus, publisher, prompt menu and pilot research |
+
+## Bearing hook context
+
+Decisions 9 and 10 removed automatic hook additions and froze the old
+prompt-gated cases. The retired integration targets expected the running
+service to produce those additions and reveal detectors. The former replay
+drivers and test code are available at the last Bearing-compatible revision
+for each study. The public regression source used in this cleanup is
+`ef7557ea4`; use `git show ef7557ea4:<path>` to inspect any removed test.
+The preserved Bearing refs and the public and private study inputs retain
+their original identities. [Decisions 9 and 10](decisions.md) ·
+[Reviewed source inventory](phase0/surface-inventory.md) ·
+[Retirement and surviving coverage](hooks-retirement.md)
+
+| Removed live test identities | Retired behavior | Surviving checks |
+| --- | --- | --- |
+| `bearing_adversarial` cases C1–C10 and N1–N42, plus `harness_expects_only_the_switch_detector`, `harness_waits_for_the_probe_to_confirm`, `harness_probe_wait_fails_at_its_deadline` and `history_commit_references_resolve_to_full_shas` | Prompt-detector selection and positive controls for automatic hook additions. The four harness cases applied only to that suite. | `legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail` checks legacy prompt and hook requests. The explicit session map, covering tests and Related retain their own native admission checks. |
+| `bearing_replay` and its fourteen tests under `tests/bearing/{fixture/history,replay}` | Grading additions in active sessions, including historical source materialization and private study result handling. | The replay and its helper tests remain readable through the preserved revision. Live tests continue to check scoped recording and source custody. |
+| `failure_link_native_replay` and `failure_link_native_replay_proves_a_rebuild_and_rejects_cached_code` | Rendering a test-to-edit link or its shadow trace from an observed test failure. | The remaining receipt tests check typed command outcomes, stale instance refusal, wrong-image refusal and silence for unbound events. |
+
+Decision 72 also removed the Arbiter declaration generator case from
+`test_editor_declarations_are_exact_canonical_bytes_and_checked` and the
+Focus-only `test_focus_requires_explicit_private_source` and
+`test_focus_refuses_tracked_output_before_input_reads`. The I3 declaration
+case continues to verify current alias bytes, tampering and missing output.

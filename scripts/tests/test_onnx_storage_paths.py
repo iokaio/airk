@@ -17,16 +17,6 @@ class StoragePaths(unittest.TestCase):
             spec.loader.exec_module(module)
             return module
 
-    def test_focus_requires_explicit_private_source(self):
-        m=self.load(BASE/'normalize_focus_artifact.py')
-        with patch.object(sys,'argv',['worker','--source',str(BASE),'--output',str(ROOT/'artifacts/nonexistent-storage-output')]):
-            with self.assertRaisesRegex(ValueError,'Explicit private source'):m.main()
-
-    def test_focus_refuses_tracked_output_before_input_reads(self):
-        m=self.load(BASE/'normalize_focus_artifact.py')
-        with patch.object(sys,'argv',['worker','--source',str(ROOT/'artifacts/input'),'--output',str(BASE/'forbidden')]), patch.object(Path,'read_bytes',side_effect=AssertionError('read before admission')):
-            with self.assertRaisesRegex(ValueError,'Fresh private output'):m.main()
-
     def test_context_binds_only_maintained_source(self):
         m=self.load(ROOT/'scripts/arbiter/export/qwen/qwen3-challengers-r1/context-weight8-r3/quantize_context.py')
         expected=BASE/'storage_normalizer.py'

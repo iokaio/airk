@@ -99,22 +99,22 @@ class Render(unittest.TestCase):
         self.assertEqual(TYPES.main(["i3", "--check"]), 0)
 
     def test_editor_declarations_are_exact_canonical_bytes_and_checked(self):
-        for contract in ("i3", "arbiter"):
-            with self.subTest(contract=contract), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                schema = root / "fixture.schema.json"
-                schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
-                    "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}}}), encoding="utf-8")
-                with mock.patch.dict(TYPES.CONTRACTS, {contract: schema}), mock.patch.object(TYPES, "ROOT", root):
-                    self.assertEqual(TYPES.main([contract, "--write"]), 0)
-                    canonical = root / "fixture.ts"
-                    alias = root / f"packages/vscode/src/generated/{contract}.d.ts"
-                    self.assertEqual(alias.read_bytes(), canonical.read_bytes())
-                    self.assertEqual(TYPES.main([contract, "--check"]), 0)
-                    alias.write_bytes(alias.read_bytes() + b"\n")
-                    self.assertEqual(TYPES.main([contract, "--check"]), 1)
-                    alias.unlink()
-                    self.assertEqual(TYPES.main([contract, "--check"]), 1)
+        contract = "i3"
+        with self.subTest(contract=contract), tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            schema = root / "fixture.schema.json"
+            schema.write_text(json.dumps({"title": "fixture", contract + "_contract": 1,
+                "$defs": {"A": {"type": "array", "items": {"type": ["string", "null"]}}}}), encoding="utf-8")
+            with mock.patch.dict(TYPES.CONTRACTS, {contract: schema}), mock.patch.object(TYPES, "ROOT", root):
+                self.assertEqual(TYPES.main([contract, "--write"]), 0)
+                canonical = root / "fixture.ts"
+                alias = root / f"packages/vscode/src/generated/{contract}.d.ts"
+                self.assertEqual(alias.read_bytes(), canonical.read_bytes())
+                self.assertEqual(TYPES.main([contract, "--check"]), 0)
+                alias.write_bytes(alias.read_bytes() + b"\n")
+                self.assertEqual(TYPES.main([contract, "--check"]), 1)
+                alias.unlink()
+                self.assertEqual(TYPES.main([contract, "--check"]), 1)
 
     def test_declaration_guard_refuses_runtime_even_inside_documentation_escape(self):
         valid = '/* doc */ export const I3_CONTRACT = 1; export type A = { x?: Array<string | null>; };'

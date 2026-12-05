@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Bearing replay
 
+The commands below apply to a preserved Bearing checkout, where hook additions were active. Workbench retired the live replay targets under decisions 9 and 10. The scenario inputs in this directory remain available.
+
 The `bearing_replay` integration test sends neutral hook events over the control
 transport to a private AIRK service. The installed fixture, indexing command,
 and service are the ones used by the hook integration tests. Replay grades

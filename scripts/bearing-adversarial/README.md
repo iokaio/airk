@@ -1,5 +1,7 @@
 # Bearing adversarial scenario generators
 
+Run these generators and suite commands from a preserved Bearing checkout. Workbench retains the public scenarios as study inputs and no longer runs the injection suite.
+
 These scripts write the Phase 6A scenario files in `crates/airk-service/src/service_runtime/agent_hooks/adversarial/scenarios/`. The TOML files are the maintained data, reviewed and committed. The scripts are how the part A files were produced, kept so a file can be regenerated after a change without hand-escaping file trees.
 
 - **Inputs:** none. Each script holds synthetic trees that reproduce the failure scenarios in the deep-review reports, with no evaluation-repository content.
