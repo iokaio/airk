@@ -5,7 +5,7 @@ use airk_core::{
     graph_storage::{GraphHead, GraphRecordReader, GraphScope, PreparedGraphDelta},
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
-use airk_retrieval::vector::mutable::{self, MutableDiskIndex, SearchLimits};
+use airk_retrieval::vector::mutable::{self, MutableDiskIndex};
 use airk_store::{
     FileStore,
     current::lexical::LexicalManifest,
@@ -17,7 +17,7 @@ use airk_store::{
 };
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
 const DIMENSIONS: usize = 8;
 const CAPACITY: u64 = 16 * 1024 * 1024;
@@ -49,21 +49,6 @@ fn vector(id: u32) -> Vec<f32> {
     }
     vector
 }
-fn neighbors(query: &[f32], ids: impl Iterator<Item = u32>) -> Vec<u32> {
-    let mut distances: Vec<_> = ids
-        .map(|id| {
-            let distance = query
-                .iter()
-                .zip(vector(id))
-                .map(|(a, b)| (a - b) * (a - b))
-                .sum::<f32>();
-            (id, distance)
-        })
-        .collect();
-    distances.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
-    distances.into_iter().map(|(id, _)| id).collect()
-}
-
 struct Fixture {
     _directory: tempfile::TempDir,
     quota: Quota,
@@ -511,148 +496,26 @@ fn restart_verifies_captured_fts_before_replay_or_prepared_abort() -> Result<()>
 }
 
 #[test]
-fn real_diskann_reopens_appends_and_changes_one_record_without_copying_the_graph() -> Result<()> {
+fn current_reader_refuses_the_legacy_graph_store_without_modifying_it() -> Result<()> {
     let fixture = Fixture::new()?;
-    let first = fixture.populate(96)?;
-    assert_eq!(first.lexical_sequence, 0);
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, first);
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    for id in 97..=106 {
-        assert_eq!(graph.insert(key(id), &vector(id))?, id);
-    }
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let second = fixture.publish(&head, &sealed)?;
-    assert_eq!(second.lexical_sequence, 0);
-    drop(sealed);
-    drop(_reservation);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(read.require_token(&first.token()?).is_err());
-    for id in 1..=106 {
-        assert_eq!(read.read(id)?.embedding_key, Some(key(id)));
-    }
-    let graph = MutableDiskIndex::open(read.clone(), DIMENSIONS, pipeline())?;
-    for id in [3, 27, 74] {
-        let query = vector(id);
-        let wanted: BTreeSet<_> = neighbors(&query, 1..=106).into_iter().take(10).collect();
-        let found = graph.search(&query, 10)?;
-        assert!(!found.partial);
-        assert!(
-            found
-                .hits
-                .iter()
-                .filter(|(id, _)| wanted.contains(id))
-                .count()
-                >= 9
-        );
-    }
-    let partial = graph.search_with_limits(
-        &vector(3),
-        10,
-        SearchLimits {
-            record_reads: 3,
-            candidates: 64,
-        },
-    )?;
-    assert!(partial.partial && partial.record_reads <= 3);
-    drop(graph);
-    drop(read);
+    let legacy = fixture.store.directory().join("current.sqlite3");
+    let owner = fixture.store.directory().join("current-owner.json");
+    let original_db = std::fs::read(&legacy)?;
+    let original_owner = std::fs::read(&owner)?;
+    let quota = fixture.quota.status()?.reserved_bytes;
 
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, second);
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    graph.set_live(3, key(3), false)?;
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    assert_eq!(sealed.descriptor().record_count, 1);
-    assert_eq!(sealed.descriptor().node_count, 33);
-    assert_eq!(sealed.descriptor().target.allocated_count, 107);
-    assert_eq!(sealed.descriptor().target.live_nodes, 105);
-    fixture.publish(&head, &sealed)?;
-    let read = fixture.store.current_read(&fixture.scope)?;
-    let graph = MutableDiskIndex::open(read, DIMENSIONS, pipeline())?;
-    assert!(
-        graph
-            .search(&vector(3), 10)?
-            .hits
-            .iter()
-            .all(|(id, _)| *id != 3)
-    );
-    Ok(())
-}
-
-#[test]
-fn captured_diskann_afterimages_recover_after_private_state_is_gone() -> Result<()> {
-    let fixture = Fixture::new()?;
-    fixture.populate(96)?;
-    let (reservation, head, overlay) = fixture.candidate()?;
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    for id in 97..=106 {
-        assert_eq!(graph.insert(key(id), &vector(id))?, id);
+    for _ in 0..2 {
+        let error = fixture
+            .store
+            .current_read(&fixture.scope)
+            .err()
+            .context("the old DiskANN store was exposed as a current snapshot")?;
+        assert!(error.is::<airk_store::index::IncompatibleIndex>());
+        assert!(!fixture.store.plain_index_present()?);
+        assert_eq!(std::fs::read(&legacy)?, original_db);
+        assert_eq!(std::fs::read(&owner)?, original_owner);
+        assert_eq!(fixture.quota.status()?.reserved_bytes, quota);
     }
-    let query = vector(3);
-    let dead: BTreeSet<_> = neighbors(&query, 1..=106).into_iter().take(80).collect();
-    for &id in &dead {
-        graph.set_live(id, key(id), false)?;
-    }
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let expected_graph = sealed.descriptor().target.clone();
-    let pending = fixture.prepare(&head, &sealed)?;
-    drop(sealed);
-    drop(reservation);
-    assert_eq!(fixture.store.current_read(&fixture.scope)?.head(), &head);
-    {
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        current.mark_applying(&pending)?;
-    }
-    assert!(fixture.store.current_read(&fixture.scope).is_err());
-    // Reopen with no private candidate or DiskANN writer. Recovery copies exactly
-    // the captured afterimages; a second attempt cannot allocate duplicate IDs.
-    {
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        let recovered = current.pending()?.context("lost prepared graph")?;
-        assert_eq!(recovered, pending);
-        current.mark_applying(&recovered)?;
-        current.commit(&recovered, recovered.target.lexical_commit)?;
-        assert!(current.pending()?.is_none());
-        assert!(
-            current
-                .commit(&recovered, recovered.target.lexical_commit)
-                .is_err()
-        );
-    }
-    assert_eq!(fixture.quota.status()?.reserved_bytes, 0);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.head().graph_head, expected_graph);
-    let graph = MutableDiskIndex::open(read.clone(), DIMENSIONS, pipeline())?;
-    let found = graph.search(&query, 10)?;
-    ensure!(
-        !found.partial && found.hits.len() == 10 && found.passes > 1,
-        "live refill failed: {found:?}"
-    );
-    assert!(found.hits.iter().all(|(id, _)| !dead.contains(id)));
-    drop(graph);
-    drop(read);
-
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    let mut graph = MutableDiskIndex::open_overlay(overlay.clone(), DIMENSIONS, pipeline())?;
-    graph.set_live(3, key(3), true)?;
-    drop(graph);
-    fixture.publish(&head, &Fixture::seal(overlay)?)?;
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.counts()?.allocated_count, 107);
-    let graph = MutableDiskIndex::open(read, DIMENSIONS, pipeline())?;
-    assert_eq!(graph.search(&query, 1)?.hits[0].0, 3);
     Ok(())
 }
 
