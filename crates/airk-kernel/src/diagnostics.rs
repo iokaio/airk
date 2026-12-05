@@ -27,6 +27,43 @@ pub fn private_native_name_boundary_detail(
         .private_open_detail()
 }
 
+/// Stable public outcome for a sweep that failed after publication.
+pub const INDEX_MAINTENANCE_ERROR_CODE: &str = "current_object_cleanup_failed";
+
+type PrivateMaintenanceLog = std::rc::Rc<dyn Fn(&anyhow::Error)>;
+thread_local! {
+    static PRIVATE_MAINTENANCE_LOG: std::cell::RefCell<Option<PrivateMaintenanceLog>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct MaintenanceLogScope(Option<PrivateMaintenanceLog>);
+
+impl Drop for MaintenanceLogScope {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let _ = PRIVATE_MAINTENANCE_LOG.try_with(|slot| slot.replace(previous));
+    }
+}
+
+/// Bind the owner-private diagnostic sink for a synchronous index operation.
+/// The sink observes raw causes only. It does not affect the operation result.
+pub fn with_private_index_maintenance_log<T>(
+    log: impl Fn(&anyhow::Error) + 'static,
+    work: impl FnOnce() -> T,
+) -> T {
+    let _scope = MaintenanceLogScope(
+        PRIVATE_MAINTENANCE_LOG.with(|slot| slot.replace(Some(std::rc::Rc::new(log)))),
+    );
+    work()
+}
+
+pub(crate) fn index_maintenance_error(error: anyhow::Error) -> String {
+    if let Some(log) = PRIVATE_MAINTENANCE_LOG.with(|slot| slot.borrow().clone()) {
+        log(&error);
+    }
+    INDEX_MAINTENANCE_ERROR_CODE.to_owned()
+}
+
 pub fn indexing_failure_code(error: &anyhow::Error) -> Option<String> {
     let cause = airk_store::diagnostics::failure_code(error).or_else(|| {
         if error.is::<airk_store::blobs::MissingRetainedObject>() {

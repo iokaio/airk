@@ -171,13 +171,14 @@ pub struct IndexReport {
     /// Elapsed from index admission until committed lexical/fact evidence is readable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_ready_us: Option<u64>,
-    /// Elapsed until selected semantic work is fully committed in this invocation.
+    /// Elapsed to semantic readiness observed for this report's committed publication.
+    /// Disabled or incomplete semantics have no completion timestamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fully_ready_us: Option<u64>,
     /// Changed-path work from the current runtime; logical counts, not physical I/O.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<CurrentIndexWork>,
-    /// Cleanup failure after a successful publication does not undo that publication.
+    /// Content-free cleanup outcome code after a successful publication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance_error: Option<String>,
     /// Selection warnings do not imply that an eligible file was skipped.

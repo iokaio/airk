@@ -2,7 +2,9 @@
 //! Durable source-bound semantic work for the current index.
 use super::{CurrentUpdater, SemanticUpdate};
 use crate::Kernel;
-use airk_core::readiness::{DefaultSearchPolicy, SemanticReadiness, SemanticState};
+use airk_core::readiness::{
+    DefaultSearchPolicy, DiscoveryReadiness, SemanticReadiness, SemanticState,
+};
 use airk_core::{Snapshot, identity::Sha256Digest, vector_selection::VectorSelectionPolicy};
 use airk_retrieval::model::{EmbeddingCacheContext, EmbeddingCacheStats, EmbeddingModel};
 use airk_store::{
@@ -20,16 +22,68 @@ use std::collections::BTreeMap;
 const KEY: &str = "semantic-work";
 const POLICY_KEY: &str = "semantic-policy";
 
+#[derive(Debug)]
 pub(super) struct DrainOutcome {
     generation: Option<u64>,
-    maintenance_error: Option<String>,
+    pub(super) publication: Option<PublicationReadiness>,
+    pub(super) maintenance_error: Option<String>,
     yield_to_source: bool,
+}
+
+/// A single committed publication sampled while its writer still owns it.
+#[derive(Debug)]
+pub(super) struct PublicationReadiness {
+    pub(super) token: airk_store::current::CurrentToken,
+    vectors: u64,
+    vector_eligible: u64,
+    vector_excluded: u64,
+    semantic: SemanticReadiness,
+    discovery: DiscoveryReadiness,
+    observed: std::time::Instant,
+}
+
+impl PublicationReadiness {
+    pub(super) fn read(read: &PlainRead, store: &FileStore) -> Result<Self> {
+        let counts = read
+            .collection_state()?
+            .context("current configuration missing")?
+            .counts;
+        Ok(Self {
+            token: read.token(),
+            vectors: read.reader().vector_setup()?.map_or(0, |(_, _, rows)| rows),
+            vector_eligible: counts.vector_eligible,
+            vector_excluded: counts.vector_excluded,
+            semantic: plain_readiness(read, store)?,
+            discovery: super::progress::plain_readiness(read)?,
+            observed: std::time::Instant::now(),
+        })
+    }
+
+    pub(super) fn report(self, report: &mut airk_ingest::IndexReport, started: std::time::Instant) {
+        report.generation = self.token.sequence;
+        report.indexed_vectors = Some(self.vectors);
+        report.vector_eligible_artifacts = self.vector_eligible;
+        report.vector_excluded_artifacts = self.vector_excluded;
+        report.fully_ready_us = (self.semantic.state == SemanticState::Ready).then(|| {
+            u64::try_from(self.observed.duration_since(started).as_micros()).unwrap_or(u64::MAX)
+        });
+        report.semantic_readiness = Some(self.semantic);
+        report.discovery_readiness = Some(self.discovery);
+    }
+}
+
+/// The outcome is independent of a later status read, including when no
+/// semantic work was queued for the replacement.
+pub struct SemanticReplacement {
+    pub revision: Option<airk_core::identity::RevisionToken>,
+    pub maintenance_error: Option<String>,
 }
 
 /// Keep model loading and inference under the same admitted resource lease.
 pub(super) struct DrainAdmission<'a> {
     pub(super) execution: &'a crate::execution::ExecutionLease,
     pub(super) deadline: Option<std::time::Instant>,
+    pub(super) expected_publication: Option<airk_store::current::CurrentToken>,
 }
 
 pub(crate) fn now_unix_ms() -> Result<u64> {
@@ -527,7 +581,7 @@ impl Kernel {
     /// Replace obsolete semantic state using retained source evidence. This is
     /// one publication: text/facts survive; the old graph and embedding cache
     /// are retired together before any new vectors are admitted.
-    pub fn upgrade_service_semantics(&self) -> Result<bool> {
+    pub fn upgrade_service_semantics(&self) -> Result<SemanticReplacement> {
         self.source_policy_for_work()?;
         ensure!(
             self.is_service_collection(),
@@ -542,10 +596,13 @@ impl Kernel {
         self.replace_semantic_state()
     }
 
-    fn replace_semantic_state(&self) -> Result<bool> {
+    fn replace_semantic_state(&self) -> Result<SemanticReplacement> {
         let enabled = self.vectors_enabled()?;
         let Some(scope) = self.current_scope()? else {
-            return Ok(false);
+            return Ok(SemanticReplacement {
+                revision: None,
+                maintenance_error: None,
+            });
         };
         let quota = self.collection_quota()?;
         super::recover_current(&self.store, &quota, &scope)?;
@@ -557,7 +614,10 @@ impl Kernel {
             .configuration;
         let objects = self.configured_model_objects(false)?;
         if configuration.model == objects {
-            return Ok(true);
+            return Ok(SemanticReplacement {
+                revision: Some(super::runtime::revision(read.token()?)),
+                maintenance_error: None,
+            });
         }
         let snapshot = self.current_scan_projection(&read)?;
         let selection = self.vector_selection()?;
@@ -658,7 +718,7 @@ impl Kernel {
             .into_values()
             .map(|artifact| ArtifactChange::Upsert(Box::new(CapturedInput::new(artifact))))
             .collect();
-        CurrentUpdater {
+        let result = CurrentUpdater {
             store: &self.store,
             quota: &quota,
             scope: &scope,
@@ -667,7 +727,10 @@ impl Kernel {
             configuration: Some(&configuration),
         }
         .apply_with_resources(&changes, semantic, &resources)?;
-        Ok(true)
+        Ok(SemanticReplacement {
+            revision: Some(super::runtime::revision(result.commit.token)),
+            maintenance_error: result.commit.maintenance_error,
+        })
     }
 
     /// Queue every eligible retained extraction without scanning live sources or
@@ -881,7 +944,7 @@ impl Kernel {
         max_batches: usize,
         current_work: Option<&mut airk_ingest::CurrentIndexWork>,
         admission: DrainAdmission<'_>,
-    ) -> Result<Option<u64>> {
+    ) -> Result<DrainOutcome> {
         let _stage = airk_core::stage_timing::scope("index.drain");
         match self.drain_current_enrichment(
             model,
@@ -891,7 +954,7 @@ impl Kernel {
             current_work,
             admission,
         ) {
-            Ok(result) => Ok(result.generation),
+            Ok(result) => Ok(result),
             Err(error) => Err(self.semantic_failure(error)),
         }
     }
@@ -953,8 +1016,10 @@ impl Kernel {
             DrainAdmission {
                 execution: &execution,
                 deadline: None,
+                expected_publication: None,
             },
         )
+        .map(|result| result.generation)
     }
 
     #[cfg(test)]
@@ -1036,11 +1101,20 @@ impl Kernel {
                 DrainAdmission {
                     execution: &execution,
                     deadline: budget.map(|duration| started + duration),
+                    expected_publication: None,
                 },
             )
             .map_err(|error| self.semantic_failure(error))?;
-        let read = self.store.current_read(&scope)?;
-        let mut report = self.semantic_report(&read, &stats, started)?;
+        let mut report = airk_ingest::IndexReport {
+            collection: self.collection.clone(),
+            publish_us: u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX),
+            ..Default::default()
+        };
+        result
+            .publication
+            .context("semantic drain publication missing")?
+            .report(&mut report, started);
+        super::indexing::record_embedding_stats(&mut report, &stats);
         report.yield_to_source = result.yield_to_source
             || (self.service_collection.is_none()
                 && airk_store::scheduler::Queue::new(&self.data_root)
@@ -1073,6 +1147,10 @@ impl Kernel {
             ..Default::default()
         };
         report.discovery_readiness = Some(super::progress::readiness(read, &self.store)?);
+        if let Some(state) = read.collection_state()? {
+            report.vector_eligible_artifacts = state.counts.vector_eligible;
+            report.vector_excluded_artifacts = state.counts.vector_excluded;
+        }
         super::indexing::record_embedding_stats(&mut report, stats);
         Ok(report)
     }
@@ -1091,6 +1169,16 @@ impl Kernel {
         use airk_store::index::{VectorBatch, VectorSetup};
         let scope = self.current_scope()?.context("workspace is not indexed")?;
         let lock = self.store.lock()?;
+        if let Some(expected) = admission.expected_publication
+            && self.store.plain_read()?.token() != expected
+        {
+            return Ok(DrainOutcome {
+                generation: None,
+                publication: None,
+                maintenance_error: None,
+                yield_to_source: false,
+            });
+        }
         let quota = self.collection_quota()?;
         let mut writer = self.store.plain_writer(&lock)?;
         let descriptor = model.cache_descriptor()?;
@@ -1285,16 +1373,18 @@ impl Kernel {
             });
         }
         drop(writer);
+        let publication = PublicationReadiness::read(&self.store.plain_read()?, &self.store)?;
         let maintenance_error = if reclaim_at_boundary {
             self.store
                 .reclaim_current_objects(&lock, &scope)
                 .err()
-                .map(|error| format!("current object cleanup: {error:#}"))
+                .map(crate::diagnostics::index_maintenance_error)
         } else {
             None
         };
         Ok(DrainOutcome {
             generation,
+            publication: Some(publication),
             maintenance_error,
             yield_to_source,
         })

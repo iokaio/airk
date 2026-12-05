@@ -221,13 +221,9 @@ fn failed_model_cleanup_is_reported_after_successful_publication() -> Result<()>
 
     model(data.path(), "new metadata", false)?;
     let report = kernel.index()?;
-    assert!(
-        report.maintenance_error.as_deref().is_some_and(|message| {
-            message.contains("current model cleanup")
-                && message.contains("nonregular current object")
-        }),
-        "{:?}",
-        report.maintenance_error
+    assert_eq!(
+        report.maintenance_error.as_deref(),
+        Some("current_object_cleanup_failed")
     );
     let (published, model) = active(&store)?;
     assert_eq!(report.generation, published.generation);

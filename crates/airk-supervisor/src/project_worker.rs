@@ -725,16 +725,9 @@ fn execute(
         JobKind::ModelSetup => {
             // Upgrade existing semantic state from retained evidence without a
             // source rescan. Disabled projects retire vectors and stay text-only.
-            let retained = kernel.upgrade_service_semantics()?;
+            let replacement = kernel.upgrade_service_semantics()?;
             return Ok(JobOutcome::Succeeded {
-                revision: if retained {
-                    kernel
-                        .status()?
-                        .publication
-                        .map(|publication| publication.token)
-                } else {
-                    None
-                },
+                revision: replacement.revision,
             });
         }
         JobKind::Verify => unreachable!("service Verify owns its durable continuation"),
@@ -1429,7 +1422,21 @@ pub(crate) async fn serve(
                                 std::thread::yield_now();
                             }
                         }
-                        let outcome = execute(&kernel, kind, job.id)?;
+                        let warned = std::rc::Rc::new(std::cell::Cell::new(false));
+                        let diagnostic_warned = warned.clone();
+                        let diagnostic_root = init.runtime.clone();
+                        let outcome = airk_kernel::diagnostics::with_private_index_maintenance_log(
+                            move |error| {
+                                diagnostic_warned.set(true);
+                                let _ = airk_host::service_logs::record_service_error(
+                                    &diagnostic_root,
+                                    "index_maintenance",
+                                    airk_kernel::diagnostics::INDEX_MAINTENANCE_ERROR_CODE,
+                                    error,
+                                );
+                            },
+                            || execute(&kernel, kind, job.id),
+                        )?;
                         // Successful changes refresh console metadata while this exact job
                         // still owns its fenced lease. Refreshing the UI must not require
                         // a second Inspect job to see new counts or semantic readiness.
@@ -1472,7 +1479,8 @@ pub(crate) async fn serve(
                         airk_kernel::service_execution::progress_phase(
                             airk_core::service_progress::WorkPhase::Retiring,
                         );
-                        let (maintenance, maintenance_detail) = observe_maintenance(&kernel)?;
+                        let (mut maintenance, maintenance_detail) = observe_maintenance(&kernel)?;
+                        maintenance.failed |= warned.get();
                         let _ = registry.record_maintenance(&job_lease, &maintenance);
                         let failed = kind == JobKind::Maintain && maintenance.failed;
                         if failed {

@@ -80,9 +80,11 @@ bounded `helper_unavailable` receipt with `retryable: false`; they never authori
 automatic replay. Reads and status do not start enrichment or add a health probe.
 The panel's vector opt-out still selects lexical search and preserves requested
 Default without calling it an outage. `IndexReport.first_ready_us` measures the
-base publication; `fully_ready_us` is present only when semantic work completes
-in that invocation. Readiness timestamps around publication are wall-clock
-observations, not precise gate timing. P6c qualification is tracked in the
+base publication. `fully_ready_us` refers to the same committed publication
+as the report's generation. The writer samples readiness and elapsed time
+for that publication before releasing its lock. A drain started after a
+different writer advances the generation keeps the base observation.
+Disabled semantics have no semantic completion timestamp. P6c qualification is tracked in the
 [implementation ledger](research/implementation-v190.md).
 
 Scheduled cold scans and compatible updates can commit exact source, fact and lexical evidence in bounded batches before traversal finishes. `discovery_readiness` in status and search gives a scan epoch, processed and committed artifact counts, and `pending`, `partial`, `ready` or `failed` state. The total remains unknown until the scan completes and validates its inventory. Search sets `truncated` while discovery is incomplete: a missing result cannot establish that the source is absent. The `require_complete` default policy waits for both discovery and semantic readiness. Each batch advances the current token, and earlier committed batches remain readable after a failed scan. A later complete scan reconciles the inventory before removing absent paths. This progressive path applies to scheduled non-full scans with compatible configuration, including populated collections and interrupted scans. Full rebuilds and configuration changes publish their source inventory at completion.

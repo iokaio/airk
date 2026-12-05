@@ -18,6 +18,11 @@ indexing and both worker execution paths, then restore the original bytes.
 They check the exact public code and private cause, preserved source bytes,
 and unchanged committed publication.
 
+A post-publication object sweep can fail after the index or semantic job has
+committed. That job retains its successful outcome and reported revision.
+The maintenance observation records the failure and the private diagnostic
+ring receives the raw cause under `current_object_cleanup_failed`.
+
 ### Change log
 
 The plain base pass in `3f3baa75a` removed the early semantic preflight.

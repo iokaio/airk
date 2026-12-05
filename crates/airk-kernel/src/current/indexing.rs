@@ -7,7 +7,7 @@
 //! per file. A file whose stored record is unchanged needs no work.
 use super::{CurrentUpdater, enrichment, progress, update::PlainOptions, update::PlainPayloads};
 use crate::Kernel;
-use airk_core::{Artifact, identity::Incarnation, readiness::SemanticState};
+use airk_core::{Artifact, identity::Incarnation};
 use airk_retrieval::model::{EmbeddingCacheStats, EmbeddingModel};
 use airk_store::{
     WriterLock,
@@ -998,11 +998,14 @@ impl Kernel {
         });
         report.maintenance_error = progressive.maintenance_error.take();
         drop(progressive);
+        let publication =
+            enrichment::PublicationReadiness::read(&self.store.plain_read()?, &self.store)?;
+        let base_token = publication.token;
+        publication.report(&mut report, index_started);
         drop(writer);
         drop(reservation);
-        if !defer_completion
-            && let Some(model) = &model
-            && let Some(generation) = self.drain_with_failure_record(
+        if !defer_completion && let Some(model) = &model {
+            let outcome = self.drain_with_failure_record(
                 model,
                 &selection,
                 &mut stats,
@@ -1011,23 +1014,16 @@ impl Kernel {
                 super::enrichment::DrainAdmission {
                     execution: &execution_lease,
                     deadline: None,
+                    expected_publication: Some(base_token),
                 },
-            )?
-        {
-            report.generation = generation;
+            )?;
+            if let Some(publication) = outcome.publication {
+                publication.report(&mut report, index_started);
+            }
+            report.maintenance_error = report.maintenance_error.or(outcome.maintenance_error);
         }
         report.publish_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
         record_embedding_stats(&mut report, &stats);
-        let read = self.store.plain_read()?;
-        let semantic_readiness = enrichment::plain_readiness(&read, &self.store)?;
-        report.fully_ready_us = matches!(
-            semantic_readiness.state,
-            SemanticState::Ready | SemanticState::Disabled
-        )
-        .then(|| u64::try_from(index_started.elapsed().as_micros()).unwrap_or(u64::MAX));
-        report.semantic_readiness = Some(semantic_readiness);
-        report.discovery_readiness = Some(progress::plain_readiness(&read)?);
-        report.indexed_vectors = Some(read.reader().vector_setup()?.map_or(0, |(_, _, rows)| rows));
         Ok(report)
     }
 }
@@ -1036,8 +1032,6 @@ pub(super) fn record_embedding_stats(
     report: &mut airk_ingest::IndexReport,
     stats: &EmbeddingCacheStats,
 ) {
-    report.vector_eligible_artifacts = stats.vector_eligible_artifacts;
-    report.vector_excluded_artifacts = stats.vector_excluded_artifacts;
     report.vector_reused_inputs = stats.vector_reused_inputs;
     report.vector_graph_nodes = stats.vector_graph_nodes;
     report.vector_registry_rows = stats.vector_registry_rows;

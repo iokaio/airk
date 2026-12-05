@@ -270,7 +270,7 @@ impl CurrentUpdater<'_> {
         observer(CurrentUpdateStage::Committed);
         let maintenance_error = model_replacement
             .and_then(|replacement| replacement.reclaim().err())
-            .map(|error| format!("current model cleanup: {error:#}"));
+            .map(crate::diagnostics::index_maintenance_error);
         Ok(CurrentUpdateResult {
             commit: CurrentCommit {
                 token: committed.token,

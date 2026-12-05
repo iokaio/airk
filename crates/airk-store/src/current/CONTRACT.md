@@ -28,7 +28,9 @@ model-object sweep. An active reader holding the prior publication
 prevents this replacement. The sweep uses the committed configuration to
 preserve referenced assets and omits shared models. Explicit maintenance
 defers while a reader is pinned. Publication remains committed if the
-post-commit sweep fails, with the failure in `maintenance_error`.
+post-commit sweep fails. Serializable reports use the stable code
+`current_object_cleanup_failed`. The bound owner-private diagnostic log
+receives the raw cause, including any managed path.
 
 ## Plain-owner administrative observation
 

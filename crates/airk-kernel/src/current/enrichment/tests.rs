@@ -57,7 +57,7 @@ fn semantic_upgrade_replaces_graph_and_cache_preserves_text_and_resumes() -> Res
             "sha256":format!("{:x}",Sha256::digest(vocabulary))
         }))?,
     )?;
-    assert!(kernel.replace_semantic_state()?);
+    assert!(kernel.replace_semantic_state()?.revision.is_some());
     let pending = kernel.status()?;
     assert_eq!(
         (pending.files, pending.chunks),
@@ -92,7 +92,7 @@ fn semantic_upgrade_replaces_graph_and_cache_preserves_text_and_resumes() -> Res
     );
     drop(read);
     let reopened = Kernel::open(&kernel.root, Some(kernel.data_root.clone()))?;
-    assert!(reopened.replace_semantic_state()?);
+    assert!(reopened.replace_semantic_state()?.revision.is_some());
     assert_eq!(
         reopened.status()?.generation,
         pending.generation,
@@ -279,12 +279,175 @@ fn published_enrichment_reports_model_reclamation_failure() -> Result<()> {
     let failure = report
         .maintenance_error
         .context("missing model reclamation failure")?;
-    assert!(failure.contains("nonregular current object"), "{failure}");
+    assert_eq!(failure, "current_object_cleanup_failed");
     assert_eq!(
         kernel.status()?.semantic_readiness.state,
         SemanticState::Ready
     );
     assert!(blocked.is_dir());
+    Ok(())
+}
+
+#[test]
+fn direct_index_reports_sweep_failure_without_serializing_the_private_path() -> Result<()> {
+    let (directory, kernel) = pending_fixture()?;
+    let before = kernel.current_reader()?.token()?;
+    let text = "authenticate changed retained text";
+    fs::write(kernel.root().join("fixture.txt"), text)?;
+    let alias_source = directory.path().join("unrelated-model-copy");
+    fs::write(&alias_source, b"non-owned model object fixture")?;
+    let blocked = kernel
+        .store
+        .directory()
+        .join("objects/models")
+        .join("f".repeat(64));
+    fs::hard_link(&alias_source, &blocked)?;
+    let private = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let observed = private.clone();
+    let report = crate::diagnostics::with_private_index_maintenance_log(
+        move |error| observed.borrow_mut().push(format!("{error:#}")),
+        || kernel.index(),
+    )?;
+    assert_eq!(
+        report.maintenance_error.as_deref(),
+        Some("current_object_cleanup_failed")
+    );
+    let log = private.borrow();
+    assert!(
+        log.iter()
+            .any(|cause| cause.contains(blocked.to_str().unwrap())),
+        "{log:?}"
+    );
+    let json = serde_json::to_string(&report)?;
+    let path = serde_json::to_string(blocked.to_str().unwrap())?;
+    assert!(!json.contains(&path[1..path.len() - 1]), "{json}");
+    let after = kernel.current_reader()?.token()?;
+    assert_ne!(after, before);
+    assert_eq!(after.sequence, report.generation);
+    assert_eq!(
+        kernel.read_file("fixture.txt", 1, 1, 1024)?.hits[0].text,
+        text
+    );
+    assert!(blocked.exists());
+    Ok(())
+}
+
+#[test]
+fn drain_adapter_keeps_both_committed_generation_and_cleanup_outcome() -> Result<()> {
+    let (_directory, kernel) = pending_fixture()?;
+    let read = kernel.current_reader()?;
+    let before = read.token()?;
+    let configuration = read
+        .collection_state()?
+        .context("pending configuration missing")?
+        .configuration;
+    drop(read);
+    let model = kernel.open_configured_model(
+        configuration
+            .model
+            .as_ref()
+            .context("fixture model missing")?,
+    )?;
+    let blocked = kernel
+        .store
+        .directory()
+        .join("objects/models")
+        .join("f".repeat(64));
+    fs::create_dir(&blocked)?;
+    let execution = crate::execution::acquire(&kernel.data_root)?;
+    let result = kernel.drain_with_failure_record(
+        &model,
+        &configuration.vector_selection,
+        &mut EmbeddingCacheStats::default(),
+        1,
+        None,
+        DrainAdmission {
+            execution: &execution,
+            deadline: None,
+            expected_publication: Some(before),
+        },
+    )?;
+    let after = kernel.current_reader()?.token()?;
+    assert_ne!(after, before);
+    assert_eq!(result.generation, Some(after.sequence));
+    assert_eq!(
+        result.maintenance_error.as_deref(),
+        Some("current_object_cleanup_failed")
+    );
+    assert!(blocked.is_dir());
+    Ok(())
+}
+
+#[test]
+fn semantic_replacement_reports_cleanup_even_when_no_work_is_queued() -> Result<()> {
+    let (_directory, kernel) = pending_fixture()?;
+    let before = kernel.current_reader()?.token()?;
+    let blocked = kernel
+        .store
+        .directory()
+        .join("objects/models")
+        .join("f".repeat(64));
+    fs::create_dir(&blocked)?;
+    kernel.configure_vectors(false)?;
+    let result = kernel.replace_semantic_state()?;
+    let after = kernel.current_reader()?.token()?;
+    assert_ne!(after, before);
+    assert_eq!(
+        result.revision,
+        Some(super::super::runtime::revision(after))
+    );
+    assert_eq!(
+        result.maintenance_error.as_deref(),
+        Some("current_object_cleanup_failed")
+    );
+    assert_eq!(
+        kernel.status()?.semantic_readiness.state,
+        SemanticState::Disabled
+    );
+    assert!(blocked.is_dir());
+    assert!(kernel.index()?.fully_ready_us.is_none());
+    Ok(())
+}
+
+#[test]
+fn semantic_drain_refuses_to_observe_readiness_for_a_newer_publication() -> Result<()> {
+    let (_directory, kernel) = pending_fixture()?;
+    let read = kernel.current_reader()?;
+    let before = read.token()?;
+    let configuration = read
+        .collection_state()?
+        .context("pending configuration missing")?
+        .configuration;
+    drop(read);
+    let model = kernel.open_configured_model(
+        configuration
+            .model
+            .as_ref()
+            .context("fixture model missing")?,
+    )?;
+    kernel.resume_current_enrichment()?;
+    let after = kernel.current_reader()?.token()?;
+    assert_ne!(after, before);
+    assert_eq!(
+        kernel.status()?.semantic_readiness.state,
+        SemanticState::Ready
+    );
+    let execution = crate::execution::acquire(&kernel.data_root)?;
+    let result = kernel.drain_with_failure_record(
+        &model,
+        &configuration.vector_selection,
+        &mut EmbeddingCacheStats::default(),
+        1,
+        None,
+        DrainAdmission {
+            execution: &execution,
+            deadline: None,
+            expected_publication: Some(before),
+        },
+    )?;
+    assert!(result.generation.is_none());
+    assert!(result.publication.is_none());
+    assert_eq!(kernel.current_reader()?.token()?, after);
     Ok(())
 }
 
@@ -404,6 +567,7 @@ fn drain_validation_failure_is_not_replaced_by_failure_recording_quota_pressure(
             DrainAdmission {
                 execution: &execution,
                 deadline: None,
+                expected_publication: None,
             },
         )
         .unwrap_err();
