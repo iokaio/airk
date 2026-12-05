@@ -482,80 +482,85 @@ fn stalled_native_diagnostics(f: &Fixture, snapshot: &SplitSnapshot) -> String {
 }
 
 #[cfg(all(windows, feature = "local-inference"))]
+struct InterruptedFunding {
+    resumed_revision: u64,
+    terminal_digest: airk_core::identity::Sha256Digest,
+    releases: std::collections::BTreeMap<String, airk_core::identity::Sha256Digest>,
+}
+
+#[cfg(all(windows, feature = "local-inference"))]
 async fn interrupt_plain_funding_acknowledgment(
     f: &Fixture,
     operation: Incarnation,
     service: OwnedProcess,
+    mut observer: airk_ipc::endpoint::Listener,
+    ordinary: &super::permanent_trim::deleted_source_recovery::SharedSplitCredit,
     deadline: Instant,
-) -> Result<(OwnedProcess, u64)> {
+) -> Result<(OwnedProcess, InterruptedFunding)> {
     use super::permanent_trim::deleted_source_recovery::{
         require_no_split_funding_parent, split_funding_parent,
     };
     use airk_core::catalog_split::{
         SplitRecoveryAction, SplitRecoveryOutcome, SplitRecoveryRequest,
     };
+    use airk_ipc::endpoint;
     use airk_store::quota::Quota;
     use std::os::windows::fs::OpenOptionsExt;
 
     let root = Path::new(&f.registrations[2].data_root);
     let parent = split_funding_parent(root, operation);
     let quota = Quota::open_service(root)?;
-    let mut held_parent = None;
-    let interrupted = loop {
-        let snapshot = state(f, operation).await?;
-        ensure!(
-            !matches!(snapshot.receipt.state, SplitRunState::NeedsAttention { .. })
-                && snapshot.receipt.cleanup_attention.is_none(),
-            "plain split failed before the acknowledgment boundary: {}",
-            serde_json::to_string(&snapshot)?
-        );
-        // Physical release has finished writing the funding receipt. The
-        // remaining terminal steps publish cutover, then acknowledge by unlink.
-        if held_parent.is_none() && snapshot.receipt.funding_release_receipts.len() == 1 {
-            ensure!(
-                snapshot.receipt.stage != SplitStage::Complete,
-                "missed the released parent before plain cutover"
-            );
-            let hold = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(1 | 2)
-                .open(&parent)
-                .context("hold the exact released plain split parent against unlink")?;
-            let funding = quota.observe_funding(operation)?;
-            ensure!(
-                funding.complete && !funding.release_acknowledged && funding.children.is_empty(),
-                "released plain funding still has children or was already acknowledged"
-            );
-            held_parent = Some((hold, funding));
-        }
-        if let Some(finalization) = &snapshot.finalization
-            && let Some(attention) = &finalization.attention
-        {
-            ensure!(
-                held_parent.is_some()
-                    && snapshot.receipt.stage == SplitStage::Complete
-                    && finalization.progress == SplitFinalizationProgress::Acknowledging
-                    && finalization.funding_acknowledged.is_empty()
-                    && attention == "filesystem_error_32",
-                "plain cutover did not reach the held parent sharing refusal: stage={:?}, held={}, finalization={finalization:?}",
-                snapshot.receipt.stage,
-                held_parent.is_some()
-            );
-            break snapshot;
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "held plain funding acknowledgment did not reach typed attention: {}",
-            serde_json::to_string(&snapshot)?
-        );
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    };
+    let (mut stream, peer) =
+        tokio::time::timeout_at(deadline.into(), observer.accept_attested()).await??;
+    ensure!(
+        peer.pid() == service.child.id(),
+        "split observer connected to a different service process"
+    );
+    let limit = 128;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let selected = endpoint::read_message_limited(&mut stream, remaining(), limit).await?;
+    ensure!(
+        selected == Some(operation),
+        "fixture paused a different split"
+    );
+    let hold = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2)
+        .open(&parent)
+        .context("hold the exact released plain split parent against unlink")?;
+    let funding = quota.observe_funding(operation)?;
+    ensure!(
+        funding.complete && !funding.release_acknowledged && funding.children.is_empty(),
+        "released plain funding still has children or was already acknowledged"
+    );
+    endpoint::write_message_limited(&mut stream, &true, remaining(), limit).await?;
+    let completed_turn = endpoint::read_message_limited(&mut stream, remaining(), limit).await?;
+    ensure!(
+        completed_turn == Some(true),
+        "fixture did not finish the split turn"
+    );
+    let interrupted = tokio::time::timeout_at(deadline.into(), state(f, operation)).await??;
+    ensure!(
+        interrupted.receipt.stage == SplitStage::Complete
+            && interrupted.receipt.cleanup_attention.is_none()
+            && interrupted.receipt.funding_release_receipts.len() == 1
+            && interrupted
+                .finalization
+                .as_ref()
+                .is_some_and(|finalization| {
+                    finalization.progress == SplitFinalizationProgress::Acknowledging
+                        && finalization.funding_acknowledged.is_empty()
+                        && finalization.attention.as_deref() == Some("filesystem_error_32")
+                }),
+        "plain cutover did not reach the held parent sharing refusal: {}",
+        serde_json::to_string(&interrupted)?
+    );
+    ordinary.require_original_record()?;
 
     // Drain the private service job before releasing the handle. The actual
     // quota owner now completes the physical step without updating the catalog,
     // leaving the same durable gap as a stop between unlink and acknowledgment.
     drop(service);
-    let (hold, funding) = held_parent.context("missing held split parent")?;
     let registry = ServiceRegistry::open_saved(&f.control)?;
     ensure!(
         registry.catalog_split_status(operation)?.as_ref() == Some(&interrupted)
@@ -573,6 +578,7 @@ async fn interrupt_plain_funding_acknowledgment(
         registry.catalog_split_status(operation)?.as_ref() == Some(&interrupted),
         "physical parent settlement rewrote the saved catalog receipt"
     );
+    ordinary.require_original_record()?;
     drop(registry);
 
     let service = f.start().await?;
@@ -617,7 +623,14 @@ async fn interrupt_plain_funding_acknowledgment(
             && finalization_revision == interrupted_revision + 1,
         "reopened plain split changed its committed cutover or resumed more than once"
     );
-    Ok((service, finalization_revision))
+    Ok((
+        service,
+        InterruptedFunding {
+            resumed_revision: finalization_revision,
+            terminal_digest: interrupted.receipt_digest,
+            releases: interrupted.receipt.funding_release_receipts,
+        },
+    ))
 }
 
 async fn terminal(
@@ -942,6 +955,21 @@ async fn provider_cutover_with_retirement(
         serde_json::to_vec(&json!({"schema":1,"name":"original-process-split-fixture",
         "license":"Apache-2.0","dimensions":2,"sha256":airk_cli::runtime_pair::digest_file(&model.join("vocabulary.json"))?}))?,
     )?;
+    #[cfg(windows)]
+    let observer = if interrupt_acknowledgment {
+        use airk_ipc::endpoint::{Listener, endpoint};
+        Some(Listener::bind(&endpoint(&f.control, "split-ack-fixture")?)?)
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let mut _service = if observer.is_some() {
+        f.start_with_env(&[("AIRK_TEST_SPLIT_ACK_FIXTURE", "1".into())])
+            .await?
+    } else {
+        f.start().await?
+    };
+    #[cfg(not(windows))]
     let mut _service = f.start().await?;
     fixture_pause(&f, 2, false).await?;
     fixture_install_model(&f, 2, &model).await?;
@@ -1049,11 +1077,16 @@ async fn provider_cutover_with_retirement(
     let operation = accept(&f, &reviewed).await?;
     let deadline = Instant::now() + Duration::from_secs(180);
     #[cfg(windows)]
-    let resumed_revision = if interrupt_acknowledgment {
-        let (reopened, revision) =
-            interrupt_plain_funding_acknowledgment(&f, operation, _service, deadline).await?;
+    let interrupted = if let Some(observer) = observer {
+        let ordinary = ordinary_credit
+            .as_ref()
+            .context("missing seeded ordinary credit")?;
+        let (reopened, witness) = interrupt_plain_funding_acknowledgment(
+            &f, operation, _service, observer, ordinary, deadline,
+        )
+        .await?;
         _service = reopened;
-        Some(revision)
+        Some(witness)
     } else {
         None
     };
@@ -1064,19 +1097,20 @@ async fn provider_cutover_with_retirement(
     );
     let complete = terminal(&f, operation, false, &mut capture, &mut _service, deadline).await?;
     #[cfg(windows)]
-    if let Some(revision) = resumed_revision {
+    if let Some(interrupted) = interrupted {
         let finalization = complete
             .finalization
             .as_ref()
             .context("reopened plain split has no finalization proof")?;
         ensure!(
-            finalization.revision == revision + 2
+            complete.receipt_digest == interrupted.terminal_digest
+                && complete.receipt.funding_release_receipts == interrupted.releases
+                && finalization.revision == interrupted.resumed_revision + 2
                 && finalization.funding_acknowledged.len() == 1
                 && finalization
                     .funding_acknowledged
                     .iter()
-                    .copied()
-                    .eq(complete.receipt.funding_release_receipts.values().copied()),
+                    .eq(interrupted.releases.values()),
             "reopened plain split did not record one exact acknowledgment and completion"
         );
     }

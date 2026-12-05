@@ -18,6 +18,9 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+mod split_fixture;
+
 enum ManagementReply {
     Control(oneshot::Sender<ControlResponse>),
 }
@@ -1180,6 +1183,8 @@ impl Management {
         ownership: Arc<airk_store::service::ServiceLease>,
         catalog_binding: Option<CatalogBinding>,
     ) -> Result<Self> {
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+        let mut split_fixture = split_fixture::Observer::for_control(&root)?;
         let strict_catalog = catalog_binding.is_some();
         let (sender, receiver) = sync_channel::<Envelope>(32);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -1289,6 +1294,14 @@ impl Management {
                             )).or_else(|| items.first());
                             if let Some(snapshot) = selected {
                                 split_cursor = Some(snapshot.receipt.operation_id);
+                                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+                                let fixture_turn = match split_fixture::before_acknowledgment(&mut split_fixture, snapshot) {
+                                    Ok(turn) => turn,
+                                    Err(error) => {
+                                        eprintln!("split fixture acknowledgment gate: {error:#}");
+                                        return;
+                                    }
+                                };
                                 match native.advance_split(registry, &root, *engine, snapshot.receipt.operation_id) {
                                     Ok(true) => source.changed(),
                                     Ok(false) => {},
@@ -1304,6 +1317,13 @@ impl Management {
                                             );
                                         }
                                     },
+                                }
+                                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+                                if let Some(turn) = fixture_turn
+                                    && let Err(error) = turn.after_acknowledgment()
+                                {
+                                    eprintln!("split fixture acknowledgment observer: {error:#}");
+                                    return;
                                 }
                             }
                         }

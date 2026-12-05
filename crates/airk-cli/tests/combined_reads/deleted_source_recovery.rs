@@ -831,6 +831,8 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
 pub(crate) struct SharedSplitCredit {
     registration: airk_core::service::ProjectRegistration,
     scope: airk_store::quota::CurrentGrantScope,
+    path: PathBuf,
+    bytes: Vec<u8>,
 }
 
 #[cfg(feature = "local-inference")]
@@ -838,13 +840,44 @@ impl SharedSplitCredit {
     pub(crate) fn retain(registration: &airk_core::service::ProjectRegistration) -> Result<Self> {
         let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
         let scope = retain_predecessor_current_grant(registration, &quota, [0xb3; 32])?;
+        let mut records =
+            fs::read_dir(Path::new(&registration.data_root).join(".quota-1.4/current-grants"))?;
+        let path = records
+            .next()
+            .context("seeded ordinary grant is missing")??
+            .path();
+        ensure!(
+            records.next().is_none(),
+            "expected only the seeded ordinary grant"
+        );
+        let bytes = fs::read(&path)?;
+        let record: Value = serde_json::from_slice(&bytes)?;
+        ensure!(
+            record["version"] == 1
+                && record["scope"] == serde_json::to_value(&scope)?
+                && record.get("allocation").is_none()
+                && record["bytes"] == PREDECESSOR_CURRENT_CREDIT,
+            "seeded grant is not the standalone ordinary credit"
+        );
         Ok(Self {
             registration: registration.clone(),
             scope,
+            path,
+            bytes,
         })
     }
 
+    pub(crate) fn require_original_record(&self) -> Result<()> {
+        ensure!(
+            fs::read(&self.path)? == self.bytes,
+            "plain split changed the original ordinary grant at {}",
+            self.path.display()
+        );
+        Ok(())
+    }
+
     fn require_only_credit(&self) -> Result<()> {
+        self.require_original_record()?;
         let registration = &self.registration;
         let data = Path::new(&registration.data_root);
         let quota = airk_store::quota::Quota::open_service(data)?;

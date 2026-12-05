@@ -25,6 +25,12 @@ controls and refuses the linked worktree's `.git` file because it points to
 a separate Git directory. Each owned fixture supplies its own Git
 configuration and empty excludes file to the native service and its children.
 
+The Windows plain split interruption case uses a same-user native pipe tied
+to its admitted I4 control root. The registry owner pauses for one turn at the
+first funding acknowledgment after cutover. The test opens the released parent
+without delete sharing, releases the turn, and waits for it to finish before
+checking the typed refusal. The restarted service has no observer.
+
 The Windows project-free Help case uses the disposable I4 helper and enters
 the authenticated browser route before any project registration. It compares
 native control, CLI, framed I2, browser-cookie I3 and public MCP responses.
