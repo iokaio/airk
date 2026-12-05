@@ -8,6 +8,7 @@ use common::i4_fixture::{I4Fixture, I4Service};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
+use sha2::{Digest, Sha256};
 use std::os::windows::process::CommandExt;
 
 const TOOL: &str = "airk_help";
@@ -260,6 +261,40 @@ async fn compare(
     Ok(expected_body)
 }
 
+fn assert_bounded_help_page(
+    reply: &Value,
+    start: u64,
+    end: u64,
+    total: u64,
+    next: Option<u64>,
+) -> Result<()> {
+    let expected = json!({
+        "start_line": start,
+        "end_line": end,
+        "total_lines": total,
+        "next_line": next,
+        "truncated": next.is_some(),
+    });
+    for field in [
+        "start_line",
+        "end_line",
+        "total_lines",
+        "next_line",
+        "truncated",
+    ] {
+        assert_eq!(
+            reply.get(field),
+            expected.get(field),
+            "Help page field {field}"
+        );
+    }
+    ensure!(
+        serde_json::to_vec(reply)?.len() <= 4096,
+        "Help page exceeded its wire budget"
+    );
+    Ok(())
+}
+
 #[test]
 fn management_help_matches_the_project_free_i4_service() -> Result<()> {
     let companion = std::env::var_os("AIRK_TEST_I4_AIRKCTL")
@@ -455,6 +490,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
             json!({"topic":"overview","question":"conflict"}),
             json!({"topic":"overview","start_line":999}),
             json!({"topic":"commands","max_bytes":4096}),
+            json!({"command":"airk","max_bytes":4096}),
         ]);
         let mut expected_guide = None;
         let mut request_id = 10;
@@ -555,30 +591,34 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                     "guide citation did not resolve"
                 );
             }
-            if offset == cases.len() - 1 {
-                let mut reply = body;
-                assert_eq!(
-                    reply["truncated"], true,
-                    "the bounded catalog must continue"
+            if args["topic"] == "commands" && args["max_bytes"] == 4096 {
+                // Decision 72 leaves 171 published command paths. With the
+                // heading and blank line, the retained Help catalog fits in one page.
+                assert_bounded_help_page(&body, 1, 173, 173, None)?;
+            } else if args["command"] == "airk" {
+                // The retained root parser guide still needs two pages at 4 KiB.
+                assert_bounded_help_page(&body, 1, 43, 90, Some(44))?;
+                let last = compare(
+                    &service,
+                    &host,
+                    &cookie,
+                    &mut i2,
+                    (&mut mcp, protocol),
+                    request_id,
+                    &json!({"command":"airk","max_bytes":4096,"start_line":44}),
+                )
+                .await?;
+                request_id += 1;
+                assert_bounded_help_page(&last, 44, 90, 90, None)?;
+                let guide = format!(
+                    "{}\n{}",
+                    body["content"].as_str().context("first root Help page")?,
+                    last["content"].as_str().context("last root Help page")?,
                 );
-                let mut page = 0;
-                while let Some(next) = reply["next_line"].as_u64() {
-                    page += 1;
-                    ensure!(page <= 16, "catalog continuation did not settle");
-                    reply = compare(
-                        &service,
-                        &host,
-                        &cookie,
-                        &mut i2,
-                        (&mut mcp, protocol),
-                        request_id,
-                        &json!({"topic":"commands","max_bytes":4096,"start_line":next}),
-                    )
-                    .await?;
-                    request_id += 1;
-                    assert_eq!(reply["start_line"], next);
-                }
-                assert_eq!(reply["truncated"], false);
+                assert_eq!(
+                    format!("{:x}", Sha256::digest(guide.as_bytes())),
+                    "8d3830b984bfde73a73045bf206f0758f6aeac8d38fa21e850f5de44aacdc3a2"
+                );
             }
         }
         let indexes = service.request(ControlMethod::Projects {
