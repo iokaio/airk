@@ -1189,6 +1189,36 @@ fn delivery_digest_survives_the_text_round_trip_of_rank_scores() -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(debug_assertions, feature = "test-support"))]
+#[test]
+fn agent_code_clock_requires_i4_admission() -> Result<()> {
+    use airk_kernel::agent_code_fixture_clock::{ENV, frozen_now};
+
+    if std::env::var(ENV).as_deref() == Ok("1") {
+        assert!(
+            frozen_now().is_none(),
+            "the opt-in must not admit the fixture"
+        );
+        return Ok(());
+    }
+
+    // Give only the child process the opt-in so parallel tests keep their environment.
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "combined_frontend::tests::agent_code_clock_requires_i4_admission",
+        ])
+        .env(ENV, "1")
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    ensure!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "fixture-clock child did not pass its single test: {stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn held_agent_member_crosses_its_allocation_without_observing_publication() -> Result<()> {
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;

@@ -58,7 +58,10 @@ paths against the disposable layout before publishing the process-wide root.
 The I4 resolver uses that root, and native LocalAppData discovery fails
 closed after selection. The service pins the validated canonical pointer and
 record for its lifetime. Startup, recording and subsequent storage reads
-use the same I4 metadata and normal control transports.
+use the same I4 metadata and normal control transports. With `test-support`,
+the foreground role can activate the frozen agent-code clock for this
+process after full fixture admission, if the launch opts in.
+`AIRK_TEST_FROZEN_AGENT_CODE_CLOCK=1` alone leaves the wall clock in use.
 
 The recording reader verifies the two fixture image hashes and recognizes
 the admitted synthetic signer only in this mode. The test selector, path

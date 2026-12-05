@@ -36,12 +36,19 @@ pub mod fixture_clock {
 
     pub const ENV: &str = "AIRK_TEST_FROZEN_AGENT_CODE_CLOCK";
 
-    /// The isolated service and its in-process workers share this time origin.
+    static FROZEN: OnceLock<Instant> = OnceLock::new();
+
+    /// Called only by the foreground service after full I4 fixture admission.
+    #[cfg(windows)]
+    pub fn enable_for_admitted_i4() {
+        if std::env::var_os(ENV).as_deref() == Some(std::ffi::OsStr::new("1")) {
+            FROZEN.get_or_init(Instant::now);
+        }
+    }
+
+    /// The admitted service and its in-process workers share this time origin.
     pub fn frozen_now() -> Option<Instant> {
-        static FROZEN: OnceLock<Option<Instant>> = OnceLock::new();
-        *FROZEN.get_or_init(|| {
-            (std::env::var_os(ENV).as_deref() == Some(std::ffi::OsStr::new("1"))).then(Instant::now)
-        })
+        FROZEN.get().copied()
     }
 }
 

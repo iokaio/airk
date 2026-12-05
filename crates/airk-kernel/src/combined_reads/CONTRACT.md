@@ -45,9 +45,12 @@ The private parity fixture can freeze the agent-code budget clock for its
 isolated service. The frontend still computes the operation and member
 allowances, and the worker uses the narrowed allowance in the existing member
 request on the same frozen clock. The caller's wall-clock deadline still
-bounds transport and native admission. The fixture requires a debug build
-with `test-support` in the frontend and kernel and an explicit launch
-opt-in. The wire shape and production clock are unchanged.
+bounds transport and native admission. A Windows debug foreground service
+with `test-i4-fixture` and `test-support` can activate the clock only after
+the full I4 fixture admission succeeds and the launch opts in. Admission
+publishes the process-local clock for both the frontend and kernel. Other
+processes keep the wall clock even if they inherit the opt-in. The wire
+shape is unchanged.
 
 Primary evidence consumes the location count. Supporting references,
 complete canonical member bodies and their typed origin projection consume

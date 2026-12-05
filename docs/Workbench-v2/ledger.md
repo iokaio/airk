@@ -2075,3 +2075,38 @@ and no corrected-run process remained. The coordinator confirmed the 150 GiB
 campaign floor and authorized only this ledger update and the signed commit.
 Copilot review is next. This validation covers the Windows debug fixture and
 selected native transports.
+
+
+## 5 December 2026 · Fixture clock admission review
+
+The follow-up to `b233a5733` confines the frozen agent-code clock to a
+Windows debug foreground service that has passed full I4 fixture admission.
+Only that entry point can publish the process-local clock, and it requires
+`AIRK_TEST_FROZEN_AGENT_CODE_CLOCK=1` after admission. The combined frontend
+and the kernel both read the published clock. The ordinary service and
+standalone runtime fixture paths keep wall-clock deadlines. The existing
+wire contract remains unchanged. The independent full-body oracle gap
+from review is tracked in [Known issues](known-issues.md) for the next
+candidate.
+
+The effective account, interactive Explorer identity and token default
+owner matched `TYAI\tdotn`
+(`S-1-5-21-3678370870-3858642417-826968105-1002`). C: had
+720,320,782,336 bytes free at the first check. Checks reused
+`wb-clean-tests/target` with Rust 1.100.1 and incremental compilation on.
+The exact commands, input digests and Cargo timings are retained in
+`temp/receipts/parity-clock-admission/`.
+
+- Frontend Clippy passed in 13.98 seconds and the native parity-target
+  Clippy passed in 23.01 seconds, both with warnings denied.
+- The frontend selection passed 30 cases and filtered out 121.
+  `agent_code_clock_requires_i4_admission` passed in a separate debug
+  test-support process with the opt-in present and no I4 admission.
+- The single real native parity case passed in 37.77 seconds with
+  93 cases filtered out and zero retries. The full invocation took
+  89.40 seconds. The compiled service SHA-256 was
+  `9f8fd0f7124aefd6a71b9fa21ab1ab256190f2297fac848960cfee4a9217f12d`.
+  The same-version companion matched the retained lander hash and
+  the native scratch directory was empty after the test.
+- Repository checks and whitespace checks passed. This scope covers the
+  Windows debug fixture and selected native transports.

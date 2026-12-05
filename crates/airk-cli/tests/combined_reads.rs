@@ -995,11 +995,11 @@ async fn workbench_projection_preserves_refusals_and_help_continuations() -> Res
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
     let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
-    #[cfg(debug_assertions)]
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     let _service = fixture
         .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
         .await?;
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
     let _service = fixture.start().await?;
     set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let ControlResponse::Health { observation } =
@@ -1081,7 +1081,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             )?;
             let legacy_body = body(&window)?;
             let alias_body = body(&window_alias)?;
-            #[cfg(debug_assertions)]
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
             for result in [&legacy_body, &alias_body] {
                 let members = result["members"]
                     .as_array()

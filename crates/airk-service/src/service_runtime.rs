@@ -1497,6 +1497,8 @@ pub async fn serve_i4_fixture(
     idle_grace: Option<Duration>,
 ) -> Result<()> {
     let _metadata = i4_fixture::admit(root, control)?;
+    #[cfg(feature = "test-support")]
+    airk_kernel::agent_code_fixture_clock::enable_for_admitted_i4();
     serve_with_idle(control, idle_grace).await
 }
 
