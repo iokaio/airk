@@ -95,7 +95,7 @@ impl GteCompiler {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gte-model-tests"))]
 mod tests {
     use super::*;
     use serde::Deserialize;
@@ -114,11 +114,11 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the pinned publisher tokenizer in a private fixture"]
     fn gte_matches_independent_paired_token_and_mask_witness() -> Result<()> {
-        let path = std::env::var_os("AIRK_TEST_GTE_TOKENIZER")
-            .ok_or_else(|| anyhow::anyhow!("set AIRK_TEST_GTE_TOKENIZER"))?;
-        let tokenizer = std::fs::read(path)?;
+        let payload = std::env::var_os("AIRK_TEST_GTE_PAYLOAD").ok_or_else(|| {
+            anyhow::anyhow!("set AIRK_TEST_GTE_PAYLOAD to the verified gte model directory")
+        })?;
+        let tokenizer = std::fs::read(std::path::Path::new(&payload).join("tokenizer.json"))?;
         let reference: Reference = serde_json::from_slice(include_bytes!(
             "../../../../scripts/workbench-scoring/gte-reference.json"
         ))?;

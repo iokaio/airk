@@ -13,6 +13,7 @@ publish.workspace = true
 default = ["local-inference"]
 local-inference = ["dep:ort", "dep:tokenizers"]
 test-support = []
+gte-model-tests = ["local-inference"]
 # One static CUDA-capable ORT core; optional providers remain unloaded for CPU.
 gpu-cuda = ["local-inference", "ort/cuda", "ort/half", "dep:half", "dep:windows-sys", "dep:libc"]
 

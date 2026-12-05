@@ -210,6 +210,7 @@ Select checks by changed behavior and the claim being made, using the owning con
 |---|---|---|
 | Prose or agent instructions | Relevant content/links, repository check and whitespace; repository check enforces AGENTS/CLAUDE hash equality | Documentation consistency, not runtime behavior |
 | Rust in one crate | Format, scoped dev-check and focused regressions, including refusal/recovery; report selected count | Selected crate behavior in the tested configuration |
+| Built-in Workbench scorer | [Model qualification](#built-in-workbench-scoring) with the verified six-file cache and `gte-model-tests` | Tokenizer, INT8 inference, ordering, memory and the Windows fixture layout |
 | Platform-only Rust | Scoped Clippy first on that platform, then affected regressions | Changed platform path only |
 | Component interface/state/invariants/lock order/test commands | Applicable checks plus owning CONTRACT.md update | Contract and implementation remain aligned |
 | Shared native contract | Reviewed contract and fixtures landed before consumers; affected consumer checks | Agreed shape/semantics and exercised consumers |
@@ -219,3 +220,17 @@ Select checks by changed behavior and the claim being made, using the owning con
 | Harness/script | Focused script tests and affected consumers; no unrelated native rebuild | Harness behavior, not fresh native qualification |
 | Installer, persistence or process ownership | Cheap failure/recovery regressions, then affected real process/platform/artifact checks on reviewed inputs | Ownership/recovery at the exercised boundary |
 | Release or platform outcome | Final workspace gate, doctests, runtime/package checks and active plan's qualification campaigns | Only the qualified platforms/artifacts; scoped passes do not replace final gates |
+
+### Built-in Workbench scoring
+
+Run the model lane with `gte-model-tests` and the same static ORT inputs as
+the service build. Set `AIRK_TEST_GTE_PAYLOAD` to the absolute path of a
+private cache verified against the [six-file catalog](scripts/workbench-scoring/gte-catalog.json).
+The enabled tokenizer and inference tests fail when this input is missing.
+Set `AIRK_TEST_I4_GTE_PAYLOAD` to the verified cache for the Windows
+production-layout I4 smoke.
+
+```console
+cargo nextest run --profile ci -p airk-retrieval -p airk-service --lib --features airk-retrieval/gte-model-tests,airk-service/gte-model-tests --locked --timings -E "test(gte_)"
+cargo nextest run --profile ci -p airk-cli --test i4_fixture --features gte-model-tests,test-i4-fixture --locked --timings -E "test(isolated_i4_scores_screen_context_from_the_built_in_cpu_model)"
+```

@@ -366,6 +366,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "gte-model-tests")]
     #[derive(serde::Deserialize)]
     struct FrozenPair {
         indices: [usize; 1],
@@ -374,19 +375,21 @@ mod tests {
         attention_mask: Vec<i64>,
     }
 
+    #[cfg(feature = "gte-model-tests")]
     #[derive(serde::Deserialize)]
     struct PanelScores {
         scores_in_panel_order: Vec<f32>,
     }
 
     #[test]
-    #[ignore = "requires a private staged payload with all five pinned files"]
+    #[cfg(feature = "gte-model-tests")]
     fn gte_cpu_smoke_matches_independent_logits_and_fp32_order() -> anyhow::Result<()> {
         use std::time::Duration;
         const TOLERANCE: f32 = 1e-4;
         const COUNT: usize = 30;
-        let folder = std::env::var_os("AIRK_TEST_GTE_PAYLOAD")
-            .ok_or_else(|| anyhow::anyhow!("set AIRK_TEST_GTE_PAYLOAD"))?;
+        let folder = std::env::var_os("AIRK_TEST_GTE_PAYLOAD").ok_or_else(|| {
+            anyhow::anyhow!("set AIRK_TEST_GTE_PAYLOAD to the verified gte model directory")
+        })?;
         let root = std::fs::canonicalize(Path::new(&folder))?;
         let route = GteRoute::Cpu;
         let started = Instant::now();

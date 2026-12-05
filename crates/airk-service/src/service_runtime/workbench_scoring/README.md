@@ -22,8 +22,8 @@ The original read deadline, cancellation, and settings or scope changes fence
 delivery. A finite scalar logit ranks each pair and a sigmoid provides the
 display score. Ordinary positions break ties.
 
-The private native smoke is ignored by default. To run it, set
-`AIRK_TEST_GTE_PAYLOAD` to the staged five-file model directory and run the
-named service test with the static ORT build inputs and `local-inference`.
-Use `AIRK_TEST_GTE_TOKENIZER` for the independent retrieval witness.
+The required native model lane enables `gte-model-tests`. Set
+`AIRK_TEST_GTE_PAYLOAD` to the verified six-file model directory and run
+the service and retrieval tests with the static ORT build inputs.
+The tokenizer and inference witnesses fail if the model directory is absent.
 [Catalog and staging](../../../../../scripts/workbench-scoring/gte-catalog-review.md)
