@@ -3,7 +3,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -67,6 +69,7 @@ class PortablePackage(unittest.TestCase):
     def test_current_linux_bundle_binds_model_legal_files_extension_and_modes(self):
         model_files = {
             "model_int8.onnx": b"fixture CPU",
+            "model_fp16.onnx": b"fixture GPU",
             "tokenizer.json": b"fixture tokenizer",
             "config.json": b"fixture configuration",
             "LICENSE-Apache-2.0.txt": b"fixture license",
@@ -121,12 +124,14 @@ class PortablePackage(unittest.TestCase):
     def test_model_catalog_is_required_for_every_native_layout(self):
         model = package.native.runtime_builder().load_script("package-workbench-model")
         pins = model.read_catalog()
-        expected = {"model_int8.onnx", "tokenizer.json", "config.json",
+        expected = {"model_int8.onnx", "model_fp16.onnx", "tokenizer.json", "config.json",
                     "LICENSE-Apache-2.0.txt", "NOTICE.md"}
         self.assertEqual(set(pins), expected)
         self.assertEqual(pins["model_int8.onnx"], (150871837,
                          "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"))
-        self.assertEqual(sum(size for size, _ in pins.values()), 154468767)
+        self.assertEqual(pins["model_fp16.onnx"], (299592530,
+                         "18acede2913b05211687cfd627d8b3d85bbb91ad36b44252263322760eb68d7b"))
+        self.assertEqual(sum(size for size, _ in pins.values()), 454061307)
         for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
             with self.subTest(os_name=os_name):
                 directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"
@@ -144,6 +149,39 @@ class PortablePackage(unittest.TestCase):
                     model.verify_inventory(os_name, hashes, lambda name: size(name) + 1)
                 with self.assertRaisesRegex(ValueError, "Unexpected Workbench model payload file"):
                     model.verify_inventory(os_name, {**hashes, directory + "other.onnx": "0" * 64}, size)
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junction")
+    def test_stage_refuses_junctioned_model_directory_and_ancestor(self):
+        model = package.native.runtime_builder().load_script("package-workbench-model")
+        payload = {"model_int8.onnx": b"graph", "model_fp16.onnx": b"graphics",
+                   "tokenizer.json": b"{}", "config.json": b"{}",
+                   "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"notice"}
+        pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
+        relative = Path("models/workbench-scoring/gte-reranker-modernbert-base")
+        for component in (relative, Path("models")):
+            with self.subTest(component=component), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                root = base / "runtime"
+                link = root / component
+                link.parent.mkdir(parents=True)
+                outside = base / "outside"
+                disguised_model = outside / relative.relative_to(component)
+                disguised_model.mkdir(parents=True)
+                for name, data in payload.items():
+                    (disguised_model / name).write_bytes(data)
+                subprocess.run(
+                    ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                     "New-Item -ItemType Junction -Path $env:AIRK_JUNCTION_PATH -Target $env:AIRK_JUNCTION_TARGET | Out-Null"],
+                    env={**os.environ, "AIRK_JUNCTION_PATH": str(link), "AIRK_JUNCTION_TARGET": str(outside)},
+                    capture_output=True, timeout=30, check=True,
+                )
+                try:
+                    with mock.patch.object(model, "read_catalog", return_value=pins):
+                        with self.assertRaisesRegex(ValueError, "Redirected or invalid Workbench model directory"):
+                            model.stage(root, "windows")
+                    self.assertEqual((disguised_model / "model_int8.onnx").read_bytes(), b"graph")
+                finally:
+                    link.rmdir()
 
     def test_universal_vsix_refuses_service_model_assets(self):
         extension = package.module("portable_extension_test", "package-extension.py")

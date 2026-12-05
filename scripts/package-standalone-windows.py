@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
@@ -101,17 +102,37 @@ def stage_service(runtime, native, license_file, layout, *, cuda=None):
     return package.inventory(layout)
 
 
+def verify_compiled_model(artifact, iscc, version):
+    """Extract compiled model members without running the installer, then verify the catalog."""
+    model = package.runtime_builder().load_script("package-workbench-model")
+    if not model.required(version):
+        return
+    extractor = Path(iscc).resolve(strict=True).parent.parent / "innounp.exe"
+    inno.read_exact(extractor, inno.EXTRACTOR_BYTES, inno.EXTRACTOR_SHA256)
+    mask = "{app}\\" + model.payload_directory("windows").replace("/", "\\") + "\\*.*"
+    before = signer.digest(plain(artifact))
+    with tempfile.TemporaryDirectory(prefix="inno-model-", dir=artifact.parent) as temporary:
+        extracted = Path(temporary)
+        subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), mask],
+                       cwd=extracted, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=120)
+        model.verify_payload(extracted / "{app}", "windows")
+        if signer.digest(plain(artifact)) != before:
+            raise ValueError("Compiled installer changed during its model audit")
+
+
 def compile_installer(context, work, *, first):
     version = context["native"]["version"]
     common = {"AirkVersion": version, "AirkOutput": str(work / "compiled"),
               "AirkArtifact": context["artifact"][:-4], "AirkUninstallers": str(work / "uninstallers")}
+    if not package.runtime_builder().load_script("package-workbench-model").required(version):
+        common["AirkLegacyLayout"] = "1"
     files = context["layout_files"]
     definitions = {**common, "AirkPayload": context["layout"],
                    "AirkInventorySHA": files["payload-inventory.json"],
                    "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
     if any(any(char in str(value) for char in ('\r', '\n', '"')) for value in definitions.values()):
         raise ValueError("Unsafe Inno Setup definition")
-    command = [context["iscc"], "/Qp", "/NI", *[f"/D{name}={value}" for name, value in definitions.items()],
+    command = [context["iscc"], "/Qp", *[f"/D{name}={value}" for name, value in definitions.items()],
                str(SERVICE_SCRIPT)]
     result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                             encoding="utf-8", errors="replace", timeout=600)
@@ -205,6 +226,7 @@ def build(output, *, cuda=None):
     if compile_installer(context, output / "work", first=False) != 0:
         raise ValueError("Final installer compilation failed; inspect build.log")
     artifact = plain(output / "work/compiled" / context["artifact"])
+    verify_compiled_model(artifact, context["iscc"], context["native"]["version"])
     if signer.digest(cache) != signed["binary_sha256"]:
         raise ValueError("Compiler changed the verified signed uninstaller")
     shutil.copyfile(artifact, output / context["artifact"])
@@ -227,6 +249,7 @@ def record(output, *, cuda=None):
     signing = verified_signature(artifact)
     if signing["binary_sha256"] == built["unsigned_sha256"]:
         raise ValueError("Installer has not acquired its outer signature")
+    verify_compiled_model(artifact, context["iscc"], context["native"]["version"])
     publish = output / "publish"
     publish.mkdir(exist_ok=False)
     shutil.copyfile(artifact, publish / artifact.name)

@@ -151,11 +151,14 @@ class Signer:
 
 
 def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, name="iscc", allow_failure=False):
-    definitions = {"AirkVersion": json.loads((layout / "payload-inventory.json").read_text())["version"],
+    version = json.loads((layout / "payload-inventory.json").read_text())["version"]
+    definitions = {"AirkVersion": version,
                    "AirkPayload": layout, "AirkOutput": output, "AirkArtifact": artifact,
                    "AirkInventorySHA": digest(layout / "payload-inventory.json"),
                    "AirkBinarySHA": digest(layout / "service/airksvc.exe"),
                    "AirkCtlBinarySHA": digest(layout / "bin/airk.exe")}
+    if not load_script("package-workbench-model").required(version):
+        definitions["AirkLegacyLayout"] = "1"
     if uninstallers is not None:
         definitions["AirkUninstallers"] = uninstallers
     if any(any(char in str(value) for char in ("\r", "\n", '"')) for value in definitions.values()):
@@ -339,6 +342,8 @@ def main():
                                                                artifact, run)
             receipt["signing"] = {"provenance": "local", "claim": signing, "artifacts": signer.receipts,
                                   "uninstaller_unsigned_sha256": unsigned_uninstaller}
+        steps.call("verify-compiled-model", lambda: load_script("package-standalone-windows").verify_compiled_model(
+            installer, args.iscc, version))
         if inno.compiler_identity(args.iscc) != compiler:
             raise RuntimeError("Inno Setup compiler changed during installer packaging")
         if (runtime.source_identity() != source or (runtime.verify_static_inputs(cuda) if cuda is not None else runtime.verify_static_inputs()) != static_inputs

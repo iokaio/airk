@@ -53,7 +53,15 @@ LicenseFile={#AirkPayload}\notices\LICENSE
 Source: "{#AirkPayload}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\bin\airk.exe"; DestDir: "{app}\bin"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\notices\*"; DestDir: "{app}\notices"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: ShouldPlacePayload
-Source: "{#AirkPayload}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Check: ShouldPlacePayload
+#ifndef AirkLegacyLayout
+#define AirkModelDirectory "models\workbench-scoring\gte-reranker-modernbert-base"
+Source: "{#AirkPayload}\{#AirkModelDirectory}\model_int8.onnx"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\{#AirkModelDirectory}\model_fp16.onnx"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\{#AirkModelDirectory}\tokenizer.json"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\{#AirkModelDirectory}\config.json"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\{#AirkModelDirectory}\LICENSE-Apache-2.0.txt"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\{#AirkModelDirectory}\NOTICE.md"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
+#endif
 Source: "{#AirkPayload}\payload-inventory.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
 ; The same bytes, extracted to {tmp} for the plan and preflight that run
 ; before any file is placed.

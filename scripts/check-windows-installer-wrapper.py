@@ -558,7 +558,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     script = work / "fixture.iss"
     script.write_text(source, encoding="utf-8-sig")
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
-    command = [iscc, "/Qp", "/DAirkVersion=1.8.35", "/DAirkPayload="+str(payload),
+    command = [iscc, "/Qp", "/DAirkVersion=1.8.35", "/DAirkLegacyLayout=1", "/DAirkPayload="+str(payload),
                "/DAirkOutput="+str(work), "/DAirkArtifact=fixture",
                "/DAirkInventorySHA="+digest(payload / "payload-inventory.json"),
                "/DAirkBinarySHA="+digest(payload / "service/airk.exe"),

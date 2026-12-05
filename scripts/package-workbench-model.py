@@ -19,6 +19,7 @@ REVISION = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
 DIRECTORY = "models/workbench-scoring/gte-reranker-modernbert-base"
 PUBLISHER_FILES = {
     "model_int8.onnx": "onnx/model_int8.onnx",
+    "model_fp16.onnx": "onnx/model_fp16.onnx",
     "tokenizer.json": "tokenizer.json",
     "config.json": "config.json",
 }
@@ -62,7 +63,7 @@ def read_catalog(path=None):
             raise ValueError("Invalid Workbench model file pin: " + str(name))
         pins[name] = size, digest
     if pins.keys() != FILES:
-        raise ValueError("Workbench model catalog lacks the INT8 graph, config, tokenizer or notices")
+        raise ValueError("Workbench model catalog lacks a pinned graph, config, tokenizer or notice")
     return pins
 
 
@@ -122,15 +123,47 @@ def verify_inventory(os_name, inventory, size, *, pins=None):
     return set(expected)
 
 
+def checked_model_directory(root, os_name, *, create=False):
+    """Reject every redirected directory before probing or creating its child."""
+    def check(path):
+        facts = path.lstat()
+        if not stat.S_ISDIR(facts.st_mode) or getattr(facts, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"Redirected or invalid Workbench model directory: {path}")
+
+    check(root)
+    root = root.resolve(strict=True)
+    relative = Path(payload_directory(os_name))
+    current = root
+    for part in relative.parts:
+        current = current / part
+        try:
+            check(current)
+        except FileNotFoundError:
+            if not create:
+                return root / relative
+            current.mkdir()
+            check(current)
+        resolved = current.resolve(strict=True)
+        if not resolved.is_relative_to(root) or resolved != current:
+            raise ValueError(f"Workbench model directory escapes the payload root: {current}")
+    return current
+
+
+def verify_payload(root, os_name, *, pins=None):
+    pins = read_catalog() if pins is None else pins
+    directory = checked_model_directory(root, os_name)
+    if not directory.is_dir() or {path.name for path in directory.iterdir()} != pins.keys():
+        raise ValueError("Workbench model directory differs from the catalog")
+    for name, pin in pins.items():
+        verify_file(directory / name, pin)
+
+
 def stage(root, os_name, *, cache=None):
     """Stage the model with the runtime, before sealing or signing the app."""
     pins = read_catalog()
-    directory = root / payload_directory(os_name)
+    directory = checked_model_directory(root, os_name)
     if directory.exists():
-        if {path.name for path in directory.iterdir()} != pins.keys():
-            raise ValueError("Staged Workbench model directory differs from the catalog")
-        for name, pin in pins.items():
-            verify_file(directory / name, pin)
+        verify_payload(root, os_name, pins=pins)
         return
     cache = cache_directory() if cache is None else cache
     inputs = {name: (cache if name in PUBLISHER_FILES else SOURCES) / name for name in pins}
@@ -139,7 +172,7 @@ def stage(root, os_name, *, cache=None):
             verify_file(source, pins[name])
         except FileNotFoundError as error:
             raise ValueError(f"Missing build input {source}. Run scripts/package-workbench-model.py first.") from error
-    directory.mkdir(parents=True, exist_ok=False)
+    directory = checked_model_directory(root, os_name, create=True)
     for name, source in inputs.items():
         with source.open("rb") as original, (directory / name).open("xb") as output:
             copy_verified(original, name, pins[name], output)

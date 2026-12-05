@@ -23,7 +23,7 @@ the exact universal VSIX used by the release. The CLI verifies the C7 images,
 signatures and payload inventory through the native I4 owner. The default
 portable setup leaves PATH, login startup and certificate trust alone.
 
-The built-in INT8 Workbench model and its notices are covered by C7 and I4
+The built-in INT8 and FP16 Workbench model files and notices are covered by C7 and I4
 inventories. Windows and Linux install the `models/workbench-scoring/` subtree
 beside `service/`. macOS seals that subtree under `AIRK.app/Contents/Resources/`
 before app signing and notarization. Windows Authenticode applies to the pair,
