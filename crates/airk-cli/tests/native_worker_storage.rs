@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Production project-worker enrollment and accepted-work drain on untouched storage.
 //! An unqualified native boundary is strict fallback, not a positive owner result.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+mod common;
+
 use airk_cli::project_protocol::{self as protocol, Command as Control, Reply};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -34,11 +37,24 @@ struct Worker {
 
 impl Worker {
     fn start(root: &Path, project: &ProjectRegistration, service: Incarnation) -> Result<Self> {
+        Self::start_command(
+            root,
+            project,
+            service,
+            Command::new(env!("CARGO_BIN_EXE_airksvc")),
+        )
+    }
+
+    fn start_command(
+        root: &Path,
+        project: &ProjectRegistration,
+        service: Incarnation,
+        mut command: Command,
+    ) -> Result<Self> {
         let stderr = root.join(format!(
             "native-worker-{}.stderr",
             airk_kernel::service_broker::new_instance_id()?
         ));
-        let mut command = Command::new(env!("CARGO_BIN_EXE_airksvc"));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -723,19 +739,32 @@ fn native_worker_positive_owner_recovers_inherited_active_after_actual_process_k
     Ok(())
 }
 
+#[cfg(any(not(windows), all(debug_assertions, feature = "test-i4-fixture")))]
 #[test]
 fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
     let owned = fixture(false)?;
     let root = owned.path().canonicalize()?;
+    #[cfg(windows)]
+    let installation = common::i4_fixture::I4Fixture::prepare(
+        owned.path(),
+        &common::i4_fixture::isolated_client(std::env::var_os("AIRK_ISOLATED_FIXTURE_CLIENT"))?,
+    )?;
+    #[cfg(windows)]
+    let worker_root = installation.control.as_path();
+    #[cfg(not(windows))]
+    let worker_root = root.as_path();
+    let control = worker_root.join("control");
     let service = airk_kernel::service_broker::new_instance_id()?;
     let project = airk_kernel::service_projects::registration(
         &root.join("source"),
         &root.join("data"),
         "native-worker-storage",
     )?;
-    let mut registry = ServiceRegistry::open(&root.join("control"), service)?;
+    #[cfg(windows)]
+    airk_cli::local_ipc::prepare_root(&control)?;
+    let mut registry = ServiceRegistry::open(&control, service)?;
     registry.register(&project)?;
-    data_scope::bind(&root.join("data"), &root.join("control"), service)?;
+    data_scope::bind(&root.join("data"), &control, service)?;
     {
         let kernel = airk_kernel::Kernel::open_service_collection(
             root.join("source"),
@@ -745,10 +774,30 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
         kernel.configure_vectors(false)?;
         kernel.index()?;
     }
-    let mut worker = Worker::start(&root, &project, service)?;
-    worker.read_original(&root)?;
-    let active = owner_state(&root, &project)?;
-    let object = {
+    #[cfg(windows)]
+    let mut worker = {
+        ensure!(
+            matches!(
+                (installation.discovery())(),
+                airkctl::install::Discovery::Verified(_)
+            ),
+            "worker fixture I4 record did not verify"
+        );
+        // The worker's installer observation resolves only from its Init
+        // control path. Require the isolated raw control before starting it.
+        ensure!(
+            airk_host::install_layout::installation_for_control(&control)?.is_none(),
+            "worker control unexpectedly resolves an installation layout"
+        );
+        let mut command = Command::new(&installation.airk);
+        common::configure_runtime_child(&mut command, &control)?;
+        Worker::start_command(worker_root, &project, service, command)?
+    };
+    #[cfg(not(windows))]
+    let mut worker = Worker::start(worker_root, &project, service)?;
+    worker.read_original(worker_root)?;
+    let active = owner_state(worker_root, &project)?;
+    {
         let collection = airk_store::service::collection::Collection::existing(
             &root.join("data"),
             &project.root,
@@ -759,29 +808,29 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
             .current_scope(&project.root, &project.collection)?
             .context("indexed scope")?;
         let read = store.current_read(&scope)?;
-        ensure!(
-            read.native_line_projection(&store, "original.html")?
-                .is_some(),
-            "fixture did not produce a native selected-source index"
-        );
         let artifact = read
             .artifact("original.html")?
             .context("indexed artifact")?;
+        let payload = read.load_extraction_payload(&artifact)?;
+        assert!(payload.text.contains("copper lighthouse"));
         let retained = artifact.retained.as_ref().context("retained artifact")?;
-        let digest = retained
-            .source_encoding
-            .as_ref()
-            .map_or(artifact.content_hash.as_str(), |encoding| {
-                encoding.stored_digest.as_str()
-            });
-        store.directory().join("objects/sources").join(digest)
-    };
-    let mut damaged = fs::read(&object)?;
-    ensure!(!damaged.is_empty(), "empty retained source fixture");
-    damaged[0] ^= 0x80;
-    fs::write(object, damaged)?;
+        let digest: Sha256Digest = retained.object.parse()?;
+        drop(read);
+        let _writer = store.lock()?;
+        let database = rusqlite::Connection::open_with_flags(
+            store.directory().join(airk_store::index::DATABASE_FILE),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        assert_eq!(
+            database.execute(
+                "UPDATE payloads SET body=zeroblob(length(body)) WHERE digest=?1",
+                [digest.as_bytes().as_slice()],
+            )?,
+            1
+        );
+    }
     // native read: one deliberate corruption request must refuse; retrying would conceal whether this worker observed the damage.
-    let reply = worker.query_original(&root)?;
+    let reply = worker.query_original(worker_root)?;
     ensure!(
         reply.get("isError") == Some(&Value::Bool(true)),
         "damaged retained source returned successful evidence: {reply}"
@@ -792,14 +841,14 @@ fn native_worker_damaged_selected_source_refuses_evidence() -> Result<()> {
     // refused; the safety contract is its retained Active record, not an exit code.
     let _ = worker.finish_status()?;
     if let Some(active) = active {
-        let retained = owner_state(&root, &project)?.context("damage erased native owner")?;
+        let retained = owner_state(worker_root, &project)?.context("damage erased native owner")?;
         ensure!(
             retained["state"] == "active" && retained["nonce"] == active["nonce"],
             "known damage acquired Clean authority: {retained}"
         );
     } else {
         ensure!(
-            owner_state(&root, &project)?.is_none(),
+            owner_state(worker_root, &project)?.is_none(),
             "strict damage refusal invented owner authority"
         );
         eprintln!(
