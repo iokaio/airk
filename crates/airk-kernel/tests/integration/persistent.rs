@@ -120,7 +120,7 @@ fn model_changes_advance_revision_and_reader_leases_protect_previous_components(
 }
 
 #[test]
-fn missing_model_and_missing_persistent_generation_fail_explicitly() -> Result<()> {
+fn missing_model_and_damaged_plain_fts_fail_at_their_own_boundaries() -> Result<()> {
     let root = tempfile::tempdir()?;
     let data = unlinked_tempdir()?;
     fs::write(root.path().join("test.txt"), "needle\n")?;
@@ -128,29 +128,39 @@ fn missing_model_and_missing_persistent_generation_fail_explicitly() -> Result<(
     kernel.index()?;
     assert!(!kernel.status()?.local_model_ready);
     assert!(kernel.semantic_search(&query("needle")).is_err());
-    let directory = data.path().join("collections-1.2/default");
-    let db = rusqlite::Connection::open(directory.join("current.sqlite3"))?;
-    let (id, block): (i64, Vec<u8>) = db.query_row(
-        "SELECT id,block FROM current_fts_data ORDER BY id DESC LIMIT 1",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    db.execute("DELETE FROM current_fts_data WHERE id=?1", [id])?;
-    assert!(kernel.search(&query("needle")).is_err());
-    assert!(
-        kernel.search(&query("absent")).is_err(),
-        "missing postings cannot report a clean empty answer"
+    let store = airk_store::FileStore::new(data.path().join("collections-1.2/default"));
+    let lock = store.lock()?;
+    assert_eq!(
+        read_current(&store)?.verify_plain_snapshot(&store, &lock)?,
+        0
     );
+    let db = rusqlite::Connection::open(store.directory().join("index.sqlite3"))?;
+    let (id, block): (i64, Vec<u8>) = db.query_row(
+        "SELECT id,block FROM fts_data WHERE id>10 ORDER BY id DESC LIMIT 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    db.execute("DELETE FROM fts_data WHERE id=?1", [id])?;
+    let detected = read_current(&store)?
+        .verify_plain_snapshot(&store, &lock)
+        .unwrap_err();
     assert!(
-        Kernel::open(root.path(), Some(data.path().into()))
-            .and_then(|reopened| reopened.search(&query("needle")))
-            .is_err()
+        detected.is::<airk_store::current::PrivateIntegrityFailure>(),
+        "{detected:#}"
     );
     db.execute(
-        "INSERT INTO current_fts_data(id,block) VALUES(?1,?2)",
+        "INSERT INTO fts_data(id,block) VALUES(?1,?2)",
         rusqlite::params![id, block],
     )?;
-    assert!(!kernel.search(&query("needle"))?.hits.is_empty());
+    assert_eq!(
+        read_current(&store)?.verify_plain_snapshot(&store, &lock)?,
+        0
+    );
+    drop(lock);
+    assert_eq!(
+        kernel.search(&query("needle"))?.hits[0].citation.path,
+        "test.txt"
+    );
     Ok(())
 }
 
@@ -193,66 +203,62 @@ fn warm_and_fresh_queries_reject_changed_authenticated_components() -> Result<()
             .sha256
             .to_string(),
     );
-    let source = store
-        .directory()
-        .join("objects/sources")
-        .join(&read.artifact("a.txt")?.unwrap().content_hash);
     drop(read);
-    for path in [&weights, &source] {
-        let saved = fs::read(path)?;
-        let mut damaged = saved.clone();
-        damaged[0] ^= 1;
-        fs::write(path, damaged)?;
-        let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
-        assert!(kernel.hybrid_search(&query("authenticate")).is_err());
-        assert!(reopened.hybrid_search(&query("authenticate")).is_err());
-        fs::write(path, saved)?;
-        assert_eq!(
-            kernel
-                .semantic_search(&query("login"))?
-                .publication
-                .unwrap()
-                .token,
-            before.publication.as_ref().unwrap().token
+    let saved = fs::read(&weights)?;
+    let mut damaged = saved.clone();
+    damaged[0] ^= 1;
+    fs::write(&weights, damaged)?;
+    let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
+    assert!(kernel.hybrid_search(&query("authenticate")).is_err());
+    assert!(reopened.hybrid_search(&query("authenticate")).is_err());
+    fs::write(weights, saved)?;
+
+    let db = rusqlite::Connection::open(store.directory().join("index.sqlite3"))?;
+    let (digest, encoding, body): (Vec<u8>, u8, Vec<u8>) = db.query_row(
+        "SELECT p.digest,p.encoding,p.body FROM payloads p JOIN files f ON p.digest=f.payload WHERE f.path='a.txt'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    db.execute(
+        "UPDATE payloads SET encoding=0,body=zeroblob(raw_bytes) WHERE digest=?1",
+        [&digest],
+    )?;
+    for observed in [&kernel, &reopened] {
+        let error = observed.read_file("a.txt", 1, 1, 4096).unwrap_err();
+        assert!(
+            error.is::<airk_store::current::PrivateIntegrityFailure>(),
+            "{error:#}"
         );
     }
-    let db = rusqlite::Connection::open(store.directory().join("current.sqlite3"))?;
-    let (id, payload): (i64, String) = db.query_row(
-        "SELECT id,payload FROM current_lexical_docs ORDER BY id LIMIT 1",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
     db.execute(
-        "UPDATE current_lexical_docs SET payload='{}' WHERE id=?1",
-        [id],
+        "UPDATE payloads SET encoding=?1,body=?2 WHERE digest=?3",
+        rusqlite::params![encoding, body, digest],
     )?;
-    assert!(kernel.hybrid_search(&query("authenticate")).is_err());
-    assert!(
-        Kernel::open(root.path(), Some(data.path().into()))
-            .and_then(|reopened| reopened.hybrid_search(&query("authenticate")))
-            .is_err()
+    assert_eq!(
+        kernel.read_file("a.txt", 1, 1, 4096)?.hits[0].text,
+        "authenticate"
     );
-    db.execute(
-        "UPDATE current_lexical_docs SET payload=?1 WHERE id=?2",
-        rusqlite::params![payload, id],
-    )?;
-    assert!(
-        !kernel
-            .hybrid_search(&query("authenticate"))?
-            .hits
-            .is_empty()
+    assert_eq!(
+        kernel.semantic_search(&query("login"))?.publication,
+        before.publication
     );
-    let record: Vec<u8> = db.query_row("SELECT record FROM graph_records WHERE id=1", [], |r| {
-        r.get(0)
-    })?;
-    db.execute(
-        "UPDATE graph_records SET record=(SELECT record FROM graph_records WHERE id=2) WHERE id=1",
-        [],
-    )?;
-    assert!(kernel.semantic_search(&query("login")).is_err());
-    let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
-    assert!(reopened.semantic_search(&query("login")).is_err());
-    db.execute("UPDATE graph_records SET record=?1 WHERE id=1", [&record])?;
+
+    let plain = store.plain_read()?;
+    let (_, generation, _) = plain.reader().vector_setup()?.unwrap();
+    drop(plain);
+    let vector_file = store.directory().join(format!("vectors-{generation}.f32"));
+    let saved = fs::read(&vector_file)?;
+    let mut damaged = saved.clone();
+    damaged[0] ^= 1;
+    fs::write(&vector_file, damaged)?;
+    for observed in [&kernel, &reopened] {
+        let error = observed.semantic_search(&query("login")).unwrap_err();
+        assert!(
+            error.is::<airk_store::current::PrivateIntegrityFailure>(),
+            "{error:#}"
+        );
+    }
+    fs::write(&vector_file, saved)?;
     assert_eq!(
         kernel.semantic_search(&query("login"))?.hits[0]
             .citation

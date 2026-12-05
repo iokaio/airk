@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use std::fs;
 
 #[test]
-fn warm_search_rejects_changed_postings_even_for_an_empty_result() -> Result<()> {
+fn verify_rejects_missing_plain_fts_even_when_query_returns_no_match() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "VerifiedNeedle evidence")?;
@@ -20,19 +20,26 @@ fn warm_search_rejects_changed_postings_even_for_an_empty_result() -> Result<()>
         max_bytes: 4096,
     };
     assert_eq!(kernel.search(&query)?.hits.len(), 1);
-    assert_eq!(kernel.search(&query)?.hits.len(), 1);
-    let database = state.path().join("collections-1.2/default/current.sqlite3");
-    let connection = rusqlite::Connection::open(database)?;
-    connection.execute(
-        "INSERT INTO current_fts(current_fts) VALUES('delete-all')",
-        [],
-    )?;
-    drop(connection);
+    let store = airk_store::FileStore::new(state.path().join("collections-1.2/default"));
+    let root_id = root.path().canonicalize()?.to_string_lossy().into_owned();
+    let scope = store
+        .current_scope(&root_id, "default")?
+        .context("plain scope missing")?;
+    let database = store.directory().join("index.sqlite3");
+    let lock = store.lock()?;
+    let before = store.current_read(&scope)?;
+    assert_eq!(before.verify_plain_snapshot(&store, &lock)?, 0);
+    drop(before);
+    let db = rusqlite::Connection::open(database)?;
+    db.execute("INSERT INTO fts(fts) VALUES('delete-all')", [])?;
+    drop(db);
+
+    let damaged = store.current_read(&scope)?;
+    let error = damaged.verify_plain_snapshot(&store, &lock).unwrap_err();
     assert!(
-        kernel.search(&query).is_err(),
-        "Corruption must not become a trusted missing match"
+        error.is::<airk_store::current::PrivateIntegrityFailure>(),
+        "{error:#}"
     );
-    assert!(kernel.diagnose_current(None, None, 16, 1 << 20).is_err());
     Ok(())
 }
 

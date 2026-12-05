@@ -382,13 +382,15 @@ impl IndexReader {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?
-            .context("index payload missing")?;
-        let raw = decode_payload(encoding, u64::try_from(raw_bytes)?, &body)?;
+            .ok_or(crate::current::PrivateIntegrityFailure)
+            .context("index payload row is missing")?;
+        let raw = decode_payload(encoding, u64::try_from(raw_bytes)?, &body)
+            .context(crate::current::PrivateIntegrityFailure)?;
         use sha2::{Digest, Sha256};
-        ensure!(
-            Sha256::digest(&raw).as_slice() == digest.as_bytes(),
-            "index payload does not match its digest; rebuild the index"
-        );
+        if Sha256::digest(&raw).as_slice() != digest.as_bytes() {
+            return Err(crate::current::PrivateIntegrityFailure)
+                .context("index payload does not match its digest; rebuild the index");
+        }
         Ok(raw)
     }
 

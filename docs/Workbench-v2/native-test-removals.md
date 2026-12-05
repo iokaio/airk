@@ -124,3 +124,18 @@ The plain writer in `3f3baa75a` initializes its publication atomically.
 covers normal reopen and a malformed recipe beside committed data.
 `retired_rollback_journal_requires_reset_and_preserves_files` covers a legacy
 journal without replay. Both use the typed incompatible-format refusal.
+
+## Plain payload and FTS integrity
+
+The plain writer in `3f3baa75a` stores authenticated extraction and retained
+source bytes in `payloads`. The retired external source and extraction object
+checks in `retained_diagnostics_verify_both_inputs_without_live_sources_and_expire_pages`
+now exercise absent rows and digest mismatch. Both return the same public
+damage kind. The private diagnostic distinguishes the causes.
+
+`warm_search_rejects_changed_postings_even_for_an_empty_result` and the
+retired segment check in `missing_model_and_missing_persistent_generation_fail_explicitly`
+are replaced by Verify checks on plain FTS5. Ordinary reads use pinned snapshots.
+The vector test `warm_and_fresh_queries_reject_changed_authenticated_components`
+checks current model files, authenticated payloads and the generation header.
+The retired graph record and lexical-document blob have no plain counterpart.

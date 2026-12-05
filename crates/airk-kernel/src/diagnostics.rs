@@ -57,10 +57,14 @@ pub fn with_private_index_maintenance_log<T>(
     work()
 }
 
-pub(crate) fn index_maintenance_error(error: anyhow::Error) -> String {
+fn record_private_index_error(error: &anyhow::Error) {
     if let Some(log) = PRIVATE_MAINTENANCE_LOG.with(|slot| slot.borrow().clone()) {
-        log(&error);
+        log(error);
     }
+}
+
+pub(crate) fn index_maintenance_error(error: anyhow::Error) -> String {
+    record_private_index_error(&error);
     INDEX_MAINTENANCE_ERROR_CODE.to_owned()
 }
 
@@ -141,6 +145,7 @@ pub struct IntegrityReport {
 
 impl IntegrityReport {
     fn failure(&mut self, path: &str, component: &'static str, error: &anyhow::Error) {
+        record_private_index_error(error);
         self.failed_objects += 1;
         if self.failures.len() < 8 {
             self.failures.push(IntegrityFailure {
@@ -843,10 +848,7 @@ mod tests {
         let kernel = Kernel::open(&root, Some(directory.path().join("state")))?;
         kernel.configure_vectors(false)?;
         kernel.index()?;
-        let read = kernel.current_reader()?;
-        let artifact = read.artifact("a.txt")?.unwrap();
-        let extraction = artifact.retained.as_ref().unwrap().object.clone();
-        drop(read);
+
         let first = kernel.diagnose_current(None, None, 1, 1 << 20)?;
         assert!(!first.complete);
         assert_eq!(first.checked_files, 1);
@@ -888,44 +890,63 @@ mod tests {
         );
         let current = kernel.status()?.publication.unwrap();
 
-        let source = kernel
-            .store
-            .directory()
-            .join("objects")
-            .join("sources")
-            .join(&artifact.content_hash);
-        let payload = kernel
-            .store
-            .directory()
-            .join("objects")
-            .join("artifacts")
-            .join(&extraction);
-        fs::remove_file(&source)?;
-        let missing = kernel.diagnose_current(None, None, 128, 1 << 20)?;
+        let database = kernel.store.directory().join("index.sqlite3");
+        let db = rusqlite::Connection::open(database)?;
+        let (digest, encoding, raw_bytes, body): (Vec<u8>, u8, i64, Vec<u8>) = db.query_row(
+            "SELECT p.digest,p.encoding,p.raw_bytes,p.body FROM payloads p JOIN files f ON p.digest=f.payload WHERE f.path='a.txt'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        db.execute("DELETE FROM payloads WHERE digest=?1", [&digest])?;
+        let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let diagnose = || {
+            let observed = errors.clone();
+            with_private_index_maintenance_log(
+                move |error| observed.borrow_mut().push(format!("{error:#}")),
+                || kernel.diagnose_current(None, None, 128, 1 << 20),
+            )
+        };
+        let missing = diagnose()?;
+        assert_eq!(missing.failed_objects, 2);
         assert!(
             missing
                 .failures
                 .iter()
-                .any(|failure| failure.path == "a.txt"
-                    && failure.component == "source"
-                    && failure.kind == "missing")
+                .all(|failure| failure.path == "a.txt" && failure.kind == "invalid")
         );
-        fs::write(&payload, b"corrupt")?;
-        let corrupt = kernel.diagnose_current(None, None, 128, 1 << 20)?;
         assert!(
-            corrupt
-                .failures
+            errors
+                .borrow()
                 .iter()
-                .any(|failure| failure.component == "extraction" && failure.kind == "invalid")
+                .all(|error| error.contains("index payload row is missing"))
         );
-        fs::remove_file(&payload)?;
+        assert_eq!(errors.borrow().len(), 2);
+        errors.borrow_mut().clear();
+
+        let wrong = vec![b'x'; usize::try_from(raw_bytes)?];
+        db.execute(
+            "INSERT INTO payloads(digest,encoding,raw_bytes,body) VALUES(?1,0,?2,?3)",
+            rusqlite::params![digest, raw_bytes, wrong],
+        )?;
+        let corrupt = diagnose()?;
+        assert_eq!(corrupt.failed_objects, 2);
+        assert_eq!(
+            serde_json::to_value(&corrupt.failures)?,
+            serde_json::to_value(&missing.failures)?
+        );
         assert!(
-            kernel
-                .diagnose_current(None, None, 128, 1 << 20)?
-                .failures
+            errors
+                .borrow()
                 .iter()
-                .any(|failure| failure.component == "extraction" && failure.kind == "missing")
+                .all(|error| error.contains("index payload does not match its digest"))
         );
+        assert_eq!(errors.borrow().len(), 2);
+        assert!(!serde_json::to_string(&corrupt)?.contains("does not match its digest"));
+        db.execute(
+            "UPDATE payloads SET encoding=?1,body=?2 WHERE digest=?3",
+            rusqlite::params![encoding, body, digest],
+        )?;
+        assert_eq!(diagnose()?.failed_objects, 0);
         assert_eq!(kernel.status()?.publication.unwrap(), current);
         Ok(())
     }
