@@ -124,7 +124,7 @@ fn fts_preserves_identifiers_unicode_literal_scope_and_incremental_replacement()
 }
 
 #[test]
-fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_settings() -> Result<()> {
+fn explicit_full_rebuild_replaces_old_state_with_bound_empty_policy() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("source.md"), "Current source evidence")?;
@@ -133,31 +133,53 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
     kernel.index()?;
     let directory = state.path().join("collections-1.2/default");
     let owner = directory.join("current-owner.json");
-    let bytes =
-        String::from_utf8(fs::read(&owner)?)?.replacen("\"version\":126", "\"version\":120", 1);
-    fs::write(&owner, &bytes)?;
+    let bytes = fs::read(&owner)?;
+    let header: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let scope = serde_json::from_value(header["scope"].clone())?;
+    drop(kernel);
+    fs::remove_file(directory.join("index.sqlite3"))?;
+    let legacy = directory.join("current.sqlite3");
+    let connection = rusqlite::Connection::open(&legacy)?;
+    connection.execute_batch("CREATE TABLE captured(id INTEGER PRIMARY KEY);")?;
+    drop(connection);
+    let old_database_bytes = fs::read(&legacy)?;
     fs::create_dir(directory.join("lexical-0"))?;
     fs::write(
         directory.join("lexical-0/meta.json"),
         "old derived lexical state",
     )?;
     fs::write(directory.join("unrelated-settings.json"), "preserve me")?;
-    drop(kernel);
-    let error = match Kernel::open(root.path(), Some(state.path().into())) {
-        Ok(_) => panic!("obsolete owner accepted"),
-        Err(error) => error,
-    };
-    assert!(format!("{error:#}").contains("index --full"));
-    assert_eq!(fs::read(&owner)?, bytes.as_bytes());
+    let store = airk_store::FileStore::new(directory.clone());
+    assert!(
+        store
+            .current_read(&scope)
+            .err()
+            .is_some_and(|error| error.is::<airk_store::index::IncompatibleIndex>())
+    );
+    assert_eq!(fs::read(&owner)?, bytes);
+    assert_eq!(fs::read(&legacy)?, old_database_bytes);
     let rebuilding =
         Kernel::open_collection_for_diagnostics(root.path(), Some(state.path().into()), "default")?;
-    assert!(
+    for error in [
+        rebuilding.prepare_full_rebuild().unwrap_err(),
+        rebuilding.reindex().unwrap_err(),
+        rebuilding.index().unwrap_err(),
         rebuilding
-            .prepare_full_rebuild()
-            .unwrap_err()
-            .is::<airk_kernel::SourcePolicyReadUnavailable>()
+            .initialize()
+            .err()
+            .context("initialize accepted unknown authority")?,
+    ] {
+        assert!(
+            error.is::<airk_kernel::SourcePolicyReadUnavailable>(),
+            "{error:#}"
+        );
+    }
+    assert_eq!(fs::read(&owner)?, bytes);
+    assert_eq!(fs::read(&legacy)?, old_database_bytes);
+    assert_eq!(
+        fs::read_to_string(directory.join("lexical-0/meta.json"))?,
+        "old derived lexical state"
     );
-    assert_eq!(fs::read(&owner)?, bytes.as_bytes());
     // The isolated fixture created an empty-policy index. Its native owner
     // supplies that authority; damaged metadata alone cannot establish absence.
     let rebuilding = rebuilding.with_expected_source_policy(None)?;
@@ -169,6 +191,7 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
     assert_eq!(rebuilding.status()?.files, 1);
     assert!(!rebuilding.vectors_enabled()?);
     assert!(!directory.join("lexical-0").exists());
+    assert!(!legacy.exists());
     assert!(!directory.join("fts5-rebuild.json").exists());
     assert_eq!(
         fs::read_to_string(directory.join("unrelated-settings.json"))?,
@@ -183,11 +206,10 @@ fn explicit_full_rebuild_replaces_tantivy_state_and_preserves_source_and_setting
         126
     );
     // Native scheduled --full records the intent before the worker prepares it.
-    fs::write(
-        &owner,
-        String::from_utf8(fs::read(&owner)?)?.replacen("\"version\":126", "\"version\":120", 1),
-    )?;
+    fs::remove_file(directory.join("index.sqlite3"))?;
+    fs::write(&legacy, old_database_bytes)?;
     rebuilding.scheduled_index(true, false)?;
+    assert!(!legacy.exists());
     assert_eq!(rebuilding.status()?.files, 1);
     assert!(!rebuilding.vectors_enabled()?);
     Ok(())

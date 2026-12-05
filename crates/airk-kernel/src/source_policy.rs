@@ -269,6 +269,25 @@ impl Kernel {
             .ready()
     }
 
+    pub(crate) fn with_rebuild_source_policy<T>(
+        &self,
+        legacy: bool,
+        rebuild: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let runtime = self
+            .source_policy
+            .lock()
+            .map_err(|_| SourcePolicyReadUnavailable)?;
+        // The plain reader cannot observe policy in an old-format index.
+        // Only a binding from the owner can authorize discarding it.
+        ensure!(
+            !legacy || runtime.authoritative,
+            SourcePolicyReadUnavailable
+        );
+        runtime.ready()?;
+        rebuild()
+    }
+
     pub(crate) fn source_policy_digest(&self) -> Result<Option<Sha256Digest>> {
         self.source_policy_for_work()?
             .map(|policy| policy.identity())
@@ -937,6 +956,61 @@ mod tests {
                 PathBuf::from("data/two"),
             ]
         );
+    }
+
+    #[test]
+    fn legacy_rebuild_requires_binding_to_the_retained_nonempty_policy() -> Result<()> {
+        let (_owner, kernel, policy) = fixture(true)?;
+        kernel.apply_source_policy(&policy, Incarnation::from_bytes([31; 16]))?;
+        let root = kernel.root.clone();
+        let data = kernel.data_root.clone();
+        let store = kernel.store.clone();
+        let scope = kernel.current_scope()?.context("fixture scope missing")?;
+        let policy_path = store.directory().join("source-policy.json");
+        let saved_policy = std::fs::read(&policy_path)?;
+        drop(kernel);
+
+        std::fs::remove_file(store.directory().join("index.sqlite3"))?;
+        let legacy = store.directory().join("current.sqlite3");
+        let database = rusqlite::Connection::open(&legacy)?;
+        database.execute("CREATE TABLE retained_policy(body BLOB NOT NULL)", [])?;
+        database.execute("INSERT INTO retained_policy VALUES(?1)", [&saved_policy])?;
+        drop(database);
+        let previous = std::fs::read(&legacy)?;
+
+        let rebuilt = Kernel::open_collection_for_diagnostics(&root, Some(data), "default")?;
+        assert!(
+            store
+                .current_read(&scope)
+                .err()
+                .is_some_and(|error| error.is::<airk_store::index::IncompatibleIndex>())
+        );
+        assert!(
+            rebuilt
+                .prepare_full_rebuild()
+                .unwrap_err()
+                .is::<SourcePolicyReadUnavailable>()
+        );
+        let wrong_authority = rebuilt.with_expected_source_policy(None)?;
+        assert!(
+            wrong_authority
+                .prepare_full_rebuild()
+                .unwrap_err()
+                .is::<SourcePolicyReadUnavailable>()
+        );
+        assert_eq!(std::fs::read(&legacy)?, previous);
+        assert_eq!(std::fs::read(&policy_path)?, saved_policy);
+        let rebuilt = rebuilt.with_expected_source_policy(Some(policy))?;
+        assert!(rebuilt.prepare_full_rebuild()?);
+        assert!(!legacy.exists());
+        rebuilt.reindex()?;
+        assert_eq!(rebuilt.list_files("", 10, 8192)?.paths, ["public.rs"]);
+        assert_eq!(std::fs::read(&policy_path)?, saved_policy);
+        assert_eq!(
+            std::fs::read_to_string(root.join("blocked/private.rs"))?,
+            "pub struct PrivateFixture;\n"
+        );
+        Ok(())
     }
 
     #[test]

@@ -19,6 +19,17 @@ metadata validation, model admission, query inputs, budgets or persisted bytes.
 Adding context retains typed causes used for recovery and contention; no
 failure is reclassified by matching private exception text.
 
+## Source-policy authority for rebuilds
+
+A collection with only a legacy index requires an explicit source-policy
+binding from the owner before rebuild preparation, ordinary indexing or
+initialization can discard its derived state. An empty binding is accepted
+only when the retained policy checks also permit it. An applied non-empty
+policy requires a matching binding and is enforced when the new index scans
+the source. Missing or conflicting authority returns
+`SourcePolicyReadUnavailable` before any legacy bytes are removed. Legacy
+database contents are never read for authority.
+
 The Supervisor diagnostic regression uses an actual native-generated lexical
 publication, enables the vector setting, then corrupts only its disposable
 owner before inference. It compares native preflight and ordinary Index /

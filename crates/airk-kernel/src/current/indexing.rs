@@ -376,10 +376,19 @@ impl Kernel {
         })
     }
 
+    fn discard_legacy_for_rebuild(&self, writer: &WriterLock) -> Result<()> {
+        if self.store.plain_old_format()? {
+            self.with_rebuild_source_policy(true, || {
+                self.store
+                    .discard_old_format_index(writer, &self.root_id(), &self.collection)
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn initialize_current(&self) -> Result<crate::Status> {
         let writer = self.store.lock()?;
-        self.store
-            .discard_old_format_index(&writer, &self.root_id(), &self.collection)?;
+        self.discard_legacy_for_rebuild(&writer)?;
         if self.current_scope()?.is_some() && self.store.plain_index_present()? {
             drop(writer);
             return self.status();
@@ -470,12 +479,14 @@ impl Kernel {
     pub fn prepare_full_rebuild(&self) -> Result<bool> {
         self.source_policy_for_work()?;
         let writer = self.store.lock()?;
-        self.store.rebuild_obsolete_index(
-            &writer,
-            &self.collection_quota()?,
-            &self.root_id(),
-            &self.collection,
-        )
+        self.with_rebuild_source_policy(self.store.plain_old_format()?, || {
+            self.store.rebuild_obsolete_index(
+                &writer,
+                &self.collection_quota()?,
+                &self.root_id(),
+                &self.collection,
+            )
+        })
     }
 
     /// The compact scan projection of the plain index: every stored record.
@@ -513,14 +524,6 @@ impl Kernel {
         paths: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<airk_ingest::IndexReport> {
         use crate::diagnostics::IndexFailureStage as Stage;
-        // An old-format collection is never read: discard it before anything
-        // (source policy, settings) consults the applied state.
-        if self.store.plain_old_format()? {
-            let writer = self.store.lock().context(Stage("writer_admission"))?;
-            self.store
-                .discard_old_format_index(&writer, &self.root_id(), &self.collection)
-                .context(Stage("rebuild_admission"))?;
-        }
         self.source_policy_for_work()?;
         self.require_service_sources()
             .context(Stage("source_access"))?;
@@ -552,8 +555,7 @@ impl Kernel {
             .validate()
             .context(Stage("extraction_admission"))?;
         let writer = self.store.lock().context(Stage("writer_admission"))?;
-        self.store
-            .discard_old_format_index(&writer, &self.root_id(), &self.collection)
+        self.discard_legacy_for_rebuild(&writer)
             .context(Stage("rebuild_admission"))?;
         let quota = self.collection_quota().context(Stage("quota_open"))?;
         ensure!(

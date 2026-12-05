@@ -559,6 +559,7 @@ fn an_old_format_collection_is_discarded_and_rebuilt() -> Result<()> {
     fs::create_dir_all(directory.join("objects/artifacts"))?;
     fs::write(directory.join("objects/artifacts/old.json"), b"{}")?;
     let kernel = Kernel::open(_root.path(), Some(state_dir.path().into()))?;
+    let kernel = kernel.with_expected_source_policy(None)?;
     kernel.index()?;
     assert!(!directory.join("current.sqlite3").exists());
     assert!(!directory.join("objects").exists());
