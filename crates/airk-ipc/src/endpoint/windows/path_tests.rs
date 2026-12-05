@@ -119,7 +119,10 @@ fn private_test_scratch_refuses_a_foreign_writable_base_before_creation() -> Res
     let error = crate::test_support::PrivateTempDir::new_in(&base)
         .err()
         .context("foreign-writable scratch base was accepted")?;
-    assert!(format!("{error:#}").contains("S-1-5-32-545"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("parent grants foreign mutation"),
+        "{error:#}"
+    );
     assert!(base.read_dir()?.next().is_none(), "scratch was created");
     Ok(())
 }

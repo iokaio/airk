@@ -101,11 +101,26 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
     #[cfg(windows)]
     {
         use airk_process::user_folders::{KnownFolder, known_folder};
-        let approved = known_folder(KnownFolder::LocalAppData)?.join("Temp");
-        let _approved = OpenedDirectory::open(&approved)?;
+        let native_temp = known_folder(KnownFolder::LocalAppData)?.join("Temp");
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .context("combined fixture checkout path is missing")?;
+        let mut sibling_name = checkout
+            .file_name()
+            .context("combined fixture checkout name is missing")?
+            .to_os_string();
+        sibling_name.push("-source-scratch");
+        let sibling = checkout.with_file_name(sibling_name);
+        let contains_temp = |root: &Path| -> Result<bool> {
+            let _pin = OpenedDirectory::open(root)?;
+            Ok(temp.starts_with(root.canonicalize()?))
+        };
         ensure!(
-            temp.starts_with(approved.canonicalize()?),
-            "fixture temporary area is outside the user's native Windows Temp"
+            [native_temp, sibling]
+                .iter()
+                .any(|root| contains_temp(root).unwrap_or(false)),
+            "fixture temporary area must be in native Windows Temp or the checkout's -source-scratch sibling"
         );
     }
     let parent = parent.canonicalize()?;
@@ -126,12 +141,6 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
             ),
         }
     }
-    for ancestor in parent.ancestors().take_while(|path| *path != temp) {
-        airk_ipc::endpoint::require_existing_root(ancestor)
-            .with_context(|| format!("inspect fixture scratch policy at {}", ancestor.display()))?;
-    }
-    #[cfg(windows)]
-    airk_ipc::endpoint::require_not_writable_by_others(&temp)?;
     #[cfg(windows)]
     let parent = Path::new(
         parent
