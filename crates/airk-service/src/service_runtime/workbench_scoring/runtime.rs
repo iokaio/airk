@@ -145,7 +145,11 @@ impl Job {
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
         }
-        Resident::open(bundle, route, &state.control_root, options, deadline)
+        #[cfg(feature = "gte-cuda")]
+        let lease = (route == GteRoute::Cuda).then(|| state.scoring_lease.clone());
+        #[cfg(not(feature = "gte-cuda"))]
+        let lease = None;
+        Resident::open(bundle, route, lease, options, deadline)
     }
 }
 
@@ -381,6 +385,8 @@ impl<T: Send + 'static> Owner<T> {
                 Err(
                     reason @ (ReadRefusal::ProviderUnavailable
                     | ReadRefusal::ProviderPlacement
+                    | ReadRefusal::UntrustedLibraryLocation
+                    | ReadRefusal::DriverMismatch
                     | ReadRefusal::InsufficientDiscreteMemory
                     | ReadRefusal::InsufficientSharedMemory
                     | ReadRefusal::SharedBudgetUnavailable
@@ -509,6 +515,8 @@ mod tests {
         for refusal in [
             ReadRefusal::ProviderUnavailable,
             ReadRefusal::ProviderPlacement,
+            ReadRefusal::UntrustedLibraryLocation,
+            ReadRefusal::DriverMismatch,
             ReadRefusal::InsufficientDiscreteMemory,
             ReadRefusal::Runtime,
         ] {

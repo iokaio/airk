@@ -224,6 +224,44 @@ fn same_native_lease(a: &Arc<dyn Send + Sync>, b: &Arc<dyn Send + Sync>) -> bool
     Arc::ptr_eq(a, b)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VendorCustody {
+    Packaged,
+    ProtectedSystem,
+}
+
+impl VendorCustody {
+    #[cfg(all(
+        target_arch = "x86_64",
+        any(windows, all(target_os = "linux", target_env = "gnu"))
+    ))]
+    fn accepts(self, admitted: Self) -> bool {
+        self == Self::Packaged || admitted == Self::ProtectedSystem
+    }
+}
+
+#[derive(Debug)]
+pub struct UntrustedLibraryLocation;
+
+impl std::fmt::Display for UntrustedLibraryLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GPU library location is outside the admitted custody")
+    }
+}
+
+impl std::error::Error for UntrustedLibraryLocation {}
+
+#[derive(Debug)]
+pub struct DriverMismatch;
+
+impl std::fmt::Display for DriverMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CUDA adapter or driver changed")
+    }
+}
+
+impl std::error::Error for DriverMismatch {}
+
 pub struct CudaRuntime {
     #[cfg(all(
         target_arch = "x86_64",
@@ -248,6 +286,39 @@ impl CudaRuntime {
         manifest_path: &Path,
         deadline: Instant,
     ) -> Result<Arc<Self>> {
+        Self::admit(
+            lease,
+            root,
+            manifest_path,
+            VendorCustody::Packaged,
+            deadline,
+        )
+    }
+
+    /// # Safety
+    /// The caller holds the actual service lease and thread's compute scope.
+    pub unsafe fn from_native_lease_with_protected_vendors(
+        lease: Arc<dyn Send + Sync>,
+        root: &Path,
+        manifest_path: &Path,
+        deadline: Instant,
+    ) -> Result<Arc<Self>> {
+        Self::admit(
+            lease,
+            root,
+            manifest_path,
+            VendorCustody::ProtectedSystem,
+            deadline,
+        )
+    }
+
+    fn admit(
+        lease: Arc<dyn Send + Sync>,
+        root: &Path,
+        manifest_path: &Path,
+        vendor_custody: VendorCustody,
+        deadline: Instant,
+    ) -> Result<Arc<Self>> {
         crate::native_inference::require_service_compute()?;
         in_time(deadline)?;
         #[cfg(all(
@@ -265,7 +336,8 @@ impl CudaRuntime {
                     "CUDA runtime already belongs to another native service lease"
                 );
             }
-            let (loaded, manifest, identity) = platform::admit(root, manifest_path, deadline)?;
+            let (loaded, manifest, identity) =
+                platform::admit(root, manifest_path, vendor_custody, deadline)?;
             if let Some(actual) = existing {
                 ensure!(actual.identity == identity, "CUDA owner manifest changed");
                 return Ok(actual);
@@ -287,7 +359,7 @@ impl CudaRuntime {
             any(windows, all(target_os = "linux", target_env = "gnu"))
         )))]
         {
-            let _ = (lease, root, manifest_path);
+            let _ = (lease, root, manifest_path, vendor_custody);
             anyhow::bail!(RuntimeUnavailable::new("unsupported platform"))
         }
     }
@@ -378,7 +450,7 @@ impl CudaRuntime {
                     && observed.compute_major == id.compute_major
                     && observed.compute_minor == id.compute_minor
                     && self.loaded.supports_product_adapter(&observed.identity()),
-                "actual selected adapter changed during context creation"
+                DriverMismatch
             );
             (observed, context)
         } else {
@@ -498,7 +570,7 @@ impl CudaDevice {
                         || value.dedicated_memory != self.observed.dedicated_memory
                     {
                         self.poison();
-                        anyhow::bail!("CUDA adapter/driver epoch changed");
+                        return Err(DriverMismatch.into());
                     }
                     value.epoch = self.epoch();
                     Ok(value)
@@ -595,7 +667,16 @@ impl CudaDevice {
             anyhow::bail!("CUDA placement unavailable")
         }
     }
-    pub(super) fn ordinal(&self) -> i32 {
+    /// Observe the final session only while its exact provider mappings remain held.
+    pub fn verified_placement(
+        &self,
+        session: &ort::session::Session,
+    ) -> Result<PlacementObservation> {
+        crate::native_inference::require_service_compute()?;
+        self.placement(session)
+    }
+
+    pub fn ordinal(&self) -> i32 {
         self.observed.ordinal
     }
 }

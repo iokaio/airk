@@ -17,7 +17,7 @@ use crate::scoring_qualification::CATALOG;
 #[cfg(all(
     feature = "gte-cuda",
     target_arch = "x86_64",
-    any(windows, target_os = "linux")
+    any(windows, all(target_os = "linux", target_env = "gnu"))
 ))]
 mod gpu;
 #[cfg(feature = "local-inference")]

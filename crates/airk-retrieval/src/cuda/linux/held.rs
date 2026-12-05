@@ -37,6 +37,16 @@ fn trusted_directory(path: &Path, host: bool) -> Result<OpenedDirectory> {
     Ok(directory)
 }
 
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+pub(super) fn fixture_directory(path: &Path) -> Result<OpenedDirectory> {
+    let directory = trusted_directory(path, false)?;
+    ensure!(
+        directory.as_file().metadata()?.uid() == unsafe { libc::geteuid() },
+        "I4 CUDA vendor directory belongs to a foreign owner"
+    );
+    Ok(directory)
+}
+
 #[derive(PartialEq, Eq, Debug)]
 struct Stamp {
     dev: u64,
@@ -217,9 +227,43 @@ impl Held {
     }
 
     pub(super) fn system_path(name: &str) -> Result<PathBuf> {
+        Self::protected_path(name, &SYSTEM_ROOTS)
+    }
+
+    pub(super) fn vendor_path(name: &str) -> Result<PathBuf> {
+        Self::protected_path(
+            name,
+            &[
+                "/usr/lib/x86_64-linux-gnu",
+                "/usr/local/cuda-12.8/targets/x86_64-linux/lib",
+            ],
+        )
+    }
+
+    pub(super) fn protected_vendor(
+        path: &Path,
+        row: &manifest::linux::ElfFile,
+        deadline: Instant,
+    ) -> Result<Self> {
+        let mut held = Self::open(path, true, row.bytes)?;
+        ensure!(
+            held.stamp.size == row.bytes,
+            "Linux vendor ELF extent differs"
+        );
+        // Retain protected source custody and reuse the sealed-image loader so a
+        // vendor ELF with the permitted $ORIGIN can only search its sealed image location.
+        held.image = Some(private_image()?);
+        ensure!(
+            held.inspect(&row.name, false, deadline)? == *row,
+            "protected vendor does not match the compiled descriptor"
+        );
+        Ok(held)
+    }
+
+    fn protected_path(name: &str, roots: &[&str]) -> Result<PathBuf> {
         validate_child_name(name.as_ref())?;
         let mut paths = BTreeSet::new();
-        for root in SYSTEM_ROOTS {
+        for root in roots {
             let child = Path::new(root).join(name);
             match child.canonicalize() {
                 Ok(canonical) => {
@@ -227,7 +271,7 @@ impl Held {
                     ensure!(
                         canonical
                             .parent()
-                            .is_some_and(|p| SYSTEM_ROOTS.iter().any(|r| p == Path::new(r))),
+                            .is_some_and(|p| roots.iter().any(|r| p == Path::new(r))),
                         "host CUDA symlink leaves approved system roots"
                     );
                     paths.insert(canonical);

@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The service part of the former `airk-cli` crate (docs/simplify/airk-cli-split.md).
-// Some sealed Windows ORT archives also include Dawn. Its static GUID
-// references are satisfied by the SDK library without a runtime DLL.
-#[cfg(all(windows, any(feature = "gte-cuda", feature = "gpu-cuda")))]
-#[link(name = "dxguid")]
-unsafe extern "C" {}
-
 extern crate self as airk_service;
 pub(crate) use airk_catalog_control::catalog_admission;
 pub(crate) use airk_catalog_control::catalog_authority;

@@ -2,28 +2,26 @@
 //! FP16 GPU route admission, a bounded synthetic provider proof, and logits.
 
 use airk_core::workbench_scoring::{GteRoute, ReadRefusal};
-use airk_process::directory::OpenedDirectory;
-use airk_retrieval::workbench_scoring::GteBatch;
+use airk_retrieval::{
+    cuda::{
+        CudaDevice, DriverMismatch, PlacementObservation, UntrustedLibraryLocation,
+        is_device_capacity_failure,
+    },
+    native_inference::ServiceComputeScope,
+    workbench_scoring::GteBatch,
+};
 use ort::{
     execution_providers::{ArenaExtendStrategy, CUDAExecutionProvider},
     session::{RunOptions, Session, builder::SessionBuilder},
     value::TensorRef,
 };
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
-    path::Path,
-    time::Instant,
-};
-
-mod cuda;
-#[cfg(windows)]
-mod windows_libraries;
+use serde::Serialize;
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 const CUDA_PROVIDER: &str = "CUDAExecutionProvider";
-const DEVICE_ADMISSION_BYTES: u64 = 2 << 30;
-const PLACEMENT_TRACE_BYTES: u64 = 8 << 20;
+const ARENA_BYTES: u64 = 2 << 30;
+// A6000 setup measured about 0.3 GiB outside the arena. Reserve 0.5 GiB.
+const HEADROOM_BYTES: u64 = 512 << 20;
 const EXPECTED_NODE_COUNT: usize = 969;
 const MAX_CPU_HELPERS: usize = 9;
 const CPU_HELPERS: &[&str] = &["Concat", "Equal", "Gather", "Unsqueeze", "Where"];
@@ -35,13 +33,32 @@ pub(super) struct Placement {
     cpu_shape_helpers: BTreeMap<String, usize>,
 }
 
-/// The native session settles before releasing the driver mapping.
 pub(super) struct GpuSession {
-    session: Session,
+    session: Option<Session>,
     placement: Placement,
-    _driver: cuda::Driver,
-    #[cfg(windows)]
-    _windows_libraries: windows_libraries::VendorSearch,
+    device: Arc<CudaDevice>,
+}
+
+fn library_refusal(error: anyhow::Error) -> ReadRefusal {
+    if error.is::<UntrustedLibraryLocation>() {
+        ReadRefusal::UntrustedLibraryLocation
+    } else if error.is::<DriverMismatch>() {
+        ReadRefusal::DriverMismatch
+    } else {
+        ReadRefusal::ProviderUnavailable
+    }
+}
+
+fn device_refusal(error: anyhow::Error, deadline: Instant) -> ReadRefusal {
+    if error.is::<DriverMismatch>() {
+        ReadRefusal::DriverMismatch
+    } else if is_device_capacity_failure(&error) {
+        ReadRefusal::InsufficientDiscreteMemory
+    } else if Instant::now() >= deadline {
+        ReadRefusal::TimedOut
+    } else {
+        ReadRefusal::Runtime
+    }
 }
 
 impl GpuSession {
@@ -49,88 +66,85 @@ impl GpuSession {
         builder: SessionBuilder,
         graph: &[u8],
         route: GteRoute,
-        scratch_root: &Path,
+        lease: Arc<airk_store::service::ServiceLease>,
         options: &RunOptions,
         deadline: Instant,
     ) -> Result<Self, ReadRefusal> {
-        #[cfg(windows)]
-        let windows_libraries = windows_libraries::VendorSearch::admit()?;
-        let driver = cuda::Driver::open()?;
-        if driver.probe(0)? < DEVICE_ADMISSION_BYTES {
-            return Err(ReadRefusal::InsufficientDiscreteMemory);
-        }
-        let trace = tempfile::Builder::new()
-            .prefix("gte-placement-")
-            .tempdir_in(scratch_root)
-            .map_err(|_| ReadRefusal::ProviderPlacement)?;
-        let directory =
-            OpenedDirectory::open(trace.path()).map_err(|_| ReadRefusal::ProviderPlacement)?;
+        // SAFETY: this thread retains the actual exclusive service lease until
+        // loading and the synchronous warmup have settled. The selected device
+        // holds the same lease for the session lifetime.
+        let _scope = unsafe { ServiceComputeScope::enter() }.map_err(|_| ReadRefusal::Runtime)?;
+        let runtime =
+            airk_host::gpu_runtime::admit_workbench(lease, deadline).map_err(library_refusal)?;
+        let adapter = runtime
+            .discover_adapters(deadline)
+            .map_err(library_refusal)?
+            .into_iter()
+            .find(|adapter| adapter.ordinal == 0)
+            .ok_or(ReadRefusal::DriverMismatch)?;
+        let device = runtime
+            .device(adapter.uuid, deadline)
+            .map_err(library_refusal)?;
+        let reservation = device
+            .reserve_cold_load(ARENA_BYTES, HEADROOM_BYTES, deadline)
+            .map_err(|error| device_refusal(error, deadline))?;
         let provider = CUDAExecutionProvider::default()
-            .with_device_id(0)
+            .with_device_id(device.ordinal())
             .with_tf32(false)
             .with_arena_extend_strategy(ArenaExtendStrategy::SameAsRequested)
-            .with_memory_limit(DEVICE_ADMISSION_BYTES as usize)
+            .with_memory_limit(ARENA_BYTES as usize)
             .build()
             .error_on_failure();
         let mut session = builder
-            .with_profiling(trace.path().join("ort"))
-            .map_err(|_| ReadRefusal::ProviderPlacement)?
             .with_execution_providers([provider])
             .map_err(|_| ReadRefusal::ProviderUnavailable)?
             .commit_from_memory(graph)
             .map_err(|_| ReadRefusal::ProviderUnavailable)?;
-        if Instant::now() >= deadline {
-            return Err(ReadRefusal::TimedOut);
+        let native = (|| {
+            let placement = device
+                .verified_placement(&session)
+                .map_err(|_| ReadRefusal::ProviderPlacement)?;
+            let placement = validate_placement(EXPECTED_NODE_COUNT, MAX_CPU_HELPERS, placement)?;
+            if Instant::now() >= deadline {
+                return Err(ReadRefusal::TimedOut);
+            }
+
+            // Force the largest admitted allocation before accepting source text.
+            let rows = route.max_pairs();
+            let width = route.max_pair_tokens();
+            let mut ids = vec![100_i64; rows * width];
+            for pair in ids.chunks_exact_mut(width) {
+                pair[0] = 50281;
+                pair[width / 2] = 50282;
+                pair[width - 1] = 50282;
+            }
+            let batch = GteBatch {
+                rows,
+                width,
+                input_ids: ids,
+                attention_mask: vec![1; rows * width],
+            };
+            Self::run_batch(&mut session, route, &batch, options)?;
+            Ok(placement)
+        })();
+        let settled = reservation
+            .settle()
+            .map_err(|error| device_refusal(error, deadline));
+        if device.poisoned() {
+            // A failed native synchronization leaves the allocations in use
+            // unknowable. Keep this one bounded session until process teardown.
+            std::mem::forget(session);
+            return Err(native
+                .err()
+                .or(settled.err())
+                .unwrap_or(ReadRefusal::Runtime));
         }
-        // A single largest admitted tensor forces placement and allocation
-        // before accepting user text. Its useful work also warms the session.
-        let rows = route.max_pairs();
-        let width = route.max_pair_tokens();
-        let mut ids = vec![100_i64; rows * width];
-        for pair in ids.chunks_exact_mut(width) {
-            pair[0] = 50281;
-            pair[width / 2] = 50282;
-            pair[width - 1] = 50282;
-        }
-        let batch = GteBatch {
-            rows,
-            width,
-            input_ids: ids,
-            attention_mask: vec![1; rows * width],
-        };
-        let output = Self::run_batch(&mut session, route, &batch, options);
-        let report = session
-            .end_profiling()
-            .map_err(|_| ReadRefusal::ProviderPlacement)?;
-        output.map_err(|_| ReadRefusal::ProviderPlacement)?;
-        let path = Path::new(&report);
-        let name = path.file_name().ok_or(ReadRefusal::ProviderPlacement)?;
-        if path.parent() != Some(trace.path()) || !name.to_string_lossy().starts_with("ort_") {
-            return Err(ReadRefusal::ProviderPlacement);
-        }
-        let file = directory
-            .open_regular_file(name)
-            .map_err(|_| ReadRefusal::ProviderPlacement)?;
-        if file
-            .metadata()
-            .map_err(|_| ReadRefusal::ProviderPlacement)?
-            .len()
-            > PLACEMENT_TRACE_BYTES
-        {
-            return Err(ReadRefusal::ProviderPlacement);
-        }
-        let events = serde_json::from_reader(file.take(PLACEMENT_TRACE_BYTES))
-            .map_err(|_| ReadRefusal::ProviderPlacement)?;
-        let placement = validate_placement(EXPECTED_NODE_COUNT, MAX_CPU_HELPERS, events)?;
-        if Instant::now() >= deadline {
-            return Err(ReadRefusal::TimedOut);
-        }
+        let placement = native?;
+        settled?;
         Ok(Self {
-            session,
+            session: Some(session),
             placement,
-            _driver: driver,
-            #[cfg(windows)]
-            _windows_libraries: windows_libraries,
+            device,
         })
     }
 
@@ -143,8 +157,24 @@ impl GpuSession {
         route: GteRoute,
         batch: &GteBatch,
         options: &RunOptions,
+        deadline: Instant,
     ) -> Result<Vec<f32>, ReadRefusal> {
-        Self::run_batch(&mut self.session, route, batch, options)
+        // SAFETY: the device holds the actual service lease through this call.
+        let _scope = unsafe { ServiceComputeScope::enter() }.map_err(|_| ReadRefusal::Runtime)?;
+        let session = self.session.as_mut().ok_or(ReadRefusal::Runtime)?;
+        // The cold claim forced the largest arena. Check current device
+        // identity and keep non-arena headroom for each bounded use.
+        let reservation = self
+            .device
+            .reserve_warm_work(0, HEADROOM_BYTES, deadline)
+            .map_err(|error| device_refusal(error, deadline))?;
+        let score = Self::run_batch(session, route, batch, options);
+        let settled = reservation
+            .settle()
+            .map_err(|error| device_refusal(error, deadline));
+        let score = score?;
+        settled?;
+        Ok(score)
     }
 
     fn run_batch(
@@ -203,65 +233,51 @@ impl GpuSession {
     }
 }
 
-#[derive(Deserialize)]
-struct TraceEvent {
-    cat: String,
-    name: String,
-    args: Option<NodeArgs>,
-}
-
-#[derive(Deserialize)]
-struct NodeArgs {
-    provider: Option<String>,
-    op_name: Option<String>,
-    node_index: Option<String>,
+impl Drop for GpuSession {
+    fn drop(&mut self) {
+        // SAFETY: the device retains the service lease during native release.
+        // A failed enter means this thread already holds the compute scope.
+        let _scope = unsafe { ServiceComputeScope::enter() }.ok();
+        if self.device.poisoned() {
+            std::mem::forget(self.session.take());
+        } else {
+            drop(self.session.take());
+        }
+    }
 }
 
 fn validate_placement(
     expected_nodes: usize,
     max_cpu_helpers: usize,
-    events: Vec<TraceEvent>,
+    observation: PlacementObservation,
 ) -> Result<Placement, ReadRefusal> {
+    if !observation.complete
+        || observation.nodes.len() != expected_nodes
+        || observation.reported_nodes != expected_nodes as u64
+    {
+        return Err(ReadRefusal::ProviderPlacement);
+    }
     let mut cpu_ops = BTreeMap::new();
     let mut math = false;
-    let mut nodes = BTreeSet::new();
-    let mut runs = 0;
-    for event in events {
-        if event.cat == "Session" && event.name == "model_run" {
-            runs += 1;
-        }
-        if event.cat != "Node" {
-            continue;
-        }
-        let Some(NodeArgs {
-            provider: Some(provider),
-            op_name: Some(op),
-            node_index: Some(node),
-        }) = event.args
-        else {
-            return Err(ReadRefusal::ProviderPlacement);
-        };
-        if !event.name.ends_with("_kernel_time") || !nodes.insert(node) {
-            return Err(ReadRefusal::ProviderPlacement);
-        }
-        if provider == "CPUExecutionProvider" && CPU_HELPERS.contains(&op.as_str()) {
-            *cpu_ops.entry(op).or_insert(0) += 1;
-        } else if provider != CUDA_PROVIDER {
+    for node in observation.nodes {
+        if node.ep == "CPUExecutionProvider" && CPU_HELPERS.contains(&node.op.as_str()) {
+            *cpu_ops.entry(node.op).or_insert(0) += 1;
+        } else if node.ep != CUDA_PROVIDER {
             return Err(ReadRefusal::ProviderPlacement);
         } else if matches!(
-            op.as_str(),
+            node.op.as_str(),
             "MatMul" | "FusedMatMul" | "Gemm" | "Attention" | "MultiHeadAttention"
         ) {
             math = true;
         }
     }
     let cpu_count: usize = cpu_ops.values().sum();
-    if runs != 1 || !math || cpu_count > max_cpu_helpers || nodes.len() != expected_nodes {
+    if !math || cpu_count > max_cpu_helpers {
         return Err(ReadRefusal::ProviderPlacement);
     }
     Ok(Placement {
         provider: CUDA_PROVIDER,
-        gpu_nodes: nodes.len() - cpu_count,
+        gpu_nodes: expected_nodes - cpu_count,
         cpu_shape_helpers: cpu_ops,
     })
 }
@@ -270,17 +286,26 @@ fn validate_placement(
 mod tests {
     use super::*;
 
-    fn proof(cpu_op: &str) -> Vec<TraceEvent> {
-        let trace = serde_json::json!([
-            {"cat":"Session","name":"model_run"},
-            {"cat":"Node","name":"gpu_kernel_time","args":{
-                "provider":"CUDAExecutionProvider","op_name":"FusedMatMul","node_index":"10"
-            }},
-            {"cat":"Node","name":"cpu_kernel_time","args":{
-                "provider":"CPUExecutionProvider","op_name":cpu_op,"node_index":"11"
-            }}
-        ]);
-        serde_json::from_value(trace).unwrap()
+    fn proof(cpu_op: &str) -> PlacementObservation {
+        let node = |name: &str, provider: &str, op: &str| airk_retrieval::cuda::PlacedNode {
+            subgraph_index: 0,
+            name: name.into(),
+            domain: String::new(),
+            op: op.into(),
+            ep: provider.into(),
+        };
+        PlacementObservation {
+            scope: "test witness",
+            complete: true,
+            shim_status: 0,
+            ort_error_code: 0,
+            reported_nodes: 2,
+            reported_string_bytes: 0,
+            nodes: vec![
+                node("matrix", "CUDAExecutionProvider", "FusedMatMul"),
+                node("helper", "CPUExecutionProvider", cpu_op),
+            ],
+        }
     }
 
     #[test]

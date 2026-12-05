@@ -12,8 +12,6 @@ enum Policy {
     #[cfg(windows)]
     PrivatePendingMetadata,
     ProtectedParent,
-    #[cfg(windows)]
-    TrustedLibrary,
     #[cfg(any(test, feature = "test-support"))]
     FixtureParent,
     #[cfg(any(test, feature = "test-support"))]
@@ -43,13 +41,6 @@ pub fn require_protected_parent_handle(file: &File) -> Result<()> {
     require(file, Policy::ProtectedParent)
 }
 
-/// Protect an optional native library or search directory pinned by the caller.
-/// Windows servicing can own or update Program Files entries.
-#[cfg(windows)]
-pub fn require_trusted_library_handle(file: &File) -> Result<()> {
-    require(file, Policy::TrustedLibrary)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn require_fixture_parent(
     directory: &airk_process::directory::OpenedDirectory,
@@ -68,8 +59,6 @@ fn require(file: &File, policy: Policy) -> Result<()> {
             Policy::PrivateMetadata | Policy::SecretFile => metadata.is_file(),
             #[cfg(windows)]
             Policy::PrivatePendingMetadata => metadata.is_file(),
-            #[cfg(windows)]
-            Policy::TrustedLibrary => metadata.is_dir() || metadata.is_file(),
             _ => metadata.is_dir(),
         },
         "private policy object has wrong type"
@@ -218,14 +207,13 @@ mod windows {
         let fixture_parent = false;
         const TRUSTED_INSTALLER: &str =
             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-        let library = matches!(policy, Policy::TrustedLibrary);
         let parent =
             matches!(policy, Policy::ProtectedParent) || fixture_ancestor || fixture_parent;
         let privileged_owner = matches!(owner.as_str(), "S-1-5-18" | "S-1-5-32-544");
         ensure!(
             owner == user && !(fixture_parent && privileged_owner)
-                || !fixture_parent && (parent || library) && privileged_owner
-                || (fixture_ancestor || library) && owner == TRUSTED_INSTALLER,
+                || !fixture_parent && parent && privileged_owner
+                || fixture_ancestor && owner == TRUSTED_INSTALLER,
             "private object has a foreign owner"
         );
         // SAFETY: GetSecurityInfo returned a nonnull ACL in the live descriptor.
@@ -268,22 +256,19 @@ mod windows {
                     header.AceFlags == 0 && allowed.Mask != 0 && principal == user,
                     "secret file has an inherited or foreign ACL entry"
                 );
-            } else if parent || library {
+            } else if parent {
                 // Ancestor checks protect existing names. Inherit-only rights
                 // cannot change these names, and additions cannot replace
                 // their entries. The actual fixture parent uses the full mask.
-                const INHERIT_ONLY: u8 = 0x08;
-                if (fixture_ancestor || library)
-                    && (header.AceFlags & INHERIT_ONLY != 0 || principal == TRUSTED_INSTALLER)
-                {
-                    continue;
-                }
-                let mask = if fixture_ancestor {
+                let mut mask = allowed.Mask;
+                if fixture_ancestor {
+                    const INHERIT_ONLY: u8 = 0x08;
                     const ADD_FILE_OR_DIRECTORY: u32 = 0x06;
-                    allowed.Mask & !ADD_FILE_OR_DIRECTORY
-                } else {
-                    allowed.Mask
-                };
+                    if header.AceFlags & INHERIT_ONLY != 0 || principal == TRUSTED_INSTALLER {
+                        continue;
+                    }
+                    mask &= !ADD_FILE_OR_DIRECTORY;
+                }
                 ensure!(
                     !crate::endpoint::foreign_write_grant(&principal, &user, mask),
                     "parent grants foreign mutation"

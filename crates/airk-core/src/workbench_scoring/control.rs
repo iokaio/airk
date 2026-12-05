@@ -202,6 +202,8 @@ pub enum ReadRefusal {
     Integrity,
     ProviderUnavailable,
     ProviderPlacement,
+    UntrustedLibraryLocation,
+    DriverMismatch,
     InsufficientHostMemory,
     InsufficientDiscreteMemory,
     InsufficientSharedMemory,

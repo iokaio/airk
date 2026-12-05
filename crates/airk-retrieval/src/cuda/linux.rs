@@ -149,6 +149,7 @@ pub(super) struct LoadedRuntime {
     driver: Driver,
     driver_image: Sha256Digest,
     product: bool,
+    vendor_custody: VendorCustody,
     identity: Sha256Digest,
 }
 
@@ -165,22 +166,95 @@ impl Drop for Attempt {
     }
 }
 
-fn protected_environment() -> Result<()> {
+fn protected_environment(mut names: impl Iterator<Item = std::ffi::OsString>) -> Result<()> {
     ensure!(
-        std::env::vars_os().all(|(name, _)| {
+        names.all(|name| {
             let name = name.to_string_lossy();
             !name.starts_with("LD_")
                 && name != "CUDNN_FRONTEND_CUDART_LIB_NAME"
                 && name != "GLIBC_TUNABLES"
         }),
-        "Linux GPU loader environment can redirect or interpose dependencies"
+        UntrustedLibraryLocation
     );
     Ok(())
+}
+
+fn hold_workbench_asset(
+    root: &Path,
+    row: &manifest::linux::ElfFile,
+    deadline: Instant,
+) -> Result<Held> {
+    const PROVIDERS: &[&str] = &[
+        "libonnxruntime_providers_shared.so",
+        "libonnxruntime_providers_cuda.so",
+    ];
+    if PROVIDERS.contains(&row.name.as_str()) {
+        return Held::elf(&root.join(&row.name), false, row, deadline);
+    }
+    ensure!(is_vendor(&row.name), UntrustedLibraryLocation);
+    Held::vendor_path(&row.name)
+        .and_then(|path| Held::protected_vendor(&path, row, deadline))
+        .context(UntrustedLibraryLocation)
+}
+
+fn is_vendor(name: &str) -> bool {
+    [
+        "libcublas",
+        "libcudart",
+        "libcudnn",
+        "libcufft",
+        "libcurand",
+        "libnvrtc",
+        "libnvJitLink",
+    ]
+    .into_iter()
+    .any(|prefix| name.starts_with(prefix))
+}
+
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+fn fixture_vendor_files(
+    roster: &[manifest::linux::ElfFile],
+    deadline: Instant,
+) -> Result<BTreeMap<String, Held>> {
+    let Some(path) = std::env::var_os("AIRK_TEST_I4_CUDA_VENDOR_DIR") else {
+        return Ok(BTreeMap::new());
+    };
+    let path = std::path::PathBuf::from(path);
+    let _directory = held::fixture_directory(&path)?;
+    let mut files = BTreeMap::new();
+    for (index, entry) in std::fs::read_dir(&path)?.enumerate() {
+        in_time(deadline)?;
+        ensure!(
+            index < 64,
+            "I4 CUDA vendor directory exceeds its entry bound"
+        );
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            anyhow::bail!("I4 CUDA vendor has a non-UTF-8 name");
+        };
+        ensure!(is_vendor(name), "unexpected I4 CUDA vendor ELF");
+        let row = roster
+            .iter()
+            .find(|row| row.name == name)
+            .context("I4 vendor ELF absent from the sealed descriptor")?;
+        let held = Held::elf(&entry.path(), false, row, deadline)?;
+        ensure!(
+            files.insert(name.to_owned(), held).is_none(),
+            "duplicate I4 vendor ELF"
+        );
+    }
+    ensure!(
+        !files.is_empty(),
+        "I4 CUDA vendor directory has no admitted images"
+    );
+    Ok(files)
 }
 
 pub(super) fn admit(
     root: &Path,
     path: &Path,
+    vendor_custody: VendorCustody,
     deadline: Instant,
 ) -> Result<(
     &'static LoadedRuntime,
@@ -194,6 +268,7 @@ pub(super) fn admit(
         !runtime_poisoned(),
         "prior partial Linux CUDA admission requires restart"
     );
+    protected_environment(std::env::vars_os().map(|(name, _)| name))?;
     if option_env!("AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256").is_none()
         || option_env!("AIRK_STATIC_LINUX_CUDA_BUILD_SHA256").is_none()
     {
@@ -202,7 +277,6 @@ pub(super) fn admit(
         )
         .into());
     }
-    protected_environment()?;
     in_time(deadline)?;
     ensure!(
         path.parent() == Some(root) && std::env::current_exe()?.parent() == Some(root),
@@ -211,10 +285,18 @@ pub(super) fn admit(
     let mut description = Held::open(path, false, 128 << 10)?;
     let (descriptor, identity) =
         manifest::linux::Descriptor::approved(&description.metadata_bytes(deadline)?)?;
+    ensure!(
+        vendor_custody == VendorCustody::Packaged || descriptor.is_product(),
+        UntrustedLibraryLocation
+    );
     if let Some(existing) = LOADED.get() {
         ensure!(
             existing.identity == identity,
             "another Linux CUDA runtime is already mapped"
+        );
+        ensure!(
+            vendor_custody.accepts(existing.vendor_custody),
+            UntrustedLibraryLocation
         );
         existing.recheck(deadline)?;
         return Ok((existing, descriptor, identity));
@@ -272,8 +354,27 @@ pub(super) fn admit(
     // The preexisting process may only contain the main executable and the
     // exact host file images declared by this descriptor.
     assets.reconcile()?;
+    #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+    let mut fixture_files = if vendor_custody == VendorCustody::ProtectedSystem {
+        fixture_vendor_files(descriptor.files(), deadline)?
+    } else {
+        BTreeMap::new()
+    };
     for row in descriptor.files() {
-        let held = Held::elf(&root.join(&row.name), false, row, deadline)?;
+        let held = match vendor_custody {
+            VendorCustody::Packaged => Held::elf(&root.join(&row.name), false, row, deadline)?,
+            VendorCustody::ProtectedSystem => {
+                let protected = hold_workbench_asset(root, row, deadline);
+                #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+                let protected = protected.or_else(|error| {
+                    if error.is::<UntrustedLibraryLocation>() {
+                        return fixture_files.remove(&row.name).ok_or(error);
+                    }
+                    Err(error)
+                });
+                protected?
+            }
+        };
         assets.permitted.insert(ImageId::file(held.image_file())?);
         assets.files.insert(row.name.clone(), held);
     }
@@ -308,6 +409,7 @@ pub(super) fn admit(
         driver,
         driver_image,
         product: descriptor.is_product(),
+        vendor_custody,
         identity,
     };
     LOADED

@@ -79,3 +79,39 @@ fn private_image_is_write_sealed_before_read_execute_mapping() -> Result<()> {
     assert_eq!(seen?, ImageId::file(&file)?);
     Ok(())
 }
+
+#[test]
+fn workbench_cuda_rejects_linux_loader_interposition() {
+    for name in ["LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "LD_DEBUG"] {
+        let error = protected_environment([name.into()].into_iter()).unwrap_err();
+        assert!(error.is::<UntrustedLibraryLocation>());
+    }
+    assert!(protected_environment(["PATH".into()].into_iter()).is_ok());
+}
+
+#[test]
+fn workbench_cuda_refuses_an_absent_linux_provider_before_loading() -> Result<()> {
+    let root = tempfile::tempdir_in(airk_process::user_folders::home()?)?;
+    let provider = manifest::linux::ElfFile {
+        name: "libonnxruntime_providers_cuda.so".into(),
+        bytes: 1,
+        sha256: Sha256Digest::from_bytes([1; 32]),
+        soname: Some("libonnxruntime_providers_cuda.so".into()),
+        needed: Vec::new(),
+    };
+    let outcome = hold_workbench_asset(
+        root.path(),
+        &provider,
+        Instant::now() + std::time::Duration::from_secs(2),
+    );
+    let Err(error) = outcome else {
+        anyhow::bail!("absent provider unexpectedly opened");
+    };
+    assert_eq!(
+        error
+            .downcast_ref::<std::io::Error>()
+            .map(std::io::Error::kind),
+        Some(std::io::ErrorKind::NotFound)
+    );
+    Ok(())
+}

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local persistent candidate engines and bounded evidence responses.
+// The sealed Windows ORT archive can include static Dawn GUID references.
+#[cfg(all(windows, feature = "gpu-cuda"))]
+#[link(name = "dxguid")]
+unsafe extern "C" {}
+
 pub mod bounded;
 #[cfg(feature = "gpu-cuda")]
 pub mod cuda;

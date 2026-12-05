@@ -83,6 +83,8 @@ struct State {
     draining: std::sync::atomic::AtomicBool,
     #[cfg(feature = "local-inference")]
     scoring_runtime: workbench_scoring::runtime::Owner,
+    #[cfg(feature = "gte-cuda")]
+    scoring_lease: Arc<airk_store::service::ServiceLease>,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
@@ -1707,6 +1709,8 @@ async fn serve_with_admission(
         draining: std::sync::atomic::AtomicBool::new(false),
         #[cfg(feature = "local-inference")]
         scoring_runtime: Default::default(),
+        #[cfg(feature = "gte-cuda")]
+        scoring_lease: _ownership.clone(),
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
         control_root: root.canonicalize()?,

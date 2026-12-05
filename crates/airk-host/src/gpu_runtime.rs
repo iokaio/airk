@@ -24,3 +24,18 @@ pub fn admit(
     // ServiceComputeScope and retains this exact lease through native work.
     unsafe { airk_retrieval::cuda::CudaRuntime::from_native_lease(lease, root, manifest, deadline) }
 }
+
+/// Workbench scoring shares the existing native image, lease, and runtime
+/// descriptor, with machine-protected vendor custody.
+pub fn admit_workbench(
+    lease: Arc<airk_store::service::ServiceLease>,
+    deadline: Instant,
+) -> Result<Arc<airk_retrieval::cuda::CudaRuntime>> {
+    let (root, manifest) = installed_paths()?;
+    // SAFETY: actual service lease and caller-held ServiceComputeScope.
+    unsafe {
+        airk_retrieval::cuda::CudaRuntime::from_native_lease_with_protected_vendors(
+            lease, &root, &manifest, deadline,
+        )
+    }
+}

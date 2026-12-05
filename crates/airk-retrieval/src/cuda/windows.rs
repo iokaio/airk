@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Windows x64 held-file CUDA loader; no ambient dependency search.
 use super::*;
+mod vendors;
 use airk_process::directory::{ObjectIdentity, OpenedDirectory};
 use std::{
     ffi::{CStr, OsStr, c_void},
@@ -354,7 +355,7 @@ fn reconcile(files: &[HeldFile], baseline: &Baseline, stage: &str) -> Result<()>
     }
     Ok(())
 }
-fn trusted_driver(file: &HeldFile) -> Result<()> {
+fn trusted_signature(file: &HeldFile) -> Result<()> {
     let name = wide(&file.path);
     let mut info = WINTRUST_FILE_INFO {
         cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
@@ -388,10 +389,7 @@ fn trusted_driver(file: &HeldFile) -> Result<()> {
             (&mut state as *mut WINTRUST_DATA).cast(),
         )
     };
-    ensure!(
-        result == 0,
-        "native System32 CUDA driver signature is not trusted"
-    );
+    ensure!(result == 0, "held CUDA library signature is not trusted");
     Ok(())
 }
 fn scientific_driver_closure(
@@ -435,7 +433,7 @@ fn scientific_driver_closure(
                 .context("CUDA driver image escaped System32")?;
             let sha = held.sha.to_string();
             super::modules::validate_driver_image(relative, &sha, held.bytes)?;
-            trusted_driver(&held)?;
+            trusted_signature(&held)?;
             in_time(deadline)?;
             if relative == super::modules::DRIVER_COMPANION {
                 let (imports, delayed) = super::pe::imports_file(&held.file, deadline)?;
@@ -635,6 +633,7 @@ pub(super) struct LoadedRuntime {
     driver: Driver,
     product: bool,
     architectures: &'static [[u32; 2]],
+    vendor_custody: VendorCustody,
     identity: Sha256Digest,
 }
 static LOADED: OnceLock<LoadedRuntime> = OnceLock::new();
@@ -659,6 +658,7 @@ impl Drop for Attempt {
 pub(super) fn admit(
     root: &Path,
     manifest_path: &Path,
+    vendor_custody: VendorCustody,
     deadline: Instant,
 ) -> Result<(
     &'static LoadedRuntime,
@@ -688,6 +688,10 @@ pub(super) fn admit(
     let description = HeldFile::open(&directory, manifest_path, true, deadline)?;
     let bytes = read(&description.file, 128 << 10)?;
     let (manifest, identity) = manifest::RuntimeDescriptor::approved(&bytes)?;
+    ensure!(
+        vendor_custody == VendorCustody::Packaged || manifest.is_product(),
+        UntrustedLibraryLocation
+    );
     crate::onnx::initialize_runtime()?;
     use ort::execution_providers::ExecutionProvider;
     ensure!(
@@ -699,6 +703,10 @@ pub(super) fn admit(
         ensure!(
             existing.identity == identity,
             "another CUDA runtime is already mapped"
+        );
+        ensure!(
+            vendor_custody.accepts(existing.vendor_custody),
+            UntrustedLibraryLocation
         );
         existing.recheck(deadline)?;
         return Ok((existing, manifest, identity));
@@ -749,7 +757,7 @@ pub(super) fn admit(
         false,
         deadline,
     )?;
-    trusted_driver(&driver_file)?;
+    trusted_signature(&driver_file)?;
     in_time(deadline)?;
     let companions = scientific_driver_closure(
         &system,
@@ -763,8 +771,29 @@ pub(super) fn admit(
     files.extend(sidecars);
     files.push(driver_file);
     files.extend(companions.into_iter().flatten());
+    #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+    let mut fixture_files = if vendor_custody == VendorCustody::ProtectedSystem {
+        vendors::fixture_files(manifest.files(), deadline)?
+    } else {
+        BTreeMap::new()
+    };
     for item in manifest.files() {
-        let held = HeldFile::open(&directory, &root.join(&item.name), true, deadline)?;
+        let held = match vendor_custody {
+            VendorCustody::Packaged => {
+                HeldFile::open(&directory, &root.join(&item.name), true, deadline)?
+            }
+            VendorCustody::ProtectedSystem => {
+                let protected = vendors::hold(item, &directory, root, deadline);
+                #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+                let protected = protected.or_else(|error| {
+                    if error.is::<UntrustedLibraryLocation>() {
+                        return fixture_files.remove(&item.name).ok_or(error);
+                    }
+                    Err(error)
+                });
+                protected?
+            }
+        };
         ensure!(
             held.sha == item.sha256 && held.bytes == item.bytes,
             "GPU payload hash/size mismatch"
@@ -775,6 +804,15 @@ pub(super) fn admit(
             "actual GPU PE imports differ from approved closure"
         );
         files.push(held);
+    }
+    if vendor_custody == VendorCustody::ProtectedSystem {
+        ensure!(
+            manifest
+                .system_imports()
+                .iter()
+                .all(|name| !vendors::requires_vendor_pin(name)),
+            "CUDA and cuDNN require approved file pins"
+        );
     }
     for name in manifest.system_imports() {
         if name == "nvcuda.dll"
@@ -838,7 +876,14 @@ pub(super) fn admit(
             )
         })?;
         in_time(deadline)?;
-        attempt.modules.push(load(&root.join(name))?);
+        let authenticated = attempt
+            .files
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|file| file.path.file_name() == Some(OsStr::new(name)))
+            .context("CUDA load order references an unheld image")?;
+        attempt.modules.push(load(&authenticated.path)?);
         reconcile(
             attempt.files.as_ref().unwrap(),
             &baseline,
@@ -866,6 +911,7 @@ pub(super) fn admit(
             driver,
             product: manifest.is_product(),
             architectures,
+            vendor_custody,
             identity,
         })
         .map_err(|_| anyhow::anyhow!("GPU module owner raced"))?;

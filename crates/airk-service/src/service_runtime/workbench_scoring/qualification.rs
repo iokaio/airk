@@ -98,11 +98,18 @@ pub(crate) fn run(gpu: bool) -> Result<serde_json::Value> {
         let bundle = Bundle::load(&executable, route, deadline)
             .map_err(|reason| anyhow::anyhow!("gte payload refused: {reason:?}"))?;
         let scratch = gpu.then(tempfile::tempdir).transpose()?;
-        let scratch_path = scratch
+        let lease = scratch
             .as_ref()
-            .map_or(executable.as_path(), |dir| dir.path());
+            .map(|scratch| -> Result<_> {
+                let root = scratch.path().join("owner");
+                airk_ipc::endpoint::prepare_root(&root)?;
+                Ok(std::sync::Arc::new(
+                    airk_store::service::ServiceLease::acquire(&root)?,
+                ))
+            })
+            .transpose()?;
         let options = RunOptions::new()?;
-        let mut resident = Resident::open(bundle, route, scratch_path, &options, deadline)
+        let mut resident = Resident::open(bundle, route, lease, &options, deadline)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

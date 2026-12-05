@@ -3,7 +3,7 @@
 Search reranking and screen-context selection use the same configurable
 gte scorer. Both switches start on. The status read shows model verification
 and the active route. Verified means all six installed files matched the
-signed build's length and SHA-256 pins at load. Ranking can vary with the
+signed build's length and SHA-256 pins at load. Relevance can vary with the
 query, passages and model.
 
 The running service image locates the model directory. Windows and Linux
@@ -18,7 +18,7 @@ CPU runs the publisher INT8 graph, one unpadded pair at a time. It scores
 up to four pairs of at most 512 tokens each using a capped ORT allocator.
 The optional Windows and Linux CUDA route uses the publisher FP16 graph and
 scores up to eight pairs of 512 tokens. Before admitting CUDA the service
-requires 2 GiB of free device memory and the exact reviewed profile. It
+requires its 2 GiB arena plus 512 MiB of free device headroom and the exact reviewed profile. It
 allows up to nine shape helpers on CPU and requires CUDA placement for
 model math. A provider, placement or memory refusal sends the attempt to
 the CPU graph within the same deadline. The owner reports the refusal
@@ -32,10 +32,13 @@ for eight 512-token pairs and about 1.3 GiB of additional device
 memory. The CUDA placement check uses the measured 969-node graph
 and allows only Concat, Equal, Gather, Unsqueeze and Where on CPU.
 
-On Windows, CUDA and cuDNN must be installed by the user. The CUDA route
-selects protected library folders from their configured PATH entries.
-The signed ORT provider modules live beside the service. The package
-carries no NVIDIA libraries. The macOS route uses CPU.
+On Windows and Linux, the CUDA route requires CUDA 12.8 and cuDNN 9
+installed with NVIDIA's installers in protected system locations. AIRK
+authenticates the exact dependency versions and the signed ORT provider
+modules beside the service. Other configurations use the CPU route.
+The package carries the AIRK provider modules and the model files.
+The macOS route uses CPU.
+[NVIDIA cuDNN installation](https://docs.nvidia.com/cudnn/latest/installation/)
 
 AIRK's pair compiler reads query then passage and adds the pinned
 publisher's special tokens. It overrides the tokenizer's embedded

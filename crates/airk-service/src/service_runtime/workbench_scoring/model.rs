@@ -122,7 +122,7 @@ enum NativeSession {
     #[cfg(all(
         feature = "gte-cuda",
         target_arch = "x86_64",
-        any(windows, target_os = "linux")
+        any(windows, all(target_os = "linux", target_env = "gnu"))
     ))]
     Gpu(super::gpu::GpuSession),
 }
@@ -138,7 +138,7 @@ impl Resident {
     pub(super) fn open(
         bundle: Bundle,
         route: GteRoute,
-        _scratch: &Path,
+        _lease: Option<std::sync::Arc<airk_store::service::ServiceLease>>,
         _options: &RunOptions,
         _deadline: Instant,
     ) -> Result<Self, ReadRefusal> {
@@ -154,7 +154,7 @@ impl Resident {
                 #[cfg(all(
                     feature = "gte-cuda",
                     target_arch = "x86_64",
-                    any(windows, target_os = "linux")
+                    any(windows, all(target_os = "linux", target_env = "gnu"))
                 ))]
                 return Ok(Self {
                     route,
@@ -162,7 +162,7 @@ impl Resident {
                         builder,
                         &bundle.graph,
                         route,
-                        _scratch,
+                        _lease.ok_or(ReadRefusal::ProviderUnavailable)?,
                         _options,
                         _deadline,
                     )?),
@@ -172,7 +172,7 @@ impl Resident {
                 #[cfg(not(all(
                     feature = "gte-cuda",
                     target_arch = "x86_64",
-                    any(windows, target_os = "linux")
+                    any(windows, all(target_os = "linux", target_env = "gnu"))
                 )))]
                 return Err(ReadRefusal::ProviderUnavailable);
             }
@@ -191,7 +191,7 @@ impl Resident {
             #[cfg(all(
                 feature = "gte-cuda",
                 target_arch = "x86_64",
-                any(windows, target_os = "linux")
+                any(windows, all(target_os = "linux", target_env = "gnu"))
             ))]
             NativeSession::Gpu(session) => serde_json::to_value(session.placement()).ok(),
         }
@@ -242,16 +242,18 @@ impl Resident {
         #[cfg(all(
             feature = "gte-cuda",
             target_arch = "x86_64",
-            any(windows, target_os = "linux")
+            any(windows, all(target_os = "linux", target_env = "gnu"))
         ))]
         let session = match &mut self.session {
             NativeSession::Cpu(session) => session,
-            NativeSession::Gpu(session) => return session.score(self.route, pairs, options),
+            NativeSession::Gpu(session) => {
+                return session.score(self.route, pairs, options, deadline);
+            }
         };
         #[cfg(not(all(
             feature = "gte-cuda",
             target_arch = "x86_64",
-            any(windows, target_os = "linux")
+            any(windows, all(target_os = "linux", target_env = "gnu"))
         )))]
         let NativeSession::Cpu(session) = &mut self.session;
         let mut logits = Vec::with_capacity(pairs.rows);
@@ -422,13 +424,13 @@ pub(super) fn configured_gpu_route() -> Option<GteRoute> {
     #[cfg(all(
         feature = "gte-cuda",
         target_arch = "x86_64",
-        any(windows, target_os = "linux")
+        any(windows, all(target_os = "linux", target_env = "gnu"))
     ))]
     return Some(GteRoute::Cuda);
     #[cfg(not(all(
         feature = "gte-cuda",
         target_arch = "x86_64",
-        any(windows, target_os = "linux")
+        any(windows, all(target_os = "linux", target_env = "gnu"))
     )))]
     None
 }
@@ -538,7 +540,7 @@ mod tests {
         let mut resident = Resident::open(
             bundle,
             route,
-            &root,
+            None,
             &options,
             started + Duration::from_secs(10),
         )

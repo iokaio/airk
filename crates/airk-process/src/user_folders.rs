@@ -68,6 +68,17 @@ fn raw_known_folder(folder: KnownFolder) -> Result<PathBuf> {
         KnownFolder::LocalAppData => &windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData,
         KnownFolder::RoamingAppData => &windows_sys::Win32::UI::Shell::FOLDERID_RoamingAppData,
     };
+    raw_folder_by_id(id)
+}
+
+/// Machine-wide Program Files from the Windows Known Folder authority.
+#[cfg(windows)]
+pub fn program_files() -> Result<PathBuf> {
+    raw_folder_by_id(&windows_sys::Win32::UI::Shell::FOLDERID_ProgramFiles)
+}
+
+#[cfg(windows)]
+fn raw_folder_by_id(id: &windows_sys::core::GUID) -> Result<PathBuf> {
     use std::os::windows::{
         ffi::OsStringExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
