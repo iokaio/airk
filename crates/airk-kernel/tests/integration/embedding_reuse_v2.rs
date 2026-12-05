@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Original local word-vector fixtures; no ONNX or pretrained-model qualification.
-use super::current_inspection::read_current;
 use airk_core::SearchQuery;
 use airk_kernel::Kernel;
-use airk_store::FileStore;
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -112,7 +110,11 @@ fn exact_units_reuse_across_publications_and_moves_but_group_edits_recompute() -
     );
     let full = kernel.reindex()?;
     assert_eq!(full.embedding_cache_hits, 0);
-    assert!(full.embedding_inferences > cold.embedding_inferences);
+    assert_eq!(
+        full.embedding_inferences, full.embedding_no_vector,
+        "full reindex reuses every vector-producing input under the same model"
+    );
+    assert_eq!(full.vector_graph_nodes, 0);
     assert_eq!(
         serde_json::to_value(&kernel.semantic_search(&query())?.hits)?,
         serde_json::to_value(&optimized.hits)?,
@@ -146,94 +148,6 @@ fn exact_units_reuse_across_publications_and_moves_but_group_edits_recompute() -
     assert_eq!(
         fs::read_to_string(root.path().join("moved.rs"))?,
         format!("// inserted original comment\n\n{original}")
-    );
-    Ok(())
-}
-
-#[test]
-fn current_cache_manifest_is_authenticated_and_foreign_packs_are_not_adopted() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let data = unlinked_tempdir()?;
-    model(data.path(), "original cache ownership")?;
-    fs::write(
-        root.path().join("auth.txt"),
-        "authenticate original evidence",
-    )?;
-    let kernel = Kernel::open(root.path(), Some(data.path().into()))?;
-    assert_eq!(kernel.index()?.embedding_inferences, 1);
-    let store = FileStore::new(data.path().join("collections-1.2/default"));
-    let read = read_current(&store)?;
-    let before = read.token()?;
-    let reference = read
-        .resource_reference("embedding-cache")?
-        .context("current cache")?;
-    let manifest = airk_store::vector_cache::VectorCacheManifest::from_bytes(
-        &read.resource(&store, "embedding-cache")?.unwrap(),
-    )?;
-    drop(read);
-    let path = store
-        .directory()
-        .join("current-resources")
-        .join(format!("{}.json", reference.digest));
-    let saved = fs::read(&path)?;
-    fs::write(&path, vec![b'x'; saved.len()])?;
-    fs::write(root.path().join("invoice.txt"), "invoice extra evidence")?;
-    assert!(kernel.index().is_err());
-    assert_eq!(read_current(&store)?.token()?, before);
-    assert_eq!(
-        kernel.semantic_search(&query())?.hits[0].citation.path,
-        "auth.txt"
-    );
-    fs::write(path, saved)?;
-    let other = Kernel::open_collection(root.path(), Some(data.path().into()), "other")?;
-    let foreign = data
-        .path()
-        .join("collections-1.2/other/objects/embedding-packs");
-    fs::create_dir_all(&foreign)?;
-    for pack in manifest.packs {
-        fs::copy(
-            airk_store::vector_cache::pack_path(store.directory(), &pack.sha256)?,
-            foreign.join(pack.sha256.to_string()),
-        )?;
-    }
-    let isolated = other.index()?;
-    assert_eq!(isolated.embedding_cache_hits, 0);
-    assert_eq!(isolated.embedding_inferences, 2);
-    kernel.index()?;
-    Ok(())
-}
-
-#[test]
-fn relocation_keeps_exact_graph_reuse_and_reclaims_unreferenced_cache_packs() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let parent = unlinked_tempdir()?;
-    let data = parent.path().join("original");
-    model(&data, "original relocation fixture")?;
-    fs::write(
-        root.path().join("auth.txt"),
-        "authenticate original retained evidence",
-    )?;
-    let kernel = Kernel::open(root.path(), Some(data.clone()))?;
-    kernel.index()?;
-    let before = serde_json::to_value(kernel.semantic_search(&query())?.hits)?;
-    let destination = parent.path().join("relocated");
-    airk_kernel::storage::relocate(&data, &destination)?;
-    let reopened = Kernel::open(root.path(), Some(destination.clone()))?;
-    assert_eq!(
-        serde_json::to_value(reopened.semantic_search(&query())?.hits)?,
-        before
-    );
-    fs::rename(root.path().join("auth.txt"), root.path().join("moved.txt"))?;
-    let report = reopened.index()?;
-    assert_eq!(report.embedding_inferences, 0);
-    assert_eq!(report.vector_reused_inputs, 1);
-    assert_eq!(
-        reopened.semantic_search(&query())?.hits[0].citation.path,
-        "moved.txt"
-    );
-    assert_eq!(
-        fs::read_dir(destination.join("collections-1.2/default/objects/embedding-packs"))?.count(),
-        0
     );
     Ok(())
 }

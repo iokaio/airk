@@ -172,7 +172,7 @@ fn embedded_mutation_rejects_foreign_data_namespace_before_registry_promotion() 
 }
 
 #[test]
-fn same_runtime_retired_weights_arm_the_shared_semantic_upgrade_fence() -> Result<()> {
+fn same_runtime_retired_manifest_arms_the_shared_semantic_upgrade_fence() -> Result<()> {
     use airk_core::{
         identity::Sha256Digest,
         model_objects::{ModelAssetName, ModelObjectRef},
@@ -218,7 +218,9 @@ fn same_runtime_retired_weights_arm_the_shared_semantic_upgrade_fence() -> Resul
     let active = retain(&selected.manifest)?;
     assert!(!semantic_upgrade_pending(&store, Some(&active))?);
     let mut retired = selected.manifest;
-    retired.model_sha256 = "02".repeat(32);
+    // Model weights select the native runtime. Change only the retained
+    // catalog revision so the fixture exercises a same-runtime upgrade.
+    retired.revision = "retired-fixture-revision".into();
     let old = retain(&retired)?;
     let a = descriptor(&store, &active)?;
     let b = descriptor(&store, &old)?;

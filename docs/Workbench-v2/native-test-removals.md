@@ -89,3 +89,14 @@ predecessor layout.
 | `coordinator_reuses_shared_vectors_tombstones_and_resurrects_exact_ids` | `vectors_are_searchable_after_commit_and_shared_by_key` verifies canonical sharing. `exact_units_reuse_across_publications_and_moves_but_group_edits_recompute` verifies exact input identity across publications and renames. |
 | `ready_recovery_releases_failed_prepare_allowance_only_after_lexical_verification` | The plain writer has no Prepared journal grant. `settlement_checks_all_live_children_before_cleanup_and_preserves_other_owners` and `process_exit_releases_reservations_and_cleans_only_owned_staging` exercise current quota custody and settlement. |
 | `restart_verifies_captured_fts_before_replay_or_prepared_abort` | `detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots` checks bound FTS repair and both snapshots. `snapshot_verify_rejects_missing_fts_rows` checks the physical Verify failure. |
+
+## External embedding packs and full reindex
+
+The plain writer in `3f3baa75a` replaced the external embedding-cache
+publication with canonical vector keys in the index. The tests
+`current_cache_manifest_is_authenticated_and_foreign_packs_are_not_adopted`
+and `relocation_keeps_exact_graph_reuse_and_reclaims_unreferenced_cache_packs`
+only qualified the retired cache. `vectors_are_searchable_after_commit_and_shared_by_key`
+and `exact_units_reuse_across_publications_and_moves_but_group_edits_recompute`
+exercise retained vector identity and reuse. Exact inputs under the same model
+also reuse their vectors during a full reindex.
