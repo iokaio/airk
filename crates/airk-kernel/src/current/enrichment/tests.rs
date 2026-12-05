@@ -117,7 +117,7 @@ fn semantic_upgrade_replaces_graph_and_cache_preserves_text_and_resumes() -> Res
 }
 
 #[test]
-fn source_changes_preserve_forced_recomputation_for_unfinished_semantic_work() -> Result<()> {
+fn ordinary_and_full_source_passes_keep_the_approved_repair_binding() -> Result<()> {
     let (_directory, kernel) = pending_fixture()?;
     let read = kernel.current_reader()?;
     let mut previous = read_work(&read, &kernel.store)?.unwrap();
@@ -135,37 +135,22 @@ fn source_changes_preserve_forced_recomputation_for_unfinished_semantic_work() -
         path.clone(),
         ArtifactChange::Upsert(Box::new(CapturedInput::new(artifact.clone()))),
     )]);
-    let next = prepare_work(
-        &snapshot,
-        &changes,
-        Some(&previous),
-        &configuration.vector_selection,
-        configuration.model.as_ref().unwrap().pipeline_digest,
-        false,
-    )?;
-    assert!(next.force_recompute);
-    assert_eq!(next.regeneration_job, Some(job));
-    assert_eq!(next.pending.len(), 1);
-    assert_eq!(
-        next.recompute_boundary.as_ref().unwrap().first_id,
-        previous.recompute_boundary.as_ref().unwrap().first_id
-    );
-    let full = prepare_work(
-        &snapshot,
-        &changes,
-        Some(&previous),
-        &configuration.vector_selection,
-        configuration.model.as_ref().unwrap().pipeline_digest,
-        true,
-    )?;
-    assert!(
-        full.recompute_boundary.is_none(),
-        "new forced rebuild cannot reuse a preceding work boundary"
-    );
-    assert!(
-        full.regeneration_job.is_none(),
-        "new full work cannot inherit an older job identity"
-    );
+    for full in [false, true] {
+        let next = prepare_work(
+            &snapshot,
+            &changes,
+            Some(&previous),
+            &configuration.vector_selection,
+            configuration.model.as_ref().unwrap().pipeline_digest,
+            full,
+        )?;
+        assert!(next.force_recompute);
+        assert_eq!(next.regeneration_job, Some(job));
+        assert_eq!(next.recompute_boundary, previous.recompute_boundary);
+        assert_eq!(next.selection_digest, previous.selection_digest);
+        assert_eq!(next.pending.len(), 1);
+        assert_eq!(next.pending[0].path, "fixture.txt");
+    }
     // Older canonical manifests omit the additive field and remain readable.
     previous.regeneration_job = None;
     previous.recompute_boundary = None;

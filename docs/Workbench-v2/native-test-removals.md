@@ -139,3 +139,11 @@ are replaced by Verify checks on plain FTS5. Ordinary reads use pinned snapshots
 The vector test `warm_and_fresh_queries_reject_changed_authenticated_components`
 checks current model files, authenticated payloads and the generation header.
 The retired graph record and lexical-document blob have no plain counterpart.
+
+Commit `185371c87` makes decoded or digest-confirmed payload corruption
+typed damage. The recovery audit still preserves the ordinary Verify cursor
+and receipt history, while both damage stores now record the confirmed
+damage. A legacy projection audit keeps its original observation dates.
+Restoring the payload bytes leaves the old incarnation ineligible for a
+clean proof. The rebuilt incarnation can issue a clean proof while the
+original source and old damage record remain intact.

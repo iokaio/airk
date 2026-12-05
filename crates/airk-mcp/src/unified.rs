@@ -1440,7 +1440,6 @@ mod tests {
             "find_code",
             "find_definition",
             "find_identifier_occurrences",
-            "gather_context",
             "get_handoff",
             "get_template",
             "help",

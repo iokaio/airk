@@ -2308,6 +2308,8 @@ fn verify_legacy_projection_upgrade_rechecks_before_old_cursor_and_preserves_dat
     for legacy_version in [1, 2] {
         let (temporary, collection, mut registry, bound, lease, store, scope) =
             integrity_fixture()?;
+        let source = Path::new(&scope.root).join("one.txt");
+        fs::write(&source, b"body")?;
         let compact = projection_fixture_artifact(&store, &scope, vec![])?;
         {
             let lock = store.lock()?;
@@ -2467,20 +2469,101 @@ fn verify_legacy_projection_upgrade_rechecks_before_old_cursor_and_preserves_dat
         );
         assert_eq!(coverage.read_ranges.first_observed_unix_ms, None);
         assert_eq!(coverage.read_ranges.missing_files, 1);
-        let complete = resumed
-            .completed
-            .context("fresh upgrade audit proof absent")?;
-        registry.complete_job_with_maintenance_and_audit_at(
+        assert!(resumed.completed.is_none());
+        assert_eq!(serde_json::to_value(&resumed.progress)?["unresolved"], true);
+        assert_eq!(registry.integrity_audit_veto(&lease)?, Some(job));
+        let old_token = store.current_read(&scope)?.token()?;
+        let damage = integrity::KnownDamage {
+            incarnation: scope.incarnation,
+            component: old_token.digest,
+            observed_unix_ms: 200,
+        };
+        assert_eq!(
+            registry.recorded_integrity_damage(&lease)?.as_slice(),
+            std::slice::from_ref(&damage)
+        );
+        registry.complete_job(
             &lease,
             job,
-            JobOutcome::Succeeded {
-                revision: Some(complete.revision()?),
+            JobOutcome::Failed {
+                code: "index_retained_evidence_damaged".into(),
             },
-            301,
+        )?;
+
+        let next = Incarnation::from_bytes([174; 16]);
+        let mut replacement =
+            collection.begin_replacement(next, Sha256Digest::from_bytes([174; 32]))?;
+        let rebuilt = replacement.store();
+        initialize(&rebuilt, &scope.root, next)?;
+        let rebuilt_scope = rebuilt
+            .current_owned_scope()?
+            .context("rebuilt scope missing")?;
+        let quota = Quota::open_service(Path::new(&collection.owner.data_root))?;
+        let source_text = fs::read_to_string(&source)?;
+        let published = {
+            let writer = rebuilt.lock()?;
+            let input = audit_retained_input(
+                &rebuilt,
+                &writer,
+                &quota,
+                &rebuilt_scope,
+                "one.txt",
+                &source_text,
+            )?;
+            publish_audit_input(&rebuilt, &writer, &rebuilt_scope, input)?.token
+        };
+        assert_eq!(
+            replacement.commit(Some(old_token), settings_digest(&store, &scope.root)?)?,
+            published
+        );
+        drop(replacement);
+        assert_eq!(fs::read(&source)?, b"body");
+
+        let selected = collection.selected_store()?;
+        let read = selected.current_read(&rebuilt_scope)?;
+        assert_eq!(read.head().scope.incarnation, next);
+        assert_ne!(read.head().scope.incarnation, scope.incarnation);
+        let (namespace, epoch) = registry.request_epoch()?;
+        let queued = registry.enqueue(
+            lease.identity().0,
+            namespace,
+            &RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([175; 16]),
+            },
+            JobKind::Verify,
+        )?;
+        let verify = registry
+            .claim_job_id(&lease, queued.id)?
+            .context("replacement Verify not claimed")?
+            .id;
+        let owner = collection.integrity_owner(&registry, &lease, &fresh_bound)?;
+        assert_eq!(
+            owner.anchor(&read)?.known_damage.as_slice(),
+            std::slice::from_ref(&damage)
+        );
+        drop(read);
+        let verified =
+            owner.verify_turn(&mut selected.lock()?, verify, 1, 1 << 20, 400, || Ok(()))?;
+        let complete = verified
+            .completed
+            .context("clean replacement audit proof absent")?;
+        let revision = complete.revision()?;
+        assert_eq!(revision.revision, published.digest);
+        registry.complete_job_with_maintenance_and_audit_at(
+            &lease,
+            verify,
+            JobOutcome::Succeeded {
+                revision: Some(revision),
+            },
+            401,
             None,
             Some(crate::service::registry::AuditEvidence::Complete(&complete)),
         )?;
         assert!(registry.integrity_audit_veto(&lease)?.is_none());
+        assert_eq!(registry.recorded_integrity_damage(&lease)?, [damage]);
+        assert_eq!(fs::read(&source)?, b"body");
     }
     Ok(())
 }
@@ -3443,11 +3526,18 @@ fn recovery_epoch_rechecks_behind_cursor_after_both_damage_stores_failed() -> Re
         state["verify"], historical,
         "ordinary history was relabeled or erased"
     );
-    assert_eq!(
-        fs::read(&receipt)?,
-        saved,
-        "recovery rewrote ordinary receipt"
-    );
+    let damage = integrity::KnownDamage {
+        incarnation: scope.incarnation,
+        component,
+        observed_unix_ms: 200,
+    };
+    let mut expected: serde_json::Value = serde_json::from_slice(&saved)?;
+    assert_eq!(expected["known_damage"], serde_json::json!([]));
+    expected["worker_epoch"] = serde_json::json!(replacement.fencing_generation);
+    expected["known_damage"] = serde_json::to_value([damage.clone()])?;
+    let expected: integrity::IntegrityObservation = serde_json::from_value(expected)?;
+    assert_eq!(fs::read(&receipt)?, serde_json::to_vec(&expected)?);
+    assert_eq!(registry.recorded_integrity_damage(&lease)?, [damage]);
     let recovery: serde_json::Value = serde_json::from_slice(&fs::read(
         collection.directory.join("integrity-recovery.json"),
     )?)?;
