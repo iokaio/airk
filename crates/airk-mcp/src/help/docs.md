@@ -734,9 +734,9 @@ The service reports the Search and Screen context policies separately. An enable
 
 ## model-idle
 title: Where can I check the local scorer's resource use?
-words: idle model, memory, unload, resource usage, GPU status, scoring readiness
+words: idle model, memory, unload, resource usage, CPU status, scoring readiness
 
-Open Local scoring for model verification, the active CPU or GPU route and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
+Open Local scoring for model verification, the active execution route and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
 
 ## model-enable
 title: How do I turn local scoring on or off?
@@ -919,9 +919,9 @@ Scoring uses only the bounded candidate passages admitted for the current Search
 
 ## model-limits
 title: What determines whether the local gte scorer can run?
-words: model requirements, CPU, GPU, provider, memory, offline scoring, verification
+words: model requirements, CPU, INT8, provider, memory, offline scoring, verification
 
-Local scoring status shows the model revision, verification, active provider and configuration revision. CPU uses the INT8 graph. A supported GPU uses the FP16 graph. CUDA requires compatible user-installed CUDA and cuDNN libraries. If they are absent, the service starts and can score on CPU. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
+Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph (about 151 MB) runs on CPU on every platform. CPU scoring requires no CUDA or cuDNN installation. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1432,7 +1432,7 @@ Check the owner and describe any effect still unverified.
 
 ## workbench-local-scoring
 title: How does built-in Workbench scoring work?
-words: local scoring, gte, offline search ranking, screen context, CPU, GPU, ordinary order
+words: local scoring, gte, offline search ranking, screen context, CPU, INT8, ordinary order
 
 ### Compare search order and screen context
 
@@ -1444,7 +1444,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. CPU uses INT8. A supported GPU uses FP16. CUDA requires compatible user-installed CUDA and cuDNN libraries. AIRK ships no vendor DLLs and can start and score on CPU without them. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. The single INT8 graph (about 151 MB) runs on CPU on every platform. CPU scoring requires no CUDA or cuDNN installation. AIRK ships no vendor DLLs. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 

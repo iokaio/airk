@@ -158,7 +158,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "works offline with no download",
                 "off --screen-context",
                 "unscored selection",
-                "CUDA and cuDNN",
+                "INT8 graph (about 151 MB)",
                 "Apache-2.0",
                 "ordinary order",
             ],
@@ -176,7 +176,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             "model-limits",
             vec![
                 "provider",
-                "absent",
+                "CPU on every platform",
                 "expired deadline",
                 "configuration revision",
             ],
