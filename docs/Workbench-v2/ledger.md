@@ -2110,3 +2110,41 @@ The exact commands, input digests and Cargo timings are retained in
   the native scratch directory was empty after the test.
 - Repository checks and whitespace checks passed. This scope covers the
   Windows debug fixture and selected native transports.
+
+### 5 December 2026 — gte Mac Neo CPU baseline and Metal build
+
+The Neo ran the publisher INT8 gte graph against the frozen Workbench panel
+with ORT 1.30.0 at `f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7`. The
+ARM64 CPU archive was 74,383,216 bytes, SHA-256
+`d6bebed75eb18f83ce2eacb04fd150025a8d50f9c52268008dfa8a935798245a`.
+The pinned INT8 and FP16 graph digests and four frozen plan digests matched
+on both hosts. The [probe](../../scripts/workbench-scoring/gte-mac/README.md)
+used four intra-op threads and 21 warm samples per batch plan. The 30-pair
+serial plan recorded one scalar logit per pair. All outputs were finite.
+
+| INT8 CPU plan | Positions per pair | Load ms | Warm p50 ms | Warm p95 ms | Peak physical footprint bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Four natural pairs | 40–111 | 139.06 | 153.81 | 204.91 | 265,142,896 |
+| Eight natural pairs, diagnostic | 45–111 | 147.12 | 297.72 | 378.76 | 342,377,120 |
+| Four padded pairs | 512 | 148.93 | 1,259.85 | 1,274.78 | 779,486,216 |
+| One natural pair | 23–111 | 158.44 | 23.83 | 50.61 | 234,111,576 |
+
+Windows used interactive account `TYAI\tdotn`, with effective and default
+owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable. On the Neo, the SSH and logged-in console UID were both 501.
+The A18 Pro host ran macOS 26.5.1 (25F80), the CLT 26.5 SDK and 8 GiB of unified
+memory. Rust 1.100.1 and the x86_64 target were installed under the verified
+user. The CPU run root occupied 496,074,752 bytes before staging Dawn.
+The independent build and probe evidence is under
+`~/airk-builds/gte-mac-20261205/evidence`. The Neo checkout had unrelated
+edits and was not used for builds. No Cargo target or paid model call ran in
+this batch.
+
+The pinned macOS CPU archive disables Core ML and WebGPU. The recommendation
+is static WebGPU with Dawn's Metal backend as the only enabled backend. ORT
+can enumerate placement when the session opens. Core ML can assign work to
+the CPU within a provider partition, where ORT's report has no visibility.
+The macOS configuration reused the existing Dawn archive and patch pins.
+Dawn required the pinned SPIR-V headers during configuration with Vulkan
+disabled. The corrected configure passed. The link, FP16 placement, parity,
+packaging and installed journeys remain unqualified.
