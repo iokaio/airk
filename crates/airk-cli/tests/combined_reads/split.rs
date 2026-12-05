@@ -992,8 +992,12 @@ async fn provider_cutover_with_retirement(
     let mut _service = f.start().await?;
     fixture_pause(&f, 2, false).await?;
     fixture_install_model(&f, 2, &model).await?;
-    fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
-    fixture_job(&f, 2, airk_core::service::JobKind::Vectors).await?;
+    fixture_job(&f, 2, airk_core::service::JobKind::Index)
+        .await
+        .context("index the original before split cutover")?;
+    fixture_job(&f, 2, airk_core::service::JobKind::Vectors)
+        .await
+        .context("publish the original vectors before split cutover")?;
     pause_quiescent_original(&f, 2).await?;
     // New lifecycle scenario has no historical complete-workload cost claim.
     let mut capture = if shared {
