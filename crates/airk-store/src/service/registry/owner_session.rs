@@ -224,6 +224,20 @@ impl ServiceRegistry {
     }
 }
 
+/// Fixed owned-fixture failure only; does not expose registry SQL authority.
+#[cfg(all(test, windows))]
+impl ServiceRegistry {
+    pub(crate) fn test_refuse_integrity_damage(&self, refuse: bool) -> Result<()> {
+        if refuse {
+            self.connection.execute_batch("CREATE TEMP TRIGGER refuse_recovery_damage BEFORE INSERT ON service_recovery_budget WHEN NEW.scope LIKE 'integrity_damage:%' BEGIN SELECT RAISE(ABORT,'owned damage failure'); END")?;
+        } else {
+            self.connection
+                .execute_batch("DROP TRIGGER refuse_recovery_damage")?;
+        }
+        Ok(())
+    }
+}
+
 impl ServiceRegistry {
     /// Failure-only native path. Opens an already authenticated registry read/write
     /// without CREATE, migration, initialization, or receipt changes.

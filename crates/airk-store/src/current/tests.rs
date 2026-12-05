@@ -449,8 +449,66 @@ fn retained_bytes_are_pinned_and_corruption_never_falls_back_to_live_source() ->
 }
 
 #[test]
+fn plain_recent_history_explicitly_reports_unsupported_for_every_baseline() -> Result<()> {
+    use airk_core::{changes::CoverageReason, identity::RevisionToken};
+
+    let fixture = Fixture::plain()?;
+    let old = fixture.store.current_read(&fixture.scope)?.token()?;
+    let input = retained_input_at(&fixture, "changes.txt", "new indexed content")?;
+    let next = fixture.publish_plain("changes.txt", Some(&input))?.token;
+    let read = fixture.store.current_read(&fixture.scope)?;
+    let revision = |token: CurrentToken| RevisionToken {
+        incarnation: token.incarnation,
+        generation: token.sequence,
+        revision: token.digest,
+    };
+    let foreign = RevisionToken {
+        incarnation: Incarnation::from_bytes([113; 16]),
+        ..revision(old)
+    };
+    let mut digest = None;
+    assert_ne!(old, next);
+    for baseline in [
+        None,
+        Some(revision(old)),
+        Some(revision(next)),
+        Some(foreign),
+    ] {
+        let history = read.recent_changes_since(1234, baseline)?;
+        assert!(history.events.is_empty());
+        assert!(history.parents.is_empty());
+        for floor in [
+            history.coverage.files,
+            history.coverage.code,
+            history.coverage.documents,
+            history.coverage.ancestry,
+            history.coverage.resolution,
+        ] {
+            assert_eq!(floor.complete_after, next.sequence);
+            assert_eq!(floor.reason, Some(CoverageReason::Unsupported));
+        }
+        assert_eq!(
+            *digest.get_or_insert(history.view_digest),
+            history.view_digest
+        );
+    }
+    assert_eq!(read.token()?, next);
+    Ok(())
+}
+
+#[test]
 fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
     use crate::index::{FileVectors, IndexReader, UnitEntry, VectorBatch, VectorSetup};
+    use airk_core::{
+        extraction::LocalSpan,
+        index_catalog::PathScope,
+        scoped_reads::{CompiledPathAtom, CompiledReadScope, ScopeReadRefused},
+        vector_evidence::VectorMemberSpan,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     let fixture = Fixture::plain()?;
     let a = "a.txt";
@@ -484,7 +542,10 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
                 units: vec![UnitEntry {
                     ordinal: 0,
                     embedding_key: key,
-                    members: b"shared member".to_vec(),
+                    members: serde_json::to_vec(&[VectorMemberSpan {
+                        chunk_index: 0,
+                        span: LocalSpan { start: 0, end: 16 },
+                    }])?,
                 }],
                 failed: false,
             })
@@ -492,7 +553,7 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
         .collect::<Result<Vec<_>>>()?;
     let commit = writer.commit_vectors(
         VectorBatch {
-            setup,
+            setup: setup.clone(),
             files,
             vectors: vec![(key, vec![1.0, 0.0])],
         },
@@ -514,16 +575,101 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
     drop(writer);
     drop(lock);
 
+    let rank = |read: &CurrentRead| {
+        read.ranked_vector_units(setup.pipeline, &[1.0, 0.0], None, None, 4, 4)
+    };
+    let current = fixture.store.current_read(&fixture.scope)?;
+    let (pointers, incomplete) = rank(&current)?;
+    assert!(!incomplete);
+    assert_eq!(
+        pointers
+            .iter()
+            .map(|pointer| pointer.path.as_str())
+            .collect::<Vec<_>>(),
+        [a, b]
+    );
+    let hit = current.occurrence_hit(&fixture.store, &pointers[0])?;
+    assert_eq!(hit.text, "shared embedding");
+    assert_eq!(
+        hit.citation.content_hash,
+        pointers[0].source_hash.to_string()
+    );
+    let mut forged = pointers[0].clone();
+    forged.members[0].span.end -= 1;
+    assert!(current.occurrence_hit(&fixture.store, &forged).is_err());
+    forged = pointers[0].clone();
+    forged.payload_digest = Sha256Digest::from_bytes([99; 32]);
+    assert!(current.occurrence_hit(&fixture.store, &forged).is_err());
+
+    let scoped = fixture.store.current_read(&fixture.scope)?;
+    let revoked = Arc::new(AtomicBool::new(false));
+    scoped.attach_read_scope_fence(
+        Arc::new(CompiledReadScope {
+            fingerprint: Sha256Digest::from_bytes([87; 32]),
+            atoms: vec![CompiledPathAtom {
+                path: b.into(),
+                kind: PathScope::Exact,
+            }],
+            source_atoms: Vec::new(),
+            external_aliases: Vec::new(),
+        }),
+        revoked.clone(),
+    )?;
+    assert_eq!(rank(&scoped)?.0, [pointers[1].clone()]);
+    revoked.store(true, Ordering::Release);
+    assert!(rank(&scoped).unwrap_err().is::<ScopeReadRefused>());
+    assert_eq!(
+        current.graph_candidate_pointers(0).unwrap_err().to_string(),
+        "the plain index has no graph candidates"
+    );
+
     let changed = retained_input_at(&fixture, a, "changed embedding")?;
     fixture.publish_plain_with_vectors(a, Some(&changed), true)?;
     let next = IndexReader::open(fixture.store.directory())?;
     assert_eq!(paths(&next)?, [b]);
     assert_eq!(paths(&pinned)?, [a, b]);
     assert_eq!(next.rows_for_paths(&[b.into()])?, [row]);
+    let updated = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(rank(&updated)?.0, [pointers[1].clone()]);
+    assert!(
+        updated
+            .occurrence_hit(&fixture.store, &pointers[0])
+            .is_err()
+    );
+    assert_eq!(
+        current.occurrence_hit(&fixture.store, &pointers[0])?.text,
+        "shared embedding"
+    );
+    let lock = fixture.store.lock()?;
+    let mut writer = fixture.store.plain_writer(&lock)?;
+    let stale = writer.commit_vectors(
+        VectorBatch {
+            setup: setup.clone(),
+            files: vec![FileVectors {
+                path: a.into(),
+                source_hash: pointers[0].source_hash,
+                units: vec![],
+                failed: false,
+            }],
+            vectors: vec![],
+        },
+        vec![],
+    )?;
+    assert_eq!(
+        (stale.files_done, stale.files_stale, stale.rows_added),
+        (0, 1, 0)
+    );
+    drop(writer);
+    drop(lock);
     fixture.publish_plain(b, None)?;
     let last = IndexReader::open(fixture.store.directory())?;
     assert!(paths(&last)?.is_empty());
     assert_eq!(paths(&next)?, [b]);
+    assert!(
+        rank(fixture.store.current_read(&fixture.scope)?.as_ref())?
+            .0
+            .is_empty()
+    );
     Ok(())
 }
 
@@ -1029,6 +1175,143 @@ fn current_child_process() -> Result<()> {
     std::io::stdout().flush()?;
     let mut byte = [0u8];
     let _ = std::io::stdin().read(&mut byte)?;
+    Ok(())
+}
+
+#[test]
+fn plain_interrupted_publication_child() -> Result<()> {
+    use std::io::{Read, Write};
+
+    let Some(directory) = std::env::var_os("AIRK_PLAIN_INTERRUPTED_PUBLICATION") else {
+        return Ok(());
+    };
+    let store = FileStore::new(directory);
+    let _lock = store.lock()?;
+    let mut database =
+        rusqlite::Connection::open(store.directory().join(crate::index::DATABASE_FILE))?;
+    database.execute_batch("PRAGMA cache_size=-128; PRAGMA cache_spill=ON;")?;
+    let transaction = database.transaction()?;
+    assert_eq!(
+        transaction.execute(
+            "UPDATE resources SET body=zeroblob(1048576) WHERE key='crash-fixture/initial'",
+            []
+        )?,
+        1
+    );
+    println!("airk-uncommitted-wal-ready");
+    std::io::stdout().flush()?;
+    let mut input = [0];
+    let _ = std::io::stdin().read(&mut input)?;
+    // The parent terminates this test process when the uncommitted WAL is ready.
+    anyhow::bail!("interrupt fixture unexpectedly returned from its barrier")
+}
+
+#[test]
+fn interrupted_plain_wal_rolls_back_and_large_publication_preserves_pinned_snapshot() -> Result<()>
+{
+    use plain_writer::{PlainPublication, PlainResource};
+    use std::io::BufRead;
+    const RESOURCE_COUNT: usize = 768;
+    const RESOURCE_BYTES: usize = 96 << 10;
+
+    let fixture = Fixture::plain()?;
+    let start = {
+        let lock = fixture.store.lock()?;
+        fixture
+            .store
+            .plain_writer(&lock)?
+            .publish(PlainPublication {
+                changes: vec![],
+                resources: vec![PlainResource {
+                    key: "crash-fixture/initial".into(),
+                    body: Some(b"published before crash".to_vec()),
+                }],
+                configuration: None,
+                recount: false,
+            })?
+            .token
+    };
+    let pinned = fixture.store.current_read(&fixture.scope)?;
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "current::tests::plain_interrupted_publication_child",
+                "--nocapture",
+            ])
+            .env(
+                "AIRK_PLAIN_INTERRUPTED_PUBLICATION",
+                fixture.store.directory(),
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?,
+    );
+    let (ready, wait) = std::sync::mpsc::channel();
+    let output = child.0.stdout.take().context("child output missing")?;
+    let drain = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(output)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            if line == "airk-uncommitted-wal-ready" {
+                let _ = ready.send(());
+            }
+        }
+    });
+    wait.recv_timeout(Duration::from_secs(20))?;
+    let wal = fixture
+        .store
+        .directory()
+        .join(format!("{}-wal", crate::index::DATABASE_FILE));
+    assert!(
+        fs::metadata(&wal)?.len() > 32,
+        "child did not spill uncommitted WAL frames"
+    );
+    assert_eq!(pinned.token()?, start);
+    assert_eq!(
+        pinned.resource_body("crash-fixture/initial")?.as_deref(),
+        Some(b"published before crash".as_slice())
+    );
+    drop(child);
+    drain.join().unwrap();
+    let recovered = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(recovered.token()?, start);
+    assert_eq!(
+        recovered.resource_body("crash-fixture/initial")?.as_deref(),
+        Some(b"published before crash".as_slice())
+    );
+    drop(recovered);
+
+    let resources = (0..RESOURCE_COUNT)
+        .map(|n| PlainResource {
+            key: format!("crash-fixture/{n:04}"),
+            body: Some(vec![(n % 251) as u8; RESOURCE_BYTES]),
+        })
+        .collect();
+    let lock = fixture.store.lock()?;
+    let final_token = fixture
+        .store
+        .plain_writer(&lock)?
+        .publish(PlainPublication {
+            changes: vec![],
+            resources,
+            configuration: None,
+            recount: false,
+        })?
+        .token;
+    assert_eq!(final_token.sequence, start.sequence + 1);
+    assert!(fs::metadata(wal)?.len() > 64 << 20);
+    assert_eq!(pinned.token()?, start);
+    assert!(pinned.resource_body("crash-fixture/0000")?.is_none());
+    let fresh = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(fresh.token()?, final_token);
+    for n in 0..RESOURCE_COUNT {
+        assert_eq!(
+            fresh.resource_body(&format!("crash-fixture/{n:04}"))?,
+            Some(vec![(n % 251) as u8; RESOURCE_BYTES])
+        );
+    }
     Ok(())
 }
 

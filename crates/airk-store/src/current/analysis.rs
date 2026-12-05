@@ -65,6 +65,16 @@ impl AnalysisEvidence {
     }
 }
 
+#[cfg(all(test, windows))]
+thread_local! {
+    static ANALYSIS_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, windows))]
+pub(crate) fn analysis_read_count() -> usize {
+    ANALYSIS_READ_COUNT.get()
+}
+
 impl CurrentRead {
     pub fn analysis(&self, store: &FileStore) -> Result<Option<AnalysisEvidence>> {
         let Some(bytes) = self.resource(store, "analysis")? else {
@@ -74,6 +84,8 @@ impl CurrentRead {
             bytes.len() <= 64 << 20,
             "current analysis byte bound exceeded"
         );
+        #[cfg(all(test, windows))]
+        ANALYSIS_READ_COUNT.set(ANALYSIS_READ_COUNT.get() + 1);
         let mut evidence: AnalysisEvidence = serde_json::from_slice(&bytes)?;
         ensure!(
             evidence.canonical_bytes()? == bytes

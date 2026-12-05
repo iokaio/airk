@@ -492,6 +492,157 @@ fn catalog_postings_follow_replacement_deletion_and_exact_case() -> Result<()> {
 }
 
 #[test]
+fn many_damaged_extractions_retire_shared_selectors_in_one_plain_publication() -> Result<()> {
+    use plain_writer::{PlainChange, PlainPublication, PlainResource, PlainUpsert};
+    const DAMAGED: usize = 32;
+    let fixture = Fixture::plain()?;
+    let paths: Vec<_> = (0..=DAMAGED).map(|n| format!("src/{n:05}.txt")).collect();
+    let inputs = paths
+        .iter()
+        .enumerate()
+        .map(|(n, path)| {
+            retained_input_with_facts(
+                &fixture,
+                path,
+                &format!("body {n}"),
+                vec![fact("Alpha", "heading")],
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut replacements = Vec::new();
+
+    let writer = fixture.store.lock()?;
+    let mut publisher = fixture.store.plain_writer(&writer)?;
+    let prepare = |input: &CapturedInput, sequence| -> Result<PlainChange> {
+        let read = fixture.store.plain_read()?;
+        Ok(PlainChange::Upsert(Box::new(PlainUpsert {
+            input: input.clone(),
+            file: super::native_projection_tests::inventory(&fixture, input, sequence)?,
+            captured: read.captured(&input.artifact)?,
+            vector_pending: false,
+        })))
+    };
+    let foreign = br#"{"selector":"unrelated metadata","shard":"also unrelated"}"#;
+    let first = publisher.publish(PlainPublication {
+        changes: inputs
+            .iter()
+            .map(|input| prepare(input, 1))
+            .collect::<Result<_>>()?,
+        resources: vec![PlainResource {
+            key: "fixture/selector-shaped".into(),
+            body: Some(foreign.to_vec()),
+        }],
+        configuration: None,
+        recount: false,
+    })?;
+    let pinned = fixture.store.current_read(&fixture.scope)?;
+    let database =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
+    for input in &inputs[..DAMAGED] {
+        let digest: Sha256Digest = input
+            .artifact
+            .retained
+            .as_ref()
+            .context("fixture payload")?
+            .object
+            .parse()?;
+        assert_eq!(
+            database.execute(
+                "UPDATE payloads SET body=zeroblob(length(body)) WHERE digest=?1",
+                [digest.as_bytes().as_slice()]
+            )?,
+            1
+        );
+    }
+    drop(database);
+    let changes = paths[..DAMAGED]
+        .iter()
+        .enumerate()
+        .map(|(n, path)| {
+            if n % 2 == 0 {
+                let replacement = retained_input_with_facts(
+                    &fixture,
+                    path,
+                    "replacement body",
+                    vec![fact("Beta", "label")],
+                )?;
+                let change = prepare(&replacement, first.token.sequence + 1)?;
+                replacements.push(replacement);
+                Ok(change)
+            } else {
+                Ok(PlainChange::Delete(path.clone()))
+            }
+        })
+        .collect::<Result<_>>()?;
+    let published = publisher.publish(PlainPublication {
+        changes,
+        resources: vec![],
+        configuration: None,
+        recount: false,
+    })?;
+    drop(publisher);
+    drop(writer);
+
+    let read = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(read.token()?, published.token);
+    assert_eq!(published.token.sequence, first.token.sequence + 1);
+    assert_eq!(pinned.token()?, first.token);
+    assert_eq!(
+        pinned
+            .lookup_paths(Lookup::FactName("Alpha"), "", None, DAMAGED + 1)?
+            .paths,
+        paths
+    );
+    for lookup in [Lookup::FactName("Alpha"), Lookup::FactKind("heading")] {
+        assert_eq!(
+            read.lookup_paths(lookup, "", None, 10)?.paths,
+            [paths[DAMAGED].clone()]
+        );
+    }
+    assert_eq!(
+        read.lookup_paths(Lookup::FactName("Beta"), "", None, DAMAGED + 1)?
+            .paths,
+        paths[..DAMAGED]
+            .iter()
+            .step_by(2)
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        read.lookup_paths(Lookup::Files, "", None, DAMAGED + 1)?
+            .paths,
+        paths.iter().step_by(2).cloned().collect::<Vec<_>>()
+    );
+    for (n, path) in paths[..DAMAGED].iter().enumerate() {
+        if n % 2 == 0 {
+            let artifact = read.artifact(path)?.context("replacement is missing")?;
+            assert_eq!(
+                artifact.content_hash,
+                replacements[n / 2].artifact.content_hash
+            );
+            assert_eq!(
+                read.load_retained(&artifact)?.chunks[0].text,
+                "replacement body"
+            );
+        } else {
+            assert!(read.artifact(path)?.is_none());
+        }
+    }
+    let untouched = read
+        .artifact(&paths[DAMAGED])?
+        .context("untouched input is missing")?;
+    assert_eq!(
+        read.load_retained(&untouched)?.chunks[0].text,
+        format!("body {DAMAGED}")
+    );
+    assert_eq!(
+        read.resource_body("fixture/selector-shaped")?.as_deref(),
+        Some(foreign.as_slice())
+    );
+    Ok(())
+}
+
+#[test]
 fn postings_and_artifact_remain_unchanged_on_failed_plain_publication() -> Result<()> {
     let fixture = Fixture::plain()?;
     let path = "one.txt";
@@ -528,6 +679,7 @@ fn postings_and_artifact_remain_unchanged_on_failed_plain_publication() -> Resul
     );
     database.execute_batch("DROP TRIGGER refuse_selector")?;
     let next = retained_input_with_facts(&fixture, path, "next", vec![fact("Beta", "label")])?;
+    assert_eq!(next.bytes()?, replacement.bytes()?);
     let committed = fixture.publish_plain(path, Some(&next))?.token;
     let fresh = fixture.store.current_read(&fixture.scope)?;
     assert_eq!(fresh.token()?, committed);
@@ -748,6 +900,89 @@ fn minimal_fact_pages_charge_bindings_and_keep_cursor_evidence_identity() -> Res
             .iter()
             .all(|row| row.file.is_none())
     );
+    Ok(())
+}
+
+#[test]
+fn bounded_plain_fact_page_does_not_read_a_later_damaged_payload() -> Result<()> {
+    use airk_core::discovery::DiscoveryOptions;
+
+    let fixture = Fixture::plain()?;
+    let mut beta = fact("Beta", "label");
+    beta.id = 1;
+    let mut delta = fact("Delta", "label");
+    delta.id = 2;
+    let first = retained_input_with_facts(
+        &fixture,
+        "a.txt",
+        "first source",
+        vec![fact("Alpha", "heading"), beta, delta],
+    )?;
+    fixture.publish_plain("a.txt", Some(&first))?;
+    let second = retained_input_with_facts(
+        &fixture,
+        "z.txt",
+        "different later source",
+        vec![fact("Gamma", "heading")],
+    )?;
+    fixture.publish_plain("z.txt", Some(&second))?;
+    let digest: Sha256Digest = second
+        .artifact
+        .retained
+        .context("retained file")?
+        .object
+        .parse()?;
+    let database =
+        rusqlite::Connection::open(fixture.store.directory().join(crate::index::DATABASE_FILE))?;
+    assert_eq!(
+        database.execute(
+            "UPDATE payloads SET body=zeroblob(length(body)) WHERE digest=?1",
+            [digest.as_bytes().as_slice()]
+        )?,
+        1
+    );
+    drop(database);
+
+    let read = fixture.store.current_read(&fixture.scope)?;
+    let q = query();
+    let first_page = read.native_facts_page(&fixture.store, &q, false, &Default::default())?;
+    assert_eq!(first_page.facts[0].name, "Alpha");
+    let next_page = read.native_facts_page(
+        &fixture.store,
+        &q,
+        false,
+        &DiscoveryOptions {
+            cursor: first_page.page.cursor,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(next_page.facts[0].name, "Beta");
+    assert!(next_page.truncated);
+    let error = read
+        .native_facts_page(
+            &fixture.store,
+            &q,
+            false,
+            &DiscoveryOptions {
+                cursor: next_page.page.cursor,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("z.txt"), "{error:#}");
+    let mut exact = q;
+    exact.path_prefix = "a.txt".into();
+    exact.path_exact = true;
+    exact.limit = 3;
+    let hits = read.native_facts_page(&fixture.store, &exact, false, &Default::default())?;
+    assert_eq!(
+        hits.facts
+            .iter()
+            .map(|hit| hit.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Alpha", "Beta", "Delta"]
+    );
+    assert!(!hits.truncated);
     Ok(())
 }
 

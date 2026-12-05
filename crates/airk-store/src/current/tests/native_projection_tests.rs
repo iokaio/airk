@@ -139,6 +139,160 @@ fn scoped_native_written_code_preserves_complete_fact_payloads() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn source_line_witness_streams_utf8_boundaries_raw_and_compressed_without_source_copy() -> Result<()>
+{
+    let fixture = Fixture::new()?;
+    let text = format!(
+        "{}雪\r\n{}\ntail",
+        "a".repeat((1 << 20) - 1),
+        "β".repeat(1000)
+    );
+    let input = retained_input_with_facts_budget(&fixture, "utf8.txt", &text, Vec::new(), 8 << 20)?;
+    let expected = text.split_inclusive('\n').count();
+    assert_eq!(
+        fixture
+            .store
+            .verify_retained_source_utf8_lines(&input.artifact)?,
+        expected
+    );
+    let retrieval = fixture.store.load_retrieval_artifact(&input.artifact)?;
+    let reservation = fixture.quota.reserve(&fixture.scope.collection, 8 << 20)?;
+    let encoded = fixture.store.retain_payload_encoded(
+        &retrieval.artifact,
+        &retrieval.payload,
+        &retrieval.profile,
+        Some(text.as_bytes()),
+        Some(&reservation),
+        airk_core::compression::CompressionMode::Space,
+    )?;
+    assert!(encoded.retained.as_ref().unwrap().source_encoding.is_some());
+    assert_eq!(
+        fixture.store.verify_retained_source_utf8_lines(&encoded)?,
+        expected
+    );
+    let raw = fixture
+        .store
+        .directory()
+        .join("objects/sources")
+        .join(&input.artifact.content_hash);
+    let mut corrupt = text.as_bytes().to_vec();
+    corrupt[0] = 0xff;
+    fs::write(&raw, &corrupt)?;
+    let error = fixture
+        .store
+        .verify_retained_source_utf8_lines(&input.artifact)
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("digest mismatch"),
+        "UTF-8 error masked failed source identity"
+    );
+    fs::write(raw, text.as_bytes())?;
+    Ok(())
+}
+
+#[test]
+fn plain_maximum_fact_inventory_preserves_bounded_order_and_exact_counts() -> Result<()> {
+    use airk_core::{FactQuery, discovery::DiscoveryOptions};
+
+    let fixture = Fixture::plain()?;
+    let facts = (0_u32..10_000)
+        .map(|id| fact(&format!("name_{id:04}"), id))
+        .collect();
+    let input = retained_input_with_facts_budget(&fixture, "max.txt", "body", facts, 32 << 20)?;
+    let token = fixture.publish_plain("max.txt", Some(&input))?.token;
+    let read = fixture.store.current_read(&fixture.scope)?;
+    let totals = read
+        .collection_state()?
+        .context("fixture collection counts")?
+        .counts;
+    assert_eq!((totals.files, totals.facts), (1, 10_000));
+    let query = FactQuery {
+        path_prefix: "max.txt".into(),
+        path_exact: true,
+        name: None,
+        kind: None,
+        language: None,
+        exact_name: false,
+        limit: 100,
+        max_bytes: 65_536,
+        document_only: false,
+    };
+    let mut options = DiscoveryOptions {
+        compact: true,
+        ..Default::default()
+    };
+    let mut observed = 0;
+    let mut pages = 0usize;
+    loop {
+        let page = read.native_facts_page(&fixture.store, &query, false, &options)?;
+        assert_eq!(page.revision, token);
+        assert!((1..=100).contains(&page.outline.len()));
+        assert!(page.page.record_bytes.context("outline byte charge")? <= query.max_bytes);
+        for row in page.outline {
+            assert_eq!(row.name, format!("name_{observed:04}"));
+            observed += 1;
+        }
+        pages += 1;
+        if let Some(cursor) = page.page.cursor {
+            assert!(page.truncated && observed < 10_000);
+            assert_ne!(Some(&cursor), options.cursor.as_ref());
+            options.cursor = Some(cursor);
+        } else {
+            assert!(!page.truncated);
+            break;
+        }
+    }
+    assert_eq!(observed, 10_000);
+    assert_eq!(pages, 10_000_usize.div_ceil(100));
+    Ok(())
+}
+
+#[test]
+fn plain_refuses_legacy_manifest_and_merkle_index() -> Result<()> {
+    let fixture = Fixture::plain()?;
+    let input = retained_input_with_facts(&fixture, "literal.txt", "body", vec![fact("fact", 0)])?;
+    let token = fixture.publish_plain("literal.txt", Some(&input))?.token;
+    let read = fixture.store.current_read(&fixture.scope)?;
+    assert_eq!(
+        read.lexical_manifest().unwrap_err().to_string(),
+        "the plain index has no lexical manifest"
+    );
+    let error = read
+        .map_get(map::MapDomain::Posting, b"literal.txt")
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("are not stored as map values in the plain index")
+    );
+    assert!(
+        read.native_fact_projection(&fixture.store, "literal.txt")?
+            .is_none()
+    );
+    assert!(
+        read.native_edge_projection(&fixture.store, "literal.txt")?
+            .is_none()
+    );
+    assert!(
+        read.text_range_projection(&fixture.store, "literal.txt")?
+            .is_none()
+    );
+    assert!(
+        read.native_line_projection(&fixture.store, "literal.txt")?
+            .is_none()
+    );
+    assert!(read.imported_projection(&fixture.store)?.is_none());
+    assert_eq!(read.token()?, token);
+    assert_eq!(
+        read.artifact("literal.txt")?
+            .context("plain artifact missing")?
+            .content_hash,
+        input.artifact.content_hash
+    );
+    Ok(())
+}
+
 fn stored_totals(directory: &std::path::Path) -> Result<(u64, u64)> {
     let mut files = 0u64;
     let mut bytes = 0u64;
@@ -261,6 +415,148 @@ fn optional_text_metadata_refusal_preserves_valid_overlapping_authoritative_chun
     );
     assert_eq!(fixture.store.load_retained(&compact)?.chunks.len(), 100_000);
     assert_eq!(fixture.store.read_retained_source(&compact)?, b"body");
+    Ok(())
+}
+
+#[test]
+fn plain_retained_document_chunks_preserve_overlap_and_original_locations() -> Result<()> {
+    use airk_core::{
+        DocumentLocation as L,
+        extraction::{LocalChunk, LocalSpan},
+        location::{ByteSpan, RegionLocation},
+    };
+    let locations = [
+        L::Page { number: 1 },
+        L::Block { number: 2 },
+        L::Slide { number: 3 },
+        L::TableRow { table: 4, row: 5 },
+        L::WorksheetRow {
+            sheet: "Original sheet".into(),
+            row: 6,
+        },
+        L::Mapped {
+            region: RegionLocation::Embedded {
+                region_id: "decoded-region".into(),
+                local_span: ByteSpan { start: 0, end: 4 },
+                original_spans: vec![ByteSpan { start: 1, end: 5 }],
+            },
+        },
+    ];
+    for location in locations {
+        let fixture = Fixture::plain()?;
+        let text = "first\nshared\nlast🦀\nnext\n";
+        let seed = retained_input_at(&fixture, "document.txt", text)?;
+        let plain = fixture.store.plain_read()?;
+        let captured = plain.captured(&seed.artifact)?;
+        drop(plain);
+        let mut retrieval = captured;
+        let profile = seed
+            .artifact
+            .retained
+            .as_ref()
+            .and_then(|retained| retained.profile.as_ref())
+            .context("fixture extraction profile missing")?;
+        retrieval.payload.extraction_method = "document-range-fixture".into();
+        retrieval.payload.chunks = vec![
+            LocalChunk {
+                span: LocalSpan { start: 0, end: 13 },
+                start_line: 1,
+                end_line: 2,
+                location: location.clone(),
+                region: None,
+            },
+            LocalChunk {
+                span: LocalSpan { start: 6, end: 22 },
+                start_line: 2,
+                end_line: 3,
+                location: location.clone(),
+                region: None,
+            },
+            LocalChunk {
+                span: LocalSpan {
+                    start: 22,
+                    end: text.len(),
+                },
+                start_line: 4,
+                end_line: 4,
+                location: L::Page { number: 99 },
+                region: None,
+            },
+        ];
+        let artifact = airk_core::binding::bind_payload(
+            &retrieval.payload,
+            profile,
+            airk_core::binding::ArtifactBinding {
+                path: "document.txt",
+                source_hash: seed.artifact.content_hash.parse()?,
+                source_bytes: text.len(),
+            },
+        )?;
+        let reservation = fixture.quota.reserve(&fixture.scope.collection, 2 << 20)?;
+        let compact = fixture.store.retain_payload_with_budget(
+            &artifact,
+            &retrieval.payload,
+            profile,
+            None,
+            Some(&reservation),
+        )?;
+        let input = CapturedInput::new(compact);
+        fixture.publish_plain("document.txt", Some(&input))?;
+        let read = fixture.store.current_read(&fixture.scope)?;
+        let compact = read
+            .artifact("document.txt")?
+            .context("indexed document missing")?;
+        let bound = read.load_retained(&compact)?;
+        assert_eq!(bound.chunks.len(), 3);
+        assert_eq!(bound.chunks[0].text, "first\nshared\n");
+        assert_eq!(bound.chunks[1].text, "shared\nlast🦀\n");
+        assert_eq!(bound.chunks[2].text, "next\n");
+        assert_eq!(bound.chunks[0].location, location);
+        assert_eq!(bound.chunks[1].location, location);
+        assert_eq!(bound.chunks[2].location, L::Page { number: 99 });
+        assert_eq!(
+            (bound.chunks[0].start_line, bound.chunks[0].end_line),
+            (1, 2)
+        );
+        assert_eq!(
+            (bound.chunks[1].start_line, bound.chunks[1].end_line),
+            (2, 3)
+        );
+        assert_eq!(
+            (bound.chunks[2].start_line, bound.chunks[2].end_line),
+            (4, 4)
+        );
+        assert!(!read.retained_source_available(&compact));
+        assert!(
+            read.text_range_projection(&fixture.store, "document.txt")?
+                .is_none()
+        );
+        drop(read);
+        let digest: Sha256Digest = compact
+            .retained
+            .context("document payload missing")?
+            .object
+            .parse()?;
+        let db = rusqlite::Connection::open(
+            fixture.store.directory().join(crate::index::DATABASE_FILE),
+        )?;
+        assert_eq!(
+            db.execute(
+                "UPDATE payloads SET body=zeroblob(length(body)) WHERE digest=?1",
+                [digest.as_bytes().as_slice()]
+            )?,
+            1
+        );
+        let read = fixture.store.current_read(&fixture.scope)?;
+        assert!(
+            read.load_retained(
+                &read
+                    .artifact("document.txt")?
+                    .context("damaged document record absent")?
+            )
+            .is_err()
+        );
+    }
     Ok(())
 }
 
