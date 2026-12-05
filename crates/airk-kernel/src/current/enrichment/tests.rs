@@ -1007,7 +1007,7 @@ fn source_edit_leaves_approved_repair_and_finishes_as_ordinary_pending_work() ->
         VectorState::Done
     );
     assert_eq!(
-        ordinary.semantic_readiness.unwrap().state,
+        kernel.status()?.semantic_readiness.state,
         SemanticState::Ready
     );
     Ok(())
