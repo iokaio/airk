@@ -300,6 +300,21 @@ class WindowsInstallerContracts(unittest.TestCase):
         self.assertNotIn("Attest only the exact native qualification proof", workflow)
         self.assertNotIn("scoring-qualification.json", workflow)
         self.assertNotIn("scoring-qualification.sigstore.json", workflow)
+        for retired in ("windows_candidate.py", "scoring_qualification.rs", "--workbench-scoring-qualification"):
+            self.assertNotIn(retired, workflow)
+
+
+    def test_release_checks_the_portable_runtime_before_retaining_artifacts(self):
+        workflow = (windows.ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
+        for label, target in (("Windows or Mac", "${{ matrix.target }}"),
+                              ("Linux", "x86_64-unknown-linux-gnu")):
+            with self.subTest(target=target):
+                start = workflow.index(f"- name: Verify the built-in gte scorer in the packaged {label} runtime")
+                end = workflow.index("- name: Retain the same-run", start)
+                step = workflow[start:end]
+                self.assertIn("if: ${{ needs.preflight.outputs.portable == 'true' }}", step)
+                self.assertIn(f"run: python -B scripts/package-workbench-model.py --verify-runtime artifacts/portable/{target}/stage/runtime", step)
+                self.assertIn(f"--output artifacts/portable/{target}", workflow[:start])
 
 
 class SplitWindowsInstaller(unittest.TestCase):

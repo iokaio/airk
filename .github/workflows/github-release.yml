@@ -388,6 +388,9 @@ jobs:
           AIRK_CHANNEL: ${{ inputs.channel }}
         shell: pwsh
         run: python scripts/package-portable.py --native-dir artifacts/native/${{ matrix.target }}/publish --output artifacts/portable/${{ matrix.target }} --channel $env:AIRK_CHANNEL --vsix-dir artifacts/portable-vsix
+      - name: Verify the built-in gte scorer in the packaged Windows or Mac runtime
+        if: ${{ needs.preflight.outputs.portable == 'true' }}
+        run: python -B scripts/package-workbench-model.py --verify-runtime artifacts/portable/${{ matrix.target }}/stage/runtime
       - name: Retain the same-run portable service archive and manifest
         if: ${{ needs.preflight.outputs.portable == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -458,6 +461,9 @@ jobs:
         env:
           AIRK_CHANNEL: ${{ inputs.channel }}
         run: python scripts/package-portable.py --native-dir artifacts/native/x86_64-unknown-linux-gnu/publish --output artifacts/portable/x86_64-unknown-linux-gnu --channel "$AIRK_CHANNEL" --vsix-dir artifacts/extension/universal/publish
+      - name: Verify the built-in gte scorer in the packaged Linux runtime
+        if: ${{ needs.preflight.outputs.portable == 'true' }}
+        run: python -B scripts/package-workbench-model.py --verify-runtime artifacts/portable/x86_64-unknown-linux-gnu/stage/runtime
       - name: Retain the same-run Linux portable service archive and manifest
         if: ${{ needs.preflight.outputs.portable == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

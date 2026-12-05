@@ -47,6 +47,44 @@ def candidate(base, version="1.8.35", *, model_files=None):
 
 
 class PortablePackage(unittest.TestCase):
+    def test_service_probe_matches_the_packaged_runtime_and_catalog(self):
+        scorer = package.module("portable_gte_probe_test", "package-workbench-model.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "pinned.json"
+            catalog.write_bytes(b"pinned build catalog")
+            report = {
+                "catalog_sha256": hashlib.sha256(b"pinned build catalog").hexdigest(),
+                "model": "Alibaba-NLP/gte-reranker-modernbert-base",
+                "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+                "backend": "cpu",
+            }
+            windows = root / "airksvc.exe"
+            macos = root / "AIRK.app/Contents/MacOS/airksvc"
+            macos.parent.mkdir(parents=True)
+            linux = root / "airksvc"
+            for executable in (windows, macos, linux):
+                executable.write_bytes(b"inert fixture")
+            with (mock.patch.object(scorer, "CATALOG", catalog),
+                  mock.patch.object(scorer, "verify_payload") as payload,
+                  mock.patch.object(scorer.subprocess, "run") as command):
+                command.return_value.stdout = json.dumps(report).encode("utf-8")
+                for os_name, executable in (("windows", windows), ("macos", macos), ("linux", linux)):
+                    with self.subTest(os_name=os_name):
+                        self.assertEqual(scorer.verify_runtime(root, os_name), report)
+                        payload.assert_called_with(root, os_name)
+                        command.assert_called_with(
+                            [str(executable), "--verify-workbench-scoring-runtime"],
+                            cwd=root, stdout=subprocess.PIPE, check=True, timeout=120)
+                command.return_value.stdout = json.dumps({**report, "catalog_sha256": "0" * 64}).encode("utf-8")
+                with self.assertRaisesRegex(ValueError, "model identity differs"):
+                    scorer.verify_runtime(root, "windows")
+                command.reset_mock()
+                payload.side_effect = ValueError("missing packaged model file")
+                with self.assertRaisesRegex(ValueError, "missing packaged model file"):
+                    scorer.verify_runtime(root, "windows")
+                command.assert_not_called()
+
     def test_complete_runtime_bytes_roster_inventory_manuals_and_determinism(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
             base=Path(directory);native,original=candidate(base)

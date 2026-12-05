@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import stat
+import subprocess
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
@@ -210,10 +212,48 @@ def provision(cache):
         verify_file(SOURCES / name, pins[name])
 
 
+def verify_runtime(root, os_name):
+    verify_payload(root, os_name)
+    executable = root / {
+        "windows": "airksvc.exe",
+        "linux": "airksvc",
+        "macos": "AIRK.app/Contents/MacOS/airksvc",
+    }[os_name]
+    file_size(executable)
+    reply = subprocess.run(
+        [str(executable), "--verify-workbench-scoring-runtime"],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=120,
+    )
+    if len(reply.stdout) > 16 << 10:
+        raise ValueError("Workbench scoring verification reply exceeds its byte limit")
+    report = json.loads(reply.stdout)
+    identity = {
+        "catalog_sha256": hashlib.sha256(CATALOG.read_bytes()).hexdigest(),
+        "model": MODEL,
+        "revision": REVISION,
+    }
+    if not isinstance(report, dict) or any(report.get(key) != value for key, value in identity.items()):
+        raise ValueError("Packaged service Workbench model identity differs")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cache", type=Path, default=cache_directory())
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cache", type=Path, default=cache_directory())
+    mode.add_argument("--verify-runtime", type=Path, help="Verify an extracted portable runtime on its native OS")
     args = parser.parse_args()
+    if args.verify_runtime is not None:
+        platforms = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
+        os_name = platforms.get(platform.system())
+        if os_name is None:
+            parser.error("Unsupported Workbench scoring verification platform")
+        root = args.verify_runtime.absolute()
+        print(json.dumps(verify_runtime(root, os_name), sort_keys=True))
+        return
     provision(args.cache)
     print(f"Verified Workbench model build inputs at {args.cache}")
 
