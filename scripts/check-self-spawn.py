@@ -162,6 +162,9 @@ STARTS = {
     ("crates/airk-process/src/detached.rs", "spawn_detached_fixture"):
         "fixture only: Windows debug replacement service with stderr captured "
         "in its authenticated disposable installation root",
+    ("crates/airk-process/src/detached.rs", "spawn_detached_in_runtime_fixture"):
+        "fixture only: Windows debug I4 detached lifecycle child with its scoped "
+        "private runtime root; child admission revalidates the root before discovery",
     ("crates/airk-installer/src/runtime_install.rs", "self_test_observation"):
         "one-shot: installer `runtime self-test` child of a staged image, awaited with a deadline",
     ("crates/airk-installer/src/runtime_install.rs", "start_with_observation_clock"):

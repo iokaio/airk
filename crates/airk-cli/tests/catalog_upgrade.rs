@@ -131,10 +131,7 @@ fn activated_format_serves_actual_control_and_post_start_writes_refuse_restore()
     let control = owner.path().to_owned();
     #[cfg(not(windows))]
     let control = owner.path().join("control");
-    #[cfg(windows)]
     let workspace = owner.owner.path().join("native-control");
-    #[cfg(not(windows))]
-    let workspace = owner.path().to_owned();
     let source = workspace.join("source");
     let data = workspace.join("data");
     airk_cli::local_ipc::prepare_root(&control)?;
