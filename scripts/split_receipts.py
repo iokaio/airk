@@ -247,6 +247,13 @@ def _pair_payload(document, payload, os_name):
             raise ReceiptError("inventory_mismatch", _join("payload", name))
 
 
+def portable_payload_paths(document, sibling_model_directory=None):
+    """Project the authenticated C7 roster into archive-root relative paths."""
+    prefix = (sibling_model_directory + "/") if sibling_model_directory is not None else None
+    return {name: name if prefix is not None and name.startswith(prefix) else "runtime/" + name
+            for name in document["payload"]}
+
+
 def _distinct_images(document, where=""):
     if document["airk_sha256"] == document["airkctl_sha256"]:
         raise ReceiptError("inventory_mismatch", _join(where, "airkctl_sha256"))

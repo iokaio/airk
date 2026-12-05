@@ -4,13 +4,15 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import stat
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -212,13 +214,12 @@ def provision(cache):
         verify_file(SOURCES / name, pins[name])
 
 
-def verify_runtime(root, os_name):
-    verify_payload(root, os_name)
-    executable = root / {
-        "windows": "airksvc.exe",
-        "linux": "airksvc",
-        "macos": "AIRK.app/Contents/MacOS/airksvc",
-    }[os_name]
+def verify_runtime(root, os_name, *, portable=False):
+    model_root = root / "runtime" if os_name == "macos" and portable else root
+    verify_payload(model_root, os_name)
+    executable = (model_root / "AIRK.app/Contents/MacOS/airksvc" if os_name == "macos"
+                  else root / ("runtime" if portable else "service")
+                  / ("airksvc.exe" if os_name == "windows" else "airksvc"))
     file_size(executable)
     reply = subprocess.run(
         [str(executable), "--verify-workbench-scoring-runtime"],
@@ -237,22 +238,45 @@ def verify_runtime(root, os_name):
     }
     if not isinstance(report, dict) or any(report.get(key) != value for key, value in identity.items()):
         raise ValueError("Packaged service Workbench model identity differs")
+    if report.get("backend") != "cpu" or report.get("tolerance_passed") is not True:
+        raise ValueError("Packaged service did not pass the gte CPU tolerance check")
+    logit = report.get("logit")
+    peak = report.get("peak_resident_bytes")
+    if type(logit) not in (float, int) or not math.isfinite(logit) or type(peak) is not int or peak <= 0:
+        raise ValueError("Packaged service gte measurements are invalid")
     return report
+
+
+def verify_portable_runtime(root, os_name):
+    report = verify_runtime(root, os_name, portable=True)
+    if os_name == "macos":
+        # The complete app has the identical internal topology in the DMG and ZIP.
+        return {"portable": report, "installer": verify_runtime(root / "runtime", os_name)}
+    service = "airksvc.exe" if os_name == "windows" else "airksvc"
+    with TemporaryDirectory(prefix=".airk-gte-installer-layout-", dir=root.parent) as temporary:
+        installer = Path(temporary)
+        (installer / "service").mkdir()
+        shutil.copy2(root / "runtime" / service, installer / "service" / service)
+        relative = Path(payload_directory(os_name))
+        shutil.copytree(root / relative, installer / relative)
+        return {"portable": report, "installer": verify_runtime(installer, os_name)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cache", type=Path, default=cache_directory())
-    mode.add_argument("--verify-runtime", type=Path, help="Verify an extracted portable runtime on its native OS")
+    mode.add_argument("--verify-runtime", type=Path, help="Verify the extracted service installer payload")
+    mode.add_argument("--verify-portable-runtime", type=Path, help="Verify the extracted portable root and an installer-layout copy")
     args = parser.parse_args()
-    if args.verify_runtime is not None:
+    if args.verify_runtime is not None or args.verify_portable_runtime is not None:
         platforms = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
         os_name = platforms.get(platform.system())
         if os_name is None:
             parser.error("Unsupported Workbench scoring verification platform")
-        root = args.verify_runtime.absolute()
-        print(json.dumps(verify_runtime(root, os_name), sort_keys=True))
+        report = (verify_runtime(args.verify_runtime.absolute(), os_name) if args.verify_runtime is not None
+                  else verify_portable_runtime(args.verify_portable_runtime.absolute(), os_name))
+        print(json.dumps(report, sort_keys=True))
         return
     provision(args.cache)
     print(f"Verified Workbench model build inputs at {args.cache}")

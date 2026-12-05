@@ -313,7 +313,7 @@ class WindowsInstallerContracts(unittest.TestCase):
                 end = workflow.index("- name: Retain the same-run", start)
                 step = workflow[start:end]
                 self.assertIn("if: ${{ needs.preflight.outputs.portable == 'true' }}", step)
-                self.assertIn(f"run: python -B scripts/package-workbench-model.py --verify-runtime artifacts/portable/{target}/stage/runtime", step)
+                self.assertIn(f"run: python -B scripts/package-workbench-model.py --verify-portable-runtime artifacts/portable/{target}/stage", step)
                 self.assertIn(f"--output artifacts/portable/{target}", workflow[:start])
 
 

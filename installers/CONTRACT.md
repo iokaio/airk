@@ -15,12 +15,14 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 ## Portable packages
 
 Windows and macOS use portable ZIPs. Linux uses a tar.gz. The archive's
-`runtime/` holds the complete, unchanged C7 native candidate. The root
-manual gives the native `airk service setup --portable --program <absolute runtime>`
-command, on-demand startup, replacement, removal and optional VS Code extension
-installation. The portable manifest binds every member except itself, including
-the exact universal VSIX used by the release. The CLI verifies the C7 images,
-signatures and payload inventory through the native I4 owner. The default
+`runtime/` retains the canonical C7 files, with the Windows and Linux gte
+model files placed in the sibling `models/` directory. The root manual
+shows `airk service setup --portable --program <absolute archive root>`,
+on-demand startup, replacement, removal and optional VS Code extension
+installation. The portable manifest binds the archive files, including the
+exact release VSIX. The I4 payload inventory binds that manifest and every
+placed file. The release candidate manifest binds both receipts. The CLI
+verifies the C7 images, signatures and payload inventory through native I4. The default
 portable setup leaves PATH, login startup and certificate trust alone.
 
 The built-in INT8 and FP16 Workbench model files and notices are covered by C7 and I4

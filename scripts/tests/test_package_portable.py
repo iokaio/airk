@@ -58,11 +58,15 @@ class PortablePackage(unittest.TestCase):
                 "model": "Alibaba-NLP/gte-reranker-modernbert-base",
                 "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
                 "backend": "cpu",
+                "tolerance_passed": True,
+                "logit": 0.25,
+                "peak_resident_bytes": 98765,
             }
-            windows = root / "airksvc.exe"
+            windows = root / "service/airksvc.exe"
             macos = root / "AIRK.app/Contents/MacOS/airksvc"
             macos.parent.mkdir(parents=True)
-            linux = root / "airksvc"
+            linux = root / "service/airksvc"
+            linux.parent.mkdir()
             for executable in (windows, macos, linux):
                 executable.write_bytes(b"inert fixture")
             with (mock.patch.object(scorer, "CATALOG", catalog),
@@ -79,11 +83,40 @@ class PortablePackage(unittest.TestCase):
                 command.return_value.stdout = json.dumps({**report, "catalog_sha256": "0" * 64}).encode("utf-8")
                 with self.assertRaisesRegex(ValueError, "model identity differs"):
                     scorer.verify_runtime(root, "windows")
+                for fields in ({"backend": "cuda"}, {"tolerance_passed": 1}, {"tolerance_passed": False}):
+                    command.return_value.stdout = json.dumps({**report, **fields}).encode("utf-8")
+                    with self.assertRaisesRegex(ValueError, "gte CPU tolerance check"):
+                        scorer.verify_runtime(root, "windows")
                 command.reset_mock()
                 payload.side_effect = ValueError("missing packaged model file")
                 with self.assertRaisesRegex(ValueError, "missing packaged model file"):
                     scorer.verify_runtime(root, "windows")
                 command.assert_not_called()
+
+    def test_portable_probe_runs_both_executable_placements(self):
+        scorer = package.module("portable_gte_layout_test", "package-workbench-model.py")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "expanded"
+            (root / "runtime").mkdir(parents=True)
+            (root / "runtime/airksvc").write_bytes(b"verified AIRK")
+            model = Path("models/workbench-scoring/gte-reranker-modernbert-base/model-fixture")
+            (root / model).parent.mkdir(parents=True)
+            (root / model).write_bytes(b"verified model")
+
+            def observe(path, os_name, portable=False):
+                self.assertEqual(os_name, "linux")
+                image = path / ("runtime" if portable else "service") / "airksvc"
+                self.assertEqual(image.read_bytes(), b"verified AIRK")
+                self.assertEqual((path / model).read_bytes(), b"verified model")
+                return {"portable": portable}
+
+            with mock.patch.object(scorer, "verify_runtime", side_effect=observe) as probe:
+                self.assertEqual(scorer.verify_portable_runtime(root, "linux"),
+                                 {"portable": {"portable": True}, "installer": {"portable": False}})
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(probe.call_args_list[0], mock.call(root, "linux", portable=True))
+            self.assertNotEqual(probe.call_args_list[1].args[0], root)
+            self.assertEqual(sorted(entry.name for entry in root.parent.iterdir()), ["expanded"])
 
     def test_complete_runtime_bytes_roster_inventory_manuals_and_determinism(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "artifacts") as directory:
@@ -146,11 +179,16 @@ class PortablePackage(unittest.TestCase):
                 self.assertEqual(launcher.mode, 0o755)
                 self.assertEqual(archive.extractfile(launcher).read(), b'#!/bin/sh\n# SPDX-License-Identifier: Apache-2.0\ncase "$0" in\n  */*) rk_dir=${0%/*} ;;\n  *) rk_dir=. ;;\nesac\nexec "$rk_dir/runtime/airk" "$@"\n')
                 inventory = json.load(archive.extractfile("payload-inventory.json"))
-                self.assertEqual(set(original["payload"]), set(inventory["files"]))
-                self.assertNotIn("rk", inventory["files"])
+                self.assertEqual(set(archive.getnames()) - {"payload-inventory.json"}, set(inventory["files"]))
+                self.assertEqual(inventory["executables"], {"airk": "runtime/airksvc", "airkctl": "runtime/airk"})
+                self.assertIn("rk", inventory["files"])
+                self.assertIn("portable-manifest.json", inventory["files"])
+                embedded = json.load(archive.extractfile("portable-manifest.json"))
+                self.assertEqual(set(archive.getnames()) - {"portable-manifest.json", "payload-inventory.json"}, set(embedded["files"]))
                 for name, contents in model_files.items():
                     relative = "models/workbench-scoring/gte-reranker-modernbert-base/" + name
-                    entry = archive.getmember("runtime/" + relative)
+                    entry = archive.getmember(relative)
+                    self.assertNotIn("runtime/" + relative, inventory["files"])
                     self.assertEqual(entry.mode, 0o644)
                     self.assertEqual(archive.extractfile(entry).read(), contents)
                     self.assertEqual(inventory["files"][relative],
@@ -252,6 +290,8 @@ class PortablePackage(unittest.TestCase):
                 self.assertIn("service setup --portable --program",package.instructions("1.8.35",target))
                 latest = package.instructions("1.9.0", target)
                 self.assertIn('service setup --resume "<absolute retained operation-request.json>" --portable', latest)
+                self.assertIn('service setup --portable --program "<absolute extracted folder>"', latest)
+                self.assertIn('service uninstall --yes\n', latest)
                 self.assertIn('service uninstall --yes --purge-indexes', latest)
                 self.assertNotIn('Uninstall keeps index data by default.', latest)
                 self.assertNotIn("service setup --resume",package.instructions("1.8.35",target))

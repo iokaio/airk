@@ -46,7 +46,7 @@ A ZIP cannot confer Gatekeeper trust. macOS trust must come from the unchanged D
 
 ### Layout
 
-Use one logical layout on every OS; the `runtime/` subtree remains the canonical verified native candidate bytes from `package-native.py`.
+The extracted archive root is the I4 program root. The portable packager preserves each canonical native candidate file's bytes. On Windows and Linux it puts the gte model files beside `runtime/`, and macOS retains them inside the app bundle.
 
 ```text
 airk-<version>-<target>-portable/
@@ -63,11 +63,12 @@ airk-<version>-<target>-portable/
     airk-runtime.json
     airk-build.json
     notices/...                 # complete unchanged native legal roster
-    ...                         # models and remaining canonical runtime files
+    ...                         # remaining canonical runtime files
+  models/workbench-scoring/...  # Windows and Linux built-in model files
   extension/
     airk-<version>.vsix
   payload-inventory.json        # native I4 inventory
-  portable-manifest.json        # binds every archive member, including VSIX
+  portable-manifest.json        # binds the archive files consumed by I4
   rk.cmd | rk                   # package-local forwarding launcher
 ```
 
@@ -91,7 +92,7 @@ Exclude:
 - tokens, indexes, state, caches, recovery requests, user source and unrelated private data;
 - debug symbols, build tools, source, test fixtures and alternate or stale native images.
 
-The existing C7/native ZIP remains a developer release artifact. The new portable bundle is the supported user bundle. Keep their manifests and roles distinct, but prove that every `runtime/` member is byte-for-byte the verified C7 candidate.
+The existing C7/native ZIP remains a developer release artifact. The new portable bundle is the supported user bundle. Keep their manifests and roles distinct, but verify the canonical C7 file bytes under their mapped archive paths.
 
 ## 2. Setup without an installer
 
@@ -101,7 +102,7 @@ The supported manual route is:
 
 ```powershell
 # Windows, from the expanded bundle
-.\rk.cmd service setup --portable --program "C:\absolute\path\to\runtime"
+.\rk.cmd service setup --portable --program "C:\absolute\path\to\extracted-airk"
 .\rk.cmd service start
 .\rk.cmd service status
 code --install-extension ".\extension\airk-<version>.vsix"
@@ -109,7 +110,7 @@ code --install-extension ".\extension\airk-<version>.vsix"
 
 ```sh
 # macOS or Linux, from the expanded bundle
-./rk service setup --portable --program "$PWD/runtime"
+./rk service setup --portable --program "$PWD"
 ./rk service start
 ./rk service status
 code --install-extension "$PWD/extension/airk-<version>.vsix"
@@ -163,7 +164,7 @@ The install pointer, install record, setup receipts and root ownership are kept 
 - Do not copy a new archive over a live `airk` or `airksvc` image.
 - Stop/drain the owned predecessor, finish or inspect its recovery, and route the replacement through I4's plan/prepare/place/complete transaction.
 - Through the clean-break boundary (currently 1.9.0 inclusive), reinstall and update start with a different install ID and an empty catalog after the owned predecessor settles. Do not replay old indexes, jobs, grants, watching or Workbench records.
-- The current native CLI requires `airk service uninstall --yes --purge-indexes`. That command removes AIRK's owned local data with explicit consent and preserves the source files. For a portable installation with login startup enabled, remove the registration with `airk service login uninstall` while the on-demand service is running.
+- Use `airk service uninstall --yes` to remove a portable installation and retain its local data. Add `--purge-indexes` to also delete its owned local data with explicit consent. Both preserve the source files. For a portable installation with login startup enabled, remove the registration with `airk service login uninstall` while the on-demand service is running. Reinstallation requires empty data, cache and log roots and a state root with no contents beyond eligible setup receipts. To keep the earlier data and use a new installation, choose fresh roots.
 - On interruption, preserve and resume the original operation request and exact payload: `airk service setup --resume <absolute operation-request.json> --portable`. Do not manufacture a new operation from a PID, receipt status alone or edited JSON.
 - Package managers uninstall only the bytes they own. The flow must run native uninstall first, then remove the archive/Cellar/package files; purge remains a separate explicit user choice.
 - Extension removal is separate from service removal. Do not clear the VS Code profile or all extension storage as a reset mechanism.
