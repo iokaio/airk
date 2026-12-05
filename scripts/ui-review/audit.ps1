@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Windows PowerShell 5.1 provides the Windows.Media.Ocr runtime used here.
-param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations, [switch]$ConsoleBoards)
+param([Parameter(Mandatory = $true)][string]$CaptureDirectory, [switch]$Boards, [switch]$AdminDestinations, [switch]$Scoring, [switch]$ConsoleBoards)
 $ErrorActionPreference = 'Stop'
 $batch = (Resolve-Path -LiteralPath $CaptureDirectory).Path
 $images = @(Get-ChildItem -LiteralPath $batch -File -Filter '*.png')
@@ -11,6 +11,11 @@ if ($ConsoleBoards) {
     if (!$names.Count -or (Compare-Object $names @($frames.BaseName | Sort-Object)) -or
         ($names | Where-Object { $_ -notmatch '^(?:terminal-)?(?:0[1-9]|1[0-4])-[a-z0-9-]+-console-(?:80|120)$' })) {
         throw 'Expected a text frame and rendered image for each console observation'
+    }
+} elseif ($Scoring) {
+    if ($Boards -or $AdminDestinations -or $frames.Count -or $images.Count -ne 3 -or
+        (Compare-Object ($images.Name | Sort-Object) @('admin-local-scoring.png', 'project-local-scoring.png', 'project-passage-scoring.png'))) {
+        throw 'Expected the Admin and project Local scoring captures and project passage results'
     }
 } elseif ($AdminDestinations) {
     if ($Boards -or $frames.Count -or $images.Count -ne 4 -or

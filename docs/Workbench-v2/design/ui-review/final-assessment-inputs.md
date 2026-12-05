@@ -1,6 +1,6 @@
 # Final Workbench UI assessment inputs
 
-The Windows I4 captures use two fictional role projects and deterministic local clients. The four Admin screens and both graphical captures of board 04 use `5a1d8618d`. Both board 12 captures use `761bb180a`. The light preview and sub-agent roster were recaptured on the console follow-up to `3f803e0dc`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
+The Windows I4 captures use two fictional role projects and deterministic local clients. The Admin and project Local scoring captures and the passage Search capture use the Windows portable I4 fixture from `8b30b4d66`, the portable model lookup from `a3b02b774`, and the surfaces at `2a0c6c630`. The other three Admin screens and both graphical captures of board 04 use `5a1d8618d`. Both board 12 captures use `761bb180a`. The light preview and sub-agent roster were recaptured on the console follow-up to `3f803e0dc`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
 
 Decision 72 removed the Arbiter destinations and deterministic Answer controls. The four Admin views show a continuous navigation rail with Records and Local scoring still reachable. Hook Focus ranking has no screen in this gallery. [Decision 72](../../decisions.md)
 
@@ -15,7 +15,11 @@ The service screens use the Workbench visual language. Compare the navy navigati
 | Index library | [Workbench cards and controls](../images2/04-developer-search-selection.png) | [Admin](parity/admin-index-library.png) | matches | Each project row separates Open Workbench from Manage. The catalog below retains the index identities and revisions, with an active badge on each index. |
 | Service Help | [Workbench forms and disclosures](../images2/04-developer-search-selection.png) | [Admin](parity/admin-help.png) | matches | Service Help groups the lookup type, query and action in one card. The offline guides have their own search field, starting tasks and scrollable list. |
 | Records chooser | [Workbench list and actions](../images2/04-developer-search-selection.png) | [Admin](parity/admin-records.png) | matches | Each of the three fictional projects has a labeled row with a View records action. Records is selected in the navigation rail. |
-| Local scoring | [Workbench status badges](../images2/04-developer-search-selection.png) | [Admin](parity/admin-local-scoring.png) | matches | The status card pairs each setting and backend with its value. Refresh and the native response disclosure sit above the project rows. The driver followed a Scoring options link to its project. |
+| Local scoring | [Workbench status badges](../images2/04-developer-search-selection.png) | [Admin](parity/admin-local-scoring.png) | matches | The service reports the built-in gte model, its pinned revision, verified fingerprints and the CPU route. Search reranking and Screen context selection both show on (default on). |
+
+The current GTE Code search board is pending. A search for the indexed symbol `wb_probe` in Fictional Project 2 returned the native refusal `scoped_read_unavailable`. The scorer seat is checking the same read on the earlier build. The board 04 pairs below retain their original dated assessment.
+
+The driver searched for a seeded passage in Fictional Project 2, opened Admin Local scoring, and followed the project’s Scoring options link. Both screens showed the same model, revision, verification, route and settings. The Search results showed four of four passages scored. Windows OCR and the rendered-text audit passed for all three 1520 × 1000 captures.
 
 ## Web Workbench and VS Code
 
@@ -23,6 +27,8 @@ Each pair shows the design on the left and the current view on the right at nati
 
 | Surface | Design | Capture | Verdict | Note |
 | --- | --- | --- | --- | --- |
+| Web | [Workbench status controls](../images2/04-developer-search-selection.png) | [Project Local scoring](parity/project-local-scoring.png) | matches | The expanded Local scoring section shows the same verified CPU route as Admin and gives the two independent commands for turning scoring off. |
+| Web | [Workbench search results](../images2/04-developer-search-selection.png) | [Ranked passage results](parity/project-passage-scoring.png) | matches | Four passages from one root carry scores and their ordinary ranks. Show ordinary order restores the original sequence. |
 | Web | [Architect opens conflict](../images2/01-architect-open-conflict.png) | [Pair](parity/01-architect-open-conflict-web.png) | acceptable difference | Three cited claims and the pending owner decision are in the expected order. The screen names the indexed block and the client’s actual write access. |
 | VS Code | [Architect opens conflict](../images2/01-architect-open-conflict.png) | [Pair](parity/01-architect-open-conflict-vscode.png) | acceptable difference | The policy is selected in a three-claim conflict. The conversation rail identifies the current client and work folder. |
 | Web | [Architect compares remedies](../images2/02-architect-compare-remedies.png) | [Pair](parity/02-architect-compare-remedies-web.png) | acceptable difference | Both remedies lead to a decision owner. The client reply and recorded events add detail below the comparison. |

@@ -2,7 +2,7 @@
 
 The ignored `combined_reads::ui_review::capture_ui_review` test starts a disposable I4 service, seeds a fictional catalog, and opens the installed fixture client. Project 2 has a ready default index containing `wb_probe`. The test requests one short-lived browser entry and shuts down the service after the captures. No provider turn is required.
 
-Use the pinned Windows toolchain, Node, Python with pywin32, and a local copy of Visual Studio Code. Set `TEMP` and `TMP` to a private directory in this worktree. Build the Admin bundle and compile the extension through the normal package scripts. From the repository root, stage the compiled editor using `python -B scripts/package-extension.py --stage-only --output artifacts/ui-review-editor`. This uses the release manifest and import checks.
+Use the pinned Windows toolchain, Node, Python with pywin32, and a local copy of Visual Studio Code. Set `TEMP` and `TMP` to the checkout's approved `-source-scratch` sibling, owned by the current human with private inherited permissions. Build the Admin bundle and compile the extension through the normal package scripts. From the repository root, stage the compiled editor using `python -B scripts/package-extension.py --stage-only --output artifacts/ui-review-editor`. This uses the release manifest and import checks.
 
 Build matching `airkctl` and `airk-cli` binaries, with `test-i4-fixture` on the service. Set `AIRK_TEST_I4_AIRKCTL` to the resulting `airk.exe`, `AIRK_TEST_UI_NODE` to the pinned Node executable and `AIRK_UI_REVIEW_EDITOR` to the private Code executable. Run the ignored integration test from the repository root.
 
@@ -11,6 +11,8 @@ cargo test -p airk-cli --no-default-features --features test-i4-fixture --test c
 ```
 
 Set `AIRK_UI_REVIEW_ADMIN_DESTINATIONS=1` for the focused Admin run. It captures Index library, Service Help, the Records chooser and Local scoring. It checks the operations requested by Records and Local scoring, then follows the project link to scoring settings. Windows OCR and the rendered text audit cover all four screenshots.
+
+To capture built-in scoring, set `AIRK_UI_REVIEW_SCORING=1`, use the verified static ORT build environment, and pass `--features test-i4-fixture,local-inference` in the command above. Set `AIRK_TEST_I4_GTE_PAYLOAD` to the absolute directory containing the six verified gte files, and `AIRK_BUNDLED_MODEL_DIR` to the verified MiniLM build input root. The driver searches for the `boundaryneedle` passage seeded in the fictional index, checks the revision, verification, active route and both default-on settings, and captures the passage outcome and the Admin and project Local scoring screens. The audit checks all three PNGs and their rendered text.
 
 The Edge driver opens authenticated Admin and project pages and checks that browser Search returns the fixture symbol. The Code driver opens two contributed commands in the verified stage using an isolated extension directory, user data and a disabled native execution setting. The editor captures cover rendering and recovery before connection to a native scope. The console driver exercises both entry forms, project selection, the command list, indexed search and a numbered passage read in four separate Win32 consoles. The console regression requires a selectable native result and a numbered read returning the indexed hit.
 

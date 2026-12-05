@@ -2,6 +2,8 @@
 
 The web and VS Code pairs place the accepted images2 board on the left and the current Workbench on the right at native width. Admin images show the service page. Console images show the live terminal cells. The [final assessment inputs](../final-assessment-inputs.md) link every reference and capture, including the light-terminal preview.
 
+[Admin Local scoring](admin-local-scoring.png) and [project Local scoring](project-local-scoring.png) show the same pinned model, verified fingerprints, CPU route and default-on settings in the private Windows I4 install. The [passage search](project-passage-scoring.png) shows all four ranked results alongside their ordinary positions.
+
 | Board | Workbench web | Workbench VS Code | Evidence in the capture |
 | --- | --- | --- | --- |
 | 01 · Architect opens a conflict | [Web](01-architect-open-conflict-web.png) | [VS Code](01-architect-open-conflict-vscode.png) | Three retained passages support the policy, implementation and reproduction claims. Claude Code has the Conflict investigation activity selected. |
