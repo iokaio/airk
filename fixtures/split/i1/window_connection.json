@@ -1,0 +1,42 @@
+{
+  "connection_class": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Content-free client observation reported with an authenticated window renewal.",
+    "enum": [
+      "owner_reply_timeout",
+      "owner_channel_disconnected",
+      "service_channel_disconnected"
+    ],
+    "title": "WindowConnectionClass",
+    "type": "string"
+  },
+  "renewals": [
+    {
+      "window_renew": {
+        "lease": "0202020202020202020202020202020202020202020202020202020202020202",
+        "window_id": "01010101010101010101010101010101"
+      }
+    },
+    {
+      "window_renew": {
+        "connection_class": "owner_reply_timeout",
+        "lease": "0202020202020202020202020202020202020202020202020202020202020202",
+        "window_id": "01010101010101010101010101010101"
+      }
+    },
+    {
+      "window_renew": {
+        "connection_class": "owner_channel_disconnected",
+        "lease": "0202020202020202020202020202020202020202020202020202020202020202",
+        "window_id": "01010101010101010101010101010101"
+      }
+    },
+    {
+      "window_renew": {
+        "connection_class": "service_channel_disconnected",
+        "lease": "0202020202020202020202020202020202020202020202020202020202020202",
+        "window_id": "01010101010101010101010101010101"
+      }
+    }
+  ]
+}

@@ -1952,6 +1952,10 @@
       "retryable": false
     },
     {
+      "code": "workbench_send_claim_expired",
+      "retryable": false
+    },
+    {
       "code": "workbench_history_binding_mismatch",
       "retryable": false
     },
