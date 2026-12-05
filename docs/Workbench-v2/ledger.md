@@ -1218,3 +1218,23 @@ compilation, and the worker-local target. The latest completed full suite is
 the older run at `3fc0483bb` recorded above. The follow-up receipts in
 `wb-native-failures/temp/receipts/WB-NATIVE-FOLLOWUP.md` give outcome counts,
 the remaining contract decisions, exact commands and disk observations.
+
+## 4 December 2026 · Kernel residuals and native recheck
+
+The six residual Kernel families covered 23 earlier failures. The retirement
+record names their surviving plain-index coverage. Restrictive policy
+publication at `996de2922` excludes held snapshots before confirming
+success. The retired bootstrap and journal paths now return the typed
+old-format refusal at `900809aa7` and `aebf4ce5c`.
+
+Recheck changes cover decision 73 generation custody and quota at
+`f77a92cb4`, shared scratch ancestry at `c710cfe23` and `aab2268ed`,
+the committed enrichment outcome at `0fa210e4c`, and source edits across
+approved repair at `1e152ed97` and `52fec7866`.
+
+Windows Nextest run `87f0cc9f-e774-49b2-8a0b-25abbb5b2e3a` passed
+47 tests with 3,772 filtered on `52fec7866`. Windows Clippy passed with
+warnings denied. The IPC scratch helper also passed Linux musl cross-target
+Clippy with tests enabled. The final measured worker output was 57.54 GiB.
+Exact commands, test identities, owner checks and disk receipts are in
+`wb-native-failures/temp/receipts/WB-NATIVE-KERNEL-RESIDUALS.md`.
