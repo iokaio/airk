@@ -1550,3 +1550,13 @@ Search result, replacement against kept roots, keep-data removal and
 explicit purge remain separate live acceptance checks. Final signed
 artifact sizes and installed macOS/Linux qualification remain open.
 Nothing was published.
+
+### 5 December 2026 — GTE-S3 Help and settings controls
+
+On `prep/gte-surfaces`, `4eaa166d8` records decision 74 as amended to one approximately 151 MB INT8 graph on CPU on all platforms. Native Help and the generated shared catalog describe both default-on switches, fallback and fingerprint verification. `1a3212ac5` removes acquisition controls from the browser and editor, preserves the reviewed settings revision and retains the final Admin definition-list layout from `ef7557ea4`. The coordinator assigned native CLI parser and transport changes to GTE-S1. GTE-S3 adds console presentation after those changes land.
+
+The shell, session 1 Explorer and default file owner matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. The checkout, dedicated Cargo target and child temp directory are in `wb-gte-surfaces`. The seat reserved 32 GiB for Cargo and 2 GiB for other outputs with 672,705,576,960 bytes free and a 150 GiB floor. The subsequent ownership audit covered 7,023,832,063 bytes across the build, dependencies, extension output and process temp. No paid calls or installed-user AIRK operations ran.
+
+On the pre-rebase source with the CPU-only Help, `cargo nextest run --profile ci -p airk-mcp --lib --no-default-features --locked --offline --timings -E 'test(ui_pilot_help_native_cases) | test(help_content_manifest_matches_native_owners) | test(current_help_tasks_have_complete_native_guides_and_continuations) | test(docs_are_well_formed_unique_and_small)' --no-tests fail` passed 4, filtered 204, in 0.085 s. Rust was 1.100.1, incremental on, target `wb-gte-surfaces/target`. The timing receipt is `target/cargo-timings/cargo-timing-20261205T145559854Z-578fd19a63f7a338.html`. The focused Edge, Help and status suites passed 19 and skipped the authenticated installed-Help case without an I4 entry URL. Admin asset drift passed for four files before rebasing on the final styles. On the temporary CLI implementation, 57 console tests passed, 332 filtered. These results do not qualify the integrated scorer.
+
+Next, consume GTE-S1's committed Rust and generated TypeScript, bind verification, active route and scored context IDs, regenerate parser Help and assets, and capture the combined build through private I4. At this checkpoint the Help coverage check identifies nine retired scoring registrations still present on the base branch. The earlier repository check passed on the initial documentation change. The final combined check and captures are pending.
