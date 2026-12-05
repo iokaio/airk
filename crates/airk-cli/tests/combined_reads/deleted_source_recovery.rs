@@ -1003,6 +1003,48 @@ impl SharedSplitCredit {
 }
 
 #[cfg(feature = "local-inference")]
+#[test]
+fn shared_split_quota_owner_reaps_an_unheld_best_effort_reservation() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let registration = &fixture.registrations[2];
+    let credit = SharedSplitCredit::retain(registration)?;
+    let data = Path::new(&registration.data_root);
+    let quota = airk_store::quota::Quota::open_service(data)?;
+    let control = data.join(".quota-1.4");
+    let regular_files = || -> Result<Vec<_>> {
+        let mut files = fs::read_dir(control.join("reservations"))?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        files.sort();
+        Ok(files)
+    };
+
+    let reservation =
+        quota.try_reserve(&registration.collection, 16_384, Duration::from_secs(2))?;
+    let record_and_lease = regular_files()?;
+    ensure!(
+        record_and_lease.len() == 2
+            && Path::new(&record_and_lease[0]).with_extension("lease")
+                == Path::new(&record_and_lease[1]),
+        "expected the actual reservation and its lease: {record_and_lease:?}"
+    );
+    // Model the busy ledger seen by a best-effort writer on drop. Keep the
+    // owner lock held until that bounded destructor has returned.
+    let ledger = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(control.join("ledger.lock"))?;
+    ledger.try_lock()?;
+    drop(reservation);
+    drop(ledger);
+    assert_eq!(regular_files()?, record_and_lease);
+
+    credit.require_only_credit(&fixture, &registration.collection)?;
+    assert!(regular_files()?.is_empty());
+    Ok(())
+}
+
+#[cfg(feature = "local-inference")]
 pub(crate) fn split_funding_parent(data: &Path, operation: Incarnation) -> PathBuf {
     data.join(".quota-1.4/split-allocations")
         .join(format!("f-{operation}.json"))
