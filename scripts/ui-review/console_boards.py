@@ -13,6 +13,7 @@ import traceback
 import time
 
 import win32con
+import win32console
 
 from console import cells, key, public_scope, wait_for
 from console_theme import capture_width
@@ -171,6 +172,19 @@ def check_start_coverage(frame, payout, missing_payments):
 
 def exercise(client, state, catalog, boards, roots, indexes, directory, width):
 
+    light_preview = os.environ.get("AIRK_UI_REVIEW_LIGHT_PREVIEW") == "1"
+    if light_preview:
+        if boards != ["T03"]:
+            raise ValueError("Select only the outgoing preview for the light terminal capture")
+        # This process owns the fresh ConPTY. Observe its actual colors before AIRK starts.
+        output = win32console.GetStdHandle(win32console.STD_OUTPUT_HANDLE)
+        output.SetConsoleTextAttribute(0xF0)
+        attributes = output.GetConsoleScreenBufferInfo()["Attributes"]
+        if attributes != 0xF0:
+            raise ValueError("Expected black text on a bright white terminal background")
+        (directory / "raw" / f"light-host-{width}.txt").write_text(
+            f"Win32 console attributes before launch: {attributes:#04x}\n", encoding="utf-8")
+
     for board in boards:
         qa = board in {"02", "03", "08", "09", "10", "11"}
         payout = board in {"04", "05", "06", "07", "T03"}
@@ -194,7 +208,8 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
             if board.startswith("T"):
                 if board == "T03":
                     frame = run_board(run, "06")
-                    save(frame,width,directory,"terminal-03-outgoing-preview",source,catalog)
+                    name = "terminal-03-outgoing-preview-light" if light_preview else "terminal-03-outgoing-preview"
+                    save(frame, width, directory, name, source, catalog)
                 elif board == "T04":
                     permission_frame(run, lambda view: save(view,width,directory,"terminal-04-permission"))
                 elif board == "T05":
