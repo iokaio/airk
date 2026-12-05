@@ -1340,7 +1340,6 @@ fn prepare_plain_vectors<'a>(
                 {
                     if writer.vector_row(&key)?.is_some() {
                         existing.insert(key);
-                        cache.stats.vector_reused_inputs += 1;
                     } else {
                         queued.insert(key, unit.input);
                     }
@@ -1367,6 +1366,7 @@ fn prepare_plain_vectors<'a>(
         });
     }
     embed_plain_inputs(model, cache, &mut queued, &mut embedded)?;
+    let mut served_units = 0;
     for file in &mut files {
         file.units.retain(|unit| {
             existing.contains(&unit.embedding_key)
@@ -1374,14 +1374,17 @@ fn prepare_plain_vectors<'a>(
                     .get(&unit.embedding_key)
                     .is_some_and(Option::is_some)
         });
+        served_units += file.units.len();
     }
-    Ok(PreparedPlainVectors {
-        files,
-        vectors: embedded
-            .into_iter()
-            .filter_map(|(key, vector)| vector.map(|vector| (key, vector)))
-            .collect(),
-    })
+    let vectors: Vec<_> = embedded
+        .into_iter()
+        .filter_map(|(key, vector)| vector.map(|vector| (key, vector)))
+        .collect();
+    let reused = served_units
+        .checked_sub(vectors.len())
+        .context("more new vector rows than served semantic inputs")?;
+    cache.stats.vector_reused_inputs += u64::try_from(reused)?;
+    Ok(PreparedPlainVectors { files, vectors })
 }
 
 fn embed_plain_inputs(

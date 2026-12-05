@@ -33,6 +33,9 @@ Identical embedding keys share a vector row. New rows are synced before
 publishing units, semantic progress and carried source-control bindings in
 one transaction. A reader can see partial coverage between committed batches.
 A yielded, paused or failed batch leaves its uncommitted work pending.
+`vector_reused_inputs` counts each published input that shares a vector row.
+A new row accounts for its first input, and each additional alias counts as
+reuse. Inputs without vectors do not contribute to this count.
 
 ## Active-model replacement at the same runtime
 
