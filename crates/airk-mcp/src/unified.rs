@@ -210,14 +210,14 @@ fn build_tools() -> Vec<Tool> {
         .unwrap();
     status.description = Some("Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.".into());
     let help = result.iter_mut().find(|t| t.name == "help").unwrap();
-    help.description = Some("Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. Native guides retain prefixed CLI/evidence compatibility names; tools/list and tool selectors describe the unified public catalog. Returns documentation, never project evidence or live health.".into());
+    help.description = Some("Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. On MCP, tools/list gives the six callable names. The CLI and Explorer have their own operation catalog. Returns documentation, never project evidence or live health.".into());
     let schema = Arc::make_mut(&mut help.input_schema);
     schema["properties"]
         .as_object_mut()
         .unwrap()
         .remove("project");
     schema["properties"]["tool"]["description"] = json!(
-        "Exact public MCP tool name, for example search_passages; returns its current description and input schema."
+        "Tool name in this catalog, such as find_code. Returns its description and input schema."
     );
     for (key, property) in [
         ("query", json!({"type":"string","maxLength":256})),
@@ -732,8 +732,8 @@ impl RemoteTools for Unified {
                 };
                 return Ok(self.ui(project, &tool, args).await);
             }
-            // Native names remain callable for saved permissions/scripts, but are never advertised twice.
-            // The old public name of a renamed tool is not callable (clean rename at 1.9).
+            // Operator calls can name the internal dispatch tool. The MCP bridge
+            // checks its public catalog before a call reaches this selector.
             let native = crate::local::tools()
                 .into_iter()
                 .find(|t| selects_native(&t.name, &tool));
@@ -1454,6 +1454,7 @@ mod tests {
             "proposal_status",
             "query_scope",
             "read_around",
+            "read_document",
             "read_indexed_range",
             "related_code",
             "relationships",
@@ -1462,7 +1463,7 @@ mod tests {
             "suggest_view",
             "validate_draft",
         ];
-        assert_eq!(catalog.len(), 33);
+        assert_eq!(catalog.len(), 34);
         let names: std::collections::BTreeSet<_> =
             catalog.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, expected.into_iter().collect());

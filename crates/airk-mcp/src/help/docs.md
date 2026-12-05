@@ -42,7 +42,7 @@ Installed recording hooks submit observations and exit silently. For a map, cove
 title: Which tools does AIRK offer an agent over MCP?
 words: mcp tools, tool list, which tools, find_code, related_code, airk_help, agent surface, six tools, available tools, trail_query, read_work, read_document
 
-The resident MCP connection offers exactly six tools:
+Use the exact names returned by tools/list. The resident MCP connection offers these six tools:
 - find_code: definitions, uses and text matches for a name or phrase, each with the range of its enclosing definition, the file's role and the covering tests.
 - related_code: the locations that belong with a target or a described change (callers, callees, configuration, documents, tests), or the ordered call path when tracing.
 - airk_help: asks how AIRK works and returns the best-matching help documents.
@@ -1117,10 +1117,10 @@ Check coverage before interpreting a hit. Preserve its root, relative location a
 Compare the governing passage, observed implementation and reproduced outcome. Keep each claim linked to its source and identify who can resolve the disagreement.
 
 ### Context
-Check each selected item against the current question. Use read_document for needed text within a named indexed document. Keep its exact source and explain important omissions.
+Check each item against the question. Use read_document for needed text in an indexed document. Cite its source and report omissions.
 
 ### Brief
-Keep the exact references behind each pinned claim. Use read_document to verify wording and location in a named indexed source. State which checks or references are still missing.
+Keep exact references for pinned claims. Use read_document to verify wording and location. Report missing checks or references.
 
 ### Packet preview
 Review the exact text and destination the person has approved. Report changed or missing evidence before acting.

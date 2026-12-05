@@ -324,7 +324,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     let catalog = client.list_all_tools().await?;
     let find = catalog
         .iter()
-        .find(|tool| tool.name == "airk_find_code")
+        .find(|tool| tool.name == "find_code")
         .unwrap();
     // An agent never chooses scope (27 November 2026): MCP advertises no
     // selector and no query_scope; the connection's selection applies.
@@ -344,6 +344,14 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         "UNKNOWN_TOOL"
     );
     assert!(backend.arguments.lock().unwrap().is_empty());
+    let public_reply = client
+        .call_tool(CallToolRequestParams::new("find_code"))
+        .await?;
+    assert_ne!(public_reply.is_error, Some(true));
+    assert_eq!(
+        backend.arguments.lock().unwrap().remove(0).0,
+        "airk_find_code"
+    );
     let drafts = Arc::new(Drafts::default());
     let unified = crate::unified::Unified::combined(backend.clone(), Some(drafts.clone()))?;
     let public = unified

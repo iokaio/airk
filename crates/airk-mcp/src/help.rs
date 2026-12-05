@@ -34,7 +34,7 @@ pub struct HelpArgs {
     pub topic: Option<String>,
     /// Exact airk command path, e.g. service status, tools call or usage report. Never executed.
     pub command: Option<String>,
-    /// Known MCP tool name or its single airk_ compatibility alias, e.g. search or airk_search; returns the selected catalog's current description and input schema. Exact catalog names take precedence.
+    /// Tool name in the selected catalog, such as find_code on MCP. Returns its current description and input schema. The native catalog also contains operator tools.
     pub tool: Option<String>,
     /// 1-based continuation line in the selected help content.
     #[serde(default = "first_line")]

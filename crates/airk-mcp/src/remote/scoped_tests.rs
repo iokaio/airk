@@ -127,11 +127,30 @@ async fn actual_remote_and_cli_boundaries_preserve_typed_retry_and_unknown_dispa
         async { Ok::<_, anyhow::Error>(().serve(client_transport).await?) },
         async { Ok::<_, anyhow::Error>(bridge.serve(server_transport).await?) }
     )?;
+    for retired in [
+        "airk_find_code",
+        "airk_read_document",
+        "airk_read_work",
+        "airk_related_code",
+        "airk_trail_query",
+        "help",
+    ] {
+        let refusal = client
+            .call_tool(CallToolRequestParams::new(retired))
+            .await?;
+        assert_eq!(refusal.is_error, Some(true), "{retired}");
+        assert_eq!(
+            refusal.structured_content.unwrap()["error"]["code"],
+            "UNKNOWN_TOOL",
+            "{retired}"
+        );
+    }
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
     for mode in 0..3 {
         backend.mode.store(mode, Ordering::SeqCst);
         let before = backend.calls.load(Ordering::SeqCst);
         let mcp = client
-            .call_tool(CallToolRequestParams::new("airk_find_code"))
+            .call_tool(CallToolRequestParams::new("find_code"))
             .await?;
         let cli = call_observed(
             backend.as_ref(),

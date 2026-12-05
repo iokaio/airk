@@ -7998,12 +7998,10 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
             }
             let mut envelopes = vec![cli, window];
             if *operation == "related_code" {
-                for name in [*operation, &native] {
-                    let wire = mcp.call_mcp(mcp_request, name, serde_json::from_str(&args)?)?;
-                    mcp_request += 1;
-                    assert!(wire.get("error").is_none(), "{wire}");
-                    envelopes.push(wire["result"].clone());
-                }
+                let wire = mcp.call_mcp(mcp_request, operation, serde_json::from_str(&args)?)?;
+                mcp_request += 1;
+                assert!(wire.get("error").is_none(), "{wire}");
+                envelopes.push(wire["result"].clone());
             }
             for envelope in envelopes {
                 let result = body(&envelope)?;
@@ -11914,8 +11912,11 @@ mod surface_closure {
             (40, "read_work", "airk_read_work", detail),
         ] {
             let public = workbench_mcp(&mut mcp, id, advertised, &input)?;
-            let alias = workbench_mcp(&mut mcp, id + 1, native, &input)?;
-            assert_parity(advertised, &public, &alias)?;
+            let refused = mcp.call_mcp(id + 1, native, input.clone())?;
+            assert_eq!(
+                refused["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+                "{native}: {refused}"
+            );
             if let Some(command) = match advertised {
                 "find_code" => Some("find"),
                 "related_code" => Some("related"),

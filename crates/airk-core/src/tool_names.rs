@@ -28,8 +28,9 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
 /// `help` reads as the client's own. The catalog, CLI and Explorer keep `help`.
 pub const MCP_ALIASES: [(&str, &str); 1] = [("help", "airk_help")];
 
-/// The name MCP lists a catalog tool under.
+/// Project the public name from a native or operator catalog entry.
 pub fn mcp_name(catalog: &str) -> &str {
+    let catalog = public_name_of_native(catalog).unwrap_or(catalog);
     MCP_ALIASES
         .iter()
         .find(|(name, _)| *name == catalog)
@@ -67,11 +68,9 @@ pub const MCP_TOOLS: [&str; 6] = [
 /// Exact indexed document read, with the same public and operation spelling.
 pub const READ_DOCUMENT: &str = "read_document";
 
-/// Whether an MCP client may see and call `name`: one of [`MCP_TOOLS`], or
-/// the native `airk_*` name of one. An old public name selects nothing.
+/// Whether an MCP client may call this exact spelling from the public catalog.
 pub fn on_mcp(name: &str) -> bool {
     MCP_TOOLS.contains(&name)
-        || public_name_of_native(name).is_some_and(|public| MCP_TOOLS.contains(&public))
 }
 
 /// The operation a native, public or operation spelling names. A renamed
@@ -162,6 +161,7 @@ mod tests {
     fn airk_help_keeps_its_native_name_on_mcp() {
         // Question 29, 28 November 2026: the third MCP tool is advertised as airk_help.
         assert_eq!(mcp_name("help"), "airk_help");
+        assert_eq!(mcp_name("airk_help"), "airk_help");
         assert_eq!(catalog_name("airk_help"), "help");
         assert_eq!(mcp_name("find_code"), "find_code");
         assert_eq!(catalog_name("find_code"), "find_code");
@@ -226,18 +226,22 @@ mod tests {
 
     #[test]
     fn mcp_offers_exactly_the_agent_tools_and_help_under_their_spellings() {
-        // Literal list from the user's decision of 28 November 2026 (question 22).
-        let kept = [
-            ("find_code", "airk_find_code"),
-            ("related_code", "airk_related_code"),
-            // Question 29: help, under its native name only.
-            ("airk_help", "airk_help"),
-        ];
-        for (public, native) in kept {
+        for public in [
+            "airk_help",
+            "find_code",
+            "read_document",
+            "read_work",
+            "related_code",
+            "trail_query",
+        ] {
             assert!(on_mcp(public), "{public}");
-            assert!(on_mcp(native), "{native}");
         }
         for gone in [
+            "airk_find_code",
+            "airk_read_document",
+            "airk_read_work",
+            "airk_related_code",
+            "airk_trail_query",
             "capabilities",
             "changes",
             "code_facts",

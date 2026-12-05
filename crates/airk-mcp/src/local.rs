@@ -1081,11 +1081,16 @@ mod tests {
     {
         for tool in tools() {
             let schema = serde_json::to_value(&tool.input_schema).unwrap();
-            if tool.name == "airk_query_scope" {
-                assert_eq!(
-                    schema["properties"],
-                    airk_core::combined_reads::query_scope::schema()["properties"]
-                );
+            if matches!(
+                tool.name.as_ref(),
+                "airk_query_scope" | "airk_read_document"
+            ) {
+                if tool.name == "airk_query_scope" {
+                    assert_eq!(
+                        schema["properties"],
+                        airk_core::combined_reads::query_scope::schema()["properties"]
+                    );
+                }
                 for key in [
                     "response_mode",
                     "include_status",
@@ -1094,7 +1099,8 @@ mod tests {
                 ] {
                     assert!(
                         schema["properties"].get(key).is_none(),
-                        "query_scope must not advertise {key}"
+                        "{} must not advertise {key}",
+                        tool.name
                     );
                 }
                 continue;
