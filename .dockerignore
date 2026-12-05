@@ -103,8 +103,6 @@ packages/vscode/src/generated/**
 packages/vscode/src/test/**
 !packages/vscode/src/test/fixtures/
 packages/vscode/src/test/fixtures/**
-!fixtures/workbench-v2/
-fixtures/workbench-v2/**
 !crates/**
 !third_party/licenses/**
 !third_party/models/**
