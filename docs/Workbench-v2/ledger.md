@@ -2294,3 +2294,73 @@ The probe SHA-256 is
 The 11,312-byte receipt has SHA-256
 `5bc48b48abdf4dc555d36b7163c6ba062fa5f0217575896aff595b02e61fa3f2`.
 Both are under `phase2/intel-probe`. Intel hardware remains untested.
+
+### 5 December 2026 — Mac Neo arm64 1.8.215 candidate
+
+The release runtime and both archives used commit
+`ae107333c94fd62fe419858c8addfc5d263adc56`, tree
+`6a24080fe80d14d979bb4dbe7b9ff7625aa7e117`. The logged-in Mac user and
+SSH both ran as UID 501. The Mac Neo ran macOS 26.5.1 with SDK 26.5 and
+Rust 1.100.1. The build used the pinned arm64 ORT 1.30.0 CPU archive.
+Both Mach-O images target macOS 13.3.
+
+Paths are relative to `~/airk-builds/gte-mac-20261205/phase2`.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `release-runtime-1.8.215/AIRK.app/Contents/MacOS/airk` | 17,356,512 | `37275bd5bad59e856d4b856be1ea6f69874216cccaeb4c16222c436b8f8b537c` |
+| `release-runtime-1.8.215/AIRK.app/Contents/MacOS/airksvc` | 291,829,216 | `941d0d0fc99cdfdb97803fb5fca607df36ce74c80fdf9d99473b8dfb7a562cf0` |
+| `source/artifacts/gte-mac-native-1.8.215/publish/airk-1.8.215-aarch64-apple-darwin.zip` | 489,969,990 | `3dc7e8d02424ce6235db05ab1bafe89ba3cb835b260734e61b5b1986bf7b398a` |
+| `source/artifacts/gte-mac-dmg-1.8.215/airk-1.8.215-aarch64-apple-darwin-UNSIGNED-installer.dmg` | 501,209,312 | `a6de695a57f7942fba548be6e8902152cac76206c54230b9662ade36f96fbe30` |
+| `source/artifacts/gte-mac-portable-1.8.215/airk-1.8.215-aarch64-apple-darwin-UNSIGNED-portable.zip` | 492,348,162 | `620a2d3083623b3009d9aba4ee8e3617e7642cbb07b89be7b028fa3c07d32cc6` |
+| `transfer/universal-vsix-1.8.215/airk-1.8.215.vsix` | 2,312,618 | `6980ddaf416786e98c84e8b6ea47c83c7d33b4ce863b648e066ffcbb62fd948f` |
+
+`build-service-runtime.py --profile release` ran through the verified
+`static-runtime-environment.py --target aarch64-apple-darwin`. Cargo used
+`phase2/cargo-arm64`, two jobs, incremental off and timing receipts.
+The runtime took 1,271.55 seconds. The native archive, DMG and portable
+assembly took 27.14, 43.09 and 34.65 seconds respectively. The stable universal
+VSIX matched the native build's commit and tree. Its manifest and checksum
+matched on Windows and the Neo before the VSIX was verified again inside
+the portable archive.
+
+The mounted DMG and extracted portable ZIP passed their inventory and strict
+ad hoc app-seal checks. Both layouts held all six files from
+`gte-catalog.json`, including both publisher graphs, in
+`AIRK.app/Contents/Resources/models/workbench-scoring/gte-reranker-modernbert-base`.
+The packaged service reported CPU and exactly matched the Darwin witness at
+3.306544065475464. Peak resident bytes were 430,030,848 for the native pair,
+426,967,040 on the mounted DMG and 476,495,872 in the portable layout.
+The locked Developer ID keychain could not be unlocked over SSH. The DMG and
+portable distribution are unsigned and unnotarized. I4 setup requires
+Developer ID and uses the fixed per-user pointer, so the private run leaves
+the I4 setup and `airkctl uninstall` recovery custody unexercised.
+
+The disposable managed journey used the extracted ZIP's original pair. It
+staged and started as the logged-in user, indexed three files, returned three
+verified reranks on CPU and stopped and retired the managed runtime in
+91.83 seconds. The search took 2.01 seconds while the GTE test build was
+running. The process inherited the default soft descriptor limit of 256.
+The test verified source and data preservation and absence of the native
+install pointer. The portable I4 inventory covers 817 files in 438 distinct
+immediate parent directories. The earlier 1.8.214 fixture with a retained
+split retirement intent also uninstalled successfully using the fixed
+1.8.215 binary. It removed the 783,176 KiB retired runtime and preserved the
+fixture source hashes.
+
+The release Nextest lane used the packaged payload and
+`--profile ci --cargo-profile release --test-threads 1 -p airk-retrieval -p airk-service --lib --features airk-retrieval/gte-model-tests,airk-service/gte-model-tests --locked --timings -E 'test(gte_)'`.
+All four tests passed and 1,142 were filtered. The run took 806.37 seconds
+including compilation. All ten container-input tests passed on the combined
+source, and the repository checks passed for 5,124 public files.
+
+Receipts are under `phase2/evidence`. Retained files include
+`native-ae107333c.log`, `gte-nextest-ae107333c.log`,
+`dmg-probes-ae107333c.log`, `portable-probes-ae107333c.log`,
+`portable-managed-journey-ae107333c/` and
+`warm-uninstall-recovery-ae107333c/`. The arm64 batch retained three Cargo
+timings outside the target and cleaned 4.1 GiB of Cargo outputs. After archive
+digest checks and manifest retention, the DMG staging, portable staging and
+portable extraction copies were removed. Before the arm64 build the volume
+had 149,824,028 KiB free. After the arm64 cleanup and during the independent
+Intel build it had 146,666,372 KiB free.
