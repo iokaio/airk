@@ -223,13 +223,15 @@ following discovery modules still imported those implementations in the
 Workbench checkout. Use `git show af034101d^:scripts/tests/<module>.py` to
 inspect the original tests alongside the implementation at that revision.
 The current Workbench and its published formats have their own test suites.
+The confirmation-span and repository-label modules reached deleted sources
+only when PyArrow was available.
 [Decision 72](decisions.md) · [Study data retention](../arbiter/study-data-retention.md)
 
 | Area | Removed modules | Retired boundary |
 | --- | --- | --- |
-| Source admission and review | `test_active_confirmation_groups`, `test_aws_native_source_reads`, `test_repository_premerge_topology` | Retired Arbiter source-admission and topology studies |
+| Source admission and review | `test_active_confirmation_groups`, `test_aws_native_source_reads`, `test_repository_label_schema`, `test_repository_premerge_topology` | Retired Arbiter source-admission and topology studies |
 | Compact training and Cutlass | `test_compact_cutlass_bound_reference`, `test_compact_cutlass_cal`, `test_compact_train_batch_reference` | Retired Compact training, calibration and reference runners |
-| ContextBench | `test_contextbench_confirmation_rights`, `test_contextbench_derived_spans`, `test_contextbench_fd_inventory`, `test_contextbench_native_source_reads` | Retired ContextBench fixture admission and source verification |
+| ContextBench | `test_contextbench_confirmation_rights`, `test_contextbench_confirmation_spans`, `test_contextbench_derived_spans`, `test_contextbench_fd_inventory`, `test_contextbench_native_source_reads` | Retired ContextBench fixture admission and source verification |
 | Retained training installations | `test_development_reuse_installation`, `test_grouped_train_reuse` | Retired Arbiter training installation reuse harness |
 | TechQA | `test_techqa_delivered_evidence`, `test_techqa_full_menus`, `test_techqa_menu_exposure`, `test_techqa_menu_freeze`, `test_techqa_native_source_reads`, `test_techqa_normal_visibility`, `test_techqa_predispatch_pilot`, `test_techqa_publisher_judgments`, `test_techqa_stage_arms`, `test_techqa_validation_metadata` | Retired TechQA corpus, publisher, prompt menu and pilot research |
 
