@@ -3,6 +3,8 @@ use super::*;
 use anyhow::Result;
 use sha2::{Digest, Sha256};
 
+mod regeneration;
+
 fn hash(text: &str) -> Sha256Digest {
     Sha256Digest::from_bytes(Sha256::digest(text.as_bytes()).into())
 }

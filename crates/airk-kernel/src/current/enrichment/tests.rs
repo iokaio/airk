@@ -683,3 +683,135 @@ fn model_open_failure_keeps_its_cause_when_recording_also_fails() -> Result<()> 
     assert!(read_work(&read, &kernel.store)?.unwrap().failure.is_none());
     Ok(())
 }
+
+#[test]
+fn service_vector_repair_reports_a_shared_key_deferred_then_repairs_it_after_full_discovery()
+-> Result<()> {
+    use airk_core::vector_selection::VectorExclusionRule;
+    use airk_store::current::plain_writer::PlainPublication;
+
+    let (_directory, local) = pending_fixture()?;
+    fs::write(local.root().join("outside.txt"), "authenticate\n")?;
+    let kernel = Kernel::open_service_collection(
+        local.root(),
+        Some(local.data_root.clone()),
+        "repair-fixture",
+    )?;
+    kernel
+        .index()
+        .context("publish the initial two ready aliases")?;
+    let original = kernel.store.plain_read()?;
+    assert_eq!(
+        original.reader().rows_for_paths(&["fixture.txt".into()])?,
+        [0]
+    );
+    assert_eq!(
+        original.reader().rows_for_paths(&["outside.txt".into()])?,
+        [0]
+    );
+    drop(original);
+
+    let selection = VectorSelectionPolicy {
+        exclusions: vec![VectorExclusionRule {
+            id: "exclude-fixture-sibling".into(),
+            basename: Some("outside.txt".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    kernel.configure_vector_selection(selection.clone())?;
+    {
+        let read = kernel.store.plain_read()?;
+        let mut configuration = read
+            .collection_state()?
+            .context("fixture state")?
+            .configuration;
+        configuration.vector_selection = selection;
+        drop(read);
+        // The progressive writer may publish configuration before it reaches
+        // the old file excluded by that configuration.
+        let lock = kernel.store.lock()?;
+        kernel
+            .store
+            .plain_writer(&lock)?
+            .publish(PlainPublication {
+                changes: vec![],
+                resources: vec![],
+                configuration: Some(&configuration),
+                recount: true,
+            })?;
+    }
+    let subset = kernel.begin_service_vector_regeneration(Sha256Digest::from_bytes([41; 32]))?;
+    assert_eq!(subset.selected_artifacts, 1);
+    let report = kernel.service_enrichment_turn()?;
+    assert_eq!(report.embedding_inferences, 0);
+    let failure = "repair incomplete for 1 shared items outside the current selection";
+    assert_eq!(
+        report.semantic_readiness.unwrap().failure.as_deref(),
+        Some(failure)
+    );
+    assert_eq!(
+        kernel.status()?.semantic_readiness.failure.as_deref(),
+        Some(failure)
+    );
+    let deferred = kernel.store.plain_read()?;
+    assert_eq!(
+        deferred.reader().rows_for_paths(&["fixture.txt".into()])?,
+        [0]
+    );
+    assert_eq!(
+        deferred.reader().rows_for_paths(&["outside.txt".into()])?,
+        [0]
+    );
+    drop(deferred);
+
+    kernel.configure_vector_selection(VectorSelectionPolicy::default())?;
+    kernel
+        .index_service_sources()
+        .context("complete discovery with both files eligible")?;
+    let full = kernel.begin_service_vector_regeneration(Sha256Digest::from_bytes([42; 32]))?;
+    assert_eq!(full.selected_artifacts, 2);
+    let pin = kernel.current_reader()?;
+    let report = kernel.service_enrichment_turn()?;
+    assert_eq!(report.embedding_inferences, 1);
+    let readiness = report.semantic_readiness.unwrap();
+    assert_eq!(readiness.state, SemanticState::Ready);
+    assert_eq!(readiness.completed_artifacts, 2);
+    assert!(readiness.failure.is_none());
+    let repaired = kernel.store.plain_read()?;
+    let a = repaired.reader().rows_for_paths(&["fixture.txt".into()])?;
+    assert_eq!(a, [1]);
+    assert_eq!(
+        repaired.reader().rows_for_paths(&["outside.txt".into()])?,
+        a
+    );
+    let (_, old_generation, rows_with_retirements) = repaired.reader().vector_setup()?.unwrap();
+    assert_eq!(rows_with_retirements, 2);
+    assert!(repaired.resource("vector-retired-slots")?.is_some());
+    let old_file = kernel
+        .store
+        .directory()
+        .join(format!("vectors-{old_generation}.f32"));
+    drop(repaired);
+    assert!(kernel.maintain_current()?.pending);
+    assert!(
+        old_file.is_file(),
+        "the reader still pins its physical generation"
+    );
+    drop(pin);
+    let reclaimed = kernel.maintain_current()?;
+    assert!(!reclaimed.pending);
+    assert!(reclaimed.removed_bytes >= 8);
+    assert!(!old_file.exists());
+    let compact = kernel.store.plain_read()?;
+    assert!(compact.resource("vector-retired-slots")?.is_none());
+    let (_, generation, rows) = compact.reader().vector_setup()?.unwrap();
+    assert_eq!((generation, rows), (old_generation + 1, 1));
+    assert_eq!(
+        compact
+            .reader()
+            .rows_for_paths(&["fixture.txt".into(), "outside.txt".into()])?,
+        [0]
+    );
+    Ok(())
+}

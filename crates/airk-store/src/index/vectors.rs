@@ -75,6 +75,49 @@ pub(super) fn verify_committed_extent(
     Ok(())
 }
 
+/// Copy the mapped complement of a verified extent into a new generation.
+/// A crash before SQLite publication leaves the original vector file intact.
+pub(super) fn copy_without_retired(
+    directory: &Path,
+    generation: u64,
+    next_generation: u64,
+    setup: &VectorSetup,
+    committed: u64,
+    retired: &[u64],
+) -> Result<()> {
+    let width = row_bytes(setup);
+    let remaining = committed - retired.len() as u64;
+    crate::capacity::probe(directory)?.require_growth(
+        remaining
+            .checked_mul(width)
+            .and_then(|bytes| bytes.checked_add(HEADER_BYTES))
+            .context("compacted vector file size overflow")?,
+    )?;
+    let mut source = File::open(directory.join(file_name(generation)))?;
+    VectorFile::check_header(&mut source, setup)?;
+    let target = directory.join(file_name(next_generation));
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .with_context(|| format!("create compacted vector generation {}", target.display()))?;
+    output.write_all(&header(setup))?;
+    let mut start = 0;
+    for end in retired.iter().copied().chain(std::iter::once(committed)) {
+        let bytes = (end - start)
+            .checked_mul(width)
+            .context("vector copy span overflow")?;
+        if bytes > 0 {
+            source.seek(SeekFrom::Start(HEADER_BYTES + start * width))?;
+            let copied = std::io::copy(&mut (&mut source).take(bytes), &mut output)?;
+            ensure!(copied == bytes, crate::current::PrivateIntegrityFailure);
+        }
+        start = end.saturating_add(1);
+    }
+    output.sync_all()?;
+    crate::store_fs::sync_parent(directory)
+}
+
 /// One generation's file, opened for appending rows.
 pub struct VectorFile {
     file: File,

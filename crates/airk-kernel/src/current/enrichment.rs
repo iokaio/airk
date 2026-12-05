@@ -19,7 +19,11 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const KEY: &str = "semantic-work";
+pub(super) use airk_store::current::semantic_work::{PendingArtifact, SemanticWork};
+use airk_store::current::semantic_work::{
+    RecomputeBoundary, SEMANTIC_WORK_RESOURCE as KEY, StaleVectorRegeneration,
+    incomplete_regeneration_message,
+};
 const POLICY_KEY: &str = "semantic-policy";
 
 #[derive(Debug)]
@@ -111,145 +115,6 @@ pub(super) fn read_policy(read: &CurrentRead, store: &FileStore) -> Result<Defau
         "invalid saved semantic search policy"
     );
     Ok(state.policy)
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PendingArtifact {
-    pub path: String,
-    pub source_hash: Sha256Digest,
-    pub extraction_object: Sha256Digest,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct RecomputeBoundary {
-    pub graph: airk_core::identity::Incarnation,
-    pub first_id: u64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SemanticWork {
-    pub version: u32,
-    pub selection_digest: Sha256Digest,
-    pub pipeline_digest: Sha256Digest,
-    pub selected_artifacts: u64,
-    pub completed_artifacts: u64,
-    pub selected_units: Option<u64>,
-    pub completed_units: u64,
-    pub all_units_countable: bool,
-    pub force_recompute: bool,
-    pub first_ready_unix_ms: u64,
-    pub fully_ready_unix_ms: Option<u64>,
-    pub pending: Vec<PendingArtifact>,
-    pub failure: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub regeneration_job: Option<Sha256Digest>,
-    /// Authenticated append-only graph boundary for this forced work chain.
-    /// Earlier nodes and embedding-cache entries remain ineligible for reuse.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recompute_boundary: Option<RecomputeBoundary>,
-}
-
-impl SemanticWork {
-    pub fn readiness(&self, default_search_policy: DefaultSearchPolicy) -> SemanticReadiness {
-        let state = if self.failure.is_some() {
-            SemanticState::Failed
-        } else if self.pending.is_empty() {
-            SemanticState::Ready
-        } else if self.completed_artifacts > 0 {
-            SemanticState::Partial
-        } else {
-            SemanticState::Pending
-        };
-        SemanticReadiness {
-            version: 1,
-            state,
-            default_search_policy,
-            selected_artifacts: self.selected_artifacts,
-            completed_artifacts: self.completed_artifacts,
-            selected_units: self.selected_units,
-            completed_units: self.completed_units,
-            first_ready_unix_ms: Some(self.first_ready_unix_ms),
-            fully_ready_unix_ms: self.fully_ready_unix_ms,
-            selection_digest: Some(self.selection_digest),
-            pipeline_digest: Some(self.pipeline_digest),
-            failure: self.failure.clone(),
-        }
-    }
-    pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "unsupported semantic work version");
-        ensure!(
-            self.pending.len() <= MAX_PENDING_INPUTS
-                && self.selected_artifacts >= self.completed_artifacts
-                && self.selected_artifacts - self.completed_artifacts == self.pending.len() as u64
-                && self
-                    .selected_units
-                    .is_none_or(|n| n >= self.completed_units)
-                && (self.pending.is_empty() == self.fully_ready_unix_ms.is_some())
-                && self.first_ready_unix_ms > 0
-                && self
-                    .fully_ready_unix_ms
-                    .is_none_or(|n| n >= self.first_ready_unix_ms)
-                && self.failure.as_ref().is_none_or(|s| s.len() <= 4096),
-            "invalid semantic work coverage"
-        );
-        ensure!(
-            self.pending
-                .windows(2)
-                .all(|pair| pair[0].path < pair[1].path),
-            "semantic work paths are unsorted or repeated"
-        );
-        for item in &self.pending {
-            ensure!(
-                !item.path.is_empty()
-                    && item.path.len() <= 32_768
-                    && !item.path.contains('\\')
-                    && !item.path.contains('\0')
-                    && item
-                        .path
-                        .split('/')
-                        .all(|part| !part.is_empty() && part != "." && part != ".."),
-                "invalid semantic work path"
-            );
-        }
-        ensure!(
-            self.recompute_boundary.as_ref().is_none_or(
-                |boundary| self.force_recompute && boundary.first_id <= u64::from(u32::MAX) + 1
-            ),
-            "invalid forced semantic work boundary"
-        );
-        Ok(())
-    }
-
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        self.validate()?;
-        Ok(serde_json::to_vec(self)?)
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let work: Self = serde_json::from_slice(bytes)?;
-        ensure!(
-            work.canonical_bytes()? == bytes,
-            "noncanonical semantic work"
-        );
-        Ok(work)
-    }
-
-    pub fn resource_change(
-        &self,
-        store: &FileStore,
-        writer: &airk_store::WriterLock,
-        reservation: &Reservation,
-    ) -> Result<ResourceChange> {
-        let reference =
-            store.retain_current_resource_owned(writer, &self.canonical_bytes()?, reservation)?;
-        Ok(ResourceChange {
-            key: KEY.into(),
-            reference: Some(reference),
-        })
-    }
 }
 
 pub(super) fn read_work(read: &CurrentRead, store: &FileStore) -> Result<Option<SemanticWork>> {
@@ -751,6 +616,7 @@ impl Kernel {
         let read = self.store.current_build_read(&scope, &writer)?;
         if let Some(work) = read_work(&read, &self.store)?
             && work.regeneration_job == Some(job)
+            && (work.recompute_boundary.is_some() || work.pending.is_empty())
         {
             return Ok(work.readiness(read_policy(&read, &self.store)?));
         }
@@ -765,6 +631,12 @@ impl Kernel {
             self.vectors_enabled()?,
             "vectors are disabled for this project"
         );
+        let plain = self.store.plain_read()?;
+        let (_, vector_generation, committed_rows) = plain
+            .reader()
+            .vector_setup()?
+            .context("vector regeneration requires configured vectors")?;
+        drop(plain);
         let mut pending = Vec::new();
         let mut bytes = 0usize;
         let mut after = None;
@@ -829,7 +701,7 @@ impl Kernel {
             pending,
             failure: None,
             regeneration_job: Some(job),
-            recompute_boundary: None,
+            recompute_boundary: Some(RecomputeBoundary::plain(vector_generation, committed_rows)),
         };
         let policy = read_policy(&read, &self.store)?;
         drop(read);
@@ -921,7 +793,7 @@ impl Kernel {
     }
 
     fn semantic_failure(&self, error: anyhow::Error) -> anyhow::Error {
-        if Self::service_enrichment_contention(&error) {
+        if error.is::<StaleVectorRegeneration>() || Self::service_enrichment_contention(&error) {
             // A reader may release its gate before this handler runs. Temporary
             // publication exclusion must not become durable semantic failure.
             return error;
@@ -1240,22 +1112,37 @@ impl Kernel {
             let state = read
                 .collection_state()?
                 .context("current configuration missing")?;
+            let configuration_matches = work.pipeline_digest == setup.pipeline
+                && work.selection_digest == selection_digest
+                && state
+                    .configuration
+                    .model
+                    .as_ref()
+                    .map(|model| model.pipeline_digest)
+                    == Some(setup.pipeline)
+                && state.configuration.vector_selection.digest()? == selection_digest
+                && read
+                    .reader()
+                    .vector_setup()?
+                    .is_some_and(|(configured, _, _)| configured == setup);
+            if !configuration_matches && work.regeneration_job.is_some() {
+                return Err(StaleVectorRegeneration.into());
+            }
             ensure!(
-                work.pipeline_digest == setup.pipeline
-                    && work.selection_digest == selection_digest
-                    && state
-                        .configuration
-                        .model
-                        .as_ref()
-                        .map(|model| model.pipeline_digest)
-                        == Some(setup.pipeline)
-                    && state.configuration.vector_selection.digest()? == selection_digest
-                    && read
-                        .reader()
-                        .vector_setup()?
-                        .is_some_and(|(configured, _, _)| configured == setup),
+                configuration_matches,
                 "pending semantic work differs from current configuration"
             );
+            let regeneration = work
+                .regeneration_job
+                .map(|job| -> Result<_> {
+                    let (_, generation, rows) = read
+                        .reader()
+                        .vector_setup()?
+                        .ok_or(StaleVectorRegeneration)?;
+                    let boundary = work.regeneration_boundary(generation, rows)?;
+                    Ok((job, generation, boundary.first_id))
+                })
+                .transpose()?;
             let recent: std::collections::BTreeSet<_> = job
                 .iter()
                 .flat_map(|job| &job.recent_paths)
@@ -1284,7 +1171,7 @@ impl Kernel {
             let before_units = stats.vector_units;
             let mut cache = EmbeddingCacheContext {
                 cache: None,
-                bypass: false,
+                bypass: regeneration.is_some(),
                 stats,
                 max_workers: admission.execution.plan.inference_workers,
                 working_memory_bytes: admission.execution.plan.working_memory_bytes,
@@ -1298,6 +1185,7 @@ impl Kernel {
                 model,
                 &descriptor,
                 selected.into_iter().map(|(_, _, item)| item),
+                regeneration.map(|(_, _, first)| (&work, first)),
                 &mut cache,
             )?;
             files.sort_unstable_by(|left, right| left.path.cmp(&right.path));
@@ -1316,6 +1204,31 @@ impl Kernel {
                     work.selected_units = Some(work.completed_units);
                 }
                 work.fully_ready_unix_ms = Some(now_unix_ms()?);
+                if let Some((_, _, first)) = regeneration {
+                    let mut eligible = std::collections::BTreeSet::new();
+                    read.visit_paths(&mut |path| {
+                        let artifact = read
+                            .input(path)?
+                            .context("listed index file missing")?
+                            .artifact;
+                        let profile = artifact
+                            .retained
+                            .as_ref()
+                            .and_then(|retained| retained.profile.as_ref())
+                            .context("retained profile missing")?;
+                        if selection
+                            .decision(path, profile, &artifact.language)?
+                            .eligible
+                        {
+                            eligible.insert(path.to_owned());
+                        }
+                        Ok(())
+                    })?;
+                    let deferred = writer.unreplaced_vector_rows(first, &eligible, &vectors)?;
+                    if deferred > 0 {
+                        work.failure = Some(incomplete_regeneration_message(deferred));
+                    }
+                }
             }
             let reservation = self.publication_reservation()?;
             let updater = CurrentUpdater {
@@ -1336,18 +1249,29 @@ impl Kernel {
                 &[],
                 next,
             )?;
+            let publication = read.token();
             drop(read);
             crate::service_execution::progress_phase(
                 airk_core::service_progress::WorkPhase::Publishing,
             );
-            let committed = writer.commit_vectors(
-                VectorBatch {
-                    setup: setup.clone(),
-                    files,
-                    vectors,
-                },
-                resources,
-            )?;
+            let vectors = VectorBatch {
+                setup: setup.clone(),
+                files,
+                vectors,
+            };
+            let committed = match regeneration {
+                Some((job, generation, _)) => {
+                    writer.commit_regeneration(vectors, resources, publication, job, generation)?
+                }
+                None => writer.commit_vectors(vectors, resources)?,
+            };
+            // Settlement can enter a quota checkpoint. Complete it before
+            // observers can pause an already committed batch.
+            {
+                let _settlement = crate::service_execution::pause_turn();
+                crate::service_execution::release_pause_wait();
+                drop(reservation);
+            }
             stats.vector_graph_nodes += committed.rows_added;
             if let Some(current) = current_work.as_deref_mut() {
                 current.graph_records += committed.rows_added;
@@ -1373,7 +1297,6 @@ impl Kernel {
             });
         }
         drop(writer);
-        let publication = PublicationReadiness::read(&self.store.plain_read()?, &self.store)?;
         let maintenance_error = if reclaim_at_boundary {
             self.store
                 .reclaim_current_objects(&lock, &scope)
@@ -1382,8 +1305,9 @@ impl Kernel {
         } else {
             None
         };
+        let publication = PublicationReadiness::read(&self.store.plain_read()?, &self.store)?;
         Ok(DrainOutcome {
-            generation,
+            generation: generation.map(|_| publication.token.sequence),
             publication: Some(publication),
             maintenance_error,
             yield_to_source,
@@ -1402,6 +1326,7 @@ fn prepare_plain_vectors<'a>(
     model: &EmbeddingModel,
     descriptor: &airk_core::embedding::EmbeddingDescriptor,
     selected: impl Iterator<Item = &'a PendingArtifact>,
+    regeneration: Option<(&SemanticWork, u64)>,
     cache: &mut EmbeddingCacheContext<'_>,
 ) -> Result<PreparedPlainVectors> {
     use airk_store::index::{FileVectors, UnitEntry};
@@ -1411,21 +1336,19 @@ fn prepare_plain_vectors<'a>(
     let mut files = Vec::new();
     let mut planned_bytes = 0u64;
     for item in selected {
-        let artifact = read
-            .input(&item.path)?
-            .context("pending semantic artifact missing")?
-            .artifact;
-        ensure!(
-            artifact.content_hash.parse::<Sha256Digest>()? == item.source_hash
-                && artifact
-                    .retained
-                    .as_ref()
-                    .context("pending extraction missing")?
-                    .object
-                    .parse::<Sha256Digest>()?
-                    == item.extraction_object,
-            "pending semantic input binding expired"
-        );
+        let input = read.input(&item.path)?;
+        let valid =
+            input.as_ref().is_some_and(|input| {
+                input.artifact.content_hash == item.source_hash.to_string()
+                    && input.artifact.retained.as_ref().is_some_and(|retained| {
+                        retained.object == item.extraction_object.to_string()
+                    })
+            });
+        if !valid && regeneration.is_some() {
+            return Err(StaleVectorRegeneration.into());
+        }
+        ensure!(valid, "pending semantic input binding expired");
+        let artifact = input.context("pending semantic artifact missing")?.artifact;
         let captured = read.captured(&artifact)?;
         let mut units = Vec::new();
         let planned =
@@ -1442,7 +1365,15 @@ fn prepare_plain_vectors<'a>(
                     && !embedded.contains_key(&key)
                     && !queued.contains_key(&key)
                 {
-                    if writer.vector_row(&key)?.is_some() {
+                    let row = writer.vector_row(&key)?;
+                    let reuse = match (row, regeneration) {
+                        (Some(row), Some((work, first))) if row < first => {
+                            !writer.regeneration_key_is_covered(&key, work)?
+                        }
+                        (Some(_), _) => true,
+                        (None, _) => false,
+                    };
+                    if reuse {
                         existing.insert(key);
                     } else {
                         queued.insert(key, unit.input);
@@ -1470,6 +1401,14 @@ fn prepare_plain_vectors<'a>(
         });
     }
     embed_plain_inputs(model, cache, &mut queued, &mut embedded)?;
+    if regeneration.is_some() {
+        for (key, vector) in &embedded {
+            ensure!(
+                vector.is_some() || writer.vector_row(key)?.is_none(),
+                "vector regeneration did not produce a replacement for a ready input"
+            );
+        }
+    }
     let mut served_units = 0;
     for file in &mut files {
         file.units.retain(|unit| {

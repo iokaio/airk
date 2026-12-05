@@ -15,8 +15,8 @@ use crate::{
     FileStore, WriterLock,
     index::{
         self, Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, Handle, HandleKind,
-        IndexReader, IndexWriter, PathLookup, ResourceChange, VectorBatch, VectorCommit,
-        VectorSetup,
+        IndexReader, IndexWriter, PathLookup, RegenerationGuard, ResourceChange, VectorBatch,
+        VectorCommit, VectorSetup,
     },
 };
 use airk_core::{
@@ -473,11 +473,67 @@ impl PlainWriter {
         self.index.vector_row(key)
     }
 
+    pub fn regeneration_key_is_covered(
+        &self,
+        key: &Sha256Digest,
+        work: &super::semantic_work::SemanticWork,
+    ) -> Result<bool> {
+        self.index.regeneration_key_is_covered(key, work)
+    }
+
+    pub fn unreplaced_vector_rows(
+        &self,
+        before: u64,
+        eligible: &std::collections::BTreeSet<String>,
+        replacing: &[(Sha256Digest, Vec<f32>)],
+    ) -> Result<usize> {
+        self.index.unreplaced_rows(before, eligible, replacing)
+    }
+
     /// Publish vector rows and the caller's semantic progress together.
     pub fn commit_vectors(
         &mut self,
         batch: VectorBatch,
         resources: Vec<PlainResource>,
+    ) -> Result<VectorCommit> {
+        self.commit_vector_batch(batch, resources, None)
+    }
+
+    /// Replace authorized ready vectors and advance the same job's manifest.
+    pub fn commit_regeneration(
+        &mut self,
+        batch: VectorBatch,
+        resources: Vec<PlainResource>,
+        publication: CurrentToken,
+        job: Sha256Digest,
+        generation: u64,
+    ) -> Result<VectorCommit> {
+        use super::semantic_work::{SEMANTIC_WORK_RESOURCE, SemanticWork, StaleVectorRegeneration};
+
+        let read = PlainRead::open(&self.directory)?;
+        ensure!(
+            read.token() == publication && read.scope() == &self.scope,
+            StaleVectorRegeneration
+        );
+        let manifest = read
+            .resource(SEMANTIC_WORK_RESOURCE)?
+            .ok_or(StaleVectorRegeneration)?;
+        let work = SemanticWork::from_bytes(&manifest)?;
+        ensure!(work.regeneration_job == Some(job), StaleVectorRegeneration);
+        drop(read);
+        let guard = RegenerationGuard {
+            sequence: publication.sequence,
+            generation,
+            work: &work,
+        };
+        self.commit_vector_batch(batch, resources, Some(guard))
+    }
+
+    fn commit_vector_batch(
+        &mut self,
+        batch: VectorBatch,
+        resources: Vec<PlainResource>,
+        regeneration: Option<RegenerationGuard<'_>>,
     ) -> Result<VectorCommit> {
         let growth = batch
             .files
@@ -503,7 +559,8 @@ impl PlainWriter {
                 body: resource.body,
             })
             .collect::<Vec<_>>();
-        self.index.commit_vectors_with_resources(batch, &resources)
+        self.index
+            .commit_vectors_with_resources(batch, &resources, regeneration)
     }
 
     fn check_space(&self, growth: u64) -> Result<()> {

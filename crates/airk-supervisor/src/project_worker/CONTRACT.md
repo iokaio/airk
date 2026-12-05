@@ -23,6 +23,16 @@ committed. That job retains its successful outcome and reported revision.
 The maintenance observation records the failure and the private diagnostic
 ring receives the raw cause under `current_object_cleanup_failed`.
 
+Forced vector repair leaves shared rows readable when any reference is outside
+the active selection. A settled partial repair reports the exact number of
+deferred keys as `vector_repair_incomplete_<count>_shared_items_outside_selection`.
+Index status carries the same count in the semantic readiness explanation.
+A later approved repair evaluates the current complete selection.
+
+A semantic batch releases its quota reservation before emitting its committed
+progress event. A pause requested through that event ends the turn at the
+batch boundary. A later turn still observes the active pause.
+
 ### Change log
 
 The plain base pass in `3f3baa75a` removed the early semantic preflight.

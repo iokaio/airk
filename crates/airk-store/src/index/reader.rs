@@ -173,6 +173,10 @@ impl IndexReader {
         })
     }
 
+    pub(crate) fn vector_sweep_pending(&self) -> Result<bool> {
+        super::vector_retirement::needed(&self.connection, &self.directory)
+    }
+
     pub fn sequence(&self) -> u64 {
         self.sequence
     }

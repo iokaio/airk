@@ -348,7 +348,12 @@ impl FileStore {
             });
         }
         if super::plain_writer::is_plain_index(self.directory()) {
-            if !self.directory().join(MODEL_DIRECTORY).try_exists()? {
+            let read = self.plain_read()?;
+            ensure!(read.scope() == scope, "foreign plain reclamation scope");
+            let vectors = read.reader().vector_sweep_pending()?;
+            drop(read);
+            let models = self.directory().join(MODEL_DIRECTORY).try_exists()?;
+            if !models && !vectors {
                 return Ok(ReclamationReport::default());
             }
             let _gate = match Gate::exclusive(self, writer) {
@@ -362,7 +367,18 @@ impl FileStore {
                 }
                 result => result?,
             };
-            return self.reclaim_plain_models(scope, limit);
+            let mut report = if models {
+                self.reclaim_plain_models(scope, limit)?
+            } else {
+                ReclamationReport::default()
+            };
+            if vectors {
+                let retired = crate::index::IndexWriter::reclaim_vector_slots(self.directory())?;
+                report.removed_files += retired.removed_files;
+                report.removed_bytes = report.removed_bytes.saturating_add(retired.removed_bytes);
+                report.pending |= retired.pending;
+            }
+            return Ok(report);
         }
         let mut read = self.current_build_read(scope, writer)?;
         if read.has_prepared_update()? {

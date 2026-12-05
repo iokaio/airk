@@ -11,7 +11,15 @@ mod reader;
 mod schema;
 #[cfg(test)]
 mod tests;
+mod vector_retirement;
 mod vectors;
+
+#[derive(Default)]
+pub(crate) struct VectorSweep {
+    pub removed_bytes: u64,
+    pub removed_files: usize,
+    pub pending: bool,
+}
 mod writer;
 
 pub use reader::{
@@ -21,6 +29,7 @@ pub use reader::{
 pub use schema::IncompatibleIndex;
 pub(crate) use schema::is_legacy_database;
 pub use vectors::{LiveRows, VectorFile, VectorHit, VectorMatrix};
+pub(crate) use writer::RegenerationGuard;
 pub use writer::{
     Batch, Commit, FileVectors, IndexWriter, UnitEntry, VectorBatch, VectorCommit, VectorSetup,
 };

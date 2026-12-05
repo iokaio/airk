@@ -699,13 +699,12 @@ fn execute(
         return semantic_publication(
             || selected.service_enrichment_turn().map(|_| ()),
             || {
-                let publication = selected.status()?.publication;
-                Ok((
-                    publication.clone(),
-                    JobOutcome::Succeeded {
-                        revision: publication.map(|value| value.token),
-                    },
-                ))
+                let status = selected.status()?;
+                let outcome = vector_turn_outcome(
+                    status.publication.as_ref().map(|value| value.token),
+                    status.semantic_readiness.failure.as_deref(),
+                );
+                Ok((status.publication, outcome))
             },
             Duration::from_secs(30),
         );
@@ -751,6 +750,21 @@ fn execute(
             .publication
             .map(|publication| publication.token),
     })
+}
+
+fn vector_turn_outcome(
+    revision: Option<airk_core::identity::RevisionToken>,
+    failure: Option<&str>,
+) -> JobOutcome {
+    let incomplete =
+        failure.and_then(airk_store::current::semantic_work::incomplete_regeneration_count);
+    if let Some(count) = incomplete {
+        JobOutcome::Failed {
+            code: format!("vector_repair_incomplete_{count}_shared_items_outside_selection"),
+        }
+    } else {
+        JobOutcome::Succeeded { revision }
+    }
 }
 
 fn reconcile_semantic_setup(

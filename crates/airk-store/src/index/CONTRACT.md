@@ -59,12 +59,38 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   current collection writer can include semantic progress and carried resource
   bindings in the transaction. If any planned file is stale, that combined
   publication fails and no progress or units become visible.
+- Forced vector repair binds the exact current publication, active manifest job
+  and numbered physical vector generation before accepting a ready file. Each
+  submitted file must have the source hash named in that manifest. The writer
+  checks every reference to a canonical key before it can replace an old row.
+  Any reference outside the active manifest defers that key and leaves its row
+  readable. Covered keys append and sync their new bytes before atomically
+  repointing the same canonical key in SQLite. Already-open readers keep the old
+  row through their snapshot. The manifest update commits with the new row
+  count and membership. A stale binding refuses before appending any vectors.
 - Search is exact: one dot product per row (vectors are unit length),
   best first, ties to the lower row; an optional row subset filters it.
   A request for every selected row sorts the full scan once and uses the
   same score and tie-breaker as a bounded request.
 - Retired generation files are removed when a writer opens or reconfigures;
   a reader of an old snapshot may briefly fail to load them.
+
+### Decision 73 · Physical vector retirement
+
+The reserved resource `vector-retired-slots` holds canonical JSON with
+`version: 1`, the numbered vector `generation`, and strictly increasing
+zero-based physical `slots`. It is absent when the generation has no retired
+slots. Vector repair updates this witness in the same transaction that
+repoints the canonical keys. Verify requires the mapped rows and retired
+slots to be disjoint and to cover the entire committed file extent.
+
+The post-commit sweep holds the collection writer and exclusive reader gate.
+It defers compaction during an active repair so the saved generation and row
+boundary remain resumable. After repair and reader release, the sweep syncs
+a new dense vector file and publishes its row mapping and witness removal
+together. It then removes the prior generation. A partially copied file
+without a database owner is reclaimed by a later sweep. Failure is reported
+through the existing post-publication maintenance outcome.
 
 ## Limits
 
