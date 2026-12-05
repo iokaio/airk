@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Linux and macOS terminal I/O.
 use super::{
-    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame,
+    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, Theme, frame,
     keys::{Keys, PasteReview},
     output_error, owner_error,
 };
@@ -23,6 +23,7 @@ pub(in super::super) struct Terminal {
     bytes: VecDeque<u8>,
     last_size: (usize, usize),
     last_frame: String,
+    theme: Theme,
 }
 
 impl Terminal {
@@ -49,9 +50,48 @@ impl Terminal {
             bytes: VecDeque::new(),
             last_size: (0, 0),
             last_frame: String::new(),
+            theme: Theme::Dark,
         };
         terminal.resume()?;
+        terminal.theme = Theme::detect(|| terminal.background());
         Ok(terminal)
+    }
+
+    // Query only the foreground tty. Keep every byte for the normal key decoder, including
+    // keys that arrive before the reply and bracketed paste that resembles a color report.
+    fn background(&mut self) -> Option<Theme> {
+        use std::time::{Duration, Instant};
+        write("\x1b]11;?\x07").ok()?;
+        let deadline = Instant::now() + Duration::from_millis(80);
+        let mut decoder = Keys::default();
+        let mut ready = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        while self.bytes.len() < 512 {
+            let remaining = deadline.checked_duration_since(Instant::now())?;
+            // SAFETY: one borrowed tty descriptor and initialized, bounded input storage.
+            if unsafe { libc::poll(&mut ready, 1, remaining.as_millis() as i32) } <= 0
+                || ready.revents & libc::POLLIN == 0
+            {
+                break;
+            }
+            let mut bytes = [0u8; 128];
+            let count = unsafe { libc::read(ready.fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+            if count <= 0 {
+                break;
+            }
+            let bytes = &bytes[..count as usize];
+            self.bytes.extend(bytes);
+            for &byte in bytes {
+                decoder.push(byte);
+                if let Some(theme) = decoder.background.take() {
+                    return Some(theme);
+                }
+            }
+        }
+        None
     }
 
     pub(in super::super) fn resume(&mut self) -> Result<(), ErrorLine> {
@@ -190,7 +230,7 @@ impl Terminal {
             .review
             .as_ref()
             .map_or(input, |review| review.prompt.as_str());
-        let (frame, page, start) = frame(screen, input, offset, size.0, size.1);
+        let (frame, page, start) = frame(screen, input, offset, size.0, size.1, self.theme);
         if frame != self.last_frame {
             write(&frame)?;
             self.last_frame = frame;

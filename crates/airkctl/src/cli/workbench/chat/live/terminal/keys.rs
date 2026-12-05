@@ -8,6 +8,8 @@ pub(super) struct Keys {
     discard_escape_action: bool,
     utf8: Vec<u8>,
     paste: Option<Paste>,
+    osc: Option<Vec<u8>>,
+    pub(super) background: Option<super::Theme>,
 }
 
 const END: &[u8] = b"\x1b[201~";
@@ -105,6 +107,7 @@ impl Keys {
     }
 
     pub(super) fn expire_escape(&mut self) -> Option<Input> {
+        self.osc = None; // An unterminated device reply must not capture later typing after idle.
         if self.paste.as_ref().is_some_and(|paste| paste.ended) {
             return self.paste.take().map(Paste::finish);
         }
@@ -118,6 +121,29 @@ impl Keys {
     pub(super) fn push(&mut self, byte: u8) -> Option<Input> {
         if let Some(paste) = &mut self.paste {
             paste.push(byte);
+            return None;
+        }
+        if let Some(payload) = &mut self.osc {
+            let terminated = byte == 7 || (byte == b'\\' && payload.last() == Some(&27));
+            if terminated {
+                if payload.last() == Some(&27) {
+                    payload.pop();
+                }
+                self.background = super::Theme::osc(payload);
+                self.osc = None;
+            } else if payload.len() < 48 {
+                payload.push(byte);
+            } else if byte == 27 {
+                // Track ST even after an oversized reply, without retaining arbitrary text.
+                payload[47] = 27;
+            } else {
+                payload[47] = 0;
+            }
+            return None;
+        }
+        if self.escape == b"\x1b" && byte == b']' {
+            self.escape.clear();
+            self.osc = Some(Vec::new());
             return None;
         }
         if byte == b'\x1b' {
@@ -227,6 +253,26 @@ mod tests {
             assert!(!gate.accept(Input::Character(ch)));
         }
         assert!(gate.accept(Input::Enter));
+    }
+
+    #[test]
+    fn osc_reply_is_not_keyboard_input_and_does_not_escape_bracketed_paste() {
+        use super::super::Theme;
+        let mut keys = Keys::default();
+        for end in [b"\x07".as_slice(), b"\x1b\\"] {
+            let input: Vec<_> = [b"a\x1b]11;rgb:f/fff/ff".as_slice(), end, b"b"]
+                .concat()
+                .into_iter()
+                .filter_map(|byte| keys.push(byte))
+                .collect();
+            assert_eq!(input, [Input::Character('a'), Input::Character('b')]);
+            assert_eq!(keys.background.take(), Some(Theme::Light));
+        }
+        for &byte in b"\x1b[200~\x1b]11;rgb:f/f/f\x07\x1b[201~" {
+            assert!(keys.push(byte).is_none());
+        }
+        assert!(matches!(keys.expire_escape(), Some(Input::Paste { .. })));
+        assert!(keys.background.is_none());
     }
 
     #[test]

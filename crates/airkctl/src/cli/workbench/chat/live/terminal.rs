@@ -3,6 +3,8 @@
 use super::{ErrorLine, TICK, output_error, owner_error, safe};
 mod layout;
 mod rich;
+mod theme;
+use theme::Theme;
 pub(super) use layout::{Region, Screen, Status};
 
 #[cfg(any(unix, test))]
@@ -207,6 +209,7 @@ fn frame(
     offset: usize,
     columns: usize,
     rows: usize,
+    theme: Theme,
 ) -> (String, usize, usize) {
     layout::frame(
         screen,
@@ -215,13 +218,27 @@ fn frame(
         columns,
         rows,
         std::env::var_os("AIRK_WORKBENCH_PLAIN").is_some(),
-        color_mode(),
+        color_mode().then_some(theme),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_palettes_share_content_and_honor_plain_output() {
+        let screen = Screen::new("Outgoing preview","Scope","Packet","Review this packet");
+        for cols in [80, 120] {
+            let paint = |theme| layout::frame(&screen,"draft",0,cols,36,false,theme).0;
+            let dark = paint(Some(Theme::Dark));
+            let light = paint(Some(Theme::Light));
+            assert!(light.contains("48;2;242;244;248m") && light.contains("48;2;255;255;255m"));
+            assert!(dark.contains("48;2;17;27;37m") && dark.contains("48;2;22;38;51m"));
+            for frame in [light,dark] { assert!(frame.contains("Review this packet") && frame.contains("draft")); }
+            assert!(!paint(None).contains("48;2;"));
+        }
+    }
 
     #[test]
     fn idle_refresh_keeps_queued_input_in_order_until_one_run() {
@@ -298,7 +315,7 @@ mod tests {
         screen.disclosures="Permission: Ask before editing · Recording active · Pending requests: 3\nCoverage: partial · Showing 6–9 of 29 · Results truncated · Selected revision 12345678\nDestination: selected client · 312 / 4096 attachment bytes · 2 omitted".into();
         for cols in [80, 120] {
             for off in [0, 50] {
-                let (shown, _, _) = layout::frame(&screen, "command", off, cols, 36, false, false);
+                let (shown, _, _) = layout::frame(&screen, "command", off, cols, 36, false, None);
                 for wanted in [
                     "Ask before editing",
                     "Recording active",
@@ -340,7 +357,7 @@ mod tests {
         screen.disclosures = "Permission: Full access\nCoverage: partial\nDestination: codex · 312 / 4096 attachment bytes · 2 omitted".into();
         for cols in [80, 120] {
             for offset in [0, usize::MAX] {
-                let (frame, _, _) = layout::frame(&screen, "draft", offset, cols, 36, false, true);
+                let (frame, _, _) = layout::frame(&screen, "draft", offset, cols, 36, false, Some(Theme::Dark));
                 for disclosure in [
                     "Full access",
                     "Recording unavailable",
@@ -370,7 +387,7 @@ mod tests {
         screen.side = Some(Region { label: "Attachment and context", text: "" });
         screen.side_lines = &lines;
         for cols in [80, 120] {
-            let (frame, _, _) = layout::frame(&screen, "", 0, cols, 48, false, true);
+            let (frame, _, _) = layout::frame(&screen, "", 0, cols, 48, false, Some(Theme::Dark));
             let mut previous = 0;
             for expected in ["May be out of date", "changed.md", "May be out of date · Could not verify", "unverified.md", "current.md"] {
                 let offset = frame[previous..].find(expected).unwrap_or_else(|| panic!("{cols} columns: {expected}"));
@@ -463,7 +480,7 @@ mod tests {
                             cols,
                             height,
                             false,
-                            true,
+                            Some(Theme::Dark),
                         );
                         for witness in [
                             expected,
@@ -528,7 +545,7 @@ mod tests {
                         width,
                         height,
                         false,
-                        true,
+                        Some(Theme::Dark),
                     );
                     assert!(
                         !frame.contains("composer marker")
@@ -575,7 +592,7 @@ mod tests {
                         cols,
                         height,
                         false,
-                        true,
+                        Some(Theme::Dark),
                     );
                     assert!(!out.contains("composer marker") && !out.contains("ordinary panel"));
                     pages.push_str(&out);
@@ -596,7 +613,7 @@ mod tests {
     fn terminal_safely_displays_directional_controls_in_labels_paths_and_output() {
         let data = "map\u{202e}.txt\u{2069}";
         let screen = Screen::new(data, data, data, "agent\u{202d} says\u{2067}שלום");
-        let (frame, _, _) = layout::frame(&screen, data, 0, 80, 36, false, false);
+        let (frame, _, _) = layout::frame(&screen, data, 0, 80, 36, false, None);
         assert!(
             frame.contains(r"map\u{202e}.txt\u{2069}")
                 && frame.contains(r"agent\u{202d} says\u{2067}שלום")
@@ -617,7 +634,7 @@ mod tests {
             text: "Partial coverage",
         });
         for cols in [80, 119, 120, 180] {
-            let (frame, _, _) = layout::frame(&screen, "draft", 0, cols, 36, false, false);
+            let (frame, _, _) = layout::frame(&screen, "draft", 0, cols, 36, false, None);
             assert_eq!(frame.contains("G┌─ Search scope"), cols >= 120);
             assert!(
                 frame.contains("Partial coverage")
@@ -627,7 +644,7 @@ mod tests {
             assert!(frame.contains("> draft"));
             assert!(!frame.contains("\u{1b}[31m"));
         }
-        let (frame, page, offset) = layout::frame(&screen, "", 99, 80, 9, true, false);
+        let (frame, page, offset) = layout::frame(&screen, "", 99, 80, 9, true, None);
         assert_eq!(page, 1);
         assert_eq!(offset, 6);
         assert!(frame.contains("Rows 7–7 of 7") && frame.contains("four") && frame.contains("> "));

@@ -87,6 +87,10 @@ def capture_width(argv, directory, width):
                     continue
                 public = (directory / (stem + ".txt")).read_text(encoding="utf-8")
                 destination = directory / (stem + ".png")
+                if stem.startswith("terminal-03-outgoing-preview-light-console-"):
+                    backgrounds = {screen.buffer[y][x].bg for y in range(screen.lines) for x in range(screen.columns)}
+                    if not {"f2f4f8", "ffffff", "efedff"}.issubset(backgrounds):
+                        raise ValueError("Light host did not produce the light canvas, panel and active tab")
                 render(screen, public, destination)
                 request.unlink()
                 (requests / (stem + ".rendered")).touch()

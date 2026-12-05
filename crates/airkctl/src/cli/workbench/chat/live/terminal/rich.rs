@@ -1,26 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Color terminal cells for the Workbench shell, regions, selected passages and composer.
-use super::{Region, Screen, fit, layout::wrapped, width};
+use super::{Region, Screen, Theme, fit, layout::wrapped, width};
 use crate::cli::workbench::{chat::live::search::SearchPage, record_text::safe};
 use std::fmt::Write;
 
-// The accepted terminal mock's dark theme. Every styled run sets both colors.
+// Each semantic color has a dark and a light value from the accepted terminal mocks.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Ink(u32, u32, u8);
-const CANVAS: u32 = 0x111b25;
-const PANEL: u32 = 0x162633;
-const HEADER: u32 = 0x18273a;
-const FOOTER: u32 = 0x1d2d3d;
-const TEXT: u32 = 0xe5eef5;
-const MUTED: u32 = 0xa0b3c2;
-const RULE: u32 = 0x638093;
-const ACTIVE: u32 = 0xd6cfff;
-const ACTIVE_FILL: u32 = 0x382d63;
-const GREEN: u32 = 0x98dec1;
-const GREEN_FILL: u32 = 0x193d35;
-const BLUE: u32 = 0xa4cfff;
-const AMBER: u32 = 0xffd68c;
-const AMBER_FILL: u32 = 0x433219;
+struct Color(u32, u32);
+
+impl Color {
+    fn rgb(self, theme: Theme) -> u32 {
+        match theme {
+            Theme::Dark => self.0,
+            Theme::Light => self.1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ink(Color, Color, u8);
+const CANVAS: Color = Color(0x111b25, 0xf2f4f8);
+const PANEL: Color = Color(0x162633, 0xffffff);
+const HEADER: Color = Color(0x18273a, 0xe5eef5);
+const FOOTER: Color = Color(0x1d2d3d, 0xe5eef5);
+const TEXT: Color = Color(0xe5eef5, 0x172c32);
+const MUTED: Color = Color(0xa0b3c2, 0x465d63);
+const RULE: Color = Color(0x638093, 0x637d85);
+const ACTIVE: Color = Color(0xd6cfff, 0x5143b1);
+const ACTIVE_FILL: Color = Color(0x382d63, 0xefedff);
+const GREEN: Color = Color(0x98dec1, 0x006f60);
+const GREEN_FILL: Color = Color(0x193d35, 0xddf2e8);
+const BLUE: Color = Color(0xa4cfff, 0x315c83);
+const AMBER: Color = Color(0xffd68c, 0x80541b);
+const AMBER_FILL: Color = Color(0x433219, 0xfff0cd);
+const BLUE_FILL: Color = Color(0x233a53, 0xe5eef5);
 const NORMAL: Ink = Ink(TEXT, PANEL, 0);
 const DIM: Ink = Ink(MUTED, PANEL, 0);
 const EDGE: Ink = Ink(RULE, PANEL, 0);
@@ -29,8 +42,9 @@ const WARN: Ink = Ink(AMBER, AMBER_FILL, 1);
 const TAB: Ink = Ink(ACTIVE, ACTIVE_FILL, 1);
 
 impl Ink {
-    fn emit(self, out: &mut String) {
-        let Self(f, b, attr) = self;
+    fn emit(self, out: &mut String, theme: Theme) {
+        let Self(fg, bg, attr) = self;
+        let (f, b) = (fg.rgb(theme), bg.rgb(theme));
         let _ = write!(
             out,
             "\x1b[0;{attr};38;2;{};{};{};48;2;{};{};{}m",
@@ -88,11 +102,11 @@ impl Row {
         self.0[x..x + n].copy_from_slice(&another.0[..n]);
     }
 
-    fn emit(&self, out: &mut String, last: &mut Option<Ink>) {
+    fn emit(&self, out: &mut String, last: &mut Option<Ink>, theme: Theme) {
         for Cell(glyph, ink) in &self.0 {
             if let Some(ch) = glyph {
                 if last.as_ref() != Some(ink) {
-                    ink.emit(out);
+                    ink.emit(out, theme);
                     *last = Some(*ink);
                 }
                 out.push(*ch);
@@ -180,9 +194,11 @@ fn card_rows(label: &str, lines: &[super::super::views::PanelLine], cols: usize)
             let ink = match badge {
                 "Workbench" | "Typed receipt" | "Recommended" => GOOD,
                 "Agent statement" | "Alternative" => TAB,
-                "Decision pending" | "Awaiting owner" | "May be out of date"
+                "Decision pending"
+                | "Awaiting owner"
+                | "May be out of date"
                 | "May be out of date · Could not verify" => WARN,
-                _ => Ink(BLUE, 0x233a53, 1),
+                _ => Ink(BLUE, BLUE_FILL, 1),
             };
             start = row.badge(start, badge, ink);
         }
@@ -442,7 +458,7 @@ fn fixed_rows(screen: &Screen<'_>, cols: usize) -> Vec<Row> {
                 if s.active && !s.recorded {
                     WARN
                 } else {
-                    Ink(BLUE, 0x233a53, 0)
+                    Ink(BLUE, BLUE_FILL, 0)
                 },
             ),
             (
@@ -565,6 +581,7 @@ pub(super) fn frame(
     offset: usize,
     columns: usize,
     height: usize,
+    theme: Theme,
 ) -> (String, usize, usize) {
     let cols = columns - 1;
     let mut pinned = fixed_rows(screen, cols);
@@ -578,7 +595,7 @@ pub(super) fn frame(
                 pinned.push(row);
             }
         }
-        return compact(screen, pinned, cols, height, required, offset);
+        return compact(screen, pinned, cols, height, required, offset, theme);
     }
     let mut grid: Vec<Row> = (0..height)
         .map(|_| Row::new(cols, Ink(TEXT, CANVAS, 0)))
@@ -674,7 +691,7 @@ pub(super) fn frame(
         }
     }
     composer(&mut grid, screen, input, cols);
-    (emit(&grid), page, start)
+    (emit(&grid, theme), page, start)
 }
 
 fn compact(
@@ -684,13 +701,14 @@ fn compact(
     height: usize,
     required: usize,
     offset: usize,
+    theme: Theme,
 ) -> (String, usize, usize) {
     let mut notice = Row::new(cols, Ink(AMBER, CANVAS, 0));
     let warning = format!("Terminal too small: {required} rows needed");
     notice.text(0, &warning, Ink(AMBER, CANVAS, 1));
     let mut disclosures = pinned;
     if disclosures.len() == height {
-        return (emit(&disclosures), height, 0);
+        return (emit(&disclosures, theme), height, 0);
     }
     if disclosures.len() < height {
         let mut visible = vec![notice];
@@ -711,14 +729,14 @@ fn compact(
             visible.push(header);
         }
         visible.extend(disclosures);
-        return (emit(&visible), height, 0);
+        return (emit(&visible, theme), height, 0);
     }
 
     // If even disclosures alone exceed the physical viewport, page only those rows.
     if height == 1 {
         disclosures.insert(0, notice);
         let start = offset.min(disclosures.len() - 1);
-        return (emit(&disclosures[start..=start]), 1, start);
+        return (emit(&disclosures[start..=start], theme), 1, start);
     }
     let page = height - 1;
     let start = offset.min(disclosures.len() - page);
@@ -731,17 +749,17 @@ fn compact(
     notice.text(warning.len(), &hint, Ink(MUTED, CANVAS, 0));
     let mut visible = vec![notice];
     visible.extend(disclosures.drain(start..end));
-    (emit(&visible), page, start)
+    (emit(&visible, theme), page, start)
 }
 
-fn emit(grid: &[Row]) -> String {
+fn emit(grid: &[Row], theme: Theme) -> String {
     let mut out = String::new();
-    Ink(TEXT, CANVAS, 0).emit(&mut out);
+    Ink(TEXT, CANVAS, 0).emit(&mut out, theme);
     out.push_str("\x1b[H\x1b[2J");
     let mut last = None;
     for (n, line) in grid.iter().enumerate() {
         let _ = write!(out, "\x1b[{};1H", n + 1);
-        line.emit(&mut out, &mut last);
+        line.emit(&mut out, &mut last, theme);
     }
     out.push_str("\x1b[0m");
     out

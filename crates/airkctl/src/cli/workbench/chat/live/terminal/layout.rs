@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Render a terminal viewport from labelled regions. Page offsets count visible rows.
-use super::{fit, width};
+use super::{Theme, fit, width};
 use crate::cli::workbench::record_text::safe;
 use std::fmt::Write;
 
@@ -147,9 +147,9 @@ fn paint_row(buf: &mut String, line: &str, color: bool) {
     let style = if !color {
         ""
     } else if line.starts_with("│ >") {
-        "\x1b[1;38;2;152;222;193;48;2;25;61;53m"
+        "\x1b[1;7m"
     } else if line.starts_with(['┌', '└']) {
-        "\x1b[38;2;99;128;147m"
+        "\x1b[1m"
     } else {
         ""
     };
@@ -167,18 +167,19 @@ pub(super) fn frame(
     columns: usize,
     rows: usize,
     plain: bool,
-    color: bool,
+    theme: Option<Theme>,
 ) -> (String, usize, usize) {
-    if color && !plain && rows > 0 && columns >= 40 {
-        return super::rich::frame(screen, input, offset, columns, rows);
+    let color = theme.is_some();
+    if let Some(theme) = theme
+        && !plain
+        && rows > 0
+        && columns >= 40
+    {
+        return super::rich::frame(screen, input, offset, columns, rows, theme);
     }
     let room = columns.saturating_sub(1).max(1);
     let mut buf = String::from("\x1b[H\x1b[2J");
-    let accent = if color && !plain {
-        "\x1b[1;38;2;152;222;193m"
-    } else {
-        ""
-    };
+    let accent = if color && !plain { "\x1b[1m" } else { "" };
     let reset = if accent.is_empty() { "" } else { "\x1b[0m" };
     let _ = write!(
         buf,

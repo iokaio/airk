@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Foreground Win32 terminal input and alternate-screen presentation.
-use super::{ENTER, ErrorLine, Input, LEAVE, Screen, TICK, frame, output_error, owner_error};
+use super::{
+    ENTER, ErrorLine, Input, LEAVE, Screen, TICK, Theme, frame, output_error, owner_error,
+};
 use std::{
     io,
     mem::zeroed,
@@ -11,12 +13,13 @@ use windows_sys::Win32::{
     Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::{
-            CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT,
-            CTRL_CLOSE_EVENT, ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT,
-            ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE,
-            ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT,
-            GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
-            ReadConsoleInputW, SHIFT_PRESSED, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+            COMMON_LVB_REVERSE_VIDEO, CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO,
+            CONSOLE_SCREEN_BUFFER_INFOEX, CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT,
+            ENABLE_ECHO_INPUT, ENABLE_EXTENDED_FLAGS, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
+            ENABLE_PROCESSED_OUTPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_VIRTUAL_TERMINAL_INPUT,
+            ENABLE_VIRTUAL_TERMINAL_PROCESSING, ENABLE_WINDOW_INPUT, GetConsoleMode,
+            GetConsoleScreenBufferInfo, GetConsoleScreenBufferInfoEx, GetStdHandle, INPUT_RECORD,
+            KEY_EVENT, ReadConsoleInputW, SHIFT_PRESSED, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
             SetConsoleCtrlHandler, SetConsoleMode, WINDOW_BUFFER_SIZE_EVENT, WriteConsoleA,
             WriteConsoleW,
         },
@@ -70,6 +73,24 @@ pub(in super::super) struct Terminal {
     entered: bool,
     high_surrogate: Option<u16>,
     last_frame: String,
+    theme: Theme,
+}
+
+fn background(output: HANDLE) -> Option<Theme> {
+    // SAFETY: Windows fills the sized structure using the validated console output handle.
+    let mut info: CONSOLE_SCREEN_BUFFER_INFOEX = unsafe { zeroed() };
+    info.cbSize = size_of::<CONSOLE_SCREEN_BUFFER_INFOEX>() as u32;
+    if unsafe { GetConsoleScreenBufferInfoEx(output, &mut info) } == 0 {
+        return None;
+    }
+    let attrs = info.wAttributes;
+    let index = if attrs & COMMON_LVB_REVERSE_VIDEO != 0 {
+        attrs
+    } else {
+        attrs >> 4
+    };
+    let rgb = info.ColorTable[usize::from(index & 15)];
+    Some(Theme::rgb(rgb as u8, (rgb >> 8) as u8, (rgb >> 16) as u8))
 }
 
 impl Terminal {
@@ -99,6 +120,7 @@ impl Terminal {
             entered: false,
             high_surrogate: None,
             last_frame: String::new(),
+            theme: Theme::detect(|| background(output)),
         };
         terminal.resume()?;
         Ok(terminal)
@@ -250,7 +272,7 @@ impl Terminal {
         }
         let columns = (i32::from(info.srWindow.Right) - i32::from(info.srWindow.Left) + 1) as usize;
         let rows = (i32::from(info.srWindow.Bottom) - i32::from(info.srWindow.Top) + 1) as usize;
-        let (frame, page, start) = frame(screen, input, offset, columns, rows);
+        let (frame, page, start) = frame(screen, input, offset, columns, rows, self.theme);
         if frame != self.last_frame {
             self.write(&frame)?;
             self.last_frame = frame;
