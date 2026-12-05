@@ -3,7 +3,7 @@ id: management.service
 title: Service and runtime
 route: manage/service
 area: management
-aliases: start, stop, restart, upgrade, rollback, embedding, resources, local scoring, Qwen, MiniLM
+aliases: start, stop, restart, upgrade, rollback, embedding, resources, local scoring, gte, MiniLM
 related_airk_help: service-what, upgrade-airk, service-check, model-what, model-stages
 ---
 # Service and runtime
@@ -16,4 +16,4 @@ Start at sign-in and restart/stop are separate task sections.
 
 ## Local scoring
 
-Use Management → Local scoring to review the optional Qwen3-Reranker-0.6B model for Workbench Search and Screen context. Both settings start off. Choose Download in Workbench to review the model size and provider before enabling Search. Ordinary retrieval stays available while the model downloads.
+Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active CPU or GPU route. The service includes the model and works offline. Search reranking and Screen context selection both default on. Turn either setting off independently here.

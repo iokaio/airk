@@ -30,6 +30,6 @@ Page changes announce the retained result range. Previous/Next use the same cont
 
 ## Local scoring
 
-MiniLM supplies reusable vectors for candidate retrieval. Workbench can use Qwen3-Reranker-0.6B to rerank the retrieved passages after you enable Search scoring. Open Management → Local scoring to check the model and provider status. The original passages, citations and ordinary order stay available.
+MiniLM retrieves candidates. The built-in gte scorer can reorder the first eligible passages. Choose Show ordinary order to compare results from the same read. Reranking results may vary with the query, indexed content, and scoring model. A fallback shows its reason with the ordinary results.
 
 Open **Advanced native tools** for native argument forms, exact management-session scope review, and complete native copies and downloads.

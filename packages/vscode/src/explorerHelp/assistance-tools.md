@@ -46,4 +46,4 @@ A status timeout reports unknown readiness. Cold installed-runtime verification 
 
 Use `find_code` to search indexed evidence or `related_code` when you have a starting location. Use `read_around` to open neighboring indexed lines. Cite the root, location and revision, and call out gaps in the selected scope.
 
-Workbench Search can use Qwen3-Reranker-0.6B after the user enables local scoring. Assistance evidence reads use the native source scope and preserve the original citations.
+Workbench Search uses the built-in gte scorer by default. Assistance evidence reads use the native source scope and preserve the original citations.

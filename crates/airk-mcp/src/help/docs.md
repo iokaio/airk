@@ -721,12 +721,10 @@ Yes. Comments (// and /* */) and trailing commas are accepted when read, and the
 A value that cannot be used (an unknown key, a value outside its limit, a global only key in a section, an unknown profile, or a broken pair such as hooks.related.min above max) is listed under problems on the Admin Agent settings page and its default is used.
 
 ## model-what
-title: What is the local Qwen model for?
-words: local Qwen model, local scoring, search reranking, context selection, relevance, MiniLM
+title: What does the built-in gte model score?
+words: gte, local scoring, search reranking, context selection, relevance, MiniLM
 
-The resident service can use Qwen3-Reranker-0.6B to score the relevance of passages for Search reranking and Screen context selection. The two switches start off and work independently. MiniLM remains the bundled encoder for indexed candidate retrieval. The optional scorer ranks a bounded candidate set and produces relevance scores. It does not expand the search scope, answer questions or change source text.
-
-Inspect Workbench Management → Local scoring for the current policy, model availability and provider state.
+MiniLM retrieves candidates from the selected indexes. The resident service uses gte-reranker-modernbert-base to score the relevance of a bounded set of those passages to the query. Search reranking changes their display order. Screen context selection helps choose attachments for review. Each passage retains its source citation.
 
 ## model-when
 title: When does Workbench use local scoring?
@@ -738,19 +736,19 @@ The service reports the Search and Screen context policies separately. An enable
 title: Where can I check the local scorer's resource use?
 words: idle model, memory, unload, resource usage, GPU status, scoring readiness
 
-Open Workbench Management → Local scoring for model availability, provider status and the effective configuration. Check Service resources for the resident service's resource budget. Model acquisition and release use explicit owner operations. Help lookup and status reads do not load a scoring model.
+Open Local scoring for model verification, the active CPU or GPU route and the two effective settings. Open Service resources for the resident service's resource budget. Looking up Help or reading status does not load the model.
 
 ## model-enable
-title: How do I turn on local scoring?
-words: enable model, local scoring, scoring status, optional Qwen, enable reranking, acquire model
+title: How do I turn local scoring on or off?
+words: enable model, disable reranking, local scoring, scoring status, gte
 
-Open Workbench Management → Local scoring. Inspect the model offer, readiness and provider before any change. Choose Search reranking or Screen context selection independently, review the change and inspect the returned configuration revision. In the owner CLI, use `{{client}} scoring status` for the same status. Read command="scoring" for the current native acquisition and recovery commands. An unavailable or unsupported model leaves ordinary retrieval usable.
+Run `{{client}} scoring off` to turn off Search reranking, or `{{client}} scoring off --screen-context` to turn off Screen context selection. Use `on` with the same options to restore either setting. In VS Code, open Management → Local scoring to change either switch. Run `{{client}} scoring status` to check the effective values.
 
 ## model-settings
 title: Which settings control local scoring?
-words: local scoring settings, search reranking switch, screen context selection, Qwen settings
+words: local scoring settings, search reranking switch, screen context selection, gte settings
 
-The Search reranking and Screen context selection switches start off. Their effective values and revision appear under Workbench Management → Local scoring. Change one at a time and verify both values in the next status read. Acquisition, import, removal and recovery are separate owner operations with their own reviewed inputs and outcomes.
+Search reranking and Screen context selection each default on. Their effective values and configuration revision appear under Local scoring. Disabling Search restores ordinary order. Disabling Screen context uses the unscored selection.
 
 ## explorer-what
 title: What is the AIRK Explorer?
@@ -908,22 +906,22 @@ Recovery keeps the exact original operation and target and tells a retained rece
 Canceling queued work, pausing an index and stopping the service are different operations. Changed selections, expired epochs, stale previews and unproven ownership are explicit refusals: inspect again rather than editing journal files or weakening guards.
 
 ## model-stages
-title: How do MiniLM retrieval and optional Qwen scoring work together?
-words: MiniLM, Qwen3-Reranker-0.6B, search reranking, screen context, separate switches
+title: How do MiniLM retrieval and gte scoring work together?
+words: MiniLM, gte-reranker-modernbert-base, search reranking, screen context, separate switches
 
-MiniLM encodes indexed text and queries for candidate retrieval. The service can then use Qwen3-Reranker-0.6B to score bounded passage candidates for two independent tasks. Search reranking orders returned passages. Screen context selection ranks possible attachments for the user to review. Both switches start off. Relevance scores do not establish correctness, change citations or grant access to an index.
+MiniLM encodes indexed text and queries for candidate retrieval. Search reranking uses the built-in gte-reranker-modernbert-base to order a bounded set of retrieved passages. Screen context selection scores eligible attachments for review. Both settings default on. Scores preserve the original source citations and scope.
 
 ## model-enrollment
 title: Which source passages can local scoring use?
-words: local scoring scope, excluded index, model off by default, candidate scope, context selection
+words: local scoring scope, excluded index, candidate scope, context selection
 
-Both scoring policies start off. Enabled scoring uses only the bounded candidate passages already admitted for the current Search or Screen context selection request. Scope, publication and source-read restrictions still apply. Inspect the request's coverage and omissions before using a result. Indexes outside that request supply no passages.
+Scoring uses only the bounded candidate passages admitted for the current Search or Screen context request. Scope, publication and source-read restrictions apply. Inspect the coverage and omissions, including which items were scored, before using the result.
 
 ## model-limits
-title: What determines whether the local Qwen scorer is available?
-words: model requirements, ram, memory, gpu, device, provider, offline import, scoring qualification
+title: What determines whether the local gte scorer can run?
+words: model requirements, CPU, GPU, provider, memory, offline scoring, verification
 
-Read Local scoring status for the model and provider, resource requirements, configuration revision, readiness and refusal details. Verified means the model matches this build's pinned fingerprints. A visible setting can be enabled while the model is absent or the device is unsupported. Match the displayed offer and configuration revision before acquiring or importing a model. If scoring is unavailable, ordinary retrieval stays available. Review original passage citations for correctness.
+Local scoring status shows the model revision, verification, active provider and configuration revision. CPU uses the INT8 graph. A supported GPU uses the FP16 graph. CUDA requires compatible user-installed CUDA and cuDNN libraries. If they are absent, the service starts and can score on CPU. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1433,31 +1431,28 @@ A read of the same owner reports the effective setting.
 Check the owner and describe any effect still unverified.
 
 ## workbench-local-scoring
-title: How do I improve Workbench search ranking with local scoring?
-words: local scoring, Qwen, improve ranking, scoring download
+title: How does built-in Workbench scoring work?
+words: local scoring, gte, offline search ranking, screen context, CPU, GPU, ordinary order
 
-### Enable local scoring
+### Compare search order and screen context
 
-A fresh install starts with ordinary search. Opt in to download Qwen3-Reranker-0.6B and enable Search or Screen context scoring independently.
+Search reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.
 
-Run `airk scoring on` for Search or add `--screen-context` for Screen context. In VS Code, open Management > Local Scoring. Review the exact download size and adapter. Scoring can use your GPU. Choose Download or Cancel.
+### Change the settings
+
+Both settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.
 
 ### Inspect local scoring status
 
-In browser Admin, Local scoring shows the installed model status. Choose a project under the status panel to reach its Workbench opt-in and review any available download.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. CPU uses INT8. A supported GPU uses FP16. CUDA requires compatible user-installed CUDA and cuDNN libraries. AIRK ships no vendor DLLs and can start and score on CPU without them. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
-Use `airk scoring status` or the Local Scoring screen to see availability, download progress and fallback reasons. Reranking results may vary with the query, indexed content, and scoring model. Verified means the model matches this build's pinned fingerprints. AIRK checks exact file lengths and SHA-256. Ordinary results remain usable during a download or on a load failure. Choose Show ordinary order on a scored result to compare the original order.
+### Licence and attribution
 
-### Manage the local scoring model
-
-Run `airk scoring off` or turn off the setting in VS Code. If neither setting needs the model, you can remove the cache. The owner terminal also supports explicit import, cancellation, recovery and removal. Use the exact profile digest and configuration revision from scoring status for those operations.
-
-In the Workbench console, use `/scoring on`. In the browser Workbench opened from the owner terminal, select Improve ranking with local scoring. Review the size and adapter and choose Download or Cancel. Download starts through the Workbench helper, and progress appears next to the search results. Browser Management shows status only.
+The model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.
 
 ### Activity instruction
 
 Compare scored and ordinary results using their original locators.
-
 
 ## workbench-connect-editor
 title: How do I open the bundled editor Workbench?
