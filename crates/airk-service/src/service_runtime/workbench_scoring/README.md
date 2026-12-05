@@ -7,7 +7,8 @@ load matched the signed build's length and SHA-256 pins. Ranking can vary with
 the query, passages and model.
 
 The running service image locates the model directory. Windows and Linux
-packages put `models/` beside `service/`. The macOS bundle places it under
+installers put `models/` beside `service/`, while portable archives put it beside
+`runtime/`. The macOS bundle places it under
 `Contents/Resources/`. The service refuses redirected paths, opens regular
 single-linked files through the held directory, and supplies the authenticated
 graph bytes directly to ORT. Missing or mismatched files yield a typed fallback

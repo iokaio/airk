@@ -17,6 +17,8 @@ use crate::scoring_qualification::CATALOG;
 #[cfg(feature = "local-inference")]
 mod model;
 #[cfg(feature = "local-inference")]
+pub(super) mod qualification;
+#[cfg(feature = "local-inference")]
 pub(super) mod runtime;
 
 pub(super) fn enabled(settings: &SettingsDocument, key: &str) -> bool {
@@ -155,7 +157,7 @@ async fn screen_context(
 
         let started = Instant::now();
         let context = airk_mcp::read_attempt::ReadAttemptContext::new(
-            started + Duration::from_millis(airk_core::workbench_scoring::GTE_WARM_MS),
+            started + Duration::from_millis(airk_core::workbench_scoring::GTE_COLD_MS),
             tokio_util::sync::CancellationToken::new(),
         );
         let job = runtime::Job {

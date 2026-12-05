@@ -1,12 +1,18 @@
 # Built-in Workbench scorer verification
 
-The service binary embeds the five-file gte catalog at compile time.
-`airksvc --verify-workbench-scoring-runtime` reports its SHA-256, publisher
-revision and CPU backend without opening a model session. Packaging uses
-this read to bind the staged files to the signed service.
+The packaged service embeds the six-file gte catalog. Run
+`airksvc --verify-workbench-scoring-runtime` from either signed layout.
+The service resolves the model beside its executable directory on Windows
+and Linux, and under Contents/Resources in the macOS bundle. It checks
+each file's exact length and SHA-256 fingerprint.
 
-The native smoke opens a private copy of the complete model payload through
-the resident model owner. It checks the frozen token IDs, masks, independent
-INT8 logits, FP32 rankings, cold and warm deadlines and Windows working set.
+The command evaluates one frozen query and passage through the production
+INT8 tokenizer and CPU session. Its JSON includes the catalog identity,
+route, observed and expected logits, tolerance result, and peak resident
+bytes. A missing file, invalid fingerprint, numerical mismatch, memory
+overrun or elapsed deadline causes a nonzero exit code.
+
+The feature-enabled native model lane covers the complete panel of tokens,
+masks, independent INT8 logits, FP32 rankings and cold and warm deadlines.
 [Catalog pins](../../../../scripts/workbench-scoring/gte-catalog.json) ·
 [Scorer tests and custody](../service_runtime/workbench_scoring/README.md)

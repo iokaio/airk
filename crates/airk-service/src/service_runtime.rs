@@ -50,6 +50,8 @@ mod usage;
 mod window_plane;
 mod workbench_reads;
 mod workbench_scoring;
+#[cfg(feature = "local-inference")]
+pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error

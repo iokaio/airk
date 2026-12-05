@@ -5,7 +5,7 @@ use airk_core::workbench_scoring::{
     GTE_INSTALL_DIR, GTE_TOKENIZER, GteCatalog, GteRoute, ReadRefusal, raw_digest,
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::workbench_scoring::GteCompiler;
+use airk_retrieval::workbench_scoring::{GteBatch, GteCompiler};
 use ort::{
     execution_providers::CPUExecutionProvider,
     session::{RunOptions, Session, builder::GraphOptimizationLevel},
@@ -34,12 +34,7 @@ fn model_dir(executable: &Path) -> Result<PathBuf, ReadRefusal> {
     let image = executable.canonicalize().map_err(file_error)?;
     let bin = image.parent().ok_or(ReadRefusal::ModelAbsent)?;
     #[cfg(not(target_os = "macos"))]
-    let root = {
-        if bin.file_name() != Some(OsStr::new("service")) {
-            return Err(ReadRefusal::ModelAbsent);
-        }
-        bin.parent().ok_or(ReadRefusal::ModelAbsent)?.to_owned()
-    };
+    let root = bin.parent().ok_or(ReadRefusal::ModelAbsent)?.to_owned();
     #[cfg(target_os = "macos")]
     let root = {
         let contents = bin.parent().ok_or(ReadRefusal::ModelAbsent)?;
@@ -52,10 +47,11 @@ fn model_dir(executable: &Path) -> Result<PathBuf, ReadRefusal> {
         contents.join("Resources")
     };
     let model = root.join(GTE_INSTALL_DIR);
-    if model.canonicalize().map_err(file_error)? != model {
+    let resolved = model.canonicalize().map_err(file_error)?;
+    if resolved != model || !resolved.starts_with(&root) {
         return Err(ReadRefusal::Integrity);
     }
-    Ok(model)
+    Ok(resolved)
 }
 
 pub(super) struct Bundle {
@@ -150,6 +146,37 @@ impl Resident {
             .compiler
             .compile(query, input, self.route)
             .map_err(|_| ReadRefusal::Budget)?;
+        self.score_batch(&pairs, options, deadline)
+    }
+
+    pub(super) fn qualify_pair(
+        &mut self,
+        query: &str,
+        passage: &str,
+        expected_ids: &[i64],
+        options: &RunOptions,
+        deadline: Instant,
+    ) -> anyhow::Result<f32> {
+        let pairs = self.compiler.compile(query, &[passage], self.route)?;
+        anyhow::ensure!(
+            pairs.input_ids == expected_ids
+                && pairs.width == expected_ids.len()
+                && pairs.attention_mask.iter().all(|&value| value == 1),
+            "gte qualification tokenizer differs from the frozen pair"
+        );
+        let values = self
+            .score_batch(&pairs, options, deadline)
+            .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))?;
+        anyhow::ensure!(values.len() == 1, "gte qualification requires one logit");
+        Ok(values[0])
+    }
+
+    fn score_batch(
+        &mut self,
+        pairs: &GteBatch,
+        options: &RunOptions,
+        deadline: Instant,
+    ) -> Result<Vec<f32>, ReadRefusal> {
         let mut logits = Vec::with_capacity(pairs.rows);
         for (ids, mask) in pairs
             .input_ids
@@ -317,6 +344,22 @@ pub(super) fn executable() -> Result<PathBuf, ReadRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn gte_resolves_models_beside_installed_and_portable_executables() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let root_dir = root.path().canonicalize()?;
+        let model = root_dir.join("models/workbench-scoring/gte-reranker-modernbert-base");
+        std::fs::create_dir_all(&model)?;
+        for image in ["service/airksvc", "runtime/airksvc"] {
+            let executable = root_dir.join(image);
+            std::fs::create_dir(executable.parent().unwrap())?;
+            std::fs::write(&executable, b"disposable service image")?;
+            assert_eq!(model_dir(&executable), Ok(model.clone()));
+        }
+        Ok(())
+    }
 
     #[test]
     fn mixed_length_padded_input_cannot_enter_ort() {
@@ -500,26 +543,10 @@ mod tests {
                 "production rank group {group}"
             );
         }
-        #[cfg(windows)]
-        {
-            let mut memory =
-                windows_sys::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS::default();
-            // SAFETY: the current-process handle and writable size-matched record are valid.
-            let ok = unsafe {
-                windows_sys::Win32::System::ProcessStatus::GetProcessMemoryInfo(
-                    windows_sys::Win32::System::Threading::GetCurrentProcess(),
-                    &mut memory,
-                    size_of_val(&memory) as u32,
-                )
-            };
-            assert_ne!(ok, 0, "working-set observation failed");
-            assert!(
-                memory.PeakWorkingSetSize < (2 << 30),
-                "smoke peak {}",
-                memory.PeakWorkingSetSize
-            );
-            eprintln!("gte CPU smoke peak bytes: {}", memory.PeakWorkingSetSize);
-        }
+        let peak = super::super::qualification::peak_rss_bytes()
+            .ok_or_else(|| anyhow::anyhow!("working-set observation failed"))?;
+        assert!(peak < (2 << 30), "smoke peak {peak}");
+        eprintln!("gte CPU smoke peak bytes: {peak}");
         eprintln!(
             "gte: 30 pairs, 10 groups, cold {cold:?}, noise {maximum_noise}, INT8 reference error {maximum_error}"
         );
