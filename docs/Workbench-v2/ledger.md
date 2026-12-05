@@ -1746,3 +1746,37 @@ The separate full console selection passed all 81 tests.
 The partial native transcript is
 `temp/UI-gte-final-combined-check/full-native.log` with SHA-256
 `e3d75426539d048a6ac4038a68f0bbde6eb974d3a057c1eec8ea5132cf7340a8`.
+
+### Candidate and follow-up validation after the gte rebase
+
+The candidate stack is `prep/clean-tests` at `8ee3700aa`. Copilot MAI
+Code 2 completed the tracked-source security review of `b1603a3f2` in
+`ctx_f25b68c32225` and reported no findings in its native fixture scope.
+The review covered tracked source. The later container source-seal change
+in `8ee3700aa` needs build-custody review. The new runtime fixture teardown
+and the CLI refusal projection belong to `prep/clean-tests-follow-up`.
+
+| Class | Follow-up or release action | Evidence |
+| --- | --- | --- |
+| Five rebased container failures | `8ee3700aa` removes the two retired Qwen paths restored by the replayed COPY list, admits the three live transitive Admin files and the necessary fixture parent, and seals the same three files for runtime builds. | 32 passed, one Windows symlink skip, zero failures, clean candidate source with unchanged inputs. `temp/receipts/container-rebase-candidate-sealed/` |
+| Six GTE-base Python fixture failures | `e063c7137` restores the historical test pair's real model version gate in its installer and container drivers. The hosted-signing fixture independently names the three live signing targets and verifies their existing identity fields. | Focused tests passed 28. Final Python discovery ran 1,774 cases with 1,752 passes, 22 skips and zero failures. `temp/receipts/python-rebase-fixtures-final/` |
+| Reviewed activation teardown | `33dd2bc2a` runs the instance-bound Stop on the private fixture's error path and checks process exit, service lease and control availability. The controlled regression holds the private registry's write lock until RequestEpoch refuses before submission, then releases it and verifies teardown. | Both activation tests passed, 50 filtered, 69.275 seconds. The first follow-up attempt failed on a nested Tokio runtime. Its teardown left no private writers. `temp/receipts/native-activation-epoch-focused/` |
+| Configuration inspection status | `540f6e00e` projects the existing native refusal into the CLI error envelope. The typed busy and unknown-outcome checks preserve their distinct retryability. | Three native cases passed, including the bounded-policy and complete CLI parity journeys. Scoped Clippy with warnings denied passed. The new CLI wire diagnostic needs security review. |
+| Circuit job status | `652ca8018` asserts the accepted job ID on status replies and preserves a public response or a transport error in a failing witness. The fixture refuses to print private native payloads. | The circuit test passed with 51 filtered. `temp/receipts/native-circuit-diagnostic-focused/` |
+| Serialized Edge | Full pass on the rebased frontend. Pass two stopped after an Admin CDP startup exit and a workspace-defaults reload deadline. | Pass one Admin 285 passed and 2 skipped, shared UI 252 passed and 1 skipped, editor 1,130 passed and 2 skipped, with all 32 jobs drained. Pass two Admin 275 passed, two failures and two skips. Shared UI and editor were unreached in pass two. The ownership audit verified 11 recorded jobs empty. |
+| Windows package and Help | Rebuilt the extension with Node 24.15.0. The first rebased packaging attempt had three stale compiled-output errors. | With rebuilt outputs, 181 tests passed and four skipped. The compiled VSIX stage verified and Help checked 367 mappings with four existing pending rows. `artifacts/clean-tests-vsix-stage-rebased/` |
+| Repository and source checks | Checked the rebased lockfile and repository. | Repository check passed for 5,113 public files. The source guard checked 410 packages. |
+
+The original RequestEpoch case remains open for the timing source. The
+controlled writer lock confirms one way the existing baseline gate can use
+the whole deadline. The historical result names the gate without capturing
+the contending phase. The configuration and circuit cases passed on the
+rebased scoped run. A future refusal can now preserve its type in the
+configuration path. Those observations leave the earlier causes open.
+
+The circuit witness now names the accepted job on transport or response
+failure. The passing scoped case verifies its explicit restart and data
+preservation assertions. The Windows isolated target reuses the original
+Rust 1.100.1 inputs. The final circuit check observed 256,151,851,008 free
+bytes on C: after completion. Private runtime observations and job audits
+remain in the owner-only scratch and receipt roots.
