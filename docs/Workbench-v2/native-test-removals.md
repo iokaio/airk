@@ -14,3 +14,54 @@ The public `/mcp` Bridge admits six advertised names and dispatches
 backend name. The operator JSON route `POST /api/v1/tools/airk_find_code`
 accepts the native name directly through its own read session.
 [MCP transport contract](../../crates/airk-mcp/src/remote/CONTRACT.md)
+
+## Plain storage
+
+The kernel tests below exercised storage boundaries that the plain index no longer uses. Current regressions preserve the applicable refusal, publication, and source-custody checks.
+
+| Removed test or expectation | Retired boundary | Current regression |
+| --- | --- | --- |
+| `real_diskann_reopens_appends_and_changes_one_record_without_copying_the_graph` | Appending and mutating the external DiskANN graph of the retired current store. | `current_reader_refuses_the_legacy_graph_store_without_modifying_it` checks the typed refusal and verifies that the legacy database and ownership bytes stay intact. |
+| `captured_diskann_afterimages_recover_after_private_state_is_gone` | Replaying external graph afterimages and legacy private state. | `current_reader_refuses_the_legacy_graph_store_without_modifying_it` keeps the old-format refusal. Current SQLite evidence survives publication interruption in `coordinator_process_exit_preserves_committed_evidence_without_live_sources`. |
+| `repack_preserves_evidence_and_is_idempotent_in_both_directions` | Rewriting per-file retained payloads between the old repack encodings. | `plain_repack_keeps_compressed_evidence_and_its_publication` checks committed SQLite compression, exact evidence, and the unchanged publication during repeated repack preparation. |
+| `repack_recovers_twice_at_each_journal_boundary` | Reopening the retired repack journal at its crash stages. | `plain_repack_refuses_invalid_bounds_and_enters_no_legacy_journal_stage` checks a typed bounds refusal and the absence of a legacy journal stage. |
+| `repack_crash_child` | Child process used only to stop the retired repack journal at its intermediate stages. | The current bounded repack path has no replay journal. The plain repack and SQLite process-exit regressions exercise the surviving boundaries. |
+| `coordinator_process_exit_replays_captured_components_without_live_sources` | Captured component replay through the old prepared/applying journal. | `coordinator_process_exit_preserves_committed_evidence_without_live_sources` checks the prior and committed publication at SQLite process-exit boundaries with no live-source recovery. |
+| `enrichment_started`, `enrichment_prepared`, and the phase-token order in `editor_semantic_batches_resume_after_reopen_and_preserve_scope_and_pause` | Observable stages of separate legacy preparation and replay. | The same test observes each plain `enrichment_committed` publication and checks its exact cumulative count of 32, 64, or 65 after pause and reopen. |
+
+These changes correspond to `1664937de`, `733ee00e6` and `1c231380d`.
+
+## Private native admission
+
+The plain publication uses strict reads only. The format-bound native
+checkpoint change in `7eba5dc1a` makes positive private admission for a
+plain publication an obsolete expectation.
+
+| Removed test | Retired assertion | Current regression |
+| --- | --- | --- |
+| `sealed_native_kernel_preserves_read_context_validators_file_info_search_and_relationships` | A sealed native owner admits relaxed read projections on the plain layout. | `ordinary_readers_refuse_private_ranges_and_keep_exact_strict_values` and `strict_selected_lines_match_chunked_values_and_exact_conditional_preimages` check refusal and literal strict evidence, locations and conditional bindings. |
+| `sealed_native_rebuild_restores_strict_reads_after_private_damage` | A plain collection enters private admission and recovery after damage. | `automatic_verify_restores_missing_plain_fts_before_canonical_search` checks private admission refusal, strict read success and ordinary verification of damaged plain FTS evidence. |
+| `fresh_physical_verify_retires_uncertain_owner_and_preserves_old_reader_revocation` | Positive private recovery and revocation of a reader on the plain format. | The strict verification test keeps the active plain repair and reader path. The private-owner recovery contract remains with the native owner for the supported predecessor format. |
+| `untouched_windows_bind_and_retained_producer_layout_qualifies_native_boundary` | Positive Windows private admission through an ordinary retained legacy fixture. | `plain_native_owner_refuses_fast_path_and_preserves_strict_evidence` creates an active plain publication, expects the typed refusal and reads the same committed strict evidence. |
+| `native_original_data_root_handle_blocks_owned_path_replacement` | The private admission path pins the original data root against replacement. | The active plain fixture expects the private-owner refusal before a native owner or private read is exposed. Existing relocation and reader exclusion regressions cover the active gates. |
+
+The producer integration tests used to compare imported facts, relationships
+and path selectors against an optional private projection. With `7eba5dc1a`
+the plain import uses strict reads. The tests still verify the fixture's
+facts, citations, removal and reopen behavior. They also check that this
+publication cannot admit a private projection.
+
+## Atomic genesis and source priority
+
+`atomic_genesis_publishes_configuration_without_weakening_scope` and
+`multi_root_plain_genesis_admits_whole_scope_and_refuses_unbound_roots`
+exercise the first plain publication. An initialized empty publication has
+its configuration already committed. The retired intermediate authenticated
+head without configuration is outside this layout. Existing
+`configuration_ahead_of_the_publication_is_pending_reconcile_not_refusal`
+retains retry coverage for a deliberately advanced saved configuration.
+
+The source-priority check in `source_and_replacement_publish_without_helper_and_semantics_resume_in_bounded_turns`
+requests a yield at `enrichment_committed`. The next batch observes the
+request. The test requires exactly 32 committed items before the yield and
+requires completion from retained work after the source has been moved.
