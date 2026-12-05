@@ -2218,3 +2218,58 @@ copies were removed. Cleanup also removed the settled Dawn build and source
 copies. The volume rose from 157,672,200 to 158,383,912 KiB free while the
 independent Core ML build was running. The private run retained 1,123,824 KiB
 of inputs, artifacts, receipts and active Core ML build work.
+
+### 5 December 2026 — Core ML diagnostic and macOS CPU decision
+
+Decision 74 now selects INT8 CPU for this macOS candidate and defers GPU
+support. Both published gte graph pins remain in the packaging input catalog.
+The Mac product build uses the existing CPU ORT receipt. The Core ML and
+WebGPU diagnostics are excluded from product packaging.
+
+The pinned ORT Core ML source fetched coremltools 7.1 and psimd through its
+SHA-1-checked dependencies. The coremltools archive was 20,043,908 bytes,
+SHA-256 `a9a95d3b3d1cbf9b9e00c145bcae4050f89042dc5b777635421dcdaf85010890`.
+The psimd archive was 8,327 bytes, SHA-256
+`dc615342bcbe51ca885323e51b68b90ed9bb9fa7df0f4419dbfa0297d5e837b7`.
+The first build stopped after 729.83 seconds because `model.mm` references
+unguarded macOS 14.4 and 15.0 APIs at the 13.3 deployment target. Syntax-only
+compilation passed with the target set to 15.0 and warnings denied. The
+198-step diagnostic rebuild took 181.36 seconds. The Mach-O checks confirmed
+arm64, minimum macOS 15.0 and SDK 26.5. The product retains its 13.3
+deployment floor and the pinned ORT source.
+
+Core ML requested `CPUAndGPU` with `MLProgram`. It preserved every order and
+top result in the ten groups with both baselines. Across the 30 logits,
+mean/max absolute difference was 0.31618/1.63031 against INT8 CPU and
+0.00207/0.01011 against FP32. The four- and eight-pair timers used the same
+frozen inputs and 21 warm samples per shape. For all four geometries, ORT
+assigned 1,334 nodes to 23 Core ML partitions and 47 to CPU. The CPU nodes
+were 44 `Neg` and one each `Expand`, `LessOrEqual` and `Unsqueeze`. The public
+Core ML compute plan at 4 × 111 preferred GPU for 1,315 MLProgram operations
+and CPU for 20, including one `MatMul` and one `Erf`. These are preferred
+internal devices. The 47 nodes are separate ORT CPU assignments.
+
+| Shape | Core ML warm p50 ms | Core ML warm p95 ms | Core ML peak unified process footprint bytes | INT8 CPU warm p50/p95 ms |
+| --- | ---: | ---: | ---: | --- |
+| 4 × 111 | 106.14 | 109.29 | 1,113,195,960 | 214.40 / 215.32 |
+| 8 × 111 | 199.54 | 200.72 | 1,364,051,552 | 356.94 / 375.35, diagnostic |
+| 4 × 512 | 565.53 | 599.90 | 2,109,753,432 | 1,259.85 / 1,274.78 |
+| 8 × 512 | 1,213.49 | 1,512.59 | 3,507,801,040 | Measured as two four-pair CPU calls for parity |
+
+Core ML met the observed correctness and short-input speed criteria. Its
+CPU assignments, CPU-preferred MatMul and Erf, availability gap and
+3.51 GB peak on an 8 GiB host motivated the deferral. The follow-up in
+[known issues](known-issues.md) calls for a reviewed ORT availability patch,
+a placement contract and a macOS 15 floor decision. The INT8 CPU route is
+the next native and installed validation lane.
+
+In `~/airk-builds/gte-mac-20261205`, the retained
+`probe-build/gte-mac-coreml-15` is 30,297,200 bytes, SHA-256
+`4fe3fedb852207640f812ea5956ef3a2b7b1433646da4fd39eedc86115e4d9ff`.
+`evidence/coreml-compute-plan.stderr` is 227,308 bytes, SHA-256
+`efd5c7a8da1f97d4c16d67dc00e705d4a63cdd555cd6d7531394e9baeacfe982`.
+The inspected build and the diagnostic's own E5RT cache were removed after
+verifying writer exit, birth time, containment and UID. Free volume space rose
+from 155,864,348 to 158,660,596 KiB. The retained private run used 801,832 KiB.
+The required native pair, DMG, portable ZIP and private installed flow await
+the integrated source. No Cargo target was used for these probes.

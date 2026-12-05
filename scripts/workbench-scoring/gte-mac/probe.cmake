@@ -8,6 +8,9 @@ if(PROJECT_NAME STREQUAL "onnxruntime")
                 message(FATAL_ERROR "The Core ML probe requires the static Core ML build")
             endif()
             set(provider onnxruntime_providers_coreml)
+            # The pinned Core ML model uses macOS 15 APIs without availability guards.
+            # This executable is a Neo diagnostic. Other ORT objects keep the 13.3 target.
+            target_compile_options(${provider} PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-mmacosx-version-min=15.0>")
         else()
             if(NOT TARGET onnxruntime_providers_webgpu OR NOT DAWN_ENABLE_METAL OR
                DAWN_ENABLE_NULL OR DAWN_ENABLE_VULKAN OR DAWN_ENABLE_D3D11 OR
@@ -21,6 +24,10 @@ if(PROJECT_NAME STREQUAL "onnxruntime")
         add_executable(gte-mac-probe "${GTE_MAC_PROBE_SOURCE}")
         set_target_properties(gte-mac-probe PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
         target_compile_options(gte-mac-probe PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+        if(GTE_MAC_PROBE_EP STREQUAL "coreml")
+            target_compile_options(gte-mac-probe PRIVATE -mmacosx-version-min=15.0)
+            target_link_options(gte-mac-probe PRIVATE -mmacosx-version-min=15.0)
+        endif()
         target_include_directories(gte-mac-probe PRIVATE "${REPO_ROOT}/include/onnxruntime/core/session")
         target_link_libraries(gte-mac-probe PRIVATE
             onnxruntime_session ${provider} onnxruntime_optimizer

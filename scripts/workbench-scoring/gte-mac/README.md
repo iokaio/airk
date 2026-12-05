@@ -107,3 +107,8 @@ The WebGPU trace is separate from timing. Set `GTE_MAC_PROBE_PROFILE` to a
 fresh prefix under the private evidence folder. The `--basic` diagnostic
 selects basic ORT optimization. `GTE_MAC_PROBE_VALIDATION` and
 `GTE_MAC_PROBE_DISABLE_STORAGE_CACHE` select the provider diagnostics.
+
+The Core ML probe executable targets macOS 15.0. The pinned provider's
+Objective-C++ sources use 14.4 and 15.0 APIs, and the 13.3 build failed its
+availability checks. The diagnostic uses its own deployment flags for those
+sources and the executable. The common ORT objects still target 13.3.
