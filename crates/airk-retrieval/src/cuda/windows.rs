@@ -975,7 +975,6 @@ impl LoadedRuntime {
         }
         Ok(values)
     }
-    #[cfg(feature = "test-support")]
     pub fn observe(
         &self,
         ordinal: i32,
