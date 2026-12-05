@@ -146,6 +146,15 @@ performs no mutation and a retry uses the original read inputs. The Rust-emitted
 full page and refusal envelopes, bad bounds and project identifiers, and
 zero-delay rejection.
 
+## Native job status
+
+`Job` observes the exact accepted job by ID. When the reply channel
+closes or the three-second response deadline expires, the owner returns
+the existing `Failure { code: "registry_busy" }`. The queued observation
+retains its charge until the actor settles it. A subsequent status read uses
+the same job ID. Keyed mutation callers reconcile an unknown reply with
+their original request key.
+
 ## Focused checks
 
 ```console

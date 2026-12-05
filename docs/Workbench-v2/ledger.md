@@ -1943,3 +1943,75 @@ The Combined Reads and I4 test image SHA-256 values were
 The checked ownership audit covered 8,326 changed target, temporary and
 Cargo cache entries. AIRK MCP was unavailable in this session. Local source
 and retained receipts supplied the evidence.
+
+### 5 December 2026 — Native job status reply classification
+
+The candidate-only workspace-default scheduling exception is recorded in
+`199804bf4` on `prep/targeted-failures`. Its follow-up is to reuse the
+deterministic clock from `b233a5733`, verify full MCP and CLI parity under
+ordinary parallel scheduling, then remove the exclusive-thread override.
+
+The two CLI incidents on the older `native-final` run stopped while reading
+the accepted Inspect job in `crates/airkctl/src/cli.rs:1689`, before M9
+configuration preparation. The circuit fixture read its accepted Index job
+through the same I1 operation at `crates/airk-cli/tests/service_runtime.rs:4499`.
+Both callers reach the same status handler at
+`crates/airk-service/src/service_management.rs:1072` and one SQL row decoder
+at `crates/airk-store/src/service/registry/jobs.rs:177`. The three historical
+diagnostics discarded the non-Job variants. The same historical run passed
+the semantic-ready split test. The retained log in `wb-clean-tests` is
+`temp/receipts/native-final/native-final.log`, SHA-256
+`7f19fbddb3241e29944e56dd6d34c802c907d8117127e13bb22a94810cf9e381`.
+
+The split receipt records a terminal Configure job outcome. The claimed
+worker enters `crates/airk-supervisor/src/project_worker_split.rs:20` and
+maps an otherwise unclassified Configure execution error to
+`configuration_failed_reinspect` at
+`crates/airk-supervisor/src/project_worker.rs:1652`. The coordinator reads
+the durable child state directly at
+`crates/airk-catalog-control/src/catalog_split_control.rs:928` and records
+`split_child_needs_attention` for a failed child. The split claim also uses
+the Store job decoder. A common Store failure remains possible, but the
+original split exception and the three original status variants are
+unobserved. The management reply timeout alone cannot produce the worker's
+durable Configure failure.
+
+The deterministic queue test reproduced a separate, contained status
+defect at `crates/airk-service/src/service_management.rs:1545`. An accepted
+`Job` observation whose response deadline expired told callers to reconcile
+with a mutation key. The service now uses its existing `registry_busy`
+failure for an unavailable `Job` reply, so a subsequent status read can use
+the original job ID. The regression verifies the exact queued ID, closed
+reply channel and retained pending charge. The existing keyed-mutation
+regression confirmed exact receipt recovery before and after a late reply.
+Security review is requested for the native failure-class change.
+
+Validation used the verified `TYAI\tdotn` interactive SID and default
+owner `S-1-5-21-3678370870-3858642417-826968105-1002`. It ran offline
+with Rust 1.100.1, the owned `temp/cargo-gte-decision76` target and
+`CARGO_INCREMENTAL=1`. A matched private client was built using
+`cargo build --no-default-features -p airkctl --bin airk --features test-support --locked --offline --timings`.
+The client and corrected service SHA-256 values are
+`fab310f53c77d152a7cc6672928b13aa2a9340bc822382bb192555d1fb2ed45b` and
+`edfb37136478b54af65ea6b0c31d1cb120910971e10525a43fcabb467f9eee2e`.
+Test and Clippy batches used the verified static ORT environment and bundled
+MiniLM inputs. Fixtures used private scratch and made zero paid calls.
+
+- Baseline `4d9ca789602094de0391ac3e95487048baab9ecd` and corrected run:
+  `cargo nextest run --profile ci --locked --offline --timings --no-fail-fast --retries 0 --no-tests fail --no-default-features -j 4 -p airk-cli --test combined_reads --test extraction_policy_v2 --test tools --test service_runtime --features airk-cli/local-inference,airk-cli/test-i4-fixture`.
+  The exact-name selector chose the four known-issues cases. Both runs
+  passed all four with 206 skipped. Baseline elapsed time was 121.189
+  seconds, including compilation, with 35.990 seconds in the tests.
+  The corrected batch took 101.921 seconds with 37.663 seconds in tests.
+- Paused-clock reproduction and corrected service regressions:
+  `cargo nextest run --profile ci --locked --offline --timings --retries 0 --no-tests fail --no-default-features -p airk-service --lib --features airk-service/local-inference,airk-service/test-i4-fixture,airk-service/test-support`.
+  The new witness failed against unmodified production code with
+  `registry_response_unknown_retry_with_key` (1 failed, 1102 skipped).
+  The corrected witness, keyed-outcome, SQLite-lock and native admission
+  tests passed (4 passed, 1099 skipped). Batch times were 108.003 and
+  61.858 seconds. Their Nextest test times were 0.053 and 13.210 seconds.
+- `cargo fmt --all -- --check`, repository and whitespace checks passed.
+  `cargo clippy --locked --offline --timings --no-default-features -p airk-service --lib --tests --features airk-service/local-inference,airk-service/test-i4-fixture,airk-service/test-support -- -D warnings`
+  passed in a 67.497-second batch. Exact native logs, Nextest run IDs and
+  Cargo timing paths are under `temp/native-job-status-receipts/` in the
+  follow-up worktree.

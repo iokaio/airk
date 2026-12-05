@@ -1547,6 +1547,12 @@ impl Management {
         method: ControlMethod,
         effect_check: Option<airk_https::admin_plane::NativeDispatchCheck>,
     ) -> ControlResponse {
+        // A job status read can use its original ID when delivery fails.
+        let reply_unavailable = if matches!(&method, ControlMethod::Job { .. }) {
+            "registry_busy"
+        } else {
+            "registry_response_unknown_retry_with_key"
+        };
         let (sender, receiver) = oneshot::channel();
         self.pending.fetch_add(1, Ordering::AcqRel);
         if self.sender.as_ref().is_none_or(|queue| {
@@ -1566,7 +1572,7 @@ impl Management {
         match tokio::time::timeout(Duration::from_secs(3), receiver).await {
             Ok(Ok(response)) => response,
             _ => ControlResponse::Failure {
-                code: "registry_response_unknown_retry_with_key".into(),
+                code: reply_unavailable.into(),
             },
         }
     }
@@ -1934,6 +1940,41 @@ mod tests {
             assert_eq!(management.pending.load(Ordering::Acquire), 0);
             drop(management);
         }
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_job_status_reports_busy_without_releasing_queue_ownership() -> Result<()> {
+        let (sender, receiver) = sync_channel::<Envelope>(1);
+        let management = Management {
+            checkpoint_pause: Arc::new(AtomicBool::new(false)),
+            checkpoint_observed: Arc::new(AtomicBool::new(false)),
+            sender: Some(Arc::new(sender)),
+            thread: None,
+            pending: Arc::new(AtomicUsize::new(0)),
+            plans: Arc::new(AtomicBool::new(false)),
+            missing: Arc::new(AtomicUsize::new(0)),
+        };
+        let id = airk_core::identity::Sha256Digest::from_bytes([171; 32]);
+
+        // Leave the accepted request in the queue until its response deadline.
+        // Tokio's paused clock makes this independent of the actor's speed.
+        let response = management.request(ControlMethod::Job { id }).await;
+        let Envelope::Request(method, reply, None) = receiver.try_recv()? else {
+            panic!("the original status read was not retained");
+        };
+        let ControlMethod::Job { id: queued } = *method else {
+            panic!("the queued request changed operation");
+        };
+        assert_eq!(queued, id);
+        let ManagementReply::Control(reply) = reply;
+        assert!(reply.is_closed());
+        assert_eq!(management.pending.load(Ordering::Acquire), 1);
+        assert!(receiver.try_recv().is_err());
+        assert_eq!(
+            serde_json::to_value(response)?,
+            serde_json::json!({"status":"failure","code":"registry_busy"})
+        );
         Ok(())
     }
 
