@@ -547,18 +547,6 @@ impl Chat {
     ) -> String {
         // The status header owns permission, recording, requests and Send confirmation.
         let mut out = String::new();
-        if view == "Local scoring"
-            && let Some(offer) = self
-                .scoring_confirmation
-                .as_ref()
-                .and_then(|status| status.download.as_ref())
-        {
-            let _ = write!(
-                out,
-                "Download {} · {} bytes · {} · May use the GPU\nType Download and press F2 to confirm.",
-                offer.model, offer.bytes, offer.adapter
-            );
-        }
         if view == "Review decision" {
             out.push_str(&self.decision.status);
             if let Some(activity) = &self.turn_activity

@@ -165,33 +165,6 @@ pub(super) fn preview(
     }
 }
 
-// Read one bounded line without consuming bytes needed by a later action.
-// StdinLock supplies buffering when this command is run by the executable.
-pub(super) fn read_line(input: &mut dyn Read) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
-    let mut byte = [0_u8];
-    loop {
-        match input.read(&mut byte)? {
-            0 if bytes.is_empty() => return Ok(None),
-            0 => break,
-            _ if byte[0] == b'\n' => break,
-            _ if bytes.len() < INPUT_LIMIT => bytes.push(byte[0]),
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "line exceeds the input limit",
-                ));
-            }
-        }
-    }
-    if bytes.last() == Some(&b'\r') {
-        bytes.pop();
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
 pub(super) fn console(cx: &mut Context, selection: Selection, launch: ConsoleOptions) -> u8 {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return usage(

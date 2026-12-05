@@ -587,6 +587,7 @@ fn confirmed_send(chat: &mut Chat, cx: &mut Context, head: &Mutex<Change>, chang
                         status: SnapshotStatus::Changed,
                     },
                 ],
+                screen_context_scoring: None,
                 billing: WorkbenchBilling::Unknown,
             }
         }

@@ -103,7 +103,7 @@ const COMMANDS: &str = concat!(
     "/help [topic]       Open canonical Workbench Help\n",
     "/help-chat <question>  Preview a read-only Help chat turn\n",
     "/feedback           Review a public issue before posting\n",
-    "/scoring [on]       Inspect local scoring or review a download\n",
+    "/scoring [on|off|screen on|screen off]  Inspect or change local scoring\n",
     "/worksheet <present source> <absent source> | <present> | <absent>   Check indexed output excerpts\n",
     "/review new <approval|patch|hold|wording> [evidence number]   Start a local role decision\n",
     "/review subject|first|second|basis|author <text>   Edit a review field\n",
@@ -162,7 +162,6 @@ struct Chat {
     write_root_enforced: bool,
     review: Option<Review>,
     confirmation: Option<Incarnation>,
-    scoring_confirmation: Option<ScoringStatus>,
     active: Option<Active>,
 }
 
@@ -284,7 +283,6 @@ impl Chat {
             write_root_enforced: client.write_root_enforced,
             review: None,
             confirmation: None,
-            scoring_confirmation: None,
             active: None,
         })
     }
@@ -641,7 +639,6 @@ impl Chat {
                 #[cfg(any(unix, test))]
                 Input::Paste { .. } => {
                     self.confirmation = None;
-                    self.scoring_confirmation = None;
                     terminal::edit_text(input, &key);
                 }
                 Input::Clear => {
@@ -671,16 +668,6 @@ impl Chat {
                 Input::PageDown => {
                     follow = false;
                     scroll = scroll.saturating_add(page);
-                }
-                Input::Preview | Input::Command if self.scoring_confirmation.is_some() => {
-                    panels = Panels::default();
-                    let answer =
-                        scoring_choice(&key, submitted.unwrap_or_else(|| std::mem::take(input)));
-                    let (text, result) = capture(cx, |cx| self.line(cx, answer, feedback::run));
-                    result?;
-                    view = "Local scoring";
-                    detail = text;
-                    scroll = 0;
                 }
                 Input::Preview if self.confirmation.take().is_some() => {
                     panels = Panels::default();
@@ -925,14 +912,6 @@ impl Chat {
             }
             return console_write(writeln!(cx.io.stderr, "Send cancelled."));
         }
-        if let Some(status) = self.scoring_confirmation.take() {
-            let Some(request) =
-                super::super::confirmed_scoring_download(status, ScoringUse::Search, &line)
-            else {
-                return console_write(writeln!(cx.io.stderr, "Local scoring download cancelled."));
-            };
-            return super::super::scoring_console_status(cx, &self.scoring_request(request)?);
-        }
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
             "/preview" if arg.is_empty() => self.prepare(cx),
@@ -1088,15 +1067,18 @@ impl Chat {
                 };
                 self.read_args(cx, TRAIL_QUERY_TOOL, arguments)
             }
-            "/scoring" if arg == "on" => {
+            "/scoring" if matches!(arg, "on" | "off" | "screen on" | "screen off") => {
                 let status = self.scoring_request(ScoringRequest::Status)?;
-                if status.search_enabled {
-                    return super::super::scoring_console_status(cx, &status);
+                let purpose = if arg.starts_with("screen ") {
+                    ScoringUse::ScreenContext
+                } else {
+                    ScoringUse::Search
+                };
+                let change = super::super::scoring_setting(&status, purpose, arg.ends_with("on"));
+                match self.scope.request(change)? {
+                    ControlResponse::AgentSettings { .. } => self.scoring(cx),
+                    response => Err(crate::service::refusal(&response)),
                 }
-                let question = super::super::scoring_download_question(&status)?;
-                console_write(writeln!(cx.io.stderr, "{question}"))?;
-                self.scoring_confirmation = Some(status);
-                Ok(())
             }
             "/scoring" if arg.is_empty() => self.scoring(cx),
             "/worksheet" => self.worksheet(cx, arg),
@@ -1457,6 +1439,7 @@ impl Chat {
             binding,
             billing,
             evidence_warnings,
+            screen_context_scoring,
             ..
         } = self.exchange(request)?
         else {
@@ -1465,7 +1448,7 @@ impl Chat {
         if cx.output == Output::Json {
             check_output(json_line(
                 cx,
-                &serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings}),
+                &serde_json::json!({"status":"turn_prepared","result":result,"binding":binding,"billing":billing,"evidence_warnings":evidence_warnings,"screen_context_scoring":screen_context_scoring}),
             ))?;
         }
         render_preview(
@@ -1815,7 +1798,6 @@ impl Chat {
         self.screen = None;
         self.review = None;
         self.confirmation = None;
-        self.scoring_confirmation = None;
         self.children.clear();
         self.pending.clear();
         self.draft.evidence.clear();
@@ -1898,14 +1880,7 @@ impl Chat {
         }
         Self::show_read(cx, response)?;
         if let Ok(status) = self.scoring_request(ScoringRequest::Status) {
-            if !status.search_enabled && status.download.is_some() {
-                console_write(writeln!(
-                    cx.io.stderr,
-                    "Improve ranking with local scoring · /scoring on"
-                ))?;
-            } else {
-                super::super::scoring_console_status(cx, &status)?;
-            }
+            super::super::scoring_console_status(cx, &status)?;
         }
         Ok(())
     }
@@ -2031,14 +2006,6 @@ fn capture<R>(cx: &mut Context, action: impl FnOnce(&mut Context) -> R) -> (Stri
     });
     diagnostics.extend_from_slice(&data);
     (String::from_utf8_lossy(&diagnostics).into_owned(), result)
-}
-
-fn scoring_choice(key: &Input, answer: String) -> String {
-    if matches!(key, Input::Command) {
-        answer
-    } else {
-        String::new()
-    }
 }
 
 fn append_activity(activity: &mut String, text: &str) {

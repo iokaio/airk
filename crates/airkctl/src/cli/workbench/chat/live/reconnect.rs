@@ -125,7 +125,6 @@ impl Chat {
             let unknown = self.active.is_some() || error.code == "workbench_send_outcome_unknown";
             self.review = None;
             self.confirmation = None;
-            self.scoring_confirmation = None;
             // A disconnected service can receive its advisory on the newly admitted window.
             // If an owner-only drop can reach the old window, report there once.
             let report_on_reopen = drop_class(&error).filter(|&class| {

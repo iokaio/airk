@@ -873,9 +873,6 @@ impl<'a> Host<'a> {
             Request::FeedbackRequestReview { .. } | Request::FeedbackStatus { .. } => {
                 Err("feedback_owner_unverified")
             }
-            Request::ScoringReview {} | Request::ScoringDownload(_) => {
-                Err("scoring_owner_unverified")
-            }
             Request::FeedbackPrepare(input) => self.feedback_prepare(*input, now),
             Request::FeedbackSubmit(input) => {
                 return self.start_feedback(frame.id, *input).err().map(refusal);
@@ -1112,12 +1109,15 @@ impl<'a> Host<'a> {
             false,
         )?;
         let preview_binding = input.preview_binding.clone();
-        let (result, evidence_warnings) = self.previews.prepare(input, &binding, owner)?;
+        let transport = (self.permission_root().ok(), self.permission_instance);
+        let (result, evidence_warnings, screen_context_scoring) =
+            self.previews.prepare(input, &binding, owner, transport)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
             binding: Box::new(binding),
             preview_binding,
             evidence_warnings,
+            screen_context_scoring,
             billing: WorkbenchBilling::Unknown,
         })
     }

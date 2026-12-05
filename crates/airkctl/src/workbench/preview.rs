@@ -69,13 +69,148 @@ struct Ready {
     origins: Vec<QualifiedOrigin>,
 }
 
+fn context_selection(
+    draft: &mut airk_core::workbench_packet::TurnDraft,
+    ordinary: &TurnResult,
+    root: Option<std::path::PathBuf>,
+    instance: Option<Incarnation>,
+) -> Option<airk_core::workbench_scoring::ContextSelection> {
+    use airk_core::{
+        service::{ControlMethod, ControlResponse},
+        workbench_packet::{EvidenceEdit, detect_secret_text},
+        workbench_scoring::{
+            ContextCandidate, ContextScoring, ContextSelection, GteRoute, ReadRefusal, Request,
+        },
+    };
+    let TurnOutcome::Ready { receipt, .. } = &ordinary.outcome else {
+        return None;
+    };
+    if !draft.context_enabled {
+        return None;
+    }
+    let prefix = GteRoute::Cpu.max_pairs();
+    let eligible = |row: &airk_core::workbench_packet::EvidenceDraft| {
+        !row.pinned
+            && !row.removed
+            && matches!(row.edit, EvidenceEdit::Original)
+            && matches!(row.origin, EvidenceOrigin::Screen(_))
+            && detect_secret_text(&row.original_text).is_none()
+    };
+    let indices: Vec<_> = draft
+        .evidence
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| eligible(item).then_some(index))
+        .collect();
+    if indices.len() < 2 {
+        return None;
+    }
+    let candidates: Vec<_> = indices
+        .iter()
+        .take(prefix)
+        .map(|&index| {
+            let item = &draft.evidence[index];
+            ContextCandidate {
+                item_id: item.id,
+                text: item.original_text.clone(),
+            }
+        })
+        .collect();
+    let request = Request::ScoreScreenContext {
+        query: draft.prompt.clone(),
+        ordinary_count: indices.len(),
+        candidates,
+    };
+    let response = root.and_then(|root| {
+        // Browser and editor owners share this path. The retained helper can
+        // already be inside a Tokio runtime, so the synchronous client runs
+        // on a separate thread under the same owner and deadline.
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            crate::service::request_fenced_until(
+                &root,
+                ControlMethod::WorkbenchScoring { request },
+                env!("CARGO_PKG_VERSION"),
+                instance,
+                Some(deadline),
+            )
+            .ok()
+        })
+        .join()
+        .ok()
+        .flatten()
+    });
+    let mut scoring = match response {
+        Some(ControlResponse::WorkbenchContextScoring {
+            scoring: ContextScoring::Disabled,
+        }) => return None,
+        Some(ControlResponse::WorkbenchContextScoring { scoring }) => scoring,
+        _ => ContextScoring::Ordinary {
+            reason: ReadRefusal::Runtime,
+        },
+    };
+    if let ContextScoring::Scored {
+        ranked_item_ids,
+        ordinary_count,
+        ..
+    } = &scoring
+        && (*ordinary_count != indices.len()
+            || !reorder_screen_prefix(
+                &mut draft.evidence,
+                &indices[..indices.len().min(prefix)],
+                ranked_item_ids,
+            ))
+    {
+        scoring = ContextScoring::Ordinary {
+            reason: ReadRefusal::Runtime,
+        };
+    }
+    Some(ContextSelection {
+        scoring,
+        ordinary_selected_item_ids: receipt.included_item_ids.clone(),
+    })
+}
+
+fn reorder_screen_prefix(
+    evidence: &mut [airk_core::workbench_packet::EvidenceDraft],
+    prefix: &[usize],
+    ranked: &[Incarnation],
+) -> bool {
+    if ranked.len() != prefix.len() {
+        return false;
+    }
+    let mut rows: BTreeMap<_, _> = prefix
+        .iter()
+        .map(|&index| (evidence[index].id, evidence[index].clone()))
+        .collect();
+    let Some(ordered) = ranked
+        .iter()
+        .map(|id| rows.remove(id))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    for (&index, item) in prefix.iter().zip(ordered) {
+        evidence[index] = item;
+    }
+    true
+}
+
 impl Previews {
     pub fn prepare(
         &mut self,
-        input: WorkbenchPrepareTurn,
+        mut input: WorkbenchPrepareTurn,
         binding: &WorkbenchAdmissionBinding,
         selection_owner: SelectionOwnerKind,
-    ) -> Result<(TurnResult, Vec<WorkbenchEvidenceWarning>), Refusal> {
+        transport: (Option<std::path::PathBuf>, Option<Incarnation>),
+    ) -> Result<
+        (
+            TurnResult,
+            Vec<WorkbenchEvidenceWarning>,
+            Option<airk_core::workbench_scoring::ContextSelection>,
+        ),
+        Refusal,
+    > {
         if input.conversation_id.as_bytes() == &[0; 16]
             || input.captured_scope.selection.owner != selection_owner
             || input.draft.read_scope_id != input.captured_scope.selection.scope_identity
@@ -87,7 +222,19 @@ impl Previews {
         if selection.scope != input.captured_scope || !selection.is_complete() {
             return Err(WORKBENCH_SCOPE_CHANGED);
         }
-        let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
+        let packet_id = new_id()?;
+        let ordinary = freeze_turn(&input.draft, input.viewed_revision, packet_id);
+        let scoring = context_selection(&mut input.draft, &ordinary, transport.0, transport.1);
+        let result = if scoring.as_ref().is_some_and(|selection| {
+            matches!(
+                selection.scoring,
+                airk_core::workbench_scoring::ContextScoring::Scored { .. }
+            )
+        }) {
+            freeze_turn(&input.draft, input.viewed_revision, packet_id)
+        } else {
+            ordinary
+        };
         let mut evidence_warnings = Vec::new();
         if let TurnOutcome::Ready { request, receipt } = &result.outcome {
             if self.0.len() >= MAX_PREVIEWS {
@@ -139,7 +286,7 @@ impl Previews {
                 },
             );
         }
-        Ok((result, evidence_warnings))
+        Ok((result, evidence_warnings, scoring))
     }
 
     pub fn claim(

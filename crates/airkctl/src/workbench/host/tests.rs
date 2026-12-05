@@ -2210,7 +2210,7 @@ fn scope_owner_subprocess() -> anyhow::Result<()> {
             host.recording = Recorder::start_browser_fixture(host.owner_id, root.clone(), observation.instance, installed)
                 .map(Some).ok_or(RecordingRefusal::RecordingPeerUnverified);
         }
-        super::browser::serve(stream, &mut host, || true, None, || {
+        super::browser::serve(stream, &mut host, || true, || {
             eprintln!("scope-browser-helper-ready");
             Ok(())
         }).await

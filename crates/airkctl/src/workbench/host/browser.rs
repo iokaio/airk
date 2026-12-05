@@ -1,14 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A user-started helper owns the agent job and uses a retained native service connection.
 use super::{
-    Host, OwnerChannel, Recorder, RecordingRefusal, Request, RequestFrame, TICK,
-    pending_packet_owner, refusal, reply,
+    Host, OwnerChannel, Recorder, RecordingRefusal, RequestFrame, TICK, pending_packet_owner, reply,
 };
 use airk_core::{
     index_catalog::QueryProjectId,
     service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION},
-    workbench_owner::WorkbenchOwnerOutcome,
-    workbench_scoring::{Request as ScoringRequest, ScoringUse, Status},
 };
 use airk_ipc::{
     endpoint::{self, Stream},
@@ -96,100 +93,11 @@ pub(crate) fn open_browser(
         let owner_live = || service_peer.image_is_current();
         #[cfg(windows)]
         let owner_live = || true;
-        let scoring = ScoringOwner {
-            root,
-            version,
-            instance: observation.instance,
-            reviewed: None,
-        };
-        serve(stream, &mut host, owner_live, Some(scoring), || {
+        serve(stream, &mut host, owner_live, || {
             crate::admin::open_path(root, &descriptor, &path)
                 .map_err(|error| anyhow::anyhow!(error.code))
         })
         .await
-    })
-}
-
-/// Lives only behind the user-started helper's retained service pipe.
-pub(super) struct ScoringOwner<'a> {
-    root: &'a Path,
-    version: &'a str,
-    instance: airk_core::identity::Incarnation,
-    reviewed: Option<Status>,
-}
-
-impl ScoringOwner<'_> {
-    async fn control(&self, request: ScoringRequest) -> Result<Status, super::Refusal> {
-        match airk_ipc::control::request_once(
-            self.root,
-            ControlMethod::WorkbenchScoring { request },
-            self.version,
-            Some(self.instance),
-        )
-        .await
-        {
-            Ok(ControlResponse::WorkbenchScoring { scoring }) => Ok(scoring),
-            _ => Err("scoring_offer_unavailable"),
-        }
-    }
-
-    async fn request(
-        &mut self,
-        request: Request,
-        owner_live: &impl Fn() -> bool,
-    ) -> Result<serde_json::Value, super::Refusal> {
-        match request {
-            Request::ScoringReview {} => {
-                self.reviewed = None;
-                let status = self.control(ScoringRequest::Status).await?;
-                if !owner_live() {
-                    return Err("scoring_owner_unverified");
-                }
-                let download = status.download.clone().ok_or("scoring_offer_unavailable")?;
-                confirmed_request(&status, &status, &download.profile_id)?;
-                self.reviewed = Some(status);
-                super::outcome(WorkbenchOwnerOutcome::ScoringReviewed { download })
-            }
-            Request::ScoringDownload(input) => {
-                if !input.confirmed {
-                    return Err("scoring_download_refused");
-                }
-                let reviewed = self.reviewed.take().ok_or("scoring_offer_stale")?;
-                let current = self.control(ScoringRequest::Status).await?;
-                let enable = confirmed_request(&reviewed, &current, &input.profile_id)?;
-                if !owner_live() {
-                    return Err("scoring_owner_unverified");
-                }
-                self.control(enable).await?;
-                super::outcome(WorkbenchOwnerOutcome::ScoringStarted {})
-            }
-            _ => Err("scoring_owner_unverified"),
-        }
-    }
-}
-
-fn confirmed_request(
-    reviewed: &Status,
-    current: &Status,
-    profile_id: &str,
-) -> Result<ScoringRequest, super::Refusal> {
-    let download = current
-        .download
-        .as_ref()
-        .ok_or("scoring_offer_unavailable")?;
-    if download.profile_id != profile_id
-        || download.bytes == 0
-        || current.search_enabled
-        || current.configuration_revision != reviewed.configuration_revision
-        || current.offer != reviewed.offer
-        || current.download != reviewed.download
-    {
-        return Err("scoring_offer_stale");
-    }
-    Ok(ScoringRequest::Enable {
-        expected_revision: current.configuration_revision.clone(),
-        profile_sha256: current.offer.ok_or("scoring_offer_unavailable")?,
-        purpose: ScoringUse::Search,
     })
 }
 
@@ -201,7 +109,6 @@ pub(super) async fn serve(
     stream: Stream,
     host: &mut Host<'_>,
     owner_live: impl Fn() -> bool,
-    mut scoring: Option<ScoringOwner<'_>>,
     open_page: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let (mut input, mut output) = tokio::io::split(stream);
@@ -244,14 +151,7 @@ pub(super) async fn serve(
                         continue;
                     }
                     let id = frame.id;
-                    let request = serde_json::from_str::<Request>(frame.request.get());
-                    let value = match (scoring.as_mut(), request) {
-                        (Some(owner), Ok(request @ (Request::ScoringReview {} | Request::ScoringDownload(_))))
-                            if host.is_browser_feedback_owner() => {
-                            Some(owner.request(request, &owner_live).await.unwrap_or_else(refusal))
-                        }
-                        _ => host.request(frame, Instant::now()),
-                    };
+                    let value = host.request(frame, Instant::now());
                     #[cfg(all(test, windows))]
                     if value.as_ref().is_some_and(|value| value["status"] == "workbench_admission_held") {
                         super::tests::pause_browser_claim_reply().await?;
@@ -276,50 +176,4 @@ pub(super) async fn serve(
     reader.abort();
     let _ = reader.await;
     Ok(())
-}
-
-#[cfg(test)]
-mod scoring_tests {
-    use super::*;
-    use airk_core::{
-        identity::Sha256Digest,
-        workbench_scoring::{Backend, DownloadOffer, Target},
-    };
-
-    #[test]
-    fn browser_confirmation_requires_the_current_profile_exact_bytes_and_revision() {
-        let reviewed = Status {
-            schema: "airk.workbench.scoring-status/1".into(),
-            configuration_revision: "seen".into(),
-            search_enabled: false,
-            screen_context_enabled: false,
-            target: Some(Target::WindowsX64),
-            routes: vec![],
-            offer: Some(Sha256Digest::from_bytes([42; 32])),
-            ordinary_retrieval: true,
-            download: Some(DownloadOffer {
-                profile_id: "catalog-profile".into(),
-                model: "Qwen3-Reranker-0.6B".into(),
-                bytes: 100,
-                adapter: "fixture".into(),
-                backend: Backend::Cpu,
-            }),
-            acquisition: None,
-        };
-        assert!(matches!(
-            confirmed_request(&reviewed, &reviewed, "catalog-profile"),
-            Ok(ScoringRequest::Enable { expected_revision, profile_sha256, purpose: ScoringUse::Search })
-                if expected_revision == "seen" && Some(profile_sha256) == reviewed.offer
-        ));
-        assert!(confirmed_request(&reviewed, &reviewed, "other-profile").is_err());
-        let mut changed = reviewed.clone();
-        changed.download.as_mut().unwrap().bytes += 1;
-        assert!(confirmed_request(&reviewed, &changed, "catalog-profile").is_err());
-        changed = reviewed.clone();
-        changed.configuration_revision.push_str("-new");
-        assert!(confirmed_request(&reviewed, &changed, "catalog-profile").is_err());
-        changed = reviewed.clone();
-        changed.offer = Some(Sha256Digest::from_bytes([43; 32]));
-        assert!(confirmed_request(&reviewed, &changed, "catalog-profile").is_err());
-    }
 }
