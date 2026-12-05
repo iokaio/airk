@@ -163,11 +163,22 @@ class LocalStagingTests(unittest.TestCase):
                 self.assertEqual(metadata["airk_sha256"], hashlib.sha256((staging / "airksvc.exe").read_bytes()).hexdigest())
                 return base["embedded_model_smoke"]
             compiler = SimpleNamespace(compiler_identity=lambda path: {"sha256": "c" * 64})
+            # The retained 1.8.35 pair uses the historical installer layout.
+            # Keep the production version gate and compiled-model check in the driver.
+            model = load("package-workbench-model")
+            runtime_scripts = {"build-admin-assets": Admin, "package-workbench-model": model}
+            local_scripts = {
+                **runtime_scripts,
+                "build-service-runtime": runtime,
+                "split_receipts": runtime.split_receipts(),
+                "package-native": package,
+                "package-standalone-windows": load("package-standalone-windows"),
+                "inno_setup": compiler,
+            }
             for owner, key, value in [
                 (local, "ROOT", root), (local, "OUTPUT", root / "out"),
                 (local, "prerequisites", lambda iscc, **kwargs: None),
-                (local, "load_script", lambda name: {"build-admin-assets": Admin, "build-service-runtime": runtime,
-                    "split_receipts": runtime.split_receipts(), "package-native": package, "inno_setup": compiler}[name]),
+                (local, "load_script", lambda name: local_scripts[name]),
                 (local, "compile_installer", compile_installer),
                 (runtime, "source_identity", lambda: dict(observations["source"])),
                 (runtime, "verify_static_inputs", lambda: dict(observations["static"])),
@@ -180,7 +191,7 @@ class LocalStagingTests(unittest.TestCase):
                 (runtime, "stage_static_notices", lambda *args: None),
                 (runtime, "interface_versions", lambda: (1, 1)),
                 (runtime, "seal_install_payload", seal),
-                (runtime, "load_script", lambda name: Admin),
+                (runtime, "load_script", lambda name: runtime_scripts[name]),
             ]:
                 stack.enter_context(mock.patch.object(owner, key, value))
             if signed:
@@ -291,6 +302,10 @@ class ContainerDriverTests(unittest.TestCase):
                 @staticmethod
                 def block_from_inventory(document):
                     return base["admin_assets"]
+            runtime_scripts = {
+                "build-admin-assets": Admin,
+                "package-workbench-model": load("package-workbench-model"),
+            }
             def embedded(*args):
                 if drift:
                     source["sha256"] = "f" * 64
@@ -321,7 +336,7 @@ class ContainerDriverTests(unittest.TestCase):
                 (runtime, "cargo_pair", pair),
                 (runtime, "cargo_binary", lambda *args: self.fail("split driver must build a matched pair")),
                 (runtime, "check_lightweight_dependencies", lambda **kwargs: calls.append(["cli-closure", kwargs])),
-                (runtime, "load_script", lambda name: Admin),
+                (runtime, "load_script", lambda name: runtime_scripts[name]),
                 (runtime, "verify_embedded_models", embedded),
                 (runtime, "verify_static_imports", lambda *args: base["static_imports"]),
                 (runtime, "verify_cli_imports", lambda *args: base["airkctl_static_imports"]),

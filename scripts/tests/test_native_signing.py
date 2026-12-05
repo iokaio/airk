@@ -420,15 +420,21 @@ class SigningIdentityFile(unittest.TestCase):
         azure = signing.SIGNING_IDENTITY["windows"]["artifact_signing"]
         workflow = (ROOT / ".github/workflows/github-release.yml").read_text(encoding="utf-8")
         blocks = workflow.split("uses: azure/artifact-signing-action@")[1:]
-        self.assertEqual(len(blocks), 4)
+        targets = []
         for block in blocks:
             inputs = dict(line.strip().split(": ", 1) for line in block.split("\n")[2:16] if ": " in line)
+            targets.append(inputs["files"])
             self.assertEqual(inputs["endpoint"], azure["endpoint"])
             self.assertEqual(inputs["signing-account-name"], azure["account"])
             self.assertEqual(inputs["certificate-profile-name"], azure["certificate_profile"])
             self.assertEqual(inputs["file-digest"], azure["file_digest"])
             self.assertEqual(inputs["timestamp-rfc3161"], azure["timestamp_url"])
             self.assertEqual(inputs["timestamp-digest"], azure["timestamp_digest"])
+        self.assertCountEqual(targets, [
+            "${{ steps.signing_components.outputs.files }}",
+            "artifacts/standalone/${{ matrix.target }}/uninstaller.exe",
+            "artifacts/standalone/${{ matrix.target }}/airk-${{ needs.preflight.outputs.version }}-${{ matrix.target }}-installer.exe",
+        ])
 
     def test_macos_constants_match_the_identity_file(self):
         macos = signing.SIGNING_IDENTITY["macos"]
