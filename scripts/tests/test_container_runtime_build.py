@@ -41,10 +41,9 @@ class ContainerSourceSealTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             copied = Path(temporary)
             for name in manifest["files"]:
-                if name.startswith("scripts/") and name.endswith(".py"):
-                    destination = copied / name
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(root / name, destination)
+                destination = copied / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(root / name, destination)
             program = ("import importlib.util; from pathlib import Path; "
                        "root=Path.cwd(); "
                        "paths=['build-service-container.py','check-container.py']; "

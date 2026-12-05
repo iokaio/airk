@@ -41,10 +41,9 @@ INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 TOOLS = {"airk_" + name for name in (
     "capabilities", "changes", "code_facts", "context", "document_facts", "file_info", "help", "imports",
     "list_files", "outline", "parse", "query_scope", "read_file", "references", "relationships", "search", "status", "diagnostics", "symbols")}
-# The one mapping between native and public MCP tool names (completion plan decision 12, 26 November
-# 2026), read from the Rust-emitted table through the evaluation harness module.
+# The shared harness reads the native-to-public name mapping from the Rust-emitted table.
 _TOOL_NAMES_SPEC = importlib.util.spec_from_file_location(
-    "airk_tool_names", Path(__file__).resolve().parent / "tool_names.py")
+    "airk_tool_names", Path(__file__).resolve().parent / "arbiter-answer-eval" / "tool_names.py")
 tool_names = importlib.util.module_from_spec(_TOOL_NAMES_SPEC)
 _TOOL_NAMES_SPEC.loader.exec_module(tool_names)
 

@@ -550,6 +550,11 @@ FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
                    "packages/vscode/src/workbenchContracts.ts",
                    "packages/vscode/src/workbenchRender.ts",
                    "packages/vscode/src/uiPilotContract.ts", "packages/vscode/src/adminUiContract.ts", "packages/vscode/src/generated/i2.ts",
+                   "packages/vscode/src/agentFacts.ts",
+                   "packages/vscode/src/generated/i3.d.ts",
+                   "packages/vscode/src/management/serviceRequestPage.ts",
+                   "packages/vscode/src/workbench/evidenceReads.ts",
+                   "packages/vscode/src/workbenchRecipeScope.ts",
                    "fixtures/split/i3/admin_operations.json", "scripts/build-admin-assets.py",
                    "scripts/split_receipts.py", "scripts/standalone-installer-contract.py")
 
