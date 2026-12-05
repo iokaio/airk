@@ -660,6 +660,8 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     Ok(())
 }
 
+const PREDECESSOR_CURRENT_CREDIT: u64 = 1024 * 1024;
+
 // The plain index no longer leaves a standalone Current journal allowance.
 // Retain the predecessor's grant through the quota owner, with the real
 // fixture service stopped and the exact selected collection locked.
@@ -684,8 +686,8 @@ fn retain_predecessor_current_grant(
             .context("fixture incarnation")?,
         transaction: airk_core::identity::Sha256Digest::from_bytes(transaction),
     };
-    let grant = quota.reserve_current(&writer, scope.clone(), 1024 * 1024)?;
-    assert_eq!(grant.capacity(), 1024 * 1024);
+    let grant = quota.reserve_current(&writer, scope.clone(), PREDECESSOR_CURRENT_CREDIT)?;
+    assert_eq!(grant.capacity(), PREDECESSOR_CURRENT_CREDIT);
     Ok(scope)
 }
 
@@ -822,101 +824,105 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
     Ok(())
 }
 
-// Called ONLY after a real shared-root provider cutover and native two-participant
-// finalization/ack. No complete/release/current_owned bit is constructed by tests.
+// Seed one independent ordinary-credit record through its existing quota
+// owner before a shared-root split. Hold no writer or lifecycle lock while the
+// native service performs cutover and retirement.
+#[cfg(feature = "local-inference")]
+pub(crate) struct SharedSplitCredit {
+    registration: airk_core::service::ProjectRegistration,
+    scope: airk_store::quota::CurrentGrantScope,
+}
+
+#[cfg(feature = "local-inference")]
+impl SharedSplitCredit {
+    pub(crate) fn retain(registration: &airk_core::service::ProjectRegistration) -> Result<Self> {
+        let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
+        let scope = retain_predecessor_current_grant(registration, &quota, [0xb3; 32])?;
+        Ok(Self {
+            registration: registration.clone(),
+            scope,
+        })
+    }
+
+    fn require_only_credit(&self) -> Result<()> {
+        let registration = &self.registration;
+        let data = Path::new(&registration.data_root);
+        let quota = airk_store::quota::Quota::open_service(data)?;
+        let collection = airk_store::service::collection::Collection::existing(
+            data,
+            &registration.root,
+            &registration.collection,
+        )?;
+        let store = collection.selected_store()?;
+        let writer = store.lock()?;
+        let grants = quota.current_grants(&writer)?;
+        ensure!(
+            grants.len() == 1
+                && grants[0].scope() == &self.scope
+                && grants[0].capacity() == PREDECESSOR_CURRENT_CREDIT,
+            "plain split changed the exact original ordinary credit"
+        );
+        ensure!(
+            fs::read_dir(data.join(".quota-1.4/reservations"))?
+                .next()
+                .is_none(),
+            "plain split leaked a regular quota reservation"
+        );
+        let status = quota.status()?;
+        ensure!(
+            status.active_reservations == 1 && status.reserved_bytes == PREDECESSOR_CURRENT_CREDIT,
+            "plain split left extra or missing credit: {status:?}"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(feature = "local-inference")]
+pub(crate) fn split_funding_parent(data: &Path, operation: Incarnation) -> PathBuf {
+    data.join(".quota-1.4/split-allocations")
+        .join(format!("f-{operation}.json"))
+}
+
+#[cfg(feature = "local-inference")]
+pub(crate) fn require_no_split_funding_parent(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            Err(error).with_context(|| format!("inspect split funding parent {}", path.display()))
+        }
+        Ok(_) => anyhow::bail!(
+            "plain split retained a funding parent at {}",
+            path.display()
+        ),
+    }
+}
+
+// Enter only after real cutover, publication and acknowledgment. A plain
+// destination has no separate funded Current child to keep its parent alive.
 #[cfg(feature = "local-inference")]
 pub(crate) async fn retire_completed_destination(
     f: &mut Fixture,
     service: &mut Option<OwnedProcess>,
     complete: &airk_core::catalog_split::SplitSnapshot,
-    interrupt_retirement: bool,
+    ordinary: &SharedSplitCredit,
 ) -> Result<()> {
-    use airk_store::quota::funding::FundingChildKind;
-    let destination = complete.request.destination_registration.clone();
+    let destination = &complete.request.destination_registration;
     ensure!(
-        destination.data_root == complete.request.original_registration.data_root,
-        "terminal Current preservation regression requires a genuinely shared root"
+        destination.data_root == complete.request.original_registration.data_root
+            && ordinary.registration == complete.request.original_registration,
+        "plain retirement requires the exact shared root and original credit owner"
     );
-    let quota = airk_store::quota::Quota::open_service(Path::new(&destination.data_root))?;
     let operation = complete.receipt.operation_id;
-    let before = quota.observe_funding(operation)?;
-    ensure!(
-        before.complete && before.release_acknowledged,
-        "actual native cutover did not acknowledge ordinary Current ownership"
-    );
-    let selected: Vec<_> = before
-        .children
-        .iter()
-        .filter(|child| child.index_id == complete.request.destination.index_id)
-        .cloned()
-        .collect();
-    let original: Vec<_> = before
-        .children
-        .iter()
-        .filter(|child| child.index_id == complete.request.original_index)
-        .cloned()
-        .collect();
-    ensure!(
-        selected.len() == 1
-            && original.is_empty()
-            && before.children == selected
-            && selected.iter().all(|child| child.current_owned
-                && matches!(child.kind, FundingChildKind::Current { .. })),
-        "real native terminal WAL children missing; selected={}, original={}; complete bounded actual funding={}",
-        selected.len(),
-        original.len(),
-        {
-            airk_core::index_catalog::encoded_size(&before, airk_core::MAX_RESPONSE_BYTES)?;
-            serde_json::to_string(&before)?
-        }
-    );
-    let healthy = deletion_read_grant(f, 2, 2, 181).await?;
-    f.session = healthy;
+    let parent = split_funding_parent(Path::new(&destination.data_root), operation);
+    require_no_split_funding_parent(&parent)?;
+
+    f.session = deletion_read_grant(f, 2, 2, 181).await?;
     let mut mcp = McpSession::start(f)?;
     let token = healthy_deletion_read(f, &mut mcp, 120).await?;
     drop(mcp);
     stop_deletion_service(f, service).await?;
-    // Only the destination consumes split-funded Current. Retain an
-    // independent predecessor allowance on the original before retirement.
-    let original_registration = &complete.request.original_registration;
-    let _ordinary_scope =
-        retain_predecessor_current_grant(original_registration, &quota, [0xb3; 32])?;
-    let ordinary_inventory = || -> Result<Vec<(PathBuf, Vec<u8>)>> {
-        let mut rows = Vec::new();
-        for entry in
-            fs::read_dir(Path::new(&destination.data_root).join(".quota-1.4/current-grants"))?
-        {
-            let path = entry?.path();
-            let metadata = fs::symlink_metadata(&path)?;
-            ensure!(
-                metadata.is_file() && !metadata.file_type().is_symlink() && metadata.len() <= 65536,
-                "invalid ordinary Current fixture record"
-            );
-            let bytes = fs::read(&path)?;
-            let record: Value = serde_json::from_slice(&bytes)?;
-            if record["scope"]["collection"] == original_registration.collection {
-                rows.push((path, bytes));
-            }
-        }
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(rows)
-    };
-    let ordinary_before = ordinary_inventory()?;
-    ensure!(
-        ordinary_before.len() == 1,
-        "fixture did not retain the original's single standalone allowance"
-    );
-    let parent_path = Path::new(&destination.data_root)
-        .join(".quota-1.4/split-allocations")
-        .join(format!("f-{operation}.json"));
-    let scratch = parent_path
-        .parent()
-        .context("funding parent directory missing")?
-        .join(format!("funding-retire-{}", before.identity()?));
-    ensure!(
-        !scratch.try_exists()?,
-        "native fixture unexpectedly has retirement scratch"
-    );
+    ordinary.require_only_credit()?;
+
     let logical = Path::new(&destination.data_root)
         .join("collections-1.4")
         .join(&destination.collection);
@@ -949,137 +955,11 @@ pub(crate) async fn retire_completed_destination(
     .await?;
     let ControlResponse::CatalogSourceMutationDraft { draft } = response else {
         anyhow::bail!(
-            "completed split destination retirement review refused: {}",
+            "completed plain destination retirement review refused: {}",
             serde_json::to_string(&response)?
         );
     };
-    // A test-only OS share denial interrupts the REAL native final-parent unlink,
-    // not a fabricated completed funding row or a production fault environment.
-    #[cfg(windows)]
-    let interrupted_parent = if interrupt_retirement {
-        use std::os::windows::fs::OpenOptionsExt;
-        Some(
-            std::fs::OpenOptions::new()
-                .read(true)
-                .share_mode(1 | 2)
-                .open(
-                    Path::new(&destination.data_root)
-                        .join(".quota-1.4/split-allocations")
-                        .join(format!("f-{operation}.json")),
-                )?,
-        )
-    } else {
-        None
-    };
-    #[cfg(not(windows))]
-    ensure!(
-        !interrupt_retirement,
-        "OS share-denial regression is Windows-only"
-    );
     apply_policy(f, &draft).await?;
-    #[cfg(windows)]
-    if let Some(parent) = interrupted_parent {
-        // The destination is the sole funded child, so native cleanup unlinks
-        // its parent directly. No replacement scratch belongs to this branch.
-        stop_deletion_service(f, service).await?;
-        ensure!(
-            !ServiceRegistry::open_saved(&f.control)?.project_was_removed(destination.binding)?,
-            "share denial did not interrupt native disposal"
-        );
-        ensure!(service.is_none(), "owned native service was not reaped");
-        // OwnedProcess::drop drains this exact Job, waits for every captured
-        // descendant HANDLE and ActiveProcesses==0, then reaps the root child.
-        // Now force the owning cleanup attempt to finish synchronously: merely
-        // stopping a worker alone cannot prove the anchored unlink was denied.
-        let saved = ServiceRegistry::open_saved(&f.control)?;
-        let incarnation = saved.incarnation()?;
-        drop(saved);
-        let mut native = ServiceRegistry::open(&f.control, incarnation)?;
-        ensure!(
-            native
-                .pending_project_removals(None, 32)?
-                .contains(&destination),
-            "exact A retirement was not pending before synchronous retry"
-        );
-        let funding_before_denial = quota.observe_funding(operation)?;
-        ensure!(
-            funding_before_denial == before,
-            "native interruption changed full funding parent before denied retry"
-        );
-        let denial = native
-            .purge_removed_project_turn(destination.binding)
-            .err()
-            .context("no-DELETE HANDLE failed to deny actual native final-parent unlink")?;
-        let os = denial
-            .downcast_ref::<std::io::Error>()
-            .context("native metadata denial lost its typed OS error")?;
-        let expected_context = match os.raw_os_error() {
-            Some(32) => "NtCreateFile relative child: NTSTATUS 0xc0000043",
-            Some(5) => "NtCreateFile relative child: NTSTATUS 0xc0000022",
-            other => anyhow::bail!("unexpected native unlink OS error {other:?}: {denial:#}"),
-        };
-        ensure!(
-            denial
-                .chain()
-                .any(|cause| cause.to_string() == expected_context),
-            "denial was not the exact anchored final-parent unlink open: {denial:#}"
-        );
-        ensure!(
-            !native.project_was_removed(destination.binding)?
-                && native
-                    .pending_project_removals(None, 32)?
-                    .contains(&destination)
-                && native.catalog_split_status(operation)?.as_ref() == Some(complete)
-                && quota.observe_funding(operation)? == funding_before_denial
-                && !scratch.try_exists()?,
-            "denied native retry changed exact retirement/funding/terminal receipt or created replacement scratch"
-        );
-        drop(native);
-        drop(parent);
-        let interrupted = quota.observe_funding(operation)?;
-        ensure!(
-            interrupted == before && !scratch.try_exists()?,
-            "interruption prematurely released funded Current ownership"
-        );
-        let collection = airk_store::service::collection::Collection::existing(
-            Path::new(&original_registration.data_root),
-            &original_registration.root,
-            &original_registration.collection,
-        )?;
-        let store = collection.selected_store()?;
-        let writer = store.lock()?;
-        let mut grants = quota.current_grants(&writer)?;
-        let grant = grants
-            .iter_mut()
-            .find(|grant| grant.scope() == &_ordinary_scope)
-            .context("exact healthy original standalone Current grant not found")?;
-        let capacity = grant.capacity();
-        ensure!(capacity > 1, "real Current fixture lacks resize headroom");
-        grant.resize(&writer, capacity - 1)?;
-        ensure!(
-            quota
-                .current_grant(&writer, &_ordinary_scope)?
-                .context("resized grant missing")?
-                .capacity()
-                == capacity - 1
-                && ordinary_inventory()? != ordinary_before,
-            "ordinary Current resize did not persist real progress"
-        );
-        grant.resize(&writer, capacity)?;
-        drop(grants);
-        drop(writer);
-        drop(store);
-        drop(collection);
-        ensure!(
-            quota.observe_funding(operation)? == interrupted
-                && ordinary_inventory()? == ordinary_before
-                && !scratch.try_exists()?,
-            "ordinary B progress changed A funding lineage/revision or failed exact restoration"
-        );
-        *service = Some(f.start().await?);
-    }
-    // This is an explicit new grant review after restrictive native retirement;
-    // never silently renew the old Project authority or relax its errors.
     f.session = deletion_read_grant(f, 2, 2, 183).await?;
     let mut mcp = McpSession::start(f)?;
     let deadline = Instant::now() + Duration::from_secs(90);
@@ -1089,40 +969,36 @@ pub(crate) async fn retire_completed_destination(
         }
         ensure!(
             Instant::now() < deadline,
-            "acknowledged Current-owned destination cleanup did not settle"
+            "plain destination retirement did not settle"
         );
         ensure!(
             healthy_deletion_read(f, &mut mcp, 122).await? == token,
-            "terminal A disposal changed surviving B publication"
+            "plain destination retirement changed the surviving publication"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    ensure!(
-        matches!(fs::symlink_metadata(&parent_path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-            && !scratch.try_exists()?
-            && ordinary_inventory()? == ordinary_before,
-        "final funded parent was not removed or original ordinary Current credit changed"
-    );
+    require_no_split_funding_parent(&parent)?;
     let saved = ServiceRegistry::open_saved(&f.control)?
         .catalog_split_status(operation)?
-        .context("completed split receipt missing")?;
+        .context("completed plain split receipt missing")?;
     ensure!(
         saved == *complete,
-        "ordinary Current disposal changed the exact completed native receipt"
+        "plain destination retirement changed the exact completed split receipt"
     );
     ensure!(
-        !logical.exists(),
-        "terminal disposal recreated the missing destination"
+        !logical.try_exists()?,
+        "plain destination retirement recreated the missing storage"
     );
     f.assert_sources_unchanged()?;
     drop(mcp);
     stop_deletion_service(f, service).await?;
+    ordinary.require_only_credit()?;
+
     *service = Some(f.start().await?);
     let mut mcp = McpSession::start(f)?;
     ensure!(
         healthy_deletion_read(f, &mut mcp, 123).await? == token,
-        "surviving original failed after retired terminal destination restart"
+        "surviving original failed after plain destination retirement restart"
     );
     let worker = airk_cli::service_runtime::request(
         &f.control,
@@ -1133,11 +1009,12 @@ pub(crate) async fn retire_completed_destination(
     .await?;
     ensure!(
         matches!(worker, ControlResponse::Worker { identity: None, .. }),
-        "retired terminal destination worker restarted"
+        "retired plain destination worker restarted"
     );
     drop(mcp);
     stop_deletion_service(f, service).await?;
-    Ok(())
+    require_no_split_funding_parent(&parent)?;
+    ordinary.require_only_credit()
 }
 
 // Same-Project isolation: keep the unavailable index inside the reviewed union.

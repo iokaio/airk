@@ -481,15 +481,154 @@ fn stalled_native_diagnostics(f: &Fixture, snapshot: &SplitSnapshot) -> String {
     .to_string()
 }
 
+#[cfg(all(windows, feature = "local-inference"))]
+async fn interrupt_plain_funding_acknowledgment(
+    f: &Fixture,
+    operation: Incarnation,
+    service: OwnedProcess,
+    deadline: Instant,
+) -> Result<(OwnedProcess, u64)> {
+    use super::permanent_trim::deleted_source_recovery::{
+        require_no_split_funding_parent, split_funding_parent,
+    };
+    use airk_core::catalog_split::{
+        SplitRecoveryAction, SplitRecoveryOutcome, SplitRecoveryRequest,
+    };
+    use airk_store::quota::Quota;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let root = Path::new(&f.registrations[2].data_root);
+    let parent = split_funding_parent(root, operation);
+    let quota = Quota::open_service(root)?;
+    let mut held_parent = None;
+    let interrupted = loop {
+        let snapshot = state(f, operation).await?;
+        ensure!(
+            !matches!(snapshot.receipt.state, SplitRunState::NeedsAttention { .. })
+                && snapshot.receipt.cleanup_attention.is_none(),
+            "plain split failed before the acknowledgment boundary: {}",
+            serde_json::to_string(&snapshot)?
+        );
+        // Physical release has finished writing the funding receipt. The
+        // remaining terminal steps publish cutover, then acknowledge by unlink.
+        if held_parent.is_none() && snapshot.receipt.funding_release_receipts.len() == 1 {
+            ensure!(
+                snapshot.receipt.stage != SplitStage::Complete,
+                "missed the released parent before plain cutover"
+            );
+            let hold = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1 | 2)
+                .open(&parent)
+                .context("hold the exact released plain split parent against unlink")?;
+            let funding = quota.observe_funding(operation)?;
+            ensure!(
+                funding.complete && !funding.release_acknowledged && funding.children.is_empty(),
+                "released plain funding still has children or was already acknowledged"
+            );
+            held_parent = Some((hold, funding));
+        }
+        if let Some(finalization) = &snapshot.finalization
+            && let Some(attention) = &finalization.attention
+        {
+            ensure!(
+                held_parent.is_some()
+                    && snapshot.receipt.stage == SplitStage::Complete
+                    && finalization.progress == SplitFinalizationProgress::Acknowledging
+                    && finalization.funding_acknowledged.is_empty()
+                    && attention == "filesystem_error_32",
+                "plain cutover did not reach the held parent sharing refusal: stage={:?}, held={}, finalization={finalization:?}",
+                snapshot.receipt.stage,
+                held_parent.is_some()
+            );
+            break snapshot;
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "held plain funding acknowledgment did not reach typed attention: {}",
+            serde_json::to_string(&snapshot)?
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+
+    // Drain the private service job before releasing the handle. The actual
+    // quota owner now completes the physical step without updating the catalog,
+    // leaving the same durable gap as a stop between unlink and acknowledgment.
+    drop(service);
+    let (hold, funding) = held_parent.context("missing held split parent")?;
+    let registry = ServiceRegistry::open_saved(&f.control)?;
+    ensure!(
+        registry.catalog_split_status(operation)?.as_ref() == Some(&interrupted)
+            && quota.observe_funding(operation)? == funding,
+        "interruption changed the terminal split or the held funding parent"
+    );
+    drop(hold);
+    let permit = registry.catalog_split_funding_terminal(operation)?;
+    ensure!(
+        Quota::acknowledge_service_funding(root, operation, &permit)?,
+        "the original released parent did not settle exactly once"
+    );
+    require_no_split_funding_parent(&parent)?;
+    ensure!(
+        registry.catalog_split_status(operation)?.as_ref() == Some(&interrupted),
+        "physical parent settlement rewrote the saved catalog receipt"
+    );
+    drop(registry);
+
+    let service = f.start().await?;
+    let interrupted_revision = interrupted
+        .finalization
+        .as_ref()
+        .context("interrupted plain split lost finalization")?
+        .revision;
+    let request = SplitRecoveryRequest {
+        caller: interrupted.request.caller,
+        key: key(f, 133).await?,
+        operation_id: operation,
+        request_digest: interrupted.receipt.request_digest,
+        expected_receipt_digest: interrupted.receipt_digest,
+        expected_finalization_revision: Some(interrupted_revision),
+        action: SplitRecoveryAction::Resume,
+    };
+    let response = airk_cli::service_runtime::request(
+        &f.control,
+        ControlMethod::CatalogSplitRecover {
+            request: Box::new(request.clone()),
+        },
+    )
+    .await?;
+    let ControlResponse::CatalogSplitRecovered { receipt, .. } = response else {
+        anyhow::bail!(
+            "reopened plain split refused exact acknowledgment resume: {}",
+            serde_json::to_string(&response)?
+        );
+    };
+    let SplitRecoveryOutcome::FinalizationAccepted {
+        terminal_receipt_digest,
+        finalization_revision,
+        ..
+    } = receipt.outcome
+    else {
+        anyhow::bail!("reopened plain split did not accept exact finalization");
+    };
+    ensure!(
+        receipt.request == request
+            && terminal_receipt_digest == interrupted.receipt_digest
+            && finalization_revision == interrupted_revision + 1,
+        "reopened plain split changed its committed cutover or resumed more than once"
+    );
+    Ok((service, finalization_revision))
+}
+
 async fn terminal(
     f: &Fixture,
     operation: Incarnation,
     canceled: bool,
     capture: &mut Option<metrics::Capture>,
     service: &mut OwnedProcess,
+    deadline: Instant,
 ) -> Result<SplitSnapshot> {
     let mut pause_checked_witness = None;
-    let deadline = Instant::now() + Duration::from_secs(180);
     loop {
         let snapshot = state(f, operation).await?;
         if let Some(witness) =
@@ -757,14 +896,14 @@ async fn split_semantic_ready_destination_has_real_paid_vectors_and_complete_tra
 }
 #[cfg(feature = "local-inference")]
 #[tokio::test]
-async fn post_p14_completed_shared_root_current_owned_destination_can_retire_without_changing_original()
+async fn post_p14_completed_plain_shared_root_destination_retires_without_changing_original()
 -> Result<()> {
     provider_cutover_with_retirement(true, false, false).await
 }
 #[cfg(all(windows, feature = "local-inference"))]
 #[tokio::test]
-async fn post_p14_interrupted_final_funding_retirement_preserves_ordinary_current_progress()
--> Result<()> {
+async fn post_p14_interrupted_plain_funding_acknowledgment_settles_once_after_reopen() -> Result<()>
+{
     provider_cutover_with_retirement(true, true, false).await
 }
 #[cfg(feature = "local-inference")]
@@ -774,13 +913,18 @@ async fn provider_cutover(require_semantic_ready: bool) -> Result<()> {
 #[cfg(feature = "local-inference")]
 async fn provider_cutover_with_retirement(
     shared: bool,
-    interrupt_retirement: bool,
+    interrupt_acknowledgment: bool,
     require_semantic_ready: bool,
 ) -> Result<()> {
     let mut f = Fixture::with_inference()?;
     f.session.project_ids = vec![f.projects[2]];
     f.session.index_ids = Some(vec![f.indexes[2]]);
     let registration = f.registrations[2].clone();
+    let ordinary_credit = shared
+        .then(|| {
+            super::permanent_trim::deleted_source_recovery::SharedSplitCredit::retain(&registration)
+        })
+        .transpose()?;
     airk_kernel::Kernel::open_service_collection(
         &registration.root,
         Some(registration.data_root.clone().into()),
@@ -903,7 +1047,39 @@ async fn provider_cutover_with_retirement(
         observer.destination(&f, &reviewed)?;
     }
     let operation = accept(&f, &reviewed).await?;
-    let complete = terminal(&f, operation, false, &mut capture, &mut _service).await?;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    #[cfg(windows)]
+    let resumed_revision = if interrupt_acknowledgment {
+        let (reopened, revision) =
+            interrupt_plain_funding_acknowledgment(&f, operation, _service, deadline).await?;
+        _service = reopened;
+        Some(revision)
+    } else {
+        None
+    };
+    #[cfg(not(windows))]
+    ensure!(
+        !interrupt_acknowledgment,
+        "parent-unlink interruption requires Windows"
+    );
+    let complete = terminal(&f, operation, false, &mut capture, &mut _service, deadline).await?;
+    #[cfg(windows)]
+    if let Some(revision) = resumed_revision {
+        let finalization = complete
+            .finalization
+            .as_ref()
+            .context("reopened plain split has no finalization proof")?;
+        ensure!(
+            finalization.revision == revision + 2
+                && finalization.funding_acknowledged.len() == 1
+                && finalization
+                    .funding_acknowledged
+                    .iter()
+                    .copied()
+                    .eq(complete.receipt.funding_release_receipts.values().copied()),
+            "reopened plain split did not record one exact acknowledgment and completion"
+        );
+    }
     ensure!(
         ServiceRegistry::open_saved(&f.control)?
             .get(f.registrations[2].binding)?
@@ -1062,8 +1238,32 @@ async fn provider_cutover_with_retirement(
                 == if shared { 1 } else { 2 },
         "actual native roots were not acknowledged"
     );
-    // Old client authority is never renewed across restrictive original cutover.
-    if let Some(old_reply) = old_authority_reply(old.as_ref(), "airk_search", &vector).await? {
+    // A restarted owner has no old window to renew. Without a restart the
+    // restrictive cutover revokes the old selection on the same owner.
+    if interrupt_acknowledgment {
+        let response = airk_cli::service_runtime::request(
+            &f.control,
+            ControlMethod::ToolsCall {
+                tool: "airk_search".into(),
+                selection: old_window.tool_selection(),
+                arguments: vector
+                    .as_object()
+                    .context("split search arguments")?
+                    .clone(),
+                response_mode: airk_core::service::ToolResponseMode::Full,
+                usage_client: airk_core::usage::ClientFamily::Unknown,
+                read_attempt: None,
+            },
+        )
+        .await?;
+        ensure!(
+            matches!(&response, ControlResponse::Failure { code } if code == "window_unknown"),
+            "reopened split owner accepted an old window or returned a different refusal: {}",
+            serde_json::to_string(&response)?
+        );
+    } else if let Some(old_reply) =
+        old_authority_reply(old.as_ref(), "airk_search", &vector).await?
+    {
         scope_refusal(&old_reply, &old_window)?;
     }
     old.close();
@@ -1316,13 +1516,13 @@ async fn provider_cutover_with_retirement(
     if let Some(observer) = capture.take() {
         observer.finish(&f, &mut _service, &complete).await?;
     }
-    if shared {
+    if let Some(ordinary_credit) = ordinary_credit {
         let mut service = Some(_service);
         super::permanent_trim::deleted_source_recovery::retire_completed_destination(
             &mut f,
             &mut service,
             &complete,
-            interrupt_retirement,
+            &ordinary_credit,
         )
         .await?;
     }
@@ -1423,7 +1623,15 @@ async fn split_actual_service_cancel_has_exact_receipt_without_affecting_healthy
         "cancel did not retain accepted cleanup"
     );
     drop(held_destination);
-    let completed_cancel = terminal(&f, operation, true, &mut capture, &mut _service).await?;
+    let completed_cancel = terminal(
+        &f,
+        operation,
+        true,
+        &mut capture,
+        &mut _service,
+        Instant::now() + Duration::from_secs(180),
+    )
+    .await?;
     let response = airk_cli::service_runtime::request(
         &f.control,
         ControlMethod::CatalogSplitRecoveryReceipt {

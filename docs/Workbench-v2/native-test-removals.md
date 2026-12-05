@@ -172,3 +172,14 @@ revision, another retained artifact, and both originals.
 | `native_owner_fresh_process_rechecks_damage_behind_cursor_after_dual_write_failure` | Reopened a failed Merkle owner session and rechecked the prior damage behind its cursor. The plain reader refuses native owner admission under `7eba5dc1a`. The replacement preserves the damage refusal through strict reads. |
 | `native_owner_second_process_death_rechecks_required_first_page_in_third_epoch` | Resumed the Merkle fast path's recovery cursor after two process deaths. The plain reader has no such owner session after `7eba5dc1a`. |
 | `native_owner_healthy_clean_process_reopen_does_not_consume_exceptional_audit` | Reopened a Clean Merkle owner session while preserving its exceptional audit. The plain reader never installs that Clean owner under `7eba5dc1a`. |
+
+Plain split settlement measures retained growth without a funded Current
+journal child under `39231d519`. The release removes a funding parent with
+no children after acknowledgment. The replacement coverage still drives
+native cutover and retirement while checking the original's exact ordinary
+credit. [Store split contract](../../crates/airk-store/src/service/registry/catalog/split/CONTRACT.md)
+
+| Replaced test | Retired behavior and replacement |
+| --- | --- |
+| `post_p14_completed_shared_root_current_owned_destination_can_retire_without_changing_original` | `39231d519` removed the separate funded journal child for a plain split. The new shared-root case checks live cutover, immediate parent settlement, ordinary credit and native destination retirement. |
+| `post_p14_interrupted_final_funding_retirement_preserves_ordinary_current_progress` | `39231d519` retired the separate Current child that the test expected to outlive plain cutover. Its replacement interrupts actual parent acknowledgment after cutover, reopens across the durable gap after physical settlement, and verifies one exact acknowledgment with the original credit intact. |
