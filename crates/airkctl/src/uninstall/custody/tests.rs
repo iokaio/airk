@@ -107,8 +107,7 @@ fn missing_legacy_receipt_or_foreign_i4_operation_refuses_handoff() {
     assert!(inno(&f.program, &image(&f), |_, _| Ok(())).is_err());
 }
 
-#[test]
-fn retained_runtime_keeps_approved_dependencies_and_excludes_foreign_files() {
+fn recovery_fixture() -> (Fixture, serde_json::Map<String, serde_json::Value>) {
     let mut f = fixture();
     let mut files = serde_json::Map::new();
     for (role, bytes) in [
@@ -139,21 +138,23 @@ fn retained_runtime_keeps_approved_dependencies_and_excludes_foreign_files() {
             json!({"sha256":hash(bytes),"bytes":bytes.len()}),
         );
     }
-    let dependency = b"inert native dependency";
-    let parent = f.program.join("lib");
-    airk_ipc::endpoint::prepare_root(&parent).unwrap();
-    write(&parent, "dependency.bin", dependency);
-    files.insert(
-        "lib/dependency.bin".into(),
-        json!({"sha256":hash(dependency),"bytes":dependency.len()}),
-    );
-    write(&f.program, "foreign.txt", b"unowned file remains");
     f.verified.pointer.record_sha256 = hash(&canonical(&f.verified.record));
+    (f, files)
+}
+
+fn retain_fixture(f: &Fixture, files: serde_json::Map<String, serde_json::Value>) -> PathBuf {
     let bytes = serde_json::to_vec(&json!({"schema":"airk-service-payload/1", "version":f.verified.record.version,
         "channel":f.verified.record.channel,"target":f.verified.record.target,
         "executables":{"airkctl":f.verified.record.executables.airkctl.path,"airk":f.verified.record.executables.airk.path},
         "files":files,"admin_assets":f.verified.record.admin_assets,"signing":f.verified.record.signing})).unwrap();
-    write(&f.program, INVENTORY_FILE, &bytes);
+    airk_ipc::private_record::write_private(
+        &f.program,
+        INVENTORY_FILE,
+        &bytes,
+        MAX_INVENTORY_BYTES,
+        true,
+    )
+    .unwrap();
     let (raw, inventory) = super::inventory(&f.program, &f.verified).unwrap();
     let folder = f
         ._owner
@@ -169,11 +170,40 @@ fn retained_runtime_keeps_approved_dependencies_and_excludes_foreign_files() {
         &raw,
         &inventory,
         |_, images| {
-            assert_eq!(images.len(), 2);
+            assert_eq!(
+                images,
+                [
+                    folder
+                        .join("recovery-program")
+                        .join(&f.verified.record.executables.airkctl.path)
+                        .as_path(),
+                    folder
+                        .join("recovery-program")
+                        .join(&f.verified.record.executables.airk.path)
+                        .as_path(),
+                ]
+            );
             Ok(())
         },
     )
     .unwrap();
+    assert_eq!(std::fs::read(folder.join(INVENTORY_FILE)).unwrap(), bytes);
+    recovery
+}
+
+#[test]
+fn retained_runtime_keeps_approved_dependencies_and_excludes_foreign_files() {
+    let (f, mut files) = recovery_fixture();
+    let dependency = b"inert native dependency";
+    let parent = f.program.join("lib");
+    airk_ipc::endpoint::prepare_root(&parent).unwrap();
+    write(&parent, "dependency.bin", dependency);
+    files.insert(
+        "lib/dependency.bin".into(),
+        json!({"sha256":hash(dependency),"bytes":dependency.len()}),
+    );
+    write(&f.program, "foreign.txt", b"unowned file remains");
+    let recovery = retain_fixture(&f, files);
     assert_eq!(
         std::fs::read(recovery.join("lib/dependency.bin")).unwrap(),
         dependency
@@ -183,5 +213,95 @@ fn retained_runtime_keeps_approved_dependencies_and_excludes_foreign_files() {
         std::fs::read(f.program.join("foreign.txt")).unwrap(),
         b"unowned file remains"
     );
-    assert_eq!(std::fs::read(folder.join(INVENTORY_FILE)).unwrap(), bytes);
+}
+
+#[test]
+fn distinct_recovery_directories_sync_deepest_first_with_root_last() {
+    let files = [
+        "root-file",
+        "lib/a",
+        "lib/nested/a",
+        "lib/nested/b",
+        "lib/nested/deeper/c",
+        "bin/airk",
+        "models/section/data",
+    ];
+    assert_eq!(
+        recovery_sync_order(files.into_iter()),
+        [
+            "lib/nested/deeper",
+            "models/section",
+            "lib/nested",
+            "models",
+            "lib",
+            "bin",
+            ""
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn recovery_retains_many_files_under_a_low_descriptor_limit() {
+    const CHILD: &str = "AIRK_TEST_UNINSTALL_CUSTODY_LIMIT_CHILD";
+    const COMPLETED: &str = "bounded recovery copy completed";
+    if std::env::var_os(CHILD).is_none() {
+        let case = format!(
+            "{}::recovery_retains_many_files_under_a_low_descriptor_limit",
+            module_path!().split_once("::").unwrap().1,
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &case, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains(COMPLETED),
+            "child status {}\n{}\n{}",
+            output.status,
+            stdout,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    // This test re-executes itself so the process-wide limit change is isolated.
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: limit is valid writable storage for getrlimit's output.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+        0
+    );
+    limit.rlim_cur = limit.rlim_cur.min(128);
+    // SAFETY: limit is initialized and no field raises the inherited limit.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+
+    let (f, mut files) = recovery_fixture();
+    let payload = b"tracked recovery data";
+    let entry = json!({"sha256":hash(payload),"bytes":payload.len()});
+    for group in 0..300 {
+        let directory = format!("lib/group-{group}/shared");
+        let parent = f.program.join(&directory);
+        airk_ipc::endpoint::prepare_root(&parent).unwrap();
+        for index in 0..4 {
+            let name = format!("file-{index}.bin");
+            write(&parent, &name, payload);
+            files.insert(format!("{directory}/{name}"), entry.clone());
+        }
+    }
+    assert_eq!(files.len(), 1202);
+    let approved: Vec<_> = files.keys().cloned().collect();
+    let recovery = retain_fixture(&f, files);
+    for relative in approved {
+        assert!(recovery.join(relative).is_file());
+    }
+    assert_eq!(
+        std::fs::read(recovery.join("lib/group-299/shared/file-3.bin")).unwrap(),
+        payload
+    );
+    println!("{COMPLETED} at soft limit {}", limit.rlim_cur);
 }

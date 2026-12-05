@@ -9,6 +9,8 @@ use airk_core::install_record::{
 };
 use airk_process::directory::OpenedDirectory;
 use std::{
+    cmp::Reverse,
+    collections::BTreeSet,
     fs::{File, OpenOptions},
     io::Read,
 };
@@ -56,13 +58,19 @@ pub(super) fn inventory(
     Ok((bytes, inventory))
 }
 
-fn private_parent(root: &OpenedDirectory, relative: &str) -> Result<OpenedDirectory, ErrorLine> {
+fn private_parent(
+    root: &OpenedDirectory,
+    directory: &str,
+    create_missing: bool,
+) -> Result<OpenedDirectory, ErrorLine> {
     let mut parent = root.clone();
-    let parts = relative.split('/').collect::<Vec<_>>();
-    for part in &parts[..parts.len() - 1] {
+    if directory.is_empty() {
+        return Ok(parent);
+    }
+    for part in directory.split('/') {
         parent = match parent.open_child(std::ffi::OsStr::new(part)) {
             Ok(child) => child,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if create_missing && error.kind() == std::io::ErrorKind::NotFound => {
                 airk_ipc::endpoint::create_root_at(&parent, std::ffi::OsStr::new(part))
                     .map_err(|error| failed(format!("recovery parent: {error:#}")))?
             }
@@ -72,6 +80,20 @@ fn private_parent(root: &OpenedDirectory, relative: &str) -> Result<OpenedDirect
             .map_err(|error| failed(format!("recovery parent: {error:#}")))?;
     }
     Ok(parent)
+}
+
+fn recovery_sync_order<'a>(files: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut directories = BTreeSet::new();
+    for mut relative in files {
+        while let Some((parent, _)) = relative.rsplit_once('/') {
+            directories.insert(parent);
+            relative = parent;
+        }
+    }
+    let mut directories: Vec<_> = directories.into_iter().rev().collect();
+    directories.sort_by_cached_key(|parent| Reverse(parent.matches('/').count()));
+    directories.push("");
+    directories
 }
 
 pub(super) fn retain(
@@ -90,18 +112,13 @@ pub(super) fn retain(
             .map_err(|error| failed(format!("recovery runtime: {error:#}")))?;
     let source_root = OpenedDirectory::open(program)
         .map_err(|error| failed(format!("source program root: {error}")))?;
-    let mut parents = vec![recovery_pin.clone()];
     for (relative, expected) in &inventory.files {
         let source = program.join(relative);
         airk_ipc::private_record::require_regular_unlinked(&source)
             .map_err(|error| failed(format!("{}: {error:#}", source.display())))?;
-        let parent = private_parent(&recovery_pin, relative)?;
-        let destination_leaf = std::ffi::OsStr::new(
-            relative
-                .rsplit('/')
-                .next()
-                .ok_or_else(|| failed("payload leaf missing"))?,
-        );
+        let (directory, filename) = relative.rsplit_once('/').unwrap_or(("", relative));
+        let parent = private_parent(&recovery_pin, directory, true)?;
+        let destination_leaf = std::ffi::OsStr::new(filename);
         let mut output = airk_ipc::endpoint::create_private_file_at(&parent, destination_leaf)
             .map_err(|error| failed(format!("recovery file: {error:#}")))?;
         let mut source_parent = source_root.clone();
@@ -167,7 +184,6 @@ pub(super) fn retain(
                 "{relative} changed while retaining recovery payload"
             )));
         }
-        parents.push(parent);
     }
     airk_ipc::private_record::write_private_at(
         &folder_pin,
@@ -177,8 +193,10 @@ pub(super) fn retain(
         false,
     )
     .map_err(|error| failed(format!("recovery inventory: {error:#}")))?;
-    for parent in parents.iter().rev() {
-        parent
+    // Flush the existing private directories from the leaves to the root.
+    // Each walk drops its handles before the next, even for large payloads.
+    for directory in recovery_sync_order(inventory.files.keys().map(String::as_str)) {
+        private_parent(&recovery_pin, directory, false)?
             .sync_all()
             .map_err(|error| failed(format!("sync recovery directory: {error}")))?;
     }

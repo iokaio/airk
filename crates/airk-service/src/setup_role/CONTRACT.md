@@ -168,7 +168,10 @@ Installer::Portable uses native program cleanup on Windows too. It never
 delegates to Inno or consumes PATH, login or trust integration ownership merely
 from portable locations. Its retained external recovery runtime includes the
 full approved payload inventory/bundle, so removing tracked program files does
-not erase the setup executable's dependencies or original request.
+not erase the setup executable's dependencies or original request. The CLI
+syncs the recovery directories deepest first, with the recovery root last. It
+opens and checks one private directory chain at a time so descriptor use scales
+with directory depth.
 
 ### Recovery from failed or abandoned installs (decision 15 Nov 2026)
 
