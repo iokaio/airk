@@ -5,16 +5,13 @@ use airk_core::{
     install_record::{
         AdminAssets, Contracts, Executable, Executables, InstallPointer, InstallRecord,
         InstalledBy, Installer, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES, POINTER_SCHEMA,
-        RECORD_FILE, RECORD_SCHEMA, Signing, canonical,
+        PORTABLE_RUNTIME_DIR, RECORD_FILE, RECORD_SCHEMA, Signing, WINDOWS_PORTABLE_EXECUTABLES,
+        canonical,
     },
     service::{ControlMethod, ControlResponse},
     workbench_scoring::{GTE_INSTALL_DIR, GteCatalog},
 };
-use airk_ipc::{
-    endpoint,
-    install_reader::{I4_FIXTURE_CLIENT_IMAGE, I4_FIXTURE_SERVICE_IMAGE},
-    private_record,
-};
+use airk_ipc::{endpoint, private_record};
 use airk_process::{
     child_job::{AtomicJobChild, ChildJob},
     directory::OpenedDirectory,
@@ -90,8 +87,6 @@ impl I4Fixture {
         endpoint::create_root(&root)?;
         for relative in [
             "program",
-            "program/service",
-            "program/bin",
             "state",
             "data",
             "cache",
@@ -102,8 +97,10 @@ impl I4Fixture {
             endpoint::create_root(&root.join(relative))?;
         }
         let program = root.join("program");
-        let airk = program.join(I4_FIXTURE_SERVICE_IMAGE);
-        let paired = program.join(I4_FIXTURE_CLIENT_IMAGE);
+        endpoint::create_root(&program.join(PORTABLE_RUNTIME_DIR))?;
+        let (service_image, client_image) = WINDOWS_PORTABLE_EXECUTABLES;
+        let airk = program.join(service_image);
+        let paired = program.join(client_image);
         for (source, destination) in [(service, &airk), (airkctl, &paired)] {
             let input = fs::OpenOptions::new()
                 .read(true)
@@ -134,7 +131,7 @@ impl I4Fixture {
                 sha256: airk_cli::runtime_pair::digest_file(path)?.parse()?,
             })
         };
-        let main = executable(&airk, I4_FIXTURE_SERVICE_IMAGE)?;
+        let main = executable(&airk, service_image)?;
         let image_hash = main.sha256;
         let location = |name: &str| -> Result<String> {
             root.join(name)
@@ -159,7 +156,7 @@ impl I4Fixture {
                 state: "airk-state/1".into(),
             },
             executables: Executables {
-                airkctl: executable(&paired, I4_FIXTURE_CLIENT_IMAGE)?,
+                airkctl: executable(&paired, client_image)?,
                 airk: main,
             },
             admin_assets: AdminAssets {
@@ -179,8 +176,7 @@ impl I4Fixture {
             },
             installed_by: InstalledBy {
                 operation_id: install_id,
-                // Use the production Windows image layout with the fixture signing marker.
-                installer: Installer::Inno,
+                installer: Installer::Portable,
                 installed_unix_ms: 1,
             },
         };
@@ -224,7 +220,9 @@ impl I4Fixture {
             image_hash,
             git_owner: None,
         };
-        if let Some(source) = std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD") {
+        if let Some(source) =
+            std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").filter(|value| !value.is_empty())
+        {
             fixture.stage_gte_model(Path::new(&source))?;
         }
         Ok(fixture)
@@ -316,8 +314,13 @@ impl I4Fixture {
             let selected = InstallPointer::decode(&bytes).expect("decode private fixture pointer");
             assert_eq!(Path::new(&selected.program), root.join("program"));
             let observed = read(&pointer, |signing, images| {
-                airk_ipc::install_reader::verify_i4_fixture_images(&root, signing, images)
-                    .map_err(|error| ("installation_unverified".into(), error.to_string()))
+                let verify = || {
+                    let runtime = root.join("program").join(PORTABLE_RUNTIME_DIR);
+                    endpoint::require_existing_root(&runtime)?;
+                    let _runtime = OpenedDirectory::open(&runtime)?;
+                    airk_ipc::install_reader::verify_i4_fixture_images(&root, signing, images)
+                };
+                verify().map_err(|error| ("installation_unverified".into(), error.to_string()))
             });
             if let Discovery::Verified(installed) = &observed {
                 assert_eq!(Path::new(&installed.record.locations.state), control);

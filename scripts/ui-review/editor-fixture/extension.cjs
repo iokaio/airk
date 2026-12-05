@@ -25,7 +25,7 @@ exports.activate = async context => {
   const sha256 = await digest(image);
   if (recording) {
     const control = fs.realpathSync(process.env.AIRK_TEST_UI_EDITOR_CONTROL);
-    const installed = fs.realpathSync(path.join(control, '../program/bin/airk.exe'));
+    const installed = fs.realpathSync(path.join(control, '../program/runtime/airk.exe'));
     assert.equal(path.relative(installed, image), '');
     const source = fs.realpathSync(process.env.AIRK_TEST_UI_EDITOR_OWNER_SOURCE);
     assert.equal(path.relative(deps, path.dirname(source)), '');

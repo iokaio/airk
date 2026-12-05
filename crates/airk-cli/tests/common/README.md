@@ -4,7 +4,9 @@ Enable `airk-cli/test-i4-fixture` in a Windows debug build. The helper in
 `i4_fixture.rs` accepts the test's approved temporary parent and an explicit
 local `airk` companion. `I4Fixture::prepare` copies the images and writes
 the canonical I4 record and pointer in a fresh owner-only layout. The program
-tree contains `service/airksvc.exe` and `bin/airk.exe`. For a capture that
+tree contains `runtime/airksvc.exe` and `runtime/airk.exe`. Its Portable
+record and disposable signing marker go through the Windows debug I4
+fixture admission. For a capture that
 exercises scoring, set `AIRK_TEST_I4_GTE_PAYLOAD` to the absolute path of a
 private verified cache. The fixture copies the six catalog files and verifies
 their lengths and SHA-256 fingerprints under

@@ -2,12 +2,10 @@
 //! Admission for a disposable Windows I4 record in a test-feature debug image.
 use airk_core::install_record::{
     InstallPointer, InstallRecord, Installer, Locations, MAX_POINTER_BYTES, MAX_RECORD_BYTES,
-    RECORD_FILE,
+    PORTABLE_RUNTIME_DIR, RECORD_FILE, WINDOWS_PORTABLE_EXECUTABLES,
 };
-use airk_ipc::{
-    endpoint::{require_existing_root, require_private_metadata_handle},
-    install_reader::{I4_FIXTURE_CLIENT_IMAGE, I4_FIXTURE_SERVICE_IMAGE},
-};
+use airk_ipc::endpoint::{require_existing_root, require_private_metadata_handle};
+use airk_process::directory::OpenedDirectory;
 use anyhow::{Result, ensure};
 use std::{
     fs::{File, OpenOptions},
@@ -71,11 +69,11 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
     let pointer_folder = root.join("install-pointer");
     let program = root.join("program");
     let state = root.join("state");
+    let runtime = program.join(PORTABLE_RUNTIME_DIR);
     for path in [
         pointer_folder.clone(),
         program.clone(),
-        program.join("bin"),
-        program.join("service"),
+        runtime.clone(),
         state.clone(),
         root.join("data"),
         root.join("cache"),
@@ -83,6 +81,7 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
     ] {
         require_existing_root(&path)?;
     }
+    let _runtime = OpenedDirectory::open(&runtime)?;
     require_existing_root(control)?;
     ensure!(
         control.canonicalize()? == state.canonicalize()?,
@@ -106,19 +105,20 @@ fn validate_installation(root: &Path, control: &Path) -> Result<([File; 2], Loca
         cache,
         logs,
     } = &record.locations;
+    let (service_image, client_image) = WINDOWS_PORTABLE_EXECUTABLES;
     ensure!(
         Path::new(recorded_program) == program
             && Path::new(data) == root.join("data")
             && Path::new(recorded_state) == state
             && Path::new(cache) == root.join("cache")
             && Path::new(logs) == root.join("logs")
-            && record.installed_by.installer == Installer::Inno
-            && record.executables.airk.path == I4_FIXTURE_SERVICE_IMAGE
-            && record.executables.airkctl.path == I4_FIXTURE_CLIENT_IMAGE,
+            && record.installed_by.installer == Installer::Portable
+            && record.executables.airk.path == service_image
+            && record.executables.airkctl.path == client_image,
         "I4 fixture record escapes its disposable layout"
     );
-    let airk = program.join(I4_FIXTURE_SERVICE_IMAGE);
-    let airkctl = program.join(I4_FIXTURE_CLIENT_IMAGE);
+    let airk = program.join(service_image);
+    let airkctl = program.join(client_image);
     ensure!(
         std::env::current_exe()?.canonicalize()? == airk.canonicalize()?,
         "I4 fixture must launch its own service image"

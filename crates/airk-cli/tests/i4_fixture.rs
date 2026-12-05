@@ -193,10 +193,9 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
 #[cfg(all(
     debug_assertions,
     feature = "test-i4-fixture",
-    feature = "local-inference"
+    feature = "gte-model-tests"
 ))]
 #[test]
-#[ignore = "requires the verified I4 gte model cache"]
 fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Result<()> {
     use airk_core::{
         identity::Incarnation,
@@ -219,9 +218,12 @@ fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Re
     let owned = fixture.root.parent().unwrap().to_path_buf();
     assert_eq!(
         fixture.airk,
-        fixture.root.join("program/service/airksvc.exe")
+        fixture.root.join("program/runtime/airksvc.exe")
     );
-    assert_eq!(fixture.airkctl, fixture.root.join("program/bin/airk.exe"));
+    assert_eq!(
+        fixture.airkctl,
+        fixture.root.join("program/runtime/airk.exe")
+    );
     let service = fixture.start()?;
     let ids = [
         Incarnation::from_bytes([81; 16]),
