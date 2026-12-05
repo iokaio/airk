@@ -16,14 +16,14 @@ use std::{
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-pub(in crate::service_runtime) struct Owner {
+pub(in crate::service_runtime) struct Owner<T = Resident> {
     lane: Arc<Semaphore>,
     admission: Arc<Semaphore>,
-    custody: Arc<Mutex<Custody<Resident>>>,
+    custody: Arc<Mutex<Custody<T>>>,
     closing: CancellationToken,
 }
 
-impl Default for Owner {
+impl<T> Default for Owner<T> {
     fn default() -> Self {
         Self {
             lane: Arc::new(Semaphore::new(1)),
@@ -105,24 +105,22 @@ pub(super) struct Job {
     pub inputs: Vec<String>,
 }
 
+pub(super) trait ScoreJob<T>: Send + 'static {
+    fn admission(&self) -> (Instant, GteRoute, CancellationToken);
+    fn settings_current(&self) -> bool;
+    fn check_live(&self, context: &ReadAttemptContext) -> Result<(), ReadRefusal>;
+    fn attempt(
+        &self,
+        route: GteRoute,
+        model: &mut Option<(GteRoute, T)>,
+        options: &RunOptions,
+        context: &ReadAttemptContext,
+        deadline: Instant,
+        verified: &mut bool,
+    ) -> Result<Score, ReadRefusal>;
+}
+
 impl Job {
-    fn settings_current(&self) -> bool {
-        !self.ticket.is_cancelled() && super::settings_match(&self.expected_revision, self.purpose)
-    }
-
-    fn check_live(&self, context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
-        if !self.settings_current() {
-            return Err(ReadRefusal::ConfigurationChanged);
-        }
-        context.check_delivery_live().map_err(|error| {
-            if error.kind() == std::io::ErrorKind::TimedOut {
-                ReadRefusal::TimedOut
-            } else {
-                ReadRefusal::ConfigurationChanged
-            }
-        })
-    }
-
     fn open(
         &self,
         route: GteRoute,
@@ -148,6 +146,29 @@ impl Job {
             return Err(ReadRefusal::TimedOut);
         }
         Resident::open(bundle, route, &state.control_root, options, deadline)
+    }
+}
+
+impl ScoreJob<Resident> for Job {
+    fn admission(&self) -> (Instant, GteRoute, CancellationToken) {
+        (self.started, self.route, self.ticket.clone())
+    }
+
+    fn settings_current(&self) -> bool {
+        !self.ticket.is_cancelled() && super::settings_match(&self.expected_revision, self.purpose)
+    }
+
+    fn check_live(&self, context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+        if !self.settings_current() {
+            return Err(ReadRefusal::ConfigurationChanged);
+        }
+        context.check_delivery_live().map_err(|error| {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                ReadRefusal::TimedOut
+            } else {
+                ReadRefusal::ConfigurationChanged
+            }
+        })
     }
 
     fn attempt(
@@ -240,8 +261,8 @@ pub(super) struct Score {
     pub(super) logits: Vec<f32>,
 }
 
-impl Owner {
-    fn custody(&self) -> std::sync::MutexGuard<'_, Custody<Resident>> {
+impl<T: Send + 'static> Owner<T> {
+    fn custody(&self) -> std::sync::MutexGuard<'_, Custody<T>> {
         self.custody
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -298,7 +319,7 @@ impl Owner {
 
     pub(super) async fn score(
         &self,
-        job: Job,
+        job: impl ScoreJob<T>,
         context: &ReadAttemptContext,
     ) -> Result<Score, ReadRefusal> {
         let admitted = self
@@ -306,10 +327,10 @@ impl Owner {
             .clone()
             .try_acquire_owned()
             .map_err(|_| ReadRefusal::Busy)?;
-        let ticket = job.ticket.clone();
+        let (started, requested, ticket) = job.admission();
         let warm_deadline = context
             .deadline()
-            .min(job.started + Duration::from_millis(GTE_WARM_MS));
+            .min(started + Duration::from_millis(GTE_WARM_MS));
         let lane = tokio::select! {
             biased;
             () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
@@ -324,8 +345,11 @@ impl Owner {
             let preferred = if state.observation.gpu_refusal.is_some() {
                 GteRoute::Cpu
             } else {
-                job.route
+                requested
             };
+            if state.observation.active_route != Some(preferred) {
+                state.observation.active_route = None;
+            }
             (preferred, state.idle.take())
         };
         let warm = model.as_ref().is_some_and(|(route, _)| *route == preferred);
@@ -334,17 +358,17 @@ impl Owner {
         } else {
             context
                 .deadline()
-                .min(job.started + Duration::from_millis(GTE_COLD_MS))
+                .min(started + Duration::from_millis(GTE_COLD_MS))
         };
         let options = Arc::new(RunOptions::new().map_err(|_| ReadRefusal::Runtime)?);
         let _stop = StopOnDrop(options.clone());
         let custody = self.custody.clone();
         let native_context = context.clone();
+        let worker_ticket = ticket.clone();
         let mut task = tokio::task::spawn_blocking(move || {
             let _lane = lane;
             let _admitted = admitted;
             let mut verified = model.is_some();
-            let mut gpu_refusal = None;
             let output = job.attempt(
                 preferred,
                 &mut model,
@@ -362,7 +386,14 @@ impl Owner {
                     | ReadRefusal::SharedBudgetUnavailable
                     | ReadRefusal::Runtime),
                 ) if preferred != GteRoute::Cpu => {
-                    gpu_refusal = Some(reason);
+                    {
+                        let mut custody = custody.lock().map_err(|_| ReadRefusal::Runtime)?;
+                        if worker_ticket.is_cancelled() {
+                            return Err(ReadRefusal::ConfigurationChanged);
+                        }
+                        custody.observation.active_route = None;
+                        custody.observation.gpu_refusal = Some(reason);
+                    }
                     drop(model.take());
                     job.attempt(
                         GteRoute::Cpu,
@@ -380,11 +411,8 @@ impl Owner {
                 return Err(ReadRefusal::ConfigurationChanged);
             }
             let mut custody = custody.lock().map_err(|_| ReadRefusal::Runtime)?;
-            if job.ticket.is_cancelled() {
+            if worker_ticket.is_cancelled() {
                 return Err(ReadRefusal::ConfigurationChanged);
-            }
-            if let Some(reason) = gpu_refusal {
-                custody.observation.gpu_refusal = Some(reason);
             }
             if verified {
                 custody.observation.verified = true;
@@ -397,7 +425,7 @@ impl Owner {
             } else if matches!(output, Err(ReadRefusal::Runtime)) && Instant::now() < deadline {
                 drop(model.take());
             }
-            custody.park(&job.ticket, &mut model)?;
+            custody.park(&worker_ticket, &mut model)?;
             output.and_then(|score| {
                 job.check_live(&native_context)?;
                 Ok(score)
@@ -418,6 +446,109 @@ impl Owner {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct FallbackJob {
+        ticket: CancellationToken,
+        started: Instant,
+        refusal: ReadRefusal,
+        cpu_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        release_cpu: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl ScoreJob<()> for FallbackJob {
+        fn admission(&self) -> (Instant, GteRoute, CancellationToken) {
+            (self.started, GteRoute::Cuda, self.ticket.clone())
+        }
+
+        fn settings_current(&self) -> bool {
+            !self.ticket.is_cancelled()
+        }
+
+        fn check_live(&self, _context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+            self.settings_current()
+                .then_some(())
+                .ok_or(ReadRefusal::ConfigurationChanged)
+        }
+
+        fn attempt(
+            &self,
+            route: GteRoute,
+            model: &mut Option<(GteRoute, ())>,
+            _options: &RunOptions,
+            _context: &ReadAttemptContext,
+            deadline: Instant,
+            verified: &mut bool,
+        ) -> Result<Score, ReadRefusal> {
+            if route == GteRoute::Cuda {
+                assert_eq!(*model, Some((GteRoute::Cuda, ())));
+                return Err(self.refusal);
+            }
+            assert_eq!(route, GteRoute::Cpu);
+            assert!(model.is_none());
+            self.cpu_started
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(())
+                .unwrap();
+            self.release_cpu
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            *model = Some((route, ()));
+            *verified = true;
+            Ok(Score {
+                route,
+                logits: vec![0.25],
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn gpu_refusal_is_observable_before_the_cpu_attempt_settles() {
+        for refusal in [
+            ReadRefusal::ProviderUnavailable,
+            ReadRefusal::ProviderPlacement,
+            ReadRefusal::InsufficientDiscreteMemory,
+            ReadRefusal::Runtime,
+        ] {
+            let scorer = Arc::new(Owner::<()>::default());
+            let ticket = scorer.ticket();
+            let mut resident = Some((GteRoute::Cuda, ()));
+            scorer.custody().park(&ticket, &mut resident).unwrap();
+            assert_eq!(scorer.observe().active_route, Some(GteRoute::Cuda));
+            let started = Instant::now();
+            let (enter, entered) = tokio::sync::oneshot::channel();
+            let (release, release_cpu) = std::sync::mpsc::channel();
+            let job = FallbackJob {
+                ticket,
+                started,
+                refusal,
+                cpu_started: Mutex::new(Some(enter)),
+                release_cpu,
+            };
+            let context = ReadAttemptContext::new(
+                started + Duration::from_millis(GTE_COLD_MS),
+                CancellationToken::new(),
+            );
+            let running = scorer.clone();
+            let task = tokio::spawn(async move { running.score(job, &context).await });
+            tokio::time::timeout(Duration::from_millis(GTE_WARM_MS), entered)
+                .await
+                .expect("CPU fallback never entered")
+                .expect("CPU fallback closed before observation");
+            let during = scorer.observe();
+            assert_eq!(during.active_route, None);
+            assert_eq!(during.gpu_refusal, Some(refusal));
+            release.send(()).unwrap();
+            let result = task.await.unwrap().unwrap();
+            assert_eq!(result.route, GteRoute::Cpu);
+            assert_eq!(result.logits, [0.25]);
+            let settled = scorer.observe();
+            assert_eq!(settled.active_route, Some(GteRoute::Cpu));
+            assert_eq!(settled.gpu_refusal, Some(refusal));
+        }
+    }
 
     struct Model(Arc<AtomicBool>);
 

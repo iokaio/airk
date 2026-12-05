@@ -127,7 +127,7 @@ enum NativeSession {
     Gpu(super::gpu::GpuSession),
 }
 
-pub(super) struct Resident {
+pub(in crate::service_runtime) struct Resident {
     pub(super) route: GteRoute,
     session: NativeSession,
     compiler: GteCompiler,
