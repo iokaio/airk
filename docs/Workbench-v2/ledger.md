@@ -1344,3 +1344,29 @@ hashes, group plans and disk observations are in
 `wb-native-failures-b/temp/receipts/landing-split-group-parallel.log` and
 `wb-native-failures-b/temp/receipts/landing-split-groups.log`. Concurrent split
 and retirement under load remain open in [known issues](known-issues.md).
+
+### 5 December 2026 — Admin split recovery acknowledgment
+
+The Stack B landing at `030593388` exposed a fixture race. A split can
+publish its Complete receipt while finalization is still Acknowledging.
+The native cancel admission reports `invalid_registry_request` with
+`retryable=false` while that acknowledgment is pending. Commit
+`a24ab5e46` subscribes to private registry change notifications before
+apply and waits for saved finalization before preparing recovery, under
+the fixture's original 90-second deadline.
+
+On Windows with Rust 1.100.1, Nextest CI run
+`fa8c284c-3785-4317-ba13-ad4fc9d9bbdd` passed the case alone in 21.394
+seconds with 19 skipped in its binary. Three-thread CI run
+`e0682620-5f5b-44eb-abe5-d57dc39fba37` passed it in 21.498 seconds,
+overlapping other live Admin I4 fixtures. The 24-case context recorded 18
+passes and six failures, with 98 skipped. The catalog settings test
+reproduced the lander's `extraction_policy` mismatch. The five Combined
+split cases refused this run's temporary parent because it did not use
+the checkout's approved `-source-scratch` name. The context establishes
+concurrency with the Admin I4 fixtures. The full workspace gate and
+Combined split overlap were outside the validated scope.
+
+Scoped Windows Clippy, formatting and repository checks passed. The
+exact commands, disk measurements and JUnit receipts are under
+`wb-native-failures-b/temp/admin-split-030593388/`.
