@@ -1734,3 +1734,15 @@ safe-refusal cases for this candidate. All four remain open in the
 their user-visible symptoms, safe behavior and next qualification steps.
 The fixture teardown fix and any product correction belong to a follow-up
 candidate. The Windows release report preserves the original failures.
+
+### 5 December 2026 — 1.8.213 native run superseded
+
+The coordinator stopped the Windows workspace-native run on integration
+`b6f6e9178` and moved final native qualification to the 1.8.215 head.
+Nextest recorded 278 passes and 52 non-passing results across 330 of
+6,078 selected cases. The run is superseded and remains unqualified.
+The separate full console selection passed all 81 tests.
+
+The partial native transcript is
+`temp/UI-gte-final-combined-check/full-native.log` with SHA-256
+`e3d75426539d048a6ac4038a68f0bbde6eb974d3a057c1eec8ea5132cf7340a8`.
