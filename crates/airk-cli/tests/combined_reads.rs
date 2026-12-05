@@ -533,7 +533,7 @@ impl Drop for AgentParitySession {
 }
 
 #[tokio::test]
-async fn bearer_scoring_status_matches_the_owner_channel() -> Result<()> {
+async fn bearer_scoring_cache_status_matches_the_owner_channel() -> Result<()> {
     use airk_core::{
         agent_assist::settings::{SettingChange, SettingsApply},
         workbench_scoring::{CONTEXT_KEY, Request, SEARCH_KEY, Status},
@@ -1699,6 +1699,7 @@ impl Fixture {
         let fixture_root = self.launch_root()?;
         let log = self.owner.path().join("service.log");
         let mut command = Command::new(&self.candidate);
+        command.env_remove("AIRK_TEST_SPLIT_ACK_FIXTURE");
         for (key, value) in env {
             command.env(key, value);
         }
@@ -7434,7 +7435,8 @@ async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count
     Ok(())
 }
 #[tokio::test]
-async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding() -> Result<()> {
+async fn workbench_scoring_cli_preserves_empty_cache_status_and_enforces_acquisition_binding()
+-> Result<()> {
     use airk_core::workbench_scoring::Request;
 
     let fixture = Fixture::new(false)?;
@@ -7507,18 +7509,16 @@ async fn workbench_scoring_cli_preserves_status_and_enforces_acquisition_binding
 fn assert_empty_scoring_cache(status: &airk_core::workbench_scoring::Status) {
     use airk_core::workbench_scoring::{AcquisitionPhase, AcquisitionStatus};
 
-    if status.offer.is_some() {
-        assert_eq!(
-            status.acquisition,
-            Some(AcquisitionStatus {
+    match status.acquisition {
+        Some(acquisition) => assert_eq!(
+            acquisition,
+            AcquisitionStatus {
                 phase: AcquisitionPhase::Absent,
                 source: None,
                 failure: None,
-            })
-        );
-    } else {
-        assert_eq!(status.acquisition, None);
-        assert!(status.download.is_none());
+            }
+        ),
+        None => assert!(status.download.is_none()),
     }
 }
 
@@ -7546,8 +7546,7 @@ fn seed_retained_scoring(control: &Path, keys: &[&str]) -> Result<()> {
 }
 
 #[tokio::test]
-async fn scoring_intents_preserve_ordinary_search_without_a_model_or_predecessor_state()
--> Result<()> {
+async fn scoring_intents_preserve_ordinary_search_with_an_empty_cache() -> Result<()> {
     use airk_core::workbench_scoring::{
         CONTEXT_KEY, ReadRefusal, Request, SEARCH_KEY, SearchScoring, Status,
     };

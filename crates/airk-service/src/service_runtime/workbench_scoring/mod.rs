@@ -30,6 +30,20 @@ struct Route {
 }
 
 impl Route {
+    #[cfg(any(
+        test,
+        all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows")
+    ))]
+    fn from_profile(profile: airk_core::workbench_scoring::Profile) -> Option<Self> {
+        Some(Self {
+            vendor: profile.fit.vendor,
+            backend: profile.runtime.backend,
+            availability: Availability::Unverified,
+            shared: profile.fit.unified,
+            offer: Some(profile.digest().ok()?),
+        })
+    }
+
     fn pending(vendor: Vendor, backend: Backend, unverified: bool) -> Self {
         Self {
             vendor,
@@ -85,15 +99,7 @@ fn routes(target: Option<Target>, detected: &[Vendor]) -> Vec<Route> {
     let mut routes: Vec<Route> = Vec::new();
     #[cfg(all(windows, target_arch = "x86_64", feature = "workbench-scoring-windows"))]
     if let Ok(profiles) = crate::windows_scoring_candidate::available_profiles() {
-        routes.extend(profiles.into_iter().filter_map(|profile| {
-            Some(Route {
-                vendor: profile.fit.vendor,
-                backend: profile.runtime.backend,
-                availability: Availability::Unverified,
-                shared: profile.fit.unified,
-                offer: Some(profile.digest().ok()?),
-            })
-        }));
+        routes.extend(profiles.into_iter().filter_map(Route::from_profile));
     }
     if let Some(target) = target {
         for &vendor in detected {
@@ -401,6 +407,44 @@ mod tests {
             Route::pending(Vendor::Radeon, Backend::D3d12, true).availability,
             Availability::Unverified
         );
+    }
+
+    #[test]
+    fn supported_windows_scoring_offers_match_the_pinned_fixture() -> anyhow::Result<()> {
+        use airk_core::workbench_scoring::{Catalog, FilePin};
+
+        let bytes = include_bytes!(
+            "../../../../../scripts/workbench-scoring/windows-manual-06b-catalog.json"
+        );
+        let catalog = Catalog::decode_pinned(
+            bytes,
+            &FilePin {
+                bytes: 25_896,
+                sha256: "49d48494a57851a866877439eb2af1f9ce473a2be3b68ad105d2f7e71245de49"
+                    .parse()?,
+            },
+        )?;
+        let routes: Vec<_> = catalog
+            .profiles
+            .into_iter()
+            .filter_map(Route::from_profile)
+            .collect();
+        let cpu = "59dae8a1224945baf09ee4f9e3cd0235f92560d6a05a865b18a73b0650898354".parse()?;
+        let cuda = "26c99fb50935629d0a882f37c78837707dbdc6a2b12fb43beefc0afa80180195".parse()?;
+        for (vendor, backend, digest) in [
+            (Vendor::Other, Backend::Cpu, cpu),
+            (Vendor::Nvidia, Backend::Cuda, cuda),
+        ] {
+            assert!(routes.iter().any(|route| route.vendor == vendor
+                && route.backend == backend
+                && route.offer == Some(digest)));
+        }
+        let target = Target::WindowsX64;
+        let nvidia = [Vendor::Nvidia];
+        assert_eq!(selected_offer(target, &nvidia, &routes, false), Some(cpu));
+        assert_eq!(selected_offer(target, &nvidia, &routes, true), Some(cuda));
+        assert_eq!(selected_offer(target, &[], &routes, true), Some(cpu));
+        Ok(())
     }
 
     #[test]
