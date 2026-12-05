@@ -328,9 +328,23 @@ fn approved_images(files: &[HeldFile]) -> Result<Vec<super::modules::ModuleIdent
         })
         .collect()
 }
-fn initial_baseline(files: &[HeldFile], scientific: bool) -> Result<Baseline> {
+fn initial_baseline(
+    files: &[HeldFile],
+    scientific: bool,
+    vendor_custody: VendorCustody,
+) -> Result<Baseline> {
     let baseline = mapped_images()?;
     let approved = approved_images(files)?;
+    if vendor_custody == VendorCustody::ProtectedSystem {
+        ensure!(
+            baseline
+                .rows
+                .iter()
+                .filter(|row| vendors::requires_vendor_pin(&row.name))
+                .all(|row| super::modules::allowed(row, &[], &approved)),
+            UntrustedLibraryLocation
+        );
+    }
     let denied: Vec<_> = baseline
         .rows
         .iter()
@@ -688,10 +702,12 @@ pub(super) fn admit(
     let description = HeldFile::open(&directory, manifest_path, true, deadline)?;
     let bytes = read(&description.file, 128 << 10)?;
     let (manifest, identity) = manifest::RuntimeDescriptor::approved(&bytes)?;
-    ensure!(
-        vendor_custody == VendorCustody::Packaged || manifest.is_product(),
-        UntrustedLibraryLocation
-    );
+    if vendor_custody == VendorCustody::ProtectedSystem {
+        let manifest::RuntimeDescriptor::Product(product) = &manifest else {
+            anyhow::bail!(UntrustedLibraryLocation);
+        };
+        vendors::validate_product(product)?;
+    }
     crate::onnx::initialize_runtime()?;
     use ort::execution_providers::ExecutionProvider;
     ensure!(
@@ -805,15 +821,6 @@ pub(super) fn admit(
         );
         files.push(held);
     }
-    if vendor_custody == VendorCustody::ProtectedSystem {
-        ensure!(
-            manifest
-                .system_imports()
-                .iter()
-                .all(|name| !vendors::requires_vendor_pin(name)),
-            "CUDA and cuDNN require approved file pins"
-        );
-    }
     for name in manifest.system_imports() {
         if name == "nvcuda.dll"
             || name.starts_with("api-ms-win-")
@@ -847,7 +854,7 @@ pub(super) fn admit(
         }
     }
     in_time(deadline)?;
-    let baseline = initial_baseline(&files, scientific_companion)?;
+    let baseline = initial_baseline(&files, scientific_companion, vendor_custody)?;
     win(unsafe {
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
     })?;

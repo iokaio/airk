@@ -127,6 +127,10 @@ pub fn linux_cuda_payload_names() -> &'static [&'static str] {
     REQUIRED_PAYLOAD
 }
 
+pub(in super::super) fn provider_name(name: &str) -> bool {
+    matches!(name, SHARED | PROVIDER)
+}
+
 pub(in super::super) fn payload_name(s: &str) -> bool {
     REQUIRED_PAYLOAD.contains(&s)
 }

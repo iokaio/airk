@@ -184,11 +184,7 @@ fn hold_workbench_asset(
     row: &manifest::linux::ElfFile,
     deadline: Instant,
 ) -> Result<Held> {
-    const PROVIDERS: &[&str] = &[
-        "libonnxruntime_providers_shared.so",
-        "libonnxruntime_providers_cuda.so",
-    ];
-    if PROVIDERS.contains(&row.name.as_str()) {
+    if manifest::linux::provider_name(&row.name) {
         return Held::elf(&root.join(&row.name), false, row, deadline);
     }
     ensure!(is_vendor(&row.name), UntrustedLibraryLocation);
@@ -198,17 +194,7 @@ fn hold_workbench_asset(
 }
 
 fn is_vendor(name: &str) -> bool {
-    [
-        "libcublas",
-        "libcudart",
-        "libcudnn",
-        "libcufft",
-        "libcurand",
-        "libnvrtc",
-        "libnvJitLink",
-    ]
-    .into_iter()
-    .any(|prefix| name.starts_with(prefix))
+    manifest::linux::payload_name(name) && !manifest::linux::provider_name(name)
 }
 
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]

@@ -36,11 +36,63 @@ pub(super) fn requires_vendor_pin(name: &str) -> bool {
         "cudnn",
         "cufft",
         "curand",
+        "cusolver",
+        "cusparse",
+        "nvfatbin",
         "nvrtc",
         "nvjitlink",
     ]
     .into_iter()
     .any(|prefix| name.starts_with(prefix))
+}
+
+/// Check the protected Workbench policy on the approved product descriptor
+/// before opening executable images. Package projection data carries no authority.
+pub(super) fn validate_product(product: &manifest::ProductRuntimeManifest) -> Result<()> {
+    const CUDA_PROVIDER: &str = "onnxruntime_providers_cuda.dll";
+    let files: BTreeMap<_, _> = product
+        .files
+        .iter()
+        .map(|row| (row.name.as_str(), row))
+        .collect();
+    ensure!(
+        product.system_imports.iter().all(|name| {
+            !requires_vendor_pin(name) && !name.starts_with("onnxruntime_providers_")
+        }) && files.keys().all(|name| {
+            PROVIDERS.contains(name) || TOOLKIT.contains(name) || CUDNN.contains(name)
+        }),
+        UntrustedLibraryLocation
+    );
+    // These images include runtime-opened cuDNN algorithms and NVRTC builtins.
+    // Their absence cannot be detected from the provider's PE imports alone.
+    ensure!(
+        TOOLKIT
+            .iter()
+            .chain(CUDNN)
+            .all(|name| files.contains_key(name)),
+        "required CUDA machine prerequisite missing"
+    );
+    ensure!(
+        product
+            .load_order
+            .last()
+            .is_some_and(|name| name == CUDA_PROVIDER),
+        "CUDA provider must follow the preloaded closure"
+    );
+    let mut available: BTreeSet<_> = product.system_imports.iter().map(String::as_str).collect();
+    for name in &product.load_order {
+        let row = files.get(name.as_str()).context("unlisted CUDA image")?;
+        // Delay-import names are authenticated by the manifest and file
+        // inspection. Only eager imports constrain the preload order.
+        ensure!(
+            row.imports
+                .iter()
+                .all(|import| available.contains(import.as_str()))
+                && available.insert(name),
+            "CUDA eager dependency must be loaded before its importer"
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn hold(
@@ -220,6 +272,113 @@ fn refuse_elevated_vendor_search() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_76_requires_protected_preload_order() -> Result<()> {
+        const APPROVED_ORDER: &[&str] = &[
+            "cublaslt64_12.dll",
+            "cublas64_12.dll",
+            "cudart64_12.dll",
+            "cufft64_11.dll",
+            "curand64_10.dll",
+            "nvrtc-builtins64_128.dll",
+            "nvrtc64_120_0.dll",
+            "cudnn64_9.dll",
+            "cudnn_graph64_9.dll",
+            "cudnn_ops64_9.dll",
+            "cudnn_adv64_9.dll",
+            "cudnn_cnn64_9.dll",
+            "cudnn_engines_precompiled64_9.dll",
+            "cudnn_engines_runtime_compiled64_9.dll",
+            "cudnn_heuristic64_9.dll",
+            "onnxruntime_providers_shared.dll",
+            "onnxruntime_providers_cuda.dll",
+        ];
+        let mut closure = manifest::ProductRuntimeManifest {
+            schema: "airk.native.cuda-runtime-manifest/2".into(),
+            ort_version: "1.30.0".into(),
+            static_core_build: Sha256Digest::from_bytes([1; 32]),
+            provenance: airk_core::workbench_scoring::Asset {
+                name: "airk-cuda-build-provenance.json".into(),
+                role: airk_core::workbench_scoring::AssetRole::Notice,
+                bytes: 11,
+                sha256: Sha256Digest::from_bytes([2; 32]),
+            },
+            files: APPROVED_ORDER
+                .iter()
+                .map(|&name| manifest::RuntimeFile {
+                    name: name.into(),
+                    bytes: 17,
+                    sha256: Sha256Digest::from_bytes([3; 32]),
+                    imports: match name {
+                        "cublas64_12.dll" => BTreeSet::from(["cublaslt64_12.dll".into()]),
+                        "cudnn_adv64_9.dll" => BTreeSet::from([
+                            "cudnn_ops64_9.dll".into(),
+                            "cudnn_graph64_9.dll".into(),
+                        ]),
+                        "cudnn_ops64_9.dll" => BTreeSet::from(["cudnn_graph64_9.dll".into()]),
+                        "onnxruntime_providers_cuda.dll" => BTreeSet::from([
+                            "onnxruntime_providers_shared.dll".into(),
+                            "cublas64_12.dll".into(),
+                            "kernel32.dll".into(),
+                        ]),
+                        _ => BTreeSet::new(),
+                    },
+                    delay_imports: BTreeSet::new(),
+                })
+                .collect(),
+            load_order: APPROVED_ORDER.iter().copied().map(str::to_owned).collect(),
+            system_imports: BTreeSet::from(["kernel32.dll".into()]),
+            requirements: [],
+        };
+        let raw = serde_json::to_vec(&closure)?;
+        let manifest::RuntimeDescriptor::Product(parsed) =
+            manifest::RuntimeDescriptor::parse(&raw)?
+        else {
+            anyhow::bail!("producer-shaped product descriptor was refused");
+        };
+        validate_product(&parsed)?;
+
+        closure.load_order.swap(0, 1);
+        assert!(
+            validate_product(&closure)
+                .unwrap_err()
+                .to_string()
+                .contains("eager dependency")
+        );
+        closure.load_order.swap(0, 1);
+        closure.system_imports.insert("cusparse64_12.dll".into());
+        assert!(
+            validate_product(&closure)
+                .unwrap_err()
+                .is::<UntrustedLibraryLocation>()
+        );
+        closure.system_imports.remove("cusparse64_12.dll");
+        closure
+            .system_imports
+            .insert("onnxruntime_providers_webgpu.dll".into());
+        assert!(
+            validate_product(&closure)
+                .unwrap_err()
+                .is::<UntrustedLibraryLocation>()
+        );
+        closure
+            .system_imports
+            .remove("onnxruntime_providers_webgpu.dll");
+        closure
+            .files
+            .retain(|row| row.name != "cudnn_graph64_9.dll");
+        closure
+            .load_order
+            .retain(|name| name != "cudnn_graph64_9.dll");
+        assert!(
+            validate_product(&closure)
+                .unwrap_err()
+                .to_string()
+                .contains("machine prerequisite")
+        );
+        Ok(())
+    }
 
     fn fixture_row() -> manifest::RuntimeFile {
         manifest::RuntimeFile {
