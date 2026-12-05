@@ -585,14 +585,14 @@ fn editor_semantic_batches_resume_after_reopen_and_preserve_scope_and_pause() ->
         assert_eq!(other.status()?.publication, foreign_head);
     }
     let events = progress.lock().expect("progress observer lock");
-    assert_eq!(events.len(), 9);
-    for phases in events.as_chunks::<3>().0 {
-        assert_eq!(phases[0].0, "enrichment_started");
-        assert_eq!(phases[1].0, "enrichment_prepared");
-        assert_eq!(phases[2].0, "enrichment_committed");
-        assert_eq!(phases[0].1, phases[1].1);
-        assert!(phases[2].1 > phases[1].1);
-    }
+    assert_eq!(
+        events.as_slice(),
+        [
+            ("enrichment_committed".to_owned(), Some(32)),
+            ("enrichment_committed".to_owned(), Some(64)),
+            ("enrichment_committed".to_owned(), Some(65)),
+        ]
+    );
     drop(events);
     let reopened = Kernel::open(root.path(), Some(data.path().into()))?;
     assert_eq!(

@@ -451,20 +451,32 @@ fn coordinator_admission_and_captured_source_failures_leave_the_head_unchanged()
     Ok(())
 }
 
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+enum CrashPoint {
+    Prepared,
+    Applying,
+    Committed,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CrashCase {
     data: std::path::PathBuf,
     scope: CurrentScope,
-    input: CapturedInput,
-    applying: bool,
+    point: CrashPoint,
 }
 
 #[test]
 fn coordinator_process_child() -> Result<()> {
+    use airk_kernel::current::CurrentUpdateStage;
     let Ok(encoded) = std::env::var("AIRK_CURRENT_UPDATER_CASE") else {
         return Ok(());
     };
     let case: CrashCase = serde_json::from_str(&encoded)?;
+    let stop = match case.point {
+        CrashPoint::Prepared => CurrentUpdateStage::Prepared,
+        CrashPoint::Applying => CurrentUpdateStage::Applying,
+        CrashPoint::Committed => CurrentUpdateStage::Committed,
+    };
     let quota = Quota::open(&case.data)?;
     let store = FileStore::new(
         case.data
@@ -473,27 +485,19 @@ fn coordinator_process_child() -> Result<()> {
     );
     let reservation = quota.reserve(&case.scope.collection, 512 << 20)?;
     let lock = store.lock()?;
-    let applied = configuration();
     CurrentUpdater {
         store: &store,
         quota: &quota,
         scope: &case.scope,
         writer: &lock,
         reservation: &reservation,
-        configuration: Some(&applied),
+        configuration: None,
     }
     .apply_observed(
-        &[ArtifactChange::Upsert(Box::new(case.input))],
+        &[ArtifactChange::Delete("a.txt".into())],
         None,
         &mut |stage| {
-            use airk_kernel::current::CurrentUpdateStage;
-            if stage
-                == if case.applying {
-                    CurrentUpdateStage::Applying
-                } else {
-                    CurrentUpdateStage::Prepared
-                }
-            {
+            if stage == stop {
                 std::process::exit(73);
             }
         },
@@ -502,16 +506,23 @@ fn coordinator_process_child() -> Result<()> {
 }
 
 #[test]
-fn coordinator_process_exit_replays_captured_components_without_live_sources() -> Result<()> {
-    for applying in [false, true] {
-        let fixture = Fixture::new()?;
-        let before = fixture.store.current_read(&fixture.scope)?.token()?;
-        let (_, input) = retained_lexical_artifact(&fixture, "a.txt", "captured alpha")?;
+fn coordinator_process_exit_preserves_committed_evidence_without_live_sources() -> Result<()> {
+    for point in [
+        CrashPoint::Prepared,
+        CrashPoint::Applying,
+        CrashPoint::Committed,
+    ] {
+        let fixture =
+            PlainFixture::new(&[("a.txt", "alpha committed"), ("b.txt", "beta retained")])?;
+        fixture.kernel.index()?;
+        let read = fixture.read()?;
+        let before = read.token()?;
+        let scope = read.head().scope.clone();
+        drop(read);
         let case = CrashCase {
-            data: fixture.quota.root().into(),
-            scope: fixture.scope.clone(),
-            input,
-            applying,
+            data: fixture.directory.path().join("data"),
+            scope: scope.clone(),
+            point,
         };
         let output = std::process::Command::new(std::env::current_exe()?)
             .args([
@@ -526,33 +537,58 @@ fn coordinator_process_exit_replays_captured_components_without_live_sources() -
             "current updater child failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        if applying {
-            assert!(fixture.store.current_read(&fixture.scope).is_err());
-        } else {
-            assert_eq!(fixture.store.current_read(&fixture.scope)?.token()?, before);
-        }
-        let root = std::path::Path::new(&fixture.scope.root);
-        std::fs::create_dir_all(root)?;
-        std::fs::write(root.join("a.txt"), b"later live edit")?;
-        let recovered =
-            airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?;
+
+        // The retained publication must settle even though its live source changed.
+        std::fs::write(fixture.source.join("a.txt"), b"later live edit")?;
+        let quota = Quota::open(&case.data)?;
+        let recovered = airk_kernel::current::recover_current(&fixture.store, &quota, &scope)?;
         assert_eq!(
             recovered.action,
-            airk_kernel::current::CurrentRecoveryAction::Applied
-        );
-        let result = search(&fixture, "alpha")?;
-        assert_eq!(result.token, recovered.token);
-        assert_eq!(result.hits[0].text, "captured alpha");
-        let read = fixture.store.current_read(&fixture.scope)?;
-        assert_eq!(read.collection_state()?.unwrap().counts.files, 1);
-        assert!(read.require_token(&before).is_err());
-        drop(read);
-        assert_eq!(
-            airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?
-                .action,
             airk_kernel::current::CurrentRecoveryAction::AlreadyReady
         );
-        assert_eq!(std::fs::read(root.join("a.txt"))?, b"later live edit");
+        let read = fixture.read()?;
+        assert_eq!(read.token()?, recovered.token);
+        let count = read
+            .collection_state()?
+            .context("recovered state missing")?
+            .counts
+            .files;
+        if matches!(point, CrashPoint::Committed) {
+            assert_eq!(recovered.token.sequence, before.sequence + 1);
+            assert!(read.require_token(&before).is_err());
+            assert!(read.artifact("a.txt")?.is_none());
+            assert_eq!(count, 1);
+        } else {
+            assert_eq!(recovered.token, before);
+            assert!(read.artifact("a.txt")?.is_some());
+            assert_eq!(count, 2);
+        }
+        drop(read);
+
+        let query = SearchQuery {
+            text: "alpha".into(),
+            path_prefix: None,
+            limit: 10,
+            max_bytes: 4096,
+        };
+        let lexical = fixture.kernel.search(&query)?;
+        if matches!(point, CrashPoint::Committed) {
+            assert!(lexical.hits.is_empty());
+        } else {
+            assert_eq!(lexical.hits[0].text, "alpha committed");
+        }
+        assert_eq!(
+            fixture.kernel.read_file("b.txt", 1, 1, 4096)?.hits[0].text,
+            "beta retained"
+        );
+        assert_eq!(
+            airk_kernel::current::recover_current(&fixture.store, &quota, &scope)?.token,
+            recovered.token
+        );
+        assert_eq!(
+            std::fs::read(fixture.source.join("a.txt"))?,
+            b"later live edit"
+        );
     }
     Ok(())
 }
