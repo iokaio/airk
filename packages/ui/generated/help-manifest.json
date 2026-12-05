@@ -1,8 +1,8 @@
 {
   "schema": "airk.help.manifest/1",
   "catalogVersion": 1,
-  "productVersion": "1.8.214",
-  "extensionVersion": "1.8.214",
+  "productVersion": "1.8.215",
+  "extensionVersion": "1.8.215",
   "channel": null,
   "topics": [
     {
@@ -18374,6 +18374,6 @@
         "title": "How do I review a Workbench feedback report before sending?"
       }
     ],
-    "version": "1.8.214"
+    "version": "1.8.215"
   }
 }
