@@ -4,7 +4,7 @@
 
   ▌ Draft evidence
   Codex   Ask before editing   Recording idle   Requests 0
-  Selected evidence 2 of 3 · Indexed revision 4f7683b7
+  Selected evidence 2 of 3 · Indexed revision e1fcfe53
   Destination: OpenAI Codex configured account · 2429 / 4096 attachment bytes · 0 omitted
 
   ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
@@ -14,7 +14,7 @@
   │▌> 2  Selected · runs/qa-17.md                                        │  │ Ready preview · 2429 / 4096 UTF-8     │
   │   3  Selected · export-contract.docx                                 │  │ attachment bytes                      │
   └──────────────────────────────────────────────────────────────────────┘  │ 0 omitted locally                     │
-  ┌─ Evidence 9715d1c7 ──────────────────────────────────────────────────┐  │ No active turn                        │
+  ┌─ Evidence f2daa609 ──────────────────────────────────────────────────┐  │ No active turn                        │
   │ # QA-17                                                              │  │                                       │
   │                                                                      │  │ Prompt                                │
   │ Earlier two-scene export on the old writer.                          │  │ Run the two-scene export on the       │

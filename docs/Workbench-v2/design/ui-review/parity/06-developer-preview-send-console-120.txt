@@ -11,7 +11,7 @@
   ┌─ Outgoing draft ─────────────────────────────────────────────────────┐  ┌─ Attachment and context ──────────────┐
   │ Destination: Claude Code configured account                          │  │ Include context: On                   │
   │ Intended write folder: Exporter                                      │  │ 1337 / 4096 UTF-8 attachment bytes    │
-  │ This client can write elsewhere.                                     │  │ Packet SHA-256 4d2a5cfd               │
+  │ This client can write elsewhere.                                     │  │ Packet SHA-256 24ca9a80               │
   │ Client: Claude Code                                                  │  │                                       │
   │ Permission: Ask before editing                                       │  │ Included in this packet               │
   │ Billing: unknown                                                     │  │ Payments.xlsx                         │

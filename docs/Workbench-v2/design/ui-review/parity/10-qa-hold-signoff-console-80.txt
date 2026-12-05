@@ -5,7 +5,7 @@
   ▌ Review decision
   Codex   Ask before editing   Recording idle   Requests 0
   Save hold decision in QA exports · 2 citations · Recorded by QA reviewer
-  Decision 5c1dc308 · F2 confirms this save. Esc returns to the draft.
+  Decision d40e055d · F2 confirms this save. Esc returns to the draft.
   Rows 1–23 of 25 · PgUp/PgDn
   ┌─ Hold sign-off ─────────────────────────────────────────────────────────┐
   │ Two-scene export · patched build c41d7a0                                │
@@ -22,8 +22,8 @@
   │ checks are witnessed.                                                   │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
-  │ runs/qa-17.md @ 14d03b9f                                                │
-  │ runs/retest-exit-zero.md @ 14d03b9f                                     │
+  │ runs/qa-17.md @ b855e712                                                │
+  │ runs/retest-exit-zero.md @ b855e712                                     │
   │ Sent with this turn · 2 items · qa-17.md, retest-exit-zero.md (from     │
   │ the packet receipt)                                                     │
   │ Recorded tool activity                                                  │

@@ -4,7 +4,7 @@
 
   ▌ Draft evidence
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Selected evidence 3 of 3 · Indexed revision 0c8b6181
+  Selected evidence 3 of 3 · Indexed revision 28daef99
   Destination: Claude Code configured account · 3393 / 4096 attachment bytes · 0 omitted
   Rows 1–23 of 30 · PgUp/PgDn
   ┌─ Evidence ───────────────────────────────────────────────────────────┐  ┌─ Draft and destination ───────────────┐
@@ -13,7 +13,7 @@
   │   2  Selected · tests/payout.rs                                      │  │ Skill: Developer                      │
   │▌> 3  Selected · src/csv.rs                                           │  │ Ready preview · 3393 / 4096 UTF-8     │
   └──────────────────────────────────────────────────────────────────────┘  │ attachment bytes                      │
-  ┌─ Evidence 2d5de17d ──────────────────────────────────────────────────┐  │ 0 omitted locally                     │
+  ┌─ Evidence 9df2c008 ──────────────────────────────────────────────────┐  │ 0 omitted locally                     │
   │ ow note.                                                             │  │ No active turn                        │
   │ // Exporter row note.                                                │  │                                       │
   │ // Exporter row note.                                                │  │ Prompt                                │

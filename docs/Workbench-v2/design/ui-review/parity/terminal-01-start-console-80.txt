@@ -9,9 +9,9 @@
   ┌─ Index coverage ────────────────────────────────────────────────────────┐
   │  COMPLETE                                                               │
   │ 3 ready · 3 selected indexes                                            │
-  │ Contracts @ 783093e0                                                    │
-  │ Manuscript @ 6edea5a1                                                   │
-  │ QA exports @ 4f7683b7                                                   │
+  │ Contracts @ 683b6568                                                    │
+  │ Manuscript @ 5ad31b54                                                   │
+  │ QA exports @ e1fcfe53                                                   │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Project and client ────────────────────────────────────────────────────┐
   │ Project: Manuscript exports                                             │

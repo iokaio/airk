@@ -17,10 +17,10 @@
   │  Awaiting owner  Owner approval required                                │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed sources and turn ──────────────────────────────────────────────┐
-  │ export-contract.docx @ 7f636df6                                         │
-  │ src/docx_writer.rs @ f9481dad                                           │
-  │ runs/qa-17.md @ 59a140c7                                                │
-  │ out/manuscript-old.docx @ 59a140c7                                      │
+  │ export-contract.docx @ 5a2609d6                                         │
+  │ src/docx_writer.rs @ 0ac8b56d                                           │
+  │ runs/qa-17.md @ 7820d35a                                                │
+  │ out/manuscript-old.docx @ 7820d35a                                      │
   │ Sent with this turn · 2 items · export-contract.docx, docx_writer.rs    │
   │ (from the packet receipt)                                               │
   │ Recorded tool activity                                                  │

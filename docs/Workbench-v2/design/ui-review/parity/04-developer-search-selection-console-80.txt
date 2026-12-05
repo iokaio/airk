@@ -5,7 +5,7 @@
   ▌ Find evidence   Query: settlement date
   Claude Code   Ask before editing   Recording idle   Requests 0
   Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected
-  revision 485a1058 · Excerpt truncated
+  revision 2d8552c6 · Excerpt truncated
   Rows 1–23 of 61 · PgUp/PgDn
   ┌─ Search scope ──────────────────────────────────────────────────────────┐
   │  PARTIAL COVERAGE   TRUNCATED                                           │
@@ -13,16 +13,16 @@
   │ read failed                                                             │
   │ Opens index management for Payments spec                                │
   │ /index-setup 1                                                          │
-  │ Exporter @ 485a1058 · complete                                          │
-  │ Importer @ d6d5d627 · complete                                          │
+  │ Exporter @ 2d8552c6 · complete                                          │
+  │ Importer @ 33a410bd · complete                                          │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Indexed passages ──────────────────────────────────────────────────────┐
   │▌> 2  Exporter  src/csv.rs:1–39                                          │
-  │▌  Indexed revision 485a1058 · Code  TRUNCATED                           │
+  │▌  Indexed revision 2d8552c6 · Code  TRUNCATED                           │
   │▌  // SPDX-License-Identifier: Apache-2.0…                               │
   ├─────────────────────────────────────────────────────────────────────────┤
   │   3  Exporter  checks/test_csv_export.py:27–47                          │
-  │   Indexed revision 485a1058 · Code  TRUNCATED                           │
+  │   Indexed revision 2d8552c6 · Code  TRUNCATED                           │
   │   def test_settlement_uses_submission_date(self):…                      │
   ├─────────────────────────────────────────────────────────────────────────┤
   │ Showing 2 of 3 results · More results available                         │

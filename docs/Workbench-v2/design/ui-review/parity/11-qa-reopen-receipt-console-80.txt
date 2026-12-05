@@ -7,14 +7,14 @@
 
   ┌─ Typed receipt · Manuscript DOCX ───────────────────────────────────────┐
   │ Output inspected                                                        │
-  │ Run e33607c3 · output.docx                                              │
+  │ Run 8967f98e · output.docx                                              │
   │ SHA-256 c8c2078d88b3                                                    │
   │ Exit code 0                                                             │
   │ Scope: this build, fixture and format                                   │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Case decision ─────────────────────────────────────────────────────────┐
   │  Qualified   Both observations recorded                                 │
-  │ Build: reviews/case-exporter.exe @ bfcc47e09fd2                         │
+  │ Build: reviews/case-exporter.exe @ 3a9a773c5926                         │
   │ Fixture: fixtures/two-scene.fixture.json @ 7c7e7d5497bf                 │
   │ Witnessed fixture · May be out of date                                  │
   │ BLUE HARBOR                                                             │

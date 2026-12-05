@@ -1264,3 +1264,13 @@ Windows Nextest run `37395d98-2f9f-4f72-a969-48cb875b3c3d` passed 61 tests
 with 3,488 filtered. Scoped Windows Clippy with warnings denied, formatting
 and repository checks passed. The exact commands and run receipts are in
 `wb-native-failures/temp/receipts/WB-NATIVE-POLICY-RECHECK3.md`.
+
+## 5 December 2026 · Final four-surface UI captures
+
+The [assessment inputs](design/ui-review/final-assessment-inputs.md) cover four Admin pages, fourteen web and fourteen editor role boards, fourteen console roles at both widths and nine terminal designs. The private I4 services used the fictional project fixtures and deterministic clients. Product revision `305f0bcbf` supplies all four surfaces. Driver commits `d3f5db9c7` and `bcc59f64a` update the compact tree interaction, locate the compatibility guide through its own wording and verify a light ConPTY before launching AIRK.
+
+All 28 graphical pairs passed pixel comparison against their reference and observed frame. Four Admin observations and 44 console PNG/text pairs passed the public-display audit. The light preview remained dark at both widths. The report flags the pre-existing Payments spec badge, single-result plural labels and the two terminal designs whose populated or combined states the fixtures do not show. The coordinator owns the assessment for user review before an installer build.
+
+Windows Edge passed 284 Admin, 250 shared UI and 1,129 editor tests, with 2, 1 and 2 skipped. The 68 selected console tests passed with 338 filtered. The installed reconnect, publication and input test passed in 54.75 seconds with 92 filtered. The Admin asset check, extension compile/stage, frozen gallery verification, repository and whitespace checks passed. No paid calls ran.
+
+The shell, current-session desktop and default owner matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. The seat used Rust 1.100.1, its own `target/`, development incremental compilation and Cargo timings. The I4 test build took 3m 17s, the client/example build 1m 22s and the selected console test build 41.01s. The private `temp/final-ui/gallery-receipt.json` binds the 120 published file hashes to their observations and audit logs. The command receipt and test logs are alongside it. The 11 GiB warm target remains in the capture worktree for review. Automatic command review blocked removal of the 19 disposable editor profile and extension directories (398.5 MiB). They remain in the ignored capture area on this seat.

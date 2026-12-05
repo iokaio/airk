@@ -5,12 +5,12 @@
   ▌ Review decision
   Claude Code   Ask before editing   Recording idle   Requests 0
   Offer patch in Exporter · 3 citations · Recorded by Exporter reviewer
-  Decision b0b669ef · F2 confirms this save. Esc returns to the draft.
+  Decision 1e9a9589 · F2 confirms this save. Esc returns to the draft.
 
   ┌─ Offer patch ──────────────────────────────────────────────┐  ┌─ Indexed sources and turn ──────────────────────┐
-  │ Payout CSV · writer v2                                     │  │ Payments.xlsx @ 49d41c68                        │
-  │                                                            │  │ reviews/candidate-v2.rs @ 77f8fdec              │
-  │ Candidate                                                  │  │ reviews/exporter-tests.txt @ 77f8fdec           │
+  │ Payout CSV · writer v2                                     │  │ Payments.xlsx @ eff388ad                        │
+  │                                                            │  │ reviews/candidate-v2.rs @ 4fc90659              │
+  │ Candidate                                                  │  │ reviews/exporter-tests.txt @ 4fc90659           │
   │ The v2 candidate uses the bank posting date from the       │  │ Sent with this turn · 3 items · Payments.xlsx,  │
   │ Payouts worksheet.                                         │  │ candidate-v2.rs, exporter-tests.txt (from the   │
   │                                                            │  │ packet receipt)                                 │

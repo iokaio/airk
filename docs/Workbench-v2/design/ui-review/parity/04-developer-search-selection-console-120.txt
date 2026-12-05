@@ -4,17 +4,17 @@
 
   ▌ Find evidence   Query: settlement date
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected revision 485a1058 · Excerpt truncated
+  Coverage: partial · Showing 2–3 of 3 · Results truncated · Selected revision 2d8552c6 · Excerpt truncated
 
   ┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────┐
   │▌> 2  Exporter  src/csv.rs:1–39                                       │  │  PARTIAL COVERAGE   TRUNCATED         │
-  │▌  Indexed revision 485a1058 · Code  TRUNCATED                        │  │ Payments spec · unpublished           │
+  │▌  Indexed revision 2d8552c6 · Code  TRUNCATED                        │  │ Payments spec · unpublished           │
   │▌  // SPDX-License-Identifier: Apache-2.0                             │  │ read failed                           │
   ├──────────────────────────────────────────────────────────────────────┤  │ Opens index management for Payments   │
   │   3  Exporter  checks/test_csv_export.py:27–47                       │  │ spec                                  │
-  │   Indexed revision 485a1058 · Code  TRUNCATED                        │  │ /index-setup 1                        │
-  │   def test_settlement_uses_submission_date(self):…                   │  │ Exporter @ 485a1058 · complete        │
-  ├──────────────────────────────────────────────────────────────────────┤  │ Importer @ d6d5d627 · complete        │
+  │   Indexed revision 2d8552c6 · Code  TRUNCATED                        │  │ /index-setup 1                        │
+  │   def test_settlement_uses_submission_date(self):…                   │  │ Exporter @ 2d8552c6 · complete        │
+  ├──────────────────────────────────────────────────────────────────────┤  │ Importer @ 33a410bd · complete        │
   │ Showing 2 of 3 results · More results available                      │  └───────────────────────────────────────┘
   └──────────────────────────────────────────────────────────────────────┘
 

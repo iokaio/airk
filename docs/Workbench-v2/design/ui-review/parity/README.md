@@ -1,6 +1,6 @@
 # Workbench visual comparisons
 
-Each PNG places an accepted images2 board on the left and the running Workbench on the right. Both images keep their original width. The labels above the pair identify the design and host. Browser captures cover page content. The simulated browser controls in the accepted artwork sit outside that content.
+The web and VS Code pairs place the accepted images2 board on the left and the current Workbench on the right at native width. Admin images show the service page. Console images show the live terminal cells. The [final assessment inputs](../final-assessment-inputs.md) link every reference and capture, including the light-terminal preview.
 
 | Board | Workbench web | Workbench VS Code | Evidence in the capture |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ Each PNG places an accepted images2 board on the left and the running Workbench 
 
 The native preview supplies the exact post-redaction attachment, digest and cap under decisions 3, 5 and 56. The default cap is 4,096 bytes. Before a ready preview exists, the composer labels the selected source-byte total separately. Decisions 6 and 26 govern recording. Browser turns keep sub-agents off. These fixture clients report an intended write folder without an enforced write boundary, so the UI shows that the client can write elsewhere. The fixture uses ordinary index order with local scoring off. Dates, ranks and locators come from the cited data when available. [Design recommendations](../../../design-recommendations-v2.md) · [Decisions](../../../decisions.md)
 
-The coordinator accepted each Workbench web role state against its images2 board. The final capture uses the integrated shared role screens at `66bfbaa8e` with the reviewed browser tree changes. Each journey selects its own agent and activity. Boards 04 and 07 use separate disposable services because their indexing actions change publication state. The other twelve run against one stable fixture.
+The coordinator accepted the earlier web gallery on the shared role screens at `66bfbaa8e`. This gallery uses integration revision `305f0bcbf`. Boards 04 and 07 each have a disposable service because their indexing actions change publication state. The revised writer journey finds the compatibility guide by its own wording after the broader query.
 
 The web captures use the isolated service's reviewed Ask before editing level. Decisions 53–55 govern the header control, its effective level and the acknowledgement for Full access. Decisions 5 and 56 govern the readable evidence and Exact bytes views of the same frozen attachment. In board 06, the user trimmed the writer to the two push statements. The native receipt lists two included items and the omitted importer test.
 
@@ -29,7 +29,7 @@ The native passage search returns text for a cited span. It supplies no exact pe
 
 Board 05 uses the indexed worksheet name for a spreadsheet result. Its locator identifies the cell or row, and the excerpt shows the returned cell text. The agent header owns the permission selector. The composer displays the effective permission as text. The inventory tracks the native retrieval follow-up for the writer source.
 
-On the Workbench web conversation boards, the user prompt and witnessed reply occupy the panel’s scrolling area above the composer and status footer. Earlier graphical captures show a Workbench “Context sent” row. The current web and editor show “Sent with this turn” above Recorded tool activity. Its source labels come from that click’s frozen attachment. The native turn receipt must match the packet, digest, conversation, click and owner generation in the live scope. Later selections belong to the next message. The inline activity reads the scoped native trail under decisions 62, 63 and 65. [Recording decisions](../../../decisions.md)
+On the Workbench web conversation boards, the user prompt and witnessed reply occupy the panel’s scrolling area above the composer and status footer. The web and editor show “Sent with this turn” above Recorded tool activity. Its source labels come from that click’s frozen attachment. The native turn receipt must match the packet, digest, conversation, click and owner generation in the live scope. Later selections belong to the next message. The inline activity reads the scoped native trail under decisions 62, 63 and 65. [Recording decisions](../../../decisions.md)
 
 The board 07 log identifies the file the isolated client tested. The v2 candidate and its importer still need testing. Boards 07 and 10 save through the same project record operation as the other reviews under decisions 57 and 58. Reopening starts with note text hidden under decision 21. Board 08 checks only literal occurrences in qualified passages from the same output publication. The earlier worksheet and the exit-zero report do not qualify a case for acceptance. [Recording limits](../../../known-issues.md)
 

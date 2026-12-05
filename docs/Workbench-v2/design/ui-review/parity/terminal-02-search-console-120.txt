@@ -4,15 +4,15 @@
 
   ▌ Find evidence   Query: Manuscript DOCX
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Coverage: complete · Showing 4–5 of 13 · Results truncated · Selected revision 783093e0
+  Coverage: complete · Showing 4–5 of 13 · Results truncated · Selected revision 683b6568
 
   ┌─ Indexed passages ───────────────────────────────────────────────────┐  ┌─ Search scope ────────────────────────┐
   │▌> 4  Contracts  export-contract.docx:12–12                           │  │  COMPLETE   TRUNCATED                 │
-  │▌  Indexed revision 783093e0 · Document                               │  │ Contracts @ 783093e0 · complete       │
-  │▌  Manuscript DOCX omits scenes marked Cut.                           │  │ Manuscript @ 6edea5a1 · complete      │
-  ├──────────────────────────────────────────────────────────────────────┤  │ QA exports @ 4f7683b7 · complete      │
+  │▌  Indexed revision 683b6568 · Document                               │  │ Contracts @ 683b6568 · complete       │
+  │▌  Manuscript DOCX omits scenes marked Cut.                           │  │ Manuscript @ 5ad31b54 · complete      │
+  ├──────────────────────────────────────────────────────────────────────┤  │ QA exports @ e1fcfe53 · complete      │
   │   5  Manuscript  docs/compatibility.md:1–16                          │  └───────────────────────────────────────┘
-  │   Indexed revision 6edea5a1 · Document                               │
+  │   Indexed revision 5ad31b54 · Document                               │
   │   # Compatibility guide…                                             │
   ├──────────────────────────────────────────────────────────────────────┤
   │ Showing 2 of 13 results · More results available                     │

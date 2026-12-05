@@ -4,7 +4,7 @@
 
   ▌ Draft evidence
   Claude Code   Ask before editing   Recording idle   Requests 0
-  Selected evidence 1 of 3 · Indexed revision 783093e0
+  Selected evidence 1 of 3 · Indexed revision 683b6568
   Destination: Claude Code configured account · 3050 / 4096 attachment bytes
   · 0 omitted
 
@@ -26,7 +26,7 @@
   │   2  Selected · src/docx_writer.rs                                      │
   │   3  Selected · runs/qa-17.md                                           │
   └─────────────────────────────────────────────────────────────────────────┘
-  ┌─ Evidence a262edc9 ─────────────────────────────────────────────────────┐
+  ┌─ Evidence cb597043 ─────────────────────────────────────────────────────┐
   │ Manuscript DOCX omits scenes marked Cut.                                │
   └─────────────────────────────────────────────────────────────────────────┘
 
