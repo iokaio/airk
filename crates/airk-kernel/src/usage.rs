@@ -1541,7 +1541,6 @@ mod tests {
         )?;
         let kernel = crate::Kernel::open(root.path(), None)?;
         kernel.initialize()?;
-        let mut source_bytes = 0;
         for attempt in 0..3 {
             let writer = (attempt == 2).then(|| kernel.store.lock()).transpose()?;
             let span = strict_span(
@@ -1554,16 +1553,16 @@ mod tests {
                 let error = result.as_ref().unwrap_err();
                 assert_eq!(
                     error
-                        .downcast_ref::<crate::current::RecoveryFailure>()
+                        .downcast_ref::<crate::diagnostics::IndexFailureStage>()
                         .map(|stage| stage.0),
-                    Some("recovery_writer_lock")
+                    Some("writer_admission")
                 );
                 assert!(
                     matches!(
                         error.downcast_ref::<std::fs::TryLockError>(),
                         Some(std::fs::TryLockError::WouldBlock)
                     ),
-                    "recovery must retain the native writer-lock cause"
+                    "writer admission must retain the native lock cause"
                 );
             } else {
                 let report = result.as_ref().unwrap();
@@ -1571,7 +1570,7 @@ mod tests {
                     (report.indexed, report.reused),
                     if attempt == 0 { (1, 0) } else { (0, 1) }
                 );
-                source_bytes += report.source_bytes as u128;
+                assert_eq!(report.source_bytes, 27);
             }
             let logical = result.as_ref().ok().map(serde_json::to_value).transpose()?;
             let bytes = logical
@@ -1594,7 +1593,7 @@ mod tests {
         let work = &report.report.operations[&UsageOperation::Index];
         assert_eq!((work.successful, work.failed, work.empty), (2, 1, 0));
         assert_eq!((work.index_work.indexed, work.index_work.reused), (1, 1));
-        assert_eq!(work.index_work.processed_source_bytes, source_bytes);
+        assert_eq!(work.index_work.processed_source_bytes, 54);
         assert!(report.report.comparisons.is_empty());
         Ok(())
     }
