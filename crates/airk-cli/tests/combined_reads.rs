@@ -1966,6 +1966,8 @@ impl Fixture {
             .arg("--service-runtime-dir")
             .arg(&self.control)
             .args([
+                "--output",
+                "json",
                 "search",
                 "boundaryneedle",
                 "--mode",
@@ -1985,7 +1987,15 @@ impl Fixture {
             "convenience search failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        serde_json::from_slice(&output.stdout).context("convenience search omitted its result")
+        serde_json::from_slice(&output.stdout).with_context(|| {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            format!(
+                "convenience search omitted its JSON result (stdout {:?}, stderr {:?})",
+                stdout.chars().take(256).collect::<String>(),
+                stderr.chars().take(256).collect::<String>()
+            )
+        })
     }
 
     #[cfg(feature = "local-inference")]
