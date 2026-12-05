@@ -3,8 +3,15 @@
 Owner: `airk-installer::legacy_processes`. This boundary supplies candidate
 PIDs only; it never authorizes a signal. Runtime upgrade/replacement owners
 retain their exact-process/image/lease authority and require a complete empty
-observation before destructive retirement. Unknown or inaccessible candidates
+observation before destructive retirement. Unexplained observation failures
 remain a refusal. `Audit` retains its existing serialized fields and shapes.
+
+On Linux, `ENOENT` or `ESRCH` from process metadata or the executable link
+indicates an exited process. `EACCES` at the executable link of a process
+already observed as same-UID is treated as a protected process outside the
+AIRK candidate set. AIRK images run without setuid bits or file capabilities
+and do not clear dumpability. Other failures, including `EACCES` from
+metadata, count as unobserved.
 
 On macOS, same-effective-user enumeration is followed by bounded native path
 queries. Clear/capture errno at the actual query boundary. A failed path query

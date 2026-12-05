@@ -90,6 +90,17 @@ fn proc_executable_matches(actual: &Path, matcher: &dyn Fn(&Path) -> bool) -> bo
             .is_some_and(|bytes| matcher(Path::new(std::ffi::OsStr::from_bytes(bytes))))
 }
 #[cfg(target_os = "linux")]
+fn linux_lookup_missed(errno: Option<i32>, same_uid_executable: bool) -> bool {
+    match errno {
+        Some(libc::ENOENT | libc::ESRCH) => false,
+        // AIRK images are not setuid, have no file capabilities, and never
+        // clear dumpability. Protected same-user processes can deny this read.
+        Some(libc::EACCES) if same_uid_executable => false,
+        _ => true,
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
     use std::os::unix::fs::MetadataExt;
     // SAFETY: read-only native effective-user identity, independent of environment.
@@ -118,8 +129,10 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         };
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
-            Err(_) => {
-                result.missed();
+            Err(error) => {
+                if linux_lookup_missed(error.raw_os_error(), false) {
+                    result.missed();
+                }
                 continue;
             }
         };
@@ -128,8 +141,8 @@ fn platform(matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
         }
         match std::fs::read_link(entry.path().join("exe")) {
             Ok(path) if proc_executable_matches(&path, matcher) => result.matched(pid),
-            Ok(_) => (),
-            Err(_) => result.missed(),
+            Err(error) if linux_lookup_missed(error.raw_os_error(), true) => result.missed(),
+            _ => (),
         }
     }
     Ok(result)
@@ -386,6 +399,31 @@ fn platform(_matcher: &dyn Fn(&Path) -> bool) -> Result<Audit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_exited_process_is_not_a_miss_at_either_lookup() {
+        for errno in [libc::ENOENT, libc::ESRCH] {
+            assert!(!linux_lookup_missed(Some(errno), false));
+            assert!(!linux_lookup_missed(Some(errno), true));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_access_denied_is_excused_only_for_a_same_uid_executable() {
+        assert!(linux_lookup_missed(Some(libc::EACCES), false));
+        assert!(!linux_lookup_missed(Some(libc::EACCES), true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_unknown_lookup_errors_remain_misses() {
+        for errno in [Some(libc::EIO), Some(libc::EPERM), None] {
+            assert!(linux_lookup_missed(errno, false));
+            assert!(linux_lookup_missed(errno, true));
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn deleted_owned_executable_remains_a_read_only_process_candidate() -> Result<()> {
