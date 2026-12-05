@@ -349,7 +349,10 @@ pub(crate) fn frozen_roots(
 ) -> Result<std::collections::BTreeMap<String, String>> {
     use anyhow::Context;
     let store = crate::FileStore::new(directory);
-    ensure!(!store.plain_old_format()?, crate::index::IncompatibleIndex);
+    ensure!(
+        !directory.join("current.sqlite3").try_exists()?,
+        crate::index::IncompatibleIndex
+    );
     let scope = database::owned_scope(directory)?;
     let path = directory.join(crate::index::DATABASE_FILE);
     ensure!(path.try_exists()?, "current relocation index missing");
