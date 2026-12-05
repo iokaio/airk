@@ -426,6 +426,8 @@ def native_content(name, data, mode):
         return "native subtree"
     if lowered.endswith(receipts.NATIVE_SUFFIXES):
         return "native library or executable suffix"
+    if lowered.endswith(".onnx") or lowered.startswith(("models/workbench-scoring/", "extension/models/workbench-scoring/")):
+        return "service model payload"
     if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
         return "executable permission"
     if data.startswith(NATIVE_MAGIC):

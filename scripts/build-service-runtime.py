@@ -613,6 +613,8 @@ def source_identity(*, scoring=False):
         "scripts/signing-identity.json", "fixtures/models/model-policy.json",
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
+        "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
+        "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
     if scoring or os.environ.get("AIRK_SCORING_RUNTIME_SHA256"):
         names += subprocess.check_output([
@@ -905,7 +907,8 @@ def sign_development_macos_bundle(staging):
 
 def qualify_staged_runtime(staging, version, operating_system, architecture, profile,
                            source, static_inputs, admin_inventory=None, admin_block=None,
-                           observe_source=None, development_macos_signing=False, before_seal=None, cuda=None, scoring=None):
+                           observe_source=None, development_macos_signing=False, before_seal=None, cuda=None,
+                           scoring=None, gte_cache=None):
     """Qualify and seal the actual staged images, without invoking Cargo.
 
     Every producer freezes inputs before compiling and passes those observations
@@ -925,10 +928,15 @@ def qualify_staged_runtime(staging, version, operating_system, architecture, pro
         if verify_static_inputs(cuda) != static_inputs:
             raise RuntimeError("CUDA static inputs differ before staging")
         stage_cuda_projection(cuda, staging)
+    embedded_scorer = load_script("package-workbench-model")
     if scoring is not None:
+        if embedded_scorer.required(version):
+            raise RuntimeError("The Workbench runtime requires its built-in model")
         if cuda is not None or operating_system != "windows" or architecture != "x86_64" or not split:
             raise RuntimeError("Workbench scoring requires a Windows x64 split runtime")
         scoring.stage(staging)
+    if embedded_scorer.required(version):
+        embedded_scorer.stage(staging, operating_system, cache=gte_cache)
     # These are the producer's post-signing copies, before any probe can run.
     # Metadata must describe exactly these bytes, not a replacement introduced
     # between a successful probe and the later metadata/hash observation.
@@ -1060,6 +1068,9 @@ def main():
         admin_block = admin.block_from_inventory(admin_inventory)
         if not cuda_requested:
             check_lightweight_dependencies()
+    embedded_scorer = load_script("package-workbench-model")
+    if embedded_scorer.required(version) and os.environ.get("GITHUB_ACTIONS") == "true":
+        embedded_scorer.provision(embedded_scorer.cache_directory())
     source = source_identity()
     load_script("int8-policy").catalog()
     verification = {}

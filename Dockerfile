@@ -45,7 +45,8 @@ COPY scripts/provision-static-onnx-tools.py scripts/static-onnx-tools-lock.json 
 COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.json ./scripts/
 COPY scripts/static-onnx-link-closure.py ./scripts/
 COPY scripts/static-onnx-aggregate.py ./scripts/
-COPY scripts/build-service-runtime.py scripts/build-service-container.py ./scripts/
+COPY scripts/build-service-runtime.py scripts/build-service-container.py scripts/package-workbench-model.py ./scripts/
+COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
 COPY scripts/container-build-user.sh ./scripts/
 COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY third_party/models ./third_party/models
@@ -340,6 +341,7 @@ USER 10001:10001
 
 FROM test AS build
 USER 0:0
+RUN sh scripts/container-build-user.sh python3 scripts/package-workbench-model.py
 RUN --mount=type=cache,id=airk-cargo-registry,target=/usr/local/cargo/registry,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-cargo-git,target=/usr/local/cargo/git,uid=10001,gid=10001,sharing=locked \
     --mount=type=cache,id=airk-linux-target,target=/build/target,uid=10001,gid=10001,sharing=locked \

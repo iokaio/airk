@@ -248,7 +248,10 @@ def validate_runtime(runtime, version, target, source, *, cuda=None, scoring_pin
     elif builder.single_image_version(version):
         static_notices = bounded_json(runtime / "notices/static-onnx-runtime/inventory.json")
         allowed.update(builder.static_notice_inventory(static_notices, target, files))
-    if (scoring_pins is not None or os.environ.get("AIRK_SCORING_RUNTIME_SHA256")
+    embedded_scorer = builder.load_script("package-workbench-model")
+    if embedded_scorer.required(version):
+        allowed.update(embedded_scorer.verify_inventory(operating_system, files, lambda name: (runtime / name).stat().st_size))
+    elif (scoring_pins is not None or os.environ.get("AIRK_SCORING_RUNTIME_SHA256")
             or (runtime / "scoring-runtime.json").exists()):
         if static_notices is None:
             raise ValueError("Windows scoring requires the canonical static ORT notices")

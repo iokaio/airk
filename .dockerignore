@@ -296,6 +296,7 @@ fixtures/workbench-v2/**
 !scripts/build-admin-assets.py
 !scripts/build-service-container.py
 !scripts/build-service-runtime.py
+!scripts/package-workbench-model.py
 !scripts/check-container.py
 !scripts/check-macos-direct-runtime.py
 !scripts/check-managed-runtime.py
@@ -323,6 +324,9 @@ fixtures/workbench-v2/**
 !scripts/workbench-scoring/
 scripts/workbench-scoring/**
 !scripts/workbench-scoring/export_qwen.py
+!scripts/workbench-scoring/gte-catalog.json
+!scripts/workbench-scoring/LICENSE-Apache-2.0.txt
+!scripts/workbench-scoring/NOTICE.md
 !scripts/workbench-scoring/qwen_graph.py
 !scripts/workbench-scoring/qwen-source-lock.json
 !scripts/workbench-scoring/smoke-pairs.json

@@ -209,6 +209,9 @@ def layout_names(files, os_name="linux", *, cuda_files=None):
                 or any(name not in files or files[name] != digest or "/" in safe_name(name)
                        for name, digest in cuda_files.items())):
             raise ValueError(f"{os_name} CUDA layout differs from its native product projection")
+    embedded_scorer = native.runtime_builder().load_script("package-workbench-model")
+    model_directory = embedded_scorer.payload_directory(os_name)
+    model_files = {f"{model_directory}/{name}" for name in embedded_scorer.FILES}
     mapping = {}
     for name in files:
         if name in PAIR_METADATA:
@@ -219,7 +222,7 @@ def layout_names(files, os_name="linux", *, cuda_files=None):
             placed = "service/" + name
         elif name in LEGAL:
             placed = "notices/" + name
-        elif name.startswith("notices/") or (os_name == "macos" and name.startswith("AIRK.app/")):
+        elif name in model_files or name.startswith("notices/") or (os_name == "macos" and name.startswith("AIRK.app/")):
             placed = name
         else:
             raise ValueError("Unexpected split runtime file outside the service layout: " + name)
