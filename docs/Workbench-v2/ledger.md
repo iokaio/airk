@@ -1439,3 +1439,44 @@ integrated signed pair and the approved debug-only fixture implementation
 before expansion, setup, service startup, a reranked search, replacement
 and removal can be exercised. Installed qualification, platform signing
 and notarization remain open. No publication ran.
+
+### GTE-S2 review corrections and FP16 amendment
+
+The coordinator restored the FP16 graph in Decision 74. The signed scorer
+catalog `afbc4945d` was applied as `1cb9b6409`. It pins the six files,
+including the 751-byte combined-graph attribution. The build-cache FP16
+copy was restored from the verified publisher reference under the same
+Windows SID. C: had 661,063,892,992 bytes free before reserving 299,592,530
+bytes for the copy and 660,767,748,096 bytes free afterward.
+
+Signed review corrections are `3b50a1329`, `ac9f70278` and `d2052c079`.
+The retired Windows-only Qwen packager, signing transfer and runner had
+no hosted caller after the release lane was removed. The sole remaining
+uses of those Python filenames in the cutover test and rule are archival
+literal examples. Docker input lists now name the new gte reference
+and panel fixtures. The separate scorer stack supplies those files and
+retires the compiled Qwen consumers.
+
+The six model files contribute 454,061,307 bytes before compression to
+each service payload. Model-only measurements for the new roster follow.
+
+| Artifact | Model contribution |
+| --- | ---: |
+| Windows Inno EXE | 374,393,436 bytes in the LZMA2 XZ compression proxy |
+| Linux x64 installer and portable tar.gz | 385,654,877 bytes under gzip |
+| Windows x64 and both macOS portable ZIPs | 385,686,289 bytes under ZIP deflate |
+| macOS app within each DMG | 454,061,307 bytes before disk-image compression |
+| Universal VSIX | 0 bytes |
+
+The Windows and Linux installer and the four portable numbers count
+compressed model streams without archive framing or the portable VSIX.
+Final signed artifact and DMG size differences remain unmeasured.
+
+The packaging lane selected 195 tests in 77.631 seconds, with 13 skipped.
+The skipped real Inno test subsequently ran with the guarded provisioned
+6.7.1 compiler and the pinned extractor. It exposed an unsupported
+`/NI` argument. After its removal, all 21 Windows packaging tests passed
+in 8.677 seconds. The real test extracted the six pinned inert members
+from the installer EXE and verified that omitting the notice made
+compilation fail with no EXE. Directory junction tests exercised both the
+model directory and an ancestor. The fixture ran no setup executable.
