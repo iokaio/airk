@@ -1,4 +1,26 @@
-# Workbench v2 local Qwen scoring contract proposal
+# Workbench local scoring contract
+
+The resident service uses `Alibaba-NLP/gte-reranker-modernbert-base` to rank a bounded set of passages from an existing Search or Screen context read. It runs offline. Search reranking and Screen context selection each default on. The owner can change either setting independently with `airk scoring on` or `airk scoring off`, adding `--screen-context` for Screen context. [Decision 74](decisions.md)
+
+## Native reads, settings and lifetime
+
+MiniLM continues to retrieve candidates. Scoring preserves each candidate's original text, source locator, indexed revision, scope and ordinary position. Search can reorder up to eight hits at the front of the page. It discloses the scored prefix and retains the ordinary suffix and continuation. The user can restore ordinary order from the same response. Screen context can score up to eight eligible optional passages before packing the same budget. It identifies the items scored, preserves pins, required evidence and user edits, and leaves attachment review and Send with the user.
+
+Both operations share one resident instance and retain the original read deadline, resource bounds, revocation checks and single-flight admission. If scoring times out, verification fails or the route cannot run, the service returns the still-authorized ordinary order or unscored selection and its typed reason. A revoked source read follows its own refusal. Reranking results may vary with the query, indexed content, and scoring model. Missing platform qualification never disables scoring.
+
+All interfaces project the native settings, model name and revision, observed verification state and actual execution route. A status read or settings change does not load the model. Settings changes use the authenticated owner channel and the reviewed configuration revision. The GPU permission remains independent of the two scoring switches.
+
+## Service package and editor bootstrap
+
+Every service installer and portable archive includes `models/workbench-scoring/gte-reranker-modernbert-base/` relative to its install root. The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `model_fp16.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
+
+Packaging checks each file against `scripts/workbench-scoring/gte-catalog.json` and includes it in the signed payload inventory. The service verifies the exact lengths and SHA-256 values at load against the catalog embedded in the signed build. Only a successful check warrants “Verified: matches this build's fingerprints”. Hardware qualification is reported independently. The editor reads status from the service. AIRK makes no runtime model download.
+
+The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. All platforms have the INT8 CPU graph. The FP16 graph requires a supported GPU, provider and sufficient resources. CUDA loads late and requires compatible, user-installed CUDA and cuDNN libraries. AIRK ships no vendor DLLs. The service starts and scores on CPU if those libraries are absent and reports the actual route. A GPU label requires GPU execution.
+
+## Historical proposal through 4 December 2026
+
+The following proposal records the retired Qwen design, its measurements, and qualification procedures. Decision 74 above governs the current release.
 
 **WB-4-SCORING, step 1.** The resident service owns optional
 Qwen3-Reranker-0.6B scoring for reranking human search results and selecting
@@ -246,7 +268,7 @@ matches the hardware. CPU uses the same resident and single-model allowance.
 GPU providers still forbid implicit CPU execution. A matching GPU attempt
 that fails fit or execution falls back to the ordinary results for that read.
 
-## Native reads, settings and lifetime
+## Earlier native reads, settings and lifetime
 
 - **Search.** Freeze the complete ordinary response, including the stable
   candidate identity, publication, original order and continuation. Score the
@@ -363,7 +385,7 @@ quality measurements for the signed native candidate. Those measurements
 describe the tested provider, fit and behavior independently of the model
 fingerprint status.
 
-## Service package and editor bootstrap
+## Earlier service package and editor bootstrap
 
 The native service and its exact model manifest travel as part of the
 platform package. Installer and VSIX bootstrap continue using their native

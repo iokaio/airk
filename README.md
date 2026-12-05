@@ -22,7 +22,7 @@ In Copilot CLI 1.0.117, the main agent received covering tests after a tool call
 
 Browser and editor share Overview, Search, Indexes, Activity, Agents, Service and Help. Editor evidence/review/strategy tools and Workbench remain available. Native Admin keeps credentials and request custody in the native owner; uncertain outcomes retain their original identity and never authorize automatic replay. Complete native evidence, provenance, continuations and errors remain available for inspection and export.
 
-The service bundles MiniLM to build and query semantic indexes. Workbench can use Qwen3-Reranker-0.6B to order Search results and select Screen context when you enable those settings. Use `airk scoring status` to see availability and progress. Product Help shares a generated catalog across interfaces and stays available where bundled.
+The service bundles MiniLM for indexed retrieval and gte-reranker-modernbert-base for offline Search reranking and Screen context selection. Both scoring settings default on. Run `airk scoring status` to inspect the model, verification and active route. Product Help shares a generated catalog across interfaces and stays available where bundled.
 
 Arbiter research credits include [CoSQA (Huang et al., 2021)](https://aclanthology.org/2021.acl-long.442/), [CodeSearchNet (Husain et al., 2019)](https://arxiv.org/abs/1909.09436), ContextBench, [TechQA (Castelli et al., 2020)](https://aclanthology.org/2020.acl-main.117/), QASPER, HotpotQA and Requests contributors. The [Arbiter README](docs/arbiter/README.md) records full authors, separate code/data terms and historical versus candidate use; [research notices](third_party/research/ARBITER-RESEARCH-NOTICES.md) preserve original attribution in the installer legal bundle. No raw research corpus is bundled, and acknowledgement of a candidate dataset does not assert training admission or qualified models.
 
@@ -399,7 +399,7 @@ Storage uses independent collection ownership, admitted publication/replacement 
 
 ## Local Workbench scoring
 
-Workbench starts with ordinary search. Enable local scoring for Search or Screen context independently, then review the download size and detected adapter before downloading Qwen3-Reranker-0.6B. To inspect progress or change a setting, use `airk scoring status` and `airk scoring --help`, or open Local Scoring in VS Code. The browser and console also offer scoring controls. Ordinary results remain available during a download or when local scoring is unavailable. [Workbench scoring contract](docs/Workbench-v2/scoring-contract.md)
+Workbench ranks retrieved passages and selects suggested Screen context locally. Reranking results may vary with the query, indexed content, and scoring model. Use `airk scoring off` to disable Search reranking or `airk scoring off --screen-context` to disable context scoring. If scoring misses its deadline or cannot run, Workbench explains why it used ordinary order or the unscored selection. [Workbench scoring contract](docs/Workbench-v2/scoring-contract.md)
 
 ## Development and records
 

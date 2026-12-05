@@ -1,5 +1,9 @@
 # Workbench v2 installer release notes
 
+## Built-in local scoring
+
+The service installer and portable archives include gte-reranker-modernbert-base. Search reranking and Screen context selection work offline and default on. Use `airk scoring status` to inspect model verification and the active route. To turn off Search reranking, run `airk scoring off`. For Screen context, run `airk scoring off --screen-context`. The service can score on CPU when CUDA libraries are absent. If scoring cannot finish in time, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../Workbench-v2/scoring-contract.md)
+
 ## Known issue
 
 Portable v2 transfer cannot export a note that cites several indexes or a trail row that cites a different index from the one owning the turn. Single-index bulk export counts each omitted note or affected row as `outside_scope` and exports the eligible items. The single-index picker lists eligible records. A single-record download request for the exact snapshot of a multi-index note reports `multi_index_export_unavailable`. Individual transfer of a foreign-index trail row returns the same reason. Reopen the note or trail in its project on the same workstation. [Workbench known issues](../Workbench-v2/known-issues.md)
