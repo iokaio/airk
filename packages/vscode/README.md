@@ -48,7 +48,7 @@ The phase 3 service source adds an opt-in failure link and shadow trace for witn
 
 Editor management reaches the native Admin owner through its verified `airk session`; credentials stay native-held. Browser Admin retains its single-use sign-in and anti-forgery protections over loopback HTTP. Original request/recovery identities survive uncertain results within their owning live session; a disconnect or ended session does not authorize automatic replay. Complete native results remain available alongside structured views.
 
-AIRK Service includes gte-reranker-modernbert-base for offline Search reranking and Screen context selection. The INT8 graph runs on CPU on all platforms. Optional NVIDIA CUDA on Windows and Linux and Metal on macOS use the built-in FP16 graph. Both default on. Open Management › Local Scoring to inspect the active route or turn either setting off. Reranking results may vary with the query, indexed content, and scoring model. [Workbench scoring](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/scoring-contract.md)
+AIRK Service includes gte-reranker-modernbert-base for offline Search reranking and Screen context selection. The INT8 graph runs on CPU on all platforms. On Windows and Linux, optional NVIDIA CUDA acceleration uses the built-in FP16 graph. macOS uses CPU. Both default on. Open Management › Local Scoring to inspect the active route or turn either setting off. Reranking results may vary with the query, indexed content, and scoring model. [Workbench scoring](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/scoring-contract.md)
 
 ## Meet AIRK Workbench
 

@@ -2,7 +2,7 @@
 
 ## Built-in local scoring
 
-The service installer and portable archives include gte-reranker-modernbert-base. Search reranking and Screen context selection work offline and default on. Use `airk scoring status` to inspect model verification and the active route. To turn off Search reranking, run `airk scoring off`. For Screen context, run `airk scoring off --screen-context`. The INT8 graph runs on CPU on every platform. Optional GPU routes use the built-in FP16 graph with NVIDIA CUDA on Windows and Linux or Metal on macOS. AIRK ships no vendor libraries. When the user's CUDA or cuDNN libraries are absent or the GPU cannot run the graph, AIRK uses CPU. If scoring cannot finish in time, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../Workbench-v2/scoring-contract.md)
+The service installer and portable archives include gte-reranker-modernbert-base. Search reranking and Screen context selection work offline and default on. Use `airk scoring status` to inspect model verification and the active route. To turn off Search reranking, run `airk scoring off`. For Screen context, run `airk scoring off --screen-context`. The INT8 graph runs on CPU on every platform. GPU acceleration uses the built-in FP16 graph with NVIDIA CUDA on Windows and Linux. macOS runs the INT8 graph on CPU. AIRK ships no vendor libraries. When the user's CUDA or cuDNN libraries are absent or the GPU cannot run the graph, AIRK uses CPU. If scoring cannot finish in time, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 ## Known issue
 
