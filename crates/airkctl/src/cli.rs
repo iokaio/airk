@@ -101,9 +101,6 @@ struct Cli {
     /// Result and error format: json writes one JSON document or error line.
     #[arg(long, global = true, value_parser = ["json", "text"], default_value = "text")]
     output: String,
-    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    #[arg(long, global = true, hide = true)]
-    fixture_i4_root: Option<PathBuf>,
     /// The AIRK service's control directory.
     #[arg(long, global = true)]
     service_runtime_dir: Option<PathBuf>,
@@ -121,6 +118,10 @@ struct Cli {
     data_dir: Option<PathBuf>,
     #[arg(long, global = true, default_value = "default")]
     collection: String,
+    // A hidden fixture option must follow the public options in Help.
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    #[arg(long, global = true, hide = true)]
+    fixture_i4_root: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
