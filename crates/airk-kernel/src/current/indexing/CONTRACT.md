@@ -35,3 +35,16 @@ configuration, the owner discards the hint and scans every admitted root
 before completing the configuration publication. A hint cannot establish
 the inventory of a new root. The fallback regression independently checks
 both a new alias and changed bytes outside the hinted paths.
+
+## Quota and progressive coverage
+
+Capture admission reserves at most half of the available collection and root
+quota, up to 32 GiB. With no headroom for a positive reservation, indexing
+refuses before publishing a new batch. An already committed publication stays
+readable when an unpublished service replacement cannot reserve capacity.
+
+An unhinted scan starts with a 32-file publication threshold and a 64 MiB cap
+on pending captured source bytes. A time-based flush can publish an earlier,
+smaller batch. After a flush the file threshold doubles up to 4,096. A later
+corpus capacity refusal preserves earlier committed batches, and coverage
+counts every eligible file that still lacks current evidence.

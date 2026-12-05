@@ -93,15 +93,26 @@ fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Res
     kernel.index()?;
     let generation = kernel.status()?.generation;
     let quota = Quota::open(data.path())?;
+    let orphan = data
+        .path()
+        .join("collections-1.2/default/objects/models")
+        .join("f".repeat(64));
+    fs::create_dir_all(orphan.parent().unwrap())?;
+    fs::write(&orphan, b"abandoned model fixture")?;
     let before = quota.status()?;
     let mut policy = QuotaPolicy::default();
-    let collection_limit = before.collections["default"].used_bytes + 131_072;
+    let existing = &before.collections["default"];
+    let collection_limit = existing.used_bytes + existing.reserved_bytes;
     policy
         .collections
         .insert("default".into(), collection_limit);
     quota.configure(policy)?;
     fs::write(root.path().join("a.rs"), "fn unpublished_fact() {}\n")?;
-    assert!(kernel.index().is_err());
+    let error = kernel.index().unwrap_err();
+    assert_eq!(
+        airk_kernel::diagnostics::indexing_failure_code(&error).as_deref(),
+        Some("index_capture_reservation_failed")
+    );
     assert_eq!(kernel.status()?.generation, generation);
     assert!(
         kernel.read_file("a.rs", 1, 1, 4096)?.hits[0]
@@ -118,7 +129,8 @@ fn quota_failure_preserves_published_evidence_and_orphans_are_reclaimed() -> Res
     let after = quota.status()?;
     assert!(after.active_reservations >= before.active_reservations);
     assert!(after.collections["default"].used_bytes <= collection_limit);
-    kernel.maintain_current()?;
+    assert_eq!(kernel.maintain_current()?.removed_files, 1);
+    assert!(!orphan.exists());
     quota.configure(QuotaPolicy::default())?;
     kernel.index()?;
     assert!(kernel.status()?.generation > generation);

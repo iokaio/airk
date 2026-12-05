@@ -22,6 +22,7 @@ use airk_store::{
 use anyhow::{Context, Result, ensure};
 
 const MAX_INDEX_RESERVATION_BYTES: u64 = 32 << 30;
+const INITIAL_BATCH_FILES: usize = 32;
 /// A pending batch is flushed before its captured source bytes pass this.
 const MAX_BATCH_BYTES: usize = 64 << 20;
 
@@ -712,7 +713,7 @@ impl Kernel {
             last_flush: std::time::Instant::now(),
             flush_interval: std::time::Duration::from_secs(2),
             last_pause_check: std::time::Instant::now(),
-            next_batch: 32,
+            next_batch: INITIAL_BATCH_FILES,
             processed: 0,
             committed: 0,
             published_any: false,

@@ -597,12 +597,13 @@ mod tests {
             .token;
         let quota = airk_store::quota::Quota::open_service(data.path())?;
         let used = quota.status()?;
-        let cap = used.used_bytes + used.reserved_bytes + (2 << 20);
-        quota.configure(crate::storage::QuotaPolicy {
-            root_bytes: cap,
-            default_collection_bytes: cap,
-            collections: Default::default(),
-        })?;
+        let existing = &used.collections["fixture"];
+        let mut policy = crate::storage::QuotaPolicy::default();
+        policy.collections.insert(
+            "fixture".into(),
+            existing.used_bytes + existing.reserved_bytes,
+        );
+        quota.configure(policy)?;
         std::fs::write(source.path().join("memo.md"), "Later original user edit.\n")?;
         assert!(
             kernel
