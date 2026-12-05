@@ -140,6 +140,10 @@ def verify_split(directory, version, platform, commit, authenticode):
                   "native pair was built for this platform from a clean checkout")
     checks.expect(vsix_manifest.get("archive_sha256") == sha256_file(vsix), "VSIX manifest binds the VSIX bytes")
     checks.expect(native_manifest.get("archive_sha256") == sha256_file(native), "native manifest binds the pair ZIP bytes")
+    extension_package_spec = importlib.util.spec_from_file_location(
+        "published_extension_package", Path(__file__).with_name("package-extension.py"))
+    extension_package = importlib.util.module_from_spec(extension_package_spec)
+    extension_package_spec.loader.exec_module(extension_package)
     with zipfile.ZipFile(vsix) as archive:
         names = set(archive.namelist())
         payload = {("readme.md" if name == "README.md" else "LICENSE.txt" if name == "LICENSE" else name): digest
@@ -147,8 +151,14 @@ def verify_split(directory, version, platform, commit, authenticode):
         mismatched = [name for name, digest in payload.items()
                       if f"extension/{name}" not in names or hashlib.sha256(archive.read(f"extension/{name}")).hexdigest() != digest]
         extra = sorted(name for name in names if name.startswith("extension/") and name[len("extension/"):] not in payload)
-        native_entries = [name for name in names if name.startswith("extension/native/")
-                          or name.lower().endswith(receipts.NATIVE_SUFFIXES)]
+        native_entries = []
+        for entry in archive.infolist():
+            if entry.is_dir():
+                continue
+            with archive.open(entry) as member:
+                content = member.read(8)
+            if extension_package.native_content(entry.filename.removeprefix("extension/"), content, entry.external_attr >> 16):
+                native_entries.append(entry.filename)
         checks.expect(not mismatched, f"all {len(payload)} VSIX payload files match the VSIX manifest")
         checks.expect(not extra, "the VSIX contains no files outside its manifest")
         checks.expect(not native_entries, "the VSIX contains no native code")
@@ -160,8 +170,26 @@ def verify_split(directory, version, platform, commit, authenticode):
                       "pair install inventory matches the native manifest")
         inventory = json.loads(inventory_bytes).get("files", {})
         names = {name for name in archive.namelist() if not name.endswith("/")}
-        mismatched = [name for name, digest in inventory.items()
-                      if name not in names or hashlib.sha256(archive.read(name)).hexdigest() != digest]
+        mismatched = []
+        for name, expected_digest in inventory.items():
+            if name not in names or archive.getinfo(name).file_size > (1 << 32):
+                mismatched.append(name)
+                continue
+            with archive.open(name) as member:
+                if hashlib.file_digest(member, "sha256").hexdigest() != expected_digest:
+                    mismatched.append(name)
+        embedded_scorer_spec = importlib.util.spec_from_file_location(
+            "published_workbench_model", Path(__file__).with_name("package-workbench-model.py"))
+        embedded_scorer = importlib.util.module_from_spec(embedded_scorer_spec)
+        embedded_scorer_spec.loader.exec_module(embedded_scorer)
+        if embedded_scorer.required(version):
+            os_name = receipts.platform_of(target)[0]
+            try:
+                expected = embedded_scorer.verify_inventory(os_name, inventory, lambda name: archive.getinfo(name).file_size)
+                valid_model = all(native_manifest["payload"].get(name) == inventory[name] for name in expected)
+            except (KeyError, OSError, ValueError):
+                valid_model = False
+            checks.expect(valid_model, "built-in Workbench model and notices match the pinned file catalog")
         checks.expect(not mismatched and names == set(inventory) | {"airk-install.json"},
                       f"all {len(inventory)} pair files match their install inventory, with nothing else")
         checks.expect((inventory.get(images["airk"]), inventory.get(images["airkctl"]))
@@ -222,11 +250,11 @@ def verify_split(directory, version, platform, commit, authenticode):
         portable_owner = importlib.util.module_from_spec(spec); spec.loader.exec_module(portable_owner)
         try:
             _, portable = portable_owner.verify(directory, native_manifest, sha256_file(native_manifest_path),
-                                                published=True, channel=release["channel"])
+                                                published=True, channel=release["channel"], vsix_sha256=sha256_file(vsix))
             portable_sha256 = sha256_file(portable)
-            checks.expect(True, "portable ZIP, manual, inventory and runtime bytes match the published native candidate")
-        except (ValueError, OSError, zipfile.BadZipFile):
-            checks.expect(False, "portable ZIP, manual, inventory and runtime bytes match the published native candidate")
+            checks.expect(True, "portable archive matches the published native candidate and extension")
+        except (ValueError, OSError, zipfile.BadZipFile, tarfile.TarError):
+            checks.expect(False, "portable archive matches the published native candidate and extension")
     not_verified = ["bit-for-bit reproduction of the binaries from source",
                     f"authenticity of producer run {release.get('run_id')}: confirm it with `gh run view {release.get('run_id')} --repo iokaio/airk`",
                     "AIRK Service install, upgrade and uninstall behavior on this platform"]

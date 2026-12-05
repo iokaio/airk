@@ -172,6 +172,10 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
         layout = module("standalone_cuda_layout", "package-standalone-linux.py")
         layout.layout_names(payload, os_name, cuda_files=cuda_files)
         required.update(cuda_files)
+    embedded_scorer = builder.load_script("package-workbench-model")
+    if embedded_scorer.required(version):
+        with zipfile.ZipFile(archive) as zipped:
+            required.update(embedded_scorer.verify_inventory(os_name, payload, lambda name: zipped.getinfo(name).file_size))
     if not required.issubset(payload):
         raise ValueError("Native legal files or executable missing")
     for name in payload:
@@ -588,6 +592,8 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
     if producer is None or not source_records:
         raise ValueError("Split releases require an authenticated producer and source receipts")
     (producers.validate_record if pinned else producers.verify_record)(producer, commit, version=version)
+    manifest, vsix = universal_vsix(directory, producer, commit, version, channel, run_id, tree=tree)
+    vsix_sha256 = digest(vsix)
     selected = []
     for target in native.TARGETS:
         signed = target in SIGNED_TARGETS
@@ -619,15 +625,15 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
         if publication.current(version, channel):
             portable_dir = directory / f"airk-portable-{target}-{commit}-{run_id}"
             portable_owner = module("portable_package", "package-portable.py")
-            _, portable_zip = portable_owner.verify(portable_dir, receipt, digest(native_dir / "manifest.json"), channel=channel)
-            selected.extend(((portable_zip, portable_zip.name),
+            _, portable_archive = portable_owner.verify(portable_dir, receipt, digest(native_dir / "manifest.json"),
+                                                        channel=channel, vsix_sha256=vsix_sha256)
+            selected.extend(((portable_archive, portable_archive.name),
                              (portable_dir / standalone.portable_manifest(version, target), standalone.portable_manifest(version, target))))
         if standalone.required(version, channel):
             installer_dir = directory / f"airk-installer-{target}-{commit}-{run_id}"
             _, installer = verify_installer(installer_dir, target, commit, version, receipt, cuda_witness=witness)
             selected.extend(((installer, installer.name),
                              (installer_dir / "installer.json", standalone.manifest(version, target))))
-    manifest, vsix = universal_vsix(directory, producer, commit, version, channel, run_id, tree=tree)
     selected.extend(((vsix, vsix.name), (manifest, f"airk-{version}.vsix-manifest.json")))
     if ({name for _, name in selected}
             != publication.catalog_names(version, channel, commit, producer, dict(run_id=str(run_id)))[2]):
@@ -738,7 +744,8 @@ def verify_bundle(directory, commit, version, tag, run_id, attempt):
             verify_installer(directory, target, commit, version, runtime, published=True)
         if publication.current(version, record["channel"]):
             portable_owner = module("portable_package", "package-portable.py")
-            portable_owner.verify(directory, runtime, digest(manifest_path), published=True, channel=record["channel"])
+            portable_owner.verify(directory, runtime, digest(manifest_path), published=True,
+                                  channel=record["channel"], vsix_sha256=record["assets"][vsix["archive"]])
     return record
 
 
