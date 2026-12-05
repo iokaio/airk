@@ -26,6 +26,73 @@ impl Drop for Descriptor {
     }
 }
 
+pub(super) fn file_owned_by_current_user(file: &File) -> Result<bool> {
+    let mut owner = std::ptr::null_mut();
+    let mut descriptor = std::ptr::null_mut();
+    // SAFETY: a live handle and valid outputs are provided. The descriptor
+    // owns the returned SID, and remains live during the comparison.
+    let status = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::from_raw_os_error(status as i32).into());
+    }
+    let _descriptor = Descriptor(descriptor);
+    let user = current_user_token()?;
+    Ok(user.owns(owner))
+}
+
+struct CurrentUser(Box<[usize; 64]>);
+
+impl CurrentUser {
+    fn sid(&self) -> *mut c_void {
+        // SAFETY: GetTokenInformation populated this aligned, live allocation.
+        unsafe { (*self.0.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+
+    fn owns(&self, owner: *mut c_void) -> bool {
+        // SAFETY: the caller retains the native descriptor holding owner.
+        !owner.is_null() && unsafe { IsValidSid(owner) != 0 && EqualSid(owner, self.sid()) != 0 }
+    }
+}
+
+fn current_user_token() -> Result<CurrentUser> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    let mut token = std::ptr::null_mut();
+    // SAFETY: current process pseudo handle is valid; output owns a real token handle.
+    ensure!(
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } != 0,
+        "private storage token inspection failed"
+    );
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut user = Box::new([0usize; 64]);
+    let mut returned = 0;
+    // SAFETY: aligned bounded buffer exceeds TOKEN_USER plus native SID maximum.
+    ensure!(
+        unsafe {
+            GetTokenInformation(
+                token.as_raw_handle(),
+                TokenUser,
+                user.as_mut_ptr().cast(),
+                mem::size_of_val(user.as_ref()) as u32,
+                &mut returned,
+            )
+        } != 0
+            && returned as usize >= mem::size_of::<TOKEN_USER>(),
+        "invalid private storage user token"
+    );
+    Ok(CurrentUser(user))
+}
+
 fn information(file: &File) -> Result<BY_HANDLE_FILE_INFORMATION> {
     let mut info = mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
     // SAFETY: owned file handle and correctly sized writable output remain live.
@@ -92,7 +159,6 @@ fn inspect_policy(
     kind: Kind,
     native: bool,
 ) -> Result<std::result::Result<Evidence, Unknown>> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let before = information(file)?;
     let Some(volume) = local_volume(file) else {
         return Ok(Err(Unknown::UnsupportedFilesystem));
@@ -154,31 +220,9 @@ fn inspect_policy(
     if owner.is_null() || dacl.is_null() {
         return Ok(Err(Unknown::NotPrivate));
     }
-    let mut token = std::ptr::null_mut();
-    // SAFETY: current process pseudo handle is valid; output owns a real token handle.
-    ensure!(
-        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } != 0,
-        "private storage token inspection failed"
-    );
-    let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut user = [0usize; 64];
-    let mut returned = 0;
-    // SAFETY: aligned bounded buffer exceeds TOKEN_USER plus native SID maximum.
-    ensure!(
-        unsafe {
-            GetTokenInformation(
-                token.as_raw_handle(),
-                TokenUser,
-                user.as_mut_ptr().cast(),
-                mem::size_of_val(&user) as u32,
-                &mut returned,
-            )
-        } != 0
-            && returned as usize >= mem::size_of::<TOKEN_USER>(),
-        "invalid private storage user token"
-    );
-    let sid = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    if unsafe { IsValidSid(owner) } == 0 || unsafe { EqualSid(owner, sid) } == 0 {
+    let user = current_user_token()?;
+    let sid = user.sid();
+    if !user.owns(owner) {
         return Ok(Err(Unknown::NotPrivate));
     }
     let mut control = 0;

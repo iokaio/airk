@@ -799,6 +799,27 @@ fn service_vector_repair_reports_a_shared_key_deferred_then_repairs_it_after_ful
         "the reader still pins its physical generation"
     );
     drop(pin);
+    let quota = airk_store::quota::Quota::for_store(&kernel.store)?;
+    let bytes = fs::read(&old_file)?;
+    let before = quota.status()?;
+    let mut limited = airk_store::quota::QuotaPolicy::default();
+    // The dense replacement is a 64-byte header and one two-f32 row.
+    limited.collections.insert(
+        "repair-fixture".into(),
+        before.collections["repair-fixture"].used_bytes + 71,
+    );
+    quota.configure(limited)?;
+    let blocked = kernel.maintain_current()?;
+    assert!(blocked.pending);
+    assert_eq!(blocked.removed_files, 0);
+    assert_eq!(fs::read(&old_file)?, bytes);
+    let still_repaired = kernel.store.plain_read()?;
+    let (_, generation, rows) = still_repaired.reader().vector_setup()?.unwrap();
+    assert_eq!((generation, rows), (old_generation, 2));
+    assert!(still_repaired.resource("vector-retired-slots")?.is_some());
+    drop(still_repaired);
+    quota.configure(airk_store::quota::QuotaPolicy::default())?;
+
     let reclaimed = kernel.maintain_current()?;
     assert!(!reclaimed.pending);
     assert!(reclaimed.removed_bytes >= 8);
@@ -813,5 +834,61 @@ fn service_vector_repair_reports_a_shared_key_deferred_then_repairs_it_after_ful
             .rows_for_paths(&["fixture.txt".into(), "outside.txt".into()])?,
         [0]
     );
+    Ok(())
+}
+
+#[test]
+fn repaired_vector_generation_survives_writer_open_and_reconfiguration_while_pinned() -> Result<()>
+{
+    let (_directory, local) = pending_fixture()?;
+    let kernel = Kernel::open_service_collection(
+        local.root(),
+        Some(local.data_root.clone()),
+        "reconfigure-repair-fixture",
+    )?;
+    kernel.index()?;
+    let reader = kernel.current_reader()?;
+    kernel.begin_service_vector_regeneration(Sha256Digest::from_bytes([51; 32]))?;
+    let report = kernel.service_enrichment_turn()?;
+    assert_eq!(report.embedding_inferences, 1);
+
+    let repaired = kernel.store.plain_read()?;
+    let (setup, generation, rows) = repaired.reader().vector_setup()?.unwrap();
+    assert_eq!(rows, 2);
+    assert!(repaired.resource("vector-retired-slots")?.is_some());
+    drop(repaired);
+    let old_path = kernel
+        .store
+        .directory()
+        .join(format!("vectors-{generation}.f32"));
+
+    {
+        let lock = kernel.store.lock()?;
+        // Use the same writer as shared-model reconfiguration, which does not
+        // require the separate collection-local model replacement gate.
+        let mut writer = kernel.store.plain_writer(&lock)?;
+        assert!(writer.configure_vectors(None)?);
+        drop(writer);
+        kernel.store.reclaim_obsolete_vector_generations(&lock)?;
+        let mut reopened = kernel.store.plain_writer(&lock)?;
+        assert!(reopened.configure_vectors(Some(&setup))?);
+        drop(reopened);
+        kernel.store.reclaim_obsolete_vector_generations(&lock)?;
+    }
+    assert!(old_path.is_file());
+    assert!(kernel.maintain_current()?.pending);
+    let (hits, _) = reader.ranked_vector_units(setup.pipeline, &[1.0, 0.0], None, None, 4, 4)?;
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, "fixture.txt");
+    let active = kernel.store.plain_read()?;
+    let (_, next, rows) = active.reader().vector_setup()?.unwrap();
+    assert_eq!((next, rows), (generation + 1, 0));
+    drop(active);
+
+    drop(reader);
+    let sweep = kernel.maintain_current()?;
+    assert!(!sweep.pending);
+    assert_eq!(sweep.removed_files, 1);
+    assert!(!old_path.exists());
     Ok(())
 }

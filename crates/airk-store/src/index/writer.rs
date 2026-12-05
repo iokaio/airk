@@ -559,12 +559,10 @@ impl IndexWriter {
 
     pub fn open(directory: &Path) -> Result<Self> {
         let connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
-        let writer = Self {
+        Ok(Self {
             directory: directory.to_path_buf(),
             connection,
-        };
-        writer.remove_retired_vector_files();
-        Ok(writer)
+        })
     }
 
     pub fn directory(&self) -> &Path {
@@ -671,7 +669,14 @@ impl IndexWriter {
         if current.as_ref().map(|(setup, _, _)| setup) == setup {
             return Ok(false);
         }
-        let generation = current.as_ref().map_or(0, |(_, generation, _)| *generation) + 1;
+        let generation = if setup.is_some() {
+            vector_retirement::next_generation(
+                &self.directory,
+                current.as_ref().map(|(_, generation, _)| *generation),
+            )?
+        } else {
+            0
+        };
         if let Some(setup) = setup {
             VectorFile::create(&self.directory, generation, setup)?;
         }
@@ -720,7 +725,6 @@ impl IndexWriter {
         let next = sequence(&transaction)? + 1;
         schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
         transaction.commit()?;
-        self.remove_retired_vector_files();
         Ok(true)
     }
 
@@ -794,7 +798,7 @@ impl IndexWriter {
         }
         vector_retirement::record(&transaction, generation, committed, retired)?;
         if !fresh.is_empty() {
-            let mut file = VectorFile::open_append(&self.directory, generation, &setup)?;
+            let mut file = VectorFile::open_append(&self.directory, generation, &setup, committed)?;
             file.write_rows(committed, fresh.iter().map(|(_, vector)| *vector))?;
             file.sync()?;
         }
@@ -932,8 +936,7 @@ impl IndexWriter {
     }
 
     /// Check the selected publication under the caller's writer lock.
-    pub(crate) fn verify_snapshot(directory: &Path, expected_sequence: u64) -> Result<()> {
-        // Do not open IndexWriter: it may reclaim retired vector generations.
+    pub(crate) fn verify_snapshot(directory: &Path, expected_sequence: u64) -> Result<u64> {
         let mut connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
         let transaction = connection.transaction()?;
         ensure!(
@@ -952,11 +955,18 @@ impl IndexWriter {
                 .context("plain index format marker is missing or invalid");
         }
         verify_database(&transaction)?;
+        let missing_payload: bool = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM files f WHERE NOT EXISTS (
+                SELECT 1 FROM payloads p WHERE p.digest=f.payload))",
+            [],
+            |row| row.get(0),
+        )?;
+        if missing_payload {
+            return Err(crate::current::PrivateIntegrityFailure)
+                .context("index payload row is missing");
+        }
         let consistent: bool = transaction.query_row(
             "SELECT NOT EXISTS (
-                SELECT 1 FROM files f WHERE NOT EXISTS (
-                    SELECT 1 FROM payloads p WHERE p.digest=f.payload)
-                UNION ALL
                 SELECT 1 FROM chunks c WHERE NOT EXISTS (
                     SELECT 1 FROM files f WHERE f.id=c.file_id)
                 UNION ALL
@@ -989,35 +999,33 @@ impl IndexWriter {
             committed,
         )
         .context("plain index vector slots disagree with the committed extent")?;
-        if let Some((setup, generation, rows)) = setup {
-            vectors::verify_committed_extent(directory, generation, &setup, rows)?;
-        }
+        let tail = match setup {
+            Some((setup, generation, rows)) => {
+                vectors::verified_extent(directory, generation, &setup, rows, false)?
+                    .uncommitted_bytes
+            }
+            None => 0,
+        };
         transaction.rollback()?;
-        Ok(())
+        Ok(tail)
     }
 
     /// Old generations stay on disk while a reader may still map them.
-    pub(crate) fn reclaim_vector_slots(directory: &Path) -> Result<super::VectorSweep> {
+    pub(crate) fn reclaim_vector_slots<T>(
+        directory: &Path,
+        reserve: impl FnOnce(u64) -> Result<T>,
+    ) -> Result<super::VectorSweep> {
         let mut connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
-        vector_retirement::reclaim(&mut connection, directory)
+        vector_retirement::reclaim(&mut connection, directory, reserve)
     }
 
-    fn remove_retired_vector_files(&self) {
-        let Ok(current) = vector_setup(&self.connection) else {
-            return;
-        };
-        let keep = current.map(|(_, generation, _)| generation);
-        let Ok(entries) = std::fs::read_dir(&self.directory) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            if let Some(generation) = vectors::generation_of(&name.to_string_lossy())
-                && Some(generation) != keep
-            {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
+    /// Caller holds the collection writer and exclusive reader gate.
+    pub(crate) fn reclaim_obsolete_vector_generations(
+        directory: &Path,
+    ) -> Result<super::VectorSweep> {
+        let connection = schema::open_writer(&directory.join(DATABASE_FILE))?;
+        let keep = vector_setup(&connection)?.map(|(_, generation, _)| generation);
+        vector_retirement::reap(directory, keep)
     }
 }
 

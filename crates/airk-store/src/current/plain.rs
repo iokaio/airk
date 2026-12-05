@@ -55,36 +55,39 @@ pub fn head_digest(scope: &CurrentScope, sequence: u64) -> Sha256Digest {
 }
 
 impl CurrentRead {
-    pub(crate) fn verify_plain_snapshot(
+    /// Verify the exact pinned publication while the matching writer is held.
+    pub fn verify_plain_snapshot(
         &self,
         store: &crate::FileStore,
         writer: &crate::WriterLock,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let directory = super::gate::check_writer(store, writer)?;
         ensure!(
             directory == self.native_directory().canonicalize()?,
             "plain Verify reader and writer select different stores"
         );
         self.live()?;
-        IndexWriter::verify_snapshot(&directory, self.head().sequence).map_err(|error| {
-            if error
-                .downcast_ref::<rusqlite::Error>()
-                .is_some_and(|sqlite| {
-                    matches!(
-                        sqlite.sqlite_error_code(),
-                        Some(
-                            rusqlite::ErrorCode::DatabaseCorrupt
-                                | rusqlite::ErrorCode::NotADatabase
+        let tail =
+            IndexWriter::verify_snapshot(&directory, self.head().sequence).map_err(|error| {
+                if error
+                    .downcast_ref::<rusqlite::Error>()
+                    .is_some_and(|sqlite| {
+                        matches!(
+                            sqlite.sqlite_error_code(),
+                            Some(
+                                rusqlite::ErrorCode::DatabaseCorrupt
+                                    | rusqlite::ErrorCode::NotADatabase
+                            )
                         )
-                    )
-                })
-            {
-                error.context(super::PrivateIntegrityFailure)
-            } else {
-                error
-            }
-        })?;
-        self.live()
+                    })
+                {
+                    error.context(super::PrivateIntegrityFailure)
+                } else {
+                    error
+                }
+            })?;
+        self.live()?;
+        Ok(tail)
     }
 }
 

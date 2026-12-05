@@ -724,7 +724,7 @@ fn stale_planning_and_rows_past_the_committed_count_are_ignored() -> Result<()> 
     })?;
     assert_eq!((commit.files_done, commit.files_stale), (0, 1));
     // Leftover rows of an uncommitted batch sit past the committed count.
-    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup())?;
+    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup(), 1)?;
     file.write_rows(1, [[5.0f32, 5.0].as_slice()].into_iter())?;
     file.sync()?;
     let reader = IndexReader::open(directory.path())?;
@@ -772,8 +772,8 @@ fn a_new_pipeline_starts_an_empty_generation_and_requeues_files() -> Result<()> 
     assert!(reader.units("src/a.rs")?.is_empty());
     drop(reader);
     assert!(
-        !directory.path().join("vectors-1.f32").exists(),
-        "the retired generation is removed"
+        directory.path().join("vectors-1.f32").exists(),
+        "reconfiguration leaves file reclamation to the gated sweep"
     );
     writer.configure_vectors(None)?;
     let reader = IndexReader::open(directory.path())?;
@@ -867,7 +867,7 @@ fn exact_search_keeps_the_best_rows_with_ties_to_the_lower_row() -> Result<()> {
             }
         })
         .collect();
-    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup)?;
+    let mut file = vectors::VectorFile::open_append(directory.path(), 1, &setup, 0)?;
     file.write_rows(0, rows.iter().map(|row| row.as_slice()))?;
     file.sync()?;
     let matrix = VectorMatrix::load(directory.path(), 1, &setup, rows.len() as u64)?;

@@ -849,6 +849,9 @@ pub fn declared_audit_policy() -> Sha256Digest {
 }
 pub struct VerifyTurn {
     pub verified_files: u64,
+    /// Informational bytes past the verified committed vector extent.
+    /// None means this turn did not verify the physical extent.
+    pub uncommitted_vector_tail_bytes: Option<u64>,
     pub completed: Option<AuditCompletionProof>,
     pub recovery_completed: Option<EnabledComponentAuditProof>,
     pub progress: VerifyProgress,
@@ -1589,14 +1592,14 @@ impl IntegrityOwner<'_> {
             }
         };
         let mut used = 0u64;
-        let mut plain_verified = false;
+        let mut uncommitted_vector_tail_bytes = None;
         let work = (|| -> Result<()> {
             let mut leaf_pages = 0usize;
             (|| -> Result<()> {
                 if progress.lexical_observed_unix_ms.is_none() {
                     check()?;
-                    read.verify_plain_snapshot(&selected.store, writer)?;
-                    plain_verified = true;
+                    uncommitted_vector_tail_bytes =
+                        Some(read.verify_plain_snapshot(&selected.store, writer)?);
                     progress.lexical_observed_unix_ms = Some(now);
                 }
                 check()?;
@@ -2077,7 +2080,7 @@ impl IntegrityOwner<'_> {
                     }
                 }
             }
-            if !plain_verified
+            if uncommitted_vector_tail_bytes.is_none()
                 && !blocked_large
                 && progress.objects_complete
                 && (!audit_projections
@@ -2088,8 +2091,8 @@ impl IntegrityOwner<'_> {
             {
                 // A persisted observation can predate physical verification.
                 check()?;
-                read.verify_plain_snapshot(&selected.store, writer)?;
-                plain_verified = true;
+                uncommitted_vector_tail_bytes =
+                    Some(read.verify_plain_snapshot(&selected.store, writer)?);
                 check()?;
             }
             Ok(())
@@ -2248,7 +2251,7 @@ impl IntegrityOwner<'_> {
         .ok();
         // CurrentRead opens the AIRX plain layout exclusively. The legacy
         // projection counters remain available with their original meaning.
-        let physical_complete = plain_verified
+        let physical_complete = uncommitted_vector_tail_bytes.is_some()
             && audit_projections
             && progress
                 .projections
@@ -2360,6 +2363,7 @@ impl IntegrityOwner<'_> {
         };
         Ok(VerifyTurn {
             verified_files: progress.checked_files.saturating_sub(files_before),
+            uncommitted_vector_tail_bytes,
             completed,
             progress,
             blocked_large,

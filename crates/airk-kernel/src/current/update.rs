@@ -237,21 +237,20 @@ impl CurrentUpdater<'_> {
         let mut writer = self.store.plain_writer(self.writer)?;
         // Vectors follow the applied model: a new pipeline starts an empty
         // generation and returns every selected file to pending.
-        if self.configuration.is_some() {
-            match model {
-                Some(objects) => {
-                    if let Some(dimensions) = options.dimensions {
-                        writer.configure_vectors(Some(&VectorSetup {
-                            dimensions: u32::try_from(dimensions)?,
-                            pipeline: objects.pipeline_digest,
-                        }))?;
-                    }
+        let vectors_reconfigured = if self.configuration.is_some() {
+            match (model, options.dimensions) {
+                (Some(objects), Some(dimensions)) => {
+                    writer.configure_vectors(Some(&VectorSetup {
+                        dimensions: u32::try_from(dimensions)?,
+                        pipeline: objects.pipeline_digest,
+                    }))?
                 }
-                None => {
-                    writer.configure_vectors(None)?;
-                }
+                (Some(_), None) => false,
+                (None, _) => writer.configure_vectors(None)?,
             }
-        }
+        } else {
+            false
+        };
         crate::service_execution::progress_prepared(changes.len() as u64);
         observer(CurrentUpdateStage::Prepared);
         crate::service_execution::progress_phase(
@@ -268,9 +267,14 @@ impl CurrentUpdater<'_> {
             .context("publish current batch")?;
         crate::service_execution::progress_committed(changes.len() as u64);
         observer(CurrentUpdateStage::Committed);
-        let maintenance_error = model_replacement
+        let mut maintenance_error = model_replacement
             .and_then(|replacement| replacement.reclaim().err())
             .map(crate::diagnostics::index_maintenance_error);
+        if vectors_reconfigured
+            && let Err(error) = self.store.reclaim_obsolete_vector_generations(self.writer)
+        {
+            maintenance_error = Some(crate::diagnostics::index_maintenance_error(error));
+        }
         Ok(CurrentUpdateResult {
             commit: CurrentCommit {
                 token: committed.token,

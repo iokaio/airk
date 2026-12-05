@@ -113,30 +113,56 @@ fn obsolete_generations(directory: &Path, keep: Option<u64>) -> Result<Vec<std::
     Ok(files)
 }
 
+/// A disabled index can still have generations pinned by old readers.
+pub(super) fn next_generation(directory: &Path, active: Option<u64>) -> Result<u64> {
+    let mut last = active.unwrap_or(0);
+    for path in obsolete_generations(directory, active)? {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if let Some(generation) = vectors::generation_of(name) {
+            last = last.max(generation);
+        }
+    }
+    let next = last.checked_add(1).context("vector generation overflow")?;
+    i64::try_from(next).context("vector generation exceeds index range")?;
+    Ok(next)
+}
+
 pub(super) fn needed(connection: &Connection, directory: &Path) -> Result<bool> {
     let witness = connection
         .prepare_cached("SELECT 1 FROM resources WHERE key=?1")?
         .exists([KEY])?;
-    Ok(witness
+    let active = writer::vector_setup(connection)?;
+    if witness
         || !obsolete_generations(
             directory,
-            writer::vector_setup(connection)?.map(|(_, generation, _)| generation),
+            active.as_ref().map(|(_, generation, _)| *generation),
         )?
-        .is_empty())
+        .is_empty()
+    {
+        return Ok(true);
+    }
+    if let Some((setup, generation, committed)) = active {
+        let path = directory.join(vectors::file_name(generation));
+        return Ok(
+            std::fs::symlink_metadata(path)?.len() > vectors::extent_bytes(&setup, committed)?
+        );
+    }
+    Ok(false)
 }
 
-fn reap(directory: &Path, keep: Option<u64>) -> Result<super::VectorSweep> {
+pub(super) fn reap(directory: &Path, keep: Option<u64>) -> Result<super::VectorSweep> {
     let mut report = super::VectorSweep::default();
     for path in obsolete_generations(directory, keep)? {
-        let meta = std::fs::symlink_metadata(&path)?;
-        ensure!(
-            meta.is_file() && !meta.file_type().is_symlink(),
-            "invalid retired vector generation"
-        );
+        let file = crate::managed_collection::open_owned_unaliased(&path, false)?;
+        let bytes = file.metadata()?.len();
+        drop(file);
         std::fs::remove_file(&path)
             .with_context(|| format!("remove retired vector generation {}", path.display()))?;
         report.removed_files += 1;
-        report.removed_bytes = report.removed_bytes.saturating_add(meta.len());
+        report.removed_bytes = report.removed_bytes.saturating_add(bytes);
     }
     if report.removed_files > 0 {
         crate::store_fs::sync_parent(directory)?;
@@ -146,7 +172,11 @@ fn reap(directory: &Path, keep: Option<u64>) -> Result<super::VectorSweep> {
 
 /// Requires the current collection's exclusive reader gate and writer lock.
 /// Keep the previous extent until the replacement generation is committed.
-pub(super) fn reclaim(connection: &mut Connection, directory: &Path) -> Result<super::VectorSweep> {
+pub(super) fn reclaim<T>(
+    connection: &mut Connection,
+    directory: &Path,
+    reserve: impl FnOnce(u64) -> Result<T>,
+) -> Result<super::VectorSweep> {
     let transaction = connection.transaction()?;
     let Some((setup, generation, committed)) = writer::vector_setup(&transaction)? else {
         ensure!(
@@ -158,6 +188,12 @@ pub(super) fn reclaim(connection: &mut Connection, directory: &Path) -> Result<s
     let mut report = reap(directory, Some(generation))?;
     let retired = read(&transaction, Some(generation), committed)?;
     if retired.is_empty() {
+        let extent = vectors::verified_extent(directory, generation, &setup, committed, true)?;
+        if extent.uncommitted_bytes > 0 {
+            extent.file.set_len(extent.committed_bytes)?;
+            extent.file.sync_data()?;
+            report.removed_bytes += extent.uncommitted_bytes;
+        }
         return Ok(report);
     }
     // A resumed repair must keep the physical generation and row boundary
@@ -178,16 +214,21 @@ pub(super) fn reclaim(connection: &mut Connection, directory: &Path) -> Result<s
     }
     verify(&transaction, Some(generation), committed)
         .context("verify retired vector slots before compaction")?;
-    vectors::verify_committed_extent(directory, generation, &setup, committed)?;
+    let mut extent = vectors::verified_extent(directory, generation, &setup, committed, false)?;
     let remaining = committed - retired.len() as u64;
-    let next_generation = generation
-        .checked_add(1)
-        .context("vector generation overflow")?;
-    let previous = directory.join(vectors::file_name(generation));
-    let previous_bytes = std::fs::metadata(&previous)?.len();
+    let peak = vectors::extent_bytes(&setup, remaining)?;
+    let _reservation = match reserve(peak) {
+        Err(error) if error.is::<crate::quota::QuotaPressure>() => {
+            report.pending = true;
+            return Ok(report);
+        }
+        result => result?,
+    };
+    let next_generation = next_generation(directory, Some(generation))?;
+    let previous_bytes = extent.committed_bytes + extent.uncommitted_bytes;
     vectors::copy_without_retired(
         directory,
-        generation,
+        &mut extent.file,
         next_generation,
         &setup,
         committed,
@@ -214,6 +255,7 @@ pub(super) fn reclaim(connection: &mut Connection, directory: &Path) -> Result<s
     schema::set_meta(&transaction, "sequence", i64::try_from(next)?)?;
     transaction.commit()?;
 
+    drop(extent);
     let compacted = reap(directory, Some(next_generation))?;
     let current_bytes =
         std::fs::metadata(directory.join(vectors::file_name(next_generation)))?.len();

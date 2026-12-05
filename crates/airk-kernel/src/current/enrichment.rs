@@ -793,6 +793,10 @@ impl Kernel {
     }
 
     fn semantic_failure(&self, error: anyhow::Error) -> anyhow::Error {
+        if error.is::<airk_store::index::VectorGenerationRefused>() {
+            // Keep a generation that failed custody checks and its publication untouched.
+            return error;
+        }
         if error.is::<StaleVectorRegeneration>() || Self::service_enrichment_contention(&error) {
             // A reader may release its gate before this handler runs. Temporary
             // publication exclusion must not become durable semantic failure.

@@ -145,6 +145,25 @@ fn platform(file: &File, kind: Kind) -> Result<std::result::Result<Evidence, Unk
     }))
 }
 
+/// Owner check for an authenticated regular leaf opened by a managed writer.
+pub(crate) fn require_file_owner(file: &File) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads the effective identity.
+        anyhow::ensure!(
+            file.metadata()?.uid() == unsafe { libc::geteuid() },
+            "managed file has a foreign owner"
+        );
+    }
+    #[cfg(windows)]
+    anyhow::ensure!(
+        windows::file_owned_by_current_user(file)?,
+        "managed file has a foreign owner"
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 #[path = "private_storage_windows.rs"]
 mod windows;

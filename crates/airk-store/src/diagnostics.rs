@@ -4,6 +4,9 @@ pub fn failure_code(error: &anyhow::Error) -> Option<String> {
     if error.is::<crate::current::semantic_work::StaleVectorRegeneration>() {
         return Some(crate::current::semantic_work::STALE_VECTOR_REGENERATION_CODE.into());
     }
+    if error.is::<crate::current::PrivateIntegrityFailure>() {
+        return Some("index_retained_evidence_damaged".into());
+    }
     if error.is::<crate::quota::QuotaInventoryLimit>() {
         return Some("quota_inventory_limit_exceeded".into());
     }

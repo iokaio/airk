@@ -47,39 +47,60 @@ fn row_bytes(setup: &VectorSetup) -> u64 {
     u64::from(setup.dimensions) * 4
 }
 
-pub(super) fn verify_committed_extent(
+pub(super) fn extent_bytes(setup: &VectorSetup, rows: u64) -> Result<u64> {
+    rows.checked_mul(row_bytes(setup))
+        .and_then(|length| length.checked_add(HEADER_BYTES))
+        .context(crate::current::PrivateIntegrityFailure)
+}
+
+/// The active generation failed the required exact-file ownership checks.
+#[derive(Debug)]
+pub struct VectorGenerationRefused;
+
+impl std::fmt::Display for VectorGenerationRefused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("vector generation custody could not be proved")
+    }
+}
+impl std::error::Error for VectorGenerationRefused {}
+
+pub(super) struct VerifiedExtent {
+    pub file: File,
+    pub committed_bytes: u64,
+    pub uncommitted_bytes: u64,
+}
+
+pub(super) fn verified_extent(
     directory: &Path,
     generation: u64,
     setup: &VectorSetup,
     rows: u64,
-) -> Result<()> {
+    write: bool,
+) -> Result<VerifiedExtent> {
+    use crate::current::PrivateIntegrityFailure;
     let path = directory.join(file_name(generation));
-    let mut file = match File::open(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(crate::current::PrivateIntegrityFailure)
-                .context("plain index committed vector file is missing");
-        }
-        other => other.with_context(|| format!("open vector file {}", path.display()))?,
-    };
-    let expected_length = rows
-        .checked_mul(row_bytes(setup))
-        .and_then(|length| length.checked_add(HEADER_BYTES));
+    let mut file = crate::managed_collection::open_owned_unaliased(&path, write)
+        .context(VectorGenerationRefused)
+        .context(PrivateIntegrityFailure)?;
+    let committed_bytes = extent_bytes(setup, rows)?;
     let available = file.metadata()?.len();
-    if !(1..=MAX_DIMENSIONS).contains(&setup.dimensions)
-        || expected_length.is_none_or(|length| length > available)
-    {
-        return Err(crate::current::PrivateIntegrityFailure)
-            .context("plain index committed vector extent is invalid or truncated");
-    }
+    ensure!(
+        (1..=MAX_DIMENSIONS).contains(&setup.dimensions) && available >= committed_bytes,
+        PrivateIntegrityFailure
+    );
     VectorFile::check_header(&mut file, setup)?;
-    Ok(())
+    Ok(VerifiedExtent {
+        file,
+        committed_bytes,
+        uncommitted_bytes: available - committed_bytes,
+    })
 }
 
 /// Copy the mapped complement of a verified extent into a new generation.
 /// A crash before SQLite publication leaves the original vector file intact.
 pub(super) fn copy_without_retired(
     directory: &Path,
-    generation: u64,
+    source: &mut File,
     next_generation: u64,
     setup: &VectorSetup,
     committed: u64,
@@ -93,8 +114,6 @@ pub(super) fn copy_without_retired(
             .and_then(|bytes| bytes.checked_add(HEADER_BYTES))
             .context("compacted vector file size overflow")?,
     )?;
-    let mut source = File::open(directory.join(file_name(generation)))?;
-    VectorFile::check_header(&mut source, setup)?;
     let target = directory.join(file_name(next_generation));
     let mut output = OpenOptions::new()
         .write(true)
@@ -109,7 +128,7 @@ pub(super) fn copy_without_retired(
             .context("vector copy span overflow")?;
         if bytes > 0 {
             source.seek(SeekFrom::Start(HEADER_BYTES + start * width))?;
-            let copied = std::io::copy(&mut (&mut source).take(bytes), &mut output)?;
+            let copied = std::io::copy(&mut (&mut *source).take(bytes), &mut output)?;
             ensure!(copied == bytes, crate::current::PrivateIntegrityFailure);
         }
         start = end.saturating_add(1);
@@ -158,14 +177,10 @@ impl VectorFile {
         directory: &Path,
         generation: u64,
         setup: &VectorSetup,
+        committed: u64,
     ) -> Result<Self> {
         let path = directory.join(file_name(generation));
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("open vector file {}", path.display()))?;
-        Self::check_header(&mut file, setup)?;
+        let file = verified_extent(directory, generation, setup, committed, true)?.file;
         Ok(Self {
             file,
             setup: setup.clone(),
@@ -224,18 +239,9 @@ pub type LiveRows = [u64];
 impl VectorMatrix {
     /// Read the first `rows` rows of a generation's file.
     pub fn load(directory: &Path, generation: u64, setup: &VectorSetup, rows: u64) -> Result<Self> {
-        let path = directory.join(file_name(generation));
-        let mut file =
-            File::open(&path).with_context(|| format!("open vector file {}", path.display()))?;
-        VectorFile::check_header(&mut file, setup)?;
-        let width = row_bytes(setup);
-        let length = rows
-            .checked_mul(width)
-            .context("vector file size overflow")?;
-        ensure!(
-            file.metadata()?.len() >= HEADER_BYTES + length,
-            "vector file is shorter than its committed rows"
-        );
+        let extent = verified_extent(directory, generation, setup, rows, false)?;
+        let mut file = extent.file;
+        let length = extent.committed_bytes - HEADER_BYTES;
         let mut bytes = vec![0u8; usize::try_from(length)?];
         file.read_exact(&mut bytes)?;
         let (words, _) = bytes.as_chunks::<4>();

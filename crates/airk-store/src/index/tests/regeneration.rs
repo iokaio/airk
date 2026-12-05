@@ -241,7 +241,7 @@ fn regeneration_defers_uncovered_shared_row_and_resumes_a_later_full_repair() ->
     // An interrupted next batch can leave an unswapped tail row in the file.
     drop(writer);
     {
-        let mut interrupted = vectors::VectorFile::open_append(directory.path(), 1, &setup())?;
+        let mut interrupted = vectors::VectorFile::open_append(directory.path(), 1, &setup(), 3)?;
         interrupted.write_rows(3, [[-1.0, 0.0].as_slice()].into_iter())?;
         interrupted.sync()?;
     }
@@ -321,7 +321,7 @@ fn regeneration_defers_uncovered_shared_row_and_resumes_a_later_full_repair() ->
     drop(deferred);
     drop(old_reader);
     drop(writer);
-    let sweep = IndexWriter::reclaim_vector_slots(directory.path())?;
+    let sweep = IndexWriter::reclaim_vector_slots(directory.path(), |_| Ok(()))?;
     assert_eq!(
         (sweep.removed_files, sweep.removed_bytes, sweep.pending),
         (1, 16, false)
@@ -341,5 +341,69 @@ fn regeneration_defers_uncovered_shared_row_and_resumes_a_later_full_repair() ->
         compact.load_vectors()?.unwrap().row(1),
         Some([1.0, 0.0].as_slice())
     );
+    Ok(())
+}
+
+#[test]
+fn repair_refuses_aliased_generation_without_a_public_path_or_write() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let mut writer = row_fixture(directory.path())?;
+    let work = begin(&mut writer, 31, 2, &[A, B])?;
+    let generation = directory.path().join("vectors-1.f32");
+    let alias = directory.path().join("unrelated-owner-file");
+    std::fs::hard_link(&generation, &alias)?;
+    let sequence = writer.sequence()?;
+    let before = std::fs::read(&alias)?;
+    let error = publish(
+        &mut writer,
+        &work,
+        &finish_files(&work, &[A, B]),
+        vector_batch(&[A, B], vec![(hash("shared"), vec![0.0, -1.0])]),
+    )
+    .unwrap_err();
+    assert!(error.is::<crate::current::PrivateIntegrityFailure>());
+    let code = crate::diagnostics::failure_code(&error);
+    assert_eq!(code.as_deref(), Some("index_retained_evidence_damaged"));
+    assert!(!serde_json::to_string(&code)?.contains("vectors-1.f32"));
+    assert!(format!("{error:#}").contains(generation.to_str().unwrap()));
+    assert_eq!(writer.sequence()?, sequence);
+    let reader = IndexReader::open(directory.path())?;
+    assert_eq!(
+        reader.resource(SEMANTIC_WORK_RESOURCE)?,
+        Some(work.canonical_bytes()?)
+    );
+    assert_eq!(std::fs::read(&alias)?, before);
+    assert_eq!(std::fs::read(&generation)?, before);
+    assert!(IndexWriter::verify_snapshot(directory.path(), sequence).is_err());
+    assert!(reader.load_vectors().is_err());
+    Ok(())
+}
+
+#[test]
+fn verify_reports_uncommitted_tail_and_sweep_reclaims_it_without_republishing() -> Result<()> {
+    use std::io::Write;
+
+    let directory = tempfile::tempdir()?;
+    let writer = row_fixture(directory.path())?;
+    let sequence = writer.sequence()?;
+    let generation = directory.path().join("vectors-1.f32");
+    let before = std::fs::read(&generation)?;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&generation)?;
+    file.write_all(&[0; 13])?;
+    file.sync_all()?;
+    drop(file);
+    assert_eq!(
+        IndexWriter::verify_snapshot(directory.path(), sequence)?,
+        13
+    );
+
+    let sweep = IndexWriter::reclaim_vector_slots(directory.path(), |_| -> Result<()> {
+        anyhow::bail!("tail truncation must not allocate a new generation")
+    })?;
+    assert_eq!(sweep.removed_bytes, 13);
+    assert_eq!(sweep.removed_files, 0);
+    assert!(!sweep.pending);
+    assert_eq!(std::fs::read(&generation)?, before);
+    assert_eq!(IndexWriter::verify_snapshot(directory.path(), sequence)?, 0);
     Ok(())
 }

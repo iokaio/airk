@@ -319,6 +319,19 @@ impl FileStore {
         )
     }
 
+    /// Reap generations retired by a committed configuration change.
+    /// A pinned reader defers unlinking until the normal maintenance sweep.
+    pub fn reclaim_obsolete_vector_generations(&self, writer: &WriterLock) -> Result<()> {
+        let _gate = match Gate::exclusive(self, writer) {
+            Err(error) if matches!(error.downcast_ref(), Some(CurrentGateContention::Readers)) => {
+                return Ok(());
+            }
+            result => result?,
+        };
+        crate::index::IndexWriter::reclaim_obsolete_vector_generations(self.directory())?;
+        Ok(())
+    }
+
     /// Reclaim without reserving additional database/WAL capacity. The matching
     /// writer pins the publication, and the exclusive object gate excludes all
     /// readers before any retained file is removed.
@@ -373,7 +386,14 @@ impl FileStore {
                 ReclamationReport::default()
             };
             if vectors {
-                let retired = crate::index::IndexWriter::reclaim_vector_slots(self.directory())?;
+                let retired =
+                    crate::index::IndexWriter::reclaim_vector_slots(self.directory(), |peak| {
+                        let quota = crate::quota::Quota::for_store(self)?;
+                        let owner = self.managed_path()?;
+                        let reservation = quota.reserve(owner.collection, peak)?;
+                        reservation.charge(peak)?;
+                        Ok(reservation)
+                    })?;
                 report.removed_files += retired.removed_files;
                 report.removed_bytes = report.removed_bytes.saturating_add(retired.removed_bytes);
                 report.pending |= retired.pending;

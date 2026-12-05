@@ -54,7 +54,9 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   pending; `None` turns vectors off. `commit_vectors` writes new rows past the
   committed count, syncs the file, then commits units, row keys, file states
   and the new row count in one transaction. Rows past the committed count are
-  ignored and overwritten. A file whose source hash changed or that is no
+  ignored and overwritten. Read, append and compaction authenticate the same
+  opened regular, owner-bound, unaliased generation they use. A file whose
+  source hash changed or that is no
   longer pending is skipped as stale. Identical inputs share one row. The
   current collection writer can include semantic progress and carried resource
   bindings in the transaction. If any planned file is stale, that combined
@@ -72,8 +74,11 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
   best first, ties to the lower row; an optional row subset filters it.
   A request for every selected row sorts the full scan once and uses the
   same score and tie-breaker as a bounded request.
-- Retired generation files are removed when a writer opens or reconfigures;
-  a reader of an old snapshot may briefly fail to load them.
+- Opening a writer never removes vector files. Reconfiguration publishes the
+  new setup without unlinking older generations. Only the collection
+  maintenance sweep can unlink them, with the writer and exclusive reader gate.
+  Disabling and re-enabling vectors allocates a generation that cannot collide
+  with any file still retained for an older reader.
 
 ### Decision 73 · Physical vector retirement
 
@@ -82,13 +87,18 @@ The reserved resource `vector-retired-slots` holds canonical JSON with
 zero-based physical `slots`. It is absent when the generation has no retired
 slots. Vector repair updates this witness in the same transaction that
 repoints the canonical keys. Verify requires the mapped rows and retired
-slots to be disjoint and to cover the entire committed file extent.
+slots to be disjoint and to cover the entire committed file extent. Bytes
+past the committed extent are an informational uncommitted tail. Verify
+reports their length and accepts the committed snapshot.
 
 The post-commit sweep holds the collection writer and exclusive reader gate.
 It defers compaction during an active repair so the saved generation and row
-boundary remain resumable. After repair and reader release, the sweep syncs
-a new dense vector file and publishes its row mapping and witness removal
-together. It then removes the prior generation. A partially copied file
+boundary remain resumable. After repair and reader release, the sweep reserves
+the peak new file extent against the owning collection and root quotas. A
+refused reservation leaves the published file intact and the sweep pending.
+With admitted capacity it syncs a new dense file and publishes its row mapping
+and witness removal together, then removes the prior generation. It can
+truncate an uncommitted tail without advancing the publication. A partially copied file
 without a database owner is reclaimed by a later sweep. Failure is reported
 through the existing post-publication maintenance outcome.
 

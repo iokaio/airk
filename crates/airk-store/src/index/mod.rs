@@ -28,7 +28,7 @@ pub use reader::{
 };
 pub use schema::IncompatibleIndex;
 pub(crate) use schema::is_legacy_database;
-pub use vectors::{LiveRows, VectorFile, VectorHit, VectorMatrix};
+pub use vectors::{LiveRows, VectorFile, VectorGenerationRefused, VectorHit, VectorMatrix};
 pub(crate) use writer::RegenerationGuard;
 pub use writer::{
     Batch, Commit, FileVectors, IndexWriter, UnitEntry, VectorBatch, VectorCommit, VectorSetup,
