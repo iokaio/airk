@@ -79,8 +79,7 @@ async fn fixture_publication(fixture: &Fixture) -> Result<String> {
         .get("content")
         .filter(|v| v.is_object())
         .unwrap_or(&member);
-    file
-        .pointer("/read/publication/token")
+    file.pointer("/read/publication/token")
         .or(file.pointer("/publication/token"))
         .and_then(Value::as_str)
         .map(str::to_owned)

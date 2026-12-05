@@ -18,7 +18,12 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+#[cfg(all(
+    windows,
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "test-support"
+))]
 mod split_fixture;
 
 enum ManagementReply {
@@ -1183,7 +1188,12 @@ impl Management {
         ownership: Arc<airk_store::service::ServiceLease>,
         catalog_binding: Option<CatalogBinding>,
     ) -> Result<Self> {
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
+        #[cfg(all(
+            windows,
+            debug_assertions,
+            feature = "test-i4-fixture",
+            feature = "test-support"
+        ))]
         let mut split_fixture = split_fixture::Observer::for_control(&root)?;
         let strict_catalog = catalog_binding.is_some();
         let (sender, receiver) = sync_channel::<Envelope>(32);

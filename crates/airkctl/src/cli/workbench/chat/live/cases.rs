@@ -277,7 +277,9 @@ impl Chat {
             return Err(input("Select indexed fixture evidence."));
         };
         if source.index_id != index || !binding.in_scope(source) {
-            return Err(input("Select fixture evidence from the owning index in this project."));
+            return Err(input(
+                "Select fixture evidence from the owning index in this project.",
+            ));
         }
         let mut build = witness.build.clone();
         build.artifact_sha256 = build_sha;
@@ -321,7 +323,10 @@ impl Chat {
                 case: Box::new(case.clone()),
             },
         )?;
-        if let Row::CaseQualified { run_id, case_id, .. } = &result {
+        if let Row::CaseQualified {
+            run_id, case_id, ..
+        } = &result
+        {
             if *run_id != run
                 || *case_id != case.case_id()
                 || witness.case_id != *case_id
@@ -366,9 +371,12 @@ impl Chat {
 }
 fn fixture_notice(row: &Row) -> Option<&'static str> {
     match row {
-        Row::CaseQualified { fixture_status, .. } | Row::CaseAccepted { fixture_status, .. }
-        | Row::CaseFound { fixture_status, .. } | Row::CaseRunDetail { fixture_status, .. } =>
-            (*fixture_status).and_then(crate::cli::case::snapshot_notice),
+        Row::CaseQualified { fixture_status, .. }
+        | Row::CaseAccepted { fixture_status, .. }
+        | Row::CaseFound { fixture_status, .. }
+        | Row::CaseRunDetail { fixture_status, .. } => {
+            (*fixture_status).and_then(crate::cli::case::snapshot_notice)
+        }
         _ => None,
     }
 }

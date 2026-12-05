@@ -211,7 +211,10 @@ impl Chat {
                     source_root_id: source.source_root_id,
                     source_relative_path: source.source_relative_path.clone(),
                     publication: source.publication.token,
-                    content_sha256: self.edits.source_hashes.get(&item.id)
+                    content_sha256: self
+                        .edits
+                        .source_hashes
+                        .get(&item.id)
                         .filter(|(origin, _)| origin == source)
                         .map(|(_, hash)| *hash),
                     lines: item.lines.map(|r| LineRange {
@@ -522,7 +525,11 @@ impl DecisionReview {
                 let mut available = Vec::new();
                 for citation in citations {
                     match citation {
-                        DispositionCitation::Available { id, locator, snapshot_status } => {
+                        DispositionCitation::Available {
+                            id,
+                            locator,
+                            snapshot_status,
+                        } => {
                             available.push(*id);
                             let _ = writeln!(
                                 self.side,
@@ -554,7 +561,10 @@ impl DecisionReview {
     }
 }
 
-fn citation_label(locator: &SourceLocator, status: airk_core::workbench_records::SnapshotStatus) -> String {
+fn citation_label(
+    locator: &SourceLocator,
+    status: airk_core::workbench_records::SnapshotStatus,
+) -> String {
     match crate::cli::case::snapshot_notice(status) {
         Some(notice) => format!("{} · {notice}", locator.source_relative_path),
         None => locator.source_relative_path.clone(),

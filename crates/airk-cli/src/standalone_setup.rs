@@ -83,7 +83,8 @@ struct ReviewedReplacement<'a> {
 
 impl<'a> ReviewedReplacement<'a> {
     fn new(root: &'a Path, approved: &str) -> Result<Self> {
-        let operation = match crate::runtime_install::pending_replacement_operation(root, approved)? {
+        let operation = match crate::runtime_install::pending_replacement_operation(root, approved)?
+        {
             Some(operation) => operation,
             None => framed_digest(
                 b"airk/standalone-reinstall/1",
@@ -116,10 +117,10 @@ impl<'a> ReviewedReplacement<'a> {
 }
 
 fn historical_installation() -> Result<PathBuf> {
-    Ok(
-        airk_host::user_paths::UserPaths::historical(crate::runtime_install::RuntimeChannel::Stable)?
-            .install,
-    )
+    Ok(airk_host::user_paths::UserPaths::historical(
+        crate::runtime_install::RuntimeChannel::Stable,
+    )?
+    .install)
 }
 
 /// Install the exact reviewed payload after settling any owned predecessor.
@@ -139,7 +140,9 @@ pub async fn install_payload(
         "run setup using the reviewed payload's own AIRK executable before installing it"
     );
     let destination = ReviewedReplacement::new(install, approved)?;
-    let historical_root = default_placement.then(historical_installation).transpose()?;
+    let historical_root = default_placement
+        .then(historical_installation)
+        .transpose()?;
     let historical = historical_root
         .as_deref()
         .filter(|root| *root != install)
@@ -161,7 +164,10 @@ pub async fn install_payload(
             prior.observation["client_references"]
         )
     } else {
-        format!("Install the reviewed AIRK payload {approved} at {}?", install.display())
+        format!(
+            "Install the reviewed AIRK payload {approved} at {}?",
+            install.display()
+        )
     };
     confirm(prompt, yes, &message)?;
     let mut replaced = historical

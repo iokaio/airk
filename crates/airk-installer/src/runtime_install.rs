@@ -2111,11 +2111,9 @@ async fn start_with_observation_clock(
     bootstrap(root, "starting", None, None)?;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     let launched = match fixture_service_stderr(root, control)? {
-        Some(stderr) => airk_process::detached::spawn_detached_fixture(
-            &service_executable,
-            &arguments,
-            stderr,
-        ),
+        Some(stderr) => {
+            airk_process::detached::spawn_detached_fixture(&service_executable, &arguments, stderr)
+        }
         None => airk_host::native_process::spawn_detached(&service_executable, &arguments),
     };
     #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]

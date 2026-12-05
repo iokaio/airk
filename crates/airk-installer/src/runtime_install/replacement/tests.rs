@@ -1222,7 +1222,10 @@ async fn fresh_activation_refuses_an_existing_selection_without_mutating_it() ->
             .await
             .err()
             .context("fresh activation accepted an existing installation")?;
-        assert!(error.to_string().contains("replacement_required"), "{error:#}");
+        assert!(
+            error.to_string().contains("replacement_required"),
+            "{error:#}"
+        );
         assert_eq!(file_snapshot(&base)?, original);
     }
     Ok(())

@@ -322,7 +322,10 @@ fn same_build_cli_replacement_removes_saved_indexes_and_reactivation_starts_empt
                 name.starts_with("service-foreground-") && name.ends_with(".stderr")
             })
             .count();
-        ensure!(captures >= 2, "replacement fixture did not retain detached stderr");
+        ensure!(
+            captures >= 2,
+            "replacement fixture did not retain detached stderr"
+        );
     }
     let (new_namespace, fresh_resources) =
         common::observe_empty_installed_fixture(&install, &owner_path, "fresh-after-reinstall")?;

@@ -212,7 +212,9 @@ async fn superseded_combined_window_reports_native_scope_refusal_before_read() -
         &backend.control,
         Incarnation::from_bytes([0x0a; 16]),
     )?;
-    let original = registry.catalog_state()?.context("fixture catalog absent")?;
+    let original = registry
+        .catalog_state()?
+        .context("fixture catalog absent")?;
     backend.selection.window_selection.namespace = original.namespace;
     backend.selection.window_selection.expected_catalog_revision = original.revision;
     backend.selection.selection_ref.catalog_revision = original.revision;
@@ -233,7 +235,9 @@ async fn superseded_combined_window_reports_native_scope_refusal_before_read() -
     };
     let preview = registry.catalog_preview(&change)?.identity()?;
     registry.catalog_apply(&change, preview)?;
-    let current = registry.catalog_state()?.context("advanced catalog absent")?;
+    let current = registry
+        .catalog_state()?
+        .context("advanced catalog absent")?;
     assert_eq!(current.namespace, original.namespace);
     assert_ne!(current.revision, original.revision);
     drop(registry);
@@ -249,7 +253,9 @@ async fn superseded_combined_window_reports_native_scope_refusal_before_read() -
         (SelectionOwnerKind::Agent, "combined_scope_unavailable"),
     ] {
         backend.selection.selection_ref.owner = owner;
-        let reply = backend.call("airk_status".into(), arguments.clone()).await?;
+        let reply = backend
+            .call("airk_status".into(), arguments.clone())
+            .await?;
         let body = canonical_body(&reply);
         assert_eq!(reply["isError"], true);
         assert_eq!(body["error"]["code"], expected);

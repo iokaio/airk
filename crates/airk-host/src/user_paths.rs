@@ -266,7 +266,6 @@ impl UserPaths {
         self.legacy_locations = false;
         Ok(())
     }
-
 }
 
 #[cfg(any(test, feature = "test-support"))]
