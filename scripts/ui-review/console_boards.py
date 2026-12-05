@@ -103,6 +103,34 @@ def live_console_window(state, environment):
     return re.search(r"^console-window ([a-f0-9]{32})$", observed.stdout, re.MULTILINE).group(1)
 
 
+def populated_roster(run, save):
+    run.command("/draft Review the guide with two local reviewers.", "Outgoing preview")
+    run.attach("All exports", "docs/compatibility.md")
+    run.command("/subagents on", "Sub-agents", heading="Sub-agents")
+    run.command("/subagents", "Allow sub-agents: On", heading="Sub-agents")
+    screen = run.command("/send", "Type SEND")
+    challenge = re.search(r"Type SEND ([0-9a-f]{8})", screen).group(1)
+    run.command("SEND " + challenge, "Requests 1")
+    frame = run.command("/subagents", "Needs you", heading="Sub-agents")
+    assert "2 observed sub-agents" in frame and "Done" in frame and "Allow sub-agents: On" in frame
+    roster = next(doc for doc in reversed(run.documents()) if isinstance(doc, list) and len(doc) == 2)
+    assert {child["phase"] for child in roster} == {"terminal", "waiting_for_approval"}
+    assert len({child["parent_click_id"] for child in roster}) == 1
+    pending_child = next(child for child in roster if child["phase"] == "waiting_for_approval")
+    permission = next(event for doc in reversed(run.documents()) if isinstance(doc, dict)
+                      for event in doc.get("events", []) if event["kind"] == "permission_request")
+    assert permission["child_id"] == pending_child["child_id"]
+    index = roster.index(pending_child) + 1
+    selected = f"> {index}  Claude Code · Needs you"
+    if selected not in frame:
+        key(win32con.VK_DOWN if index == 2 else win32con.VK_UP)
+        frame = wait_for(run.child, run.width, selected, heading="Sub-agents")
+    save(frame)
+    deny = next(opt["choice_id"] for opt in permission["options"] if "deny" in opt["choice_id"].lower())
+    run.command("/permission " + permission["permission_id"] + " " + deny, "Permission answer relayed.")
+    run.command("/activity", "Turn settled")
+
+
 def permission_frame(run, save):
     run.command("/draft Review the proposed edit to the compatibility guide.", "Outgoing preview")
     run.attach("All exports","docs/compatibility.md")
@@ -215,7 +243,7 @@ def exercise(client, state, catalog, boards, roots, indexes, directory, width):
                 elif board == "T05":
                     frame=run.command("/subagents","No sub-agents started.",heading="Sub-agents")
                     assert "Allow sub-agents: Off" in frame
-                    save(frame,width,directory,"terminal-05-subagents")
+                    populated_roster(run, lambda view: save(view, width, directory, "terminal-05-subagents"))
                     run.command("/mode full","Requested Full access",heading="Permissions")
                     review=next(doc for doc in reversed(run.documents()) if isinstance(doc,dict) and "acknowledgement_required" in doc)
                     assert review["acknowledgement_required"] and review["warning"]

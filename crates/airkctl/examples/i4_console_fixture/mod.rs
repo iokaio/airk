@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Local stdio peer for explicitly confirmed role turns in the debug I4 example.
 mod exporter;
+mod roster;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -12,6 +13,7 @@ use std::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Peer {
     Claude,
+    Coordinator,
     Codex,
 }
 
@@ -19,6 +21,17 @@ impl Peer {
     pub fn arguments(args: &[std::ffi::OsString]) -> Option<Self> {
         let claude = "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompts host --permission-prompt-tool stdio --safe-mode --strict-mcp-config --disable-slash-commands --tools Read,Glob,Grep,Edit,Write --restricted --permission-mode manual --no-session-persistence";
         let codex = "-c features.multi_agent=false -c features.multi_agent_v2=false -c mcp_servers={} -c sandbox_workspace_write.writable_roots=[] -c sandbox_workspace_write.network_access=false -c sandbox_workspace_write.exclude_tmpdir_env_var=true -c sandbox_workspace_write.exclude_slash_tmp=true app-server --listen stdio://";
+        if let [base @ .., flag, config, allowed, tools] = args
+            && flag == "--mcp-config"
+            && allowed == "--allowedTools"
+            && base
+                .iter()
+                .map(|arg| arg.to_str())
+                .eq(claude.split_ascii_whitespace().map(Some))
+            && roster::verified_route(config, tools)
+        {
+            return Some(Self::Coordinator);
+        }
         [(Self::Claude, claude), (Self::Codex, codex)]
             .into_iter()
             .find(|(_, pattern)| {
@@ -74,7 +87,7 @@ impl Peer {
         let mut out = std::io::stdout().lock();
         let session = "local-role-session";
         match self {
-            Self::Claude => {
+            Self::Claude | Self::Coordinator => {
                 let init = frame(&mut input)?;
                 ensure!(
                     init["type"] == "control_request" && init["request"]["subtype"] == "initialize",
@@ -91,7 +104,17 @@ impl Peer {
                     prompt["type"] == "user" && prompt["uuid"].is_string(),
                     "expected user message"
                 );
-                let answer = reply(&prompt["message"]["content"], root, &folders[1])?;
+                let content = &prompt["message"]["content"];
+                let task = content[0]["text"]
+                    .as_str()
+                    .context("expected fixture task")?;
+                let leaf =
+                    self == Self::Claude && std::env::var_os("AIRK_WORKBENCH_CHILD_PIPE").is_none();
+                let answer = match task {
+                    roster::READ if leaf => "Contract check complete.",
+                    roster::WRITE if leaf => "Release note needs approval.",
+                    _ => reply(content, root, &folders[1])?,
+                };
                 send(
                     &mut out,
                     json!({"type":"system","subtype":"init","session_id":session,"permissionMode":"default"}),
@@ -105,7 +128,11 @@ impl Peer {
                     json!({"type":"stream_event","session_id":session,"event":{
                     "type":"content_block_delta","delta":{"type":"text_delta","text":answer}}}),
                 )?;
-                if answer == "Reviewing the guide." {
+                if self == Self::Coordinator {
+                    ensure!(task == roster::PARENT, "unexpected coordinator task");
+                    roster::supervise()?;
+                }
+                if answer == "Reviewing the guide." || (leaf && task == roster::WRITE) {
                     send(
                         &mut out,
                         json!({"type":"control_request","request_id":"review-guide","session_id":session,"request":{
@@ -226,6 +253,9 @@ fn reply(blocks: &Value, root: &Path, exporter: &Path) -> Result<&'static str> {
         })
     };
     match prompt {
+        roster::PARENT if carries("docs/compatibility.md") => {
+            Ok("Reviewing the guide with the local roster.")
+        }
         "Compare the remedies and identify who can decide."
             if carries("export-contract.docx") && carries("src/docx_writer.rs") =>
         {

@@ -1,10 +1,10 @@
 # Final Workbench UI assessment inputs
 
-The Windows I4 captures use two fictional role projects and deterministic local clients. Web and VS Code boards 04 and 12 use `761bb180a`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
+The Windows I4 captures use two fictional role projects and deterministic local clients. Web and VS Code boards 04 and 12 use `761bb180a`. The light preview and sub-agent roster were recaptured on the console follow-up to `3f803e0dc`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
 
 Decision 72 removed the Arbiter destinations and deterministic Answer controls. The four Admin views show a continuous navigation rail with Records and Local scoring still reachable. Hook Focus ranking has no screen in this gallery. [Decision 72](../../decisions.md)
 
-Payments spec now shows “not published” in the rail when its native read finds no publication. A single guide hit reads “1 result from the index, across 1 root” in both hosts. The console still paints a dark preview on a light terminal. Two terminal designs show states absent from their fixture captures. The verdict applies to the named comparison. Native revisions, witness IDs and packet byte counts come from the individual runs.
+Payments spec now shows “not published” in the rail when its native read finds no publication. A single guide hit reads “1 result from the index, across 1 root” in both hosts. The console now shows the light preview and a populated sub-agent roster. The saved decision still opens separately from its trail. The verdict applies to the named comparison. Native revisions, witness IDs and packet byte counts come from the individual runs.
 
 ## Admin
 
@@ -85,10 +85,10 @@ The design includes an outer terminal tab bar. The captures begin at the applica
 | [Search](../cli-images/terminal/02-search.png) | [120](parity/terminal-02-search-console-120.png) · [80](parity/terminal-02-search-console-80.png) | acceptable difference | The selected passage, its revision and coverage have distinct regions. The fixture search has complete scope and truncated results. |
 | [Search at 80 columns](../cli-images/terminal/02-search-80col.png) | [80](parity/terminal-02-search-console-80.png) | matches | Coverage, selected result and excerpt stack in that order at 80 columns. The keyboard hints remain visible. |
 | [Outgoing preview](../cli-images/terminal/03-outgoing-preview.png) | [120](parity/terminal-03-outgoing-preview-console-120.png) · [80](parity/terminal-03-outgoing-preview-console-80.png) | acceptable difference | The frozen draft shows its actual client, folder, packet bytes and omission. Narrow mode moves the packet summary above the draft. |
-| [Outgoing preview on light background](../cli-images/terminal/03-outgoing-preview-light.png) | [120](parity/terminal-03-outgoing-preview-light-console-120.png) · [80](parity/terminal-03-outgoing-preview-light-console-80.png) | regression or gap | Both private consoles reported black text on bright white before launch. AIRK painted its hard-coded dark palette. This gap predates the refresh. |
+| [Outgoing preview on light background](../cli-images/terminal/03-outgoing-preview-light.png) | [120](parity/terminal-03-outgoing-preview-light-console-120.png) · [80](parity/terminal-03-outgoing-preview-light-console-80.png) | matches | Both private terminals reported a bright white background before launch. AIRK selected the light palette at both widths. The captured cells show the light canvas, white panels and violet active tab. |
 | [Permission request](../cli-images/terminal/04-permission.png) | [120](parity/terminal-04-permission-console-120.png) · [80](parity/terminal-04-permission-console-80.png) | acceptable difference | The fixture asks to write the guide. The focused permission view shows the offered choices and effective edit level. The journey selects Deny. |
-| [Sub-agents](../cli-images/terminal/05-subagents.png) | [120](parity/terminal-05-subagents-console-120.png) · [80](parity/terminal-05-subagents-console-80.png) | regression or gap | The fixture shows admission off and an empty roster. The gallery does not demonstrate the design’s populated roster or a child awaiting an answer. |
-| [Records and trail](../cli-images/terminal/06-records-and-trail.png) | [120](parity/terminal-06-records-and-trail-console-120.png) · [80](parity/terminal-06-records-and-trail-console-80.png) | regression or gap | The frame shows the current click’s packet and events. The mock places a saved decision and its trail together. The fixture reopens the record separately. |
+| [Sub-agents](../cli-images/terminal/05-subagents.png) | [120](parity/terminal-05-subagents-console-120.png) · [80](parity/terminal-05-subagents-console-80.png) | acceptable difference | The selected child is marked “Needs you” and has one pending write request. The other child is done. Both use the parent’s Claude Code adapter under native child admission. |
+| [Records and trail](../cli-images/terminal/06-records-and-trail.png) | [120](parity/terminal-06-records-and-trail-console-120.png) · [80](parity/terminal-06-records-and-trail-console-80.png) | regression or gap | The saved decision stores its note and cited evidence. Its record has no turn recording address or trail reference. The console, web and VS Code reopen the decision and the turn’s activity separately. This frame shows the current click’s packet and events. |
 | [Command palette](../cli-images/terminal/07-command-palette.png) | [120](parity/terminal-07-command-palette-console-120.png) · [80](parity/terminal-07-command-palette-console-80.png) | acceptable difference | F1 opens the command list. The frame shows the results after typing “search,” with the active choice and keyboard hints. |
 
 ## Validation
@@ -98,7 +98,7 @@ The design includes an outer terminal tab bar. The captures begin at the applica
 | Admin Edge suite | 284 passed, 2 skipped |
 | Shared UI Edge suite | 252 passed, 1 skipped |
 | VS Code Edge suite | 1,129 passed, 2 skipped |
-| Console unit and lifecycle selection | 68 passed, 338 filtered |
+| Console unit and lifecycle selection | 71 passed, 338 filtered |
 | Installed console reconnect, Send and input regression | 1 passed, 92 filtered |
 | Admin asset drift and VS Code compile/stage | Passed |
 | Public capture verification | Windows OCR and displayed-text checks for public frames. Win32 cells and ConPTY text agreed at both console widths. |

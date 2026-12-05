@@ -1,25 +1,25 @@
-  AIRK WORKBENCH   Manuscript exports                          No active turn
+  AIRK WORKBENCH   Manuscript exports                             Active turn
    Search   Chat   Sub-agents   Records   Help
 ───────────────────────────────────────────────────────────────────────────────
 
   ▌ Sub-agents
-  Claude Code   Ask before editing   Recording idle   Requests 0
+  Claude Code   Ask before editing   Recording active   Requests 1
 
   ┌─ Parent and admission ──────────────────────────────────────────────────┐
   │ Parent client: Claude Code                                              │
-  │ Allow sub-agents: Off                                                   │
+  │ Allow sub-agents: On                                                    │
   │ Only the selected client can start a child during its admitted turn.    │
   └─────────────────────────────────────────────────────────────────────────┘
   ┌─ Sub-agents ────────────────────────────────────────────────────────────┐
-  │ No sub-agents started.                                                  │
+  │ 2 observed sub-agents                                                   │
+  │ Showing 1–2 of 2 · Up/Down selects                                      │
+  │▌> 1  Claude Code · Needs you                                            │
+  │   2  Claude Code · Done                                                 │
   └─────────────────────────────────────────────────────────────────────────┘
-
-
-
-
-
-
-
+  ┌─ Selected sub-agent ────────────────────────────────────────────────────┐
+  │ b1c6655a00ed7a56945234731a5fefca · Needs you                            │
+  │ Parent turn c834eeb3                                                    │
+  └─────────────────────────────────────────────────────────────────────────┘
 
 
 
