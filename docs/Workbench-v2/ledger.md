@@ -2364,3 +2364,36 @@ digest checks and manifest retention, the DMG staging, portable staging and
 portable extraction copies were removed. Before the arm64 build the volume
 had 149,824,028 KiB free. After the arm64 cleanup and during the independent
 Intel build it had 146,666,372 KiB free.
+
+### 5 December 2026 — Intel build and Neo cleanup
+
+The x86_64 release pair built under Rosetta from the same 1.8.215 commit
+`ae107333c94fd62fe419858c8addfc5d263adc56`. It used the x86_64 pinned
+ORT 1.30.0 CPU archive, Rust 1.100.1 and Python 3.13.18 as translated
+processes. The canonical build ran for 2,429.24 seconds with two Cargo jobs,
+incremental off and timings in the isolated `phase2/cargo-x86_64` target.
+The Mach-O pair targets macOS 13.3 and uses SDK 26.5.
+
+Paths are relative to `~/airk-builds/gte-mac-20261205/phase2`.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `release-runtime-1.8.215-x86_64/AIRK.app/Contents/MacOS/airk` | 19,812,992 | `fb516cf4e467ecec8432e9e52f811862fa0d1f5287a40d11fa6467a6dd88e832` |
+| `release-runtime-1.8.215-x86_64/AIRK.app/Contents/MacOS/airksvc` | 306,484,560 | `e0ebbf1beef2419d7288368066c8abca9dee20b7b7754624c40deb56d0a203af` |
+| `evidence/intel-native-ae107333c.log` | 19,648 | `47e87630679bfb2bff4ecf587f9ea4ff2e4732ddf16d5cccf0edc67d9efe7b66` |
+
+The x86_64 GTE CPU probe under Rosetta refused qualification with a first
+logit error of 0.01137805 against the frozen x64 witness at 0.0001 tolerance.
+This agrees with the independently measured first-logit difference.
+Intel hardware remains untested. The retained x86_64 pair is a diagnostic
+build.
+
+The two x86_64 Cargo timing reports were copied to
+`evidence/timings-x86_64-ae107333c/` before cleaning 3.3 GiB from the target.
+The native archive's staging and smoke extraction copies were also reclaimed
+after verifying the original archive. Both Cargo targets were absent and no
+test or compiler descendants remained at close. The Mac work retained
+12,757,028 KiB, including 11,955,232 KiB in phase 2. The volume had 146,936,680
+KiB free. The three archive output folders occupied 1,460,184 KiB.
+The arm64 candidate records its exact source commit and predates
+`3afeb6263`, the separately landed I4 descriptor-custody fix.
