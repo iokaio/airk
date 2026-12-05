@@ -59,7 +59,14 @@ pub fn by_role(
             &message,
         )
     };
-    let mut child = Command::new(airk)
+    let mut command = Command::new(airk);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    {
+        let root = crate::install::runtime_fixture_root(control)
+            .map_err(|error| failed(format!("{error:#}")))?;
+        command.env(airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV, root);
+    }
+    let mut child = command
         .args(["__airk_role", "record-error", "--runtime-dir"])
         .arg(control)
         .args(["--operation", operation])

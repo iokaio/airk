@@ -4719,7 +4719,7 @@ fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
-    let first = airkctl::start::start(airk, &root, version)
+    let first = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
         .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
     ensure!(first.started, "the first start starts the service");
     let ControlResponse::Health { observation } = &first.health else {
@@ -4730,7 +4730,7 @@ fn airkctl_service_start_runs_the_private_role_until_healthy() -> Result<()> {
         fs::read_dir(root.join("start"))?.next().is_none(),
         "the single-use start request was consumed"
     );
-    let second = airkctl::start::start(airk, &root, version)
+    let second = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
         .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
     ensure!(
         !second.started,
@@ -4775,7 +4775,7 @@ fn an_installed_first_start_creates_the_index_catalog_and_serves_admin() -> Resu
     let airk = Path::new(env!("CARGO_BIN_EXE_airksvc"));
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
-    airkctl::start::start(airk, &root, version)
+    with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
         .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
         .context("first-start admitted service start")?;
     let catalog = airk_store::service::registry::ServiceRegistry::open_saved(&root)?
@@ -4874,7 +4874,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
     let version = env!("CARGO_PKG_VERSION");
     let _guard = ShutdownOnDrop(dir.clone());
     let started = |root: &Path| -> Result<airk_core::identity::Incarnation> {
-        let started = airkctl::start::start(airk, root, version)
+        let started = with_lifecycle_fixture(root, || airkctl::start::start(airk, root, version))?
             .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
         let ControlResponse::Health { observation } = &started.health else {
             anyhow::bail!("start did not return Health");
@@ -4882,7 +4882,7 @@ fn airkctl_lifecycle_stops_restarts_and_settles_the_ledger() -> Result<()> {
         Ok(observation.instance)
     };
     let stopped = |root: &Path, action| {
-        airkctl::lifecycle::stop(root, version, action)
+        with_lifecycle_fixture(root, || airkctl::lifecycle::stop(root, version, action))?
             .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))
     };
     let first = started(&root)?;
@@ -5112,6 +5112,23 @@ fn raw_records(parity: &Parity, dir: &str) -> Result<Vec<Value>> {
         .collect()
 }
 
+fn with_lifecycle_fixture<T>(root: &Path, run: impl FnOnce() -> T) -> Result<T> {
+    let dispatch =
+        || airkctl::install::with_fixture_discovery(|| airkctl::install::Discovery::NotFound, run);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    return airkctl::install::with_runtime_fixture(root, dispatch);
+    #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
+    {
+        let _ = (root, dispatch);
+        anyhow::bail!("private lifecycle fixture requires a debug test-i4-fixture build");
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        Ok(dispatch())
+    }
+}
+
 /// `airk service record-error` records what `airk service record-error`
 /// recorded, through M14 while the service runs and through the private
 /// `record-error` role while it is down (U75, split 3b.2). The `airk` side is
@@ -5204,12 +5221,14 @@ fn airkctl_record_error_matches_airk_running_and_stopped() -> Result<()> {
         airkctl::record::by_service(&root, "service_setup", input, env!("CARGO_PKG_VERSION")),
         Ok(airkctl::record::Recorded::ServiceDown)
     ));
-    airkctl::record::by_role(
-        Path::new(env!("CARGO_BIN_EXE_airksvc")),
-        &root,
-        "service_setup",
-        input,
-    )
+    with_lifecycle_fixture(&root, || {
+        airkctl::record::by_role(
+            Path::new(env!("CARGO_BIN_EXE_airksvc")),
+            &root,
+            "service_setup",
+            input,
+        )
+    })?
     .map_err(|line| anyhow::anyhow!("{}: {}", line.code, line.message))?;
     let all = raw_records(&parity, &dir)?;
     ensure!(all.len() == 2 + 2 * by_airk, "{all:?}");
@@ -5231,9 +5250,15 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
     let _guard = ShutdownOnDrop(dir.clone());
     let error =
         |line: airkctl::contract::ErrorLine| anyhow::anyhow!("{}: {}", line.code, line.message);
-    airkctl::start::start(airk, &root, version).map_err(error)?;
-    airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop).map_err(error)?;
-    let refused = airkctl::start::start_with(airk, &root, version, StartMode::Automatic);
+    with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(error)?;
+    with_lifecycle_fixture(&root, || {
+        airkctl::lifecycle::stop(&root, version, LifecycleAction::Stop)
+    })?
+    .map_err(error)?;
+    let refused = with_lifecycle_fixture(&root, || {
+        airkctl::start::start_with(airk, &root, version, StartMode::Automatic)
+    })?;
     let Err(line) = refused else {
         anyhow::bail!("an automatic start ran despite the saved Stop");
     };
@@ -5248,7 +5273,8 @@ fn an_automatic_start_honors_a_saved_stop() -> Result<()> {
         code == 3,
         "no service runs after the refused automatic start"
     );
-    let started = airkctl::start::start(airk, &root, version).map_err(error)?;
+    let started = with_lifecycle_fixture(&root, || airkctl::start::start(airk, &root, version))?
+        .map_err(error)?;
     ensure!(started.started, "an explicit start clears the saved Stop");
     Ok(())
 }

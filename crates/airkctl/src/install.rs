@@ -119,6 +119,44 @@ pub fn with_fixture_discovery<R>(
     run()
 }
 
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+thread_local! {
+    static RUNTIME_FIXTURE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Bind child roles to this test's verified standalone control and pointer layout.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn with_runtime_fixture<R>(control: &Path, run: impl FnOnce() -> R) -> anyhow::Result<R> {
+    struct Restore(Option<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RUNTIME_FIXTURE.with_borrow_mut(|current| *current = self.0.take());
+        }
+    }
+
+    let root = control
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| anyhow::anyhow!("missing private runtime fixture root"))?;
+    let root = airk_process::user_folders::checked_runtime_fixture_root(root, control)?;
+    airk_ipc::endpoint::require_existing_root(&root)?;
+    airk_ipc::endpoint::require_existing_root(control)?;
+    airk_ipc::endpoint::require_existing_root(&root.join("install-pointer"))?;
+    let previous = RUNTIME_FIXTURE.with_borrow_mut(|current| current.replace(root));
+    let _restore = Restore(previous);
+    Ok(run())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub(crate) fn runtime_fixture_root(control: &Path) -> anyhow::Result<PathBuf> {
+    RUNTIME_FIXTURE.with_borrow(|root| {
+        let root = root
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("private runtime fixture root is required"))?;
+        airk_process::user_folders::checked_runtime_fixture_root(root, control)
+    })
+}
+
 #[cfg(test)]
 mod tests;
 

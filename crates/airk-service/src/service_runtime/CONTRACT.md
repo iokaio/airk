@@ -47,7 +47,7 @@ setup owner's lock only when the bound operation requested start, the live
 I4 pair/root IDs and native image/signatures match. Other development control
 roots retain their independent lifecycle. This adds no lifecycle record fields.
 
-## Windows I4 foreground tests
+## Windows I4 process tests
 
 An explicit `--fixture-i4-root` argument on a Windows debug
 `test-i4-fixture` build selects a fresh owner-private fixture before the
@@ -65,6 +65,14 @@ the admitted synthetic signer only in this mode. The test selector, path
 selection and synthetic signer are compiled out of release builds and
 builds without the feature. Production discovery uses the fixed native
 pointer and the Windows signature verifier.
+For standalone runtime fixtures, detached startup and stopped error recording
+require a verified private runtime root in the child environment before
+reading installation metadata. The same runtime guard checks the disposable
+`state/control` layout and selects its private pointer. Missing or invalid
+binding refuses either role. The client scopes child environment changes
+to the launch. These checks compile only for Windows debug builds with
+`test-i4-fixture`.
+
 [Fixture usage](../../../airk-cli/tests/common/README.md)
 
 ## Accepted stop and restart

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Start the real native candidate pair inside a checked Windows campaign fixture.
-#![cfg(windows)]
+#![cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
@@ -42,8 +42,13 @@ fn start_retained_fixture_pair() -> Result<()> {
     let airk = pair.join("airk.exe");
     verified_image(&airk, "AIRK_TEST_FIXTURE_MAIN_SHA256")?;
     verified_image(&pair.join("airk.exe"), "AIRK_TEST_FIXTURE_CLI_SHA256")?;
-    let start = airkctl::start::start(&airk, &control, env!("CARGO_PKG_VERSION"))
-        .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+    let start = airkctl::install::with_runtime_fixture(&control, || {
+        airkctl::install::with_fixture_discovery(
+            || airkctl::install::Discovery::NotFound,
+            || airkctl::start::start(&airk, &control, env!("CARGO_PKG_VERSION")),
+        )
+    })?
+    .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
     ensure!(start.started, "fixture already running");
     println!(
         "AIRK_FIXTURE_HEALTH {}",

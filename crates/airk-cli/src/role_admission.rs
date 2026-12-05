@@ -478,6 +478,8 @@ fn now_unix_ms() -> Result<u64> {
 pub async fn run(request: RoleRequest) -> Result<()> {
     match request {
         RoleRequest::ServiceDetached { runtime_dir, nonce } => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
             let mode = consume_start_request(&runtime_dir, nonce, now_unix_ms()?)?;
             // U89: started for the installation whose state folder this is,
             // the service uses the record's log location.
@@ -518,6 +520,8 @@ pub async fn run(request: RoleRequest) -> Result<()> {
             runtime_dir,
             operation,
         } => {
+            #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+            crate::service_runtime::admit_required_runtime_fixture(&runtime_dir)?;
             // The control root must already be this user's owner-only root.
             crate::local_ipc::require_existing_root(&runtime_dir)
                 .context("role_admission_refused: control root is not owner-only")?;

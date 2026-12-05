@@ -1689,6 +1689,18 @@ fn acquire_single_instance(root: &Path) -> Result<airk_store::service::ServiceLe
     })
 }
 
+/// Admit an explicitly bound disposable runtime before a private child role can
+/// look up any installation metadata.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn admit_required_runtime_fixture(control: &Path) -> Result<()> {
+    use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
+
+    let root = std::env::var_os(RUNTIME_FIXTURE_ROOT_ENV)
+        .context("role_admission_refused: private runtime fixture root is required")?;
+    i4_fixture::admit_runtime(Path::new(&root), control)
+        .context("role_admission_refused: private runtime fixture root is invalid")
+}
+
 pub async fn serve_with_idle(root: &Path, idle_grace: Option<Duration>) -> Result<()> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if airk_process::user_folders::i4_fixture_root().is_none()

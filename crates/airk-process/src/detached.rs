@@ -195,19 +195,38 @@ pub fn spawn_detached_fixture(
     args: &[std::ffi::OsString],
     stderr: std::fs::File,
 ) -> io::Result<DetachedChild> {
-    use std::{
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
-    };
+    let mut command = std::process::Command::new(executable);
+    command.stderr(stderr);
+    spawn_fixture_command(command, args)
+}
+
+/// Propagate a verified standalone root only to the detached test child.
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub fn spawn_detached_in_runtime_fixture(
+    executable: &std::path::Path,
+    args: &[std::ffi::OsString],
+    root: &std::path::Path,
+) -> io::Result<DetachedChild> {
+    let mut command = std::process::Command::new(executable);
+    command
+        .env(crate::user_folders::RUNTIME_FIXTURE_ROOT_ENV, root)
+        .stderr(std::process::Stdio::null());
+    spawn_fixture_command(command, args)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+fn spawn_fixture_command(
+    mut command: std::process::Command,
+    args: &[std::ffi::OsString],
+) -> io::Result<DetachedChild> {
+    use std::{os::windows::process::CommandExt, process::Stdio};
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
-    let mut command = Command::new(executable);
     command
         .args(args)
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(stderr));
+        .stdout(Stdio::null());
     let child = crate::bounded_command::spawn(&mut command)?;
     let pid = child.id();
     Ok(DetachedChild {

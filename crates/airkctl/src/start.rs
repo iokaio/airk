@@ -130,7 +130,13 @@ fn launch(airk: &Path, control: &Path, nonce: Incarnation) -> Result<Launched, E
         "--start-request".into(),
         nonce.to_string().into(),
     ];
-    #[cfg(windows)]
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let child = {
+        let root = crate::install::runtime_fixture_root(control)
+            .map_err(|error| failed(format!("{error:#}")))?;
+        airk_process::detached::spawn_detached_in_runtime_fixture(airk, &arguments, &root)
+    };
+    #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
     let child = airk_process::detached::spawn_detached(airk, &arguments);
     #[cfg(unix)]
     let child = {

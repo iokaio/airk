@@ -5,6 +5,40 @@
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 mod common;
 
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn lifecycle_children_refuse_without_the_private_runtime_root() -> anyhow::Result<()> {
+    use airk_process::user_folders::RUNTIME_FIXTURE_ROOT_ENV;
+    use std::{process::Command, process::Stdio};
+
+    let owner = tempfile::tempdir()?;
+    let control = common::runtime_control(owner.path(), "lifecycle")?;
+    for (role, flag, value) in [
+        (
+            "service-detached",
+            "--start-request",
+            "01010101010101010101010101010101",
+        ),
+        ("record-error", "--operation", "service_setup"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_airksvc"))
+            .env_remove(RUNTIME_FIXTURE_ROOT_ENV)
+            .args(["__airk_role", role, "--runtime-dir"])
+            .arg(&control)
+            .args([flag, value])
+            .stdin(Stdio::null())
+            .output()?;
+        assert!(!output.status.success(), "{role} accepted an unbound child");
+        let stderr = String::from_utf8(output.stderr)?;
+        assert!(
+            stderr.contains("role_admission_refused: private runtime fixture root is required"),
+            "{role}: {stderr}"
+        );
+        assert!(std::fs::read_dir(&control)?.next().is_none());
+    }
+    Ok(())
+}
+
 // This test intentionally downloads one catalog profile twice through real
 // publisher origins. Run only in an admitted disposable Windows I4 fixture.
 #[cfg(all(

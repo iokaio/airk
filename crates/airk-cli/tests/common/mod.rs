@@ -1366,6 +1366,7 @@ pub fn runtime_control(owner: &Path, name: &str) -> anyhow::Result<PathBuf> {
     #[cfg(windows)]
     {
         airk_cli::local_ipc::prepare_root(&root)?;
+        airk_cli::local_ipc::prepare_root(&root.join("install-pointer"))?;
         let state = root.join("state");
         airk_cli::local_ipc::prepare_root(&state)?;
         let control = state.join("control");
