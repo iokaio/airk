@@ -8,7 +8,9 @@ publisher snapshot. The `install_relative_dir` is relative to the payload root. 
 
 The pinned publisher snapshot stores both production ONNX graphs under `onnx/`, and
 the tokenizer and configuration at its root. Staging places all four files directly in
-the model directory. The FP32 graph is a reference input only. [Publisher snapshot](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c)
+the model directory. The shipped graphs are `model_int8.onnx` for CPU and
+`model_fp16.onnx` for GPU. The upstream `model.onnx` (FP32) is used only
+for reference measurements and is excluded from the payload. [Publisher snapshot](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base/tree/f7481e6055501a30fb19d090657df9ec1f79ab2c)
 
 On 5 December 2026 the scorer seat independently checked the four publisher files from
 the measurement spike after copying them into the ignored seat cache. It also checked the

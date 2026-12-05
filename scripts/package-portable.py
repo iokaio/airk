@@ -110,7 +110,8 @@ def instructions(version, target):
         login = ""
         if windows or mac:
             login = ('After starting AIRK, opt in to user login startup with the same CLI and\n'
-                     'service login install. Remove it with service login uninstall.\n')
+                     'service login install. Before removing or replacing AIRK, remove login startup\n'
+                     'with service login uninstall while the on-demand service is running.\n')
         if mac:
             login += "Approve the login item in macOS System Settings when prompted.\n"
         extra = f"""
@@ -124,8 +125,9 @@ If code is unavailable, use Extensions: Install from VSIX in VS Code.
 To update, stop the service and expand the new archive into a fresh directory.
 Run its setup command with the new runtime path. If native setup requires
 predecessor removal, uninstall using the original route. Keep the prior files
-until native setup reports success. To consent to index purge during removal,
-use service uninstall --yes --purge-indexes.
+until native setup reports success. For releases through 1.9.0, follow native
+setup's clean reinstall instructions. The uninstall command below includes
+explicit consent to purge owned local index data.
 
 If execution is refused, preserve the files and the OS error. On Windows,
 inspect the executable with Get-AuthenticodeSignature and Get-Item -Stream
@@ -134,6 +136,11 @@ organization's approved installation process. On Linux, confirm that the
 extraction path is on an executable mount.
 
 """
+    uninstall = ('service uninstall --yes --purge-indexes' if contract.portable_bundles_extension(version)
+                 else 'service uninstall')
+    uninstall_help = ('This command removes AIRK and its owned local index data. Your source files stay in place.'
+                      if contract.portable_bundles_extension(version)
+                      else 'Uninstall keeps index data by default. Review CLI help before explicitly purging.')
     archive_kind = "tar.gz" if contract.portable_artifact(version, target).endswith(".tar.gz") else "ZIP"
     model_summary = ("The bundled embedding and Workbench reranking models work offline. Source documents remain read-only."
                      if contract.portable_bundles_extension(version)
@@ -157,9 +164,9 @@ path. Optional --data, --state, --cache and --logs accept absolute private roots
 Use CLI help for creating an index, indexing documents and evidence search.{shortcut}
 
 {prefix}"{cli}" service stop
-{prefix}"{cli}" service uninstall
+{prefix}"{cli}" {uninstall}
 
-Uninstall keeps index data by default. Review CLI help before explicitly purging.
+{uninstall_help}
 Do not manually remove a running service or delete recovery receipts. If setup
 fails, retain its reported private operation and diagnostic paths. A stopped or
 damaged existing installation needs recovery; it is not permission to replace it.{recovery}

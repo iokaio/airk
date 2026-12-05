@@ -212,7 +212,10 @@ class PortablePackage(unittest.TestCase):
         for target in ["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","aarch64-apple-darwin","x86_64-apple-darwin"]:
             with self.subTest(target=target):
                 self.assertIn("service setup --portable --program",package.instructions("1.8.35",target))
-                self.assertIn('service setup --resume "<absolute retained operation-request.json>" --portable',package.instructions("1.9.0",target))
+                latest = package.instructions("1.9.0", target)
+                self.assertIn('service setup --resume "<absolute retained operation-request.json>" --portable', latest)
+                self.assertIn('service uninstall --yes --purge-indexes', latest)
+                self.assertNotIn('Uninstall keeps index data by default.', latest)
                 self.assertNotIn("service setup --resume",package.instructions("1.8.35",target))
                 self.assertIn("replace it.\nLinux distributions",package.instructions("1.8.35",target))
                 self.assertTrue(package.contract.portable_artifact("1.8.35",target).endswith("-portable.zip"))

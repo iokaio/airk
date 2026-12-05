@@ -163,7 +163,7 @@ The install pointer, install record, setup receipts and root ownership are kept 
 - Do not copy a new archive over a live `airk` or `airksvc` image.
 - Stop/drain the owned predecessor, finish or inspect its recovery, and route the replacement through I4's plan/prepare/place/complete transaction.
 - Through the clean-break boundary (currently 1.9.0 inclusive), reinstall and update start with a different install ID and an empty catalog after the owned predecessor settles. Do not replay old indexes, jobs, grants, watching or Workbench records.
-- A native uninstall retains data by default. Purge requires explicit confirmation and uses `airk service uninstall --yes --purge-indexes`. Retained state is not authority to attach it to a successor; fresh setup requires independently empty roots or a completed admitted purge.
+- The current native CLI requires `airk service uninstall --yes --purge-indexes`. That command removes AIRK's owned local data with explicit consent and preserves the source files. For a portable installation with login startup enabled, remove the registration with `airk service login uninstall` while the on-demand service is running.
 - On interruption, preserve and resume the original operation request and exact payload: `airk service setup --resume <absolute operation-request.json> --portable`. Do not manufacture a new operation from a PID, receipt status alone or edited JSON.
 - Package managers uninstall only the bytes they own. The flow must run native uninstall first, then remove the archive/Cellar/package files; purge remains a separate explicit user choice.
 - Extension removal is separate from service removal. Do not clear the VS Code profile or all extension storage as a reset mechanism.
