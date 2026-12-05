@@ -75,3 +75,17 @@ The source-priority check in `source_and_replacement_publish_without_helper_and_
 requests a yield at `enrichment_committed`. The next batch observes the
 request. The test requires exactly 32 committed items before the yield and
 requires completion from retained work after the source has been moved.
+
+## Retired current foundation
+
+The engine in `d6fd72a77` and the base writer in `3f3baa75a` replaced the
+`current.sqlite3` journal and external graph. These tests only built that
+predecessor layout.
+
+| Retired test | Plain-index coverage |
+| --- | --- |
+| `current_store_commits_verified_fts_with_graph_in_one_head` | `current_missing_fts_restore_publishes_once_and_preserves_pinned_readers` checks one atomic lexical repair publication with the committed vectors still readable. `direct_index_reports_one_lexical_write_for_one_semantic_file` verifies lexical evidence and completed semantics from the direct entry point. |
+| `coordinator_admission_and_captured_source_failures_leave_the_head_unchanged` | `a_failed_batch_leaves_the_previous_publication_untouched` verifies atomic failure. `coordinator_process_exit_preserves_committed_evidence_without_live_sources` verifies the committed and interrupted captures. |
+| `coordinator_reuses_shared_vectors_tombstones_and_resurrects_exact_ids` | `vectors_are_searchable_after_commit_and_shared_by_key` verifies canonical sharing. `exact_units_reuse_across_publications_and_moves_but_group_edits_recompute` verifies exact input identity across publications and renames. |
+| `ready_recovery_releases_failed_prepare_allowance_only_after_lexical_verification` | The plain writer has no Prepared journal grant. `settlement_checks_all_live_children_before_cleanup_and_preserves_other_owners` and `process_exit_releases_reservations_and_cleans_only_owned_staging` exercise current quota custody and settlement. |
+| `restart_verifies_captured_fts_before_replay_or_prepared_abort` | `detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots` checks bound FTS repair and both snapshots. `snapshot_verify_rejects_missing_fts_rows` checks the physical Verify failure. |

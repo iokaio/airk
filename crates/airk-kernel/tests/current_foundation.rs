@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Qualifies real DiskANN algorithms across the authenticated store/journal boundary.
 use airk_core::{
-    Artifact, DocumentLocation, SearchQuery,
-    graph_storage::{GraphHead, GraphRecordReader, GraphScope, PreparedGraphDelta},
+    SearchQuery,
+    graph_storage::{GraphHead, GraphScope},
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
 use airk_retrieval::vector::mutable::{self, MutableDiskIndex};
@@ -10,13 +10,12 @@ use airk_store::{
     FileStore,
     current::lexical::LexicalManifest,
     current::{
-        ArtifactChange, CapturedInput, CurrentHead, CurrentScope, PendingTransaction,
+        CurrentHead, CurrentScope, PendingTransaction,
         graph::{GraphOverlay, GraphOverlayLimits, SealedGraph},
     },
     quota::{Quota, Reservation},
 };
-use anyhow::{Context, Result, ensure};
-use sha2::{Digest, Sha256};
+use anyhow::{Context, Result};
 use std::{sync::Arc, time::Instant};
 
 const DIMENSIONS: usize = 8;
@@ -24,8 +23,6 @@ const CAPACITY: u64 = 16 * 1024 * 1024;
 
 #[path = "current_foundation/update.rs"]
 mod current_update;
-#[path = "current_foundation/grants.rs"]
-mod grants;
 
 fn pipeline() -> Sha256Digest {
     framed_digest(b"current-foundation-original-fixture/1", &[])
@@ -158,341 +155,9 @@ impl Fixture {
     }
 }
 
-fn retained_lexical_artifact(
-    fixture: &Fixture,
-    path: &str,
-    text: &str,
-) -> Result<(Artifact, CapturedInput)> {
-    use airk_core::extraction::{ExtractionPayload, ExtractionProfile, LocalChunk, LocalSpan};
-    let profile = ExtractionProfile {
-        contract_version: 1,
-        adapter_id: "text".into(),
-        adapter_version: "current-kernel-test/1".into(),
-        language: "text".into(),
-        dialect: None,
-        grammar_identity: None,
-        mapping_version: 1,
-        chunk_version: 3,
-        options: std::collections::BTreeMap::from([("index_detail".into(), "balanced".into())]),
-        configuration_inputs: Default::default(),
-    };
-    let payload = ExtractionPayload {
-        semantic_projection: airk_core::extraction::SemanticProjection {
-            version: 1,
-            boundaries: vec![airk_core::extraction::SemanticBoundary {
-                region: None,
-                span: LocalSpan {
-                    start: 0,
-                    end: text.len(),
-                },
-                group: 0,
-                context: None,
-                split_context: None,
-            }],
-        },
-        continuity_coverage: Default::default(),
-        contract_version: 1,
-        extraction_method: "utf8".into(),
-        parse_status: "plain".into(),
-        provenance: vec![],
-        text: text.into(),
-        facts: vec![],
-        syntax_identities: vec![],
-        chunks: vec![LocalChunk {
-            span: LocalSpan {
-                start: 0,
-                end: text.len(),
-            },
-            start_line: 1,
-            end_line: 1,
-            location: DocumentLocation::Lines { start: 1, end: 1 },
-            region: None,
-        }],
-        regions: vec![],
-        relationships: vec![],
-        continuity: vec![],
-        diagnostics: vec![],
-        partial: false,
-    };
-    let artifact = airk_core::binding::bind_payload(
-        &payload,
-        &profile,
-        airk_core::binding::ArtifactBinding {
-            path,
-            source_hash: Sha256Digest::from_bytes(Sha256::digest(text.as_bytes()).into()),
-            source_bytes: text.len(),
-        },
-    )?;
-    let reservation = fixture
-        .quota
-        .reserve(&fixture.scope.collection, 1024 * 1024)?;
-    let compact = fixture.store.retain_payload_with_budget(
-        &artifact,
-        &payload,
-        &profile,
-        Some(text.as_bytes()),
-        Some(&reservation),
-    )?;
-    Ok((artifact, CapturedInput::new(compact)))
-}
-
 fn unlinked_tempdir() -> Result<tempfile::TempDir> {
     // Model guards require real ancestors; macOS exposes temporary paths through /var.
     Ok(tempfile::Builder::new().tempdir_in(std::env::temp_dir().canonicalize()?)?)
-}
-
-#[test]
-fn current_store_commits_verified_fts_with_graph_in_one_head() -> Result<()> {
-    let fixture = Fixture::new()?;
-    let before = fixture.store.current_read(&fixture.scope)?;
-    let old_head = before.head().clone();
-    let old_bytes = before.lexical_manifest()?;
-    before.verify_lexical()?;
-    drop(before);
-    let (artifact, compact) =
-        retained_lexical_artifact(&fixture, "docs/a.md", "new searchable evidence")?;
-    let (_reservation, head, overlay) = fixture.candidate()?;
-    assert_eq!(head, old_head);
-    let mut graph = MutableDiskIndex::create(overlay.clone(), DIMENSIONS, pipeline())?;
-    assert_eq!(graph.insert(key(1), &vector(1))?, 1);
-    drop(graph);
-    let sealed = Fixture::seal(overlay)?;
-    let mut target = head.clone();
-    target.sequence += 1;
-    target.graph_head = sealed.descriptor().target.clone();
-    let lock = fixture.store.lock()?;
-    let mut current =
-        fixture
-            .store
-            .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-    let (pending, _) = current.prepare_artifacts_with_fts(
-        &head.token()?,
-        target,
-        &sealed,
-        airk_store::current::ArtifactVectorChanges {
-            artifacts: &[ArtifactChange::Upsert(Box::new(compact))],
-            vector_inputs: None,
-            occurrences: &[],
-            configuration: None,
-        },
-        None,
-        &[],
-        &[],
-    )?;
-    drop(current);
-    drop(lock);
-    assert_eq!(
-        fixture
-            .store
-            .current_read(&fixture.scope)?
-            .lexical_manifest()?,
-        old_bytes
-    );
-    let recovered =
-        airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?;
-    assert_eq!(
-        recovered.action,
-        airk_kernel::current::CurrentRecoveryAction::Applied
-    );
-    assert_eq!(recovered.token, pending.target.token()?);
-    assert_eq!(
-        airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope)?
-            .action,
-        airk_kernel::current::CurrentRecoveryAction::AlreadyReady
-    );
-
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert_eq!(read.head(), &pending.target);
-    assert_eq!(read.read(1)?.embedding_key, Some(key(1)));
-    read.verify_lexical()?;
-    assert_ne!(read.lexical_manifest()?, old_bytes);
-    let lexical = airk_kernel::current::open_selected_lexical(&fixture.store, &read)?;
-    let candidates = lexical.search(&SearchQuery {
-        text: "searchable evidence".into(),
-        path_prefix: Some("docs/".into()),
-        limit: 2,
-        max_bytes: 1024,
-    })?;
-    assert_eq!(candidates.values.len(), 1);
-    assert_eq!(
-        candidates.values[0].citation.content_hash,
-        artifact.content_hash
-    );
-    assert!(!candidates.incomplete);
-    let mut old_component = candidates.clone();
-    old_component.manifest_digest = old_head.lexical_commit;
-    assert!(
-        airk_kernel::current::materialize_lexical(
-            &fixture.store,
-            &read,
-            &SearchQuery {
-                text: "searchable evidence".into(),
-                path_prefix: Some("docs/".into()),
-                limit: 2,
-                max_bytes: 1024,
-            },
-            old_component,
-        )
-        .is_err()
-    );
-    let mut changed_payload = candidates.clone();
-    changed_payload.values[0].citation.start_line += 1;
-    assert!(
-        airk_kernel::current::materialize_lexical(
-            &fixture.store,
-            &read,
-            &SearchQuery {
-                text: "searchable evidence".into(),
-                path_prefix: Some("docs/".into()),
-                limit: 2,
-                max_bytes: 1024,
-            },
-            changed_payload,
-        )
-        .is_err()
-    );
-    let evidence = airk_kernel::current::materialize_lexical(
-        &fixture.store,
-        &read,
-        &SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 1024,
-        },
-        candidates,
-    )?;
-    assert_eq!(evidence.token, read.token()?);
-    assert_eq!(evidence.hits.len(), 1);
-    assert_eq!(evidence.hits[0].text, "new searchable evidence");
-    assert!(!evidence.truncated);
-    let short = airk_kernel::current::materialize_lexical(
-        &fixture.store,
-        &read,
-        &SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 3,
-        },
-        lexical.search(&SearchQuery {
-            text: "searchable evidence".into(),
-            path_prefix: Some("docs/".into()),
-            limit: 2,
-            max_bytes: 3,
-        })?,
-    )?;
-    assert_eq!(short.hits[0].text, "new");
-    assert!(short.truncated && short.hits[0].truncated);
-    drop(read);
-    assert!(!fixture.store.directory().join("lexical-0").exists());
-    assert!(!fixture.store.directory().join("lexical-1").exists());
-    let connection = rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-    connection.execute("UPDATE current_fts_data SET block=zeroblob(length(block)) WHERE id=(SELECT max(id) FROM current_fts_data)", [])?;
-    drop(connection);
-    let read = fixture.store.current_read(&fixture.scope)?;
-    assert!(
-        read.lexical_search(&SearchQuery {
-            text: "absent".into(),
-            path_prefix: None,
-            limit: 2,
-            max_bytes: 1024
-        })
-        .is_err(),
-        "corruption cannot become an empty answer"
-    );
-    Ok(())
-}
-
-#[test]
-fn restart_verifies_captured_fts_before_replay_or_prepared_abort() -> Result<()> {
-    for (applying, remove_target) in [(false, true), (true, false), (true, true)] {
-        let fixture = Fixture::new()?;
-        let read = fixture.store.current_read(&fixture.scope)?;
-        let head = read.head().clone();
-        let base_bytes = read.lexical_manifest()?;
-        read.verify_lexical()?;
-        drop(read);
-        let (_, captured) =
-            retained_lexical_artifact(&fixture, "docs/next.md", "captured replacement")?;
-        let (_reservation, candidate_head, overlay) = fixture.candidate()?;
-        assert_eq!(candidate_head, head);
-        let sealed = Fixture::seal(overlay)?;
-        let mut target = head.clone();
-        target.sequence += 1;
-        target.graph_head = sealed.descriptor().target.clone();
-        let lock = fixture.store.lock()?;
-        let mut current =
-            fixture
-                .store
-                .current_write(&lock, &fixture.quota, &fixture.scope, CAPACITY)?;
-        let (pending, _) = current.prepare_artifacts_with_fts(
-            &head.token()?,
-            target,
-            &sealed,
-            airk_store::current::ArtifactVectorChanges {
-                artifacts: &[ArtifactChange::Upsert(Box::new(captured))],
-                vector_inputs: None,
-                occurrences: &[],
-                configuration: None,
-            },
-            None,
-            &[],
-            &[],
-        )?;
-        let replacement_bytes = current.pending_lexical_manifest(&pending)?.unwrap();
-        if applying {
-            current.mark_applying(&pending)?;
-        }
-        drop(current);
-        drop(lock);
-        if remove_target {
-            let connection =
-                rusqlite::Connection::open(fixture.store.directory().join("current.sqlite3"))?;
-            connection.execute("DELETE FROM current_pending_fts", [])?;
-        }
-        let recovered =
-            airk_kernel::current::recover_current(&fixture.store, &fixture.quota, &fixture.scope);
-        match (applying, remove_target) {
-            (false, true) => {
-                let result = recovered?;
-                assert_eq!(
-                    result.action,
-                    airk_kernel::current::CurrentRecoveryAction::AbortedPrepared
-                );
-                assert!(result.aborted_reason.is_some());
-                assert_eq!(result.token, head.token()?);
-                assert_eq!(
-                    fixture
-                        .store
-                        .current_read(&fixture.scope)?
-                        .lexical_manifest()?,
-                    base_bytes
-                );
-            }
-            (true, false) => {
-                let result = recovered?;
-                assert_eq!(
-                    result.action,
-                    airk_kernel::current::CurrentRecoveryAction::Applied
-                );
-                assert_eq!(result.token, pending.target.token()?);
-                assert_eq!(
-                    fixture
-                        .store
-                        .current_read(&fixture.scope)?
-                        .lexical_manifest()?,
-                    replacement_bytes
-                );
-            }
-            (true, true) => {
-                assert!(recovered.is_err());
-                assert!(fixture.store.current_read(&fixture.scope).is_err());
-            }
-            _ => unreachable!(),
-        }
-    }
-    Ok(())
 }
 
 #[test]
