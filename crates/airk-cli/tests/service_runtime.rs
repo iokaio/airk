@@ -4493,11 +4493,28 @@ fn failed_project_start_circuit_requires_explicit_restart_and_preserves_unknown_
                 else {
                     anyhow::bail!("job not accepted")
                 };
+                let accepted_job = job.id;
                 let deadline = Instant::now() + Duration::from_secs(30);
                 loop {
-                    let Response::Job { job } = request(Method::Job { id: job.id }).await? else {
-                        anyhow::bail!("job lost")
+                    let response = request(Method::Job { id: accepted_job })
+                        .await
+                        .with_context(|| {
+                            format!("read status of accepted circuit job {accepted_job}")
+                        })?;
+                    let Response::Job { job } = response else {
+                        ensure!(
+                            !response.carries_private_transport_secret(),
+                            "accepted circuit job {accepted_job} received a private native response"
+                        );
+                        anyhow::bail!(
+                            "accepted circuit job {accepted_job} returned {}",
+                            serde_json::to_string(&response)?
+                        );
                     };
+                    ensure!(
+                        job.id == accepted_job,
+                        "circuit status changed the accepted job ID"
+                    );
                     if job.state == JobState::Failed {
                         break;
                     }
