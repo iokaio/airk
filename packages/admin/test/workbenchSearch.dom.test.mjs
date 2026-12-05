@@ -469,8 +469,8 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
       if (args.method.tools_call.tool === 'airk_list_files') {
         const member=response.members[0], index=indexes.find(index=>index.id===member.index_id);
         const more=!!args.method.tools_call.arguments.cursor, path=more?'second.rs':'first.rs';
-        member.result.structuredContent.files=[path];
-        response.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/files/0',
+        member.result.structuredContent.paths=[path];
+        response.ranking=[{index_id:index.id,result_pointer:'/members/0/result/structuredContent/paths/0',
           origin:{index_id:index.id,project_ids:[project],source_root_id:index.rootId,source_relative_path:path,publication_ref:{member:0}}}];
         if (foreignPublication) {
           const origin = response.ranking[0].origin;
@@ -572,7 +572,13 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   await browser.observed('document.querySelector(".wk-tree-node .wk-tree-node > summary")');
   await browser.evaluate('document.querySelector(".wk-tree-node .wk-tree-node > summary").click()');
   const tree = 'document.querySelector(".wk-project-tree")';
-  await browser.observed(tree+'.innerText.includes("Truncated · more available")');
+  try {
+    await browser.observed(tree+'.innerText.includes("Truncated · more available")');
+  } catch (error) {
+    t.diagnostic(JSON.stringify({ tree: await browser.evaluate(tree + '.innerText'),
+      tools: reads.map(input => input.method.tools_call.tool) }));
+    throw error;
+  }
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs/);
   await browser.evaluate(button('Truncated · load more')+'.click()');
   await browser.observed(tree+'.innerText.includes("Partial listing · continuation unavailable")');
