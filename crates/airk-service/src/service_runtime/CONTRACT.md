@@ -158,6 +158,14 @@ retains its charge until the actor settles it. A subsequent status read uses
 the same job ID. Keyed mutation callers reconcile an unknown reply with
 their original request key.
 
+## Catalog source resolution
+
+A fresh Store observation for the exact source-change begin operation can
+settle a resolver error when it contains the validated completion receipt.
+`CatalogSourceChangeResolved` carries the complete observation. If that
+receipt is absent and resolution fails, the response remains
+`SourceChangeResolutionOutcomeUnknown` and carries any saved observation.
+
 ## Focused checks
 
 ```console

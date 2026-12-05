@@ -501,10 +501,14 @@ impl Catalog<'_> {
                 );
                 let job = &observation["result"]["observation"]["job"];
                 if job["state"] == "succeeded" {
-                    self.editor_ok(
+                    let resolved = self.editor_ok(
                         "catalog.source_resolve",
                         json!({"catalog_source_change_resolve":{"begin_operation":begin}}),
                     )?;
+                    ensure!(
+                        resolved["result"]["observation"]["completion"].is_object(),
+                        "source resolution omitted the saved completion: {resolved}"
+                    );
                     break;
                 }
             }

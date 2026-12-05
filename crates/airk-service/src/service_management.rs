@@ -668,12 +668,19 @@ fn catalog_request(
             {
                 let _ = gate.reconcile_catalog_snapshot(state.namespace, state.revision);
             }
-            Ok(Some(match result {
-                Ok(observation) => ControlResponse::CatalogSourceChangeResolved { observation },
-                Err(_) => ControlResponse::SourceChangeResolutionOutcomeUnknown {
+            Ok(Some(match (result, fresh.or(known)) {
+                (Ok(observation), _) => {
+                    ControlResponse::CatalogSourceChangeResolved { observation }
+                }
+                // Store validates the saved completion against the exact
+                // begin request. That receipt can settle a resolver error.
+                (Err(_), Some(observation)) if observation.completion.is_some() => {
+                    ControlResponse::CatalogSourceChangeResolved { observation }
+                }
+                (Err(_), observation) => ControlResponse::SourceChangeResolutionOutcomeUnknown {
                     code: "source_change_resolution_outcome_unknown".into(),
                     begin_operation: *begin_operation,
-                    observation: fresh.or(known),
+                    observation,
                 },
             }))
         }
