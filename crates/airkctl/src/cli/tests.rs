@@ -16,6 +16,25 @@ fn production_cli_refuses_portable_fixture_selector() {
 }
 
 #[test]
+fn configuration_inspection_preserves_typed_native_refusals() {
+    for (code, retryable) in [
+        ("registry_busy", true),
+        ("registry_response_unknown_retry_with_key", false),
+    ] {
+        let line = configuration_inspection_job(ControlResponse::Failure { code: code.into() })
+            .err()
+            .expect("an inspection refusal must stop before configuration");
+        assert_eq!(line.class, ExitClass::Refused);
+        assert_eq!(line.code, code);
+        assert_eq!(line.retryable, retryable);
+        assert_eq!(
+            line.native,
+            Some(serde_json::json!({ "status": "failure", "code": code }))
+        );
+    }
+}
+
+#[test]
 fn startup_failure_uses_i2_without_constructing_the_parser() {
     for output in ["json", "text"] {
         let args = ["airk", "--output", output, "status"].map(OsString::from);

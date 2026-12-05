@@ -1651,6 +1651,15 @@ fn read_draft(
     serde_json::from_slice(&bytes).map_err(|error| crate::registration::failed(&error.to_string()))
 }
 
+fn configuration_inspection_job(
+    response: ControlResponse,
+) -> Result<airk_core::service::JobRecord, ErrorLine> {
+    match response {
+        ControlResponse::Job { job } => Ok(job),
+        other => Err(crate::service::refusal(&other)),
+    }
+}
+
 /// `configure` and the `usage` mutations (step 3c.5b), as `airk configure`
 /// ran them: a journaled inspection that must succeed within 90 s, then M9 and
 /// the journaled `ConfigureProject`, submitted, printed and forgotten.
@@ -1666,9 +1675,10 @@ fn configure(
         Ok(nonce) => nonce,
         Err(line) => return fail(cx, &line),
     };
-    let job = match crate::journal::submit(control, VERSION, nonce) {
-        Ok(ControlResponse::Job { job }) => job,
-        Ok(_) => return failed(cx, "configuration inspection not acknowledged"),
+    let job = match crate::journal::submit(control, VERSION, nonce)
+        .and_then(configuration_inspection_job)
+    {
+        Ok(job) => job,
         Err(line) => return fail(cx, &line),
     };
     if let Err(line) = crate::journal::forget(control, VERSION, nonce) {
@@ -1677,9 +1687,9 @@ fn configure(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
         let job = match crate::service::request(control, ControlMethod::Job { id: job.id }, VERSION)
+            .and_then(configuration_inspection_job)
         {
-            Ok(ControlResponse::Job { job }) => job,
-            Ok(_) => return failed(cx, "configuration inspection receipt unavailable"),
+            Ok(job) => job,
             Err(line) => return fail(cx, &line),
         };
         if let Some(outcome) = job.outcome {
