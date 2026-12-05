@@ -2273,3 +2273,24 @@ verifying writer exit, birth time, containment and UID. Free volume space rose
 from 155,864,348 to 158,660,596 KiB. The retained private run used 801,832 KiB.
 The required native pair, DMG, portable ZIP and private installed flow await
 the integrated source. No Cargo target was used for these probes.
+
+### 5 December 2026 — Intel ORT build and Rosetta scoring diagnostic
+
+The Neo ran pinned Rust 1.100.1 and Python 3.13.18 as x86_64 processes
+under Rosetta. The static ORT 1.30.0 CPU recipe used previously authenticated
+publisher inputs after the pinned source URL returned HTTP 404. The x86_64
+CMake build ran with two jobs in 1,492.84 seconds. Aggregation and verification
+took 12.28 seconds. The retained archive is 78,227,576 bytes with SHA-256
+`c7c30630d6d585f5cd970be8f32f6977dd06a6e4cebd0b637559d5225c0f2257`.
+The toolchain and original build remain in
+`~/airk-builds/gte-mac-20261205/phase2/intel-inputs/static-ort130`.
+
+A 31,624,944-byte x86_64 C++ probe linked this archive and replayed the 30
+frozen INT8 pairs under Rosetta. The first logit was 3.2820053100585938.
+It differed from the Windows x64 witness by at most 0.645665. All 30
+differences exceeded 0.0001. All ten FP32 group orders and top hits agreed.
+The probe SHA-256 is
+`2ebfb06a4e4fcd1ea445db37dc59d3b29eb03802951fa4592e532a854f76a9cb`.
+The 11,312-byte receipt has SHA-256
+`5bc48b48abdf4dc555d36b7163c6ba062fa5f0217575896aff595b02e61fa3f2`.
+Both are under `phase2/intel-probe`. Intel hardware remains untested.
