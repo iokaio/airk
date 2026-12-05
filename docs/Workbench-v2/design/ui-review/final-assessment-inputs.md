@@ -1,10 +1,10 @@
 # Final Workbench UI assessment inputs
 
-The Windows I4 captures use product revision `305f0bcbf`, the two fictional role projects and deterministic local clients. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
+The Windows I4 captures use two fictional role projects and deterministic local clients. Web and VS Code boards 04 and 12 use `761bb180a`. The other captures use `305f0bcbf`. The web and VS Code workbenches share the light cards, navy project rail and violet controls. The editor capture driver checked that all three index names and access badges fit the rail and verified the expanded Exporter tree on board 07. The web driver opened an indexed file from the tree, added it to context and searched within it.
 
 Decision 72 removed the Arbiter destinations and deterministic Answer controls. The four Admin views show a continuous navigation rail with Records and Local scoring still reachable. Hook Focus ranking has no screen in this gallery. [Decision 72](../../decisions.md)
 
-The Payments spec badge can be misread as publication status, and a one-hit search uses plural labels. The console still paints a dark preview on a light terminal. Two terminal designs show states absent from their fixture captures. The verdict applies to the named comparison. Native revisions, witness IDs and packet byte counts come from the individual runs.
+Payments spec now shows “not published” in the rail when its native read finds no publication. A single guide hit reads “1 result from the index, across 1 root” in both hosts. The console still paints a dark preview on a light terminal. Two terminal designs show states absent from their fixture captures. The verdict applies to the named comparison. Native revisions, witness IDs and packet byte counts come from the individual runs.
 
 ## Admin
 
@@ -29,8 +29,8 @@ Each pair shows the design on the left and the current view on the right at nati
 | VS Code | [Architect compares remedies](../images2/02-architect-compare-remedies.png) | [Pair](parity/02-architect-compare-remedies-vscode.png) | acceptable difference | Both remedies, their work and the decision owner share the web layout. The panel shows the recorded client turn. |
 | Web | [Architect records recommendation](../images2/03-architect-record-recommendation.png) | [Pair](parity/03-architect-record-recommendation-web.png) | acceptable difference | The recommendation names Maya and leaves approval pending. The reviewer can save and reopen the note. |
 | VS Code | [Architect records recommendation](../images2/03-architect-record-recommendation.png) | [Pair](parity/03-architect-record-recommendation-vscode.png) | acceptable difference | The two options sit above Maya’s pending decision. The native save confirmation follows the captured state. |
-| Web | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-web.png) | regression or gap | The result correctly marks Payments spec unavailable. Its rail badge still reads “indexed,” as it did in the accepted gallery. |
-| VS Code | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-vscode.png) | regression or gap | The partial result and index-setup action agree with the web page. The rail also calls the unpublished Payments spec “indexed.” |
+| Web | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-web.png) | acceptable difference | The design shows the spec awaiting indexing. The registered fixture index has no publication, so its rail badge reads “not published.” After setup the same query searches all three indexes and the badge changes to “indexed.” |
+| VS Code | [Developer searches before publication](../images2/04-developer-search-selection.png) | [Pair](parity/04-developer-search-selection-vscode.png) | acceptable difference | The full Payments spec name and “not published” badge fit the rail. The result shows two of three indexes searched and offers setup for the registered spec. |
 | Web | [Developer traces posting date](../images2/05-developer-find-posting-date.png) | [Pair](parity/05-developer-find-posting-date-web.png) | acceptable difference | The workbook, consumer test and writer are retained. Native ranks and truncation move the source card lower on the page. |
 | VS Code | [Developer traces posting date](../images2/05-developer-find-posting-date.png) | [Pair](parity/05-developer-find-posting-date-vscode.png) | acceptable difference | The Context panel retains the same three sources. The editor shows native worksheet and symbol labels. |
 | Web | [Developer previews evidence](../images2/06-developer-preview-send.png) | [Pair](parity/06-developer-preview-send-web.png) | acceptable difference | The preview keeps the workbook and trimmed writer. The importer test appears in the local omission record. The byte count comes from the frozen attachment. |
@@ -45,8 +45,8 @@ Each pair shows the design on the left and the current view on the right at nati
 | VS Code | [QA holds sign-off](../images2/10-qa-hold-signoff.png) | [Pair](parity/10-qa-hold-signoff-vscode.png) | acceptable difference | The client report and recorded activity occupy separate cards. The missing sentinel evidence remains visible before save. |
 | Web | [QA reopens receipt](../images2/11-qa-reopen-receipt.png) | [Pair](parity/11-qa-reopen-receipt-web.png) | acceptable difference | Both observations and their scoped build appear before acceptance. The case uses an actual generated filename and witness. |
 | VS Code | [QA reopens receipt](../images2/11-qa-reopen-receipt.png) | [Pair](parity/11-qa-reopen-receipt-vscode.png) | acceptable difference | The editor presents the same qualified case, output and two sentinel results. The note and linked receipt reopen separately. |
-| Web | [Writer finds governing passage](../images2/12-writer-find-governing-passage.png) | [Pair](parity/12-writer-find-governing-passage-web.png) | regression or gap | “All exports” finds the guide after the broader search. The single hit exposes the existing wording “1 results” and “1 roots.” |
-| VS Code | [Writer finds governing passage](../images2/12-writer-find-governing-passage.png) | [Pair](parity/12-writer-find-governing-passage-vscode.png) | regression or gap | The guide opens with the contract and writer still in Context. The single-hit summary has the same plural wording as the web page. |
+| Web | [Writer finds governing passage](../images2/12-writer-find-governing-passage.png) | [Pair](parity/12-writer-find-governing-passage-web.png) | acceptable difference | The narrower fixture query “All exports” returns the guide. The status reads “1 result from the index, across 1 root,” and the contract and writer remain in Context. |
+| VS Code | [Writer finds governing passage](../images2/12-writer-find-governing-passage.png) | [Pair](parity/12-writer-find-governing-passage-vscode.png) | acceptable difference | The fixture query finds one guide in one root. The summary uses both singular nouns, and the guide opens with the contract and writer still in Context. |
 | Web | [Writer redlines guide](../images2/13-writer-redline-guide.png) | [Pair](parity/13-writer-redline-guide-web.png) | acceptable difference | Current wording, proposed wording and the margin note share one card. The client reply cites the guide and keeps Archive open. |
 | VS Code | [Writer redlines guide](../images2/13-writer-redline-guide.png) | [Pair](parity/13-writer-redline-guide-vscode.png) | acceptable difference | The redline and margin note remain readable beside the recorded reply. The source card names the indexed guide. |
 | Web | [Writer accepts wording](../images2/14-writer-approve-wording.png) | [Pair](parity/14-writer-approve-wording-web.png) | acceptable difference | The earlier guide and proposed sentence appear side by side. The decision cites the fixture and keeps Archive unresolved. |
@@ -96,7 +96,7 @@ The design includes an outer terminal tab bar. The captures begin at the applica
 | Windows check | Result |
 | --- | --- |
 | Admin Edge suite | 284 passed, 2 skipped |
-| Shared UI Edge suite | 250 passed, 1 skipped |
+| Shared UI Edge suite | 252 passed, 1 skipped |
 | VS Code Edge suite | 1,129 passed, 2 skipped |
 | Console unit and lifecycle selection | 68 passed, 338 filtered |
 | Installed console reconnect, Send and input regression | 1 passed, 92 filtered |
@@ -104,4 +104,4 @@ The design includes an outer terminal tab bar. The captures begin at the applica
 | Public capture verification | Windows OCR and displayed-text checks for public frames. Win32 cells and ConPTY text agreed at both console widths. |
 | Repository and whitespace checks | Passed |
 
-The installed journeys used disposable I4 services, private editor and Edge profiles, and local fixture clients. They made no paid model calls. The [Workbench ledger](../../ledger.md) records the source, toolchain and validation scope.
+The Edge suites, sealed Admin asset check and editor compile/stage cover the corrected graphical build. The console results are retained from the `305f0bcbf` gallery. The installed journeys used disposable I4 services, private editor and Edge profiles, and local fixture clients. They made no paid model calls. The [Workbench ledger](../../ledger.md) records the source, toolchain and validation scope.
