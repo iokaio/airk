@@ -31,6 +31,36 @@ pub fn watch() -> Result<()> {
 pub struct OwnerObserver(Owner);
 
 impl OwnerObserver {
+    /// The direct launcher image, queried through the retained native process.
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    pub fn windows_fixture_launcher_image(&self) -> Result<std::path::PathBuf> {
+        use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
+        use windows_sys::Win32::System::Threading::QueryFullProcessImageNameW;
+
+        let launcher = self
+            .0
+            .0
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("fixture launcher missing"))?;
+        anyhow::ensure!(!self.exited(), "fixture launcher exited");
+        let mut path = vec![0u16; 32_768];
+        let mut length = path.len() as u32;
+        // SAFETY: the retained process object and bounded writable UTF-16 buffer are live.
+        anyhow::ensure!(
+            unsafe {
+                QueryFullProcessImageNameW(
+                    launcher.as_raw_handle(),
+                    0,
+                    path.as_mut_ptr(),
+                    &mut length,
+                )
+            } != 0,
+            "fixture launcher image unavailable"
+        );
+        anyhow::ensure!(!self.exited(), "fixture launcher exited");
+        Ok(std::ffi::OsString::from_wide(&path[..length as usize]).into())
+    }
+
     pub fn exited(&self) -> bool {
         self.0.exited()
     }

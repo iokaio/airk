@@ -207,7 +207,7 @@ pub fn select_i4_fixture_root<T>(
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-fn validate_i4_fixture_root<T>(
+pub fn validate_i4_fixture_root<T>(
     root: &Path,
     validate: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<(PathBuf, T)> {
@@ -220,6 +220,7 @@ fn validate_i4_fixture_root<T>(
     let canonical = canonical_location(root)?;
     let local_app_data = canonical_location(&raw_known_folder(KnownFolder::LocalAppData)?)?;
     let native = canonical_location(&local_app_data.join("AIRK"))?;
+    let program_root = canonical_location(&local_app_data.join("AIRK Service"))?;
     let overlaps = |native: &Path| {
         canonical
             .components()
@@ -238,7 +239,10 @@ fn validate_i4_fixture_root<T>(
             })
     };
     ensure!(
-        !overlaps(&native) && !overlaps(&local_app_data.join("AIRK")),
+        !overlaps(&native)
+            && !overlaps(&local_app_data.join("AIRK"))
+            && !overlaps(&program_root)
+            && !overlaps(&local_app_data.join("AIRK Service")),
         "I4 fixture overlaps the fixed installation root"
     );
     let _pinned = crate::directory::OpenedDirectory::open(root)

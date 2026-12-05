@@ -125,6 +125,15 @@ pub fn read_metadata(
 ) -> Result<Option<airk_core::install_record::setup_recovery::InstallationImage>, (String, String)>
 {
     let error = |code: &str, message: String| (code.to_owned(), message);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let fixture = crate::portable_fixture::selected();
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if fixture.is_some_and(|fixture| pointer_path != fixture.pointer()) {
+        return Err(error(
+            "installation_unverified",
+            "portable I4 fixture refuses a different pointer".into(),
+        ));
+    }
     match std::fs::symlink_metadata(pointer_path) {
         Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(failure) => return Err(error("installation_unverified", failure.to_string())),
@@ -146,10 +155,32 @@ pub fn read_metadata(
     let pointer = InstallPointer::decode(&pointer_bytes)
         .map_err(|refusal| error(refusal.code(), "the install pointer is invalid".into()))?;
     let program = PathBuf::from(&pointer.program);
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    let _fixture_program = if let Some(fixture) = fixture {
+        if program != fixture.program() {
+            return Err(error(
+                "installation_unverified",
+                "portable I4 fixture refuses a different program".into(),
+            ));
+        }
+        let pin = airk_process::directory::OpenedDirectory::open(&program)
+            .map_err(|cause| error("installation_unverified", cause.to_string()))?;
+        crate::endpoint::require_private_directory_handle(pin.as_file())
+            .map_err(|cause| error("installation_unverified", cause.to_string()))?;
+        Some(pin)
+    } else {
+        None
+    };
     let record_bytes = owned_bytes(&program.join(&pointer.record), MAX_RECORD_BYTES)
         .map_err(|message| error("installation_unverified", message))?;
     let record = InstallRecord::decode(&record_bytes, &pointer)
         .map_err(|refusal| error(refusal.code(), "the install record is invalid".into()))?;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    if let Some(fixture) = fixture {
+        fixture
+            .require_record(&record)
+            .map_err(|cause| error("installation_unverified", cause.to_string()))?;
+    }
     Ok(Some(
         airk_core::install_record::setup_recovery::InstallationImage { pointer, record },
     ))

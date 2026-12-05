@@ -8,6 +8,8 @@ pub mod endpoint;
 pub mod frame;
 pub mod http_access;
 pub mod install_reader;
+#[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+pub mod portable_fixture;
 pub mod private_record;
 pub mod tcp_peer;
 #[cfg(any(test, feature = "test-support"))]
