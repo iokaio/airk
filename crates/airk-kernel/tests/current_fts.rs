@@ -267,37 +267,32 @@ fn compatible_rebuild_preparation_does_not_take_the_reader_gate() -> Result<()> 
 }
 
 #[test]
-fn fts_preparation_grows_capacity_from_authenticated_input_sizes() -> Result<()> {
+fn plain_fts_grows_to_index_larger_retained_input() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     fs::write(root.path().join("small.txt"), "initial")?;
     let kernel = Kernel::open(root.path(), Some(state.path().into()))?;
     kernel.configure_vectors(false)?;
     kernel.index()?;
-    let directory = state.path().join("collections-1.2/default");
-    let capacity = || -> Result<u64> {
-        Ok(serde_json::from_slice::<serde_json::Value>(&fs::read(
-            directory.join("current-owner.json"),
-        )?)?["capacity"]
-            .as_u64()
-            .unwrap())
-    };
-    let before = capacity()?;
+    let connection = rusqlite::Connection::open_with_flags(
+        state.path().join("collections-1.2/default/index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let file_pages = || connection.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0));
+    let before = file_pages()?;
     let source = (0..16000).map(|i| format!("CapacityNeedle item{i} original evidence with enough retained text to grow admission.\n")).collect::<String>();
     fs::write(root.path().join("large.txt"), source)?;
     kernel.index()?;
-    assert!(capacity()? > before);
-    assert!(
-        !kernel
-            .search(&SearchQuery {
-                text: "CapacityNeedle".into(),
-                path_prefix: None,
-                limit: 1,
-                max_bytes: 1024
-            })?
-            .hits
-            .is_empty()
-    );
+    assert!(file_pages()? > before);
+    let hits = kernel.search(&SearchQuery {
+        text: "CapacityNeedle".into(),
+        path_prefix: None,
+        limit: 1,
+        max_bytes: 1024,
+    })?;
+    assert_eq!(hits.hits.len(), 1);
+    assert_eq!(hits.hits[0].citation.path, "large.txt");
+    assert!(hits.hits[0].text.contains("CapacityNeedle"));
     Ok(())
 }
 
