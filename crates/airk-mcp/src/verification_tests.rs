@@ -792,8 +792,6 @@ fn only_evidence_and_parse_catalogs_offer_explicit_verification_controls() {
                     // Confirm each location against the working files themselves (decision A10).
                     | "airk_find_code"
                     | "airk_related_code"
-                    // The exact document reader uses its own closed request.
-                    | "airk_read_document"
             ),
             "{}",
             tool.name
