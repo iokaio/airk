@@ -201,7 +201,7 @@ pub(super) fn open_reader(
         }
         anyhow::bail!("current index missing; run airk index");
     }
-    let index = IndexReader::open(directory)?;
+    let index = super::database::with_wal_recovery(|| IndexReader::open_nowait(directory))?;
     let (head, state) = synthesize_head(&index, scope)?;
     Ok(CurrentRead {
         frozen_sources: Default::default(),

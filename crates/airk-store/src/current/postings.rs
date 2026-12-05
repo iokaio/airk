@@ -550,6 +550,8 @@ impl CurrentRead {
                 None => break,
             }
         }
+        checkpoint()?;
+        self.live()?;
         let next_after = truncated.then(|| paths.last().expect("nonempty page").clone());
         Ok(PathPage { paths, next_after })
     }

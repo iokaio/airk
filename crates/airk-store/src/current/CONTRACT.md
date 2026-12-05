@@ -36,9 +36,8 @@ Product search never calls it (see the Kernel `current/search/CONTRACT.md`).
 
 ## Reader open and WAL-index recovery (23 November 2026)
 
-A read-only current-database open (`database::open_reader_budget`, used by
-every current reader) still rejects contention at once: its connection has
-`busy_timeout(0)`, and a BUSY or LOCKED result becomes the typed, retryable
+Opening a `CurrentRead` snapshot sets `busy_timeout(0)` before reading the
+plain SQLite format or sequence. Ordinary BUSY and LOCKED errors return
 `CurrentReadContention` (`publication_busy`, `repeat_same_request`). The one
 exception is `SQLITE_BUSY_RECOVERY` (extended code 261): another connection
 is rebuilding the WAL index from the bounded WAL, which holds no
@@ -48,8 +47,12 @@ the open returns, so no caller work is repeated. Ordinary BUSY, LOCKED,
 `SQLITE_BUSY_SNAPSHOT`, corruption and I/O errors never wait. The wait
 ignores the caller's deadline; it is bounded by its own 500 ms.
 Service work under `admission::with_work_admission` keeps its own repeat
-around this open. Decision tests with an injected clock:
+around this open. The polling policy is exercised with an injected clock in
 `database/recovery_tests.rs`.
+
+Checked path lookup checks the request before opening each page, before
+examining each path, and before returning the result. The final check also
+confirms the reader and its scope are still live.
 
 ## Source policy fence: not frozen versus reserved (23 November 2026)
 

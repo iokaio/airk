@@ -385,12 +385,12 @@ const WAL_RECOVERY_STEP: Duration = Duration::from_millis(5);
 /// caller's work is repeated, since no snapshot existed yet. Every other
 /// BUSY or LOCKED still returns at once and becomes `CurrentReadContention`.
 pub(crate) fn open_reader_budget(path: &Path, legacy_budget: bool) -> Result<Connection> {
+    with_wal_recovery(|| open_reader_once(path, legacy_budget))
+}
+
+pub(super) fn with_wal_recovery<T>(open: impl FnMut() -> Result<T>) -> Result<T> {
     let started = std::time::Instant::now();
-    wait_out_wal_recovery(
-        || open_reader_once(path, legacy_budget),
-        || started.elapsed(),
-        std::thread::sleep,
-    )
+    wait_out_wal_recovery(open, || started.elapsed(), std::thread::sleep)
 }
 
 /// The decision of `open_reader_budget`, with its clock and sleep injected.

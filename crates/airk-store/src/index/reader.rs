@@ -152,6 +152,15 @@ fn after_key(after: Option<&str>) -> &str {
 impl IndexReader {
     pub fn open(directory: &Path) -> Result<Self> {
         let connection = schema::open_reader(&directory.join(DATABASE_FILE))?;
+        Self::snapshot(directory, connection)
+    }
+
+    pub(crate) fn open_nowait(directory: &Path) -> Result<Self> {
+        let connection = schema::open_reader_nowait(&directory.join(DATABASE_FILE))?;
+        Self::snapshot(directory, connection)
+    }
+
+    fn snapshot(directory: &Path, connection: Connection) -> Result<Self> {
         // The first read inside BEGIN fixes the snapshot for this reader.
         connection.execute_batch("BEGIN DEFERRED")?;
         let sequence = u64::try_from(
