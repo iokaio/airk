@@ -43,25 +43,29 @@ fn catalogs_are_compact_sources_deduplicate_and_file_reads_are_lazy() -> Result<
             .values()
             .all(|a| a.chunks.is_empty() && a.facts.is_empty() && a.retained.is_some())
     );
-    assert_eq!(fs::read_dir(directory.join("objects/sources"))?.count(), 2);
-    assert!(!serde_json::to_string(&catalog.snapshot)?.contains("retained_source_marker"));
-    assert!(
-        store
-            .load_retained_bounded(&catalog.snapshot.artifacts["a.rs"], 16)
-            .is_err()
-    );
+    assert!(!directory.join("objects/sources").exists());
+    let db = rusqlite::Connection::open_with_flags(
+        directory.join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?;
     assert_eq!(
-        store.read_retained_source(&catalog.snapshot.artifacts["a.rs"])?,
-        text.as_bytes()
+        db.query_row("SELECT count(*) FROM payloads", [], |row| row
+            .get::<_, u32>(0))?,
+        2
     );
-    // Corruption of an unrelated object proves per-file reads do not deserialize
-    // the entire retained corpus. The requested object still fails closed.
-    let bad = &catalog.snapshot.artifacts["c.rs"]
-        .retained
-        .as_ref()
-        .unwrap()
-        .object;
-    fs::write(directory.join("objects/artifacts").join(bad), b"corrupt")?;
+    assert!(!serde_json::to_string(&catalog.snapshot)?.contains("retained_source_marker"));
+    assert_eq!(kernel.read_file("a.rs", 1, 1, 4096)?.hits[0].text, text);
+    let bounded = kernel.read_file("a.rs", 1, 1, 16)?;
+    assert_eq!(bounded.hits[0].text, &text[..16]);
+    assert!(bounded.truncated);
+    // Damage an unrelated payload while leaving its file record intact.
+    assert_eq!(
+        db.execute(
+            "UPDATE payloads SET body=x'00' WHERE digest=(SELECT payload FROM files WHERE path=?1)",
+            ["c.rs"],
+        )?,
+        1
+    );
     assert!(
         kernel.read_file("a.rs", 1, 1, 4096)?.hits[0]
             .text

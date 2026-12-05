@@ -890,14 +890,18 @@ fn one_file_publication_work_does_not_expand_with_unchanged_corpus() -> Result<(
         );
         assert!(edit.maintenance_error.is_none());
         let directory = data.path().join("collections-1.2/default");
-        assert_eq!(
-            std::fs::read_dir(directory.join("objects/sources"))?.count(),
-            count
-        );
-        assert_eq!(
-            std::fs::read_dir(directory.join("current-metadata"))?.count(),
-            count
-        );
+        let db = rusqlite::Connection::open_with_flags(
+            directory.join("index.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        let rows: (i64, i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM payloads)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let expected_rows = i64::try_from(count)?;
+        assert_eq!(rows, (expected_rows, expected_rows));
+        assert!(!directory.join("objects/sources").exists());
         assert_eq!(kernel.maintain_current()?.removed_files, 0);
     }
     Ok(())

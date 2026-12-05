@@ -42,12 +42,19 @@ fn copy_reuses_extraction_without_transferring_identity_and_publishes_new_invent
         files["a.txt"].state.source_hash,
         files["copy.txt"].state.source_hash
     );
-    for kind in ["sources", "artifacts"] {
-        assert_eq!(
-            fs::read_dir(store.directory().join("objects").join(kind))?.count(),
-            1,
-            "copy must share the {kind} object"
-        );
+    let db = rusqlite::Connection::open_with_flags(
+        store.directory().join("index.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let rows: (i64, i64) = db.query_row(
+        "SELECT (SELECT count(*) FROM files), (SELECT count(*) FROM payloads)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(rows, (2, 1), "both files share one extraction payload");
+    assert!(!store.directory().join("objects/sources").exists());
+    for path in ["a.txt", "copy.txt"] {
+        assert_eq!(kernel.read_file(path, 1, 1, 4096)?.hits[0].text, TEXT);
     }
     assert_eq!(
         files["a.txt"].state,
