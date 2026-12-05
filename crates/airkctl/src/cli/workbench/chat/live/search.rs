@@ -256,7 +256,8 @@ impl SearchBinding {
     }
 
     pub(super) fn includes(&self, origin: &QualifiedOrigin) -> bool {
-        self.in_scope(origin) && self.publications.members.iter().any(|member| {
+        self.in_scope(origin)
+            && self.publications.members.iter().any(|member| {
                 member.index_id == origin.index_id && member.current() == Some(&origin.publication)
             })
     }
@@ -264,6 +265,7 @@ impl SearchBinding {
 
 #[derive(Default)]
 pub(super) struct SearchPage {
+    pub scoring: Option<airk_core::workbench_scoring::SearchScoring>,
     pub binding: Option<SearchBinding>,
     pub query: String,
     pub coverage: String,
@@ -436,6 +438,7 @@ impl SearchPage {
                     .any(|m| m["is_error"] == true || m["outcome"] != "complete"),
             truncated: body["truncated"] == true,
             binding: Some(binding),
+            scoring: None,
             query: query.to_owned(),
             cursor: body["cursor"].as_str().map(str::to_owned),
             passages,
@@ -468,9 +471,65 @@ impl SearchPage {
             .and_then(|offset| self.passages.get(offset))
     }
 
+    pub fn with_scoring(mut self, result: &Value) -> Option<Self> {
+        use airk_core::workbench_scoring::SearchScoring;
+        let Some(observation) = SearchScoring::from_tool_result(result) else {
+            return Some(self);
+        };
+        let scope = match &observation {
+            SearchScoring::Ordinary { scope, .. } => scope,
+            SearchScoring::Scored {
+                scope,
+                scored,
+                ordinary_count,
+                ..
+            } => {
+                let ranks: std::collections::BTreeSet<_> =
+                    scored.iter().map(|row| row.ordinary_rank).collect();
+                if *ordinary_count != self.passages.len()
+                    || scored.is_empty()
+                    || scored.len() > 8
+                    || scored.len() > *ordinary_count
+                    || !ranks.into_iter().eq(1..=scored.len())
+                    || scored.iter().any(|row| !(0.0..=1.0).contains(&row.score))
+                    || scored.windows(2).any(|pair| pair[0].score < pair[1].score)
+                {
+                    return None;
+                }
+                scope
+            }
+        };
+        if scope != &self.binding.as_ref()?.scope.selection {
+            return None;
+        }
+        self.scoring = Some(observation);
+        Some(self)
+    }
+
+    pub fn display_positions(&self) -> Vec<usize> {
+        if let Some(airk_core::workbench_scoring::SearchScoring::Scored { scored, .. }) =
+            &self.scoring
+        {
+            return scored
+                .iter()
+                .map(|row| row.ordinary_rank - 1)
+                .chain(scored.len()..self.passages.len())
+                .collect();
+        }
+        (0..self.passages.len()).collect()
+    }
+
     pub fn summary(&self) -> String {
         let mut output = String::new();
-        for (index, entry) in self.passages.iter().enumerate() {
+        if let Some(scoring) = &self.scoring {
+            let _ = writeln!(
+                output,
+                "{}",
+                super::super::super::scoring_order_text(scoring)
+            );
+        }
+        for index in self.display_positions() {
+            let entry = &self.passages[index];
             let _ = writeln!(
                 output,
                 "{}  {}:{}–{}  ·  {}  ·  {}{}",

@@ -809,15 +809,21 @@ fn scoring_fallback(reason: airk_core::workbench_scoring::ReadRefusal) -> String
 }
 
 fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
-    use airk_core::workbench_scoring::{Availability, SearchScoring};
-    let Some(observation) = SearchScoring::from_tool_result(result) else {
+    let Some(observation) = airk_core::workbench_scoring::SearchScoring::from_tool_result(result)
+    else {
         return ExitClass::Success.code();
     };
-    let line = match observation {
+    let written_line = writeln!(cx.io.stdout, "{}", scoring_order_text(&observation));
+    super::written(cx, written_line)
+}
+
+fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring) -> String {
+    use airk_core::workbench_scoring::{Availability, SearchScoring};
+    match observation {
         SearchScoring::Ordinary { reason, .. } => {
             format!(
                 "Showing ordinary order because local scoring {}.",
-                scoring_fallback(reason)
+                scoring_fallback(*reason)
             )
         }
         SearchScoring::Scored {
@@ -832,7 +838,7 @@ fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. The complete ordinary result follows.",
+                "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. Passage numbers refer to ordinary order.",
                 scored.len(),
                 match availability {
                     Availability::Verified => "Verified: matches this build's fingerprints",
@@ -840,9 +846,7 @@ fn print_scoring_order(cx: &mut Context, result: &Value) -> u8 {
                 },
             )
         }
-    };
-    let written_line = writeln!(cx.io.stdout, "{line}");
-    super::written(cx, written_line)
+    }
 }
 
 fn native_body(result: &Value) -> Cow<'_, Value> {

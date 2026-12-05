@@ -1917,6 +1917,7 @@ impl Chat {
             && result["isError"] != true
         {
             let page = search::SearchPage::read(&query, &super::super::native_body(result))
+                .and_then(|page| page.with_scoring(result))
                 .ok_or_else(|| {
                     owner_error(
                         "workbench_search_unavailable",

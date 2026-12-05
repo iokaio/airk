@@ -1002,3 +1002,42 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
         )
     );
 }
+
+#[test]
+fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
+    let mut source = observation(Change::None);
+    let mut other = source["members"][0]["result"]["hits"][0].clone();
+    other["text"] = json!("A second excerpt");
+    source["members"][0]["result"]["hits"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    let mut row = source["ranking"][0].clone();
+    row["result_pointer"] = json!("/members/0/result/hits/1");
+    source["ranking"].as_array_mut().unwrap().push(row);
+    let load = || search::SearchPage::read("settlement", &source).unwrap();
+    let mut result = json!({"_meta":{"airk.workbench.search-scoring/1":{
+        "scope":source["selection"]["selection"],"state":"scored","availability":"verified",
+        "ordinary_count":2,"profile_sha256":"a".repeat(64),
+        "scored":[{"ordinary_rank":2,"score":0.9},{"ordinary_rank":1,"score":0.1}]
+    }}});
+    let page = load().with_scoring(&result).unwrap();
+    assert_eq!(page.display_positions(), vec![1, 0]);
+    let view = views::Panels::search(&page, &Default::default());
+    assert_eq!(view.choices[0].command, "/excerpt 2");
+    assert!(
+        page.summary()
+            .contains("Passage numbers refer to ordinary order")
+    );
+    result["_meta"]["airk.workbench.search-scoring/1"] = json!({
+        "state":"ordinary","reason":"timed_out","scope":source["selection"]["selection"]
+    });
+    let page = load().with_scoring(&result).unwrap();
+    assert_eq!(page.display_positions(), vec![0, 1]);
+    assert!(
+        page.summary()
+            .contains("Showing ordinary order because local scoring missed its deadline")
+    );
+    result["_meta"]["airk.workbench.search-scoring/1"]["scope"]["catalog_revision"] = json!(999);
+    assert!(load().with_scoring(&result).is_none());
+}

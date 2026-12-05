@@ -289,11 +289,18 @@ impl Panels {
         if page.cursor.is_some() {
             body.push_str(" · More results available (/more)");
         }
+        if let Some(scoring) = &page.scoring {
+            let _ = write!(
+                body,
+                "\n{}",
+                super::super::super::scoring_order_text(scoring)
+            );
+        }
         let choices = page
-            .passages
-            .iter()
-            .enumerate()
-            .map(|(i, passage)| {
+            .display_positions()
+            .into_iter()
+            .map(|i| {
+                let passage = &page.passages[i];
                 let hit = &passage.hit;
                 let location = format!(
                     "{}:{}–{}",
