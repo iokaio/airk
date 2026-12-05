@@ -252,7 +252,7 @@
         "type": "integer"
       },
       "tool": {
-        "description": "Known MCP tool name or its single airk_ compatibility alias, e.g. search or airk_search; returns the selected catalog's current description and input schema. Exact catalog names take precedence.",
+        "description": "Tool name in the selected catalog, such as find_code on MCP. Returns its current description and input schema. The native catalog also contains operator tools.",
         "type": [
           "string",
           "null"
@@ -1578,7 +1578,7 @@
             "type": "integer"
           },
           "tool": {
-            "description": "Known MCP tool name or its single airk_ compatibility alias, e.g. search or airk_search; returns the selected catalog's current description and input schema. Exact catalog names take precedence.",
+            "description": "Tool name in the selected catalog, such as find_code on MCP. Returns its current description and input schema. The native catalog also contains operator tools.",
             "type": [
               "string",
               "null"
@@ -4678,7 +4678,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. Native guides retain prefixed CLI/evidence compatibility names; tools/list and tool selectors describe the unified public catalog. Returns documentation, never project evidence or live health.",
+      "description": "Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. On MCP, tools/list gives the six callable names. The CLI and Explorer have their own operation catalog. Returns documentation, never project evidence or live health.",
       "inputSchema": {
         "$defs": {
           "ResponseMode": {
@@ -4772,7 +4772,7 @@
             "type": "integer"
           },
           "tool": {
-            "description": "Exact public MCP tool name, for example search_passages; returns its current description and input schema.",
+            "description": "Tool name in this catalog, such as find_code. Returns its description and input schema.",
             "type": [
               "string",
               "null"
@@ -7772,7 +7772,7 @@
     },
     {
       "id": "three-agent-tools",
-      "text": "The resident MCP connection offers exactly six tools:\n- find_code: definitions, uses and text matches for a name or phrase, each with the range of its enclosing definition, the file's role and the covering tests.\n- related_code: the locations that belong with a target or a described change (callers, callees, configuration, documents, tests), or the ordered call path when tracing.\n- airk_help: asks how AIRK works and returns the best-matching help documents.\n- trail_query: reads a bounded Workbench trail with witnesses, capture gaps and revisions.\n- read_work: reopens a saved Workbench decision, brief, review note or evidence reference. Loopback shows titles and citation metadata by default. The owner can enable text for local programs.\n\n- read_document reads one indexed document with its revision and original page, section, cell or paragraph locators. See workbench-read-document.\n\nAn agent reads the scope its connection was configured with, else the default of its working folder. The read_document index selector can narrow that scope to one index. See scope-which-index. The older evidence operations are no longer MCP tools; see old-tools-gone. airk tools list shows the operations the CLI can call.",
+      "text": "Use the exact names returned by tools/list. The resident MCP connection offers these six tools:\n- find_code: definitions, uses and text matches for a name or phrase, each with the range of its enclosing definition, the file's role and the covering tests.\n- related_code: the locations that belong with a target or a described change (callers, callees, configuration, documents, tests), or the ordered call path when tracing.\n- airk_help: asks how AIRK works and returns the best-matching help documents.\n- trail_query: reads a bounded Workbench trail with witnesses, capture gaps and revisions.\n- read_work: reopens a saved Workbench decision, brief, review note or evidence reference. Loopback shows titles and citation metadata by default. The owner can enable text for local programs.\n\n- read_document reads one indexed document with its revision and original page, section, cell or paragraph locators. See workbench-read-document.\n\nAn agent reads the scope its connection was configured with, else the default of its working folder. The read_document index selector can narrow that scope to one index. See scope-which-index. The older evidence operations are no longer MCP tools; see old-tools-gone. airk tools list shows the operations the CLI can call.",
       "title": "Which tools does AIRK offer an agent over MCP?"
     },
     {
@@ -8347,7 +8347,7 @@
     },
     {
       "id": "workbench-activity-skills",
-      "text": "### Help chat\nUse AIRK release Help to answer the question and cite relevant topics.\n\n### Search\nCheck coverage before interpreting a hit. Preserve its root, relative location and indexed revision.\n\n### Conflict investigation\nCompare the governing passage, observed implementation and reproduced outcome. Keep each claim linked to its source and identify who can resolve the disagreement.\n\n### Context\nCheck each selected item against the current question. Use read_document for needed text within a named indexed document. Keep its exact source and explain important omissions.\n\n### Brief\nKeep the exact references behind each pinned claim. Use read_document to verify wording and location in a named indexed source. State which checks or references are still missing.\n\n### Packet preview\nReview the exact text and destination the person has approved. Report changed or missing evidence before acting.\n\n### Conversation\nAct only on the authorized turn. Report uncertain delivery and stop when the person's instruction is complete.\n\n### Client and permission\nIdentify the active request and actual restriction. Leave approval with the person.\n\n### Run activity\nCite the witness. Keep launch, observed exit, output assertions and the agent's account distinct.\n\n### Read record\nReopen the exact reference. Preserve its revision, expiry, unresolved links and disclosure limits.\n\n### Local records\nExplain which retained observation supports the decision and which work remains open.\n\n### Impact\nCheck a related location before using it as evidence. Identify test links that still need a witnessed run.\n\n### Workbench Help\nCite the release guide and heading for each recommendation. Label any authorized project citation separately.\n\nThe chosen activity contributes only its stated instruction to the visible turn preview. It grants no operation or permission.",
+      "text": "### Help chat\nUse AIRK release Help to answer the question and cite relevant topics.\n\n### Search\nCheck coverage before interpreting a hit. Preserve its root, relative location and indexed revision.\n\n### Conflict investigation\nCompare the governing passage, observed implementation and reproduced outcome. Keep each claim linked to its source and identify who can resolve the disagreement.\n\n### Context\nCheck each item against the question. Use read_document for needed text in an indexed document. Cite its source and report omissions.\n\n### Brief\nKeep exact references for pinned claims. Use read_document to verify wording and location. Report missing checks or references.\n\n### Packet preview\nReview the exact text and destination the person has approved. Report changed or missing evidence before acting.\n\n### Conversation\nAct only on the authorized turn. Report uncertain delivery and stop when the person's instruction is complete.\n\n### Client and permission\nIdentify the active request and actual restriction. Leave approval with the person.\n\n### Run activity\nCite the witness. Keep launch, observed exit, output assertions and the agent's account distinct.\n\n### Read record\nReopen the exact reference. Preserve its revision, expiry, unresolved links and disclosure limits.\n\n### Local records\nExplain which retained observation supports the decision and which work remains open.\n\n### Impact\nCheck a related location before using it as evidence. Identify test links that still need a witnessed run.\n\n### Workbench Help\nCite the release guide and heading for each recommendation. Label any authorized project citation separately.\n\nThe chosen activity contributes only its stated instruction to the visible turn preview. It grants no operation or permission.",
       "title": "Which activity skill should I include in a Workbench turn?"
     },
     {
