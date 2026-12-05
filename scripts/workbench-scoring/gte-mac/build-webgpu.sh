@@ -3,8 +3,10 @@
 # Build the diagnostic on Neo using the existing CPU build's pinned toolchain.
 set -eu
 
-[ "$#" -eq 3 ] || { echo "Usage: $0 prepare|dependencies|configure|build CPU_ORT_ROOT RUN_ROOT" >&2; exit 1; }
+[ "$#" -ge 3 ] || { echo "Usage: $0 prepare|dependencies|configure|build CPU_ORT_ROOT RUN_ROOT [webgpu|coreml]" >&2; exit 1; }
 stage=$1
+provider=${4:-webgpu}
+case "$provider" in webgpu|coreml) ;; *) exit 1 ;; esac
 base=$(cd -P "$2" && pwd)
 run=$(cd -P "$3" && pwd)
 code=$(cd -P "$(dirname "$0")" && pwd)
@@ -42,7 +44,11 @@ done
 source="$base/source"
 lock="$code/windows-provider-lock.json"
 dawn="$run/dawn-20260818.211311"
-out="$run/dawn-ort"
+if [ "$provider" = coreml ]; then
+    out="$run/coreml-ort"
+else
+    out="$run/dawn-ort"
+fi
 
 dawn_pin() {
     "$python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["dawn"][sys.argv[2]])' "$lock" "$1"
@@ -103,12 +109,17 @@ prepare() {
 
 configure() {
     owned_dir "$out"
-    owned_dir "$dawn"
-    verify_patches
+    if [ "$provider" = webgpu ]; then
+        verify_patches
+    else
+        check_sha 880edacbd7954c32b8bff34959e6fc5bbae0dc402f8f99861c1c3f057b976c0d "$source/cmake/deps.txt"
+        check_sha f286b9edb15de99f3c2ba5340d157137809bd04a3359cb4bf2e054eab11743b7 "$source/cmake/patches/coremltools/crossplatformbuild.patch"
+        check_sha 79c8f2d349c45a420da797f5df03745f49bca574b52f4b09249398c69da5d643 "$source/cmake/onnxruntime_providers_coreml.cmake"
+    fi
     sdk=$(xcrun --sdk macosx --show-sdk-path)
     set -- "$cmake" -S "$source/cmake" -B "$out" -G Ninja
     set -- "$@" "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release
-    set -- "$@" "-DCMAKE_PROJECT_onnxruntime_INCLUDE=$code/probe.cmake" "-DGTE_MAC_PROBE_SOURCE=$code/probe.mm"
+    set -- "$@" "-DCMAKE_PROJECT_onnxruntime_INCLUDE=$code/probe.cmake" "-DGTE_MAC_PROBE_SOURCE=$code/probe.mm" "-DGTE_MAC_PROBE_EP=$provider"
     set -- "$@" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3 "-DCMAKE_OSX_SYSROOT=$sdk"
     set -- "$@" -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DPatch_EXECUTABLE=/usr/bin/patch
     set -- "$@" "-DPython_EXECUTABLE=$python" "-DPython3_EXECUTABLE=$python" "-DPYTHON_EXECUTABLE=$python"
@@ -116,22 +127,38 @@ configure() {
     set -- "$@" -Donnxruntime_BUILD_SHARED_LIB=OFF -Donnxruntime_BUILD_UNIT_TESTS=OFF -Donnxruntime_BUILD_BENCHMARKS=OFF
     set -- "$@" -Donnxruntime_BUILD_FOR_NATIVE_MACHINE=OFF -Donnxruntime_MINIMAL_BUILD=OFF -Donnxruntime_ENABLE_PYTHON=OFF
     set -- "$@" -Donnxruntime_DISABLE_CONTRIB_OPS=OFF -Donnxruntime_DISABLE_ML_OPS=OFF -Donnxruntime_USE_TELEMETRY=OFF
-    set -- "$@" -Donnxruntime_USE_CUDA=OFF -Donnxruntime_USE_DML=OFF -Donnxruntime_USE_COREML=OFF
+    set -- "$@" -Donnxruntime_USE_CUDA=OFF -Donnxruntime_USE_DML=OFF
     set -- "$@" -Donnxruntime_USE_VCPKG=OFF -Donnxruntime_ENABLE_LTO=OFF -Donnxruntime_USE_KLEIDIAI=OFF
-    set -- "$@" -Donnxruntime_USE_WEBGPU=ON -Donnxruntime_USE_EP_API_ADAPTERS=OFF
-    set -- "$@" -Donnxruntime_USE_EXTERNAL_DAWN=OFF -Donnxruntime_BUILD_DAWN_SHARED_LIBRARY=OFF
-    set -- "$@" "-Donnxruntime_CUSTOM_DAWN_SRC_PATH=$dawn"
-    set -- "$@" -DDAWN_ENABLE_METAL=ON -DDAWN_ENABLE_NULL=OFF -DDAWN_ENABLE_WEBGPU_ON_WEBGPU=OFF
-    set -- "$@" -DDAWN_ENABLE_D3D11=OFF -DDAWN_ENABLE_D3D12=OFF -DDAWN_ENABLE_VULKAN=OFF
-    set -- "$@" -DDAWN_ENABLE_DESKTOP_GL=OFF -DDAWN_ENABLE_OPENGLES=OFF -DDAWN_USE_AGILITY_SDK=OFF
+    if [ "$provider" = coreml ]; then
+        set -- "$@" -Donnxruntime_USE_COREML=ON -Donnxruntime_USE_WEBGPU=OFF
+    else
+        owned_dir "$dawn"
+        set -- "$@" -Donnxruntime_USE_COREML=OFF -Donnxruntime_USE_WEBGPU=ON -Donnxruntime_USE_EP_API_ADAPTERS=OFF
+        set -- "$@" -Donnxruntime_USE_EXTERNAL_DAWN=OFF -Donnxruntime_BUILD_DAWN_SHARED_LIBRARY=OFF
+        set -- "$@" "-Donnxruntime_CUSTOM_DAWN_SRC_PATH=$dawn"
+        set -- "$@" -DDAWN_ENABLE_METAL=ON -DDAWN_ENABLE_NULL=OFF -DDAWN_ENABLE_WEBGPU_ON_WEBGPU=OFF
+        set -- "$@" -DDAWN_ENABLE_D3D11=OFF -DDAWN_ENABLE_D3D12=OFF -DDAWN_ENABLE_VULKAN=OFF
+        set -- "$@" -DDAWN_ENABLE_DESKTOP_GL=OFF -DDAWN_ENABLE_OPENGLES=OFF -DDAWN_USE_AGILITY_SDK=OFF
+    fi
     printf '%s\n' "$@"
     /usr/bin/time -l "$@"
     shasum -a 256 "$out/CMakeCache.txt" "$out/build.ninja"
 }
 
 case "$stage" in
-    prepare) prepare ;;
-    dependencies) prepare_dependencies ;;
+    prepare)
+        if [ "$provider" = coreml ]; then
+            [ ! -e "$out" ] && [ ! -L "$out" ] || exit 6
+            mkdir "$out"
+            owned_dir "$out"
+        else
+            prepare
+        fi
+        ;;
+    dependencies)
+        [ "$provider" = webgpu ] || exit 1
+        prepare_dependencies
+        ;;
     configure) configure ;;
     build)
         owned_dir "$out"

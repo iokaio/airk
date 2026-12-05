@@ -7,11 +7,13 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -89,14 +91,13 @@ Json placement(const Ort::Session& session) {
     return {{"providers", counts}, {"cpu_nodes", cpu_nodes}};
 }
 
-std::string_view refusal(const Json& report) {
+std::string_view refusal(const Json& report, std::string_view route) {
     constexpr std::array<std::string_view, 5> allowed{
         "Concat", "Equal", "Gather", "Unsqueeze", "Where",
     };
     const auto& providers = report.at("providers");
-    if (!providers.contains("WebGpuExecutionProvider") &&
-        !providers.contains("WebGPUExecutionProvider")) {
-        return "webgpu_unassigned";
+    if (!providers.contains(route)) {
+        return "requested_provider_unassigned";
     }
     const auto& nodes = report.at("cpu_nodes");
     for (const auto& node : nodes) {
@@ -149,13 +150,21 @@ std::vector<float> score(Ort::Session& session, Batch& batch) {
     return logits;
 }
 
-int probe(const char* route, const char* model, const char* plan_path) {
+int probe(const char* route, const char* model, const char* plan_path, bool fixed_shape, bool int64, bool basic, bool observe_coreml) {
     const std::string_view provider(route);
     const bool gpu = provider == "webgpu";
-    if (!gpu && provider != "cpu") {
-        throw std::runtime_error("Expected cpu or webgpu");
+    const bool coreml = provider == "coreml";
+    if ((!gpu && !coreml && provider != "cpu") || (int64 && !gpu) || (observe_coreml && !coreml)) {
+        throw std::runtime_error("Incompatible probe route and options");
     }
     auto batches = load_plan(plan_path);
+    const auto pairs = static_cast<std::int64_t>(batches.front().indices.size());
+    const auto positions = batches.front().width;
+    if (fixed_shape && !std::all_of(batches.begin(), batches.end(), [=](const Batch& batch) {
+            return static_cast<std::int64_t>(batch.indices.size()) == pairs && batch.width == positions;
+        })) {
+        throw std::runtime_error("Fixed shape requires the same batch dimensions in every sample");
+    }
     id<MTLDevice> device = gpu ? MTLCreateSystemDefaultDevice() : nil;
     if (gpu && (device == nil || !device.hasUnifiedMemory)) {
         throw std::runtime_error("Unified-memory Metal device unavailable");
@@ -166,28 +175,76 @@ int probe(const char* route, const char* model, const char* plan_path) {
     options.SetIntraOpNumThreads(4);
     options.SetInterOpNumThreads(1);
     options.SetExecutionMode(ORT_SEQUENTIAL);
-    options.SetGraphOptimizationLevel(ORT_ENABLE_ALL);
+    options.SetGraphOptimizationLevel(basic ? ORT_ENABLE_BASIC : ORT_ENABLE_ALL);
+    const char* profile_prefix = std::getenv("GTE_MAC_PROBE_PROFILE");
+    if (profile_prefix != nullptr) {
+        options.EnableProfiling(profile_prefix);
+    }
     options.AddConfigEntry("session.intra_op.allow_spinning", "0");
     options.AddConfigEntry("session.record_ep_graph_assignment_info", "1");
+    if (fixed_shape) {
+        options.AddFreeDimensionOverrideByName("batch_size", pairs);
+        options.AddFreeDimensionOverrideByName("sequence_length", positions);
+    }
     if (gpu) {
+        if (const char* validation = std::getenv("GTE_MAC_PROBE_VALIDATION")) {
+            options.AddConfigEntry("ep.webgpuexecutionprovider.validationMode", validation);
+        }
+        if (std::getenv("GTE_MAC_PROBE_DISABLE_STORAGE_CACHE") != nullptr) {
+            options.AddConfigEntry("ep.webgpuexecutionprovider.storageBufferCacheMode", "disabled");
+        }
+        if (int64) {
+            options.AddConfigEntry("ep.webgpuexecutionprovider.enableInt64", "1");
+        }
         options.AppendExecutionProvider("WebGPU", {});
+    } else if (coreml) {
+        std::unordered_map<std::string, std::string> provider_options{
+            {"ModelFormat", "MLProgram"}, {"MLComputeUnits", "CPUAndGPU"},
+        };
+        if (std::getenv("GTE_MAC_COREML_COMPUTE_PLAN") != nullptr) {
+            provider_options["ProfileComputePlan"] = "1";
+        }
+        options.AppendExecutionProvider("CoreML", provider_options);
     }
 
     const auto before = memory(device);
     const auto start = Clock::now();
     Ort::Session session(env, model, options);
+    const auto load_ms = elapsed(start);
+    if (fixed_shape) {
+        const std::vector<std::int64_t> expected{pairs, positions};
+        for (std::size_t index = 0; index < session.GetInputCount(); ++index) {
+            const auto input = session.GetInputTypeInfo(index);
+            if (input.GetTensorTypeAndShapeInfo().GetShape() != expected) {
+                throw std::runtime_error("ORT did not apply the requested fixed dimensions");
+            }
+        }
+    }
     Json result{
         {"route", provider}, {"ort_version", Ort::GetVersionString()},
+        {"optimization", basic ? "basic" : "all"},
         {"metal_device", device == nil ? "" : device.name.UTF8String},
-        {"before_load", before}, {"load_ms", elapsed(start)}, {"after_load", memory(device)},
+        {"before_load", before}, {"load_ms", load_ms}, {"after_load", memory(device)},
         {"placement", placement(session)},
     };
-    if (gpu) {
-        const auto reason = refusal(result.at("placement"));
+    if (fixed_shape) {
+        result["fixed_shape"] = {pairs, positions};
+    }
+    if (gpu || coreml) {
+        if (gpu) {
+            result["webgpu_int64"] = int64;
+        } else {
+            result["coreml_compute_units"] = "CPUAndGPU";
+        }
+        const auto reason = refusal(result.at("placement"),
+                                    gpu ? "WebGpuExecutionProvider" : "CoreMLExecutionProvider");
         if (!reason.empty()) {
-            result["refused"] = reason;
-            std::cout << result.dump(2) << '\n';
-            return 2;
+            if (!observe_coreml || reason == "requested_provider_unassigned") {
+                result["refused"] = reason;
+                std::cout << result.dump(2) << '\n';
+                return 2;
+            }
+            result["placement_refusal"] = reason;
         }
     } else {
         auto& report = result.at("placement");
@@ -213,6 +270,10 @@ int probe(const char* route, const char* model, const char* plan_path) {
         result["warm_samples"] = warm.size();
     }
     result["samples"] = std::move(samples);
+    if (profile_prefix != nullptr) {
+        Ort::AllocatorWithDefaultOptions allocator;
+        result["profile"] = session.EndProfilingAllocated(allocator).get();
+    }
     std::cout << result.dump(2) << '\n';
     return 0;
 }
@@ -221,10 +282,28 @@ int probe(const char* route, const char* model, const char* plan_path) {
 int main(int argc, char** argv) {
     @autoreleasepool {
         try {
-            if (argc != 4) {
-                throw std::runtime_error("Usage: gte-mac-probe cpu|webgpu MODEL PLAN");
+            if (argc < 4 || argc > 8) {
+                throw std::runtime_error("Usage: gte-mac-probe cpu|webgpu|coreml MODEL PLAN [--fixed-shape] [--int64] [--basic] [--observe-coreml]");
             }
-            return probe(argv[1], argv[2], argv[3]);
+            bool fixed_shape = false;
+            bool int64 = false;
+            bool basic = false;
+            bool observe_coreml = false;
+            for (int index = 4; index < argc; ++index) {
+                const std::string_view option(argv[index]);
+                if (option == "--fixed-shape") {
+                    fixed_shape = true;
+                } else if (option == "--int64") {
+                    int64 = true;
+                } else if (option == "--basic") {
+                    basic = true;
+                } else if (option == "--observe-coreml") {
+                    observe_coreml = true;
+                } else {
+                    throw std::runtime_error("Unknown probe option");
+                }
+            }
+            return probe(argv[1], argv[2], argv[3], fixed_shape, int64, basic, observe_coreml);
         } catch (const std::exception& error) {
             std::cerr << error.what() << '\n';
             return 1;

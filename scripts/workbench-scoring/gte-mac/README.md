@@ -78,3 +78,32 @@ Use a fresh private output directory on the verified Mac. Current portable
 archives need the matching universal VSIX for the selected channel. Each
 output's `unsigned-candidate.json` records the artifact identity, complete
 inventory, and unsigned and unnotarized status.
+
+## Frozen parity panel and Core ML
+
+`panel.py prepare` builds fixed-width inputs from the frozen plan and keeps each
+original pair and mask in order. The separately scored CPU quads preserve the
+four-pair CPU limit. Ordinary full panels use widths 111 and 512. For parity,
+`panel.py compare` requires the same pair order and tensor width. The
+`compare-reference` command compares the same 30 pairs with the retained FP32
+reference from the prior spike.
+
+```sh
+python3 -B panel.py prepare "$inputs" "$derived"
+"$probe" webgpu "$inputs/model_fp16.onnx" "$derived/fixed-padded4.json" --fixed-shape --int64
+python3 -B panel.py compare "$cpu_receipt" "$gpu_receipt" --ranked-panel
+```
+
+The Core ML variant uses the same ORT source and toolchain. Its CMake input
+lock fetches and validates coremltools 7.1 and psimd. The two provider builds
+have separate output directories. Use the optional `coreml` argument for
+`prepare`, `configure` and `build` in `build-webgpu.sh`, then run
+`"$run/coreml-ort/gte-mac-probe" coreml MODEL PLAN`. The probe requests
+`MLProgram` and `CPUAndGPU`. Set `GTE_MAC_COREML_COMPUTE_PLAN=1` on a separate
+probe to record preferred devices. The `--observe-coreml` option records a
+mixed-provider diagnostic and includes the placement refusal in its output.
+
+The WebGPU trace is separate from timing. Set `GTE_MAC_PROBE_PROFILE` to a
+fresh prefix under the private evidence folder. The `--basic` diagnostic
+selects basic ORT optimization. `GTE_MAC_PROBE_VALIDATION` and
+`GTE_MAC_PROBE_DISABLE_STORAGE_CACHE` select the provider diagnostics.

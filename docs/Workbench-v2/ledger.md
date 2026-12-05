@@ -2156,3 +2156,65 @@ and portable validators. The signed Mac package owners still require Apple
 trust. The portable catalog requires a matching universal VSIX. Both Mac
 setup paths use the fixed passwd-home install pointer. The current private
 I4 setup seam is Windows-only.
+
+### 5 December 2026 — Metal WebGPU scores fail parity on Mac Neo
+
+Dawn `v20260818.211311` and ORT 1.30.0 linked in 1,282.42 seconds with two
+build jobs. The static configuration enabled Metal as Dawn's sole backend.
+The probe opened the publisher FP16 graph on the A18 Pro, reported a
+5,726,633,984-byte Metal working-set recommendation, and imported only Apple
+system frameworks and libraries. ORT's native adapter factory did not expose
+an explicit Metal selector or a public accessor for the internally created
+Dawn adapter.
+
+The dynamic session reported 27 CPU assignments, including operators outside
+the allowlist. Fixed dimensions alone reduced that count to eight and still
+refused. Fixed `batch_size` and `sequence_length` plus
+`ep.webgpuexecutionprovider.enableInt64=1` assigned every measured shape to
+WebGPU without a CPU assignment. Independent execution traces counted 39,210
+WebGPU kernel events at full optimization and 41,970 at basic optimization.
+Both traces had zero CPU events. The session assignment API reported 44
+WebGPU nodes for each tested fixed shape.
+
+| FP16 WebGPU geometry | Load ms | Warm p50 ms | Warm p95 ms | Peak physical footprint bytes | Peak Metal allocation bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 111 | 151.17 | 146.88 | 148.15 | 853,214,360 | 331,399,168 |
+| 8 × 111 | 153.82 | 289.00 | 289.30 | 880,166,040 | 358,465,536 |
+| 4 × 512 | 140.40 | 726.27 | 763.67 | 997,262,512 | 469,549,056 |
+| 8 × 512 | 152.40 | 1,607.06 | 1,652.29 | 1,177,257,136 | 616,939,520 |
+
+Each WebGPU measurement returned the same scalar logit for every input,
+`-0.0025501251220703125`. Basic optimization, full WebGPU validation and
+disabled storage caching reproduced the constant output. On the 30-pair
+panel, absolute error against INT8 CPU was 3.2753 maximum and 1.4992 mean.
+Three of ten groups changed order and two changed top result. Against the
+same FP16 graph on CPU, maximum and mean absolute errors were 3.2710 and
+1.6241. The CPU FP16 logits agreed with the independent Windows FP32 reference
+to 0.00510 maximum and 0.00148 mean absolute difference, with zero group or
+top-result changes. The FP32 reference used the original per-pair widths.
+The fixed 111-position CPU and GPU plan preserved pair order and right-padded
+the frozen IDs and masks. The matched INT8 CPU p50/p95 was 214.40/215.32 ms
+at 4 × 111 and 356.94/375.35 ms at 8 × 111. The eight-pair CPU run was
+diagnostic.
+
+The coordinator kept WebGPU disabled and selected Core ML `CPUAndGPU` for an
+independent probe. A Metal selector patch would leave the observed WebGPU
+score failure in place. Core ML must preserve rank and logits against both
+references and improve on INT8 CPU timing. The public Core ML compute plan
+reports preferred devices. A qualifying route would carry the label
+“Core ML (GPU preferred).”
+
+The private run is `~/airk-builds/gte-mac-20261205`. The preserved timing probe
+`probe-build/gte-mac-metal-int64` is 39,747,632 bytes, SHA-256
+`fbc67a9efb35bcaa772dcb6bf23291adaa3762d54d896f195193e61e206633ca`.
+The preserved validation probe `probe-build/gte-mac-metal-validation` is
+39,748,896 bytes, SHA-256
+`e3005311f4efde73b9a04b010b9246737b20ee5f8d66822bff5fb5b237f0645e`.
+The compressed full and basic traces are 2,378,855 and 2,530,112 bytes,
+with SHA-256 `edffd787cd7ac3fe863b7d210384764c7e46e11d0daaab055366f2d973e8186f`
+and `121e6be34cb0a7c7fba5f856c394ff1cd9735b3cbd2203939442478bfad9952b`.
+The compressed traces reproduced both raw SHA-256 digests before the raw
+copies were removed. Cleanup also removed the settled Dawn build and source
+copies. The volume rose from 157,672,200 to 158,383,912 KiB free while the
+independent Core ML build was running. The private run retained 1,123,824 KiB
+of inputs, artifacts, receipts and active Core ML build work.
