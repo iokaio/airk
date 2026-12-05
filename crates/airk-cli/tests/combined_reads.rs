@@ -2603,6 +2603,15 @@ fn first_difference(left: &Value, right: &Value, path: &str) -> Option<String> {
     ))
 }
 
+fn workbench_step_payload_bytes(result: &Value) -> Result<usize> {
+    result["steps"]
+        .as_array()
+        .context("missing Workbench step receipts")?
+        .iter()
+        .filter_map(|step| step.get("result").filter(|body| !body.is_null()))
+        .try_fold(0, |sum, body| Ok(sum + serde_json::to_vec(body)?.len()))
+}
+
 // Workbench owns each step's MCP result envelope. Decode only that explicit
 // duplicate, after authenticating every original body; source text stays literal.
 fn workbench_comparison_copy(raw: &Value) -> Result<Value> {
@@ -2615,6 +2624,10 @@ fn workbench_comparison_copy(raw: &Value) -> Result<Value> {
     // Original request precedence/bounds were checked by tool_body(). This
     // second check authenticates the unchanged original receipt before copying.
     parse_body(raw, maximum)?;
+    ensure!(
+        raw["payload_bytes"] == json!(workbench_step_payload_bytes(raw)?),
+        "Workbench payload accounting changed"
+    );
     let mut result = raw.clone();
     if let Some(receipt) = result
         .get_mut("delivery_observation")
@@ -2653,6 +2666,9 @@ fn workbench_comparison_copy(raw: &Value) -> Result<Value> {
         }
         result["steps"][offset] = logical;
     }
+    // Only the authenticated timing and identity fields above can change
+    // byte lengths. Compare the size of the normalized payload as well.
+    result["payload_bytes"] = json!(workbench_step_payload_bytes(&result)?);
     Ok(result)
 }
 
@@ -2667,6 +2683,19 @@ fn parity_comparison_copy(raw: &Value) -> Result<Value> {
 // Independent small native-shaped bodies, with real delivery framing. These
 // pure regressions do not depend on retained private transport captures.
 fn signed_workbench_parity_fixture(mut body: Value) -> Result<Value> {
+    if body["schema"] == airk_core::workbench::RESULT_SCHEMA {
+        let mut expected_bytes = 0;
+        for step in body["steps"].as_array().context("fixture steps")? {
+            if !step["result"].is_null() {
+                expected_bytes += serde_json::to_string(&step["result"])?.len();
+            }
+        }
+        body["payload_bytes"] = json!(expected_bytes);
+    }
+    authenticate_workbench_parity_fixture(body)
+}
+
+fn authenticate_workbench_parity_fixture(mut body: Value) -> Result<Value> {
     body.as_object_mut()
         .context("fixture body")?
         .remove("delivery_observation");
@@ -2742,13 +2771,13 @@ fn workbench_nested_native_observations_compare_without_mutating_originals() -> 
         .enumerate()
     {
         member["allocation"]["deadline_ms"] = json!(14976);
-        member["elapsed_ms"] = json!(52 + offset);
+        member["elapsed_ms"] = json!(152 + offset);
         member["result"]["request_id"] = json!(Incarnation::from_bytes([41 + offset as u8; 16]));
     }
     let mut later = workbench_parity_fixture(Some(child))?;
     later["steps"][0]["elapsed_ms"] = json!(248);
     later = signed_workbench_parity_fixture(later)?;
-    assert_ne!(original, later);
+    assert_ne!(original["payload_bytes"], later["payload_bytes"]);
     assert_eq!(
         parity_comparison_copy(&original)?,
         parity_comparison_copy(&later)?
@@ -2756,6 +2785,15 @@ fn workbench_nested_native_observations_compare_without_mutating_originals() -> 
     assert_eq!(
         original, before,
         "comparison changed authenticated original bytes"
+    );
+    let mut wrong_count = original;
+    wrong_count["payload_bytes"] = json!(1);
+    let wrong_count = authenticate_workbench_parity_fixture(wrong_count)?;
+    assert_eq!(
+        parity_comparison_copy(&wrong_count)
+            .unwrap_err()
+            .to_string(),
+        "Workbench payload accounting changed"
     );
     Ok(())
 }
@@ -10113,18 +10151,9 @@ mod surface_closure {
                 observation["selection"]["owner"] = json!("<scoped-delivery>");
                 Ok(())
             };
-            fn payload_bytes(result: &Value) -> Result<usize> {
-                let steps = result["steps"]
-                    .as_array()
-                    .context("missing guide step receipts")?;
-                steps
-                    .iter()
-                    .filter_map(|step| step.get("result").filter(|value| !value.is_null()))
-                    .try_fold(0, |sum, value| Ok(sum + serde_json::to_vec(value)?.len()))
-            }
             let mut body = workbench_comparison_copy(raw)
                 .with_context(|| format!("complete native guide receipt for {owner:?}"))?;
-            let raw_bytes = payload_bytes(raw)?;
+            let raw_bytes = workbench_step_payload_bytes(raw)?;
             ensure!(
                 raw["payload_bytes"] == json!(raw_bytes)
                     && raw["plan"]["budgets"]["max_bytes"]
@@ -10152,7 +10181,7 @@ mod surface_closure {
             }
             // Length changes only with the independently validated native
             // observations above. Compare the normalized length as well.
-            body["payload_bytes"] = json!(payload_bytes(&body)?);
+            body["payload_bytes"] = json!(workbench_step_payload_bytes(&body)?);
             Ok(body)
         };
         let compare_guides = |guide: &str, browser: &Value, owner: &Value| -> Result<()> {
