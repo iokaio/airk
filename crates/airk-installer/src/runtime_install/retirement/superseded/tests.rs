@@ -53,6 +53,68 @@ fn clean_break_runtime_proof_handoff_keeps_original_roster_after_payload_deletio
     Ok(())
 }
 
+#[test]
+fn superseded_retirement_resumes_a_saved_split_image_roster() -> Result<()> {
+    use super::super::super::tests::{split_fixture_service_name, split_pair_fixture};
+
+    let (owner, root, active) = super::super::super::tests::unselected_fixture()?;
+    let source = owner.path().canonicalize()?.join("split-source");
+    local_ipc::prepare_root(&source)?;
+    let previous = split_pair_fixture(&source)?;
+    let source_manifest = fs::read(source.join("airk-install.json"))?;
+    let _lock = install_lock(&root)?;
+    staging::stage_locked_with_verifier(
+        &source,
+        &root,
+        &previous,
+        VerificationBasis::OrganizationDigest,
+        Some(&root),
+        RuntimeChannel::Stable,
+        (false, |_| Ok(())),
+    )?;
+    replace_json(
+        &root,
+        "selected.json",
+        &Selection {
+            schema: 1,
+            active: active.clone(),
+            previous: Some(previous.clone()),
+        },
+    )?;
+    let installed = root.join("runtimes").join(&previous);
+    let service = installed.join(split_fixture_service_name());
+    let client = installed.join(main_name());
+    let saved = prepare(&root, &active)?;
+    assert!(pending(&root)?);
+    assert_eq!(
+        saved
+            .images
+            .iter()
+            .map(|image| &image.path)
+            .collect::<Vec<_>>(),
+        vec![&service, &client]
+    );
+    let mut crossed = saved.clone();
+    crossed.images[0] = Image {
+        path: installed.join("LICENSE"),
+        sha256: runtime_pair::digest_file(&installed.join("LICENSE"))?,
+    };
+    assert!(validate(&root, &crossed, &active).is_err());
+
+    let retired = retire(&root, &active)?;
+    assert_eq!(retired["complete"], true);
+    assert_eq!(retired["retired_runtimes"], serde_json::json!([previous]));
+    assert_eq!(
+        retired["processes"]["image_roster"],
+        serde_json::to_value(&saved.images)?
+    );
+    assert!(!installed.exists());
+    assert!(!pending(&root)?);
+    verify_runtime(&root, &active)?;
+    assert_eq!(fs::read(source.join("airk-install.json"))?, source_manifest);
+    Ok(())
+}
+
 fn add(root: &Path, label: &str, historical: bool) -> Result<String> {
     let source = root.join(format!("fixture-{label}"));
     local_ipc::prepare_root(&source)?;

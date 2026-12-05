@@ -1839,8 +1839,10 @@ receipts are in `~/airk-builds/gte-mac-20261205/phase2/evidence/warm-managed-jou
 
 Runtime uninstall, pending-stage recovery and superseded retirement now
 admit the same schema-1 and split install manifests as native staging.
-The retire and uninstall process rosters include the split service and CLI
-images. File count, path and digest validation still apply. The regressions
-stage and uninstall an inert split pair through the existing verifier
-injection and preserve a digest-matched retirement receipt with an unknown
-manifest schema.
+Uninstall verifies both split images. Superseded retirement now checks each
+journal service path against the schema in that runtime's frozen manifest.
+The prior fixed path list rejected the Mac split service when saving the
+journal. File count, path and digest validation still apply. The regressions
+stage and uninstall an inert split pair, retire a superseded split pair
+through its saved journal and preserve a digest-matched retirement receipt
+with an unknown manifest schema.

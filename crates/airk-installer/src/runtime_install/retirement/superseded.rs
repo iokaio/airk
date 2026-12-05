@@ -209,6 +209,7 @@ fn validate(root: &Path, intent: &Intent, expected: &str) -> Result<()> {
         "incomplete superseded manifest roster"
     );
     let mut allowed = BTreeMap::new();
+    let mut service_paths = BTreeSet::new();
     let mut canonical_images = Vec::new();
     for (identity, raw) in &intent.manifests {
         ensure!(
@@ -222,12 +223,14 @@ fn validate(root: &Path, intent: &Intent, expected: &str) -> Result<()> {
             matches!(manifest.schema, 1 | SPLIT_INSTALL_MANIFEST_SCHEMA),
             "invalid superseded manifest schema"
         );
+        let directory = root.join("runtimes").join(identity);
+        service_paths.insert(directory.join(manifest.service_path()));
         canonical_images.extend(images_for(root, identity, &manifest)?);
         airk_host::process_roles::inventory(&mut manifest.files);
         for (name, hash) in manifest.files {
             payload_path(root, &name)?;
             digest(&hash)?;
-            allowed.insert(root.join("runtimes").join(identity).join(name), hash);
+            allowed.insert(directory.join(name), hash);
         }
     }
     ensure!(
@@ -241,16 +244,17 @@ fn validate(root: &Path, intent: &Intent, expected: &str) -> Result<()> {
                 .iter()
                 .any(|prior| prior.path == image.path)
                 && allowed.get(&image.path) == Some(&image.sha256)
-                && intent.runtimes.iter().any(|identity| [
-                    main_name(),
-                    helper_name(),
-                    MAC_LAUNCHER_IMAGE,
-                    airk_host::process_roles::Role::Service.name(),
-                    airk_host::process_roles::Role::Index.name(),
-                    airk_host::process_roles::Role::Source.name()
-                ]
-                .iter()
-                .any(|name| image.path == root.join("runtimes").join(identity).join(name))),
+                && (service_paths.contains(&image.path)
+                    || intent.runtimes.iter().any(|identity| [
+                        main_name(),
+                        helper_name(),
+                        MAC_LAUNCHER_IMAGE,
+                        airk_host::process_roles::Role::Service.name(),
+                        airk_host::process_roles::Role::Index.name(),
+                        airk_host::process_roles::Role::Source.name()
+                    ]
+                    .iter()
+                    .any(|name| image.path == root.join("runtimes").join(identity).join(name)))),
             "crossed superseded image roster"
         );
     }
