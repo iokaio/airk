@@ -11,7 +11,7 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
 ## Service management bookmarks
 
-Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project opt-in. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
+Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
 
 ## Service scoring status
 
@@ -21,9 +21,7 @@ same-account peer and standard JSON admission checks. This
 installation-wide management read requires the browser cookie or a valid
 Bearer credential under decision 25. A successful I3 envelope retains the native
 `WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
-The operation row uses `admin_local_read` authorization. Scoring settings
-and acquisition writes require the authenticated private owner channel
-under [decision 21](../../../../docs/Workbench-v2/decisions.md).
+The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, active route and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
 ## Local trust under decision 20
 

@@ -157,14 +157,13 @@ CLI/I2 full-text projection and MCP's existing decision 8 projection.
 
 ### Admin Records and Local scoring
 
-The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. The project links lead to decision 21 record disclosure or decision 51 opt-in. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
+The service bookmarks `manage/records` and `manage/scoring` serve the ordinary authenticated shell under the same loopback, peer and origin admission as the other Manage pages. Opening Records reads only service health and the project catalog. Local scoring adds the existing scoring-status read. Project links open the selected records view or the built-in scoring details in Workbench Search. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
 
 ### Browser scoring status
 
 The authenticated service-management `workbench.scoring_status` call forwards
 only the fixed native Status request after I3 admission. Its successful
-result preserves the owner status, including both enabled flags, the target,
-availability and ordinary retrieval. The body accepts an empty JSON object.
+result preserves the full `airk.workbench.scoring-status/2` observation, including the model and revision, file verification, execution route, both enabled flags, target and ordinary retrieval. The body accepts an empty JSON object.
 
 ## Interface
 

@@ -105,7 +105,7 @@ frame precedes unlink, and its completion frame follows the native turn.
 
 ## Stop and upgrade wait
 
-Shutdown stops scoring acquisition and closes the scoring runtime before
+Shutdown closes the resident scoring runtime before
 draining service connections. The native drain has these stages
 (`stop_budget.rs`):
 
@@ -197,9 +197,7 @@ at each write. Revocation, cancellation or expiry can stop delivery, including
 a partially written frame. Grant and worker authorization remain in force
 through the actual handoff.
 
-The Workbench scoring owner exposes its own status, opt-in and acquisition
-controls. Native model management methods for the retired stack are outside
-the control table. CPU embedding remains available when CUDA is absent.
+The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision, verification and execution route. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. CPU embedding and scoring remain available without CUDA. [Decision 74](../../../../docs/Workbench-v2/decisions.md)
 
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 
