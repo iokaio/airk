@@ -1238,3 +1238,16 @@ warnings denied. The IPC scratch helper also passed Linux musl cross-target
 Clippy with tests enabled. The final measured worker output was 57.54 GiB.
 Exact commands, test identities, owner checks and disk receipts are in
 `wb-native-failures/temp/receipts/WB-NATIVE-KERNEL-RESIDUALS.md`.
+
+## 4 December 2026 · Second native source-policy recheck
+
+`2c9a7ba8a` releases the operation's shared slot selection while retaining
+replacement ownership and the exact writer. Service Apply, recovery before
+the application receipt, and receipt replay now pass the held-reader refusal
+and release regressions. `12cf9b773` keeps the raw cleanup cause in the
+owner-private sink and uses a stable code in policy receipts and status.
+
+Windows Nextest run `61e3e985-0093-46cc-b8ac-b7ece80562de` passed 29 tests
+with 3,518 filtered on `12cf9b773`. Windows Clippy and repository checks
+passed. The worker retained 57.59 GiB. The review report and exact receipts
+are in `wb-native-failures/temp/receipts/WB-NATIVE-POLICY-RECHECK2.md`.
