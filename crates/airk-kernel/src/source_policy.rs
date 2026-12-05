@@ -519,6 +519,13 @@ impl Kernel {
             state.capsule = Some(capsule.clone());
             capsule
         };
+        let restricts = airk_ingest::permanent_policy::restricts(policy);
+        if capsule.application.is_some() && restricts && selected.current_scope()?.is_some() {
+            // Also fence replay of a receipt left by an older owner.
+            selected
+                .store
+                .with_current_reader_exclusion(&writer, || Ok(()))?;
+        }
         if capsule.application.is_none() {
             for rule in &policy.denies {
                 let root = policy
@@ -575,6 +582,12 @@ impl Kernel {
                     // A crash can occur after publication and before saving the
                     // application receipt. Reuse its exact planned accounting.
                     removed_artifacts = plan.removed_artifacts;
+                    drop(read);
+                    if restricts || removed_artifacts > 0 {
+                        selected
+                            .store
+                            .with_current_reader_exclusion(&writer, || Ok(()))?;
+                    }
                     Some(current)
                 } else {
                     let base = crate::current::runtime::revision(read.token()?);
@@ -686,15 +699,24 @@ impl Kernel {
                         resources.push(change);
                     }
                     drop(read);
-                    let committed = crate::current::CurrentUpdater {
-                        store: &selected.store,
-                        quota: &quota,
-                        scope: &scope,
-                        writer: &writer,
-                        reservation: &reservation,
-                        configuration: Some(&configuration),
-                    }
-                    .apply_with_resources(&changes, None, &resources)?;
+                    let publish = || {
+                        crate::current::CurrentUpdater {
+                            store: &selected.store,
+                            quota: &quota,
+                            scope: &scope,
+                            writer: &writer,
+                            reservation: &reservation,
+                            configuration: Some(&configuration),
+                        }
+                        .apply_with_resources(&changes, None, &resources)
+                    };
+                    let committed = if restricts || removed_artifacts > 0 {
+                        selected
+                            .store
+                            .with_current_reader_exclusion(&writer, publish)?
+                    } else {
+                        publish()?
+                    };
                     Some(crate::current::runtime::revision(committed.commit.token))
                 }
             } else {
@@ -1147,6 +1169,33 @@ mod tests {
                 .removal_publication,
             report.removal_publication
         );
+        Ok(())
+    }
+
+    #[test]
+    fn restrictive_policy_cannot_succeed_with_a_snapshot_that_retains_denied_content() -> Result<()>
+    {
+        let (_owner, kernel, policy) = fixture(true)?;
+        let scope = kernel.current_scope()?.context("fixture scope missing")?;
+        let retained = kernel.store.current_read(&scope)?;
+        assert!(retained.artifact("blocked/private.rs")?.is_some());
+
+        kernel.with_expected_source_policy(Some(policy.clone()))?;
+        let operation = Incarnation::from_bytes([18; 16]);
+        let blocked = kernel.apply_source_policy(&policy, operation).unwrap_err();
+        assert!(matches!(
+            blocked.downcast_ref::<airk_store::current::CurrentGateContention>(),
+            Some(airk_store::current::CurrentGateContention::Readers)
+        ));
+        assert!(retained.artifact("blocked/private.rs")?.is_some());
+        drop(retained);
+
+        let applied = kernel.apply_source_policy(&policy, operation)?;
+        assert_eq!(applied.removed_artifacts, 1);
+        let retained_after = kernel.store.current_read(&scope)?;
+        assert!(retained_after.artifact("blocked/private.rs")?.is_none());
+        assert!(retained_after.artifact("public.rs")?.is_some());
+        assert_eq!(kernel.list_files("", 10, 8192)?.paths, ["public.rs"]);
         Ok(())
     }
 

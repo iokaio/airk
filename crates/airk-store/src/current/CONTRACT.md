@@ -19,6 +19,15 @@ candidates, public page/detail and the service's actual catalog listing caller.
 Ordinary `.airk/data` backing assets remain supported. Windows passes do not
 qualify Unix native aliases or other platform transports.
 
+## Restrictive source policy publication
+
+The policy owner saves the deny before applying its removal publication.
+Ordinary edits may publish alongside an older read snapshot. A restrictive
+source-policy publication must obtain the existing exclusive reader gate
+while it holds the writer. A retained snapshot returns typed reader
+contention and the durable deny stays pending. Recovery and receipt replay
+also exclude older readers before confirming success.
+
 ## Collection-local models in the plain index
 
 A plain publication owns its local model objects by digest under

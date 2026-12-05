@@ -293,6 +293,16 @@ impl crate::FileStore {
         );
         Ok(scope)
     }
+    /// Run a writer operation with all committed-snapshot readers excluded.
+    pub fn with_current_reader_exclusion<T>(
+        &self,
+        writer: &crate::WriterLock,
+        operation: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _gate = gate::Gate::exclusive(self, writer)?;
+        operation()
+    }
+
     pub(crate) fn current_deletion_gate(&self, writer: &crate::WriterLock) -> Result<gate::Gate> {
         gate::Gate::exclusive(self, writer)
     }

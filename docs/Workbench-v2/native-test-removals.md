@@ -100,3 +100,14 @@ only qualified the retired cache. `vectors_are_searchable_after_commit_and_share
 and `exact_units_reuse_across_publications_and_moves_but_group_edits_recompute`
 exercise retained vector identity and reuse. Exact inputs under the same model
 also reuse their vectors during a full reindex.
+
+## Plain snapshots and source policy
+
+`active_requests_exclude_update_relocation_and_removal_but_idle_kernels_do_not`
+and `current_fact_reads_hold_publication_gate_until_request_release` expected
+the retired current journal to exclude ordinary updates. The plain writer in
+`3f3baa75a` keeps the committed snapshot readable across ordinary publication.
+`active_requests_pin_evidence_and_exclude_relocation_and_removal`
+and `current_fact_reads_keep_their_snapshot_across_ordinary_publication`
+check that boundary. `restrictive_policy_cannot_succeed_with_a_snapshot_that_retains_denied_content`
+covers the stronger exclusion required for source-policy removal.
