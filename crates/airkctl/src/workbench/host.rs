@@ -2245,6 +2245,9 @@ impl Turn {
             }
             acp::Update::SignInRequired(hint) if !self.fenced => {
                 self.event(json!({"kind":"output","text":hint}));
+                self.diagnostic = frame["error"]["message"].as_str().and_then(|text| {
+                    agent_feedback::Diagnostic::read(text, Some(FailureReason::SignIn))
+                });
                 self.refuse_startup(super::auth::NOT_SIGNED_IN, now, outcomes);
             }
             acp::Update::CopilotRefused(refusal) if !self.fenced => {

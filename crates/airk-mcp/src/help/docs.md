@@ -1380,9 +1380,7 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 
 ### Check the client list
 
-Select **Choose or refresh clients** in the Workbench composer, or run `{{client}} workbench clients`. Check the adapter, version and edit mode. Sign in using the agent CLI's normal profile when its status requires it.
-
-The selected version and verified capability or refusal are visible. If a launched agent needs a decision, the web and console show its request and the choices allowed for that turn. Only the person who started the turn can answer. The agent handles any offered choice that saves a setting.
+Select **Choose or refresh clients** or run `{{client}} workbench clients` to check the adapter version and edit modes. See workbench-agent-feedback for prompts and recovery steps.
 
 Windows versions checked.
 

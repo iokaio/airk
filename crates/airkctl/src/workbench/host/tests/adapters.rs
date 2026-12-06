@@ -492,12 +492,25 @@ fn vendor_signed_out_and_unverified_grok_never_release_the_packet() {
         if let Some(hint) = hint {
             assert!(text_seen(&host, 2, hint));
         }
-        let refusal = if hint.is_some() {
-            "workbench_client_not_signed_in"
+        let (refusal, reason, message) = if hint.is_some() {
+            (
+                "workbench_client_not_signed_in",
+                "sign_in",
+                "Authentication required",
+            )
         } else {
-            "workbench_acp_startup_unavailable"
+            (
+                "workbench_acp_startup_unavailable",
+                "agent_error",
+                "The selected client closed before completing its startup handshake.",
+            )
         };
-        assert_eq!(observed.read(None), Err(refusal));
-        assert!(!text_seen(&host, 2, "private-vendor-error-sentinel"));
+        assert_eq!(observed.startup_refusal, Some(refusal));
+        let read = observed.read(None).expect("startup refusal feedback");
+        let failure = &read["turn"]["agent_failure"];
+        assert_eq!(failure["code"], refusal);
+        assert_eq!(failure["reason"], reason);
+        assert_eq!(failure["message"], message);
+        assert!(!read.to_string().contains("private-vendor-error-sentinel"));
     }
 }

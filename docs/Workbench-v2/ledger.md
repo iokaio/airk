@@ -5629,3 +5629,35 @@ the repository check and the whitespace check passed.
 The seat reserved 32 GiB, with 9,891,096,295 logical target bytes at admission.
 C: had 1,350,073,368,576 bytes free at the start and 1,350,044,553,216 at the
 final test receipt. Incremental compilation was off.
+
+### Decision 81 rebase and validation
+
+The signed Decision 81 series was rebased first onto Decision 78 and then onto
+154a171e7, which also includes Decision 80. The Copilot-specific refusals
+precede generic ACP feedback. The native retained reader decodes versions 3,
+4 and 5. The shared activity view can display refused MCP reads alongside
+permission expiry with no answer. The rebase preserved the Decision 80 ACP
+observations and regenerated the Help, TypeScript and Admin projections.
+
+The native generator batch passed eight checks. All 30 Edge and renderer
+tests passed, and the browser harness retained its 507-byte job receipt with
+no browser profiles. The repository check passed for 5,183 public files.
+Warnings-denied Clippy passed in 1m 46.258s. Nextest selected 115 cases and
+passed 114 with 2,291 filtered. The remaining case expected the pre-Decision 81
+bare sign-in refusal. The host now preserves the vendor message and exposes
+the original refusal code in the typed feedback. The fixture asserts both
+and checks the packet fence and private error data. The focused case passed
+after that correction and warnings-denied Clippy passed in 30.812s. The
+native run IDs are ff4af623-bc7a-4f22-bfdc-be0f3418a79d and
+25215aa8-d109-4049-8af4-bee2f470ce75. Both used the verified console Python
+and the owned deterministic fixture interpreter.
+
+Commands, elapsed times, Cargo timing paths and test counts are retained
+under target/receipts/decision81-final-*.log. The target was this worktree's
+target directory with incremental compilation off. The seat reserved 32 GiB.
+The target measured 11,264,320,483 logical bytes at batch admission and
+11,869,354,472 afterward. C: had 1,341,800,984,576 free bytes at admission and
+1,331,555,807,232 on the final disk audit. The execution policy rejected the
+requested bounded removal of target/debug/incremental before the checked
+PowerShell could start. A read-only audit verified 1,394,543,146 logical
+bytes remaining under the human SID.
