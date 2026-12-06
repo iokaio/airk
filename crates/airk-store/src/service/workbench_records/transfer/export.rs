@@ -16,6 +16,7 @@ pub enum OmissionReason {
     Expired,
     OutsideScope,
     LocalCaseWitness,
+    LocalMcpRead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -217,24 +218,28 @@ impl Selection {
                 self.omit_outside_scope()?;
                 continue;
             }
-            if matches!(
-                row.event,
-                airk_core::workbench_records::Observation::CaseWitness(_)
-            ) {
+            let local = match &row.event {
+                airk_core::workbench_records::Observation::CaseWitness(_) => {
+                    Some(OmissionReason::LocalCaseWitness)
+                }
+                airk_core::workbench_records::Observation::McpRead(_) => {
+                    Some(OmissionReason::LocalMcpRead)
+                }
+                _ => None,
+            };
+            if let Some(reason) = local {
                 ensure!(
                     self.items.len() + self.omissions.len() < MAX_ITEMS,
                     Refusal::BundleLimit
                 );
-                self.omissions.push(Omission {
-                    key: None,
-                    reason: OmissionReason::LocalCaseWitness,
-                });
+                self.omissions.push(Omission { key: None, reason });
                 continue;
             }
             let in_scope = row
                 .event
-                .locator()
-                .is_none_or(|loc| scope.locator(loc).is_ok());
+                .locators()
+                .iter()
+                .all(|loc| scope.locator(loc).is_ok());
             self.offer(
                 Item::from_event(origin, &row)?,
                 RecordClass::Activity,

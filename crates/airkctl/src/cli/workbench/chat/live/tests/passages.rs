@@ -763,7 +763,11 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
                         if window_id == Incarnation::from_bytes([2; 16])));
                     let body = match (tool.as_str(), arguments.get("session")) {
                         ("trail_query", Some(value)) if value == SESSION => {
-                            json!({"result":{"session_id":SESSION,"events":[{"statement_text":"retained answer"}]}})
+                            json!({"result":{"session_id":SESSION,"events":[
+                                {"statement_text":"retained answer"},
+                                {"row":{"event":{"kind":"mcp_read","tool":"find_code",
+                                    "citations":[{"source_relative_path":"payout.py"}]}}}
+                            ]}})
                         }
                         _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
                     };
@@ -839,6 +843,9 @@ async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()>
             results[1]["structuredContent"]["result"]["events"][0]["statement_text"],
             "retained answer"
         );
+        let witness = &results[1]["structuredContent"]["result"]["events"][1]["row"]["event"];
+        assert_eq!(witness["tool"], "find_code");
+        assert_eq!(witness["citations"][0]["source_relative_path"], "payout.py");
         drop(chat);
     });
     let (server, client) = tokio::join!(server, client);

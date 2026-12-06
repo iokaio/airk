@@ -322,3 +322,15 @@ On the project helper route the permission review issues an instance-local, sing
 ### Workbench host activity (decision 65)
 
 The existing `workbench-recording` channel accepts `report_host_activity` from the attested host. It carries the registered conversation, original click, recording session and process-owner identities, the observation time, and one of launch, attributed client output or OS exit. The native acknowledgement reports the admitted capture level, or its absence when recording is off. Client output is bounded to 8 KiB before JSON encoding. The service verifies every observation against the live connection and registry. No HTTP, I2 or MCP submit operation exists. [Native recording contract](../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65) · [Rust-generated private protocol cases](../../fixtures/split/i1/workbench_recording_proposal.json)
+
+
+### Workbench turn evidence
+
+Decision 78 adds TurnEvidence on the verified host recording stream. The host
+names the complete registered turn binding. Prepare captures the startup
+publication vector, List returns the native public evidence roster, and Call
+dispatches one member of that roster against the retained selection. The
+service observes the original grant and publications, records the read and
+then responds on the same stream. Dropping the recording connection closes
+its registrations. Vendor MCP bridges never obtain the recording stream or
+window lease.

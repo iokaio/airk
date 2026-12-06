@@ -68,6 +68,7 @@ fn run(cx: &mut Context, action: WorkbenchCommand) -> u8 {
             crate::workbench::agent(action, cx.io.stdin, cx.io.stdout)
         }
         WorkbenchCommand::ChildMcp => crate::workbench::child_mcp(cx.io.stdin, cx.io.stdout),
+        WorkbenchCommand::EvidenceMcp => crate::workbench::evidence_mcp(cx.io.stdin, cx.io.stdout),
         WorkbenchCommand::Preview {
             binding,
             prompt_file,

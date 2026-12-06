@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path, thread};
 
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
+pub(super) const STARTUP_UNAVAILABLE: &str = "workbench_acp_startup_unavailable";
 
 pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
     let tools = match mode {
@@ -98,7 +99,7 @@ impl Client {
 
     fn sign_in_hint(self) -> Option<&'static str> {
         match self {
-            Self::Copilot => None,
+            Self::Copilot => Some("Sign in with copilot login in a terminal."),
             Self::Grok => Some(grok::SIGN_IN),
             Self::Antigravity => Some(antigravity::SIGN_IN),
         }
@@ -161,6 +162,7 @@ pub(super) struct Session {
     stage: Stage,
     vendor_id: Option<String>,
     prompt_id: u64,
+    evidence_server: Option<Value>,
     permission_requests: BTreeSet<String>,
 }
 
@@ -182,8 +184,13 @@ impl Session {
             stage: Stage::Initialize,
             vendor_id: None,
             prompt_id: PROMPT - 1,
+            evidence_server: None,
             permission_requests: BTreeSet::new(),
         }
+    }
+
+    pub fn configure_evidence(&mut self, server: Option<Value>) {
+        self.evidence_server = server;
     }
 
     /// Scope response and update traffic to the single outstanding operation and
@@ -226,7 +233,7 @@ impl Session {
                 Update::Send(request(
                     NEW_SESSION,
                     "session/new",
-                    json!({"cwd":cwd,"mcpServers":[]}),
+                    json!({"cwd":cwd,"mcpServers":self.evidence_server.iter().collect::<Vec<_>>()}),
                 ))
             }
             Stage::Session => self.new_session(result, mode),
@@ -612,6 +619,27 @@ fn picker_client(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copilot_opens_a_private_stdio_server_and_reports_authentication_refusal() {
+        let mut session = Session::new(Client::Copilot);
+        let cwd = Path::new("C:/fixture");
+        let server = json!({"name":"airk-workbench","command":"C:/AIRK/airk.exe",
+            "args":["workbench","evidence-mcp"],"env":[{"name":"AIRK_WORKBENCH_EVIDENCE_PIPE","value":"opaque"}]});
+        session.configure_evidence(Some(server.clone()));
+        let initialized = json!({"jsonrpc":"2.0","id":INITIALIZE,"result":{"protocolVersion":1}});
+        let Update::Send(request) = session.update(&initialized, EditMode::ReadOnly, cwd) else {
+            panic!("expected a session request");
+        };
+        assert_eq!(request["method"], "session/new");
+        assert_eq!(request["params"]["mcpServers"], json!([server]));
+        let refusal = json!({"jsonrpc":"2.0","id":NEW_SESSION,
+            "error":{"code":-32000,"message":"Authentication required"}});
+        assert!(matches!(
+            session.update(&refusal, EditMode::ReadOnly, cwd),
+            Update::SignInRequired(_)
+        ));
+    }
 
     #[test]
     fn workbench_picker_does_not_infer_permissions_from_an_executable_or_hooks() {

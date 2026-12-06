@@ -127,7 +127,7 @@ fn recording_uses_only_whole_enabled_roots_of_granted_projects() -> Result<()> {
 }
 
 #[test]
-fn recording_refuses_prefix_only_file_only_and_index_only_grants() {
+fn recording_keeps_partial_grants_without_inventing_whole_roots() {
     for (kind, path) in [
         (PathScope::Subtree, "prefix"),
         (PathScope::Exact, "file.txt"),
@@ -140,7 +140,10 @@ fn recording_refuses_prefix_only_file_only_and_index_only_grants() {
             page(&selection, vec![source(1, 1, true)]),
             |_| Ok(member(&selection, project(2), &[(1, kind, path)])),
         );
-        assert!(result.is_err(), "a partial root grant admitted recording");
+        assert!(
+            result.unwrap().is_empty(),
+            "partial grants have no whole roots"
+        );
     }
     let selection = selection(&[]);
     let result = recording_roots(
@@ -150,7 +153,7 @@ fn recording_refuses_prefix_only_file_only_and_index_only_grants() {
         page(&selection, vec![source(1, 1, true)]),
         |_| panic!("recording looked up membership without any granted project"),
     );
-    assert!(result.is_err());
+    assert_eq!(result.unwrap().into_keys().collect::<Vec<_>>(), [root(1)]);
 }
 
 #[test]
@@ -396,6 +399,16 @@ fn host_activity_requires_the_registered_connection_process_session_and_click() 
         vendor_turn: None,
         child_policy: None,
         children: Default::default(),
+        recording_index: IndexId::from_identity(inc(10)),
+        evidence: Arc::new(evidence::Grant::new(
+            WindowScopeSelection {
+                namespace: inc(101),
+                expected_catalog_revision: CatalogRevision::INITIAL,
+                index_ids: vec![IndexId::from_identity(inc(10))],
+                project_ids: Vec::new(),
+            },
+            RecordingSelection::fixture(inc(1), Sha256Digest::from_bytes([1; 32]))?,
+        )),
     };
     assert!(turn.admits_activity(connection, binding));
     assert!(!turn.admits_activity(inc(99), binding));

@@ -48,6 +48,14 @@ fn grant(live: Arc<AtomicBool>) -> LiveGrant {
             )]
             .into(),
         )],
+        window_selection: airk_core::service::WindowScopeSelection {
+            namespace: id(101),
+            expected_catalog_revision: airk_core::index_catalog::CatalogRevision::INITIAL,
+            index_ids: vec![IndexId::from_identity(id(40))],
+            project_ids: vec![airk_core::index_catalog::QueryProjectId::from_identity(id(
+                43,
+            ))],
+        },
         owner_live: Box::new(move || live.load(Ordering::Acquire)),
         selection: crate::workbench_records::binding::RecordingSelection::fixture(
             id(1),

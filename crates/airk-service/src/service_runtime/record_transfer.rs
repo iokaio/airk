@@ -313,6 +313,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 current: None,
                 list_project: None,
                 trail_members: Default::default(),
+                exact_mcp_session: false,
             };
             serde_json::to_value(state.workbench_reads.catalog_trail_sessions(
                 &state.control_root,

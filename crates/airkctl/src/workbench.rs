@@ -25,6 +25,8 @@ mod claims;
 mod claude;
 #[cfg(windows)]
 mod client_folders;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod evidence_mcp;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 mod i4_observation;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -66,6 +68,12 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         broker::BUSY => "The Workbench service is busy. Try again.",
         broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
+        acp::STARTUP_UNAVAILABLE => {
+            "The selected client closed before completing its startup handshake."
+        }
+        evidence_mcp::UNAVAILABLE => {
+            "Could not establish the private AIRK tools connection for this turn."
+        }
         "workbench_codex_startup_unavailable" => {
             "Codex did not finish starting. Check the CLI before sending again."
         }
@@ -102,6 +110,8 @@ pub(crate) enum Command {
     },
     #[command(hide = true)]
     ChildMcp,
+    #[command(hide = true)]
+    EvidenceMcp,
     /// Prepare a local 1B preview without sending or acquiring owner authority.
     Preview {
         #[command(flatten)]
@@ -662,6 +672,7 @@ impl Command {
                 | Self::Clients
                 | Self::Agent { .. }
                 | Self::ChildMcp
+                | Self::EvidenceMcp
                 | Self::Send { .. }
                 | Self::Preview {
                     prompt_file: Some(_),
@@ -715,6 +726,16 @@ pub(crate) fn child_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -
     {
         children::mcp::serve(input, output)
     }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (input, output);
+        1
+    }
+}
+
+pub(crate) fn evidence_mcp(input: &mut dyn std::io::Read, output: &mut dyn Write) -> u8 {
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    return evidence_mcp::serve(input, output);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = (input, output);

@@ -17,6 +17,72 @@ pub(super) enum Peer {
     Codex,
 }
 
+fn claude_peer(config: &std::ffi::OsStr, tools: &std::ffi::OsStr) -> Option<Peer> {
+    if roster::verified_route(config, tools) {
+        return Some(Peer::Coordinator);
+    }
+    let mut config: Value = serde_json::from_str(config.to_str()?).ok()?;
+    let servers = config.get_mut("mcpServers")?.as_object_mut()?;
+    let server = servers.remove("airk-workbench")?;
+    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let locator = server["env"]["AIRK_WORKBENCH_EVIDENCE_PIPE"].as_str()?;
+    if !fixture_locator(locator)
+        || server
+            != json!({
+                "type":"stdio","command":executable,"args":["workbench","evidence-mcp"],
+                "env":{"AIRK_WORKBENCH_EVIDENCE_PIPE":locator}
+            })
+    {
+        return None;
+    }
+    let evidence_tools = airk_core::tool_names::MCP_TOOLS
+        .map(|tool| format!("mcp__airk-workbench__{tool}"))
+        .join(",");
+    let tools = tools.to_str()?;
+    if servers.is_empty() {
+        return (tools == evidence_tools).then_some(Peer::Claude);
+    }
+    let coordinator_tools = tools
+        .strip_suffix(evidence_tools.as_str())?
+        .strip_suffix(',')?;
+    roster::verified_route(
+        std::ffi::OsStr::new(&config.to_string()),
+        std::ffi::OsStr::new(coordinator_tools),
+    )
+    .then_some(Peer::Coordinator)
+}
+
+fn codex_evidence(option: &str) -> bool {
+    let Ok(executable) = std::env::current_exe().and_then(|path| path.canonicalize()) else {
+        return false;
+    };
+    let command = json!(executable);
+    let prefix = format!(
+        "mcp_servers={{ airk-workbench={{ command={command}, args=[\"workbench\",\"evidence-mcp\"], env={{ AIRK_WORKBENCH_EVIDENCE_PIPE="
+    );
+    option
+        .strip_prefix(&prefix)
+        .and_then(|arg| arg.strip_suffix(" } } }"))
+        .and_then(|arg| serde_json::from_str::<String>(arg).ok())
+        .is_some_and(|locator| fixture_locator(&locator))
+}
+
+fn fixture_locator(locator: &str) -> bool {
+    let mut parts = locator.splitn(3, ':');
+    locator.len() <= 160
+        && parts
+            .next()
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .is_some()
+        && parts
+            .next()
+            .and_then(|time| time.parse::<u64>().ok())
+            .is_some()
+        && parts
+            .next()
+            .is_some_and(|pipe| pipe.starts_with(r"\\.\pipe\airk-1.4-wb-child-"))
+}
+
 impl Peer {
     pub fn arguments(args: &[std::ffi::OsString]) -> Option<Self> {
         let claude = "-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --replay-user-messages --permission-prompts host --permission-prompt-tool stdio --safe-mode --strict-mcp-config --disable-slash-commands --tools Read,Glob,Grep,Edit,Write --restricted --permission-mode manual --no-session-persistence";
@@ -28,18 +94,23 @@ impl Peer {
                 .iter()
                 .map(|arg| arg.to_str())
                 .eq(claude.split_ascii_whitespace().map(Some))
-            && roster::verified_route(config, tools)
         {
-            return Some(Self::Coordinator);
+            return claude_peer(config, tools);
         }
-        [(Self::Claude, claude), (Self::Codex, codex)]
-            .into_iter()
-            .find(|(_, pattern)| {
-                args.iter()
-                    .map(|arg| arg.to_str())
-                    .eq(pattern.split_ascii_whitespace().map(Some))
-            })
-            .map(|(peer, _)| peer)
+        if args
+            .iter()
+            .map(|arg| arg.to_str())
+            .eq(claude.split_ascii_whitespace().map(Some))
+        {
+            return Some(Self::Claude);
+        }
+        let options: Vec<_> = codex.split_ascii_whitespace().collect();
+        (args.len() == options.len()
+            && args.iter().zip(options).all(|(actual, expected)| {
+                actual == expected
+                    || (expected == "mcp_servers={}" && actual.to_str().is_some_and(codex_evidence))
+            }))
+        .then_some(Self::Codex)
     }
 
     pub fn verify_profile(root: &Path) -> Result<()> {

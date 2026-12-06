@@ -1019,7 +1019,7 @@ words: workbench host, authorize turn, standalone send, stop agent, owner lease,
 
 Prepare and review the exact turn, then authorize it from the initiating owner. The temporary host matches the click, approved scope, destination and immutable preview before it sends. A stale or foreign claim is refused. The claim is single use. Reopening a view or reconnecting can resume observation, with no automatic Send. A lost acknowledgment leaves delivery uncertain.
 
-One admitted click produces at most one agent turn. Stop is complete when the host confirms process settlement. If it cannot confirm settlement, keep the outcome unresolved.
+One admitted click produces at most one agent turn. Workbench gives the selected CLI a private AIRK connection for the approved selection and publications at Send. An admitted sub-agent uses the same read limits. Stop revokes the connection. Wait for the host to confirm process settlement before treating Stop as complete.
 
 ## workbench-admission
 title: Why was a prepared Workbench turn refused?
@@ -1378,6 +1378,12 @@ Select **Choose or refresh clients** in the Workbench composer, or run `{{client
 
 The selected version and verified capability or refusal are visible.
 
+### Use AIRK tools during a turn
+
+Workbench configures a private connection for Claude Code, Codex and Copilot when they start a project turn. Claude Code uses strict per-launch MCP configuration. Codex uses a per-process server override. Copilot uses the ACP session's stdio server list and launch-time tool allowlist. Grok and Antigravity use the same ACP stdio server list when their Workbench route can start. The client list reports their current availability. Standalone Help chat exposes release Help only.
+
+The connection serves the scope and revisions approved at Send. If the scope or a publication changes, review a new turn to read the new snapshot. The trail records the AIRK tool, argument and result digests, admitted scope, indexed revisions and citations. Reopen the recording ID shown for the turn to inspect those calls after a reload.
+
 ### Manage AIRK skills for an agent
 
 Open Agent profiles, select an agent and review its skill home and shared readers. Choose Install, Update or Remove on a reviewed activity. A locally modified or unmanaged skill needs your attention. Each AIRK stub opens the guide shipped with your installed version. The browser requires a user-started project helper for changes.
@@ -1492,7 +1498,7 @@ Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} 
 
 Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --output json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
-One explicit Send submits the approved live turn and the console reports its outcome or uncertainty.
+One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor.
 
 Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
 
@@ -1504,7 +1510,7 @@ words: mcp, discover the active Workbench MCP catalog
 
 Use tools/list to see find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its current schema. Project reads need an admitted scope. Guide search is release-only.
 
-The catalog supplies exact names and schemas and Help gives the publication version.
+The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records accepted calls before delivering results. When Activity recording is off or the write fails, the call is refused.
 
 ## workbench-case-witness
 title: How do I verify and accept a Manuscript DOCX case?

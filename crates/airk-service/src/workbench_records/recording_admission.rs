@@ -95,6 +95,7 @@ pub(crate) struct LiveGrant {
     pub members: Vec<(IndexId, BTreeMap<SourceRootId, std::path::PathBuf>)>,
     pub owner_live: Box<dyn Fn() -> bool + Send + Sync>,
     pub selection: super::binding::RecordingSelection,
+    pub window_selection: airk_core::service::WindowScopeSelection,
 }
 
 impl LiveGrant {
@@ -342,10 +343,7 @@ impl Admission {
             return Err(RecordingChallengeStale);
         }
         let grant = resolve(claim)?;
-        if grant.members.is_empty()
-            || grant.members.iter().any(|(_, roots)| roots.is_empty())
-            || !grant.is_live()
-        {
+        if grant.members.is_empty() || !grant.is_live() {
             return Err(RecordingScopeStale);
         }
 

@@ -54,6 +54,7 @@ type Launcher = Arc<NativePeer>;
 
 mod cases;
 mod children;
+mod evidence;
 mod hook_policy;
 
 const FIRST: Duration = Duration::from_secs(2);
@@ -84,6 +85,8 @@ struct BoundTurn {
     vendor_turn: Option<String>,
     child_policy: Option<airk_core::agent_assist::settings::WorkbenchChildPolicy>,
     children: BTreeMap<WorkbenchId, children::BoundChild>,
+    evidence: Arc<evidence::Grant>,
+    recording_index: IndexId,
 }
 
 impl BoundTurn {
@@ -540,6 +543,7 @@ impl Recording {
         let window = request.window_id;
         Ok(LiveGrant {
             members,
+            window_selection: grant.selection.clone(),
             selection: RecordingSelection {
                 gate,
                 ticket,
@@ -593,6 +597,7 @@ impl Recording {
         let state = self.state.clone();
         Ok(LiveGrant {
             members,
+            window_selection: selection.clone(),
             selection: scope.recording_selection(),
             owner_live: Box::new(move || {
                 helper.live()
@@ -864,7 +869,10 @@ impl LiveConnection {
                 _ = self.witness.browser_closed() => break,
                 frame = channel.next() => match frame? {
                     Some(Frame::Request(frame)) => {
-                        let reply = self.request(frame.request, &peer).unwrap_or_else(Reply::from);
+                        let reply = match frame.request {
+                            Request::TurnEvidence { binding, request } => self.evidence(&peer, binding, request).await,
+                            request => self.request(request, &peer).unwrap_or_else(Reply::from),
+                        };
                         channel.write(&ReplyFrame::new(frame.id, reply)).await?;
                     }
                     Some(Frame::Reply(_)) => anyhow::bail!("unexpected recording reply"),
@@ -940,6 +948,10 @@ impl LiveConnection {
                 }
                 let (index, write_folder_outside_project) =
                     recording_owner(&grant.members, &cwd, admitted.read_only_turn)?;
+                let evidence = Arc::new(evidence::Grant::new(
+                    grant.window_selection,
+                    grant.selection.clone(),
+                ));
                 let mut roots_by_index: BTreeMap<_, BTreeSet<_>> = grant
                     .members
                     .into_iter()
@@ -999,6 +1011,8 @@ impl LiveConnection {
                             vendor_turn: None,
                             child_policy: child_policy.clone(),
                             children: BTreeMap::new(),
+                            evidence,
+                            recording_index: index,
                         },
                     );
                 self.registered
@@ -1342,8 +1356,7 @@ fn recording_roots(
     mut detail: impl FnMut(&CatalogEntity) -> Result<CatalogDetail>,
 ) -> Result<BTreeMap<SourceRootId, PathBuf>> {
     ensure!(
-        !selection.project_ids.is_empty()
-            && page.namespace == selection.namespace
+        page.namespace == selection.namespace
             && page.revision == revision
             && page.continuation.is_none(),
         "recording scope is incomplete"
@@ -1369,23 +1382,22 @@ fn recording_roots(
         }
     }
     let whole = whole_membership_roots(index, &selection.project_ids, &memberships);
-    let roots: BTreeMap<_, _> = page
+    // These roots prove the working folder and admit ordinary located
+    // activity. The MCP route checks every path against membership atoms.
+    Ok(page
         .items
         .into_iter()
         .filter_map(|item| match item {
             CatalogItem::Source(source)
-                if source.enabled && source.index_id == index && whole.contains(&source.id) =>
+                if source.enabled
+                    && source.index_id == index
+                    && (selection.project_ids.is_empty() || whole.contains(&source.id)) =>
             {
                 Some((source.id, PathBuf::from(source.canonical_path)))
             }
             _ => None,
         })
-        .collect();
-    ensure!(
-        !roots.is_empty(),
-        "recording scope has no whole-root authority"
-    );
-    Ok(roots)
+        .collect())
 }
 
 #[cfg(test)]

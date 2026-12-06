@@ -95,6 +95,7 @@ impl Supervisor {
         launch: &Launch,
         mode: EditMode,
         history: &History,
+        evidence: Option<recording::EvidenceRelay>,
     ) -> anyhow::Result<Link> {
         let gate = self
             .gate
@@ -106,6 +107,7 @@ impl Supervisor {
             history,
             Some((&self.outer, self.leaf.clone())),
             Some(&gate.locator),
+            evidence,
         )
     }
 
@@ -406,6 +408,7 @@ impl Supervisor {
                 .ok_or(AUTHORITY)?;
             turn.recorded = Ok(Some(child));
         }
+        turn.evidence = parent.evidence.clone();
         turn.child_job = Some((
             self.outer.clone(),
             Arc::new(ChildJob::unassigned().map_err(|_| CAPACITY)?),

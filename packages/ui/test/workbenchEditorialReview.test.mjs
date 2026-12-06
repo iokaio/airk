@@ -47,6 +47,11 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   const page={...turn.recording_address,disclosed_capture:'outline',status:'found',recording:'on',gaps:[],
     events:[wrap(row),wrap({...row,id:'foreign-event',turn_id:'another-click'})]};
   assert.deepEqual(turnActivityPage(turn,page).rows,[{id:'event-a',witness:'Typed receipt',summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:[]}]);
+  const mcp = {...row,witness:{kind:'workbench_host'},event:{kind:'mcp_read',tool:'find_code',
+    citations:[{source_relative_path:'docs/contract.md'}]}};
+  assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(mcp)]}).rows,[
+    {id:'event-a',witness:'Workbench',summary:'AIRK · find_code · docs/contract.md',gaps:[]},
+  ]);
   const retained = {...page, events:[{...wrap(row), snapshot_status:'changed'}]};
   assert.deepEqual(turnActivityPage(turn,retained).rows,[{id:'event-a',witness:'Typed receipt',
     summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:['May be out of date']}]);

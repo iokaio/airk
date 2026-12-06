@@ -13,7 +13,7 @@ use airk_core::{
 };
 use airk_ipc::workbench_recording::{
     self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
-    Witness,
+    TurnEvidenceRequest, Witness,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -35,6 +35,48 @@ type RegisteredTurn = (WorkbenchId, Option<WorkbenchChildPolicy>);
 type JobWitness = (Incarnation, Option<Weak<ChildJob>>);
 
 pub(super) struct Recorder(mpsc::Sender<Command>);
+
+#[derive(Clone)]
+pub(super) struct EvidenceRelay {
+    sender: mpsc::Sender<Command>,
+    binding: wire::HostActivityBinding,
+    active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl EvidenceRelay {
+    pub async fn call(&self, request: TurnEvidenceRequest) -> Result<serde_json::Value, Code> {
+        if !self.active.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Code::RecordingScopeStale);
+        }
+        let (answer, response) = tokio::sync::oneshot::channel();
+        self.sender
+            .try_send(Command::Evidence(self.binding, request, answer))
+            .map_err(|_| Code::RecordingCapacity)?;
+        let result = response.await.map_err(|_| Code::RecordingPeerUnverified)?;
+        if !self.active.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(Code::RecordingScopeStale);
+        }
+        result
+    }
+
+    pub fn revoke(&self) {
+        self.active
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn prepare(&self) -> bool {
+        super::children::pipe::runtime().is_ok_and(|runtime| {
+            runtime.block_on(async {
+                tokio::time::timeout(
+                    Duration::from_millis(2200),
+                    self.call(TurnEvidenceRequest::Prepare {}),
+                )
+                .await
+                .is_ok_and(|result| result.is_ok())
+            })
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 struct RecordingTarget {
@@ -122,6 +164,11 @@ enum Command {
     Job(RecordingTarget, Weak<ChildJob>),
     Vendor(RecordingTarget, Client, String, Option<String>),
     Close(RecordingTarget),
+    Evidence(
+        wire::HostActivityBinding,
+        TurnEvidenceRequest,
+        tokio::sync::oneshot::Sender<Result<serde_json::Value, Code>>,
+    ),
     Activity(
         wire::HostActivityBinding,
         wire::TimedHostActivity,
@@ -342,6 +389,19 @@ impl Recorder {
             last_vendor: None,
             job_sent: false,
             child_policy,
+        })
+    }
+
+    pub fn evidence(&self, turn: &RecordedTurn, receipt: &Receipt) -> Option<EvidenceRelay> {
+        Some(EvidenceRelay {
+            sender: self.0.clone(),
+            active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            binding: wire::HostActivityBinding {
+                conversation_id: receipt.conversation_id.try_into().ok()?,
+                click_id: receipt.click_id.try_into().ok()?,
+                session_id: turn.target.session,
+                process_owner_id: turn.target.process_owner,
+            },
         })
     }
 
@@ -754,6 +814,26 @@ impl State {
                     && let Ok((session_id, _)) = error.0
                 {
                     self.close_registration(channel, session_id).await?;
+                }
+            }
+            Command::Evidence(binding, request, answer) => {
+                if !answer.is_closed() {
+                    let id = new_id().map_err(anyhow::Error::msg)?;
+                    let observed = channel
+                        .exchange_with_witness(
+                            id,
+                            Request::TurnEvidence { binding, request },
+                            Witness::default(),
+                            Duration::from_secs(14),
+                            |request, witness| Ok(self.reply(request, witness)),
+                        )
+                        .await;
+                    let result = match observed? {
+                        Reply::TurnEvidence { result } => Ok(result),
+                        Reply::Refused { code, .. } => Err(code),
+                        _ => Err(Code::RecordingBindingMismatch),
+                    };
+                    let _ = answer.send(result);
                 }
             }
             Command::Job(target, job) => self.bind_job(target, job),

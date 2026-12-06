@@ -497,3 +497,19 @@ The authenticated parent host can submit a `report_host_activity` on the recordi
 An observed process launch and its OS exit share one execution identity and carry the Workbench host witness. The client stream can contribute one asserted statement for the parsed assistant output of that process. Host-generated status text, prompts, permission answers and input echoes contribute no statement. The service derives the three event identities per recording session, so an identical retry reads the original receipt. Each write rechecks recording and capture. A turn admitted with recording off produces zero rows. A change to outline before a write discards statement text inside the storage transaction.
 
 Full-text capture can retain a bounded statement after native secret checks. The collector omits text when its capture permission has not arrived, the complete statement exceeds 8 KiB, or the service cannot establish path or secret safety. An outside-folder turn omits the text and records the existing outside-root gap. Outline always retains the observation with a null statement. Trail reads continue to apply their own live grant, capture and disclosure checks.
+
+
+### Turn-scoped MCP witnesses (decision 78)
+
+The same native registration retains the window or project selection and a
+startup publication vector for the private turn MCP route. The service checks
+the connection and complete turn binding. It never re-resolves an open scope.
+Evidence results return only after the format-3 Activity witness commits under
+the retained registration and recording policy. A stopped host invalidates its
+bridge endpoints. A failed or stale registration leaves no usable read route.
+The retained trail uses the existing exact-session read and source disclosure.
+A file- or subtree-scoped selection admits located MCP citations by membership
+atom. Before an exact-session read exposes a partial index's trail metadata,
+the read owner verifies a retained MCP witness with the current scope identity.
+That page includes MCP witnesses for the exact scope. Ordinary execution and
+client observations still require whole-index trail authority.

@@ -280,6 +280,42 @@ and rechecks the panel, trust and reviewed selection before recording consent.
 The warning reads “Full access lets the agent edit files and run commands without asking.” Clearing a preference restores the factory choice. Revoking
 acknowledgement fences future Full launches. [Settings storage](../../../airk-core/src/agent_assist/CONTRACT.md)
 
+### Private AIRK tools during project turns (decision 78)
+
+Each project turn prepares its own evidence connection before launching the
+selected CLI. The native service retains the exact recording registration,
+window or browser selection, catalog revision and startup publication vector.
+It rechecks the retained selection and publications around each canonical
+read. An expired registration, changed publication or failed recording refuses
+the call before evidence is delivered. Tool arguments cannot switch projects,
+set a workspace default or select an open scope.
+
+The vendor receives a turn-local stdio server and an endpoint locator. The
+locator carries no W4 lease, service credential or catalog selectors. The
+host attests the native pipe or socket peer against the vendor's live process
+containment before reading and again before returning a result. A permitted
+sub-agent has its own containment proof and uses the parent's service
+registration and publication fence. Stop and owner loss close the relay
+before waiting for the process to drain. The recording registration closes at
+settlement.
+
+Claude receives the explicit server in its strict MCP configuration. Codex
+gets a per-process replacement of the MCP server table. Copilot gets an ACP
+stdio descriptor and explicit AIRK tool names in its launch allowlist. Grok
+and Antigravity use the same ACP stdio descriptor when their route can start.
+The checked launch settings and standalone Help-only tool policy still
+apply. The Help SDK uses the same recording admission for its one release
+Help tool. The host changes no user MCP configuration file.
+
+The native service commits a structured MCP witness before returning a tool
+result. The witness records the tool name, domain-separated input and result
+digests, scope identity, catalog revision, pinned publications and admitted
+citation locators. Recorded metadata survives reload. Use the recording ID
+displayed with the console turn to reopen an exact trail. With a file or
+subtree grant, the exact trail discloses the MCP witnesses committed under
+that same grant and verifies each citation against the granted paths.
+Activity settings and retained evidence disclosure still apply.
+
 ### Codex app-server
 
 The host launches `codex app-server --listen stdio://` in the existing guarded

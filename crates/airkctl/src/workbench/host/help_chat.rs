@@ -136,6 +136,7 @@ pub(super) fn init_verified(frame: &Value, startup_version: Option<u32>) -> bool
 
 pub(super) struct Session {
     root: PathBuf,
+    evidence: Option<crate::workbench::recording::EvidenceRelay>,
     pub version: Option<u32>,
     pub listed: bool,
     pub probe_sent: bool,
@@ -149,6 +150,7 @@ impl Session {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            evidence: None,
             version: None,
             listed: false,
             probe_sent: false,
@@ -157,6 +159,10 @@ impl Session {
             #[cfg(all(test, windows))]
             read_override: None,
         }
+    }
+
+    pub fn configure_evidence(&mut self, evidence: crate::workbench::recording::EvidenceRelay) {
+        self.evidence = Some(evidence);
     }
 
     pub fn handle(&mut self, frame: &Value, prompted: bool) -> Result<Option<Value>, Refusal> {
@@ -242,17 +248,22 @@ impl Session {
     fn read(&mut self, id: String, rpc_id: Value, topic: String) -> Result<(), Refusal> {
         let (send, receive) = mpsc::sync_channel(1);
         let root = self.root.clone();
+        let evidence = self.evidence.clone();
         let read = read_topic;
         #[cfg(all(test, windows))]
         let read = self.read_override.unwrap_or(read);
         std::thread::Builder::new()
             .name("workbench-release-help".into())
             .spawn(move || {
-                let result = read(root, topic.clone())
-                    .filter(|result| release_reply(result, &topic))
-                    .unwrap_or_else(|| {
-                        tool_error("Release Help could not verify the requested topic.")
-                    });
+                let result = if let Some(evidence) = evidence {
+                    read_recorded_topic(evidence, &topic)
+                } else {
+                    read(root, topic.clone())
+                }
+                .filter(|result| release_reply(result, &topic))
+                .unwrap_or_else(|| {
+                    tool_error("Release Help could not verify the requested topic.")
+                });
                 let _ = send.send(reply(&id, success(&rpc_id, result)));
             })
             .map_err(|_| UNAVAILABLE)?;
@@ -273,6 +284,26 @@ impl Session {
             Err(mpsc::TryRecvError::Disconnected) => Err(UNAVAILABLE),
         }
     }
+}
+
+fn read_recorded_topic(
+    relay: crate::workbench::recording::EvidenceRelay,
+    topic: &str,
+) -> Option<Value> {
+    use airk_ipc::workbench_recording::TurnEvidenceRequest;
+    let runtime = crate::workbench::children::pipe::runtime().ok()?;
+    runtime.block_on(async {
+        relay
+            .call(TurnEvidenceRequest::Call {
+                tool: TOOL.to_owned(),
+                arguments: serde_json::Map::from_iter([(
+                    "topic".into(),
+                    Value::String(topic.into()),
+                )]),
+            })
+            .await
+            .ok()
+    })
 }
 
 fn read_topic(root: PathBuf, topic: String) -> Option<Value> {

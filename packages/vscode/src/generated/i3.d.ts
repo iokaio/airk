@@ -1540,7 +1540,7 @@ export type WorkbenchTrailNotice = {
     turn_id: string | null;
 };
 
-export type WorkbenchTrailObservationKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
+export type WorkbenchTrailObservationKind = "mcp_read" | "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
 
 export type WorkbenchTrailStatus = "observed" | "asserted";
 

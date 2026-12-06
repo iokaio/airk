@@ -227,6 +227,19 @@ impl TurnActivity {
                         receipt
                     }
                 }
+                Observation::McpRead(read) => {
+                    let paths = read
+                        .citations
+                        .iter()
+                        .map(|source| source.source_relative_path.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if paths.is_empty() {
+                        format!("AIRK · {}", read.tool)
+                    } else {
+                        format!("AIRK · {} · {paths}", read.tool)
+                    }
+                }
                 Observation::Gap => "Some activity could not be recorded".into(),
                 Observation::CaseWitness(_) => return Err(unavailable()),
             };

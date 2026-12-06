@@ -8,12 +8,13 @@ use super::{
     State,
     tools_call::{self, SelectionRead},
 };
-use crate::workbench_records::reads::{Caller, Scope};
+use crate::workbench_records::reads::{Caller, Scope, TrailMember};
 use airk_core::{
     agent_scope::CatalogListing,
+    catalog_management::CatalogSource,
     identity::Sha256Digest,
     index_catalog::{
-        CatalogRevision, IndexId, Membership, PathScope, QueryProjectId, SourceRootId,
+        CatalogRevision, IndexId, Membership, PathScope, QueryProjectId, ScopeAtom, SourceRootId,
     },
     service::ControlResponse,
     workbench_records::reads::{
@@ -23,7 +24,10 @@ use airk_core::{
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use serde_json::{Map, Value};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub(super) struct Admission<'a> {
     pub listing: &'a CatalogListing,
@@ -34,18 +38,118 @@ pub(super) struct Admission<'a> {
     pub related: RelatedScope<'a>,
 }
 
+fn membership_atoms<'a>(
+    index: IndexId,
+    projects: &[QueryProjectId],
+    memberships: impl IntoIterator<Item = &'a Membership>,
+) -> impl Iterator<Item = &'a ScopeAtom> {
+    memberships
+        .into_iter()
+        .filter(move |member| member.index_id == index && projects.contains(&member.project_id))
+        .flat_map(|member| &member.scope)
+}
+
+fn whole_roots<'a>(atoms: impl IntoIterator<Item = &'a ScopeAtom>) -> BTreeSet<SourceRootId> {
+    atoms
+        .into_iter()
+        .filter(|atom| atom.kind == PathScope::Subtree && atom.path.is_empty())
+        .map(|atom| atom.source_root_id)
+        .collect()
+}
+
 pub(super) fn whole_membership_roots<'a>(
     index: IndexId,
     projects: &[QueryProjectId],
     memberships: impl IntoIterator<Item = &'a Membership>,
 ) -> BTreeSet<SourceRootId> {
-    memberships
-        .into_iter()
-        .filter(|member| member.index_id == index && projects.contains(&member.project_id))
-        .flat_map(|member| &member.scope)
-        .filter(|atom| atom.kind == PathScope::Subtree && atom.path.is_empty())
-        .map(|atom| atom.source_root_id)
+    whole_roots(membership_atoms(index, projects, memberships))
+}
+
+fn enabled_sources(
+    listing: &CatalogListing,
+    index: IndexId,
+) -> impl Iterator<Item = &CatalogSource> {
+    listing
+        .sources
+        .iter()
+        .filter(move |source| source.index_id == index && source.enabled)
+}
+
+fn restrict_roots(
+    admission: &Admission<'_>,
+    index: IndexId,
+    is_trail: bool,
+    roots: &mut BTreeSet<SourceRootId>,
+) -> Result<bool, SelectionRead> {
+    let whole = admission
+        .related
+        .membership_projects(index)
+        .map(|projects| whole_membership_roots(index, projects, &admission.listing.memberships));
+    let exact_mcp_session =
+        is_trail && (roots.is_empty() || whole.as_ref().is_some_and(|set| !roots.is_subset(set)));
+    // Trail receipts without locators require whole roots. Only a private
+    // grant can proceed to the exact retained MCP witness check.
+    if exact_mcp_session && matches!(&admission.related, RelatedScope::Open { .. }) {
+        return Err(SelectionRead::Refused("scoped_read_unavailable"));
+    }
+    if let Some(whole) = whole {
+        roots.retain(|root| whole.contains(root));
+        if roots.is_empty() && !exact_mcp_session {
+            return Err(SelectionRead::Refused("scoped_read_unavailable"));
+        }
+    }
+    Ok(exact_mcp_session)
+}
+
+fn trail_members(admission: &Admission<'_>) -> BTreeMap<IndexId, TrailMember> {
+    let private = matches!(&admission.related, RelatedScope::Private { .. });
+    admission
+        .listing
+        .indexes
+        .iter()
+        .filter(|entry| admission.indexes.contains(&entry.id) && !entry.tombstone)
+        .map(|entry| {
+            let roots: Vec<_> = enabled_sources(admission.listing, entry.id)
+                .cloned()
+                .collect();
+            let (whole_roots, paths) = match admission.related.membership_projects(entry.id) {
+                Some(projects) => {
+                    let mut paths: Vec<_> =
+                        membership_atoms(entry.id, projects, &admission.listing.memberships)
+                            .cloned()
+                            .collect();
+                    let whole = whole_roots(&paths);
+                    if !private {
+                        paths.retain(|atom| whole.contains(&atom.source_root_id));
+                    }
+                    (whole, Some(paths))
+                }
+                None => (roots.iter().map(|root| root.id).collect(), None),
+            };
+            (
+                entry.id,
+                TrailMember {
+                    backing: entry.backing.clone(),
+                    roots,
+                    whole_roots,
+                    paths,
+                },
+            )
+        })
         .collect()
+}
+
+fn recording_owners(admission: &Admission<'_>) -> impl Iterator<Item = (IndexId, bool)> {
+    admission.indexes.iter().copied().filter_map(|index| {
+        let mut roots: BTreeSet<_> = enabled_sources(admission.listing, index)
+            .map(|root| root.id)
+            .collect();
+        if roots.is_empty() {
+            return None;
+        }
+        let exact_mcp_session = restrict_roots(admission, index, true, &mut roots).ok()?;
+        Some((index, exact_mcp_session))
+    })
 }
 
 pub(super) async fn call(
@@ -78,16 +182,9 @@ pub(super) async fn call(
         .map_err(|error| SelectionRead::Failed(error.into()))?;
     let index = select_recording_index(state, &admission, query.as_ref()).await?;
     let index = &index;
-    let mut roots: BTreeSet<_> = admission
-        .listing
-        .sources
-        .iter()
-        .filter(|source| source.index_id == *index && source.enabled)
+    let mut roots: BTreeSet<_> = enabled_sources(admission.listing, *index)
         .map(|source| source.id)
         .collect();
-    if is_trail && roots.is_empty() {
-        return Err(SelectionRead::Refused("scoped_read_unavailable"));
-    }
     let list_project = if airk_core::tool_names::operation(&tool) == READ_WORK_TOOL
         && arguments.get("view").and_then(Value::as_str) == Some("list")
     {
@@ -114,22 +211,8 @@ pub(super) async fn call(
     } else {
         None
     };
-    if list_project.is_none()
-        && let Some(projects) = admission.related.membership_projects(*index)
-    {
-        // The 1D read contracts admit entire roots. A prefix or file grant
-        // never authorizes the rest of that root or its unlocated prose.
-        let whole = whole_membership_roots(*index, projects, &admission.listing.memberships);
-        // Trail receipts and execution observations lack a root locator.
-        // A session identifier cannot authorize them in a partial index.
-        if is_trail && !roots.is_subset(&whole) {
-            return Err(SelectionRead::Refused("scoped_read_unavailable"));
-        }
-        roots.retain(|root| whole.contains(root));
-        if roots.is_empty() {
-            return Err(SelectionRead::Refused("scoped_read_unavailable"));
-        }
-    }
+    let exact_mcp_session =
+        list_project.is_none() && restrict_roots(&admission, *index, is_trail, &mut roots)?;
     let scope = Scope {
         instance: state.instance,
         identity: admission.identity,
@@ -137,43 +220,9 @@ pub(super) async fn call(
         roots,
         current: None,
         list_project,
+        exact_mcp_session,
         trail_members: if is_trail {
-            admission
-                .listing
-                .indexes
-                .iter()
-                .filter(|entry| admission.indexes.contains(&entry.id) && !entry.tombstone)
-                .map(|entry| {
-                    let whole = admission
-                        .related
-                        .membership_projects(entry.id)
-                        .map(|projects| {
-                            whole_membership_roots(
-                                entry.id,
-                                projects,
-                                &admission.listing.memberships,
-                            )
-                        });
-                    let roots = admission
-                        .listing
-                        .sources
-                        .iter()
-                        .filter(|root| {
-                            root.index_id == entry.id
-                                && root.enabled
-                                && whole.as_ref().is_none_or(|set| set.contains(&root.id))
-                        })
-                        .cloned()
-                        .collect();
-                    (
-                        entry.id,
-                        crate::workbench_records::reads::TrailMember {
-                            backing: entry.backing.clone(),
-                            roots,
-                        },
-                    )
-                })
-                .collect()
+            trail_members(&admission)
         } else {
             Default::default()
         },
@@ -241,41 +290,29 @@ async fn select_recording_index(
     let Some(query) = query else {
         return Err(SelectionRead::Refused("workbench_single_index_required"));
     };
-    let owners: Vec<_> = admission
-        .indexes
-        .iter()
-        .copied()
-        .filter(|&index| {
-            let enabled = admission
-                .listing
-                .sources
-                .iter()
-                .filter(|root| root.enabled && root.index_id == index);
-            if enabled.clone().next().is_none() {
-                return false;
-            }
-            if let Some(projects) = admission.related.membership_projects(index) {
-                let whole = whole_membership_roots(index, projects, &admission.listing.memberships);
-                return enabled.map(|root| root.id).all(|id| whole.contains(&id));
-            }
-            true
-        })
-        .collect();
-    let first = owners.first().copied().ok_or_else(unavailable)?;
+    let owners: Vec<_> = recording_owners(admission).collect();
+    let first = owners
+        .first()
+        .map(|(index, _)| *index)
+        .ok_or_else(unavailable)?;
     let Some(SessionSelector::Exact(session)) = query.session else {
         return Ok(first);
     };
     let control = state.control_root.clone();
-    // A locator supplied by the caller never grants access to a storage index.
-    // Probe only the heads of the admitted, whole-index owners.
+    let identity = admission.identity;
+    // The supplied session is a locator. Partial owners also require a
+    // retained scope witness before treating it as a matching index.
     tokio::task::spawn_blocking(move || {
         crate::workbench_records::bind(&control)?.read_snapshot(|snapshot| {
             let mut found = None;
-            for index in owners {
-                if snapshot
-                    .sequence_head(&RecordScope::new(index, []), session)?
-                    .is_some()
-                {
+            for (index, exact_mcp_session) in owners {
+                let scope = RecordScope::new(index, []);
+                let matches = if !exact_mcp_session {
+                    snapshot.sequence_head(&scope, session)?.is_some()
+                } else {
+                    snapshot.trail_has_mcp_scope(&scope, session, identity)?
+                };
+                if matches {
                     anyhow::ensure!(found.is_none(), "ambiguous recording session");
                     found = Some(index);
                 }

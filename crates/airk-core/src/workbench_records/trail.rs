@@ -6,6 +6,7 @@ use crate::agent_assist::receipt::{CaptureState, Completion, Runner, Termination
 
 pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
 pub const CASE_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/2";
+pub const MCP_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum TrailVersion {
@@ -13,6 +14,8 @@ enum TrailVersion {
     V1,
     #[serde(rename = "airk.workbench.trail-event/2")]
     V2,
+    #[serde(rename = "airk.workbench.trail-event/3")]
+    V3,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -97,6 +100,44 @@ pub struct TestCounts {
     pub ignored: u32,
 }
 
+/// A read witnessed by the native service on the registered turn route.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpReadWitness {
+    pub tool: String,
+    pub arguments_sha256: Sha256Digest,
+    pub scope_identity: Sha256Digest,
+    #[schemars(with = "u64")]
+    pub catalog_revision: crate::index_catalog::CatalogRevision,
+    pub publications: crate::combined_reads::PublicationVector,
+    pub result_sha256: Sha256Digest,
+    pub citations: Vec<SourceLocator>,
+}
+
+impl McpReadWitness {
+    pub const MAX_CITATIONS: usize = 64;
+
+    fn validate(&self) -> Checked<()> {
+        require(
+            crate::tool_names::MCP_TOOLS.contains(&self.tool.as_str())
+                && self.publications.validate().is_ok()
+                && self.publications.first_unobserved().is_none()
+                && self.citations.len() <= Self::MAX_CITATIONS,
+        )?;
+        for citation in &self.citations {
+            citation.validate(citation.index_id)?;
+            require(self.publications.members.iter().any(|member| {
+                member.index_id == citation.index_id
+                    && (matches!(self.tool.as_str(), "read_work" | "trail_query")
+                        || member
+                            .current()
+                            .is_some_and(|revision| revision.token == citation.publication))
+            }))?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Observation {
@@ -136,10 +177,26 @@ pub enum Observation {
         failing_names: Vec<String>,
     },
     CaseWitness(Box<CaseWitness>),
+    McpRead(Box<McpReadWitness>),
     Gap,
 }
 
 impl Observation {
+    fn version(&self) -> TrailVersion {
+        match self {
+            Self::CaseWitness(_) => TrailVersion::V2,
+            Self::McpRead(_) => TrailVersion::V3,
+            _ => TrailVersion::V1,
+        }
+    }
+
+    pub fn locators(&self) -> &[SourceLocator] {
+        match self {
+            Self::McpRead(read) => &read.citations,
+            _ => self.locator().map_or(&[], std::slice::from_ref),
+        }
+    }
+
     fn text(&self) -> Option<&str> {
         match self {
             Self::CommandLaunch { command_text, .. } => command_text.as_deref(),
@@ -233,6 +290,20 @@ impl TrailDraft {
                     && self.gaps.is_empty(),
             )?;
             case.validate(self.id, self.index_id)?;
+        }
+        if let Observation::McpRead(read) = &self.event {
+            require(
+                self.witness.kind == WitnessKind::WorkbenchHost
+                    && self.witness.client.is_some()
+                    && self.witness.observation_id.is_some()
+                    && self.turn_id.is_some()
+                    && read
+                        .publications
+                        .members
+                        .iter()
+                        .any(|member| member.index_id == self.index_id),
+            )?;
+            read.validate()?;
         }
         let has_gap = |kind| self.gaps.iter().any(|g| g.kind == kind);
         require(
@@ -338,11 +409,7 @@ impl TrailEvent {
         input.validate_evidence(capture, evidence_index)?;
         require((1..=MAX_JSON_INTEGER).contains(&sequence))?;
         Ok(Self {
-            schema: if matches!(input.event, Observation::CaseWitness(_)) {
-                TrailVersion::V2
-            } else {
-                TrailVersion::V1
-            },
+            schema: input.event.version(),
             id: input.id,
             index_id: input.index_id,
             session_id: input.session_id,
@@ -368,7 +435,10 @@ impl TrailEvent {
 
     fn decode_envelope(bytes: &[u8]) -> Checked<Self> {
         let schema = encoded_schema(bytes, MAX_EVENT_BYTES)?;
-        if !matches!(schema.as_str(), TRAIL_SCHEMA | CASE_TRAIL_SCHEMA) {
+        if !matches!(
+            schema.as_str(),
+            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA
+        ) {
             return Err(FormatRefusal::UnknownVersion);
         }
         serde_json::from_slice(bytes).map_err(|_| FormatRefusal::InvalidPayload)
@@ -378,13 +448,17 @@ impl TrailEvent {
         match self.schema {
             TrailVersion::V1 => TRAIL_SCHEMA,
             TrailVersion::V2 => CASE_TRAIL_SCHEMA,
+            TrailVersion::V3 => MCP_TRAIL_SCHEMA,
         }
     }
 
     pub fn has_foreign_evidence(&self) -> bool {
         self.event
-            .locator()
-            .is_some_and(|source| source.index_id != self.index_id)
+            .locators()
+            .iter()
+            .any(|source| source.index_id != self.index_id)
+            || matches!(&self.event, Observation::McpRead(read) if read.publications.members.iter()
+                .any(|member| member.index_id != self.index_id))
     }
 
     /// Check a stored project row's structure before applying current disclosure.
@@ -404,9 +478,7 @@ impl TrailEvent {
 
     fn validate_evidence(&self, index: IndexId) -> Checked<()> {
         require(
-            (1..=MAX_JSON_INTEGER).contains(&self.sequence)
-                && (self.schema == TrailVersion::V2)
-                    == matches!(self.event, Observation::CaseWitness(_)),
+            (1..=MAX_JSON_INTEGER).contains(&self.sequence) && self.schema == self.event.version(),
         )?;
         self.retention.validate(self.saved_at_ms)?;
         self.draft().validate_evidence(self.capture, index)

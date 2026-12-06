@@ -19,7 +19,118 @@ fn admitted_scope() -> Scope {
         current: None,
         list_project: None,
         trail_members: Default::default(),
+        exact_mcp_session: false,
     }
+}
+
+#[test]
+fn workbench_partial_trail_reopens_only_its_exact_mcp_witness() -> Result<()> {
+    use airk_core::{
+        catalog_management::CatalogSource,
+        evidence::RevisionEnvelope,
+        identity::RevisionToken,
+        index_catalog::{PathScope, ScopeAtom},
+        service::ProjectRegistration,
+        workbench_records::{MCP_TRAIL_SCHEMA, Observation},
+    };
+
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let repo = bind(&control)?;
+    let owner = Owner::new()?;
+    let mut scope = admitted_scope();
+    let source_root = *scope.roots.first().context("fixture root")?;
+    scope.roots.clear();
+    scope.exact_mcp_session = true;
+    // The retained witness is unlocated. The path gate, which is exercised
+    // separately by the evidence tests, must not substitute another scope.
+    scope.trail_members.insert(
+        scope.index,
+        TrailMember {
+            backing: ProjectRegistration::new("fixture".into(), "data".into(), "main".into())?,
+            roots: vec![CatalogSource {
+                id: source_root,
+                index_id: scope.index,
+                canonical_path: "fixture".into(),
+                owner: true,
+                enabled: true,
+                aliases: Vec::new(),
+            }],
+            whole_roots: Default::default(),
+            paths: Some(vec![ScopeAtom {
+                source_root_id: source_root,
+                kind: PathScope::Exact,
+                path: "NOTICE".into(),
+            }]),
+        },
+    );
+    let record_scope = RecordScope::new(scope.index, []);
+    let mut wire: Value = serde_json::from_str(ROWS.lines().next().context("launch fixture")?)?;
+    let launch = TrailEvent::decode(&serde_json::to_vec(&wire)?)?;
+    assert!(matches!(
+        repo.append(&record_scope, launch.draft())?,
+        WriteResult::Accepted(_)
+    ));
+
+    let context =
+        ReadAttemptContext::for_standalone_tools_call(TRAIL_QUERY_TOOL, Default::default());
+    let read = |scope: &Scope| -> Result<TrailPage> {
+        let value = owner.read(
+            &control,
+            scope,
+            Caller::Owner,
+            TRAIL_QUERY_TOOL,
+            Map::from_iter([("session".into(), json!(launch.session_id))]),
+            &context,
+        )?;
+        let outcome: TrailQueryResult = serde_json::from_value(value)?;
+        let TrailQueryOutcome::Page(page) = outcome.result else {
+            anyhow::bail!("expected the exact retained trail page");
+        };
+        Ok(*page)
+    };
+    assert_eq!(read(&scope)?.session_id, None);
+
+    let revision = RevisionToken {
+        incarnation: Incarnation::from_bytes([4; 16]),
+        generation: 6,
+        revision: Sha256Digest::from_bytes([9; 32]),
+    };
+    wire["id"] = json!("00000000000000000000000000000100");
+    wire["schema"] = json!(MCP_TRAIL_SCHEMA);
+    wire["witness"]["kind"] = json!("workbench_host");
+    wire["witness"]["client"] = json!("codex");
+    wire["witness"]["observation_id"] = json!("000000000000000000000000000000ff");
+    wire["publication"] = json!(revision);
+    wire["event"] = json!({
+        "kind":"mcp_read", "tool":"airk_help",
+        "arguments_sha256":"12".repeat(32), "scope_identity":scope.identity,
+        "catalog_revision":17,
+        "publications":{"authority":"45".repeat(32),"observed_from_unix_ms":7,
+            "observed_to_unix_ms":8,"members":[{"index_id":scope.index,"state":"published",
+                "publication":RevisionEnvelope::new("fixture".into(),revision)}]},
+        "result_sha256":"56".repeat(32),"citations":[]
+    });
+    let witness = TrailEvent::decode(&serde_json::to_vec(&wire)?)?;
+    assert!(matches!(
+        repo.append(&record_scope, witness.draft())?,
+        WriteResult::Accepted(_)
+    ));
+    let restored = read(&scope)?;
+    assert_eq!(restored.session_id, Some(launch.session_id));
+    assert_eq!(restored.events.len(), 1);
+    assert!(
+        matches!(&restored.events[0].row.event, Observation::McpRead(read)
+        if read.tool == "airk_help")
+    );
+    scope.identity = Sha256Digest::from_bytes([3; 32]);
+    assert_eq!(read(&scope)?.session_id, None);
+    let member = &scope.trail_members[&scope.index];
+    assert!(member.allows_path(source_root, "NOTICE", true));
+    assert!(!member.allows_path(source_root, "OTHER", true));
+    assert!(!member.allows_path(source_root, "NOTICE", false));
+    Ok(())
 }
 
 #[test]

@@ -240,6 +240,7 @@
         "file_action",
         "test_receipt",
         "case_witness",
+        "mcp_read",
         "gap"
       ],
       "type": "string"
@@ -341,6 +342,32 @@
         "found"
       ],
       "type": "string"
+    },
+    "MemberPublication": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "publication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RevisionEnvelope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/PublicationObservation"
+        }
+      },
+      "required": [
+        "index_id",
+        "state"
+      ],
+      "type": "object"
     },
     "Observation": {
       "oneOf": [
@@ -560,6 +587,53 @@
         },
         {
           "additionalProperties": false,
+          "description": "A read witnessed by the native service on the registered turn route.",
+          "properties": {
+            "arguments_sha256": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "catalog_revision": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "citations": {
+              "items": {
+                "$ref": "#/$defs/SourceLocator"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "mcp_read",
+              "type": "string"
+            },
+            "publications": {
+              "$ref": "#/$defs/PublicationVector"
+            },
+            "result_sha256": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "scope_identity": {
+              "$ref": "#/$defs/Sha256Digest"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "tool",
+            "arguments_sha256",
+            "scope_identity",
+            "catalog_revision",
+            "publications",
+            "result_sha256",
+            "citations"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "kind": {
               "const": "gap",
@@ -616,6 +690,46 @@
         "row",
         "disclosed_capture",
         "withheld_text"
+      ],
+      "type": "object"
+    },
+    "PublicationObservation": {
+      "enum": [
+        "published",
+        "unpublished",
+        "unobserved"
+      ],
+      "type": "string"
+    },
+    "PublicationVector": {
+      "additionalProperties": false,
+      "description": "An interval of independent member observations, never an atomic global head.",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/MemberPublication"
+          },
+          "type": "array"
+        },
+        "observed_from_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "observed_to_unix_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "authority",
+        "observed_from_unix_ms",
+        "observed_to_unix_ms",
+        "members"
       ],
       "type": "object"
     },
@@ -1199,6 +1313,36 @@
         "steps",
         "budgets",
         "output"
+      ],
+      "type": "object"
+    },
+    "RevisionEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "collection": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "revision": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "token": {
+          "$ref": "#/$defs/RevisionToken"
+        }
+      },
+      "required": [
+        "collection",
+        "incarnation",
+        "generation",
+        "revision",
+        "token"
       ],
       "type": "object"
     },
@@ -2273,7 +2417,8 @@
     "TrailVersion": {
       "enum": [
         "airk.workbench.trail-event/1",
-        "airk.workbench.trail-event/2"
+        "airk.workbench.trail-event/2",
+        "airk.workbench.trail-event/3"
       ],
       "type": "string"
     },

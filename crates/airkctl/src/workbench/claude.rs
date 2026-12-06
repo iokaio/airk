@@ -477,6 +477,52 @@ fn attach_coordinator(
     Ok(())
 }
 
+fn attach_evidence(
+    launch: &Launch,
+    args: &mut Vec<String>,
+    config: super::evidence_mcp::Configuration,
+) -> anyhow::Result<Option<Value>> {
+    use super::evidence_mcp::{Configuration, SERVER};
+    if launch.codex {
+        let option = args
+            .iter_mut()
+            .find(|arg| arg.as_str() == "mcp_servers={}")
+            .ok_or_else(|| anyhow::anyhow!("Codex MCP isolation option unavailable"))?;
+        *option = config.codex();
+    } else if let Some(client) = launch.acp {
+        if client == acp::Client::Copilot {
+            let flag = args
+                .iter()
+                .position(|arg| arg == "--available-tools")
+                .ok_or_else(|| anyhow::anyhow!("Copilot tool filter unavailable"))?;
+            for tool in airk_core::tool_names::MCP_TOOLS {
+                args[flag + 1].push_str(&format!(",{SERVER}-{tool}"));
+                args.push(format!("--allow-tool={SERVER}({tool})"));
+            }
+        }
+        return Ok(Some(config.acp()));
+    } else {
+        if let Some(flag) = args.iter().position(|arg| arg == "--mcp-config") {
+            let mut servers: Value = serde_json::from_str(&args[flag + 1])?;
+            servers["mcpServers"][SERVER] = config.claude();
+            args[flag + 1] = servers.to_string();
+        } else {
+            args.extend([
+                "--mcp-config".into(),
+                json!({"mcpServers":{SERVER:config.claude()}}).to_string(),
+            ]);
+        }
+        let tools = Configuration::claude_tools();
+        if let Some(flag) = args.iter().position(|arg| arg == "--allowedTools") {
+            args[flag + 1].push(',');
+            args[flag + 1].push_str(&tools);
+        } else {
+            args.extend(["--allowedTools".into(), tools]);
+        }
+    }
+    Ok(None)
+}
+
 pub(super) enum Event {
     Frame(Value),
     Written { response_id: String },
@@ -495,13 +541,11 @@ pub(super) struct Link {
     rx: Receiver<Event>,
     import_wait: std::sync::Arc<AtomicBool>,
     diagnostics_closed: std::sync::Arc<AtomicBool>,
+    evidence_endpoint: Option<super::children::pipe::ToolEndpoint>,
+    acp_evidence: Option<Value>,
 }
 
 impl Link {
-    pub fn spawn(launch: &Launch, mode: EditMode, history: &History) -> anyhow::Result<Self> {
-        Self::spawn_in(launch, mode, history, None, None)
-    }
-
     pub fn spawn_help(launch: &Launch, args: Vec<String>) -> anyhow::Result<Self> {
         #[cfg(test)]
         let args = launch.fixture_args.clone().unwrap_or(args);
@@ -512,7 +556,7 @@ impl Link {
                 "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
             )
         });
-        Self::spawn_command(launch, args, environment, None)
+        Self::spawn_command(launch, args, environment, None, None)
     }
 
     pub fn spawn_in(
@@ -521,6 +565,7 @@ impl Link {
         history: &History,
         containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
         coordinator: Option<&str>,
+        evidence: Option<super::recording::EvidenceRelay>,
     ) -> anyhow::Result<Self> {
         let mut args = launch.arguments(mode, history);
         let mut environment = launch.environment.clone();
@@ -528,18 +573,29 @@ impl Link {
             attach_coordinator(launch, &mut args, locator)?;
             environment.insert(super::children::pipe::LOCATOR.into(), locator.into());
         }
-        Self::spawn_command(launch, args, environment, containment)
+        Self::spawn_command(launch, args, environment, containment, evidence)
     }
 
     fn spawn_command(
         launch: &Launch,
-        args: Vec<String>,
+        mut args: Vec<String>,
         environment: BTreeMap<String, String>,
         containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
+        evidence: Option<super::recording::EvidenceRelay>,
     ) -> anyhow::Result<Self> {
         let (outer, job) = match containment {
             Some((outer, leaf)) => (Some(outer), leaf),
             None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
+        };
+        let mut acp_evidence = None;
+        let evidence_endpoint = if let Some(relay) = evidence {
+            let endpoint = super::evidence_mcp::bind(job.clone(), relay)?;
+            let config =
+                super::evidence_mcp::Configuration::for_endpoint(endpoint.locator.clone())?;
+            acp_evidence = attach_evidence(launch, &mut args, config)?;
+            Some(endpoint)
+        } else {
+            None
         };
         let mut child = if let Some(outer) = outer {
             job.spawn_guarded_nested_command(
@@ -626,6 +682,8 @@ impl Link {
             rx: reader,
             import_wait,
             diagnostics_closed,
+            evidence_endpoint,
+            acp_evidence,
         })
     }
 
@@ -669,6 +727,14 @@ impl Link {
             }
         }
         Some(Termination::Unknown)
+    }
+
+    pub fn acp_evidence(&self) -> Option<&Value> {
+        self.acp_evidence.as_ref()
+    }
+
+    pub fn revoke_evidence(&mut self) {
+        self.evidence_endpoint.take();
     }
 
     pub fn drain(&mut self) -> bool {

@@ -99,10 +99,12 @@ pub fn trail_event_visible(
     !matches!(row.event, Observation::CaseWitness(_))
         && !row.retention.expired_at(now_ms)
         && row.index_id == index
+        && !row.has_foreign_evidence()
         && row
             .event
-            .locator()
-            .is_none_or(|locator| locator_in_scope(locator, index, roots))
+            .locators()
+            .iter()
+            .all(|locator| locator_in_scope(locator, index, roots))
 }
 
 /// Scope checks precede release. Preserve accepted metadata and redact
@@ -122,12 +124,12 @@ pub fn project_event_with_source(
     row: &TrailEvent,
     disclosure: &TrailDisclosure<'_>,
     now_ms: u64,
-    source_in_scope: impl FnOnce(&SourceLocator) -> bool,
+    source_in_scope: impl FnMut(&SourceLocator) -> bool,
 ) -> Option<ProjectedEvent> {
     if row.session_id != disclosure.session
         || row.index_id != disclosure.index
         || row.retention.expired_at(now_ms)
-        || !row.event.locator().is_none_or(source_in_scope)
+        || !row.event.locators().iter().all(source_in_scope)
     {
         return None;
     }

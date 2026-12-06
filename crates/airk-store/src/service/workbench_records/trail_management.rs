@@ -131,7 +131,11 @@ fn removal_plan(
             TrailRemovalRefusal::TooManyEvents
         );
         let row = decode_scoped_row(sql, scope)?;
-        if let Some(locator) = row.event.locator() {
+        ensure!(
+            !row.has_foreign_evidence(),
+            TrailRemovalRefusal::OutsideScope
+        );
+        for locator in row.event.locators() {
             scope
                 .locator(locator)
                 .map_err(|_| TrailRemovalRefusal::OutsideScope)?;

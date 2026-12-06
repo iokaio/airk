@@ -63,7 +63,7 @@ export type CurrentSession = "current";
 
 export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
 
-export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "gap";
+export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "mcp_read" | "gap";
 
 export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
@@ -89,6 +89,12 @@ export type LeadBasis = "related_open_not_witnessed";
 export type LeadCoverage = "complete" | "partial" | "unavailable";
 
 export type ListedStatus = "found";
+
+export type MemberPublication = {
+    index_id: IndexId;
+    publication?: RevisionEnvelope | null;
+    state: PublicationObservation;
+};
 
 export type Observation = {
     command_text: string | null;
@@ -130,6 +136,15 @@ export type Observation = {
     output: CaseOutput;
     project_id: string;
 } | {
+    arguments_sha256: Sha256Digest;
+    catalog_revision: number;
+    citations: Array<SourceLocator>;
+    kind: "mcp_read";
+    publications: PublicationVector;
+    result_sha256: Sha256Digest;
+    scope_identity: Sha256Digest;
+    tool: string;
+} | {
     kind: "gap";
 };
 
@@ -143,6 +158,18 @@ export type ProjectedEvent = {
     row: TrailEvent;
     snapshot_status?: SnapshotStatus | null;
     withheld_text: boolean;
+};
+
+export type PublicationObservation = "published" | "unpublished" | "unobserved";
+
+/**
+ * An interval of independent member observations, never an atomic global head.
+ */
+export type PublicationVector = {
+    authority: Sha256Digest;
+    members: Array<MemberPublication>;
+    observed_from_unix_ms: number;
+    observed_to_unix_ms: number;
 };
 
 export type ReadGapKind = "undisclosed_text" | "source_scope_omitted" | "scan_limited";
@@ -269,6 +296,14 @@ export type ReusableReadPlanInputs = {
     verification_max_bytes?: number | null;
     verification_max_sources?: number | null;
     verification_scope?: VerificationScope | null;
+};
+
+export type RevisionEnvelope = {
+    collection: string;
+    generation: number;
+    incarnation: Incarnation;
+    revision: Sha256Digest;
+    token: RevisionToken;
 };
 
 export type RevisionToken = string;
@@ -482,7 +517,7 @@ export type TrailSummary = {
     test_receipt_event_ids: Array<WorkbenchId>;
 };
 
-export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2";
+export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3";
 
 export type TurnComparison = {
     asserted_event_ids: Array<WorkbenchId>;

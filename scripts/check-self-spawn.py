@@ -79,7 +79,8 @@ STARTS = {
     ("crates/airkctl/src/workbench/auth.rs", "capture"):
         "external: explicit picker-only account status in a native Workbench job",
     ("crates/airkctl/src/workbench/claude.rs", "spawn_command"):
-        "external: open the selected adapter in the turn or nested leaf job, with a dedicated Help argument policy",
+        "external: open the selected adapter in the turn or nested leaf job, with a dedicated Help argument policy; "
+        "under decision 78 the vendor may open the attached stdio helper inside that same leaf",
     ("crates/airk-process/src/child_job/posix.rs", "spawn"):
         "one-shot: the temporary Workbench reaper runs the same CLI image and retains the private owner socket",
     ("crates/airk-process/src/child_job/posix.rs", "serve_reaper"):

@@ -4,7 +4,10 @@
 use super::{
     ClassPolicy, RecordRepository, RecordScope, RecordSettings, RepositoryAdmission, rows,
 };
-use airk_core::workbench_records::{RecordClass, TrailEvent, WorkRecord, WorkbenchId};
+use airk_core::{
+    identity::Sha256Digest,
+    workbench_records::{Observation, RecordClass, TrailEvent, WorkRecord, WorkbenchId},
+};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -81,6 +84,49 @@ impl ReadSnapshot<'_> {
             )
             .optional()?;
         Ok(seq.map(u64::try_from).transpose()?)
+    }
+
+    /// Prove the exact retained turn scope before disclosing a partial-scope page.
+    pub fn trail_has_mcp_scope(
+        &self,
+        scope: &RecordScope,
+        session: WorkbenchId,
+        identity: Sha256Digest,
+    ) -> Result<bool> {
+        let Some(db) = self.db else {
+            return Ok(false);
+        };
+        let mut statement = db.prepare(
+            "SELECT id, sequence, payload_json, payload_sha256 FROM wb_trail_event
+             WHERE index_id=?1 AND session_id=?2
+               AND json_extract(CAST(payload_json AS TEXT), '$.event.kind')='mcp_read'
+               AND json_extract(CAST(payload_json AS TEXT), '$.event.scope_identity')=?3
+             ORDER BY sequence DESC LIMIT ?4",
+        )?;
+        let mut selected = statement.query(params![
+            scope.index.to_string(),
+            session.to_string(),
+            identity.to_string(),
+            TRAIL_SCAN_LIMIT as i64,
+        ])?;
+        while let Some(sql) = selected.next()? {
+            let id: String = sql.get(0)?;
+            let sequence: i64 = sql.get(1)?;
+            let row =
+                rows::decode_project_event(&sql.get::<_, Vec<u8>>(2)?, &sql.get::<_, Vec<u8>>(3)?)?;
+            ensure!(
+                row.id == id.parse()?
+                    && row.index_id == scope.index
+                    && row.session_id == session
+                    && row.sequence == u64::try_from(sequence)?
+                    && matches!(&row.event, Observation::McpRead(read) if read.scope_identity == identity),
+                "Workbench MCP scope witness storage mismatch"
+            );
+            if !row.retention.expired_at(self.now_ms) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Visits rows in storage order, including expired rows so an examined

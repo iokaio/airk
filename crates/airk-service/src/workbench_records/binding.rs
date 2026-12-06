@@ -157,12 +157,13 @@ impl Registry {
                 && binding.owner.as_bytes() != &[0; 16]
                 && binding.process_owner.as_bytes() != &[0; 16]
                 && binding.cwd.is_absolute()
-                && !binding.roots.is_empty()
                 && binding.roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS
                 && !binding.other_indexes.contains_key(&binding.index)
                 && binding.other_indexes.len() < airk_core::index_catalog::MAX_SELECTION
-                && binding.other_indexes.values().all(|roots| !roots.is_empty()
-                    && roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS)
+                && binding
+                    .other_indexes
+                    .values()
+                    .all(|roots| roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS)
                 && binding
                     .expected_vendor_session
                     .as_deref()
@@ -379,6 +380,54 @@ impl Registry {
         self.append_host_at_capture(handle, observation, |draft, _| draft)
     }
 
+    pub(crate) fn append_mcp_read(
+        &self,
+        handle: TurnHandle,
+        observation: HostObservation,
+        allows_source: impl Fn(&airk_core::workbench_records::SourceLocator) -> bool,
+    ) -> Result<WriteResult<TrailReceipt>> {
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        let Observation::McpRead(read) = &observation.event else {
+            bail!("expected a turn MCP read witness");
+        };
+        ensure!(
+            read.scope_identity == turn.binding.scope
+                && read.catalog_revision == turn.selection.reference.catalog_revision
+                && matches!(observation.origin, Origin::Host)
+                && observation.execution.is_none()
+                && read.citations.iter().all(&allows_source),
+            "MCP read witnessed outside its live grant"
+        );
+        let id = observation.id;
+        let draft = draft(
+            turn,
+            Witness {
+                kind: WitnessKind::WorkbenchHost,
+                client: Some(turn.binding.client),
+                observation_id: Some(id),
+            },
+            Status::Observed,
+            observation.at_ms,
+            observation.publication,
+            observation.gaps,
+            observation.event,
+            correlate(turn.session, b"host", Incarnation::from(id).as_bytes())?,
+        );
+        append_checked(
+            &self.repo,
+            turn,
+            |_| draft,
+            |source| {
+                ensure!(
+                    allows_source(source),
+                    "MCP citation outside the admitted paths"
+                );
+                Ok(())
+            },
+        )
+    }
+
     fn append_host_at_capture(
         &self,
         handle: TurnHandle,
@@ -556,6 +605,27 @@ fn append(
     turn: &LiveTurn,
     prepare: impl FnOnce(airk_core::workbench_records::Capture) -> TrailDraft,
 ) -> Result<WriteResult<TrailReceipt>> {
+    let binding = &turn.binding;
+    append_checked(repo, turn, prepare, |source| {
+        let roots = if source.index_id == binding.index {
+            Some(&binding.roots)
+        } else {
+            binding.other_indexes.get(&source.index_id)
+        };
+        ensure!(
+            roots.is_some_and(|roots| roots.contains(&source.source_root_id)),
+            "Workbench trail source outside the live grant"
+        );
+        Ok(())
+    })
+}
+
+fn append_checked(
+    repo: &RecordRepository,
+    turn: &LiveTurn,
+    prepare: impl FnOnce(airk_core::workbench_records::Capture) -> TrailDraft,
+    check: impl Fn(&airk_core::workbench_records::SourceLocator) -> Result<()>,
+) -> Result<WriteResult<TrailReceipt>> {
     ensure!(
         !turn.closed && (turn.owner_live)(),
         "Workbench recording binding expired"
@@ -569,18 +639,7 @@ fn append(
             repo.append_at_capture(
                 &RecordScope::new(binding.index, binding.roots.iter().copied()),
                 prepare,
-                |source| {
-                    let roots = if source.index_id == binding.index {
-                        Some(&binding.roots)
-                    } else {
-                        binding.other_indexes.get(&source.index_id)
-                    };
-                    ensure!(
-                        roots.is_some_and(|roots| roots.contains(&source.source_root_id)),
-                        "Workbench trail source outside the live grant"
-                    );
-                    Ok(())
-                },
+                check,
             )
         })
         .context("Workbench recording binding expired")?

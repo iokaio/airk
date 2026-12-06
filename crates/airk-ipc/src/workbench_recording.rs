@@ -149,6 +149,10 @@ pub enum Request {
         binding: HostActivityBinding,
         observation: TimedHostActivity,
     },
+    TurnEvidence {
+        binding: HostActivityBinding,
+        request: TurnEvidenceRequest,
+    },
     BeginCaseWitness {
         expected_instance: Incarnation,
         owner_generation: Incarnation,
@@ -162,6 +166,18 @@ pub enum Request {
     },
     CancelCaseWitness {
         run_id: WorkbenchId,
+    },
+}
+
+/// The native host alone can invoke this route on its recording stream.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum TurnEvidenceRequest {
+    Prepare {},
+    List {},
+    Call {
+        tool: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
     },
 }
 
@@ -228,6 +244,9 @@ pub enum Reply {
     },
     HostActivityAccepted {
         capture: Option<airk_core::workbench_records::Capture>,
+    },
+    TurnEvidence {
+        result: serde_json::Value,
     },
     CaseWitnessReserved {
         run_id: WorkbenchId,

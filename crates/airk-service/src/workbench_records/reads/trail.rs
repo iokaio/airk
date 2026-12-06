@@ -42,10 +42,7 @@ pub(super) fn query(
     if query.path.as_ref().is_some_and(|path| {
         !scope.roots.contains(&path.source_root_id)
             && !scope.trail_members.values().any(|member| {
-                member
-                    .roots
-                    .iter()
-                    .any(|root| root.id == path.source_root_id)
+                member.allows_path(path.source_root_id, &path.source_relative_path, true)
             })
     }) {
         anyhow::bail!("Workbench path outside admitted roots");
@@ -53,6 +50,15 @@ pub(super) fn query(
     let roots: Vec<_> = scope.roots.iter().copied().collect();
     let admitted = RecordScope::new(scope.index, roots.iter().copied());
     let current = scope.current.as_ref().filter(|live| live.id == session);
+    if scope.exact_mcp_session
+        && !snapshot.trail_has_mcp_scope(&admitted, session, scope.identity)?
+    {
+        return Ok(if query.cursor.is_some() {
+            TrailQueryResult::new(TrailQueryOutcome::Refused(ReadRefusal::CursorExpired))
+        } else {
+            TrailQueryResult::from_page(page)
+        });
+    }
     let head = snapshot.sequence_head(&admitted, session)?;
     if head.is_none() && current.is_none() {
         return Ok(if query.cursor.is_some() {
@@ -116,12 +122,15 @@ pub(super) fn query(
         test_labels_safe: false,
     };
     let mut publications = BTreeMap::new();
-    let mut check_source = |source: &airk_core::workbench_records::SourceLocator| {
+    let mut check_source = |source: &airk_core::workbench_records::SourceLocator, mcp: bool| {
         use airk_core::workbench_records::CitationRefusal;
         use airk_store::service::workbench_records::DispositionPublication;
         let member = scope
             .trail_members
             .get(&source.index_id)
+            .filter(|member| {
+                member.allows_path(source.source_root_id, &source.source_relative_path, mcp)
+            })
             .ok_or(CitationRefusal::OutOfScope)?;
         let (root, path) =
             DispositionPublication::locate(&member.backing, member.roots.iter(), source)?;
@@ -149,10 +158,42 @@ pub(super) fn query(
         }
         // Preserve unavailable positions for every filter without testing
         // a withheld path, observation kind or time against that filter.
-        let source = row.event.locator();
+        let mcp = if let Observation::McpRead(read) = &row.event {
+            Some(read)
+        } else {
+            None
+        };
+        if scope.exact_mcp_session && mcp.is_none_or(|read| read.scope_identity != scope.identity) {
+            processed = row.sequence;
+            return Ok(true);
+        }
         let project_row = row.has_foreign_evidence() || !scope.trail_members.is_empty();
-        let status = if project_row {
-            source.map(&mut check_source).transpose()
+        let status = if mcp.is_some_and(|read| {
+            read.publications.members.iter().any(|member| {
+                scope
+                    .trail_members
+                    .get(&member.index_id)
+                    .is_none_or(|admitted| {
+                        read.scope_identity != scope.identity && !admitted.fully_admitted()
+                    })
+            })
+        }) {
+            Err(airk_core::workbench_records::CitationRefusal::OutOfScope)
+        } else if project_row {
+            row.event
+                .locators()
+                .iter()
+                .try_fold(None, |aggregate, source| {
+                    let next = check_source(source, mcp.is_some())?;
+                    Ok(Some(match (aggregate, next) {
+                        (Some(SnapshotStatus::Changed), _) | (_, SnapshotStatus::Changed) => {
+                            SnapshotStatus::Changed
+                        }
+                        (Some(SnapshotStatus::CouldNotVerify), _)
+                        | (_, SnapshotStatus::CouldNotVerify) => SnapshotStatus::CouldNotVerify,
+                        _ => SnapshotStatus::Current,
+                    }))
+                })
         } else {
             Ok(None)
         };
@@ -174,9 +215,7 @@ pub(super) fn query(
             });
         } else {
             let projected = if project_row {
-                project_event_with_source(&row, &disclosure, snapshot.now_ms, |candidate| {
-                    source == Some(candidate)
-                })
+                project_event_with_source(&row, &disclosure, snapshot.now_ms, |_| true)
             } else {
                 project_event(&row, &disclosure, snapshot.now_ms)
             };

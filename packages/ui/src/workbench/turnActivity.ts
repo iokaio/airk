@@ -58,6 +58,10 @@ function describe(row:TrailEvent):string {
     case 'command_exit':return event.termination.kind==='exit'?'Command exited with code '+event.termination.code:'Command ended · '+event.termination.kind;
     case 'file_action':return {read:'Read',edit:'Edited',search:'Searched'}[event.action]+' · '+event.source.source_relative_path;
     case 'agent_statement':return 'Agent statement recorded';
+    case 'mcp_read': {
+      const files = event.citations.map(source => source.source_relative_path);
+      return 'AIRK · ' + event.tool + (files.length ? ' · ' + files.join(', ') : '');
+    }
     case 'output_assertion':return 'Output check '+event.outcome+' · '+event.output.source_relative_path;
     case 'test_receipt':return event.runner+' · '+(event.counts?event.counts.passed+' passed, '+event.counts.failed+' failed, '+event.counts.ignored+' ignored':event.completion);
     case 'gap':return 'Some activity could not be recorded';

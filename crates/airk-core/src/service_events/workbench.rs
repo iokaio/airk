@@ -398,13 +398,14 @@ impl WorkbenchTrailNotice {
         {
             return None;
         }
-        if let Some(locator) = row.event.locator()
-            && (locator.index_id != index_id
+        if row.event.locators().iter().any(|locator| {
+            locator.index_id != index_id
                 || relative_path(&locator.source_relative_path, false).is_err()
                 || locator.source_relative_path.chars().any(char::is_control)
                 || !roots.iter().any(|root| {
                     root.matches_canonical(locator.source_root_id, &locator.source_relative_path)
-                }))
+                })
+        }) || row.has_foreign_evidence()
         {
             return None;
         }
@@ -416,6 +417,7 @@ impl WorkbenchTrailNotice {
             Observation::FileAction { .. } => WorkbenchTrailObservationKind::FileAction,
             Observation::TestReceipt { .. } => WorkbenchTrailObservationKind::TestReceipt,
             Observation::Gap => WorkbenchTrailObservationKind::Gap,
+            Observation::McpRead(_) => WorkbenchTrailObservationKind::McpRead,
             Observation::CaseWitness(_) => return None,
         };
         Some(Self {
@@ -443,6 +445,7 @@ pub enum WorkbenchTrailStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkbenchTrailObservationKind {
+    McpRead,
     CommandLaunch,
     CommandExit,
     AgentStatement,

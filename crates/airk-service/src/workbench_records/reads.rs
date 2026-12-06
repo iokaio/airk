@@ -62,6 +62,7 @@ pub(crate) struct Scope {
     pub index: IndexId,
     pub roots: BTreeSet<SourceRootId>,
     pub trail_members: std::collections::BTreeMap<IndexId, TrailMember>,
+    pub exact_mcp_session: bool,
     pub current: Option<LiveSession>,
     pub list_project: Option<WorkListProject>,
 }
@@ -69,6 +70,27 @@ pub(crate) struct Scope {
 pub(crate) struct TrailMember {
     pub backing: airk_core::service::ProjectRegistration,
     pub roots: Vec<airk_core::catalog_management::CatalogSource>,
+    pub whole_roots: BTreeSet<SourceRootId>,
+    pub paths: Option<Vec<airk_core::index_catalog::ScopeAtom>>,
+}
+
+impl TrailMember {
+    fn allows_path(&self, root: SourceRootId, path: &str, mcp: bool) -> bool {
+        self.roots.iter().any(|source| source.id == root)
+            && (self.whole_roots.contains(&root)
+                || (mcp
+                    && self.paths.as_ref().is_some_and(|paths| {
+                        paths.iter().any(|atom| atom.matches_canonical(root, path))
+                    })))
+    }
+
+    fn fully_admitted(&self) -> bool {
+        !self.roots.is_empty()
+            && self
+                .roots
+                .iter()
+                .all(|root| self.whole_roots.contains(&root.id))
+    }
 }
 
 pub(crate) struct LiveSession {

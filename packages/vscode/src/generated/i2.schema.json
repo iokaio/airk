@@ -6678,6 +6678,7 @@
     },
     "WorkbenchTrailObservationKind": {
       "enum": [
+        "mcp_read",
         "command_launch",
         "command_exit",
         "agent_statement",

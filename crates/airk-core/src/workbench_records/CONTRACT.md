@@ -194,3 +194,17 @@ A saved ReviewNote with one of the four dispositions can refer to evidence from 
 A trail event’s index owns its session. For a project-admitted observation with a source or output locator, the locator identifies the evidence index and publication. The single-index validator still requires matching indexes. The project validator accepts the locator’s separately admitted index. The JSON fields, native bytes and retained v1 fixture use the same encoding.
 
 For an observed writable folder outside the project, the registry writes one ordinary host-witnessed gap with the existing `out_of_root` reason and the existing no-publication gap. Its stable event key uses the existing event-identity derivation with the session, the domain `write-folder-outside-indexed-project`, and empty producer input. The trail reader checks that specific gap and its retention before returning the outside-folder notice. The row carries no folder path.
+
+
+## Workbench MCP read witnesses
+
+Decision 78 adds trail payload airk.workbench.trail-event/3 for a service-witnessed
+MCP read. An MCP row has the existing turn and recording identities. Its
+structured body carries the tool name, argument and result digests, exact
+scope identity, catalog revision, publication vector and scoped citations.
+The service hashes the compact native JSON arguments and full returned result
+with separate versioned digest domains. Raw arguments and result bodies are
+outside the durable witness. The same Activity capture and retention rules
+govern these rows. Existing version 1 and version 2 rows keep their original
+encoding and digest domains. Version 3 is a local trail payload and is outside
+the existing portable transfer format.

@@ -7,7 +7,9 @@ use crate::contract::{
 use crate::workbench::native::{ChildJob, member};
 use airk_ipc::endpoint::{self, Listener, NativePeer, read_message_limited, write_message_limited};
 use anyhow::{Result, ensure};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
+    future::Future,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -26,7 +28,7 @@ const IO_LIMIT: Duration = Duration::from_secs(2);
 const CALL_LIMIT: Duration = Duration::from_millis(MAX_INVOKE_DEADLINE_MS + 2_000);
 
 pub(in crate::workbench) struct Call {
-    pub peer: NativePeer,
+    pub peer: Arc<NativePeer>,
     pub received_at: Instant,
     pub request: WorkbenchAgentRequestFrame,
     pub answer: oneshot::Sender<WorkbenchAgentReplyFrame>,
@@ -35,14 +37,47 @@ pub(in crate::workbench) struct Call {
 pub(in crate::workbench) struct Gate {
     pub locator: String,
     pub calls: mpsc::Receiver<Call>,
-    _shutdown: watch::Sender<()>,
+    _endpoint: ToolEndpoint,
 }
 
 impl Gate {
     pub fn bind(job: Arc<ChildJob>) -> Result<Self> {
+        let (sender, calls) = mpsc::sync_channel(1);
+        let endpoint = ToolEndpoint::bind(job, move |peer, request| {
+            let (answer, response) = oneshot::channel();
+            let queued = sender
+                .try_send(Call {
+                    peer,
+                    received_at: Instant::now(),
+                    request,
+                    answer,
+                })
+                .is_ok();
+            async move { if queued { response.await.ok() } else { None } }
+        })?;
+        Ok(Self {
+            locator: endpoint.locator.clone(),
+            calls,
+            _endpoint: endpoint,
+        })
+    }
+}
+
+pub(in crate::workbench) struct ToolEndpoint {
+    pub locator: String,
+    _shutdown: watch::Sender<()>,
+}
+
+impl ToolEndpoint {
+    pub fn bind<R, S, F, Task>(job: Arc<ChildJob>, mut handle: F) -> Result<Self>
+    where
+        R: DeserializeOwned + Send + 'static,
+        S: Serialize + Send + 'static,
+        F: FnMut(Arc<NativePeer>, R) -> Task + Send + 'static,
+        Task: Future<Output = Option<S>> + Send,
+    {
         let (address, _directory) = address()?;
         let locator = format!("{}:{}:{address}", std::process::id(), creation_time()?);
-        let (sender, calls) = mpsc::sync_channel(1);
         let (shutdown, mut stopped) = watch::channel(());
         let (ready, ready_rx) = mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -71,20 +106,11 @@ impl Gate {
                         if !member(&job, &peer) {
                             continue;
                         }
-                        let received_at = Instant::now();
-                        let (answer, response) = oneshot::channel();
-                        if sender
-                            .try_send(Call {
-                                peer,
-                                received_at,
-                                request,
-                                answer,
-                            })
-                            .is_err()
+                        let peer = Arc::new(peer);
+                        if let Ok(Some(reply)) =
+                            tokio::time::timeout(CALL_LIMIT, handle(peer.clone(), request)).await
+                            && member(&job, &peer)
                         {
-                            continue;
-                        }
-                        if let Ok(Ok(reply)) = tokio::time::timeout(CALL_LIMIT, response).await {
                             let _ =
                                 write_message_limited(&mut stream, &reply, IO_LIMIT, WIRE_LIMIT)
                                     .await;
@@ -103,7 +129,6 @@ impl Gate {
         ready_rx.recv_timeout(IO_LIMIT)?;
         Ok(Self {
             locator,
-            calls,
             _shutdown: shutdown,
         })
     }
@@ -196,7 +221,7 @@ fn valid_address(address: &str) -> bool {
     }
 }
 
-pub(super) fn runtime() -> Result<tokio::runtime::Runtime> {
+pub(in crate::workbench) fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
@@ -213,6 +238,19 @@ pub(super) fn invoke(
     locator: &str,
     request: &WorkbenchAgentRequestFrame,
 ) -> Result<WorkbenchAgentReplyFrame> {
+    let reply: WorkbenchAgentReplyFrame = invoke_tool(runtime, locator, request)?;
+    ensure!(
+        reply.id == request.id && reply.protocol == request.protocol,
+        "Workbench child reply binding mismatch"
+    );
+    Ok(reply)
+}
+
+pub(in crate::workbench) fn invoke_tool<R: Serialize, S: DeserializeOwned>(
+    runtime: &tokio::runtime::Runtime,
+    locator: &str,
+    request: &R,
+) -> Result<S> {
     let mut parts = locator.splitn(3, ':');
     let pid: u32 = parts.next().unwrap_or_default().parse()?;
     let created: u64 = parts.next().unwrap_or_default().parse()?;
@@ -229,14 +267,10 @@ pub(super) fn invoke(
             "Workbench host proof unavailable"
         );
         write_message_limited(&mut stream, request, IO_LIMIT, MAX_REQUEST_FRAME_BYTES).await?;
-        let reply: WorkbenchAgentReplyFrame =
-            read_message_limited(&mut stream, CALL_LIMIT, WIRE_LIMIT)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Workbench child authority ended"))?;
-        ensure!(
-            peer.is_live() && reply.id == request.id && reply.protocol == request.protocol,
-            "Workbench child reply binding mismatch"
-        );
+        let reply = read_message_limited(&mut stream, CALL_LIMIT, WIRE_LIMIT)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Workbench child authority ended"))?;
+        ensure!(peer.is_live(), "Workbench host proof expired");
         Ok(reply)
     })
 }

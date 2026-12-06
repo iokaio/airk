@@ -4475,3 +4475,83 @@ Security review covers Windows environment inheritance and the console's
 exact-session text disclosure. The next action is independent review, then
 requalification with a matched disposable installation and an exact
 recording ID in the reload harness. No paid requests ran.
+
+
+### 6 December 2026 — Decision 78 turn-scoped MCP
+
+The worker used prep/turn-scoped-mcp at integration base
+220f17474c9e6ca26bfcbcb0906f19e1e5563ea2, then replayed the earlier Windows
+environment and Trail fix as 9882fbe6c. The effective process, interactive
+Explorer and default owner matched TYAI\tdotn and SID
+S-1-5-21-3678370870-3858642417-826968105-1002. AIRK MCP tools were
+unavailable to the worker. Source and retained receipts supplied the context.
+
+The Workbench host sends the guarded vendor one private stdio descriptor.
+The host proves membership in the exact process leaf and uses the retained
+recording registration for reads. The service fences the catalog and startup
+publications, calls the canonical read, and commits a version-3 trail witness
+before release. Child bridges share the parent turn's native recording
+registration. Stop and owner loss close the process endpoint. Explicit Trail
+reopening continues to use the current W4 grant and the saved recording ID.
+
+The installed Copilot receipts show a guarded launch, process exit 1 and no
+typed ACP startup refusal. The host previously discarded ACP stderr and mapped
+early EOF to generic failure. The private profile probe initialized Copilot
+1.0.121 with the recorded launch flags and both environment variants. Its
+session/new request returned ACP error -32000 (Authentication required) and
+the process exited 0 when stdin closed. The adapter now gives distinct typed
+startup and sign-in refusals. The installed exit 1 trigger remains unverified.
+No model prompt ran in these probes.
+
+The new wiring uses Claude's explicit strict server, Codex's process-local
+server table and the ACP stdio descriptor for Copilot. Grok and Antigravity
+share the descriptor. Decision 79 qualification stays with its assigned seat.
+The Help-only verifier retains its release-document SDK boundary and uses
+the evidence registration to record its one allowed tool.
+A file- or subtree-scoped grant can start the private route with no whole
+roots. The service checks citation paths against the admitted memberships.
+The exact retained trail can show the tool witnesses under that same scope.
+Ordinary trail observations keep the existing whole-index disclosure rule.
+
+The raw receipts are under `temp/turn-scoped-mcp`. Copilot's isolated
+`copilot/session-probe.log` has SHA-256
+`789922a2671ed1582bbb36bb8539f742f9a2cce70420e707d3252041c47743f1`.
+The probe used Copilot 1.0.121, executable SHA-256
+`30fadcc84d79b058729ce10f6fad55216f35189fc0cfbf946e6b2001a3ea9d19`.
+The installed receipts came from the section 6A.2 suite and its later
+Copilot-only attempt. Both capture roots are retained with the suite.
+
+The Windows lane used the existing C: `target`, offline locked Cargo,
+`CARGO_INCREMENTAL=1`, Nextest profile `ci` and no retries. The first
+final service run measured 193,478,832,128 bytes free at launch, reserved
+15,032,385,536 bytes and ended at 193,102,712,832 bytes. The coordinator's
+floor was 161,061,273,600 bytes. The worker monitored C: during the builds.
+The table names the exact-command logs and includes build and test elapsed
+time. Cargo HTML timings are under `target/cargo-timings`.
+
+| Receipt | Verified scope | Result |
+| --- | --- | --- |
+| `clippy-scope-reviewed.log` | Scoped warnings-denied Clippy for ctl, service, core, store and MCP with the I4 fixture compiled | Passed in 23.294 s |
+| `service-scope-reviewed.log` | Service recording, binding, admission and retained reads | 37 passed, 1,081 filtered, 82.567 s |
+| `console-adapters-scope-reviewed.log` | Console chat, bridge, native child peer proof, Codex, Claude, ACP, Help and child routes | 73 passed, 329 filtered, 21.654 s |
+| `store-scope-reviewed.log` | Workbench storage, retention and transfer | 31 passed, 820 filtered, 71.670 s |
+| `core-records.log` | Retained v1 and v2 byte vectors, v3 MCP witness and canonical read vectors | 13 passed, none filtered, 21.578 s |
+| `repo-and-ui-final.log` | Repository and Help projection checks, shared Workbench activity view | 15 UI tests passed and 367 Help mappings checked |
+| `projections.log` | Rust Help and schema emitters, Python I2, I3 and Workbench read types, Node Help manifest | Passed |
+| `repository-and-types.log` | VS Code and Admin TypeScript `--noEmit` | Both passed. The initial self-spawn roster failure was corrected and rechecked in `repo-and-ui-final.log`. |
+
+After tightening the Trail path filter, `clippy-final-path-scope.log`
+passed warnings-denied service Clippy in 73.211 s and
+`service-final-path-scope.log` recorded 37 passed, 1,081 filtered in
+22.677 s. The last service build started with 190,978,416,640 bytes free on
+C:, reserved 15,032,385,536 bytes, and ended at 191,001,997,312 bytes.
+The owner audit verified 16,793 touched target paths, 335 scratch paths
+and the changed Cargo cache file. It found zero foreign owners or reparse
+points. The warm C: target was kept. Shell approval policy denied cleanup of
+the disposable Copilot profile under the private receipt root. The profile
+and probe transcript remain there.
+
+Copilot security review covers adapter configuration, process-leaf proof,
+scope and publication binding, revocation, and durable citation disclosure.
+The installed AIRK and normal vendor profiles were outside the test lane.
+A disposable installed section 6A.2 journey remains pending after review.

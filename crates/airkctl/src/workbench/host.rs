@@ -3,7 +3,7 @@ use super::{
     acp,
     claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
-    codex,
+    codex, evidence_mcp,
     preview::{self, Previews},
     protocol::{
         Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
@@ -1315,6 +1315,32 @@ impl<'a> Host<'a> {
             Err(refusal) => Err(*refusal),
         };
         turn.registered_recording = matches!(turn.recorded, Ok(Some(_)));
+        if turn
+            .prepared
+            .as_ref()
+            .is_some_and(|launch| launch.require_account)
+        {
+            let route = self
+                .recorder()
+                .zip(turn.recorded.as_ref().ok().and_then(Option::as_ref))
+                .and_then(|(recorder, recorded)| {
+                    recorder.evidence(recorded, &turn.snapshot.receipt)
+                });
+            if let Some(route) = route.filter(|route| route.prepare()) {
+                if let Some(help) = &mut turn.help {
+                    help.configure_evidence(route.clone());
+                }
+                turn.evidence = Some(route);
+            } else {
+                if let Some((recorder, recorded)) = self
+                    .recorder()
+                    .zip(turn.recorded.as_ref().ok().and_then(Option::as_ref))
+                {
+                    recorder.close(recorded);
+                }
+                return Err(evidence_mcp::UNAVAILABLE);
+            }
+        }
         if turn.snapshot.receipt.allow_subagents {
             let policy = turn
                 .recorded
@@ -1447,6 +1473,7 @@ struct Turn {
     snapshot: TurnSnapshot,
     prepared: Option<Launch>,
     help: Option<help_chat::Session>,
+    evidence: Option<recording::EvidenceRelay>,
     recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
     registered_recording: bool,
     link: Option<Link>,
@@ -1529,6 +1556,7 @@ impl Turn {
             interrupt_deadline: None,
             prepared: Some(prepared.launch),
             help: None,
+            evidence: None,
             recorded: Ok(None),
             registered_recording: false,
             link: None,
@@ -1696,11 +1724,20 @@ impl Turn {
         if self.help.is_some() {
             Link::spawn_help(launch, help_chat::arguments())
         } else if let Some(children) = &self.children {
-            children.spawn_coordinator(launch, mode, history)
-        } else if let Some((outer, leaf)) = &self.child_job {
-            Link::spawn_in(launch, mode, history, Some((outer, leaf.clone())), None)
+            children.spawn_coordinator(launch, mode, history, self.evidence.clone())
         } else {
-            Link::spawn(launch, mode, history)
+            let containment = self
+                .child_job
+                .as_ref()
+                .map(|(outer, leaf)| (outer.as_ref(), leaf.clone()));
+            Link::spawn_in(
+                launch,
+                mode,
+                history,
+                containment,
+                None,
+                self.evidence.clone(),
+            )
         }
     }
 
@@ -1713,7 +1750,8 @@ impl Turn {
                     if let Ok(Some(recorded)) = &mut self.recorded {
                         recorded.process_launched();
                     }
-                    let initialize = if self.acp.is_some() {
+                    let initialize = if let Some(acp) = &mut self.acp {
+                        acp.configure_evidence(link.acp_evidence().cloned());
                         acp::initialize()
                     } else if self.codex.is_some() {
                         codex::initialize()
@@ -1734,6 +1772,9 @@ impl Turn {
                 }
                 Err(_) if self.help.is_some() => {
                     self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes)
+                }
+                Err(_) if self.acp.is_some() => {
+                    self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes)
                 }
                 Err(_) => self.lost(now, outcomes),
             }
@@ -1782,6 +1823,9 @@ impl Turn {
                         self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
                     }
                     Event::Closed if self.codex_starting() => self.codex_stdout_closed = true,
+                    Event::Closed if self.acp.is_some() && !self.fenced => {
+                        self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes);
+                    }
                     Event::Closed => self.lost(now, outcomes),
                 }
                 if self.drain_deadline.is_some() {
@@ -2103,7 +2147,10 @@ impl Turn {
             }
             acp::Update::SignInRequired(hint) if !self.fenced => {
                 self.event(json!({"kind":"output","text":hint}));
-                self.lost(now, outcomes);
+                self.refuse_startup(super::auth::NOT_SIGNED_IN, now, outcomes);
+            }
+            acp::Update::Lost if !self.fenced => {
+                self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes);
             }
             acp::Update::Finished { failed } if self.fenced => {
                 self.acknowledge();
@@ -2454,7 +2501,19 @@ impl Turn {
         self.begin_drain(now, outcomes);
     }
 
+    fn revoke_evidence(&mut self) {
+        if self.child_job.is_none()
+            && let Some(evidence) = &self.evidence
+        {
+            evidence.revoke();
+        }
+        if let Some(link) = &mut self.link {
+            link.revoke_evidence();
+        }
+    }
+
     fn stop(&mut self, now: Instant, owner_lost: bool, outcomes: &mut Vec<Value>) {
+        self.revoke_evidence();
         if !self.active() {
             return;
         }
@@ -2512,6 +2571,7 @@ impl Turn {
     }
 
     fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        self.revoke_evidence();
         self.retire_permissions(outcomes);
         self.interrupt_deadline = None;
         self.prepared = None;

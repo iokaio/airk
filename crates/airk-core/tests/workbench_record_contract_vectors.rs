@@ -167,3 +167,50 @@ fn case_witness_v2_encoding_and_run_commitments() {
     changed["witness"]["kind"] = serde_json::json!("typed_receipt");
     assert!(TrailEvent::decode(&serde_json::to_vec(&changed).unwrap()).is_err());
 }
+
+#[test]
+fn mcp_v3_requires_its_typed_witness_and_preserves_the_exact_citation() {
+    use airk_core::{
+        evidence::RevisionEnvelope,
+        identity::{Incarnation, RevisionToken, Sha256Digest},
+        workbench_records::{MCP_TRAIL_SCHEMA, Observation},
+    };
+    let mut row: Value = serde_json::from_str(TRAIL.lines().next().unwrap()).unwrap();
+    let revision = RevisionToken {
+        incarnation: Incarnation::from_bytes([4; 16]),
+        generation: 6,
+        revision: Sha256Digest::from_bytes([9; 32]),
+    };
+    let index = row["index_id"].clone();
+    row["schema"] = json!(MCP_TRAIL_SCHEMA);
+    row["witness"]["kind"] = json!("workbench_host");
+    row["witness"]["client"] = json!("codex");
+    row["witness"]["observation_id"] = json!("000000000000000000000000000000ff");
+    row["status"] = json!("observed");
+    row["publication"] = json!(revision);
+    row["event"] = json!({
+        "kind":"mcp_read", "tool":"find_code",
+        "arguments_sha256":"12".repeat(32), "scope_identity":"34".repeat(32),
+        "catalog_revision":17,
+        "publications":{"authority":"45".repeat(32),"observed_from_unix_ms":7,
+            "observed_to_unix_ms":8,"members":[{"index_id":index,"state":"published",
+                "publication":RevisionEnvelope::new("fixture".into(),revision)}]},
+        "result_sha256":"56".repeat(32),
+        "citations":[{"index_id":index,"source_root_id":"src_22222222222222222222222222222222",
+            "publication":revision,"source_relative_path":"payout.py",
+            "content_sha256":null,"lines":{"first":3,"last":5}}]
+    });
+    let durable = TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).unwrap();
+    assert_eq!(durable.schema(), MCP_TRAIL_SCHEMA);
+    let Observation::McpRead(read) = durable.event else {
+        panic!("expected MCP witness")
+    };
+    assert_eq!(read.tool, "find_code");
+    assert_eq!(read.citations[0].source_relative_path, "payout.py");
+    assert_eq!(read.citations[0].lines.unwrap().first, 3);
+    row["schema"] = json!(TRAIL_SCHEMA);
+    assert!(TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).is_err());
+    row["schema"] = json!(MCP_TRAIL_SCHEMA);
+    row["event"]["tool"] = json!("search");
+    assert!(TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).is_err());
+}

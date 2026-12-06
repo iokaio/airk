@@ -67,6 +67,7 @@ pub enum EventKind {
     FileAction,
     TestReceipt,
     CaseWitness,
+    McpRead,
     Gap,
 }
 
@@ -80,6 +81,7 @@ impl From<&Observation> for EventKind {
             Observation::FileAction { .. } => Self::FileAction,
             Observation::TestReceipt { .. } => Self::TestReceipt,
             Observation::CaseWitness(_) => Self::CaseWitness,
+            Observation::McpRead(_) => Self::McpRead,
             Observation::Gap => Self::Gap,
         }
     }
@@ -183,7 +185,7 @@ impl TrailQuery {
                 .as_ref()
                 .is_none_or(|kinds| kinds.contains(&EventKind::from(&event.event)))
             && self.path.as_ref().is_none_or(|path| {
-                event.event.locator().is_some_and(|locator| {
+                event.event.locators().iter().any(|locator| {
                     locator.source_root_id == path.source_root_id
                         && locator.source_relative_path == path.source_relative_path
                 })

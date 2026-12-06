@@ -378,16 +378,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 scope.index == input.index_id,
                 "foreign Workbench trail scope"
             );
-            let mut evidence_index = scope.index;
-            if let Some(location) = input.event.locator() {
-                check(location)?;
-                evidence_index = location.index_id;
-            }
+            input.event.locators().iter().try_for_each(&check)?;
+            let evidence_index = input
+                .event
+                .locator()
+                .map_or(scope.index, |location| location.index_id);
             input.validate_evidence(capture, evidence_index)?;
             if let Some(original) = rows::project_event(db, scope.index, input.id)? {
-                if let Some(location) = original.event.locator() {
-                    check(location)?;
-                }
+                original.event.locators().iter().try_for_each(&check)?;
                 ensure!(
                     original.matches_evidence_retry(input, capture, evidence_index)?,
                     "Workbench event ID conflict"

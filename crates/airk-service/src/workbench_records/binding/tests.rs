@@ -818,6 +818,7 @@ fn host_activity_append_and_direct_sessions_finish_in_catalog_order() -> Result<
             current: None,
             list_project: None,
             trail_members: Default::default(),
+            exact_mcp_session: false,
         };
         let selection = &fixture.selection;
         let root = fixture.root.path();
