@@ -42,6 +42,7 @@ pub(super) fn scoring_requested(settings: &SettingsDocument) -> bool {
 }
 
 /// The owner's GPU scoring switch. It is on unless the owner turns it off.
+#[cfg(feature = "local-inference")]
 pub(super) fn gpu_enabled() -> bool {
     store().is_none_or(|store| gpu_setting(&store.document("")))
 }
