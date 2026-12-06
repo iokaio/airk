@@ -91,7 +91,8 @@ def cargo_binary(name, profile, features, package="airk-cli", environment=None):
 
 
 PAIR_FEATURES = "airk-cli/local-inference"
-CUDA_PAIR_FEATURES = "airk-cli/gpu-cuda"
+# gpu-cuda carries the protected CUDA loader; gte-cuda builds the Workbench scorer's GPU route.
+CUDA_PAIR_FEATURES = "airk-cli/gpu-cuda,airk-cli/gte-cuda"
 CUDA_TARGET = "x86_64-pc-windows-msvc"
 CUDA_STATIC_KEYS = {"LIBONNXRUNTIME_NO_PKG_CONFIG", "ORT_SKIP_DOWNLOAD", "ORT_PREFER_DYNAMIC_LINK",
                     "ORT_LIB_LOCATION", "ORT_LIB_PROFILE"}

@@ -1074,8 +1074,11 @@ class GpuShippingRuntimeBuildTests(unittest.TestCase):
                 builder.main()
                 prepare.assert_called_once_with(root / "environment.json", "5" * 64,
                     root / "projection.json", "3" * 64, root / "execution.json", "4" * 64)
-                cargo.assert_called_once_with("debug", features="airk-cli/gpu-cuda", environment=child)
-                tree.assert_called_once_with(unified=True, features="airk-cli/gpu-cuda", environment=child)
+                # The CUDA pair carries both the protected loader and the gte scorer GPU route.
+                cargo.assert_called_once_with("debug", features="airk-cli/gpu-cuda,airk-cli/gte-cuda",
+                                              environment=child)
+                tree.assert_called_once_with(unified=True, features="airk-cli/gpu-cuda,airk-cli/gte-cuda",
+                                             environment=child)
                 self.assertIs(qualify.call_args.kwargs["cuda"], cuda)
                 self.assertEqual((root / "output/airk.exe").read_bytes(), (root / "airk.exe").read_bytes())
 
