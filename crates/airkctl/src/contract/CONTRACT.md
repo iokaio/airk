@@ -15,7 +15,7 @@ extension, scripts and users (split plan §4.2; draft in
 
 The Windows integration client built with both debug assertions and
 `test-support` accepts `--test-browser-entry` before `open --page overview` or
-`workbench --web`, with stdout attached to a pipe. It delivers the
+`workbench --web` (optionally with a catalog `--project`), with stdout attached to a pipe. It delivers the
 existing one-time browser launch there after normal native admission.
 The Workbench helper retains its normal lifetime. Consumers keep the
 launch URL in memory and exclude it from diagnostics and receipts.

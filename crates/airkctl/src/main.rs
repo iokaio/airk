@@ -67,7 +67,12 @@ fn fixture_arguments(
         return Ok(arguments);
     }
     let command = &arguments[2..];
-    let allowed = command == ["open", "--page", "overview"] || command == ["workbench", "--web"];
+    let workbench_project = matches!(command, [command, web, project, id]
+        if command == "workbench" && web == "--web" && project == "--project"
+            && id.to_str().is_some_and(|value| value.parse::<airk_core::index_catalog::QueryProjectId>().is_ok()));
+    let allowed = command == ["open", "--page", "overview"]
+        || command == ["workbench", "--web"]
+        || workbench_project;
     if !allowed || !airkctl::admin::enable_fixture_browser_entry() {
         eprintln!("Browser fixture entry requires a supported open command and piped stdout.");
         return Err(ExitCode::from(2));
