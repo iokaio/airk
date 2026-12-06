@@ -35,7 +35,7 @@ test('browser diagnostics retain same-origin refusals and strip entry URLs', () 
   page.emit('requestfailed', request(origin+'/admin/api/v1/call/service.health'));
   page.emit('console', {type:()=> 'error', text:()=>entry, location:()=>({url:entry})});
   page.emit('pageerror',new Error(entry));
-  assert.equal(data.failed.length,1);
+  assert.equal(data.failed.length,2);
   assert.deepEqual(data.console.map(row=>row.type),['error','pageerror']);
   assert.ok(!JSON.stringify(data).includes(proof));
 });

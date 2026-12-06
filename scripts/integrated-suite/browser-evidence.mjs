@@ -6,11 +6,13 @@ import { publicUrl, withoutEntry } from './browser-signin.mjs';
 export const viewports = [[1440, 900], [390, 844]];
 const themes = ['light', 'dark'];
 
-export function watchPage(page, origin) {
+export function watchPage(page, origin, expectedDenials = []) {
   const console = [], failed = [];
-  const allowed = url => URL.parse(url)?.origin === origin && !url.includes('/admin/enter?');
+  const allowed = url => URL.parse(url)?.origin === origin;
+  const denied = url => allowed(url) && expectedDenials.includes(URL.parse(url).pathname);
   page.on('console', message => console.push({
     type: message.type(), text: withoutEntry(message.text()), location: publicUrl(message.location().url),
+    expected: denied(message.location().url) && /^Failed to load resource:.*status of 401 \(Unauthorized\)$/.test(message.text()),
   }));
   page.on('pageerror', error => console.push({ type: 'pageerror', text: withoutEntry(error.message) }));
   page.on('requestfailed', request => {
@@ -18,7 +20,9 @@ export function watchPage(page, origin) {
   });
   page.on('response', response => {
     if (response.status() >= 400 && allowed(response.url())) {
-      failed.push({ method: response.request().method(), url: publicUrl(response.url()), status: response.status() });
+      const method = response.request().method();
+      failed.push({ method, url: publicUrl(response.url()), status: response.status(),
+        expected: method === 'GET' && response.status() === 401 && response.request().isNavigationRequest() && denied(response.url()) });
     }
   });
   return { console, failed };
@@ -108,8 +112,8 @@ export function evidence(page, monitor, directory, paths, problems) {
     async finish(name) {
       await put(name + '-console.json', JSON.stringify(monitor.console, null, 2));
       await put(name + '-failed-requests.json', JSON.stringify(monitor.failed, null, 2));
-      if (monitor.console.some(event => ['error', 'pageerror'].includes(event.type))) problems.push('Browser console error');
-      if (monitor.failed.length) problems.push('Same-origin request failed');
+      if (monitor.console.some(event => !event.expected && ['error', 'pageerror'].includes(event.type))) problems.push('Browser console error');
+      if (monitor.failed.some(event => !event.expected)) problems.push('Same-origin request failed');
     },
   };
 }

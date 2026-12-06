@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { body, catalogRows, exact, MissingInput, visit } from './browser-common.mjs';
-import { withScoring } from './browser-admin.mjs';
+import { body, catalogRows, exact, HarnessFailure, MissingInput, visit, withScoring } from './browser-common.mjs';
 
 const rolePrompts = {
   Architect: 'What owns the Matrix consumer pin, and which boundary should a proposed audit view read?',
@@ -58,8 +57,8 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
   return {packet: original, selection: sent.selection};
 }
 
-async function cite(c, query, suffix) {
-  await search(c, query, {suffix, compare:false});
+async function cite(c, query, suffix, runQuery = true) {
+  if (runQuery) await search(c, query, {suffix, compare:false});
   const {page} = c;
   const openers = page.locator('[data-help-action=open-citation]:visible');
   await openers.first().click();
@@ -74,13 +73,15 @@ async function cite(c, query, suffix) {
 }
 
 async function agentProcesses(c, name) {
-  const command = "Get-Process -Name claude,codex,copilot,grok,agy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | ConvertTo-Json -AsArray";
-  const result = await c.run(c.input.pwsh, ['-NoProfile','-NonInteractive','-Command',command]);
-  assert.equal(result.code, 0);
+  const command = "$ids = @(Get-Process -Name claude,codex,copilot,grok,agy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id); ConvertTo-Json -InputObject $ids -Compress";
+  const result = await c.run(c.input.pwsh, ['-NoProfile','-NonInteractive','-Command',command], {name:name + '-read'});
+  if (result.code !== 0) throw new HarnessFailure('Could not observe local agent process IDs');
   const ids = result.stdout.trim() ? JSON.parse(result.stdout) : [];
   await c.record(name, ids);
   return ids;
 }
+
+export {search as searchWorkbench, cite as citeWorkbench};
 
 export const workbenchCases = {
   '6.1': async c => {

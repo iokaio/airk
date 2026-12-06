@@ -25,10 +25,12 @@ export function withoutEntry(value) {
   return safe;
 }
 
-export async function mintBrowserEntry({ signInAirk, origin, cwd }, kind) {
+export async function mintBrowserEntry({ signInAirk, origin, cwd, project }, kind) {
   if (!signInAirk) throw Error('A Windows debug test-support client is required for browser sign-in');
   if (kind !== 'admin' && kind !== 'workbench') throw Error('Unknown browser entry kind');
-  const args = kind === 'admin' ? ['open', '--page', 'overview'] : ['workbench', '--web'];
+  if (project && !/^prj_[a-f0-9]{32}$/.test(project)) throw Error('Invalid Workbench fixture project');
+  const args = kind === 'admin' ? ['open', '--page', 'overview'] :
+    ['workbench', '--web', ...(project ? ['--project', project] : [])];
   const child = spawn(signInAirk, ['--test-browser-entry', ...args], {
     cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
   });
@@ -58,10 +60,11 @@ export async function mintBrowserEntry({ signInAirk, origin, cwd }, kind) {
   }
 }
 
-export async function navigateEntry(page, entry, origin) {
+export async function navigateEntry(page, entry, origin, expectedStatus) {
   if (!isEntry(entry, origin)) throw Error('Invalid AIRK browser entry');
   try {
-    await page.goto(entry, { waitUntil: 'domcontentloaded' });
+    const response = await page.goto(entry, { waitUntil: 'domcontentloaded' });
+    if (expectedStatus && response?.status() !== expectedStatus) throw Error('Unexpected entry response status');
     if (page.url() === entry) {
       await page.evaluate(() => history.replaceState(history.state, '', '/admin/enter'));
     }

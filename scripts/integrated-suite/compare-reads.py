@@ -179,7 +179,8 @@ def check_parity(argv):
     saved = load(admin)
     endpoint = read_endpoint(control)
     validate_native_identity(endpoint, load(health)["observation"])
-    scope = scope_value(index_ids=[saved["index_id"]])
+    scope = (scope_value(index_set_ids=[saved["project_id"]]) if saved.get("project_id")
+             else scope_value(index_ids=[saved["index_id"]]))
     client = McpClient(endpoint, control, timeout=25, scope=scope)
     try:
         initialize = {

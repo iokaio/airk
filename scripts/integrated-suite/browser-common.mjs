@@ -85,15 +85,32 @@ export function caseIO(input, receipt) {
   return {directory, paths, action, record, cli, run, compare};
 }
 
-export function i3(page, operation, request) {
-  return page.evaluate(async ({operation, request}) => {
-    const response = await fetch('/admin/api/v1/call/' + operation, {
+export async function withScoring(c, action) {
+  const original = await c.cli(['scoring', 'status'], {name: 'original-scoring'});
+  assert.equal(typeof original.search_enabled, 'boolean');
+  try {
+    if (!original.search_enabled) await c.cli(['scoring', 'on']);
+    return await action();
+  } finally {
+    if (!original.search_enabled) {
+      await c.restore(async () => {
+        await c.cli(['scoring', 'off']);
+        assert.equal((await c.cli(['scoring', 'status'])).search_enabled, false);
+      });
+    }
+  }
+}
+
+export function i3(page, operation, request, project) {
+  return page.evaluate(async ({operation, request, project}) => {
+    const prefix = project ? '/admin/api/v1/spaces/' + project + '/call/' : '/admin/api/v1/call/';
+    const response = await fetch(prefix + operation, {
       method: 'POST', credentials: 'same-origin', redirect: 'error',
       headers: {'Content-Type': 'application/json', 'X-AIRK-Request': '1'},
       body: JSON.stringify(request), signal: AbortSignal.timeout(25000),
     });
     return {status: response.status, body: await response.json()};
-  }, { operation, request });
+  }, { operation, request, project });
 }
 
 export function exact(page, role, name) {

@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "ui-review"))
-from console import wait_for  # noqa: E402
+import win32con
+from console import key, wait_for  # noqa: E402
 from console_boards import Journey, save  # noqa: E402
 from console_theme import capture_width  # noqa: E402
 
@@ -30,6 +31,12 @@ def observe(client, source, directory, width, theme, query):
         save(frame, width, directory, "initial")
         if not re.search(r"munarium", frame, re.IGNORECASE):
             raise AssertionError("The console did not show munarium")
+        if "Select a project" in frame:
+            key(win32con.VK_RETURN)
+        project = wait_for(child, width, "Intended write folder")
+        if "munarium" not in project.casefold():
+            raise AssertionError("The selected project's rail did not show munarium")
+        save(project, width, directory, "project")
         view = run.command("/search " + query, "Search", heading="Search")
         save(view, width, directory, "search")
         results = [row for row in run.documents()

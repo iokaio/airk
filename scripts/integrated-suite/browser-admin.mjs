@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { body, catalogRows, exact, i3, MissingInput, poll, visit } from './browser-common.mjs';
+import { body, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
+import { searchWorkbench, citeWorkbench } from './browser-workbench.mjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
 
 const admin = name => '/admin/spaces/service/manage/' + name;
@@ -38,45 +39,22 @@ async function review(c, name, root, dataRoot) {
   const { page } = c;
   await open(c, 'index-library');
   await button(page, 'Create an index').click();
-  await field(page, 'Primary root').fill(root);
+  await page.getByLabel(/^Primary root\b/).fill(root);
   await field(page, 'Name').fill(name);
   await field(page, 'Collection').fill(name);
   if (dataRoot) await field(page, 'Data root').fill(dataRoot);
-  const response = page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_draft'));
-  await button(page, 'Review setup').click();
-  return (await response).json();
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_draft')),
+    button(page, 'Review setup').click(),
+  ]);
+  return response.json();
 }
 
-async function scope(c) {
+async function munariumProject(c) {
   const projects = await c.cli(['library', 'list', '--kind', 'projects', '--all']);
-  const found = catalogRows(projects, 'project').find(row => row.name === 'munarium');
-  if (!found) throw new MissingInput('The installed catalog has no munarium index set');
-  const {page} = c;
-  await page.getByRole('group', {name:'Named index sets'}).getByRole('checkbox', {name:/^munarium(?:$| ·)/i}).check();
-  await page.getByRole('group', {name:'Indexes in these sets'}).getByRole('checkbox', {name:/^munarium(?:$| ·)/i}).check();
-  await button(page, 'Use selected sources').click();
-  await show(page, /Applied scope:/);
-  return found;
-}
-
-function searchEnvelope(result) {
-  return result.status === 'tool_result' ? result.result : result;
-}
-
-export async function withScoring(c, action) {
-  const original = await c.cli(['scoring', 'status'], {name: 'original-scoring'});
-  assert.equal(typeof original.search_enabled, 'boolean');
-  try {
-    if (!original.search_enabled) await c.cli(['scoring', 'on']);
-    return await action();
-  } finally {
-    if (!original.search_enabled) {
-      await c.restore(async () => {
-        await c.cli(['scoring', 'off']);
-        assert.equal((await c.cli(['scoring', 'status'])).search_enabled, false);
-      });
-    }
-  }
+  const project = catalogRows(projects, 'project').find(row => row.name === 'munarium');
+  if (!project) throw new MissingInput('The installed catalog has no munarium index set');
+  return project;
 }
 
 export const adminCases = {
@@ -89,7 +67,8 @@ export const adminCases = {
     const {page} = c;
     for (const name of ['overview', 'service', 'storage', 'logs', 'recovery']) {
       await open(c, name);
-      if (name === 'overview' || name === 'service') await show(page, version.version);
+      if (name === 'overview') await show(page, version.version);
+      if (name === 'service') await show(page, /Concurrent evidence requests/i);
       if (name === 'storage') await show(page, inventory.inventory.locations[0].path);
       if (name === 'logs') {
         const load = page.getByRole('button', {name: /load.*logs/i}).first();
@@ -198,23 +177,17 @@ export const adminCases = {
     }
   },
   '5.4': c => withScoring(c, async () => {
+    const project = await munariumProject(c);
+    await open(c, 'search');
+    await c.page.getByRole('link', {name:/Choose a project space to search/}).waitFor();
+    await c.capture('admin-search-entry');
+    const path = '/admin/spaces/' + project.id + '/manage/search';
+    c.action({page:path});
+    await visit(c.page,c.origin,path);
     for (const query of c.queries) {
-      await open(c, 'search');
-      const project = await scope(c);
-      await field(c.page, 'Query').fill(query.query);
-      await field(c.page, 'Retrieval mode').selectOption('lexical');
-      await field(c.page, 'Result limit').fill('10');
-      await button(c.page, 'Search').click();
-      const original = c.page.locator('details', {has: c.page.getByText('Complete original native response', {exact:true})}).locator('pre');
-      await original.waitFor({state:'attached'});
-      const observed = searchEnvelope(JSON.parse(await original.textContent()));
-      const wanted = await c.cli(['search', query.query, '--project', project.id, '--index', 'munarium', '--mode', 'lexical', '--limit', '10']);
-      await c.capture('search-' + query.id);
-      await c.compare('citations', await c.record(query.id + '-cli', wanted), await c.record(query.id + '-admin', observed));
+      await searchWorkbench(c, query);
       await button(c.page, 'Show ordinary order').waitFor();
-      await c.page.getByRole('button', {name:/open (?:source|citation|location)/i}).first().click();
-      await show(c.page, /matrix_pin\.py|matrix-switch-receipts\.md/i);
-      await c.capture('citation-' + query.id);
+      await citeWorkbench(c,query,query.id,false);
     }
   }),
   '5.5': async c => {
@@ -248,7 +221,7 @@ export const adminCases = {
       await field(guides, 'Search complete guides').fill(topic);
       await guides.getByRole('status').filter({hasText:/[1-9]\d* matching guide/i}).waitFor();
       await guides.locator('details li button').filter({hasText:new RegExp(topic,'i')}).first().click();
-      await guides.locator('article h3').waitFor();
+      await guides.locator('article > h3').first().waitFor();
       assert.match(await guides.locator('article').innerText(), /Bundled \d+\.\d+\.\d+/);
       await c.capture('help-' + topic);
       await button(guides, 'Back to guides').click();
@@ -300,17 +273,18 @@ export const adminCases = {
       assert.doesNotMatch(visible, /munarium|index library|inventory|recorded activity/i);
       await c.captureOn(page, name);
     };
-    const page = await c.newPage();
-    await visit(page, c.origin, adminOverview);
+    const page = await c.newPage([adminOverview, '/admin/enter']);
+    const unsigned = await page.goto(c.origin + adminOverview, {waitUntil:'domcontentloaded'});
+    assert.equal(unsigned.status(), 401);
     await assertLocked(page, 'unsigned');
     const expired = await c.mint('admin');
     const used = await c.mint('admin');
     await navigateEntry(c.page, used.entry, c.origin);
     assert.equal(new URL(c.page.url()).pathname, adminOverview);
-    await navigateEntry(page, used.entry, c.origin);
+    await navigateEntry(page, used.entry, c.origin, 401);
     await assertLocked(page, 'reused');
     await delay(Math.max(0, expired.issued + entryLifetimeMs + 1000 - performance.now()));
-    await navigateEntry(page, expired.entry, c.origin);
+    await navigateEntry(page, expired.entry, c.origin, 401);
     await assertLocked(page, 'expired');
   },
   '5.10': async c => {
@@ -320,18 +294,22 @@ export const adminCases = {
     assert.ok(index, 'munarium index is missing');
     const clock = rootOf(list);
     const tool = 'airk_find_code';
+    const project = await munariumProject(c);
     const args = {query:'pin_matrix_root', response_mode:'full'};
-    successful(await i3(c.page, 'search.select_scope', {admin_scope_grant: {selection: {
-      namespace: clock.namespace, expected_catalog_revision: clock.revision, index_ids: [index.id], project_ids: [],
-    }}}));
-    const i3Reply = await i3(c.page, 'search.call', {tools_call: {tool, arguments: args, selection:'admin', response_mode:'full', usage_client:'unknown'}});
+    const selection = {
+      namespace:clock.namespace, expected_catalog_revision:clock.revision,
+      index_ids:[index.id], project_ids:[project.id],
+    };
+    const method = {tools_call: {tool, arguments:args, selection:'admin', response_mode:'full', usage_client:'unknown'}};
+    const i3Reply = await i3(c.page,'search.call',{selection,method},project.id);
+    await c.record('i3-transport',i3Reply);
     successful(i3Reply);
     const health = await c.cli(['service', 'health']);
     const inventory = await c.cli(['service', 'inventory']);
     const state = inventory.inventory.locations.find(row => row.kind === 'state').path;
-    const cli = await c.cli(['tools','call',tool,'--index',index.id,'--args',JSON.stringify(args)]);
+    const cli = await c.cli(['tools','call',tool,'--set',project.id,'--args',JSON.stringify(args)]);
     await c.capture('signed-in-admin');
     await c.compare('parity', state, await c.record('health',health), await c.record('cli',cli),
-      await c.record('i3', {index_id:index.id, tool, arguments:args, i3:i3Reply}));
+      await c.record('i3', {index_id:index.id, project_id:project.id, tool, arguments:args, i3:i3Reply}));
   },
 };
