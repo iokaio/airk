@@ -450,6 +450,27 @@ pub(super) struct Owner {
 
 impl Owner {
     pub fn observe(pointer: &Path) -> Result<Option<Self>> {
+        Self::observe_where(pointer, |_| true)
+    }
+
+    #[cfg(windows)]
+    pub fn settled_inno_removal(pointer: &Path, program: &str) -> Result<Option<Self>> {
+        Self::observe_where(pointer, |active| {
+            active.stage == Stage::Settled
+                && active.operation.locations.program == program
+                && matches!(&active.target, Target::Remove { installation }
+                    if installation.record.installed_by.installer
+                        == airk_core::install_record::Installer::Inno)
+        })
+        .with_context(|| format!(
+            "retired_installation_unverified: the original uninstall locations or custody for {program} changed. Restore the original state location and its setup receipts before retrying"
+        ))
+    }
+
+    fn observe_where(
+        pointer: &Path,
+        select: impl FnOnce(&ActiveSetup) -> bool,
+    ) -> Result<Option<Self>> {
         let folder = pointer.parent().context("install pointer parent")?;
         let Some(bytes) = optional(&folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)? else {
             return Ok(None);
@@ -460,6 +481,9 @@ impl Owner {
             canonical(&active) == bytes,
             "setup_owner_refused: noncanonical active owner"
         );
+        if !select(&active) {
+            return Ok(None);
+        }
         let authority = OpenedDirectory::open(folder)?;
         airk_ipc::endpoint::require_private_directory_handle(authority.as_file())?;
         let mut owner = Self {
@@ -478,16 +502,7 @@ impl Owner {
         };
         if owner.active.stage == Stage::Settled {
             let bytes = canonical(&owner.active);
-            let receipt = files::read_receipt(
-                Path::new(&owner.active.operation.locations.state),
-                &owner.active.operation.operation_id,
-            )?
-            .context("setup_owner_refused: settled owner has no main receipt")?;
-            owner
-                .active
-                .validate_settlement(&receipt)
-                .map_err(refusal)?;
-            owner.existing(pointer)?;
+            owner.settled_receipt(pointer)?;
             archive_settled(&owner.authority, &owner.active, &bytes)?;
             return Ok(None);
         }
@@ -847,9 +862,21 @@ impl Owner {
         bail!("setup_owner_refused: retained root is not pinned")
     }
 
+    pub fn settled_receipt(&self, pointer: &Path) -> Result<SetupReceipt> {
+        let state = &self.active.operation.locations.state;
+        let receipt = files::read_receipt(Path::new(state), &self.active.operation.operation_id)?
+            .with_context(|| format!(
+                "setup_owner_refused: the settled setup receipt is missing from {state}; restore the original state location before retrying"
+            ))?;
+        self.active.validate_settlement(&receipt).map_err(refusal)?;
+        self.existing(pointer)?;
+        Ok(receipt)
+    }
+
     pub fn remove_program_root(&mut self, path: &Path) -> Result<()> {
         ensure!(
-            self.active.stage == Stage::RemovalApplied,
+            matches!(self.active.target, Target::Remove { .. })
+                && matches!(self.active.stage, Stage::RemovalApplied | Stage::Settled),
             "setup_owner_refused: program removal is not admitted"
         );
         #[cfg(unix)]

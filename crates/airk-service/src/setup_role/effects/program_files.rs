@@ -124,7 +124,10 @@ fn unix(
 #[cfg(windows)]
 pub(crate) fn empty_folder(root: &OpenedDirectory, relative: &str) -> Result<()> {
     let (parent, name) = parent(root, relative)?;
-    let expected = parent.open_child(OsStr::new(&name))?.identity()?;
+    let child = parent.open_child(OsStr::new(&name))?;
+    airk_ipc::endpoint::require_private_directory_handle(child.as_file())?;
+    let expected = child.identity()?;
+    drop(child);
     parent.remove_child_if_matches(OsStr::new(&name), expected)?;
     Ok(())
 }

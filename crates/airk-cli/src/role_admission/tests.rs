@@ -508,6 +508,10 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
     for (flag, expected) in [
         ("--seal-inno", crate::setup_role::SetupMode::SealInno),
         (
+            "--finish-inno-removal",
+            crate::setup_role::SetupMode::FinishInnoRemoval,
+        ),
+        (
             "--retire-predecessor",
             crate::setup_role::SetupMode::RetirePredecessor,
         ),
@@ -528,7 +532,13 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
                 cli_alias_search_path: None,
             })
         );
-        for second in ["--plan", "--prepare", "--seal-inno", "--admit-removal"] {
+        for second in [
+            "--plan",
+            "--prepare",
+            "--seal-inno",
+            "--admit-removal",
+            "--finish-inno-removal",
+        ] {
             let line = ["airk", SELECTOR, "setup", "--operation", path, flag, second];
             assert!(refusal(parse(&args(&line)).unwrap()).starts_with("role_admission_refused"));
         }

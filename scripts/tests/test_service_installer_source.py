@@ -171,6 +171,20 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(silent.index("if not LoadPlan(Text)"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
         self.assertRegex(silent, r"except\s+Result := GetExceptionMessage;")
 
+    def test_both_modes_show_the_native_refusal_and_uninstall_reaps_after_tracked_files(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
+        self.assertIn(r"Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');", plan)
+        gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertRegex(gui, r"if not Result then begin\s+MsgBox\(Text")
+        silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertRegex(silent, r"if not LoadPlan\(Text\) then begin\s+Result := Text;")
+        uninstall = text[text.index("procedure CurUninstallStepChanged"):]
+        self.assertIn("UninstallImage := Image;", uninstall)
+        self.assertRegex(uninstall, r"if \(CurUninstallStep = usPostUninstall\) and "
+                         r"\(UninstallImage <> ''\) then begin\s+try\s+"
+                         r"if RunSetup\(UninstallImage, UninstallRequest, '--finish-inno-removal'\) <> 0 then")
+
     def test_silent_upgrade_and_repair_use_the_native_plan_with_keep(self):
         text = SCRIPT.read_text(encoding="utf-8")
         plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]

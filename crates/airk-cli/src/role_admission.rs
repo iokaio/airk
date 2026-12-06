@@ -344,6 +344,9 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     Some("--seal-inno") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::SealInno);
                     }
+                    Some("--finish-inno-removal") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::FinishInnoRemoval);
+                    }
                     Some("--admit-removal") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::AdmitRemoval);
                     }

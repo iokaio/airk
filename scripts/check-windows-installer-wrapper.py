@@ -113,6 +113,13 @@ class Stub {
    File.WriteAllText(Path.Combine(folder,"recovery-"+field+".txt"),projected,new UTF8Encoding(false));
    Console.Write(projected); return 0;
   }
+  if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
+   var locations=(Dictionary<string,object>)value["locations"];
+   string service=Scoped(SCENARIO_ROOT,Path.Combine((string)locations["program"],"service","airksvc.exe"));
+   if ((string)value["kind"]!="uninstall" || File.Exists(service)) return 95;
+   File.Copy(op, Path.Combine(folder,"observed-post-uninstall.json"), true);
+   return 0;
+  }
   File.AppendAllText(Path.Combine(folder,"phase-events.txt"),String.Join(" ",args)+"\n");
   File.Copy(op, Path.Combine(folder,"observed-operation.json"), true);
   string phase=Array.IndexOf(args,"--seal-inno")>=0?"seal":Array.IndexOf(args,"--prepare")>=0?"prepare":Array.IndexOf(args,"--plan")>=0?"plan":"complete";
@@ -123,12 +130,14 @@ class Stub {
    bool predecessor=File.Exists(index) && File.ReadAllText(index)=="predecessor index";
    string blocker=predecessor?"clean_break_uninstall_required: complete the installed AIRK Service's owned uninstall":"";
    string blockers=predecessor?"[\""+blocker+"\"]":"[]";
-   File.WriteAllText(Path.Combine(folder,"plan.json"),"{\"location_problems\":[],\"blockers\":"+blockers+"}",new UTF8Encoding(false));
+   File.WriteAllText(Path.Combine(folder,"plan.json"),"{\"kind\":\"install\",\"location_problems\":[],\"blockers\":"+blockers+"}",new UTF8Encoding(false));
    File.WriteAllText(Path.Combine(folder,"plan.txt"),predecessor?blocker:"Isolated inert fixture"); return 0;
   }
   if (Array.IndexOf(args,"--prepare")>=0) return 0;
   if (Array.IndexOf(args,"--seal-inno")>=0) return SEAL_EXIT;
   if ((string)value["kind"]=="uninstall") {
+   string backup=Path.Combine(folder,"operation-request.json");
+   if (!File.Exists(backup)) File.Copy(op,backup);
    var options=(Dictionary<string,object>)value["options"];
    if ((string)options["delete_indexes"]=="purge") {
     var acknowledgements=(Dictionary<string,object>)value["acknowledgements"];
@@ -700,6 +709,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             if operation.with_name("phase-events.txt").read_bytes()!=before: raise AssertionError("successful original native removal was replayed")
         if removed.returncode!=0 or (program / "service/airksvc.exe").exists(): raise AssertionError("fixture uninstall did not remove its payload")
         if operation.with_name("observed-complete.json").read_bytes()!=raw: raise AssertionError("uninstaller recreated the handed-off operation")
+        if operation.with_name("observed-post-uninstall.json").read_bytes()!=raw:
+            raise AssertionError("post-uninstall cleanup did not follow tracked-file removal with the original operation")
     journey = {}
     if name == "populated-reinstall":
         original, = (work / "private").rglob("observed-complete.json")

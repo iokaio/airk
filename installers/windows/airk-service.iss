@@ -140,6 +140,7 @@ var
   FinalizationFailed: Boolean;
   FinalizationError: String;
   UninstallOperationSHA: String;
+  UninstallRequest, UninstallImage: String;
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
@@ -1428,6 +1429,8 @@ begin
         RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
           SetupFailure(Operation));
       RemoveOwnedUserPath;
+      UninstallRequest := ExtractFileDir(Operation) + '\operation-request.json';
+      UninstallImage := Image;
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
@@ -1438,6 +1441,14 @@ begin
       if not UninstallSilent then MsgBox(GetExceptionMessage, mbError, MB_OK);
       { Abort stops Inno's tracked-file removal (pinned Inno 6.7.1). }
       Abort;
+    end;
+  end;
+  if (CurUninstallStep = usPostUninstall) and (UninstallImage <> '') then begin
+    try
+      if RunSetup(UninstallImage, UninstallRequest, '--finish-inno-removal') <> 0 then
+        Log(SetupFailure(UninstallRequest));
+    except
+      Log(GetExceptionMessage);
     end;
   end;
   if CurUninstallStep = usDone then

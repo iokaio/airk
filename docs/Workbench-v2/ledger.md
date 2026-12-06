@@ -3233,3 +3233,46 @@ floor. When the disposable service and compiler exited, the audit verified
 its transient payloads and left its scratch empty. C: had 413,423,992,832
 bytes free. The installed service was outside validation. Copilot recheck
 follows.
+
+### 6 December 2026 — Windows reinstall after a settled uninstall
+
+On `prep/reinstall-after-purge` from `06e04abef`, Inno calls the retained
+native image after tracked-file removal. Native cleanup checks the original
+settled operation and root, removes the sealed handoff and empty owned
+program directories, and records sharing violations and other residue in the
+settled receipt. Fresh setup can reuse that program location without reset
+consent once it verifies the remaining handoff and empty payload directories.
+Setup retains the private state receipts that prove custody. Foreign entries
+refuse placement, and the native location problem leads the GUI and silent
+refusals. An admitted historical keep-data removal retains the populated index
+and state. Fresh setup still refuses those nonempty locations.
+
+The shell, interactive Explorer and token default owner matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. The Windows checks used the worktree's warm
+`temp/health-inno-layout/target`, pinned Rust 1.100.1, Nextest 0.9.148 and
+`CARGO_INCREMENTAL=1`. Private receipts in `temp/reinstall-after-purge`
+include the exact commands and timing report paths. The 64 GiB Cargo
+reservation and 1 GiB Inno fixture reservation used a 175 GiB free-space
+floor. C: had 355,348,037,632 bytes free at the start of Clippy and
+348,054,061,056 after Nextest. Cargo and compiler descendants exited. The
+warm target and the small compiler fixture and receipts are retained.
+
+- Warnings-denied Clippy passed for `airk-service` and `airk-cli` with all
+  targets in 130.360 s. The output audit covered 1,406 touched target entries.
+- CI-profile Nextest passed all 97 selected tests and skipped 1,044. The
+  tests took 8.658 s and the build and tests took 179.309 s. The audit
+  covered 5,628 touched target entries. The new cases cover a sharing
+  violation and successful same-location reinstall after purge, foreign
+  and changed handoff refusal, the location headline and retained-data refusal.
+- All 18 installer source checks passed. The pinned Inno 6.7.1 inert
+  `uninstall-handoff` and `uninstall-resume` journeys passed after the stub's
+  plan gained the required placement kind. The first compiled attempt
+  stopped at that stale stub plan before placement. Corrected wrapper
+  receipt SHA-256
+  `9a3ec8827250d185b178e49cda868bcdefa0188415f243535306406b60b6a170`.
+- Repository, changed Rust formatting and whitespace checks passed.
+
+Independent security review and a signed-candidate replay of Section 9 on
+a disposable installation remain pending. No installer ran against the
+real AIRK Service location, and no paid calls ran.

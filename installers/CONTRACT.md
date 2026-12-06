@@ -64,9 +64,14 @@ replacement notice, verifies the placed pair and starts it again. Run
 `/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
 indexes. The GUI shows the same plan on its review page.
 
-Fresh setup requires empty locations apart from the original private setup
-receipts in the state root. Any original uninstall registration must clear
-before placement. A keep-data uninstall leaves retained roots for review.
+Fresh setup can reuse the original program location after a settled
+current-format Inno uninstall. Native setup clears a verified original
+handoff and empty payload directories without reset consent. An unverified
+file blocks reuse, and both installer modes lead with the location problem.
+Original private setup receipts remain in the state root. The original
+uninstall registration must clear before placement. A keep-data uninstall
+preserves its retained roots, and fresh setup refuses those that still
+contain data.
 Fresh setup publishes a new install ID and starts the service with an empty
 catalog Genesis. The service waits for explicit indexing, and the user
 reconnects agents once an index exists.
@@ -78,7 +83,10 @@ Standalone Linux and macOS wrappers accept `--resume <absolute original operatio
 
 Native `placement-required` and `completion-required` are independent: unfinished placement resumes prepare/placement/completion; a durably placed and reverified candidate with unfinished native work skips replacement and resumes only completion; a successful native operation skips native replay and finishes only the owned PATH link or Windows PATH and EXE/DAT seal. An unfinished original trust request requiring consent refuses unattended recovery and directs the user to interactive recovery. Unix wrappers also resume original `airk` removal requests through `completion-required` and the same native removal owner; there is no separate OS tracked-file cleanup there.
 
-Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. A new native success never substitutes for complete outer uninstaller cleanup. Partial failure retains the original request, full native recovery runtime, uninstaller pair and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
+Windows removal resumes the exact original uninstaller and matching DAT with `/AIRKOPERATION=... /AIRKRECOVERYIMAGE=...`. The retained image must match the wrapper's pinned executable digest; native admission independently verifies original custody. A native-reconciled closed successful removal skips native replay but still performs owned PATH and Inno tracked-file/registry cleanup. After Inno removes its tracked files, it calls the retained native runtime
+to clear its handoff and empty program directories. Native cleanup validates
+the settled original uninstall and records any failures as leftovers. The
+outer uninstaller still has to complete its tracked-file and registry cleanup. Partial failure retains the original request, full native recovery runtime, uninstaller pair and wrapper diagnostic. Fresh removal uses the existing native admission path; neither recovery projection nor a file name alone authorizes removal.
 
 
 A native-owned producer lease spans preparation, file placement, native completion and outer wrapper cleanup. Unix wrappers use `--wrapper-lease-script <absolute current script>` to re-execute the verified wrapper with the exact original request, forwarding `--wrapper-silent` when needed. An inherited descriptor is accepted only through native exact-file/actual-lock proof (`wrapper-lease-held`), never an environment boolean; copying descendants retain it until their actual exit. Windows receives a native duplicated mutex handle for the protected current-user Global kernel object, not a caller PID or handwritten ACL. Inno acquires it with WaitForSingleObject(0), retains it through PATH/seal or tracked uninstaller cleanup and releases/closes it on deinitialization. Native validates the actual launching process ancestry/birth before transfer. Concurrent producers refuse rather than copying over each other; process death does not manufacture successful setup.

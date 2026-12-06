@@ -68,6 +68,8 @@ pub enum SetupMode {
     Complete,
     /// Seal finalized Inno EXE/DAT custody for this successful original setup.
     SealInno,
+    /// Clear native program leftovers after Inno removes its tracked files.
+    FinishInnoRemoval,
     /// Capture exact original removal ownership before a detached wrapper handoff.
     AdmitRemoval,
     /// Reset settled Windows schema-1 uninstall leftovers before placement.
@@ -143,6 +145,9 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     }
     if request.mode == SetupMode::SealInno {
         return inno::seal(&request);
+    }
+    if request.mode == SetupMode::FinishInnoRemoval {
+        return inno::finish_removal(&request);
     }
     let read_only = matches!(request.mode, SetupMode::Plan | SetupMode::AliasProbe);
     let bytes = files::read_operation(&request.operation)?;
@@ -221,7 +226,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         SetupMode::Plan | SetupMode::AliasProbe | SetupMode::Prepare | SetupMode::SealInno => {
             Mode::Prepare
         }
-        SetupMode::RecoveryField(_) | SetupMode::WrapperLease | SetupMode::RetirePredecessor => {
+        SetupMode::RecoveryField(_)
+        | SetupMode::WrapperLease
+        | SetupMode::RetirePredecessor
+        | SetupMode::FinishInnoRemoval => {
             unreachable!("recovery dispatched before setup")
         }
         SetupMode::Complete | SetupMode::AdmitRemoval => Mode::Complete,
@@ -241,7 +249,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     let program = PathBuf::from(&operation.locations.program);
     let inventory_path = match request.mode {
         SetupMode::Complete | SetupMode::AdmitRemoval => program.join(INVENTORY_FILE),
-        SetupMode::RecoveryField(_) | SetupMode::WrapperLease | SetupMode::RetirePredecessor => {
+        SetupMode::RecoveryField(_)
+        | SetupMode::WrapperLease
+        | SetupMode::RetirePredecessor
+        | SetupMode::FinishInnoRemoval => {
             unreachable!("recovery dispatched before setup")
         }
         SetupMode::Plan | SetupMode::AliasProbe | SetupMode::Prepare | SetupMode::SealInno => {
@@ -280,7 +291,31 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     } else {
         transaction::supersede_abandoned(&pointer_path, &operation, clock())?
     };
-    let owner = if read_only {
+    #[cfg(windows)]
+    let retired_removal = if predecessor.is_none()
+        && operation.requested_by == "inno"
+        && operation.kind == airk_core::install_record::OperationKind::Install
+        && matches!(request.mode, SetupMode::Plan | SetupMode::Prepare)
+    {
+        let owner =
+            transaction::Owner::settled_inno_removal(&pointer_path, &operation.locations.program)?;
+        if let Some(owner) = &owner {
+            owner.settled_receipt(&pointer_path)?;
+        }
+        owner
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let (has_retired_removal, reusable_program) = (
+        retired_removal.is_some(),
+        retired_removal
+            .as_ref()
+            .is_some_and(|owner| inno::reusable_program(owner, &inventory, false).unwrap_or(false)),
+    );
+    #[cfg(not(windows))]
+    let (has_retired_removal, reusable_program) = (false, false);
+    let owner = if read_only || has_retired_removal {
         None
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
@@ -385,7 +420,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
         }
-        return setup.plan_report(predecessor.as_ref());
+        return setup.plan_report(predecessor.as_ref(), reusable_program);
     }
     if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
         let placement = setup.placement_kind()?;
@@ -448,10 +483,27 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         setup.verify_payload()?;
     }
     if setup.owner.is_none() {
+        let (problems, set_aside) = setup.review_locations(None, reusable_program)?;
+        ensure!(
+            problems.is_empty(),
+            "location_refused: {}",
+            problems.join("; ")
+        );
+        #[cfg(windows)]
+        if let Some(retired) = retired_removal {
+            let cleaned = inno::reusable_program(&retired, &setup.inventory, true)
+                .context("location_refused: the retired program folder could not be cleared")?;
+            ensure!(
+                cleaned,
+                "location_refused: unverified entries in the retired program folder"
+            );
+            drop(retired);
+            transaction::Owner::load(&pointer_path, &setup.operation)?;
+        }
         if request.mode == SetupMode::Prepare && !plan::removes(setup.operation.kind) {
             // Unowned AIRK folders disclosed on the review page are renamed
             // aside before the admission snapshot; nothing is deleted.
-            for (role, path) in setup.set_aside_candidates()? {
+            for (role, path) in set_aside {
                 let moved = files::set_aside(&path, clock())?;
                 setup.receipt.leftovers.push(Leftover {
                     item: moved.display().to_string(),
@@ -861,19 +913,13 @@ impl Setup {
     /// U39/U50 location checks (placing kinds) or the installation match
     /// (removing kinds); problems are returned, not raised.
     fn location_problems(&self) -> Result<Vec<String>> {
-        Ok(self.review_locations(None)?.0)
-    }
-
-    /// Non-empty locations no installation owns that AIRK evidently made; a
-    /// fresh admission sets them aside instead of refusing (recorded decision
-    /// 15 Nov 2026, setup_role CONTRACT "Unowned AIRK folders").
-    fn set_aside_candidates(&self) -> Result<Vec<(&'static str, PathBuf)>> {
-        Ok(self.review_locations(None)?.1)
+        Ok(self.review_locations(None, false)?.0)
     }
 
     fn review_locations(
         &self,
         reset_locations: Option<&airk_core::install_record::Locations>,
+        reusable_program: bool,
     ) -> Result<LocationReview> {
         let mut set_aside = Vec::new();
         let locations = &self.operation.locations;
@@ -927,6 +973,7 @@ impl Setup {
                 continue;
             }
             let acceptable = match role {
+                "program" if reusable_program => true,
                 // Placed files are this payload's; nothing else may be there.
                 "program"
                     if self.mode == Mode::Complete
@@ -2262,7 +2309,11 @@ impl Setup {
     }
 
     /// `--plan`: the disclosure an installer shows before any change (U13).
-    fn plan_report(&self, reset: Option<&predecessor_reset::Predecessor>) -> Result<()> {
+    fn plan_report(
+        &self,
+        reset: Option<&predecessor_reset::Predecessor>,
+        reusable_program: bool,
+    ) -> Result<()> {
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
         let placement = if plan::removes(self.operation.kind) {
@@ -2283,8 +2334,10 @@ impl Setup {
         if let Some(reset) = reset {
             reset.verify(&files::pointer_path()?)?;
         }
-        let (problems, set_aside) =
-            self.review_locations(reset.map(predecessor_reset::Predecessor::locations))?;
+        let (problems, set_aside) = self.review_locations(
+            reset.map(predecessor_reset::Predecessor::locations),
+            reusable_program,
+        )?;
         let mut blockers: Vec<String> = if plan::removes(self.operation.kind) {
             Vec::new()
         } else {
@@ -2300,6 +2353,12 @@ impl Setup {
             }
         }
         let mut text = String::new();
+        if let Some((first, rest)) = problems.split_first() {
+            text.push_str(&format!("The chosen locations cannot be used. {first}\r\n"));
+            for problem in rest {
+                text.push_str(&format!("  - {problem}\r\n"));
+            }
+        }
         let mut found: Vec<Value> = predecessors
             .iter()
             .map(|found| match &found.plan {
@@ -2339,7 +2398,7 @@ impl Setup {
             found.push(json!({"install": reset.locations().program, "removed": true}));
         }
         if removed.is_empty() {
-            if self.existing.is_none() && reset.is_none() {
+            if self.existing.is_none() && reset.is_none() && problems.is_empty() {
                 text.push_str("No earlier AIRK installation was found.\r\n");
             }
         } else {
@@ -2376,12 +2435,6 @@ impl Setup {
             text.push_str("These earlier AIRK folders belong to no installation. They will be renamed to <folder>.previous-<date> and kept; this installation starts with new, empty folders (indexes must be added again):\r\n");
             for (role, path) in &set_aside {
                 text.push_str(&format!("  - {role}: {}\r\n", path.display()));
-            }
-        }
-        if !problems.is_empty() {
-            text.push_str("The chosen locations cannot be used:\r\n");
-            for problem in &problems {
-                text.push_str(&format!("  - {problem}\r\n"));
             }
         }
         if !blockers.is_empty() {

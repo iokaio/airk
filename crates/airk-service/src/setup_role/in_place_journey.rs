@@ -416,6 +416,225 @@ async fn same_version_repair_prepares_places_and_keeps_the_index() -> Result<()>
     journey.finish().await
 }
 
+struct ReinstallJourney {
+    _scope: FixtureScope,
+    fixture: Fixture,
+    request: PathBuf,
+    payload: Vec<u8>,
+}
+
+impl ReinstallJourney {
+    fn new() -> Result<Self> {
+        let fixture = fixture(true)?;
+        let payload_dir = fixture
+            .pointer
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("wrapper");
+        airk_ipc::endpoint::prepare_root(&payload_dir)?;
+        let payload = package(
+            &payload_dir,
+            &fixture.original.record,
+            VERSION,
+            b"fixture service",
+        )?;
+        let scope = scoped_platform(
+            &fixture,
+            payload_dir.join(&fixture.original.record.executables.airk.path),
+        );
+        Ok(Self {
+            _scope: scope,
+            fixture,
+            request: payload_dir.join("operation-request.json"),
+            payload,
+        })
+    }
+
+    fn operation(&self, id: u8, kind: OperationKind) -> SetupOperation {
+        let mut operation = operation_for(&self.fixture, kind, &self.payload);
+        operation.operation_id = Incarnation::from_bytes([id; 16]);
+        operation
+    }
+
+    async fn run(&self, operation: &SetupOperation, mode: SetupMode) -> Result<()> {
+        write(&self.request, &canonical(operation))?;
+        run_with(
+            SetupRequest {
+                operation: self.request.clone(),
+                mode,
+                wrapper_script: None,
+                wrapper_silent: true,
+                cli_alias: None,
+                cli_alias_search_path: None,
+            },
+            clock,
+        )
+        .await
+        .with_context(|| format!("fixture setup mode {mode:?}"))
+    }
+
+    fn program(&self) -> &Path {
+        Path::new(&self.fixture.operation.locations.program)
+    }
+
+    async fn install(&self, operation: &SetupOperation) -> Result<Installed> {
+        self.run(operation, SetupMode::Prepare).await?;
+        package(
+            self.program(),
+            &self.fixture.original.record,
+            VERSION,
+            b"fixture service",
+        )?;
+        write(&self.program().join("unins000.exe"), b"fixture uninstaller")?;
+        write(
+            &self.program().join("unins000.dat"),
+            b"fixture uninstall log",
+        )?;
+        self.run(operation, SetupMode::Complete).await?;
+        self.run(operation, SetupMode::SealInno).await?;
+        files::read_installation()?.context("installed fixture")
+    }
+
+    fn remove_tracked_files(&self) -> Result<()> {
+        for file in files::list_files(self.program())? {
+            if file != HANDOFF_FILE {
+                fs::remove_file(self.program().join(file))?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn assert_foreign_refused(&self, install: &SetupOperation) -> Result<()> {
+        self.run(install, SetupMode::Plan).await?;
+        let text = fs::read_to_string(self.request.with_file_name("plan.txt"))?;
+        assert!(text.lines().next().unwrap().contains("program location"));
+        assert!(!text.contains("No earlier AIRK installation was found."));
+        let err = self.run(install, SetupMode::Prepare).await.unwrap_err();
+        assert!(format!("{err:#}").contains("location_refused: program location"));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_files() -> Result<()>
+{
+    let journey = ReinstallJourney::new()?;
+    let first = journey
+        .install(&journey.operation(31, OperationKind::Install))
+        .await?;
+    let source = journey.request.parent().unwrap().join("source-canary.txt");
+    write(&source, b"original source")?;
+    let mut remove = journey.operation(32, OperationKind::Uninstall);
+    remove.acknowledgements.index_reset = true;
+    remove.options.delete_indexes = IndexDeletion::Purge;
+    journey.run(&remove, SetupMode::Complete).await?;
+    journey.remove_tracked_files()?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let install = journey.operation(33, OperationKind::Install);
+    let unknown = journey.program().join("foreign.txt");
+    write(&unknown, b"preserve this")?;
+    journey.assert_foreign_refused(&install).await?;
+    assert_eq!(fs::read(&unknown)?, b"preserve this");
+    fs::remove_file(unknown)?;
+
+    let mut changed: InnoHandoff = serde_json::from_slice(&sealed)?;
+    changed.operation_id = Incarnation::from_bytes([34; 16]);
+    write(&handoff, &canonical(&changed))?;
+    journey.assert_foreign_refused(&install).await?;
+    assert_eq!(fs::read(&handoff)?, canonical(&changed));
+    write(&handoff, &sealed)?;
+
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&handoff)?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+        .context("settled removal receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|row| row.item == handoff.display().to_string())
+    );
+    drop(locked);
+
+    // Plan leaves the retired handoff in place and Prepare clears it.
+    journey.run(&install, SetupMode::Plan).await?;
+    let report: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert_eq!(report["location_problems"], json!([]));
+    assert_eq!(report["blockers"], json!([]));
+    assert_eq!(report["predecessors"], json!([]));
+    assert!(handoff.try_exists()?);
+    let second = journey.install(&install).await?;
+    assert_ne!(first.record.install_id, second.record.install_id);
+    let handoff = InnoHandoff::decode(
+        &fs::read(&handoff)?,
+        &InstallationImage {
+            record: second.record,
+            pointer: second.pointer,
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("reinstalled handoff: {}", error.code()))?;
+    assert_eq!(handoff.operation_id, install.operation_id);
+    assert_eq!(fs::read(source)?, b"original source");
+    assert!(
+        files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+            .is_some_and(|receipt| receipt.reached(SetupPhase::DataPurged))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_settled_removal_cleans_program_but_retained_data_still_refuses_fresh_install()
+-> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    let installed = journey
+        .install(&journey.operation(41, OperationKind::Install))
+        .await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(42, OperationKind::Uninstall);
+    // Current Inno requires purge for new removals. An admitted historical
+    // keep-data removal can resume under its exact original custody.
+    assert!(transaction::Owner::load(&journey.fixture.pointer, &keep)?.is_none());
+    let owner = transaction::Owner::admit(
+        &journey.fixture.pointer,
+        &keep,
+        clock(),
+        Some(&installed),
+        None,
+        None,
+    )?;
+    drop(owner);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.remove_tracked_files()?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    assert!(!journey.program().try_exists()?);
+    retained.assert_preserved()?;
+
+    let install = journey.operation(43, OperationKind::Install);
+    journey.run(&install, SetupMode::Plan).await?;
+    let report: Value =
+        serde_json::from_slice(&fs::read(journey.request.with_file_name("plan.json"))?)?;
+    assert!(
+        report["location_problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p.as_str().unwrap().starts_with("data location "))
+    );
+    let error = journey.run(&install, SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains("data location"));
+    retained.assert_preserved()
+}
+
 // Run the wrapper's first file replacement in a child and exit before it can
 // place the second file or call native completion. Its only input is the
 // already-admitted fixture journal and the original retained package.

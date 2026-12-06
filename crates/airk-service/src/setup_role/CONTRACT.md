@@ -247,6 +247,18 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   published candidate becomes the existing installation. A settled owner, the
   same operation, an unfinished removal and a live owner are unchanged. `--plan` only reports it
   (`takeover`). The new receipt records a `superseded:` leftover.
+- **Current-format Windows reinstall.** Plan can reuse the original private
+  program root of a settled Inno removal when its remaining entries are
+  empty payload directories or the sealed `airk-inno-handoff/1` for the
+  original installation named by the removal. Prepare verifies the same
+  receipt and root again under the setup lock and clears those entries before
+  admitting placement, with no reset acknowledgement for program cleanup.
+  A foreign or unverifiable entry refuses placement. A refusal leads with
+  the affected location in the plan text used by both installer modes.
+  The private receipts in the state root stay available for custody and do
+  not block a fresh install. A keep-data removal can leave nonempty data,
+  state, cache or log roots. Fresh setup still refuses those retained roots
+  and preserves their contents.
 - **Legacy repair/upgrade handling of unowned AIRK folders** (`plan::recognizably_airk`, `files::set_aside`). For
   a fresh admission (`--plan`/`--prepare`, no owner), a non-empty location that
   is not adopted (existing, retained or owner) and whose names show AIRK made it
@@ -612,6 +624,14 @@ cleanup succeeds. A resume using the backup never deletes that backup. Normal
 operation.json remains consumed; no new operation/key or reconstructed inventory
 is created. Recovery projection can therefore reconcile successful removal even
 when the outer uninstaller already removed the program's inventory.
+Windows Inno then calls `--finish-inno-removal` after its tracked cleanup,
+using the retained original operation, native image and inventory. The
+native role rechecks settled removal, removes its exact private handoff and
+empties the program directories covered by the original approved inventory.
+It attempts to remove the original program root once empty. Deletion uses
+the existing Windows identity-bound primitives. Sharing violations, changed
+entries and other removal failures are recorded as leftovers on the settled
+receipt.
 
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original

@@ -440,10 +440,14 @@ pub(crate) fn existing_ancestor(path: &Path) -> Option<PathBuf> {
 
 /// Every file below `folder`, relative and `/`-separated; links refused.
 pub(crate) fn list_files(folder: &Path) -> Result<Vec<String>> {
+    Ok(list_program(folder)?.0)
+}
+
+pub(super) fn list_program(folder: &Path) -> Result<(Vec<String>, Vec<String>)> {
     fn visit(
         folder: &Path,
         prefix: &str,
-        found: &mut Vec<String>,
+        found: &mut (Vec<String>, Vec<String>),
         budget: &mut usize,
     ) -> Result<()> {
         for entry in std::fs::read_dir(folder)? {
@@ -474,16 +478,17 @@ pub(crate) fn list_files(folder: &Path) -> Result<Vec<String>> {
                 bail!("{} is a link", entry.path().display());
             } else if metadata.is_dir() {
                 visit(&entry.path(), &relative, found, budget)?;
+                found.1.push(relative);
             } else {
-                found.push(relative);
+                found.0.push(relative);
             }
         }
         Ok(())
     }
-    let mut found = Vec::new();
+    let mut found = (Vec::new(), Vec::new());
     let mut budget = MAX_LISTED_ENTRIES;
     visit(folder, "", &mut found, &mut budget)?;
-    found.sort();
+    found.0.sort();
     Ok(found)
 }
 
