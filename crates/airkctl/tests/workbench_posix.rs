@@ -121,6 +121,55 @@ fn job() -> Result<PosixJob> {
     PosixJob::with_reaper(reaper_executable()?)
 }
 
+#[test]
+fn workbench_picker_status_job_supplies_eof_on_stdin() -> Result<()> {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().canonicalize()?;
+    let executable = root.join("codex");
+    fs::write(
+        &executable,
+        br#"#!/bin/sh
+case "$#:$*" in
+  '2:login status')
+    line=''
+    if IFS= read -r line || [ -n "$line" ]; then exit 33; fi
+    printf '%s\n' 'Logged in using an API key'
+    ;;
+  '1:--version') printf '%s\n' 'codex 7.8.9' ;;
+  *) exit 34 ;;
+esac
+"#,
+    )?;
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+    let output = Command::new(reaper_executable()?)
+        .args(["workbench", "clients"])
+        .env_clear()
+        .env("PATH", &root)
+        .output()?;
+    assert!(output.status.success(), "{output:?}");
+    let picker: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(picker["schema"], "airk.workbench.clients/1");
+    let clients = picker["clients"]
+        .as_array()
+        .expect("complete picker inventory");
+    let available: Vec<_> = clients
+        .iter()
+        .filter(|row| row["available"] == true)
+        .collect();
+    assert_eq!(available.len(), 1, "{picker}");
+    assert_eq!(available[0]["adapter_id"], "codex", "{picker}");
+    assert_eq!(
+        available[0]["executable"],
+        executable.to_str().unwrap(),
+        "{picker}"
+    );
+    assert_eq!(available[0]["status_label"], "OpenAI API key", "{picker}");
+    assert_eq!(available[0]["vendor_version"], "7.8.9", "{picker}");
+    Ok(())
+}
+
 fn vendor(job: &PosixJob, outer: Option<&PosixJob>, script: &str) -> Result<PosixJobChild> {
     let executable = Path::new("/bin/sh").canonicalize()?;
     let cwd = std::env::current_dir()?.canonicalize()?;

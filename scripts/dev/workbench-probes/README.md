@@ -147,7 +147,9 @@ the normal profile. Deterministic fixtures cover the account handshake using
 both ChatGPT and API key accounts, permission relay and interruption.
 Live qualification remains a separate task.
 
-The explicit picker status fixture checks that the native Windows job closes
-stdin before collecting status. Use `--status-fixture` through the Rust test
-`workbench_picker_status_job_supplies_eof_on_stdin`. The fixed-argument test
-also asserts that Copilot, Grok and Antigravity start no status command.
+`workbench_picker_status_job_supplies_eof_on_stdin` checks that the native job
+closes stdin before collecting status. Windows uses `--status-fixture`. On
+POSIX the integration test invokes `airk workbench clients` with a fake Codex
+executable in an isolated PATH, so the actual CLI supplies the private reaper.
+The fixed-argument test also asserts that Copilot, Grok and Antigravity start
+no status command.

@@ -317,20 +317,18 @@ mod tests {
         }
     }
 
+    // POSIX runs this through the real CLI in tests/workbench_posix.rs so
+    // its reaper role is available. Windows launches directly into a job.
+    #[cfg(windows)]
     #[test]
     fn workbench_picker_status_job_supplies_eof_on_stdin() {
         let python = std::env::var_os("AIRK_WORKBENCH_PROBE_PYTHON")
             .map(std::path::PathBuf::from)
             .or_else(|| {
-                let name = if cfg!(windows) {
-                    "python.exe"
-                } else {
-                    "python3"
-                };
                 std::env::var_os("PATH")
                     .into_iter()
                     .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-                    .filter_map(|path| path.join(name).canonicalize().ok())
+                    .filter_map(|path| path.join("python.exe").canonicalize().ok())
                     .find(|path| path.is_file())
             })
             .expect("Python fixture executable");
