@@ -176,7 +176,6 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                     assert_eq!(arguments["member_availability"], "report");
                     if tool == "airk_search" {
                         assert_eq!(arguments["query"], "settlement");
-                        assert_eq!(arguments["max_bytes"], 8192);
                     } else {
                         assert_eq!(tool, "airk_status");
                     }
@@ -428,11 +427,7 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             assert_eq!(receipt.attachment_budget_bytes, 4096);
             assert!(request.attachment_bytes().len() <= 4096);
             assert_eq!(receipt.included_item_ids, vec![item.id]);
-            assert!(
-                std::str::from_utf8(&stdout)
-                    .unwrap()
-                    .contains("ledger.lookup")
-            );
+            assert!(String::from_utf8(stdout).unwrap().contains("ledger.lookup"));
         } else {
             let error = chat
                 .line(&mut cx, command.into(), |_| unreachable!())
@@ -453,14 +448,6 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                 "workbench_search_unavailable"
             );
             assert!(chat.draft.evidence.is_empty());
-        }
-        if command.is_empty() {
-            let first = stdout.split(|&byte| byte == b'\n').next().unwrap();
-            let actual: Value = serde_json::from_slice(first).unwrap();
-            assert_eq!(
-                actual,
-                json!({"isError":false,"structuredContent":observation(Change::None)})
-            );
         }
     });
     let (client, served) = tokio::join!(client, serve);

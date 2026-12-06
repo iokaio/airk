@@ -304,6 +304,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn open_read_preserves_the_admitted_deadline_and_cancellation() -> anyhow::Result<()> {
+        use airk_core::identity::Incarnation;
+        use std::time::{Duration, Instant};
+        use tokio::sync::Notify;
+        use tokio_util::sync::CancellationToken;
+
+        let cancellation = CancellationToken::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let request_id = Incarnation::from_bytes([0x68; 16]);
+        let original =
+            ReadAttemptContext::new(deadline, cancellation.clone()).with_request_id(request_id)?;
+        let admitted = Arc::new(Notify::new());
+        let finish = Arc::new(Notify::new());
+        let backend = open_factory(OpenHooks {
+            reader: Arc::new({
+                let admitted = admitted.clone();
+                let finish = finish.clone();
+                move |read| {
+                    let admitted = admitted.clone();
+                    let finish = finish.clone();
+                    Box::pin(async move {
+                        assert_eq!(read.context.deadline(), deadline);
+                        assert_eq!(read.context.request_id(), Some(request_id));
+                        assert!(!read.context.cancellation().is_cancelled());
+                        admitted.notify_one();
+                        tokio::select! {
+                            _ = read.context.cancellation().cancelled() => {
+                                ControlResponse::Failure { code: "request_canceled".into() }
+                            }
+                            _ = finish.notified() => ControlResponse::ToolResult {
+                                result: airk_mcp::unified::success(json!({"finished":true})),
+                            },
+                        }
+                    })
+                }
+            }),
+        })()?;
+        let read = tokio::spawn(async move {
+            backend
+                .call_with_read_context("find_code".into(), Map::new(), 1, original)
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), admitted.notified()).await?;
+        cancellation.cancel();
+        let answer = tokio::time::timeout(Duration::from_secs(2), read).await???;
+        assert_eq!(answer["isError"], true);
+        assert_eq!(
+            answer["structuredContent"]["error"]["code"],
+            "request_canceled"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn open_status_memory_belongs_to_each_http_backend_session() -> anyhow::Result<()> {
         let body = json!({"collection":"one",
             "publication":{"token":"airk-r1:01010101010101010101010101010101:1:0202020202020202020202020202020202020202020202020202020202020202"},

@@ -201,6 +201,137 @@ async fn native_window_list_files_supplies_workbench_publication_binding() -> Re
 }
 
 #[tokio::test]
+async fn console_and_cli_share_clipped_citation_ranges() -> Result<()> {
+    use airk_core::workbench_scoring::SEARCH_KEY;
+
+    const QUERY: &str = "citationbudgetmarker";
+    let client =
+        std::env::var_os("AIRK_TEST_I4_CONSOLE").context("select the debug console client")?;
+    let python = std::env::var_os("AIRK_TEST_UI_PYTHON").context("select Python with pywin32")?;
+    let (install, fixture) = review_fixture(Some(client))?;
+    let registration = &fixture.registrations[2];
+    let source = Path::new(&registration.root);
+    let mut passages = std::collections::BTreeMap::new();
+    for ordinal in 1..=16 {
+        let name = format!("citation-parity-{ordinal:02}.txt");
+        let text = format!(
+            "{QUERY} reference {ordinal:02}\n{}",
+            "This clause describes a retained source line and a dated observation.\n".repeat(9)
+        );
+        fs::write(source.join(&name), &text)?;
+        passages.insert(name, text);
+    }
+    let kernel = airk_kernel::Kernel::open_service_collection(
+        source,
+        Some(PathBuf::from(&registration.data_root)),
+        &registration.collection,
+    )?;
+    kernel.configure_vectors(false)?;
+    kernel.index()?;
+    drop(kernel);
+
+    let service = install.start()?;
+    let outcome = async {
+        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
+        let installed = service.installation();
+        let project = fixture.projects[2].to_string();
+        let index = fixture.indexes[2].to_string();
+        let cli_output = fixture_child_command(&installed.airkctl)
+            .arg("--service-runtime-dir")
+            .arg(&installed.control)
+            .args([
+                "search",
+                QUERY,
+                "--project",
+                &project,
+                "--index",
+                &index,
+                "--output=json",
+            ])
+            .output()?;
+        ensure!(
+            cli_output.status.success(),
+            "CLI Search failed: {}",
+            String::from_utf8_lossy(&cli_output.stderr)
+        );
+        let cli = body(&serde_json::from_slice(&cli_output.stdout)?)?;
+        let lane = installed.root.join("search-parity.jsonl");
+        let driver = fixture_child_command(python)
+            .creation_flags(0x0800_0000)
+            .args(["-B", "scripts/ui-review/search_parity.py"])
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg(&installed.airkctl)
+            .arg(&installed.control)
+            .arg(source)
+            .arg(QUERY)
+            .arg(&lane)
+            .output()?;
+        ensure!(
+            driver.status.success(),
+            "Console Search driver failed: {}",
+            String::from_utf8_lossy(&driver.stderr)
+        );
+        let console = fs::read_to_string(lane)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .find(|row| row["structuredContent"]["schema"] == "airk.combined-read/1")
+            .context("console Search response missing")?;
+        let console = body(&console)?;
+
+        let mut comparable = Vec::new();
+        for (label, page) in [("CLI", &cli), ("console", &console)] {
+            assert_eq!(page["schema"], "airk.combined-read/1");
+            let member = member_body(page, &page["members"][0])?;
+            let hits = member["hits"].as_array().context("Search hits missing")?;
+            let mut clipped = false;
+            for hit in hits {
+                let file = hit["citation"]["path"]
+                    .as_str()
+                    .context("citation path missing")?;
+                let expected = passages.get(file).context("unexpected Search path")?;
+                let text = hit["text"].as_str().context("passage text missing")?;
+                ensure!(
+                    expected.starts_with(text),
+                    "{label} altered the indexed passage"
+                );
+                assert_eq!(hit["citation"]["start_line"], 1);
+                let end = 1 + text.as_bytes()[..text.len().saturating_sub(1)]
+                    .iter()
+                    .filter(|&&byte| byte == b'\n')
+                    .count();
+                assert_eq!(hit["citation"]["end_line"], end);
+                if hit["truncated"] == true && text.len() < expected.trim_end().len() {
+                    assert!(
+                        end < expected.lines().count(),
+                        "{label} did not clip a citation"
+                    );
+                    clipped = true;
+                }
+            }
+            ensure!(clipped, "{label} returned no budget-clipped citation");
+            let mut normalized = management_scope_comparison(page, "window", false)?;
+            // The native receipt validator checks these derivatives of the member grant.
+            for field in ["selection_digest", "scope_digest"] {
+                let digest = &mut normalized["members"][0]["result"]["source_verification"][field];
+                if !digest.is_null() {
+                    let _: Sha256Digest = serde_json::from_value(digest.take())?;
+                }
+            }
+            comparable.push(normalized);
+        }
+        if let Some(difference) = first_difference(&comparable[0], &comparable[1], "") {
+            anyhow::bail!("CLI and console Search differ: {difference}");
+        }
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    let cleanup = service.shutdown();
+    outcome.and(cleanup)
+}
+
+#[tokio::test]
 async fn console_refuses_stale_passages_after_live_publication_and_catalog_changes() -> Result<()> {
     exercise_console_revision(false).await
 }

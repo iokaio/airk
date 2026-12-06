@@ -10749,6 +10749,27 @@ mod surface_closure {
         };
         let mcp_args = json!({"query":"wb_probe","kind":"definition","response_mode":"full",
             "index_set_ids":[project]});
+        let settings_digest = || async {
+            let response = airk_cli::service_runtime::request(
+                &fixture.control,
+                ControlMethod::AgentSettings {
+                    section: String::new(),
+                },
+            )
+            .await?;
+            match response {
+                ControlResponse::AgentSettings { document } => Ok(document.digest),
+                _ => anyhow::bail!("fixture agent settings unavailable"),
+            }
+        };
+        let scored_digest = settings_digest().await?;
+        let mut expected_session = AgentParitySession::with_full_responses(&fixture, true)?;
+        let grant = expected_session.call(json!({"scope_select":{"selection":{
+            "namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]
+        }}}))?;
+        assert_eq!(grant["status"], "scope", "{grant}");
+        let expected = workbench_session(&mut expected_session, "airk_find_code", &input)?;
         let cli_full = cli().await?;
         let admin_full = admin().await?;
         let mcp_full = mcp.call(2, "find_code", mcp_args.clone())?["result"].clone();
@@ -10791,11 +10812,29 @@ mod surface_closure {
             current_envelope_copy(&cli_full, false)?,
             current_envelope_copy(&mcp_full, false)?
         );
+        let mut admin_body = current_body_copy(&body(&admin_full)?, false)?;
+        let mut expected_body = current_body_copy(&expected, false)?;
+        for (payload, owner) in [(&mut admin_body, "admin"), (&mut expected_body, "window")] {
+            let observation = &mut payload["scope_observation"];
+            assert_eq!(observation["selection"]["owner"].take(), owner);
+            assert_eq!(
+                observation["selection"]["scope_identity"],
+                grant["scope_identity"]
+            );
+            let _: Sha256Digest = serde_json::from_value(observation["fingerprint"].take())?;
+        }
+        assert_eq!(admin_body, expected_body);
 
         set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
+        let ordinary_digest = settings_digest().await?;
+        assert_ne!(scored_digest, ordinary_digest);
         let cli_ordinary = cli().await?;
         let admin_ordinary = admin().await?;
         let mcp_ordinary = mcp.call(3, "find_code", mcp_args)?["result"].clone();
+        assert_eq!(
+            current_envelope_copy(&cli_ordinary, false)?,
+            current_envelope_copy(&mcp_ordinary, false)?
+        );
         for (full, ordinary, new_grant) in [
             (&cli_full, &cli_ordinary, false),
             (&mcp_full, &mcp_ordinary, false),
@@ -10804,6 +10843,9 @@ mod surface_closure {
             assert!(SearchScoring::from_tool_result(ordinary).is_none());
             let mut scored_body = current_body_copy(&body(full)?, false)?;
             let mut ordinary_body = current_body_copy(&body(ordinary)?, false)?;
+            // The settings owner supplies each digest before its reads run.
+            assert_eq!(scored_body["settings"]["digest"].take(), scored_digest);
+            assert_eq!(ordinary_body["settings"]["digest"].take(), ordinary_digest);
             if new_grant {
                 // The I3 bookmark grants each HTTP call a new nonce. Its
                 // fingerprint includes that nonce; keep the scope selection
