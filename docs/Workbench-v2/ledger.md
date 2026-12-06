@@ -5987,3 +5987,57 @@ The audit found no owned writers or I4 scratch residue and verified
 531 changed outputs. The empty incremental directory was removed after
 both batches. C: ended with 1,322,962,751,488 bytes free and D: with
 1,954,157,449,216. The coordinator owns the focused security recheck.
+
+## 6 December 2026 · Stale airk-core tests on the integration head
+
+Three `airk-core` unit tests failed on the landed integration head
+`f323410b3`. None was in the approved known issues. In each case a landed
+product change was correct and the test expectation was stale.
+
+- `open_resolution_refuses_projects_owners_and_member_mismatches` and
+  `selection_resolution_keeps_the_membership_rules_and_names_its_source`
+  broke at `6f59f78d9` (cherry-pick of `37a116c1b`). That commit
+  implements the combined reads CONTRACT section "Open selection
+  membership": an agent-owned selection may now carry membership-backed
+  members and their Projects. Commit `b3931c7c0` updates both tests, and `47bc5383f` formats them. They
+  still prove that a direct member reads whole, a membership outside the
+  selected Projects is refused (with a positive control), and only an
+  agent selection admits a member without a membership.
+- `portable_contract_has_explicit_ownership_and_no_implicit_os_integration`
+  broke at `01ae7142f`. Under decision 77 the I4 decoder accepts start on
+  a portable install so it can adopt kept data, and the setup role refuses
+  start unless it adopts a settled keep-data uninstall. Commit `9f9dd981d`
+  turns the fixture row into an accepted install. It adds a row that keeps
+  start refused on a portable upgrade and corrects the install record
+  CONTRACT text.
+
+The introducing commits were found by reading the history of the
+validators the tests exercise, not by bisection. No product code changed.
+Neither change weakens a safety check. An agent selection's `validate` still
+accepts a Project that backs no member. Window selections narrowed by an
+index subset produce the same shape, so this was left as is.
+
+The landing batches missed these failures because the decision 50 recipe
+runs only focused Rust selections for each batch. Decision 50 now also
+requires the full Nextest suite of every Rust crate whose source or
+fixtures a batch changes.
+
+Windows validation ran as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, on branch
+`prep/core-test-fixes` in the `wb-core-fixes` worktree, with its own
+`target/`, 16 Cargo jobs and `CARGO_INCREMENTAL=1`. No paid calls ran.
+
+- `cargo nextest run --profile ci -p airk-core --locked --timings -j 16 --ignore-default-filter`
+  passed all 479 tests in 23.18 s, or 122 s including the build.
+- `cargo test --doc -p airk-core --locked -j 16` selected no doctests.
+- `cargo clippy -p airk-core --all-targets --locked --timings -j 16 -- -D warnings`
+  passed. The doctest and Clippy run took 75 s together.
+- The repository check passed for 5,197 public files. `cargo fmt --all -- --check`
+  first found unformatted assertions. The formatting commit fixed them, and the
+  rerun and `git diff --check` passed.
+
+The timing reports are
+`cargo-timing-20261206T231316012Z-d6d2489b093daa49.html` and
+`cargo-timing-20261206T231533750Z-d6d2489b093daa49.html`. C: had
+1,264,047,902,720 bytes free after the runs. The 1.84 GB
+`target/debug/incremental` was then deleted.
