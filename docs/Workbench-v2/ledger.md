@@ -4068,3 +4068,18 @@ C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20
 C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\browser-suite-build\browser-suite-note-draft-check
 C:\Users\tdotn\AppData\Local\AIRK Service\data\indexes\browser-suite-c980f9fb-e3bc-45bf
 ```
+
+## 6 December 2026 — Integration target disk recovery
+
+The active Windows desktop, effective user and default file owner matched TYAI\tdotn and S-1-5-21-3678370870-3858642417-826968105-1002. Before pruning, the integration seat verified that no writer used its target and held all six debug and release Cargo lock files exclusively during each prune.
+
+| Cargo directory | Logical bytes before | Logical bytes after | Files removed |
+| --- | ---: | ---: | ---: |
+| debug/incremental | 508380480941 | 0 | 632314 |
+| debug/build | 243457946709 | 237649894692 | 10986 |
+| debug/deps | 190042803698 | 0 | 13287 |
+| release/incremental | 3955302831 | 0 | 664 |
+
+C: had 621194625024 free bytes before the first prune and 1297562611712 after the last. The operating floor was 161,061,273,600 bytes. The directory figures use logical file lengths. Shared volume activity and linked Cargo files affect the observed change in physical free space.
+
+The seat removed all of its debug incremental state and only entries older than 24 hours in the other three directories. A directory with a newer descendant was retained. Cargo timings and receipts were preserved. The rebased disk rule records standing preflight and post-batch cleanup requirements. Per-directory cutoffs and observed bytes are in the prune receipts under temp/UI-gte-1819-admin-parity-landing/.
