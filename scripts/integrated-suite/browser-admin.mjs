@@ -72,15 +72,23 @@ async function retireOwnedFixture(c, name, root, storage) {
     await button(page,'Maintenance').click();
     await button(page,'Read retirement evidence').click();
     await button(page,'Review retirement').click();
-    await page.getByLabel(/type .* to confirm/i).filter({visible:true}).last().fill(name);
-    await button(page,'Retire index').click();
+    const retirement = page.locator('form.confirm').filter({has:page.getByRole('button',{name:'Retire index',exact:true})});
+    const confirmation = retirement.locator('input');
+    await confirmation.fill(name);
+    assert.equal(await confirmation.inputValue(), name);
+    await confirmation.press('Enter');
     await poll(async () => indexes(await catalog(c)).some(row => row.id === located.id && row.tombstone), 'Fixture retirement');
   }
   const after = await catalog(c);
   assert.ok(indexes(after).some(row => row.id === located.id && row.tombstone), 'Fixture retirement was not verified');
+  const projects = await c.cli(['library','list','--kind','projects','--all']);
+  const generated = catalogRows(projects,'project').find(project => project.name === name);
+  if (generated) {
+    const remaining = await c.cli(['library','list','--kind','memberships','--set',generated.id,'--all']);
+    assert.deepEqual(catalogRows(remaining,'membership'),[], 'The fixture index set still has members');
+    await c.cli(['library','set-delete','--set',generated.id,'--yes','--confirm',name],{name:'fixture-set-retirement'});
+  }
   await c.record('catalog-cleanup',after);
-  await c.capture('retired');
-  await verifyCatalog(c,after,'catalog-retired');
 }
 
 async function recoverOwnedFixture(c) {
@@ -93,6 +101,8 @@ async function recoverOwnedFixture(c) {
   assert.ok(receipt.ok === true && own && JSON.stringify(receipt.result).includes(own.id),
     'The saved creation receipt does not identify the retained fixture');
   await c.restore(() => retireOwnedFixture(c,own.name,root,storage));
+  await c.capture('retired');
+  await verifyCatalog(c,await catalog(c),'catalog-retired');
 }
 
 export const adminCases = {
@@ -201,6 +211,8 @@ export const adminCases = {
         assert.deepEqual(productionRows(after, name), productionRows(before, name), 'An unrelated index changed');
       });
     }
+    await c.capture('retired');
+    await verifyCatalog(c,await catalog(c),'catalog-retired');
   },
   '5.4': c => withScoring(c, async () => {
     const project = await munariumProject(c);

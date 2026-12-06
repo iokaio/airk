@@ -119,7 +119,8 @@ async function runCase(id) {
     else if (cause instanceof HarnessFailure) receipt.verdict = 'HARNESS_FAIL';
     else if (cause.name === 'TimeoutError') receipt.verdict = 'UNRESOLVED';
     else receipt.verdict = 'FAIL';
-    receipt.reason = withoutEntry(cause.message).split('\nCall log:')[0].slice(0,600);
+    receipt.detail = withoutEntry(cause.message).slice(0,5000);
+    receipt.reason = receipt.detail.split('\nCall log:')[0].slice(0,600);
     if (c.page?.url().startsWith(c.origin + '/') && !c.page.url().includes('/admin/enter?')) {
       await c.capture('failure-state').catch(error=>receipt.problems.push('Failure-state capture failed. ' + withoutEntry(error.message).slice(0,180)));
     }
