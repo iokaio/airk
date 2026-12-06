@@ -5691,3 +5691,27 @@ The verified Windows seat reserved 32 GiB. At the first admission, C: had
 The final audit observed 1,327,322,337,280 free bytes and 12,659,401,501
 logical target bytes. Incremental compilation was off and no fixture output
 remained in the checkout sibling.
+
+### Decision 81 permission resolution decoding
+
+The endpoint case passed on 154a171e7 and failed on cbf22fceb. The landed
+permission resolution event had an optional free-form choice_id, so the
+I3 stream decoder accepted the fixture's synthetic private answer. The
+decoder accepts the closed native presentation choices allow and deny.
+The original rejection assertion remains and the fixture now round-trips
+both legitimate values. The event type supplies both I2 and I3 projections.
+
+Nextest observed one failure at cbf22fceb in
+f5f87901-d30d-4212-a9dc-ffe519795205 and one pass at 154a171e7 in
+7d8056a3-d402-4b61-9fe4-406aae76461f, with 41 cases filtered on each revision.
+The fix is based on 780b7aae5. Both schema generation cases passed before
+the TypeScript projections were regenerated. All 42 endpoint tests and
+eight packet vectors passed in 2fc0eeb5-b4ca-43ee-97fe-694091480c5e.
+Warnings-denied Clippy, both TypeScript checks, check-repo and whitespace
+checks passed. Receipts and timing paths are under
+target/receipts/decision81-endpoint-*.log in this seat's worktree.
+
+The seat used the verified human SID and reserved 32 GiB with incremental
+compilation off. C had 1,324,584,755,200 bytes free at the comparison
+admission. The checked target held 12,659,401,569 logical bytes at admission.
+The final audit observed 13,322,766,895 logical target bytes and 1,323,137,290,240 free bytes on C.

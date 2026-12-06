@@ -140,6 +140,13 @@
       ],
       "type": "string"
     },
+    "AgentDecisionChoice": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
     "AgentEvidence": {
       "additionalProperties": false,
       "properties": {
@@ -5483,9 +5490,13 @@
           "additionalProperties": false,
           "properties": {
             "choice_id": {
-              "type": [
-                "string",
-                "null"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentDecisionChoice"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "cursor": {

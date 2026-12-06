@@ -51,6 +51,8 @@ export type AgentCoverage = "complete" | "partial" | "unavailable" | "unqueried"
 
 export type AgentCoverageReason = "count_limit" | "byte_limit" | "deadline" | "source_check_limit" | "source_unconfirmed" | "root_unavailable" | "member_unavailable" | "shared_budget_exhausted" | "member_not_queried";
 
+export type AgentDecisionChoice = "allow" | "deny";
+
 export type AgentEvidence = {
     continuation: AgentContinuation;
     effective_budget: SharedBudgets;
@@ -1438,7 +1440,7 @@ export type WorkbenchOwnerEvent = {
     target_path: string | null;
     target_root: string | null;
 } | {
-    choice_id?: string | null;
+    choice_id?: AgentDecisionChoice | null;
     cursor: WorkbenchTurnCursor;
     kind: "permission_resolved";
     permission_id: string;

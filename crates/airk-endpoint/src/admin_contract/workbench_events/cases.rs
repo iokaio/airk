@@ -382,6 +382,17 @@ fn draft_event_requests_refuse_cross_plane_and_secret_fields() {
     );
     leaked["event"]["event"]["choice_id"] = json!("synthetic private answer");
     assert!(serde_json::from_value::<WorkbenchStreamLine>(leaked).is_err());
+
+    for choice_id in ["allow", "deny"] {
+        let resolved = owner_event(
+            4,
+            json!({
+                "kind":"permission_resolved","permission_id":PERMISSION,
+                "resolution":"answered","choice_id":choice_id
+            }),
+        );
+        roundtrip::<WorkbenchStreamLine>(&resolved);
+    }
     let mut missing_nullable = turn("terminal", Some("completed"), "stopped");
     missing_nullable
         .as_object_mut()

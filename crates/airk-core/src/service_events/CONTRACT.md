@@ -42,8 +42,9 @@ for the 1C projections. Owner events are the closed 1C `turn`, `output`,
 `permission_request`, `permission_resolved` and `child` frames, including
 the original native cursor. A child snapshot must also name the original
 parent click. Validate the complete message at the protected host boundary.
-Deliver owner events only to the bound page or panel. A
-permission resolution carries the disposition and omits the choice.
+Deliver owner events only to the bound page or panel. A permission
+resolution carries the disposition and can include an optional presentation
+choice ID from the closed set `allow` and `deny`.
 Pending actions still require the separate 1C permission call. Neither a
 replayed permission nor reconnect can answer it.
 

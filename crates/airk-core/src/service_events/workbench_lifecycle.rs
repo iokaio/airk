@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared wire types for the approved 1C owner events and snapshots.
-use crate::identity::{Incarnation, Sha256Digest};
 pub use crate::workbench_records::{WorkbenchAgentFailureReason, WorkbenchPermissionResolution};
+use crate::{
+    identity::{Incarnation, Sha256Digest},
+    workbench_records::AgentDecisionChoice,
+};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -69,7 +72,7 @@ pub enum WorkbenchOwnerEvent {
         permission_id: Incarnation,
         resolution: WorkbenchPermissionResolution,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        choice_id: Option<String>,
+        choice_id: Option<AgentDecisionChoice>,
     },
     Child {
         cursor: WorkbenchTurnCursor,
