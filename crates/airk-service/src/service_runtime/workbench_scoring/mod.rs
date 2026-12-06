@@ -7,7 +7,7 @@ use airk_core::{
     workbench_scoring::{
         Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason, GTE_MODEL,
         GTE_REVISION, GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA,
-        ScoringUse, Status, Target, Vendor, Verification, raw_digest,
+        GPU_KEY, ScoringUse, Status, Target, Vendor, Verification, raw_digest,
     },
 };
 use std::sync::Arc;
@@ -41,6 +41,69 @@ pub(super) fn scoring_requested(settings: &SettingsDocument) -> bool {
     enabled(settings, SEARCH_KEY) || enabled(settings, CONTEXT_KEY)
 }
 
+/// The owner's GPU scoring switch. It is on unless the owner turns it off.
+pub(super) fn gpu_enabled() -> bool {
+    store().is_none_or(|store| gpu_setting(&store.document("")))
+}
+
+fn gpu_setting(settings: &SettingsDocument) -> bool {
+    settings
+        .entries
+        .iter()
+        .find(|entry| entry.key == GPU_KEY)
+        .and_then(|entry| entry.value.as_bool())
+        .unwrap_or(true)
+}
+
+/// Map the GPU admission or session refusal onto the shared status reason.
+/// The field is absent while the GPU route is active.
+fn fallback_reason(
+    settings: &SettingsDocument,
+    active: Option<GteRoute>,
+    gpu_refusal: Option<ReadRefusal>,
+) -> Option<FallbackReason> {
+    if active == Some(GteRoute::Cuda) {
+        return None;
+    }
+    if !gpu_route_built() {
+        return Some(FallbackReason::NoGpuRoute);
+    }
+    if !gpu_setting(settings) {
+        return Some(FallbackReason::DisabledBySetting);
+    }
+    gpu_refusal.map(refusal_reason)
+}
+
+const fn gpu_route_built() -> bool {
+    cfg!(all(
+        feature = "gte-cuda",
+        target_arch = "x86_64",
+        any(windows, all(target_os = "linux", target_env = "gnu"))
+    ))
+}
+
+const fn refusal_reason(refusal: ReadRefusal) -> FallbackReason {
+    match refusal {
+        ReadRefusal::Unsupported => FallbackReason::NoGpuRoute,
+        ReadRefusal::UntrustedLibraryLocation => FallbackReason::PrerequisiteMissing,
+        ReadRefusal::ProviderUnavailable => FallbackReason::ProviderLoadFailed,
+        ReadRefusal::DriverMismatch => FallbackReason::DeviceUnavailable,
+        ReadRefusal::ModelAbsent | ReadRefusal::Integrity => {
+            FallbackReason::ModelVerificationFailed
+        }
+        ReadRefusal::InsufficientHostMemory
+        | ReadRefusal::InsufficientDiscreteMemory
+        | ReadRefusal::InsufficientSharedMemory
+        | ReadRefusal::SharedBudgetUnavailable => FallbackReason::InsufficientMemory,
+        ReadRefusal::ProviderPlacement
+        | ReadRefusal::Budget
+        | ReadRefusal::Busy
+        | ReadRefusal::TimedOut
+        | ReadRefusal::ConfigurationChanged
+        | ReadRefusal::Runtime => FallbackReason::SessionFailed,
+    }
+}
+
 pub(super) fn settings_match(revision: &str, purpose: ScoringUse) -> bool {
     store().is_some_and(|store| {
         let settings = store.document("");
@@ -60,7 +123,7 @@ pub(super) fn busy(_state: &super::State) -> bool {
 }
 
 fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
-    let (verification, active) = {
+    let (verification, active, gpu_refusal) = {
         #[cfg(feature = "local-inference")]
         {
             let native = _state.scoring_runtime.observe();
@@ -70,10 +133,10 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
                 (false, Some(ReadRefusal::Integrity)) => Verification::IntegrityFailed,
                 (false, _) => Verification::Unchecked,
             };
-            (verification, native.active_route)
+            (verification, native.active_route, native.gpu_refusal)
         }
         #[cfg(not(feature = "local-inference"))]
-        (Verification::Unchecked, None)
+        (Verification::Unchecked, None, None)
     };
     Status {
         schema: STATUS_SCHEMA.into(),
@@ -94,8 +157,7 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
             availability: Availability::Verified,
             detail: (route == GteRoute::Cuda).then(|| "shape helpers on CPU".into()),
         }),
-        // This build has no GPU scoring route; GPU builds report their own admission.
-        fallback_reason: Some(FallbackReason::NoGpuRoute),
+        fallback_reason: fallback_reason(settings, active, gpu_refusal),
         ordinary_retrieval: true,
     }
 }

@@ -214,8 +214,11 @@ pub(in crate::service_runtime) fn resource_policy(
     }
 }
 
+/// The GPU route is on by default; the owner's `workbench.scoring.gpu`
+/// setting turns it off. A recorded refusal keeps the CPU route until the
+/// next settings change revokes the session.
 pub(super) fn preferred_route(state: &super::super::State) -> GteRoute {
-    if resource_policy(state).0
+    if super::gpu_enabled()
         && state.scoring_runtime.observe().gpu_refusal.is_none()
         && let Some(route) = model::configured_gpu_route()
     {

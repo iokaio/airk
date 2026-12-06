@@ -221,7 +221,7 @@ fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow
         identity::Incarnation,
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            Availability, Backend, ContextCandidate, ContextScoring, ReadRefusal, Request,
+            Availability, Backend, ContextCandidate, ContextScoring, FallbackReason, Request,
             Verification,
         },
     };
@@ -254,10 +254,6 @@ fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow
                 .join("program/runtime/onnxruntime_providers_cuda.dll")
                 .try_exists()?
         );
-        airk_host::service_resource_policy::save(
-            &fixture.control,
-            &airk_core::service_resources::ResourceConfiguration::default().with_gpu_choice(true),
-        )?;
     }
     let service = fixture.start()?;
     // The worker publishes this observation once the startup attempt settles.
@@ -309,9 +305,15 @@ fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow
     let ControlResponse::WorkbenchScoring { scoring: startup } = startup? else {
         anyhow::bail!("fixture did not report startup scoring");
     };
+    // The GPU route is on by default. A GPU build without the provider image
+    // falls back with a typed reason; a CPU-only build has no GPU route.
     assert_eq!(
-        startup.gpu_refusal,
-        enable_unavailable_cuda.then_some(ReadRefusal::ProviderUnavailable)
+        startup.fallback_reason,
+        Some(if cfg!(feature = "gte-cuda") {
+            FallbackReason::ProviderLoadFailed
+        } else {
+            FallbackReason::NoGpuRoute
+        })
     );
 
     let ControlResponse::WorkbenchContextScoring {
