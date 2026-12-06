@@ -2705,3 +2705,67 @@ and npm cache. The ignored directories remain at `packages/admin/node_modules`
 and `temp/index-setup-refusal-npm`. AIRK MCP status tools were unavailable.
 No installed AIRK or paid calls were used. The commit awaits coordinator
 security review.
+
+
+### 5 December 2026 · Index setup security and Clippy follow-up
+
+The clean review revision `1026f1aafd4ffccc52ba5b1dedf8b6d8cac34b37` ran the
+scoped Clippy command below once. It exited 101 after 66.389 s. Without the
+Windows debug fixture feature, the shared foreground helper left an unused
+parameter and an unreachable success expression. Two combined-read session
+helpers also compiled without their callers. Their feature gates now match
+their users. The Windows build without the feature still refuses the reviewed
+foreground fixture.
+
+Copilot's P1 identified an unrecognized reservation error that could escape as
+a generic refusal. The signed code revision
+`9d2e018ea093613548824045b2be7ec5e370fa23` permits definitive Apply refusals for
+three typed conflicts after receipt absence is confirmed. Other execution
+failures retain the original request identity and any exact matching receipt
+in the unknown-outcome response. The new regression presents a pending native
+authority fence, verifies that the draft review still matches, and confirms
+that the rejected reservation returns unknown with no setup receipt, catalog
+revision change or storage creation.
+
+The final checks ran once each on the clean signed code revision.
+
+```console
+cargo clippy --locked --offline --no-default-features --all-targets --timings -p airk-catalog-control -p airk-cli -p airk-https -p airk-store -p airkctl -- -D warnings
+cargo nextest run --profile ci --locked --offline --no-default-features --timings -p airk-catalog-control -p airk-cli -p airk-https -p airk-store -p airkctl --lib --bins --test combined_reads --test i4_fixture --test service_runtime -E 'test(catalog_index_setup::tests::) | test(catalog_index_setup_control::refusal_tests::) | test(service::registry::catalog::setup::tests::) | test(=cli::library::tests::setup_unknown_prints_reconciliation_guidance_and_keeps_json) | test(=admin_plane::tests::r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identity) | test(=normal_airk_rejects_the_fixture_option_before_opening_state)'
+cargo nextest run --profile ci --locked --offline --no-default-features --timings -p airk-cli --features test-i4-fixture --test combined_reads --test service_runtime --test-threads 1 -E 'test(=combined_reads::management_help::management_help_matches_the_project_free_i4_service)'
+```
+
+- Clippy passed with warnings denied in 37.337 s. The final Cargo timing is
+  `cargo-timing-20261206T022620609Z-b7647e9b03e637ee.html`. The original failure
+  timing is `cargo-timing-20261206T021137112Z-b7647e9b03e637ee.html`.
+- The no-feature Nextest selection passed 31 tests with 1,601 filtered in
+  11.251 s. The command took 106.088 s. Run ID
+  `b07baa1c-6cfb-413f-96fc-ae977abdb981`. Timing
+  `cargo-timing-20261206T022658593Z-b7647e9b03e637ee.html`.
+- The private Windows I4 Help path passed 1 test with 147 filtered in 38.598 s.
+  The command took 86.546 s. Run ID
+  `26245fb0-8102-47d5-a9af-ba33f89973c4`. Timing
+  `cargo-timing-20261206T022846277Z-b7647e9b03e637ee.html`.
+  The service SHA-256 was
+  `c150ea1f48dab527384d8d151c2b0ad4bc22f81fcd5ae13f327dff3efbea394d`.
+  The unchanged companion was built with
+  `cargo build --locked --offline --no-default-features --timings -p airkctl --features test-i4-fixture --bin airk`.
+  Its SHA-256 was
+  `46638a4ca093bd6c3c054d26296f4025970c54859103d0575d82008f2958ea9d`.
+
+The earlier fixture-enabled selection on the lint-only intermediate source
+passed its Help case. The watcher case timed out during its initial Index
+settle step before reaching the replacement foreground launch. The final
+selection compiled that test target and exercised the private Help path.
+The watcher run remains recorded in `temp/index-setup-refusal-followup-i4.log`
+under `1f4dbf6d-1ee9-4a07-a7a6-c72d70cf5224`.
+
+Windows Rust 1.100.1 used the warm `temp/cargo-gte-decision76` target and
+`CARGO_INCREMENTAL=1`. The shell, default owner and interactive desktop were
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The final batch completed in 238.572 s including the output audit.
+Observed C: free bytes were 548,502,773,760 before the follow-up and
+523,747,975,168 after the final batch. Private fixture scratch was empty after
+settlement. The three final logs are under `temp/` with prefix
+`index-setup-refusal-9d2e018ea-`. Formatting, repository and whitespace checks
+passed. Copilot recheck remains pending.
