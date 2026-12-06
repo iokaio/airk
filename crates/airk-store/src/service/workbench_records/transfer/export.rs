@@ -22,8 +22,6 @@ pub enum OmissionReason {
     CaptureExcluded,
     Expired,
     OutsideScope,
-    LocalCaseWitness,
-    LocalMcpRead,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -46,6 +44,21 @@ pub struct Export {
 }
 
 impl Export {
+    pub fn receipt(&self) -> serde_json::Value {
+        let citation_omissions = self.bundle.omissions().len();
+        serde_json::json!({
+            "status": "exported",
+            "manifest": self.bundle.manifest(),
+            "manifest_sha256": self.bundle.digest(),
+            "capture": self.capture,
+            "capture_counts": self.capture_counts,
+            "omissions": self.omissions,
+            "omitted_count": self.omissions.len() + citation_omissions,
+            "outside_scope_count": self.outside_scope_count() + citation_omissions,
+            "unbundled_references": self.unbundled_references,
+        })
+    }
+
     pub fn outside_scope_count(&self) -> usize {
         self.omissions
             .iter()
@@ -215,12 +228,11 @@ impl Selection {
     }
 
     fn omit_outside_scope(&mut self) -> Result<()> {
-        self.omit_without_key(OmissionReason::OutsideScope)
-    }
-
-    fn omit_without_key(&mut self, reason: OmissionReason) -> Result<()> {
         ensure!(self.count() < MAX_ITEMS, Refusal::BundleLimit);
-        self.omissions.push(Omission { key: None, reason });
+        self.omissions.push(Omission {
+            key: None,
+            reason: OmissionReason::OutsideScope,
+        });
         Ok(())
     }
 
@@ -243,12 +255,11 @@ impl Selection {
                 row.index_id == scope.index && row.id == id.parse()?,
                 "Workbench trail export storage key mismatch"
             );
-            if row.has_foreign_evidence() {
-                self.omit_outside_scope()?;
+            if private_witness(&row.event) {
                 continue;
             }
-            if let Some(reason) = local_omission(&row.event) {
-                self.omit_without_key(reason)?;
+            if row.has_foreign_evidence() {
+                self.omit_outside_scope()?;
                 continue;
             }
             let in_scope = row
@@ -333,12 +344,8 @@ impl Selection {
     }
 }
 
-fn local_omission(event: &Observation) -> Option<OmissionReason> {
-    match event {
-        Observation::CaseWitness(_) => Some(OmissionReason::LocalCaseWitness),
-        Observation::McpRead(_) => Some(OmissionReason::LocalMcpRead),
-        _ => None,
-    }
+pub(super) fn private_witness(event: &Observation) -> bool {
+    matches!(event, Observation::CaseWitness(_) | Observation::McpRead(_))
 }
 
 pub fn native_origin(

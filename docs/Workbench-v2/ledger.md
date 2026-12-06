@@ -5935,3 +5935,55 @@ and both job observations. SHA-256
 identifies `base.log` and
 `d8c6954425371940026826275a494ac95eba25fb88e4f508ae1aa1d78396ff91`
 identifies `candidate.log`.
+
+### Focused review correction for private witnesses
+
+The coordinator directed that local case and MCP read witnesses leave
+no row-level trace in exports, including after a completed multi-index
+read. Both native exporters now skip these rows before classifying
+scope or counting items. Scoped native exports retain a witness
+reference only when it resolves to a portable trail event in the same
+index. The projected record supplies the preview snapshot, item bytes,
+digest and receipt references. The pre-decision-82 `/1` exporter
+retained witness IDs in native record bodies and receipts. Its
+reference encoding is preserved and recorded in the
+[known issues](known-issues.md). Archive re-export preserves sender
+bytes.
+
+The regression pins both counts and reasons independently. It compares
+the complete bundle bytes, previews and serialized receipts before and
+after inserting 517 private witnesses into a selection already at the
+512-entry combined cap. It checks Activity and Selected Evidence record
+bodies and digests, unbundled references, and refusals for an individual
+private event even with its exact native snapshot digest.
+
+Windows validation used `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, four Cargo jobs,
+`CARGO_INCREMENTAL=0` and the isolated
+`temp/record-transfer-build/target`. The first compile found a
+duplicate receipt method before selecting tests. After correction,
+warnings-denied Clippy passed in 69.42 s. Nextest run
+`5219ec51-cede-4223-85bc-3d887c8f0519` passed 68 of 73 selected
+tests in 200.09 s, including compilation, with 2,911 filtered.
+The new fixture reused the case witness ID as a filler record ID.
+Four live routes stopped before entering the product with
+`AIRK_TEST_I4_AIRKCTL` unset. The follow-up gave the filler records
+a distinct ID range and selected the verified isolated companion.
+Run `00137dc8-6c58-48de-b62a-72944de73f80` passed all 13 selected
+tests in 95.60 s, including compilation, with 2,971 filtered. The
+follow-up selector also matched eight already-passed Store disposition
+tests. All 73 distinct tests have passing evidence across the runs.
+The repository check passed for 5,192 public files, including Help and
+generated types. Rust formatting and whitespace checks passed.
+
+Exact commands, patch identities and hashes are in the
+`private-witness-*.log` receipts under
+`temp/record-transfer-build/receipts`. The final Clippy and two Nextest
+timing reports are
+`cargo-timing-20261206T204655669Z-1884465a081790d0.html`,
+`cargo-timing-20261206T204807574Z-1884465a081790d0.html` and
+`cargo-timing-20261206T205235033Z-1884465a081790d0.html`.
+The audit found no owned writers or I4 scratch residue and verified
+531 changed outputs. The empty incremental directory was removed after
+both batches. C: ended with 1,322,962,751,488 bytes free and D: with
+1,954,157,449,216. The coordinator owns the focused security recheck.

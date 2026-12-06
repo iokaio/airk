@@ -241,7 +241,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             };
             let bytes = export.bundle.encode()?;
             let (parent, leaf) = bundle_path(&output)?;
-            let result = export_receipt(&export);
+            let result = export.receipt();
             require_response_bound(&result)?;
             publish_bundle(&parent, leaf, &bytes, |stage| {
                 let publish = || {
@@ -408,14 +408,6 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
     live()?;
     require_response_bound(&result)?;
     Ok(result)
-}
-
-fn export_receipt(export: &airk_store::service::workbench_records::transfer::Export) -> Value {
-    json!({"status":"exported","manifest":export.bundle.manifest(),
-        "manifest_sha256":export.bundle.digest(),"capture":export.capture,"capture_counts":export.capture_counts,
-        "omissions":export.omissions,"omitted_count":export.omissions.len() + export.bundle.omissions().len(),
-        "outside_scope_count":export.outside_scope_count() + export.bundle.omissions().len(),
-        "unbundled_references":export.unbundled_references})
 }
 
 fn preview_bundle(

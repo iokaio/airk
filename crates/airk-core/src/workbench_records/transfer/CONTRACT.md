@@ -38,7 +38,7 @@ retained row after its class switch changes.
 | Conversation with stored capture `full_text` | Export omits it with `capture_excluded`. Import reports `capture_refused`. | An admitted export or import can carry the exact stored snapshot. |
 | Trail event with stored capture `outline` | Preserve the structural event and null command or statement text. | Preserve the same outline event. |
 | Trail event with stored capture `full_text` | Export omits it with `capture_excluded`. Import reports `capture_refused`. | An admitted export or import can carry the exact stored event. |
-| Activity record | Its structural body and witness references are eligible under either policy. Each referenced event has its own capture gate. | Its structural body and witness references are eligible under either policy. |
+| Activity record | Its structural body and portable witness references are eligible under either policy. Each referenced event has its own capture gate. | Its structural body and portable witness references are eligible under either policy. |
 
 Match full-text eligibility against the stored capture tag. Even a
 full-text snapshot whose private fields happen to be null needs the
@@ -230,10 +230,19 @@ equivalent Rust results during implementation.
 A bulk selection and an explicit per-item download use the same live
 project admission. A v3 item retains its owning origin. Its locators
 carry the origin and root of the cited source, saved publication,
-relative path, content hash and line range. Native case witnesses and
-MCP read witnesses remain local in both transfer paths. When any cited path is
+relative path, content hash and line range. When any cited path is
 outside scope, the manifest carries the admitted locators and an
 ordinal and `outside_scope` reason for each withheld citation. The
 entire item body stays with the sender. A legacy reader signals
 `unsupported_bundle_version` before applying a v3 bundle.
+
+Local case and MCP read witness rows are excluded before selection.
+They contribute no omission, receipt field or count to either native
+export path, and consume none of the bundle limits. Scoped native
+record conversion keeps only typed witness references that identify
+portable trail events in the owning index. A private or missing target
+leaves no reference in the reviewed snapshot, portable record, item
+facts or receipt. The item byte length and digest cover the projected
+record. The legacy native exporter preserves its existing `/1` record
+encoding and references. An archive re-export preserves sender bytes.
 [Recorded contract](../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)

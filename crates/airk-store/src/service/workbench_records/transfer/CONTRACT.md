@@ -59,6 +59,18 @@ imported row can coexist. Archive links inherit the owning origin unless an expl
 locator carries another origin. Resolve that reference within the
 locator's archived origin and verify the target's locator and class.
 
+## Native export
+
+Skip local case and MCP read witness rows before scope, retention,
+capture or item limits. Neither native export path reports an omission
+or adds to any receipt count for these rows. Resolve each typed witness
+reference from a scoped native record against its owning index in the
+same repository snapshot. Keep references to portable events only.
+Compute the review snapshot and portable item from the projected record.
+The receipt reads reference IDs from the resulting item facts. The
+legacy native exporter preserves its existing `/1` record references.
+[Portable selection rules](../../../../../airk-core/src/workbench_records/transfer/CONTRACT.md#multi-index-records-and-trail-decision-82)
+
 ## Review and apply
 
 Preview accepts only the user's explicit input and class selection.

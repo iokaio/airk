@@ -105,7 +105,7 @@ pub(in crate::service_runtime) async fn browser_recipe(
                         roots,
                     )?;
                     let export = repo.export_native(&scope, origin, classes)?;
-                    let mut receipt = super::export_receipt(&export);
+                    let mut receipt = export.receipt();
                     receipt["bundle"] = json!(browser_bundle_text(&export.bundle)?);
                     repo.check_export_delivery(&export)?;
                     receipt

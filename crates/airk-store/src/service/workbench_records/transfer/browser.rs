@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Titles-first record selection followed by one explicit, exact-snapshot export.
 
-use super::*;
+use super::{export::private_witness, *};
 use crate::service::workbench_records::{RecordScope, rows as native};
 use airk_core::workbench_records::{RecordBody, RecordReference, SourceLocator, WorkbenchId};
 use rusqlite::params;
@@ -120,6 +120,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             if class == RecordClass::Activity {
                 let row =
                     native::project_event(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
+                ensure!(!private_witness(&row.event), Refusal::PreviewChanged);
                 let digest = airk_core::workbench_records::payload_digest(
                     airk_core::workbench_records::TRAIL_SCHEMA,
                     &serde_json::to_vec(&row)?,

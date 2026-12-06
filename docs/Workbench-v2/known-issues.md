@@ -20,6 +20,8 @@
 | Linux installer process observation through aliases | Linux installer and service removal | If an LSM or namespace policy denies the executable-link read, the audit can miss an installed AIRK image launched through a differently named symlink or hardlink. | Stop AIRK before setup or removal and use the installed executable path to start it. | Installer owner | Open |
 | Legacy VS Code AIRK shim can stay first on PATH | Windows VS Code extension upgrade and shell discovery | In isolated case 12.8, the 1.8.216 VSIX connected to the installed 1.8.218 service with an old-layout shim directory first on the test process PATH. Installing and activating the VSIX left the shim in place and `where.exe airk` returned it first. | Remove the obsolete shim directory from the affected PATH and reopen the shell. | Extension and installer owners. Check migration of a real predecessor PATH registration during the next signed installer journey. | Open |
 
+| Legacy portable v1 records can retain local witness IDs | Native `/1` export and re-export of older archive items | Before decision 82, v1 kept typed witness references in record bytes and listed their unbundled targets in the receipt. The same IDs can appear in v1 exports even though the local case and MCP witness rows themselves stay on the machine. Re-export preserves the archived sender bytes. | Use scoped native export to exclude private witness IDs from newly exported records. | Changing legacy record bytes requires a separately approved compatibility decision. | Open, retained for v1 compatibility |
+
 ## Windows native validation
 
 | Test | Cause | Release rationale | Owner and next step | Decision |

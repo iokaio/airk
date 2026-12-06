@@ -101,7 +101,8 @@ impl ExportScope {
         }))
     }
 
-    fn record(&self, row: &WorkRecord) -> Result<Prepared> {
+    fn record(&self, db: &Connection, row: &mut WorkRecord) -> Result<Prepared> {
+        retain_portable_witnesses(db, row)?;
         let mut locators: Vec<_> = row
             .body
             .references()
@@ -191,10 +192,10 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                             let id: String = candidate.get(0)?;
                             let bytes: Vec<u8> = candidate.get(1)?;
                             let digest: Vec<u8> = candidate.get(2)?;
-                            let row = native::decode_enumerated_record(&bytes, &digest)?;
+                            let mut row = native::decode_enumerated_record(&bytes, &digest)?;
                             ensure!(row.index_id == member.index && row.id == id.parse()? && row.body.class() == *class,
                                 "Workbench export storage key mismatch");
-                            selection.offer_prepared(scope.record(&row)?, *class, row.body.capture(), row.retention)?;
+                            selection.offer_prepared(scope.record(db, &mut row)?, *class, row.body.capture(), row.retention)?;
                         }
                     }
                     if classes.contains(&RecordClass::Activity) {
@@ -286,7 +287,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 if class == RecordClass::Activity {
                     visit_events(db, member.index, |row, bytes| {
                         if row.retention.expired_at(snapshot.now_ms) || !policies.admits(class, Some(row.capture))
-                            || local_omission(&row.event).is_some() {
+                            || private_witness(&row.event) {
                             return Ok(());
                         }
                         summaries.push(scoped_summary(
@@ -305,18 +306,19 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     let id: String = row.get(0)?;
                     let bytes: Vec<u8> = row.get(1)?;
                     let digest: Vec<u8> = row.get(2)?;
-                    let row = native::decode_enumerated_record(&bytes, &digest)?;
+                    let mut row = native::decode_enumerated_record(&bytes, &digest)?;
                     ensure!(row.index_id == member.index && row.id == id.parse()? && row.body.class() == class, "Workbench preview storage key mismatch");
                     if row.retention.expired_at(snapshot.now_ms) || !policies.admits(class, row.body.capture()) {
                         continue;
                     }
-                    let prepared = scope.record(&row)?;
+                    let prepared = scope.record(db, &mut row)?;
                     if matches!(prepared, Prepared::Outside) {
                         continue;
                     }
                     summaries.push(scoped_summary(
                         prepared, row.index_id, row.id, class,
-                        airk_core::workbench_records::RECORD_SCHEMA, &bytes, Some(&row.body),
+                        airk_core::workbench_records::RECORD_SCHEMA,
+                        &serde_json::to_vec(&row)?, Some(&row.body),
                     )?);
                     ensure!(summaries.len() <= MAX_ITEMS, Refusal::BundleLimit);
                 }
@@ -418,10 +420,7 @@ impl Selection {
         if kind == Kind::TrailEvent {
             ensure!(class == RecordClass::Activity, Refusal::PreviewChanged);
             let row = native::project_event(db, index_id, id)?.context(Refusal::PreviewChanged)?;
-            ensure!(
-                local_omission(&row.event).is_none(),
-                Refusal::PreviewChanged
-            );
+            ensure!(!private_witness(&row.event), Refusal::PreviewChanged);
             let prepared = scope.event(&row)?;
             ensure!(
                 !row.retention.expired_at(self.now)
@@ -431,8 +430,9 @@ impl Selection {
             );
             return self.offer_prepared(prepared, class, Some(row.capture), row.retention);
         }
-        let row = native::enumerated_record(db, index_id, id)?.context(Refusal::PreviewChanged)?;
-        let prepared = scope.record(&row)?;
+        let mut row =
+            native::enumerated_record(db, index_id, id)?.context(Refusal::PreviewChanged)?;
+        let prepared = scope.record(db, &mut row)?;
         ensure!(
             row.body.class() == class
                 && !row.retention.expired_at(self.now)
@@ -453,8 +453,8 @@ impl Selection {
         index: IndexId,
     ) -> Result<()> {
         visit_events(db, index, |row, _| {
-            if let Some(reason) = local_omission(&row.event) {
-                return self.omit_without_key(reason);
+            if private_witness(&row.event) {
+                return Ok(());
             }
             self.offer_prepared(
                 scope.event(&row)?,
@@ -464,6 +464,23 @@ impl Selection {
             )
         })
     }
+}
+
+fn retain_portable_witnesses(db: &Connection, row: &mut WorkRecord) -> Result<()> {
+    let (RecordBody::Activity { witnesses, .. } | RecordBody::SelectedEvidence { witnesses, .. }) =
+        &mut row.body
+    else {
+        return Ok(());
+    };
+    // A missing target may have been a private witness removed from the trail.
+    for reference in std::mem::take(witnesses) {
+        if native::project_event(db, row.index_id, reference.event_id)?
+            .is_some_and(|event| event.schema() == airk_core::workbench_records::TRAIL_SCHEMA)
+        {
+            witnesses.push(reference);
+        }
+    }
+    Ok(())
 }
 
 fn visit_events(

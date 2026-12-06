@@ -310,7 +310,7 @@ fn run(
                 })
                 .map_err(|_| Refusal::PreviewChanged)??;
             let bytes = export.bundle.encode()?;
-            let result = export_receipt(&export);
+            let result = export.receipt();
             require_response_bound(&result)?;
             let (parent, leaf) = bundle_path(&output)?;
             publish_bundle(&parent, leaf, &bytes, |stage| {

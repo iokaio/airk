@@ -125,6 +125,22 @@ citation omission described above. The file, preview, errors and receipts
 must reveal no denied index or root identity, label, revision, path, hash,
 line range, excerpt or linked-target metadata.
 
+Local case and MCP read witnesses stay on the machine. Both native
+export paths skip their rows before checking citation scope or applying
+item and omission limits. The rows produce no omission, count or
+receipt metadata, including for completed MCP reads and reads spanning
+several indexes.
+
+For a scoped export, retain a native record's typed witness reference
+only when its owning index still holds a portable trail event at that
+ID. Drop references to private or missing events before computing the
+record's preview snapshot or producing item facts, bytes and digest.
+The receipt derives unbundled references from this same portable form.
+Apply this rule even when the scoped bundle needs only the `/1` envelope.
+The legacy native `/1` export retains its existing record references and
+their bytes. Archive re-export carries the original sender bytes.
+[Legacy reference limitation](known-issues.md)
+
 Individual export binds an explicit record selection to the reviewed
 snapshot. Bulk export uses the same canonical rules on every selected
 item, including trail rows under Activity. Recheck scope, eligibility

@@ -9,9 +9,13 @@ use crate::service::workbench_records::{
 use airk_core::{
     identity::Incarnation,
     index_catalog::{IndexId, PathScope, ScopeAtom, SourceRootId},
-    workbench_records::{TrailEvent, WorkRecord, payload_digest},
+    workbench_records::{
+        ActivityState, ExcerptState, RecordBody, RecordDraft, RetentionMode, SourceLocator,
+        TrailEvent, WitnessReference, WorkRecord, payload_digest,
+    },
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const COMPLETE: &str =
     include_str!("../../../../../airk-core/tests/fixtures/workbench_records/transfer-v3.json");
@@ -101,22 +105,38 @@ fn classes() -> Vec<RecordClass> {
     vec![RecordClass::Activity, RecordClass::ReviewNote]
 }
 
-#[test]
-fn workbench_transfer_v3_keeps_mcp_read_witnesses_local() -> Result<()> {
-    let (_temp, control) = installation();
-    let mut repo = bind_fixture(&control);
-    repo.clock = || Ok(NOW);
-    let project = test_export_scope(true)?;
-    let member = &project.members[0];
-    let native_scope = crate::service::workbench_records::RecordScope::new(
-        member.index,
-        member.scope.iter().map(|atom| atom.source_root_id),
-    );
-    let id = "41414141414141414141414141414141";
-    let session = "42424242424242424242424242424242";
-    let wire = json!({
+const CASE_WITNESS: &str = "00000000000000000000000000000015";
+const REFUSED_MCP: &str = "41414141414141414141414141414141";
+const COMPLETED_MCP: &str = "44444444444444444444444444444444";
+const MULTI_INDEX_MCP: &str = "45454545454545454545454545454545";
+const PUBLIC_WITNESS: &str = "46464646464646464646464646464646";
+
+fn public_witness(index: IndexId) -> Value {
+    json!({
+        "schema": "airk.workbench.trail-event/1",
+        "id": PUBLIC_WITNESS, "index_id": index, "session_id": PUBLIC_WITNESS,
+        "turn_id": null, "sequence": 1, "observed_at_ms": NOW, "saved_at_ms": NOW,
+        "witness": {"kind": "workbench_host", "client": null, "observation_id": null},
+        "status": "observed", "capture": "outline", "publication": null,
+        "gaps": [{"kind": "revision_unavailable", "count": null}],
+        "retention": {"mode": "until_removed", "expires_at_ms": null},
+        "event": {"kind": "gap"}
+    })
+}
+
+fn mcp_witness(
+    id: &str,
+    indexes: &[IndexId],
+    citations: &[&SourceLocator],
+    outcome: Value,
+) -> Value {
+    let members: Vec<_> = indexes
+        .iter()
+        .map(|index| json!({"index_id": index, "state": "unpublished", "publication": null}))
+        .collect();
+    json!({
         "schema": "airk.workbench.trail-event/4",
-        "id": id, "index_id": member.index, "session_id": session,
+        "id": id, "index_id": indexes[0], "session_id": id,
         "turn_id": "43434343434343434343434343434343",
         "sequence": 1, "observed_at_ms": NOW, "saved_at_ms": NOW,
         "witness": {"kind": "workbench_host", "client": "claude_code", "observation_id": id},
@@ -124,40 +144,321 @@ fn workbench_transfer_v3_keeps_mcp_read_witnesses_local() -> Result<()> {
         "gaps": [{"kind": "revision_unavailable", "count": null}],
         "retention": {"mode": "until_removed", "expires_at_ms": null},
         "event": {
-            "kind": "mcp_read", "tool": "find_code",
+            "kind": "mcp_read", "tool": "read_work",
             "arguments_sha256": "ab".repeat(32), "scope_identity": "bc".repeat(32),
             "catalog_revision": 1, "result_sha256": "cd".repeat(32),
             "publications": {
                 "authority": "de".repeat(32),
-                "observed_from_unix_ms": NOW, "observed_to_unix_ms": NOW,
-                "members": [{"index_id": member.index, "state": "unpublished", "publication": null}]
+                "observed_from_unix_ms": NOW, "observed_to_unix_ms": NOW, "members": members
             },
-            "citations": [], "outcome": {"kind": "refused", "reason": "read_refused"}
+            "citations": citations, "outcome": outcome
         }
-    });
-    let event = TrailEvent::decode_project(&serde_json::to_vec(&wire)?)?;
-    let (db, _pin) = repo.connect(true)?.unwrap();
+    })
+}
+
+fn insert_trail_fixture(db: &Connection, event: &[u8]) -> Result<TrailEvent> {
+    let event = TrailEvent::decode_project(event)?;
     db.execute(
         "INSERT INTO wb_sequence_head (index_id,session_id,last_sequence) VALUES (?1,?2,1)",
-        rusqlite::params![member.index.to_string(), session],
+        rusqlite::params![event.index_id.to_string(), event.session_id.to_string()],
     )?;
-    native::insert_event(&db, &event)?;
-    let classes = vec![RecordClass::Activity];
-    assert!(
-        repo.preview_scoped_exports(&project, RecordClass::Activity)?
-            .is_empty()
+    native::insert_event(db, &event)?;
+    Ok(event)
+}
+
+#[test]
+fn workbench_transfer_v3_private_witnesses_leave_no_export_trace() -> Result<()> {
+    let (_temp, control) = installation();
+    let mut repo = bind_fixture(&control);
+    repo.clock = || Ok(NOW);
+    let project = test_export_scope(true)?;
+    let narrow = test_export_scope(false)?;
+    let member = &project.members[0];
+    let indexes = [member.index, project.members[1].index];
+    let native_scope = crate::service::workbench_records::RecordScope::new(
+        member.index,
+        member.scope.iter().map(|atom| atom.source_root_id),
     );
-    for export in [
-        repo.export_native(&native_scope, member.origin.clone(), classes.clone())?,
-        repo.export_scoped(&project, classes, None)?,
+    let note = native_fixture(&repo)?;
+    let citations: Vec<_> = note
+        .body
+        .references()
+        .into_iter()
+        .filter_map(|reference| reference.locator.as_ref())
+        .collect();
+    let private_ids = [CASE_WITNESS, REFUSED_MCP, COMPLETED_MCP, MULTI_INDEX_MCP];
+    let references: Vec<WitnessReference> = private_ids
+        .into_iter()
+        .chain([PUBLIC_WITNESS])
+        .map(|id| {
+            Ok(WitnessReference {
+                event_id: id.parse()?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    let activity = WorkRecord::stamp(
+        RecordDraft {
+            id: "47474747474747474747474747474747".parse()?,
+            index_id: member.index,
+            body: RecordBody::Activity {
+                session_id: PUBLIC_WITNESS.parse()?,
+                through_sequence: 1,
+                state: ActivityState::Observed,
+                witnesses: references.clone(),
+            },
+        },
+        NOW,
+        RetentionMode::UntilRemoved,
+        None,
+    )?;
+    let evidence = WorkRecord::stamp(
+        RecordDraft {
+            id: "48484848484848484848484848484848".parse()?,
+            index_id: member.index,
+            body: RecordBody::SelectedEvidence {
+                source: citations[0].clone(),
+                excerpt: None,
+                excerpt_state: ExcerptState::LocationOnly,
+                witnesses: references,
+            },
+        },
+        NOW,
+        RetentionMode::UntilRemoved,
+        None,
+    )?;
+    let (mut db, _pin) = repo.connect(true)?.unwrap();
+    let tx = db.transaction()?;
+    insert_trail_fixture(&tx, &serde_json::to_vec(&public_witness(member.index))?)?;
+    native::insert_record(&tx, &activity)?;
+    native::insert_record(&tx, &evidence)?;
+    // Fixture totals are 510 complete entries and two refused foreign rows.
+    for number in 1_000..1_507u32 {
+        let mut filler = activity.clone();
+        filler.id = format!("{number:032x}").parse()?;
+        let RecordBody::Activity { witnesses, .. } = &mut filler.body else {
+            unreachable!()
+        };
+        witnesses.clear();
+        native::insert_record(&tx, &filler)?;
+    }
+    tx.commit()?;
+
+    let classes = vec![
+        RecordClass::Activity,
+        RecordClass::ReviewNote,
+        RecordClass::SelectedEvidence,
+    ];
+    let exports = || -> Result<[Export; 3]> {
+        Ok([
+            repo.export_native(&native_scope, member.origin.clone(), classes.clone())?,
+            repo.export_scoped(&narrow, classes.clone(), None)?,
+            repo.export_scoped(&project, classes.clone(), None)?,
+        ])
+    };
+    let preview = || repo.preview_scoped_exports(&narrow, RecordClass::SelectedEvidence);
+    let before = exports()?;
+    let before_preview = preview()?;
+    let before_trail = repo.preview_scoped_exports(&narrow, RecordClass::Activity)?;
+    assert_eq!(before_preview.len(), 1);
+    assert_eq!(before_trail.len(), 510);
+    let selection = ExportRecord {
+        index_id: member.index,
+        class: RecordClass::SelectedEvidence,
+        id: evidence.id,
+        snapshot: before_preview[0].snapshot,
+        kind: Kind::Record,
+    };
+    let single = || repo.export_scoped(&narrow, vec![selection.class], Some(selection));
+    let before_single = single()?;
+
+    let tx = db.transaction()?;
+    let mut private_events = vec![insert_trail_fixture(
+        &tx,
+        include_str!(
+            "../../../../../airk-core/tests/fixtures/workbench_records/case-witness-v2.jsonl"
+        )
+        .trim_end()
+        .as_bytes(),
+    )?];
+    for (id, members, sources, outcome) in [
+        (
+            REFUSED_MCP,
+            &indexes[..1],
+            &[][..],
+            json!({"kind": "refused", "reason": "read_refused"}),
+        ),
+        (
+            COMPLETED_MCP,
+            &indexes[..1],
+            &citations[..1],
+            json!({"kind": "completed"}),
+        ),
+        (
+            MULTI_INDEX_MCP,
+            &indexes[..],
+            citations.as_slice(),
+            json!({"kind": "completed"}),
+        ),
     ] {
-        assert!(export.bundle.items().next().is_none());
-        assert!(export.bundle.omissions().is_empty());
+        let event = mcp_witness(id, members, sources, outcome);
+        private_events.push(insert_trail_fixture(&tx, &serde_json::to_vec(&event)?)?);
+    }
+    for number in 10_000..10_513u32 {
+        let id = format!("{number:032x}");
+        let event = mcp_witness(
+            &id,
+            &indexes[..1],
+            &[],
+            json!({"kind": "refused", "reason": "read_refused"}),
+        );
+        insert_trail_fixture(&tx, &serde_json::to_vec(&event)?)?;
+    }
+    tx.commit()?;
+
+    let [legacy, partial, full] = exports()?;
+    let after_single = single()?;
+    for (before, after) in before
+        .iter()
+        .zip([&legacy, &partial, &full])
+        .chain([(&before_single, &after_single)])
+    {
+        assert_eq!(after.bundle.encode()?, before.bundle.encode()?);
+        assert_eq!(after.receipt(), before.receipt());
+    }
+    let preview_json = serde_json::to_string(&preview()?)?;
+    assert_eq!(preview_json, serde_json::to_string(&before_preview)?);
+    let trail_json =
+        serde_json::to_string(&repo.preview_scoped_exports(&narrow, RecordClass::Activity)?)?;
+    assert_eq!(trail_json, serde_json::to_string(&before_trail)?);
+
+    let expected_outside = json!({"key": null, "reason": "outside_scope"});
+    for (export, schema, entries, citation_omissions, receipt_omissions, omitted_count, outline) in [
+        (
+            &legacy,
+            "airk.workbench.transfer/1",
+            510,
+            0,
+            json!([expected_outside, expected_outside]),
+            2,
+            1,
+        ),
+        (
+            &partial,
+            "airk.workbench.transfer/3",
+            510,
+            2,
+            json!([]),
+            2,
+            1,
+        ),
+        (&full, "airk.workbench.transfer/3", 512, 0, json!([]), 0, 2),
+        (
+            &after_single,
+            "airk.workbench.transfer/1",
+            1,
+            0,
+            json!([]),
+            0,
+            0,
+        ),
+    ] {
+        let bytes = export.bundle.encode()?;
+        let file: Value = serde_json::from_slice(&bytes)?;
+        let receipt = export.receipt();
+        assert_eq!(file["schema"], schema);
         assert_eq!(
-            serde_json::to_value(export.omissions)?,
-            json!([{"key": null, "reason": "local_mcp_read"}])
+            receipt["manifest"]["entries"].as_array().unwrap().len(),
+            entries
+        );
+        assert_eq!(export.bundle.omissions().len(), citation_omissions);
+        assert_eq!(receipt["omissions"], receipt_omissions);
+        assert_eq!(receipt["omitted_count"], omitted_count);
+        assert_eq!(receipt["outside_scope_count"], omitted_count);
+        assert_eq!(
+            receipt["capture_counts"],
+            json!({"outline": outline, "full_text": 0, "excluded_by_capture": 0})
         );
     }
+
+    let public_id = PUBLIC_WITNESS.parse()?;
+    assert_eq!(
+        after_single.receipt()["unbundled_references"],
+        json!([{
+            "from": {"origin_scope": OWNER, "kind": "record", "id": evidence.id},
+            "target": {"origin_scope": OWNER, "kind": "trail_event", "id": PUBLIC_WITNESS}
+        }])
+    );
+    for export in [&partial, &full, &after_single] {
+        let file = String::from_utf8(export.bundle.encode()?)?;
+        let receipt = export.receipt().to_string();
+        for id in private_ids {
+            assert!(
+                !file.contains(id),
+                "private witness {id} in the portable file"
+            );
+            assert!(!receipt.contains(id));
+            assert!(!preview_json.contains(id));
+            assert!(!trail_json.contains(id));
+        }
+        for (item, facts) in export
+            .bundle
+            .items()
+            .filter(|(item, _)| [activity.id, evidence.id].contains(&item.key().id))
+        {
+            let payload: Value = serde_json::from_str(item.payload().get())?;
+            assert_eq!(
+                payload["body"]["witnesses"],
+                json!([{"event_id": PUBLIC_WITNESS}])
+            );
+            assert_eq!(facts.witnesses, [public_id]);
+            let entry = export
+                .bundle
+                .manifest()
+                .entries
+                .iter()
+                .find(|entry| entry.key() == item.key())
+                .unwrap();
+            let bytes = item.bytes()?;
+            assert_eq!(entry.bytes, bytes.len());
+            assert_eq!(
+                entry.sha256.to_string(),
+                format!("{:x}", Sha256::digest(&bytes))
+            );
+        }
+    }
+    for event in private_events {
+        let snapshot = payload_digest(event.schema(), &serde_json::to_vec(&event)?);
+        let refusal = repo
+            .export_scoped(
+                &narrow,
+                vec![RecordClass::Activity],
+                Some(ExportRecord {
+                    index_id: member.index,
+                    class: RecordClass::Activity,
+                    id: event.id,
+                    snapshot,
+                    kind: Kind::TrailEvent,
+                }),
+            )
+            .err()
+            .context("private trail event was individually exportable")?;
+        assert_eq!(refusal.to_string(), "preview_changed");
+    }
+
+    // Explicit legacy export retains the historic reference bytes and receipt links.
+    let (_, legacy_facts) = legacy
+        .bundle
+        .items()
+        .find(|(item, _)| item.key().id == evidence.id)
+        .context("missing legacy record")?;
+    assert_eq!(
+        legacy_facts.witnesses,
+        private_ids
+            .iter()
+            .map(|id| id.parse())
+            .chain([Ok(public_id)])
+            .collect::<Result<Vec<_>, _>>()?
+    );
     Ok(())
 }
 
