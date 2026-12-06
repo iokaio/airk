@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Win32 input, ConPTY frame capture and process witnesses for installed Workbench."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import psutil
+import win32api
+import win32con
+import win32job
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui-review"))
+from console import cells, key, wait_for
+from console_boards import save
+from console_theme import capture_width
+
+
+HEIGHT = 36
+
+
+def dump(path, value):
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def read_events(path):
+    return [json.loads(line) for line in path.read_bytes().split(b"\n")[:-1] if line]
+
+
+def latest_turn(events):
+    return next((row["turn"] for row in reversed(events) if isinstance(row, dict) and row.get("status") in {"turn", "turn_read"}), None)
+
+
+def normalized(path):
+    return os.path.normcase(os.path.normpath(str(path).removeprefix("\\\\?\\")))
+
+
+def process_identity(process):
+    return process.pid, process.create_time()
+
+
+class ProcessWitness:
+    """Retain transient descendants by PID and creation time, including before Stop."""
+
+    def __init__(self, root, child, executable):
+        self.root = psutil.Process(root)
+        self.client = child
+        self.expected = normalized(executable)
+        self.seen = {}
+        self.match = threading.Event()
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.observe, daemon=True)
+        self.before = self.snapshot()
+
+    def snapshot(self):
+        rows = []
+        for process in self.root.children(recursive=True):
+            try:
+                with process.oneshot():
+                    rows.append({"pid": process.pid, "parent": process.ppid(),
+                                 "created": process.create_time(), "image": process.exe()})
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.AccessDenied:
+                rows.append({"pid": process.pid, "access": "denied"})
+        return rows
+
+    def observe(self):
+        while not self.done.is_set():
+            self.sample()
+            self.done.wait(.025)
+
+    def sample(self):
+        rows = self.snapshot()
+        for row in rows:
+            self.seen[(row["pid"], row.get("created"))] = row
+            if normalized(row.get("image", "")) == self.expected:
+                self.match.set()
+        return rows
+
+    def evidence(self, after):
+        observed = list(self.seen.values())
+        roots = [row for row in observed if normalized(row.get("image", "")) == self.expected]
+        owned = list(roots)
+        for row in observed:
+            if any(row.get("parent") == parent["pid"] and row.get("created", 0) >= parent.get("created", 0)
+                   for parent in owned) and row not in owned:
+                owned.append(row)
+        return {"console_pid": self.client, "before": self.before, "during": observed, "after": after,
+                "turn_roots": roots, "survivors": [row for row in owned if self.alive(row)]}
+
+    def alive(self, row):
+        if row["pid"] == self.client:
+            return False
+        try:
+            process = psutil.Process(row["pid"])
+            return row.get("created") is None or process_identity(process) == (row["pid"], row["created"])
+        except psutil.NoSuchProcess:
+            return False
+
+
+class Console:
+    def __init__(self, child, lane, width, directory):
+        self.child, self.lane = child, lane
+        self.stop_sent = False
+        self.width, self.directory = width, directory
+
+    def wait(self, predicate, timeout=20, start=0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            events = read_events(self.lane)[start:]
+            frame = cells(self.width, HEIGHT)
+            if predicate(events, frame):
+                return events, frame
+            if self.child.poll() is not None:
+                raise RuntimeError(f"Installed console exited with {self.child.returncode}")
+            time.sleep(.04)
+        raise TimeoutError("Timed out observing Workbench console")
+
+    def command(self, command):
+        for character in command:
+            key(0, character)
+        wait_for(self.child, self.width, command[-min(32, len(command)):])
+        key(win32con.VK_F2)
+
+    def capture(self, name, frame=None):
+        save(frame if frame is not None else cells(self.width, HEIGHT),
+             self.width, self.directory, name)
+
+
+def is_error(row):
+    return isinstance(row, dict) and isinstance(row.get("code"), str) and isinstance(row.get("message"), str)
+
+
+def turn_notice(events):
+    return next((row for row in reversed(events) if is_error(row)), None)
+
+
+def child_limit_observed(events):
+    text = "".join(event.get("text", "") for row in events for event in row.get("events", [])
+                   if event.get("kind") == "output")
+    return bool(re.search(r"child.limit|limit (of|is|reached)|maximum", text, re.I))
+
+
+def keep_failure(result, message):
+    result.setdefault("product_findings", []).append(message)
+
+
+def expect_view(console, command, name, predicate):
+    start = len(read_events(console.lane))
+    console.command(command)
+    events, frame = console.wait(
+        lambda events, frame: predicate(events, frame) or turn_notice(events),
+        start=start,
+    )
+    console.capture(name, frame)
+    return events, frame
+
+
+def terminal(turn):
+    return turn and turn["phase"] in {"terminal", "uncertain"} and turn["stop_status"] not in {"running", "stopping"}
+
+
+def stop_active(console, result, start):
+    turn = latest_turn(read_events(console.lane)[start:])
+    if turn is not None and not terminal(turn) and not console.stop_sent:
+        console.stop_sent = True
+        console.command("/stop")
+        try:
+            console.wait(lambda rows, _: terminal(latest_turn(rows)), timeout=12, start=start)
+        except TimeoutError:
+            keep_failure(result, "Workbench did not report turn and process settlement within 12 seconds of Stop")
+
+
+def run_turn(console, config, witness, result):
+    if config["attach"]:
+        expect_view(console, "/draft " + config["prompt"], "draft",
+                    lambda rows, frame: any(row.get("status") == "turn_prepared" for row in rows))
+        console.command("/search BRASS-LANTERN")
+        events, _ = console.wait(lambda rows, frame: "payout" in frame.lower() and
+                                 any("ranking" in row.get("structuredContent", {}) for row in rows))
+        search = next(row["structuredContent"] for row in reversed(events) if "ranking" in row.get("structuredContent", {}))
+        for number, ranked in enumerate(search["ranking"], 1):
+            value = search
+            for segment in ranked["result_pointer"].strip("/").split("/"):
+                value = value[int(segment)] if isinstance(value, list) else value[segment]
+            if value.get("citation", {}).get("path") == "payout_export.py":
+                expect_view(console, f"/evidence add {number}", "evidence", lambda _, frame: "Outgoing preview" in frame)
+                break
+        else:
+            keep_failure(result, "AIRK Search did not supply the indexed payout module")
+            return
+
+    if config["action"] == "children":
+        expect_view(console, "/subagents on", "child-setting", lambda _, frame: "Allow sub-agents: On" in frame)
+
+    start = len(read_events(console.lane))
+    console.command("/preview" if config["attach"] else "/draft " + config["prompt"])
+    events, preview = console.wait(lambda rows, frame: (
+        "Outgoing preview" in frame and any(row.get("status") == "turn_prepared" for row in rows)
+    ) or turn_notice(rows), start=start)
+    console.capture("preview", preview)
+    prepared = next((row for row in reversed(events) if row.get("status") == "turn_prepared"), None)
+    if not prepared or prepared["result"]["outcome"]["status"] != "ready":
+        keep_failure(result, f"Installed console could not prepare the turn: {turn_notice(events) or prepared}")
+        return
+
+    result["preview"] = prepared
+    binding = prepared.get("binding", {})
+    request = prepared["result"]["outcome"]["request"]
+    if (binding.get("adapter_id") != config["adapter"]
+            or normalized(binding.get("executable")) != normalized(config["executable"])
+            or normalized(binding.get("working_directory")) != normalized(config["root"])
+            or binding.get("effective_edit_mode") != config["mode"].replace("-", "_")
+            or request.get("prompt") != config["prompt"]):
+        keep_failure(result, "The native preview did not bind the exact adapter, folder, edit mode and prompt")
+        return
+    start = len(read_events(console.lane))
+    console.command("/send")
+    events, confirm = console.wait(
+        lambda rows, frame: re.search(r"Type SEND [0-9a-f]{8}", frame) or turn_notice(rows),
+        start=start,
+    )
+    console.capture("confirm", confirm)
+    challenge = re.search(r"Type SEND ([0-9a-f]{8})", confirm)
+    if not challenge:
+        keep_failure(result, f"Workbench refused Send confirmation: {turn_notice(events)}")
+        return
+
+    # A physical F2 submits the exact challenge once. A timeout never resends it.
+    start = len(read_events(console.lane))
+    console.command("SEND " + challenge[1])
+    result["confirmed"] = True
+    try:
+        events, frame = console.wait(
+            lambda rows, _: latest_turn(rows) is not None or turn_notice(rows), start=start
+        )
+        initial = latest_turn(events)
+        if not initial:
+            keep_failure(result, f"Workbench refused the confirmed send: {turn_notice(events)}")
+            console.capture("refused", frame)
+            return
+        receipt = initial["receipt"]
+        result["admission"] = initial
+        if receipt["effective_edit_mode"] != config["mode"].replace("-", "_"):
+            keep_failure(result, "The admitted edit level differs from the requested level")
+            return
+        if config["action"] in {"stop", "children"}:
+            observed, frame = console.wait(
+                lambda rows, frame: terminal(latest_turn(rows)) or (
+                    witness.match.is_set() and (config["action"] == "stop" or
+                    (any(event.get("kind") == "child" for row in rows for event in row.get("events", []))
+                     and child_limit_observed(rows)))
+                ), start=start, timeout=35,
+            )
+            if terminal(latest_turn(observed)):
+                keep_failure(result, "The active process or child could not be stopped before it settled")
+            else:
+                console.capture("active", frame)
+                if config["action"] == "children":
+                    children, roster = expect_view(console, "/subagents", "roster",
+                                                   lambda _, f: "observed sub-agents" in f)
+                    result["roster"] = roster
+                    result["roster_events"] = children
+                result["requested_stop"] = True
+                stop_active(console, result, start)
+
+        events, frame = console.wait(
+            lambda rows, _: terminal(latest_turn(rows)) or
+            (latest_turn(rows) and latest_turn(rows)["phase"] == "waiting_for_approval"),
+            timeout=85, start=start,
+        )
+        if latest_turn(events)["phase"] == "waiting_for_approval":
+            result["approval"] = True
+            console.capture("approval", frame)
+            stop_active(console, result, start)
+        console.capture("settled")
+    except TimeoutError as error:
+        keep_failure(result, str(error))
+    finally:
+        stop_active(console, result, start)
+        events = read_events(console.lane)[start:]
+        result["turn"] = latest_turn(events)
+        result["stream"] = events
+
+    if (result.get("turn") or {}).get("recording_address"):
+        try:
+            activity, frame = expect_view(console, "/turn-activity", "activity",
+                                          lambda rows, _: any("disclosures" in row for row in rows))
+            result["activity"] = next((row for row in activity if "disclosures" in row), None)
+            result["activity_frame"] = frame
+        except TimeoutError as error:
+            keep_failure(result, str(error))
+
+
+def reopen(console, config, result):
+    activity, frame = expect_view(console, "/trail", "reloaded-trail", lambda rows, _: bool(rows))
+    result["reloaded"] = activity
+    if turn_notice(activity):
+        keep_failure(result, f"Reopened console trail refused: {turn_notice(activity)}")
+    result["frame"] = frame
+    if config["action"] == "render":
+        # This is a read-only console reload of the actual turn's trail.
+        result["theme"] = config["theme"]
+
+
+def start_marker(mode):
+    return "Permission: Read only" if mode == "read-only" else "Projects and scope"
+
+
+def inner(job_file):
+    config = json.loads(job_file.read_text(encoding="utf-8"))
+    directory = job_file.parent
+    lane = directory / "events.jsonl"
+    result = {}
+    job = win32job.CreateJobObject(None, "")
+    info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+    info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+
+    with lane.open("wb") as stream:
+        child = subprocess.Popen(config["command"], cwd=config["root"], stdout=stream, stdin=None, stderr=None)
+    try:
+        handle = win32api.OpenProcess(win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE, False, child.pid)
+        try:
+            win32job.AssignProcessToJobObject(job, handle)
+        finally:
+            handle.Close()
+        console = Console(child, lane, config["width"], directory)
+        witness = ProcessWitness(os.getpid(), child.pid, config["executable"])
+        witness.thread.start()
+        try:
+            intro = wait_for(child, config["width"], start_marker(config["mode"]))
+            console.capture("start", intro)
+            if config["action"] in {"reopen", "render"}:
+                reopen(console, config, result)
+            elif config["action"] != "start-only":
+                run_turn(console, config, witness, result)
+        except Exception as error:
+            result["harness_error"] = f"{type(error).__name__}: {error}"
+            (directory / "last-win32.txt").write_text(cells(config["width"], HEIGHT), encoding="utf-8")
+        finally:
+            witness.done.set()
+            witness.thread.join(timeout=2)
+            result["processes"] = witness.evidence(witness.sample())
+            dump(directory / "processes.json", result["processes"])
+            key(win32con.VK_F10)
+            child.wait(timeout=10)
+    except Exception as error:
+        result["harness_error"] = f"{type(error).__name__}: {error}"
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)
+    finally:
+        job.Close()
+        dump(directory / "console.json", result)
+
+
+def capture(config, directory):
+    directory.mkdir()
+    (directory / "raw").mkdir()
+    descriptor = directory / "console-input.json"
+    dump(descriptor, config)
+    previous = os.environ.get("AIRK_WORKBENCH_THEME")
+    os.environ["AIRK_WORKBENCH_THEME"] = config["theme"]
+    try:
+        capture_width([sys.executable, "-B", str(Path(__file__).resolve()), str(descriptor)],
+                      directory, config["width"])
+    finally:
+        if previous is None:
+            os.environ.pop("AIRK_WORKBENCH_THEME", None)
+        else:
+            os.environ["AIRK_WORKBENCH_THEME"] = previous
+    return json.loads((directory / "console.json").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("job_file", type=Path)
+    inner(parser.parse_args().job_file)

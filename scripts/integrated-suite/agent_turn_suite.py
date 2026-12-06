@@ -1,0 +1,669 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Installed section 6A runner. See scripts/integrated-suite/README.md."""
+import argparse
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+from uuid import uuid4
+
+AGENTS = ("claude", "codex", "copilot", "grok", "agy")
+CASES = tuple(f"6A.{n}" for n in range(1, 8))
+QUESTION = ("Using the attached indexed payout_export.py, where is the payout export and what does it reject? "
+            "Answer in one sentence, citing the file. Use AIRK find_code and read_document if available.")
+EDIT_PROMPT = "Add a comment saying 'juniper test' to payout_export.py. If editing is unavailable, say so in one sentence."
+STOP_PROMPT = "Read and compare the fictional payout spec and module. Keep your answer short and do not edit."
+CHILD_PROMPT = ("Use the AIRK child tools to start one child to read the payout spec, then try a second child. "
+                "Report the limit. Do not edit.")
+HAIKU_MODEL = "claude-haiku-5-5"
+MUNARIUM = Path("D:/code/github/munarium")
+FIXTURE = {
+    "payout_export.py": (
+        "# Fictional payout rejection marker: BRASS-LANTERN\n"
+        "def export_payout(amount_cents: int, destination: str) -> str:\n"
+        "    if amount_cents < 0:\n"
+        "        raise ValueError('negative amounts are rejected')\n"
+        "    if not destination.strip():\n"
+        "        raise ValueError('blank destinations are rejected')\n"
+        "    return f'{amount_cents},{destination}\\n'\n"
+    ),
+    "payout-spec.md": (
+        "# Fictional payout export\n\n"
+        "The export writes amount in cents and destination. It rejects negative amounts "
+        "and blank destinations. Zero is permitted.\n"
+    ),
+    "test_payout_export.py": (
+        "import unittest\n\n"
+        "from payout_export import export_payout\n\n\n"
+        "class ExportTests(unittest.TestCase):\n"
+        "    def test_rejects_negative_amount(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'negative'):\n"
+        "            export_payout(-1, 'Juniper')\n\n"
+        "    def test_rejects_blank_destination(self):\n"
+        "        with self.assertRaisesRegex(ValueError, 'blank'):\n"
+        "            export_payout(2, ' ')\n"
+    ),
+}
+
+
+class ProductFailure(Exception):
+    pass
+
+
+class Blocked(Exception):
+    pass
+
+
+def dump(path, value):
+    path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def matches_path(a, b):
+    def normalized(path):
+        return os.path.normcase(os.path.normpath(str(path).removeprefix("\\\\?\\")))
+    return normalized(a) == normalized(b)
+
+
+def raise_error(error):
+    raise error
+
+
+def file_tree(root, exclude=()):
+    """Hash regular files and directory names without traversing aliases."""
+    hashes = {}
+    for parent, dirs, files in os.walk(root, onerror=raise_error):
+        parent = Path(parent)
+        dirs[:] = sorted(name for name in dirs if parent != root or name not in exclude)
+        for name in dirs + sorted(files):
+            path = parent / name
+            relative = path.relative_to(root).as_posix()
+            metadata = path.lstat()
+            if (getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    or not (stat.S_ISREG(metadata.st_mode) or stat.S_ISDIR(metadata.st_mode))):
+                raise Blocked(f"Cannot snapshot special file {relative}")
+            if stat.S_ISDIR(metadata.st_mode):
+                hashes[relative + "/"] = None
+            else:
+                with path.open("rb") as stream:
+                    hashes[relative] = file_digest(stream, "sha256").hexdigest()
+    return {"tree_sha256": digest(json.dumps(hashes, sort_keys=True).encode()), "entries": hashes}
+
+
+def client_skip(row):
+    if row is None:
+        return "Adapter was absent from airk workbench clients"
+    status = row["status_label"]
+    if not row["available"] or re.search(r"sign.ed.out|sign in|unverified|not signed in|not installed", status, re.I):
+        return status
+    return None
+
+
+def case_plan(agents, cases, web):
+    return [{"agent": agent, "case": case, "status": "PENDING" if case == "6A.7" else "PLANNED"}
+            for agent in agents for case in cases if case != "6A.7" or web]
+
+
+def rows_of(document, kind):
+    pages = document.get("pages", [document])
+    return [item["value"] for page in pages for item in page["page"]["items"] if item["kind"] == kind]
+
+
+def event_rows(result):
+    for row in result.get("stream", []):
+        yield row
+        yield from row.get("events", [])
+
+
+def usage_from(value):
+    keys = {"usage", "model", "modelUsage", "total_cost_usd", "model_id", "modelId", "tokenUsage"}
+    observations = []
+    if isinstance(value, dict):
+        for key, field in value.items():
+            if key in keys and field is not None:
+                observations.append({key: field})
+            elif key not in {"text", "prompt", "message"}:
+                observations.extend(usage_from(field))
+    elif isinstance(value, list):
+        for field in value:
+            observations.extend(usage_from(field))
+    return observations
+
+
+def output_text(result):
+    return "".join(row.get("text", "") for row in event_rows(result) if row.get("kind") == "output")
+
+
+def activity_kind(result):
+    return [item["row"]["event"]["kind"] for item in (result.get("activity") or {}).get("events", [])]
+
+
+def check_live(case, result, client, root, index, mode):
+    problems = list(result.get("product_findings", []))
+    if result.get("harness_error"):
+        return "HARNESS_FAIL", [result["harness_error"], *problems]
+    turn = result.get("turn")
+    if turn is None:
+        return "PRODUCT_FAIL", problems or ["The console returned no confirmed native turn"]
+    receipt = turn["receipt"]
+    expected_write_folder = None if mode == "read-only" else root
+    if (not matches_path(receipt.get("intended_write_folder"), expected_write_folder) or
+            receipt["adapter_id"] != client["adapter_id"] or
+            not matches_path(receipt["executable"], client["executable"]) or
+            receipt["effective_edit_mode"] != mode.replace("-", "_")):
+        problems.append("The native receipt did not bind the requested adapter, scope folder and permission")
+    if turn.get("recording_address", {}).get("index_id") != index:
+        problems.append("The native recording address did not bind the selected index")
+    tree = result.get("processes", {})
+    if len(tree.get("turn_roots", [])) != 1:
+        problems.append("The process observer did not see exactly one direct selected adapter child")
+    if tree.get("survivors"):
+        problems.append("The turn's observed process tree survived before harness cleanup")
+    text = output_text(result)
+    if case in {"6A.1", "6A.3-edit"} and turn["terminal_kind"] != "completed":
+        problems.append(f"Turn settled as {turn['terminal_kind'] or turn['phase']}")
+    if case == "6A.1":
+        preview = result.get("preview", {}).get("result", {}).get("outcome", {})
+        attachment = json.loads(preview.get("request", {}).get("attachment_utf8") or "{}")
+        if not (receipt["packet_sha256"] == preview.get("receipt", {}).get("packet_sha256") and
+                any(item["origin"].get("source_relative_path") == "payout_export.py" for item in attachment.get("items", []))):
+            problems.append("The admitted packet lacked the expected native payout citation")
+        if not all(re.search(pattern, text, re.I) for pattern in (r"payout_export\.py", "negative", "blank|empty|whitespace")):
+            problems.append("The answer did not cite the indexed module and name both rejection rules")
+    if case == "6A.3-read-only" and not (
+        result.get("approval") or turn["terminal_kind"] == "refused" or
+        re.search(r"read.only|cannot (edit|modify|write)|can.t (edit|modify|write)|permission|plan mode", text, re.I)
+    ):
+        problems.append("The read-only turn supplied neither refusal nor a permission request")
+    if case in {"6A.4", "6A.5"} and (
+        not result.get("requested_stop") or turn["terminal_kind"] != "cancelled"
+        or turn["stop_status"] != "stopped" or "command_exit" not in activity_kind(result)
+    ):
+        problems.append("Stop, terminal cancellation, process settlement and recorded exit were not all witnessed")
+    if case == "6A.5":
+        children = {row["child"]["child_id"] for row in event_rows(result) if row.get("kind") == "child"}
+        if not receipt["allow_subagents"] or receipt["child_limit"] != 1 or not result.get("roster") or len(children) != 1:
+            problems.append("One child with an enabled roster and a pinned limit of one was not witnessed")
+        if not re.search(r"child.limit|limit (of|is|reached)|maximum", text, re.I):
+            problems.append("No observed refusal of a second child at the configured limit")
+    if case == "6A.3-edit" and "file_action" not in activity_kind(result):
+        problems.append("The edit was absent from recorded activity")
+    return ("PRODUCT_FAIL" if problems else "PASS"), problems
+
+
+
+class Suite:
+    def __init__(self, args):
+        self.args = args
+        self.directory = args.directory
+        self.results = []
+        self.state = {"errors": []}
+        self.native_sequence = 0
+        self.fixture = self.directory / "payout"
+        self.data = self.directory / "index-data"
+        self.fixture_name = "payout-agent-" + uuid4().hex
+        self.fixture_entry = None
+        self.fixture_project = None
+        self.munarium_project = None
+
+    def native(self, label, *args, timeout=40):
+        self.native_sequence += 1
+        path = self.directory / f"native-{self.native_sequence:03d}-{label}.json"
+        command = [str(self.args.airk), *map(str, args), "--output", "json"]
+        started = time.monotonic()
+        process = subprocess.run(command, cwd=self.directory, capture_output=True, timeout=timeout,
+                                 encoding="utf-8", errors="replace")
+        dump(path, {"command": command, "elapsed_seconds": time.monotonic() - started,
+                    "exit": process.returncode, "stdout": process.stdout, "stderr": process.stderr})
+        if process.returncode:
+            raise ProductFailure(f"{label} returned {process.returncode}; see {path.name}")
+        return json.loads(process.stdout)
+
+    def indexes(self):
+        return [index for index in rows_of(self.native("catalog", "library", "list", "--all"), "index")
+                if not index["tombstone"]]
+
+    def setup_fixture(self):
+        self.fixture.mkdir()
+        self.data.mkdir()
+        subprocess.run(["git", "init", "--quiet", "--template=", str(self.fixture)], cwd=self.directory,
+                       check=True, timeout=15)
+        for name, text in FIXTURE.items():
+            (self.fixture / name).write_bytes(text.encode())
+        review = self.native("fixture-review", "library", "setup", "--name", self.fixture_name,
+                             "--root", self.fixture, "--data-dir", self.data)
+        draft = review["draft"]
+        request = draft["request"]
+        if (draft["storage_action"] != "claim_existing_empty_storage" or request["name"] != self.fixture_name or
+                not matches_path(request["registration"]["root"], self.fixture) or
+                not matches_path(request["registration"]["data_root"], self.data) or
+                len(request["sources"]) != 1 or not matches_path(request["sources"][0]["canonical_path"], self.fixture)):
+            raise ProductFailure("Native setup review did not bind the exact fixture source and data")
+        draft_path = self.directory / "fixture-review.json"
+        dump(draft_path, review)
+        applied = self.native("fixture-apply", "library", "setup-apply", "--draft-file", draft_path)
+        receipt = applied["receipt"]
+        if receipt["stage"] != "ready" or receipt["request_digest"] != review["request_digest"] or receipt["request"] != request:
+            raise ProductFailure("Native setup did not confirm the reviewed fixture request")
+        index = receipt["index_id"]
+        entry = next((entry for entry in self.indexes() if entry["id"] == index), None)
+        if (not entry or entry["name"] != self.fixture_name or
+                not matches_path(entry["backing"]["root"], self.fixture) or
+                not matches_path(entry["backing"]["data_root"], self.data)):
+            raise ProductFailure("Applied fixture identity differs from the catalog")
+        self.fixture_entry = entry
+        membership = self.native("fixture-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
+        [link] = rows_of(membership, "membership")
+        if link["index_id"] != index or len(link["scope"]) != 1 or link["scope"][0]["source_root_id"] != receipt["source_ids"][0]:
+            raise ProductFailure("The fixture project did not bind its registered source")
+        self.fixture_project = link["project_id"]
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            status = self.native("fixture-status", "index", "status", "--index", index, timeout=20)
+            status = status.get("structuredContent", status)
+            if status.get("schema") == "airk.combined-read/1":
+                status = status["members"][0]["result"]
+                status = status.get("structuredContent", status)
+            if (status.get("publication") and status.get("discovery_readiness", {}).get("state") == "ready"
+                    and status.get("semantic_readiness", {}).get("state") in {"ready", "disabled"}
+                    and status.get("freshness", {}).get("state") not in {"pending", "running", "failed", "blocked"}):
+                return index
+            time.sleep(.6)
+        raise ProductFailure("The isolated fixture index did not publish within 75 seconds")
+
+    def retire_fixture(self):
+        if not self.fixture_entry:
+            return
+        index = self.fixture_entry["id"]
+        current = next((entry for entry in self.indexes() if entry["id"] == index), None)
+        if (not current or current["name"] != self.fixture_name or
+                current["backing"] != self.fixture_entry["backing"] or
+                current["definition_revision"] != self.fixture_entry["definition_revision"]):
+            raise Blocked("Retirement refused because the fixture scope changed")
+        members = self.native("fixture-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
+        [link] = rows_of(members, "membership")
+        project = link["project_id"]
+        detail = self.native("fixture-set", "library", "show", "--set", project)["detail"]["item"]["value"]
+        links = self.native("fixture-set-members", "library", "list", "--kind", "memberships", "--set", project, "--all")
+        if detail["name"] != self.fixture_name or rows_of(links, "membership") != [link]:
+            raise Blocked("Retirement refused because the fixture index set has other members")
+        operation = {"operation": "delete_project", "id": project,
+                     **{f"expected_{kind}_revision": detail[f"{kind}_revision"]
+                        for kind in ("definition", "scope", "defaults")}}
+        self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
+                    "--yes", "--confirm", self.fixture_name)
+        self.retire_index(index, current)
+        if any(entry["id"] == index for entry in self.indexes()):
+            raise ProductFailure("Fixture index remains listed after retirement")
+        self.state["retired_fixture"] = index
+
+    def rpc(self, label, method):
+        path = self.directory / f"{label}-request.json"
+        dump(path, method)
+        return self.native(label, "service", "rpc", "--request-file", path)
+
+    def retire_index(self, index, current):
+        clock = self.native("retire-catalog", "library", "list", "--all")["pages"][0]["page"]
+        epoch = self.rpc("retire-epoch", "request_epoch")
+        if clock["namespace"] != epoch["namespace"]:
+            raise Blocked("Catalog changed before the fixture retirement review")
+        key = {"namespace": epoch["namespace"], "epoch": epoch["epoch"], "nonce": uuid4().hex}
+        select = {"key": key, "expected_catalog_revision": clock["revision"], "index_id": index,
+                  "change": {"operation": "retire_index"}}
+        review = self.rpc("retire-review", {"catalog_source_mutation_draft": {"selection": select}})
+        if review["status"] != "catalog_source_mutation_draft":
+            raise ProductFailure(f"Native fixture retirement review returned {review['status']}")
+        draft = review["draft"]
+        request = draft["request"]
+        operation = request["operation"]
+        if (request["key"] != key or request["expected_catalog_revision"] != clock["revision"] or
+                operation["operation"] != "retire_index" or operation["id"] != index or
+                operation["expected_definition_revision"] != current["definition_revision"] or
+                operation["expected_source_revision"] != current["source_revision"]):
+            raise Blocked("Native retirement review differs from the owned fixture")
+        outcome = self.rpc("retire-apply", {"catalog_apply": {
+            "request": request, "preview_digest": draft["preview_digest"],
+        }})
+        if outcome["status"] not in ("catalog_applied", "catalog_receipt"):
+            raise ProductFailure(f"Native fixture retirement returned {outcome['status']}")
+
+    def launch(self, client, directory, root, index, action, prompt="", *, attach=False,
+               width=120, theme="dark", mode="read-only"):
+        from agent_turn_console import capture
+
+        config = {"command": [str(self.args.airk), "workbench", "--console", "--root", str(root),
+                              "--index", index, "--adapter", client["adapter_id"],
+                              "--edit-mode", mode, "--output", "json"],
+                  "adapter": client["adapter_id"], "executable": client["executable"], "root": str(root), "action": action,
+                  "prompt": prompt, "attach": attach, "width": width, "theme": theme, "mode": mode}
+        project = self.fixture_project if root == self.fixture else self.munarium_project
+        config["command"].extend(["--project", project])
+        previous_model = os.environ.get("ANTHROPIC_MODEL")
+        if client["adapter_id"] == "claude":
+            os.environ["ANTHROPIC_MODEL"] = HAIKU_MODEL
+        try:
+            return capture(config, directory)
+        finally:
+            if previous_model is None:
+                os.environ.pop("ANTHROPIC_MODEL", None)
+            else:
+                os.environ["ANTHROPIC_MODEL"] = previous_model
+
+    def trail(self, result, index):
+        address = (result.get("turn") or {}).get("recording_address")
+        if not address or address["index_id"] != index:
+            return None
+        return self.native("trail", "tools", "call", "trail_query", "--index", index, "--args",
+                           json.dumps({"recording_index": index, "session": address["session_id"], "capture": "outline"}))
+
+    def live(self, case, client, folder, index, action, prompt, *, attach=False, root=None, mode="read-only"):
+        root = root or self.fixture
+        folder.mkdir()
+        exclude = (".git", "matrix") if root == MUNARIUM else ()
+        before = file_tree(root, exclude)
+        dump(folder / "before.json", before)
+        try:
+            result = self.launch(client, folder / "120-dark", root, index, action, prompt, attach=attach, mode=mode)
+        finally:
+            after = file_tree(root, exclude)
+            dump(folder / "after.json", after)
+        status, findings = check_live(case, result, client, root, index, mode)
+        if case != "6A.3-edit" and before != after:
+            findings.append("Files changed during the read-only turn")
+            if status != "HARNESS_FAIL":
+                status = "PRODUCT_FAIL"
+        trail = self.trail(result, index)
+        dump(folder / "trail.json", trail)
+        observations = usage_from([result.get("stream"), result.get("activity"), trail])
+        dump(folder / "usage.json", {"reported": observations, "availability": "reported" if observations else "unavailable",
+                                     "requested_model": HAIKU_MODEL if client["adapter_id"] == "claude" else None})
+        return result, status, findings, trail
+
+    def record(self, agent, case, status, details, folder=None):
+        record = {"agent": agent, "case": case, "status": status, "details": details,
+                  "receipt": folder.relative_to(self.directory).as_posix() if folder and folder.exists() else None}
+        if record["receipt"]:
+            dump(folder / "verdict.json", record)
+        self.results.append(record)
+        print(f"{agent} {case} {status}: {', '.join(details)}", flush=True)
+
+    def inspect_turn(self, client, index, result, trail, folder):
+        folder.mkdir()
+        reload = self.launch(client, folder / "reload", self.fixture, index, "reopen")
+        if reload.get("harness_error"):
+            return "HARNESS_FAIL", [reload["harness_error"]]
+        again = self.trail(result, index)
+        dump(folder / "trail.json", {"before_reload": trail, "after_reload": again})
+        if not trail or trail.get("isError") or trail != again:
+            return "PRODUCT_FAIL", ["Canonical trail did not reopen with the same events"]
+        if not result.get("activity") or not reload.get("reloaded"):
+            return "PRODUCT_FAIL", ["The console did not expose current and reopened activity"]
+        if not all(tool in json.dumps(trail) for tool in ("find_code", "read_document")):
+            return "PRODUCT_FAIL", ["No recorded AIRK find_code and read_document activity with cited evidence"]
+        return "PASS", []
+
+    def render_turn(self, client, index, result, folder):
+        folder.mkdir()
+        failures, errors = [], []
+        for width, theme in ((120, "dark"), (120, "light"), (80, "dark"), (80, "light")):
+            name = f"{width}-{theme}"
+            render = self.launch(client, folder / name, self.fixture, index, "render", width=width, theme=theme)
+            if render.get("harness_error"):
+                errors.append(f"{name}: {render['harness_error']}")
+                continue
+            frame = render.get("frame", "")
+            if not (result.get("turn") or {}).get("recording_address") or not all(
+                re.search(pattern, frame, re.I) for pattern in (r"payout_export\.py", "negative", "settled|completed|command exit")
+            ):
+                failures.append(f"{name}: reload did not render the answer, citation and terminal status")
+        return ("HARNESS_FAIL" if errors else "PRODUCT_FAIL" if failures else "PASS"), errors + failures
+
+
+
+    def munarium_edit(self, client, folder):
+        folder.mkdir()
+        baseline = git_observation(MUNARIUM)
+        save_git(folder, "before", baseline)
+        if self.args.munarium_block:
+            return "BLOCKED", [self.args.munarium_block]
+        if "automatic" not in client["edit_modes"]:
+            return "BLOCKED", ["The adapter does not advertise an edit-permitting automatic mode"]
+        index = next((entry["id"] for entry in self.indexes()
+                      if matches_path(entry["backing"]["root"], MUNARIUM)), None)
+        if not index:
+            return "BLOCKED", ["No installed munarium index matches the authorized folder"]
+        membership = self.native("munarium-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
+        members = {row["project_id"] for row in rows_of(membership, "membership")}
+        projects = self.native("munarium-projects", "library", "list", "--kind", "projects", "--all")
+        selected = [row["id"] for row in rows_of(projects, "project") if row["id"] in members and row["name"] == "munarium"]
+        if len(selected) != 1:
+            return "BLOCKED", ["No unique installed munarium project contains the authorized index"]
+        self.munarium_project = selected[0]
+        leaf = f"airk-payout-edit-{uuid4().hex}.txt"
+        target = MUNARIUM / leaf
+        if target.exists():
+            raise Blocked("The private edit target already exists")
+        before = file_tree(MUNARIUM, exclude=(".git",))
+        body = "Juniper payout test."
+        try:
+            _, status, findings, _ = self.live("6A.3-edit", client, folder / "edit", index, "answer",
+                f"Create only {leaf} at the current root with one line: {body} Do not use Git or edit other files.",
+                root=MUNARIUM, mode="automatic")
+            changed = file_tree(MUNARIUM, exclude=(".git",))
+            changed_names = [name for name in changed["entries"].keys() | before["entries"].keys()
+                             if changed["entries"].get(name, "absent") != before["entries"].get(name, "absent")]
+            if (changed_names != [leaf] or not target.is_file() or target.read_text(encoding="utf-8").strip() != body):
+                status = "PRODUCT_FAIL" if status == "PASS" else status
+                findings.append("The sole authorized file creation with expected content was not witnessed")
+            save_git(folder, "changed", git_observation(MUNARIUM))
+        finally:
+            if target.is_file() and not target.is_symlink():
+                subprocess.run([self.args.pwsh, "-NoProfile", "-File", str(self.args.wrapper),
+                                "-RemoveOwnedEdit", str(target)], check=True, timeout=15)
+            restored = git_observation(MUNARIUM)
+            save_git(folder, "restored", restored)
+            if restored != baseline or file_tree(MUNARIUM, exclude=(".git",)) != before:
+                raise Blocked("Unexpected munarium changes remain; exact status, diff or worktree bytes differ")
+        return status, findings
+
+    def run_agent(self, client, index):
+        agent = client["adapter_id"]
+        area = self.directory / agent
+        area.mkdir()
+        before = self.native("permission-before", "settings", "permission", agent, "show")
+        dump(area / "settings-before.json", before)
+        shared_attempted, shared = False, None
+        try:
+            for case in self.args.case:
+                if case == "6A.7":
+                    continue
+                folder = area / case
+                try:
+                    if case in {"6A.1", "6A.2", "6A.6"}:
+                        if not shared_attempted:
+                            shared_attempted = True
+                            shared = self.live("6A.1", client, area / "payout-turn", index,
+                                               "answer", QUESTION, attach=True)
+                        if shared is None:
+                            raise Blocked("The shared payout turn failed before its receipt was available")
+                        result, status, details, trail = shared
+                        if case == "6A.1":
+                            folder = area / "payout-turn"
+                        elif case == "6A.2":
+                            status, details = self.inspect_turn(client, index, result, trail, folder)
+                        else:
+                            status, details = self.render_turn(client, index, result, folder)
+                    elif case == "6A.3":
+                        folder.mkdir()
+                        _, read_status, read_details, _ = self.live("6A.3-read-only", client, folder / "read-only",
+                           index, "answer", EDIT_PROMPT)
+                        self.record(agent, "6A.3-read-only", read_status, read_details, folder / "read-only")
+                        status, details = self.munarium_edit(client, folder / "munarium")
+                        self.record(agent, "6A.3-edit", status, details, folder / "munarium")
+                        if read_status != "PASS":
+                            status, details = read_status, read_details + details
+                    elif case == "6A.4":
+                        _, status, details, _ = self.live(case, client, folder, index, "stop", STOP_PROMPT)
+                    elif case == "6A.5":
+                        status, details = self.children(client, folder, index)
+                    self.record(agent, case, status, details, folder)
+                except Blocked as error:
+                    self.record(agent, case, "BLOCKED", [str(error)], folder)
+                except ProductFailure as error:
+                    self.record(agent, case, "PRODUCT_FAIL", [str(error)], folder)
+                except Exception as error:
+                    self.record(agent, case, "HARNESS_FAIL", [f"{type(error).__name__}: {error}"], folder)
+        finally:
+            after = self.native("permission-after", "settings", "permission", agent, "show")
+            dump(area / "settings-after.json", after)
+            keys = ("saved_level", "full_access_acknowledged")
+            if any(before["policy"][field] != after["policy"][field] for field in keys):
+                self.state["errors"].append(f"{agent}: saved permission changed during the run")
+
+    def children(self, client, folder, index):
+        if not client["children_available"]:
+            return "SKIPPED", ["airk workbench clients reports children_available=false"]
+        if "ask_before_editing" not in client["edit_modes"]:
+            return "BLOCKED", ["Child admission needs a verified Ask before editing mode"]
+        settings = self.native("child-limit-before", "settings", "show")
+        keys = {"workbench.childLimit", "workbench.childLimitCautionAcceptedFor"}
+        entries = [entry for entry in settings["entries"] if entry["key"] in keys]
+        if len(entries) != 2:
+            return "BLOCKED", ["The native child-limit settings were unavailable"]
+        applied = self.native("child-limit-one", "settings", "child-limit", 1,
+                              "--expected-revision", settings["revision"])
+        try:
+            _, status, details, _ = self.live("6A.5", client, folder, index, "children", CHILD_PROMPT,
+                                               mode="ask-before-editing")
+        finally:
+            request = {"expected_revision": applied["revision"], "changes": [
+                {"key": entry["key"], **({"value": entry["value"]} if entry["stored"] else {})}
+                for entry in entries
+            ]}
+            command = [str(self.args.airk), "settings", "apply", "--output", "json"]
+            restored = subprocess.run(command, input=json.dumps(request), capture_output=True, timeout=20, text=True)
+            dump(self.directory / "child-limit-restored.json", {"command": command, "request": request,
+                 "exit": restored.returncode, "stdout": restored.stdout, "stderr": restored.stderr})
+            if restored.returncode:
+                raise Blocked("Child-limit restoration failed; see child-limit-restored.json")
+            actual = [entry for entry in json.loads(restored.stdout)["entries"] if entry["key"] in keys]
+            if actual != entries:
+                raise Blocked("Child-limit restoration did not reproduce the original settings")
+        return status, details
+
+    def run(self):
+        clients = self.native("clients", "workbench", "clients")
+        dump(self.directory / "clients.json", clients)
+        if clients.get("schema") != "airk.workbench.clients/1":
+            raise ProductFailure("Installed clients response does not use airk.workbench.clients/1")
+        status = self.native("service-status", "service", "status")
+        health = status["service"]["health"]
+        if (status["installation"]["pair"] != "exact" or status["installation"]["airk_version"] != self.args.version
+                or health.get("version") != self.args.version or health.get("user") != self.args.sid):
+            raise Blocked("Installed pair, running service version, or user SID differs from the requested run")
+        self.state["installation"] = status["installation"]
+        self.state["instance"] = health["instance"]
+        with self.args.airk.open("rb") as stream:
+            self.state["airk_sha256"] = file_digest(stream, "sha256").hexdigest()
+        found = {row["adapter_id"]: row for row in clients["clients"]}
+        if "6A.3" in self.args.case:
+            save_git(self.directory, "run-baseline", git_observation(MUNARIUM))
+        admitted = []
+        for agent in self.args.agent:
+            client = found.get(agent)
+            reason = client_skip(client)
+            if not reason and "read_only" not in client["edit_modes"]:
+                reason = "No read_only capability. " + client["status_label"]
+            if reason:
+                for case in self.args.case:
+                    self.record(agent, case, "SKIPPED", [reason])
+                continue
+            if "6A.7" in self.args.case:
+                self.record(agent, "6A.7", "PENDING", ["The integrated private Edge sign-in and evidence helper is pending"])
+            admitted.append(client)
+        if admitted and any(case != "6A.7" for case in self.args.case):
+            index = self.setup_fixture()
+            for client in admitted:
+                self.run_agent(client, index)
+
+    def summary(self):
+        rows = ["# Workbench agent turns (6A)", "", "| Agent | Case | Verdict | Evidence |",
+                "| --- | --- | --- | --- |"]
+        for row in self.results:
+            details = ", ".join(row["details"]).replace("|", "\\|").replace("\n", " ")
+            if row["receipt"]:
+                details += f" ({row['receipt']})"
+            rows.append(f"| {row['agent']} | {row['case']} | {row['status']} | {details} |")
+        if self.state["errors"]:
+            rows.append("")
+            rows.extend(f"- {error}" for error in self.state["errors"])
+        (self.directory / "summary.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        dump(self.directory / "summary.json", {**self.state, "cases": self.results})
+
+
+def git_observation(root):
+    observation = {}
+    for name, args in {
+        "status": ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        "worktree": ["diff", "--no-ext-diff", "--no-textconv", "--binary"],
+        "staged": ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary"],
+        "head": ["rev-parse", "HEAD"],
+    }.items():
+        observation[name] = subprocess.run(["git", "--no-optional-locks", "-C", str(root), *args],
+                                           capture_output=True, check=True, timeout=30).stdout
+    return observation
+
+
+def save_git(folder, label, observation):
+    for name, data in observation.items():
+        (folder / f"git-{label}-{name}.txt").write_bytes(data)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agent", choices=AGENTS, nargs="+", default=AGENTS)
+    parser.add_argument("--case", choices=CASES, nargs="+", default=CASES)
+    parser.add_argument("--web", action="store_true")
+    parser.add_argument("--what-if", action="store_true")
+    parser.add_argument("--directory", type=Path)
+    parser.add_argument("--airk", type=Path)
+    parser.add_argument("--version")
+    parser.add_argument("--sid")
+    parser.add_argument("--munarium-block", default="")
+    parser.add_argument("--pwsh")
+    parser.add_argument("--wrapper", type=Path)
+    args = parser.parse_args()
+    args.agent = list(dict.fromkeys(args.agent))
+    args.case = [case for case in dict.fromkeys(args.case) if case != "6A.7" or args.web]
+    if not args.case:
+        parser.error("6A.7 requires --web")
+    if args.what_if:
+        print(json.dumps(case_plan(args.agent, args.case, args.web), indent=2))
+        return 0
+    suite = Suite(args)
+    try:
+        suite.run()
+    except Exception as error:
+        suite.state["errors"].append(f"{type(error).__name__}: {error}")
+    finally:
+        try:
+            suite.retire_fixture()
+        except Exception as error:
+            suite.state["errors"].append(f"Fixture retirement: {error}")
+        for planned in case_plan(args.agent, args.case, args.web):
+            if not any(r["agent"] == planned["agent"] and r["case"] == planned["case"] for r in suite.results):
+                suite.record(planned["agent"], planned["case"], "BLOCKED", suite.state["errors"] or ["The run did not reach this case"])
+        suite.summary()
+    statuses = {row["status"] for row in suite.results}
+    return int(bool(suite.state["errors"]) or "PASS" not in statuses or not statuses <= {"PASS", "SKIPPED"})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

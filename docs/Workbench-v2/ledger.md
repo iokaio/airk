@@ -3648,3 +3648,102 @@ one recently changed Cargo cache entry. The child temporary directory was
 empty and compilation descendants had exited. The dedicated 2,276,497,332-byte
 target is retained as the warm target for this worktree. The next step is
 coordinator review of the signed-off patch.
+
+## 6 December 2026 — section 6A installed diagnostic scope
+
+The dispatched suite starts from 6aaf18bcd in the clean Windows checkout
+C:/Users/tdotn/orca/workspaces/airk/wb-agent-turns. The checked shell and
+installed service run as TYAI\tdotn (SID and default shell owner
+S-1-5-21-3678370870-3858642417-826968105-1002). The AIRK MCP connector was
+unavailable to the worker, so installed CLI reads supply the observations.
+
+The authorized diagnostic uses the five discovered adapter entries and
+sends only to adapters AIRK verifies as signed in. It allows one payout
+turn, one read-only edit request and one stopped turn per eligible agent.
+The payout turn also supplies trail reload and renderer checks. The
+child-limit case adds one turn only when the adapter advertises child
+support. The munarium edit is blocked by the checked Windows parent ACL.
+The web case depends on the private Edge helper. No paid API route or
+extra metered budget is authorized for this diagnostic. Claude requests
+Haiku via a process-local model selection. Unreported usage remains
+unavailable.
+
+The diagnostic reserves 256 MiB on C: for the invented three-file index,
+console captures and receipts. The last free-space observation before
+preparation was 291,513,417,728 bytes on C:. Cargo is unused. The run
+retains private observations under temp/integrated-suite/agents and
+retires the owned fixture index through the catalog.
+
+The first setup attempt reached native publication of three fixture files.
+The harness then read request_digest from the draft instead of the review
+envelope and stopped before launching a console. The corrected comparison
+matches the applied receipt to the reviewed request and outer digest.
+The original index-set removal was accepted. The installed native retire
+operation returned invalid_registry_request. The runner is retaining its
+small private fixture and the operation receipts. The corrected run
+reserves 512 MiB on C: based on the 286,457,856-byte observed whole-volume
+change during the first setup, with 279,747,862,528 bytes free before the
+next run. Both eligible adapters still have their original turn allowance.
+
+The first console batch opened the published private fixture under both
+verified subscriptions. Its startup assertion incorrectly expected a
+write-folder label in a read-only console, so it reached no Send. The
+corrected startup probe opened the installed read-only console and captured
+matching Win32 and ConPTY text, a PNG and its isolated process roster
+without sending a turn. The five focused controls passed again. The next
+batch uses the same turn allowance and the documented native reviewed
+retirement path.
+
+
+## 6 December 2026 — section 6A installed console results
+
+The corrected runner made six confirmed turns on the installed 1.8.219
+pair. Claude and Codex each completed a payout turn and a read-only edit
+request, then cancelled an active turn through Workbench. Each Stop recorded
+terminal cancellation and a command exit. The process observer saw one
+selected adapter per turn and zero surviving turn descendants. The service
+instance stayed 4d79ce7262074e228a5e6c4a36968050. The installed client
+SHA-256 was
+16ce90eafcaf4705faf372bc9fccffe8f3486e601bd557caa39b39086a4b0e68.
+The six turns supplied no model or usage fields to the harness.
+
+| Agent | 6A.1 payout | 6A.2 trail | 6A.3 read-only / edit | 6A.4 Stop | 6A.5 children | 6A.6 rendering | 6A.7 web |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Claude | Pass | Product failure | Pass / blocked | Pass | Skipped | Product failure | Pending |
+| Codex | Product failure | Product failure | Pass / blocked | Pass | Skipped | Product failure | Pending |
+| Copilot | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped |
+| Grok | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped |
+| Antigravity | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped | Skipped |
+
+AIRK reported Copilot, Grok and Antigravity sign-in as unverified. The
+clients document retains the exact strings. AIRK advertised no child
+support for either verified adapter. The canonical trails reopened with
+launch, answer and exit events. Both lacked the expected recorded AIRK
+tool calls and evidence. All four reload viewports opened the Trail view,
+which showed an empty current session and omitted the prior answer,
+citation and final status. The live 120-column settled frames are also
+retained. Codex's read-only payout turn created a literal %SystemDrive%
+Windows cache subtree inside the fictional fixture. Its tree SHA-256
+changed from 240c7b6f41b1f623827ed14fe1284052450f6a551dcaf379a276fe528ca0e076
+to 7ef62a57d664c7707ec166da984e448e65215399e8b79ddf860ed63dce91ae5b.
+The authored fixture files were unchanged.
+
+The checked Windows procedure refused the real munarium edit because the
+authorized SID lacks the required inherited full-control grant at that
+path. Munarium HEAD, status and complete staged and unstaged diffs match
+the recorded baseline. Browser sign-in and evidence modules were still
+outside the integration branch. Section 6A therefore did not qualify
+the 1.9 gate.
+
+Private receipts are under temp/integrated-suite/agents/20261206T131023.9522228Z-7ac148.
+The summary.json SHA-256 is
+6e861f580eb8b87de13e63d449d5a97020f333955f6e05d9817476ea453154b5.
+The corrected run had no case-level harness failure. Its final output
+audit raced the native fixture's physical cleanup. The original audit
+remains in the receipt directory. A post-settlement audit checked all
+472 remaining entries and found the expected owner and parent policy.
+The reviewed native retirement route removed all three fixture
+registrations, including the two from attempts that sent no turns.
+The final source handles index data that disappears during an already
+verified retirement. The focused tests and dry run passed after the
+harness corrections.

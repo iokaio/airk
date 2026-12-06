@@ -3,7 +3,7 @@
 
 Use this suite to qualify signed Windows AIRK 1.8.217 against the actual installation and an index of munarium. It reads the source repository, uses the installed local service, and retains evidence for the [integrated test plan](../../docs/testing/integrated-suite.md).
 
-The suite never writes to the source repository, makes a paid model call, or sends a Workbench turn. It creates indexes and fixtures, changes and restores Search scoring, and stops and starts the service in the selected sections. Sections 9 and 15 use the separate [keep-data runner](#keep-data-removal-reinstall-and-copy-only-setup) with a disposable install for each fixture journey.
+The CLI sections create indexes and fixtures, change and restore Search scoring, and stop and start the service when selected. Sections 9 and 15 use the separate [keep-data runner](#keep-data-removal-reinstall-and-copy-only-setup) with a disposable install for each fixture journey. Removal requires explicit consent. The separate section 6A runner sends subscription-backed Workbench turns and tests one reversible working-tree edit when the Windows execution guard permits it.
 
 ## Before running
 
@@ -79,6 +79,26 @@ Save the script's stdout, stderr and exit code with its PNGs. A changed service 
 **Section 6.** Use the [Workbench runbook](workbench.md) for the two console sizes, browser, client inventory and four previews.
 
 **Section 7.** Use the [VS Code runbook](vscode-extension.md) for the private extension profile and the installed service checks.
+
+## Automated Workbench agent turns
+
+Run section 6A against the installed service from the interactive Windows account. Use Python with `pywin32`, `psutil`, `Pillow`, `pywinpty==3.0.2` and `pyte==0.8.2`. The runner combines Win32 cell reads with an independent ConPTY capture and checks text agreement before producing a PNG.
+
+```powershell
+./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -WhatIf -IncludeWeb
+./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -Agent claude,codex -Case 6A.1,6A.2,6A.6
+./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -IncludeWeb
+```
+
+With no selectors, the runner checks all five adapter entries and selects 6A.1 through 6A.6. `-IncludeWeb` adds 6A.7, which reports `PENDING` until the private Edge sign-in and evidence helper is integrated. The installed pair must match `-Version`, which defaults to `1.8.219`. `-WhatIf` lists cases without creating receipts or sending a turn.
+
+The runner uses a private indexed payout fixture for the fixed-answer, read-only edit request and Stop cases. The payout turn supplies the trail reload and the 120- and 80-column, light and dark checks. The per-conversation read-only override ends when the console closes. The runner compares saved settings before and after. The sub-agent case checks the advertised capability before changing the child limit through revision-checked settings.
+
+The edit-permitting case requires the checked Windows output policy for `D:\code\github\munarium`. It records the status and full diffs, asks for one unique file in the checkout root and removes that file after the turn. The post-case status, diffs and file hashes must match the baseline. Quiesce other writers to the checkout for this case.
+
+Keep `summary.md`, `summary.json`, `output-audit.json` and case receipts private under `temp/integrated-suite/agents/`. The receipts retain the exact client statuses, fixture hashes, console frames and PNGs, trail, observed process identities, and any model and usage fields exposed by the installed client. Check the case verdicts before using the summary for the release gate.
+
+Run the focused harness controls from the checkout with `python -B -m unittest discover -s scripts/integrated-suite -p test_agent_turn_suite.py -v`.
 
 ## Automated VSIX bootstrap and extension tests
 
