@@ -22,6 +22,7 @@ import type { ReadRouteView, WorkAction } from '../../explorerContracts';
 import type { SearchDraft } from '../../explorerDrafts';
 import type { ControlSource } from '../../explorerControl';
 import { SuggestionStore } from '../../explorerSuggestions';
+import { describe, waitingForService } from '../states';
 import type { LaunchSpec } from '../../model';
 import type { ConsolePage, RecordValue } from '../../serviceClient';
 import type { ConsoleObservation, ServiceConsoleState } from '../../serviceConsoleView';
@@ -94,23 +95,6 @@ export function consoleState(state: AirkctlState, rows: readonly ProjectRow[], t
         ...(state.kind !== 'ready' && state.kind !== 'checking' ? { message: describe(state) } : {}),
     };
 }
-/** One line for the status bar and the Explorer notice. */
-export function describe(state: AirkctlState): string {
-    switch (state.kind) {
-        case 'gated': return state.reason === 'workspace_untrusted' ? 'AIRK runs only in a trusted workspace.' : 'AIRK native execution is turned off (airk.runtime.nativeExecution).';
-        case 'checking': return 'Checking for AIRK Service…';
-        case 'updating': return 'AIRK Service is being updated. This window released AIRK for the installer and reconnects when setup finishes.';
-        case 'not_installed': return state.predecessor
-            ? 'AIRK Service is not installed. An older AIRK is still present; this extension does not use or change it, and the AIRK Service installer (https://airk.ioka.io/index.html) will remove it.'
-            : 'AIRK Service is not installed. Download its installer from https://airk.ioka.io/index.html (Download AIRK Service), run it, then choose Check again.';
-        case 'unverified': return `AIRK Service could not be verified (${state.code}): ${state.detail} Reinstall it with the AIRK Service installer.`;
-        case 'incompatible': return `AIRK Service ${state.airkctlVersion} (I2 ${state.airkctlContracts.join(', ') || '?'}) is not compatible with this extension ${state.extensionVersion} (I2 ${state.extensionContracts.join(', ')}): ${state.reason}${state.missing ? ` (${state.missing.join(', ')})` : ''}. Install a matching AIRK Service or extension.`;
-        case 'stopped': return state.explicitlyStopped ? 'AIRK Service was stopped. Start it to continue.' : 'AIRK Service is installed but not running.';
-        case 'refused': return `AIRK Service refused the request (${state.error.code}${state.error.retryable ? ', retryable' : ''}): ${state.error.message}`;
-        case 'ready': return `AIRK Service ${state.version} is ready.`;
-    }
-}
-
 export class AdminOnly extends Error {
     readonly code = 'admin_only';
     constructor(action: string) { super(`"${action}" is unavailable here. Open its task under Indexes or Management in AIRK Explorer.`); }
@@ -198,6 +182,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         // U110: every applied or automatically granted scope becomes the workspace default of this window's folders.
         this.windowScope.onDidChangeAgentScope(change => { void this.agents.followScope(change.scope, change.user); }));
     }
+    serviceRecovering(): boolean { return waitingForService(this.airkctl.state); }
     installationIdentity(): string | undefined { return this.airkctl.installation?.pointer.install_id; }
     private suggestionsBinding(): string { return JSON.stringify([this.installationIdentity(), ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.toString())]); }
 
@@ -328,7 +313,9 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
             this.specsChanged.fire();
         }
         const before = JSON.stringify(this.rows);
-        let rows: ProjectRow[] = [];
+        // Keep cached registrations for this install through an outage. specs()
+        // still requires a ready service, and a changed install already cleared them.
+        let rows: ProjectRow[] = this.serviceRecovering() ? this.rows : [];
         if (this.airkctl.state.kind === 'ready') {
             try { rows = projectRows(await this.airkctl.session.json(['projects'])); }
             catch (error) {

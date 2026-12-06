@@ -15,7 +15,7 @@ export type AirkctlState =
     | { readonly kind: 'updating'; readonly program: string }
     /** No install pointer. `predecessor`: only a pre-split installation exists. */
     | { readonly kind: 'not_installed'; readonly predecessor: boolean }
-    /** Refuse to execute; explain and point to the installer. */
+    /** Refuse to execute; explain how to review the installation. */
     | { readonly kind: 'unverified'; readonly code: string; readonly detail: string }
     /** Contract or pair mismatch: show both versions and the reason. */
     | {
@@ -61,7 +61,9 @@ export function deriveState(observed: Observations): AirkctlState {
     }
     const compatibility = version.compatibility;
     if (!compatibility.compatible) {
-        if (compatibility.reason === 'not_installed') { return { kind: 'not_installed', predecessor: false }; }
+        if (compatibility.reason === 'not_installed') {
+            return { kind: 'unverified', code: 'installation_disagreement', detail: 'The local installation verified, but airk reported no installation.' };
+        }
         if (compatibility.reason === 'installation_unverified') { return { kind: 'unverified', code: 'installation_unverified', detail: 'airk could not verify its installation.' }; }
         return {
             kind: 'incompatible', reason: compatibility.reason, ...(compatibility.missing ? { missing: compatibility.missing } : {}),
@@ -73,8 +75,11 @@ export function deriveState(observed: Observations): AirkctlState {
     if (!status) { return { kind: 'checking' }; }
     if (status.error) { return { kind: 'refused', version: version.document.version, error: status.error }; }
     const service = status.value?.service;
-    if (!service) { return { kind: 'checking' }; }
-    switch (service.state) {
+    const reported = status.value?.installation;
+    if (reported?.state !== 'complete' || reported.install_id && reported.install_id !== verification.pointer.install_id) {
+        return { kind: 'unverified', code: 'installation_disagreement', detail: 'The service status did not confirm the verified installation.' };
+    }
+    switch (service?.state) {
         case 'running':
             return {
                 kind: 'ready', version: version.document.version, capabilities: version.document.capabilities, disabled: compatibility.disabled,
@@ -84,13 +89,36 @@ export function deriveState(observed: Observations): AirkctlState {
             return { kind: 'incompatible', reason: service.code, extensionVersion: observed.extensionVersion, extensionContracts: compatibility.compatible ? [compatibility.contract] : [],
                 airkctlVersion: version.document.version, airkctlContracts: [] };
         case 'not_running':
-        case 'unknown':
-        default:
             return { kind: 'stopped', version: version.document.version, explicitlyStopped: false };
+        default:
+            return { kind: 'refused', version: version.document.version,
+                error: { code: 'service_status_unknown', message: 'AIRK could not determine the service state.', retryable: false } };
     }
 }
 
 /** Whether `airk` may be executed in this state (never before verification). */
 export function executable(state: AirkctlState): boolean {
     return state.kind === 'ready' || state.kind === 'stopped' || state.kind === 'refused';
+}
+
+/** A verified service whose readiness can change without editor action. */
+export function waitingForService(state: AirkctlState): boolean {
+    return state.kind === 'stopped' || state.kind === 'refused' && state.error.retryable;
+}
+
+/** One line for the status bar and the Explorer notice. */
+export function describe(state: AirkctlState): string {
+    switch (state.kind) {
+        case 'gated': return state.reason === 'workspace_untrusted' ? 'AIRK runs only in a trusted workspace.' : 'AIRK native execution is turned off (airk.runtime.nativeExecution).';
+        case 'checking': return 'Checking for AIRK Service…';
+        case 'updating': return 'AIRK Service is being updated. This window released AIRK for the installer and reconnects when setup finishes.';
+        case 'not_installed': return state.predecessor
+            ? 'AIRK Service is not installed. An older AIRK is still present; this extension does not use or change it, and the AIRK Service installer (https://airk.ioka.io/index.html) will remove it.'
+            : 'AIRK Service is not installed. Download its installer from https://airk.ioka.io/index.html (Download AIRK Service), run it, then choose Check again.';
+        case 'unverified': return `AIRK Service could not be verified (${state.code}): ${state.detail} Review the installation in Management › Service.`;
+        case 'incompatible': return `AIRK Service ${state.airkctlVersion} (I2 ${state.airkctlContracts.join(', ') || '?'}) is not compatible with this extension ${state.extensionVersion} (I2 ${state.extensionContracts.join(', ')}): ${state.reason}${state.missing ? ` (${state.missing.join(', ')})` : ''}. Review the service and extension versions in Management › Service.`;
+        case 'stopped': return state.explicitlyStopped ? 'AIRK Service was stopped. Start it to continue.' : 'AIRK Service is installed but not running.';
+        case 'refused': return `AIRK Service refused the request (${state.error.code}${state.error.retryable ? ', retryable' : ''}): ${state.error.message}`;
+        case 'ready': return `AIRK Service ${state.version} is ready.`;
+    }
 }

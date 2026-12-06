@@ -19,7 +19,7 @@ type Form = SearchForm;
 
 export function SearchScreen(props: ScreenProps) {
     const status = props.state.status;
-    const { form, result, error, busy, page, nativeFailure } = useSearchSession();
+    const { form, result, error, busy, page, nativeFailure, failure: searchFailure } = useSearchSession();
     const [passages, setPassages] = useState<Record<string, PassageView>>({});
     const [opened, setOpened] = useState<Record<string, OpenSourceResult | string>>({});
     const [ordinaryView, setOrdinaryView] = useState<SearchResultView>();
@@ -46,7 +46,7 @@ export function SearchScreen(props: ScreenProps) {
                 ...(spansIndexes && next.limitPerIndex !== undefined ? { limitPerIndex: next.limitPerIndex } : {}) });
         } catch (failure) {
             if (failure instanceof HostFailure && failure.error.code === 'REQUEST_SUPERSEDED') { return; }
-            failSearch(owner, failure instanceof Error ? failure.message : String(failure));
+            failSearch(owner, failure instanceof Error ? failure.message : String(failure), failure instanceof HostFailure ? failure.error : undefined);
         }
     };
 
@@ -120,7 +120,7 @@ export function SearchScreen(props: ScreenProps) {
                     </select>
                 </label>
                 <label class="check"><input type="checkbox" checked={form.fullChunks} onChange={event => field('fullChunks', (event.target as HTMLInputElement).checked)} /> Full chunks</label>
-                <button type="submit" disabled={busy || !canSearch}>{busy ? 'Searching…' : 'Search'}</button>
+                <button type="submit" disabled={busy || !canSearch}>{busy ? 'Searching…' : searchFailure?.retryable ? 'Retry search' : 'Search'}</button>
             </form>
             {form.mode === 'lexical' && <p class="muted">All normalized query terms must occur in a candidate chunk or its path. Punctuation and quotation marks separate terms; quotes do not enable phrase matching. Results follow stable index order, not relevance.</p>}
             {form.mode === 'vector' && <p class="muted">Describe a concept or behavior in natural language. Semantic search ranks indexed passages by embedding similarity; the exact query words need not appear.</p>}

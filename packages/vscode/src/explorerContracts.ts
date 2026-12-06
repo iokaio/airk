@@ -351,6 +351,7 @@ export interface SearchSessionView {
     readonly result?: SearchResultView;
     readonly busy: boolean;
     readonly error?: string;
+    readonly failure?: ExplorerError;
 }
 export interface PassageView {
     readonly ref: string;

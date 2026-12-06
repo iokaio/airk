@@ -4,6 +4,8 @@ import * as path from 'node:path';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { EvidenceClient, EvidenceFailure, EXPLORER_CLIENT_NAME, NativeTool } from '../explorerEvidence';
+import { AirkctlToolSession } from '../airkctl/tools';
+import { SessionError } from '../airkctl/session';
 import { McpSessionError } from '../mcpStdioSession';
 import { LaunchSpec } from '../model';
 import { sharedCapabilityDigest } from '../sharedCapabilityFields';
@@ -34,6 +36,34 @@ test('missing reviewed scope has actionable scope guidance even while the servic
     const client=new EvidenceClient(spec,'1.8.14',{resolveConnection:async()=>unscoped,transport:()=>{throw new Error('a transport must not open without a selection');}});
     try{await assert.rejects(client.call('airk_status',{}),error=>error instanceof EvidenceFailure&&error.error.code==='SCOPE_NOT_GRANTED'&&/scope/i.test(error.error.message));}
     finally{client.dispose();}
+});
+
+test('Explorer evidence preserves read retryability separately from the native start outcome', async () => {
+    const legacy = { exitCode: 4, class: 'service_missing', stdout: '', stderr: 'detached start exited',
+        error: { airkctl_error: 1, class: 'service_missing', code: 'service_start_failed', retryable: false, message: 'Exited before it was ready.' } };
+    let attempts = 0;
+    const session = { closed: false, invoke: async () => {
+        if (++attempts === 1) { throw new SessionError('service_restarted', true, true, false); }
+        return legacy;
+    } };
+    const client = new EvidenceClient(spec, '1.8.219', { transport: () => new AirkctlToolSession(session as never, { project }) });
+    try {
+        await assert.rejects(client.call('airk_search', { query: 'original' }), (error: unknown) => {
+            assert.ok(error instanceof EvidenceFailure);
+            assert.equal(error.error.code, 'service_restarted');
+            assert.equal(error.error.retryable, true);
+            assert.equal(error.nativeResponse, undefined);
+            return true;
+        });
+        await assert.rejects(client.call('airk_search', { query: 'changed' }), (error: unknown) => {
+            assert.ok(error instanceof EvidenceFailure);
+            assert.equal(error.error.code, 'service_unavailable');
+            assert.equal(error.error.retryable, true);
+            assert.deepEqual(error.nativeResponse, legacy);
+            return true;
+        });
+        assert.equal(attempts, 2);
+    } finally { client.dispose(); }
 });
 
 test('the session identifies as the Explorer and returns parsed payloads with publication tokens', async () => {

@@ -1,6 +1,6 @@
 # Explicit service bootstrap
 
-An absence notification offers automatic installation, manual instructions and defer. Activation and absence detection do not download or execute payloads. Manual/defer make no network request. Unknown, stopped, damaged, incompatible or unverified installations are recovery states and refuse fresh installation. Workspace trust, user native-execution permission, supported local OS/architecture and no active setup are checked before discovery and immediately before execution.
+An absence notification offers automatic installation, manual instructions and defer. Activation and absence detection do not download or execute payloads. Manual/defer make no network request. Unknown, stopped, damaged, incompatible or unverified installations are recovery states and refuse fresh installation. Only verified absence at the canonical discovery boundary can offer fresh setup. A contradictory CLI handshake and a pending setup attempt require recovery even if either reports absence. Workspace trust, user native-execution permission, supported local OS/architecture and no active setup are checked before discovery and immediately before execution.
 
 Automatic choice discovers the official iokaio/airk release, checks compatible version/channel/target and its bounded installer metadata, and reviews version, target, default locations, skipped trust and predecessor-reset refusal before downloading executable bytes. Only a private verified installer can execute. The host checks its hash and platform signature again immediately before exact --silent, with closed stdin and no shell. Failure/cancellation reports recovery paths; process exit zero still requires fresh verified I4 discovery and native readiness. No PATH executable discovery, elevated prompt, hidden reset acknowledgement or automatic trust is added.
 
@@ -21,6 +21,12 @@ history and the VS Code MCP provider opt-in use the verified install ID.
 Reopens and compatible harness updates still use that installation's history.
 Unscoped legacy Workbench editor storage remains on disk outside the new store.
 Native Workbench records use their own service store.
+
+## Window reconnection
+
+For a verified installation reporting stopped or a retryable status refusal, the window rechecks local readiness at most once every five seconds. The status check never starts AIRK Service. A retryable evidence-transport interruption also requests a status check. The window reconnects after external Start without reloading. Replacement notices, workspace trust and the native-execution gate still apply.
+
+Explorer treats a typed restart and a service-missing response from an older CLI as retryable read interruptions. It retains the original CLI response and retry flag as diagnostic evidence. Search keeps the last result for the same project and read scope until a successful replacement arrives. The window re-establishes its scope before the next read, and interruption alone never replays a search.
 
 ## Publisher provenance
 

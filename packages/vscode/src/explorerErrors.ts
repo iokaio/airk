@@ -45,7 +45,7 @@ export const EXPLORER_ERRORS = {
 
 export type ExplorerErrorCode = keyof typeof EXPLORER_ERRORS;
 
-export interface ExplorerError { readonly code: ExplorerErrorCode | string; readonly message: string }
+export interface ExplorerError { readonly code: ExplorerErrorCode | string; readonly message: string; readonly retryable?: boolean }
 
 /** User guidance preserves the original code for diagnostics and never replays work. */
 export function friendlyError(error: ExplorerError): string {
@@ -69,6 +69,7 @@ export function friendlyError(error: ExplorerError): string {
         INVALID_SCHEMA: 'Correct the indicated field or choose a valid AIRK file, then try again.',
         SERVICE_INCOMPATIBLE: 'Review the runtime version in Management > Service and use Install or Repair CLI when appropriate.',
     };
+    if (error.retryable) { return error.message; }
     const nativeUnknown = /outcome_unknown|acknowledg/.test(error.code);
     const nativeUnavailable = /service_unavailable|transport_closed|connect_failed/.test(error.code);
     const hint = recovery[error.code as ExplorerErrorCode] ?? (nativeUnknown ? recovery.REQUEST_OUTCOME_UNKNOWN : nativeUnavailable ? recovery.SERVICE_UNAVAILABLE : undefined);

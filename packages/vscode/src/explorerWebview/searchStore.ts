@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One selected project's search, retained by the host for this window session.
 import { useEffect, useState } from 'preact/hooks';
+import type { ExplorerError } from '../explorerErrors';
 import type { SearchForm, SearchSessionView } from '../explorerContracts';
 import { notify } from './api';
 
@@ -18,7 +19,9 @@ export function selectSearchProject(project = '', selectionEpoch = 0): void {
     commit({ project, selectionEpoch, form: { ...DEFAULT_SEARCH }, busy: false, page: 0 });
 }
 export function acceptSearchSession(next: SearchSessionView): void {
-    if (owner(next) === owner(current)) { commit({ ...next, form: edited ? current.form : next.form, page: pageEdited ? current.page : next.page }); }
+    if (owner(next) !== owner(current)) { return; }
+    if (current.busy && !next.busy && !next.error) { pageEdited = false; }
+    commit({ ...next, form: edited ? current.form : next.form, page: pageEdited ? current.page : next.page });
 }
 export function editSearch(form: SearchForm): void {
     edited = true; commit({ ...current, form });
@@ -26,7 +29,7 @@ export function editSearch(form: SearchForm): void {
 }
 export function beginSearch(form: SearchForm): string {
     pageEdited = false;
-    editSearch(form); commit({ ...current, busy: true, error: undefined, result: undefined, nativeFailure: undefined, page: 0 });
+    editSearch(form); commit({ ...current, busy: true, error: undefined, failure: undefined, nativeFailure: undefined });
     return `${owner(current)}:${++operation}`;
 }
 export function searchPage<T>(hits: readonly T[], page: number): readonly T[] { return hits.slice(page * 20, (page + 1) * 20); }
@@ -36,8 +39,8 @@ export function editSearchPage(page: number): void {
     pageEdited = true; commit({ ...current, page });
     if (current.project) { notify('search.page', { project: current.project, selectionEpoch: current.selectionEpoch, page }); }
 }
-export function failSearch(expected: string, error: string): void {
-    if (`${owner(current)}:${operation}` === expected) { commit({ ...current, busy: false, error, result: undefined }); }
+export function failSearch(expected: string, error: string, failure?: ExplorerError): void {
+    if (`${owner(current)}:${operation}` === expected && current.busy) { commit({ ...current, busy: false, error, failure }); }
 }
 export function consumeSearchInput(serial: number | undefined): boolean {
     if (serial === undefined || serial === consumed) { return false; }

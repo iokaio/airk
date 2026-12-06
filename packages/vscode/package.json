@@ -155,7 +155,7 @@
           {
             "id": "airk.installServiceStep",
             "title": "Install AIRK Service",
-            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Install AIRK Service](command:airk.downloadService)\nThen confirm it with `airk service status` and [Check again](command:airk.checkAgain).",
+            "description": "This extension needs the separately installed AIRK Service; installing the extension never installs it.\n[Check AIRK Service setup](command:airk.checkAgain) to see installation or recovery options.",
             "media": {
               "image": "images/index-to-context.png",
               "altText": "AIRK Service indexes saved files on this computer."
@@ -205,6 +205,10 @@
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "airk.downloadService",
+          "when": "airk.freshSetupAvailable"
+        },
         {
           "command": "airk.setupAgent",
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"

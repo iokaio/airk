@@ -104,6 +104,7 @@ export interface ExplorerHost {
     workspaceTrusted?(): boolean;
     nativeExecutionEnabled?(): boolean;
     specs(): readonly LaunchSpec[];
+    serviceRecovering?(): boolean;
     /** Registered project for the active editor's workspace folder, if any. */
     activeProject(): string | undefined;
     readonly onDidChangeSpecs: vscode.Event<void>;
@@ -223,6 +224,7 @@ export class ExplorerController implements vscode.Disposable {
     private retained?: { dispose(): void };
     private managementOpen = false;
     private scopeIdentity?: string;
+    private scopeSuspended = false;
     private lastAutomaticStatusCheck = 0;
     private disposed = false;
 
@@ -396,7 +398,7 @@ export class ExplorerController implements vscode.Disposable {
         this.selectedSpecIdentity=JSON.stringify(this.host.specs().find(spec=>spec.service?.project===project));
         this.selectionEpoch++;
         this.indexing.clearEvidenceRecommendations();
-        this.searchState = undefined;
+        this.searchSequence++; this.searchState = undefined;
         this.evidence?.dispose(); this.evidence = undefined;
         this.status = undefined; this.statusFor = undefined; this.notice = undefined;
         this.refs.clear(); this.facts.clear();
@@ -412,7 +414,7 @@ export class ExplorerController implements vscode.Disposable {
             this.selectionEpoch++; this.status = undefined; this.statusFor = undefined;
             this.indexing.clearEvidenceRecommendations();
             this.retainedDetails=undefined;this.statusIdentity=undefined;
-            this.searchState = undefined;
+            this.searchSequence++; this.searchState = undefined;
             this.refs.clear(); this.facts.clear();
         }
         this.selectDefault();
@@ -425,18 +427,26 @@ export class ExplorerController implements vscode.Disposable {
      * returns: evidence, status, search state and references start again. */
     private searchScopeChanged(): void {
         if (this.disposed) { return; }
-        const identity = JSON.stringify(windowSearchScope(this.host.windowScope?.searchScopeSummary()));
-        if (identity !== this.scopeIdentity) {
+        const summary = this.host.windowScope?.searchScopeSummary();
+        // A lost lease is still being reconciled. A different effective scope,
+        // including an explicit Clear, invalidates the retained evidence below.
+        const suspended = !!this.scopeIdentity && (summary?.route?.state === 'checking' || this.host.serviceRecovering?.() === true);
+        const identity = suspended ? this.scopeIdentity : JSON.stringify(windowSearchScope(summary));
+        let retainedSearch: SearchSessionView | undefined;
+        if (identity !== this.scopeIdentity || suspended && !this.scopeSuspended) {
             this.scopeIdentity = identity;
             this.evidence?.dispose(); this.evidence = undefined;
             this.selectionEpoch++; this.status = undefined; this.statusFor = undefined; this.notice = undefined;
             this.indexing.clearEvidenceRecommendations();
             this.retainedDetails = undefined; this.statusIdentity = undefined;
-            this.searchState = undefined;
-            this.refs.clear(); this.facts.clear();
-            if (this.panel.open) { void this.loadStatus(); }
+            retainedSearch = this.invalidateSearch(suspended);
+            if (this.panel.open && !suspended) { void this.loadStatus(); }
         }
+        this.scopeSuspended = suspended;
         this.publish();
+        if (retainedSearch && this.searchState === retainedSearch) {
+            this.panel.post({ v: MESSAGE_VERSION, type: 'search.session', session: retainedSearch });
+        }
     }
 
     /** Recommendations and reviews from the catalog controller, with the window search scope choices. */
@@ -460,14 +470,28 @@ export class ExplorerController implements vscode.Disposable {
         }
     }
 
+    private invalidateSearch(keepPrior: boolean): SearchSessionView | undefined {
+        this.facts.clear();
+        if (keepPrior && this.searchState && this.host.trusted() && this.host.nativeExecutionEnabled?.() !== false) {
+            return this.searchState = { ...this.searchState, selectionEpoch: this.selectionEpoch };
+        }
+        this.searchSequence++;
+        this.searchState = undefined;
+        this.refs.clear();
+        return undefined;
+    }
+
     private observedControl(): void {
+        let retainedSearch: SearchSessionView | undefined;
         if(this.observedIdentity!==this.control.observationIdentity){
             this.observedIdentity=this.control.observationIdentity;
             this.status=undefined;this.statusFor=undefined;this.statusIdentity=undefined;this.notice=undefined;
             this.lastAutomaticStatusCheck=0;
             this.evidence?.dispose(); this.evidence=undefined;
-            this.selectionEpoch++; this.searchSequence++; this.searchState=undefined;
-            this.refs.clear(); this.facts.clear();
+            this.selectionEpoch++;
+            const spec = this.searchState && this.host.specs().find(entry => entry.service?.project === this.selected);
+            retainedSearch = this.invalidateSearch(this.host.serviceRecovering?.() === true
+                || !!spec && JSON.stringify(spec) === this.selectedSpecIdentity);
         }
         // Refresh published status when the cached console reports a different publication.
         const row = this.control.projects().find(entry => entry.project === this.selected);
@@ -476,6 +500,9 @@ export class ExplorerController implements vscode.Disposable {
             this.lastAutomaticStatusCheck=Date.now();void this.loadStatus();
         }
         this.publish();
+        if (retainedSearch && this.searchState === retainedSearch) {
+            this.panel.post({ v: MESSAGE_VERSION, type: 'search.session', session: retainedSearch });
+        }
         this.observeConnectedContext();
     }
 
@@ -1013,11 +1040,12 @@ export class ExplorerController implements vscode.Disposable {
                 const selectionEpoch = this.selectionEpoch, sequence = ++this.searchSequence;
                 const binding = JSON.stringify(this.host.specs().find(entry => entry.service?.project === project));
                 const { query, mode, limit, maxBytes, fullChunks, limitPerIndex } = typed;
-                this.searchState = { project, selectionEpoch, form: { query, mode, limit, maxBytes, fullChunks, pathPrefix: typed.pathPrefix ?? '', ...(limitPerIndex !== undefined ? { limitPerIndex } : {}) }, busy: true, page: 0 };
+                const { result, page = 0 } = this.searchState ?? {};
+                this.searchState = { project, selectionEpoch, form: { query, mode, limit, maxBytes, fullChunks, pathPrefix: typed.pathPrefix ?? '', ...(limitPerIndex !== undefined ? { limitPerIndex } : {}) }, busy: true, page, ...(result ? { result } : {}) };
                 const publish = () => { this.panel.post({ v: MESSAGE_VERSION, type: 'search.session', session: this.searchState! }); };
-                const current = () => !this.disposed && this.host.trusted() && project === this.selected
-                    && selectionEpoch === this.selectionEpoch && sequence === this.searchSequence
-                    && connection === this.control.observationIdentity
+                const ownsSearch = () => !this.disposed && this.host.trusted() && this.host.nativeExecutionEnabled?.() !== false
+                    && project === this.selected && sequence === this.searchSequence && this.searchState?.project === project;
+                const current = () => ownsSearch() && selectionEpoch === this.selectionEpoch && connection === this.control.observationIdentity
                     && beforeScope === JSON.stringify(windowSearchScope(window?.searchScopeSummary()))
                     && JSON.stringify(this.host.specs().find(entry => entry.service?.project === project)) === binding;
                 publish();
@@ -1028,7 +1056,7 @@ export class ExplorerController implements vscode.Disposable {
                     const scoring = scoredSearch(result.scoring, result.payload, scope);
                     const view = searchView(project, typed, result.payload, result.publication, this.refs,
                         { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring);
-                    const completed = { ...this.searchState!, result: view, busy: false };
+                    const completed = { ...this.searchState!, result: view, page: 0, busy: false };
                     if (serializedSearchViewBytes(completed) > 3 * 65_536 + 4_096) {
                         this.refs.clear();
                         throw new EvidenceFailure(explorerError('TOOL_ERROR', 'Search exceeded the presentation byte limit.'));
@@ -1038,8 +1066,14 @@ export class ExplorerController implements vscode.Disposable {
                     // correlated response only releases the requesting waiter.
                     return { completed: true };
                 } catch (error) {
-                    if (current()) { this.searchState = { ...this.searchState!, result: undefined, busy: false, error: failure(error).message,
-                        ...(error instanceof EvidenceFailure && error.nativeResponse ? { nativeFailure: error.nativeResponse } : {}) }; publish(); }
+                    const refusal = failure(error);
+                    if (ownsSearch()) {
+                        this.searchState = { ...this.searchState!, busy: false,
+                            ...(current() || refusal.retryable ? { error: refusal.message, failure: refusal }
+                                : { error: explorerError('REQUEST_SUPERSEDED').message }),
+                            ...((current() || refusal.retryable) && error instanceof EvidenceFailure && error.nativeResponse ? { nativeFailure: error.nativeResponse } : {}) };
+                        publish();
+                    }
                     throw error;
                 }
             }

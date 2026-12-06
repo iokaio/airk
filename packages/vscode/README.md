@@ -16,7 +16,9 @@ the official compatible GitHub release, verifies its digest, cryptographic GitHu
 signature where available, and runs `--silent` without prompts. Certificate trust
 is skipped; a predecessor reset requiring acknowledgement refuses this attempt.
 Manual and Not now never download an installer. A stopped, damaged or unknown
-installation needs checking or recovery instead of fresh automatic installation.
+installation needs checking or recovery. When you start a verified service
+outside VS Code, the window reconnects on its next status check. If a restart
+interrupts Explorer search, the previous results stay visible while you retry.
 
 For manual installation, download the AIRK Service installer from the AIRK downloads page,
 **https://airk.ioka.io/index.html**, or from the versioned

@@ -157,6 +157,9 @@ export class EvidenceClient {
                 if (error instanceof McpSessionError && error.code === 'rpc') { throw new EvidenceFailure(explorerError('TOOL_ERROR', error.message)); }
                 if (error instanceof ToolCallError && error.code === 'overloaded') { throw new EvidenceFailure(explorerError('RATE_LIMITED')); }
                 if (error instanceof ToolCallError && error.code === 'timeout') { throw new EvidenceFailure(explorerError('REQUEST_TIMEOUT')); }
+                if (error instanceof ToolCallError && error.retryable) {
+                    throw new EvidenceFailure({ code: error.code, message: error.message, retryable: true }, error.result ? { ...error.result } : undefined);
+                }
                 // The complete airk result (exit class, stdout, stderr, error line) stays with the failure.
                 if (error instanceof ToolCallError && error.code === 'rpc') {
                     const scoped = windowScopeError(error.result?.error?.code);

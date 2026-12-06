@@ -22,9 +22,11 @@ export interface ToolTransport {
     close(): void;
 }
 export class ToolCallError extends Error {
-    constructor(readonly code: 'timeout' | 'overloaded' | 'rpc' | 'unavailable' | 'too_large', message: string, readonly result?: InvokeResult) {
+    constructor(readonly code: 'timeout' | 'overloaded' | 'rpc' | 'unavailable' | 'too_large' | 'service_restarted' | 'service_unavailable',
+        message: string, readonly result?: InvokeResult) {
         super(message); this.name = 'ToolCallError';
     }
+    get retryable(): boolean { return this.code === 'service_restarted' || this.code === 'service_unavailable'; }
 }
 /** The reviewed selection a read names. Exactly one form is sent; `window`
  * names none, so the read runs under the window's search scope. `open`
@@ -75,6 +77,7 @@ export function readFailureCode(result: InvokeResult): string | undefined {
 
 export interface ToolSessionHooks {
     windowReadScope?(): unknown;
+    serviceReadInterrupted?(): void;
     /** A read under the window scope failed with this native code (for example `scoped_read_unavailable`). */
     windowReadFailed?(code: string): void;
 }
@@ -93,6 +96,12 @@ export class AirkctlToolSession implements ToolTransport {
     }
     close(): void { this.stopped = true; for (const abort of this.aborts) { abort.abort(); } this.aborts.clear(); }
 
+    private interrupted(code: 'service_restarted' | 'service_unavailable', result?: InvokeResult): ToolCallError {
+        try { this.hooks.serviceReadInterrupted?.(); } catch { /* Observers never change the read's outcome. */ }
+        const message = code === 'service_restarted' ? 'AIRK Service restarted during the read.' : 'AIRK Service was unavailable during the read.';
+        return new ToolCallError(code, `${message} Retry once the service is ready.`, result);
+    }
+
     async request(_method: 'tools/call', params: { name: string; arguments: Record<string, unknown> }, timeoutMs: number): Promise<unknown> {
         if (this.closed) { throw new ToolCallError('unavailable', 'The evidence session was closed.'); }
         const args = JSON.stringify(params.arguments ?? {});
@@ -106,11 +115,18 @@ export class AirkctlToolSession implements ToolTransport {
         try { result = await this.session.invoke(argv, { deadlineMs: timeoutMs, signal: abort.signal }); }
         catch (error) {
             if (error instanceof SessionError) {
+                if (error.code === 'service_restarted' && error.retryable) { throw this.interrupted('service_restarted'); }
                 if (error.code === 'session_deadline_exceeded') { throw new ToolCallError('timeout', 'The read did not finish before its deadline.'); }
                 if (error.code === 'session_busy' || error.code === 'session_queue_full') { throw new ToolCallError('overloaded', error.code); }
             }
             throw new ToolCallError('unavailable', error instanceof Error ? error.message : String(error));
         } finally { this.aborts.delete(abort); }
+        // Older CLIs report an automatic start refused by saved Stop as a failed
+        // start. The read can be requested again after an external start. Keep
+        // the original start outcome and its retry flag for diagnostics.
+        if (result.class === 'service_missing' && (result.error?.code === 'service_start_failed' || result.error?.retryable)) {
+            throw this.interrupted('service_unavailable', result);
+        }
         // A refused read may also come back as an MCP error envelope on a success exit.
         if (selection.window && (result.class !== 'success' || /scoped_read_unavailable|window_scope_not_granted/.test(result.stdout))) {
             const code = readFailureCode(result);

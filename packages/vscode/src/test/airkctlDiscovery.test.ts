@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { canonical, decodePointer, decodeRecord, InstallRefusal, pointerPath, predecessorRoots } from '../airkctl/install';
 import { AirkctlVerifier, authenticodeAccepted, windowsOwnerPrivate, type FileFacts, type VerifyHost, type WindowsObservation } from '../airkctl/verify';
 import { compatibility, EXTENSION_REQUIREMENTS, parseVersionDocument, VersionDocumentInvalid } from '../airkctl/version';
+import { guidance } from '../airkctl/status/guidance';
 import { deriveState, executable } from '../airkctl/states';
 import { SIGNING_IDENTITY } from '../airkctl/signingIdentity';
 import { Airkctl, AirkctlUnavailable } from '../airkctl';
@@ -309,4 +310,76 @@ test('Portable I4 native-emitted semantics agree with the existing strict decode
     assert.equal(native.record_accepted,true);assert.equal(native.installer,'portable');
     const record=decodeRecord(Buffer.from(native.record_text,'utf8'),decodePointer(Buffer.from(native.pointer_text,'utf8')));
     assert.equal(record.installed_by.installer,native.installer);assert.equal(canonical(record),native.record_text);
+});
+
+test('a corrupt canonical I4 pointer offers only recovery and starts no native process', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const file = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;
+    const canonicalPointer = file.bytes!.toString('utf8');
+    const corrupted = canonicalPointer.replace(/"record_sha256":"[0-9a-f]{64}"/, `"record_sha256":"${'0'.repeat(64)}"`);
+    assert.notEqual(corrupted, canonicalPointer);
+    file.bytes = Buffer.from(corrupted);
+    const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
+        spawner: async () => { assert.fail('a corrupt record must never execute'); } });
+    try {
+        const state = await airkctl.check();
+        assert.equal(state.kind, 'unverified');
+        assert.match(guidance(state).message, /install_record_digest/);
+        assert.deepEqual(guidance(state).actions, ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+    } finally { airkctl.dispose(); }
+});
+
+test('a verified pointer with a contradictory version or unknown status cannot offer fresh setup', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const verification = await new AirkctlVerifier(host).verify();
+    const absent = doc({ installation: { state: 'not_found' } });
+    const compatible = doc({ capabilities: superset, installation: { state: 'complete', pair: 'exact' } });
+    const base = { extensionVersion: '1.9.0', verification };
+    const disagreement = deriveState({ ...base, version: { document: absent, compatibility: compatibility(absent) } });
+    assert.equal(disagreement.kind, 'unverified');
+    const unknown = deriveState({ ...base, version: { document: compatible, compatibility: compatibility(compatible) },
+        status: { value: { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'unknown' } } } });
+    assert.equal(unknown.kind, 'refused');
+    for (const recovery of [disagreement, unknown]) {
+        assert.ok(!guidance(recovery).actions.includes('airk.downloadService'));
+        assert.ok(!guidance(recovery).actions.includes('airk.serviceStart'));
+    }
+});
+
+test('a stopped window sees an external start through local status polling only', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const commands: string[][] = [], states: string[] = [];
+    let now = 1000, running = false, trusted = true;
+    const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, noticePollMs: 0, now: () => now,
+        gate: () => trusted ? undefined : 'workspace_untrusted',
+        spawner: async (_file, argv) => {
+            commands.push([...argv]);
+            const value = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64), installation: { state: 'complete', pair: 'exact' } })
+                : { schema: 'airkctl-service-status/1', installation: { state: 'complete' },
+                    service: running ? { state: 'running', health: { instance: 'new' }, explicitly_stopped: false, pending_lifecycle: null }
+                        : { state: 'not_running' } };
+            return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(value)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
+        } });
+    airkctl.onDidChangeState(state => states.push(state.kind));
+    try {
+        await airkctl.check();
+        now += 6000; await airkctl.poll();
+        assert.deepEqual(states, ['stopped'], 'an unchanged observation must stay quiet');
+        running = true;
+        now += 6000; await airkctl.poll();
+        assert.deepEqual(states, ['stopped', 'ready']);
+        assert.equal(airkctl.state.kind === 'ready' && (airkctl.state.health as { instance: string }).instance, 'new');
+        assert.deepEqual(commands, [
+            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
+            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
+            ['version', '--output', 'json'], ['service', 'status', '--output', 'json'],
+        ]);
+        assert.equal(airkctl.session.launches, 0, 'polling itself must not launch a session or start the service');
+        now += 6000; await airkctl.poll();
+        assert.equal(commands.length, 6, 'ready windows do not poll service status');
+        running = false; await airkctl.check();
+        trusted = false; now += 6000; await airkctl.poll();
+        assert.equal(airkctl.state.kind, 'gated');
+        assert.equal(commands.length, 8, 'polling must respect revoked trust');
+    } finally { airkctl.dispose(); }
 });

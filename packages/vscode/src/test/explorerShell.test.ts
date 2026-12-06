@@ -7,6 +7,7 @@ import type { ExplorerViewState } from '../explorerContracts';
 import { explorerRequestPolicy, parseWebviewMessage } from '../explorerContracts';
 import { FEATURES } from '../explorerFeatures';
 import { HandoffStore } from '../explorerHandoffs';
+import { EvidenceFailure } from '../explorerEvidenceCore';
 import { IndexingCatalogController } from '../indexingCatalogController';
 
 // Minimal vscode stub: panels record HTML/messages and expose their message handler.
@@ -1064,6 +1065,56 @@ test('Search native failure preserves busy/error delivery and a correlated failu
         assert.equal(replies.length,1);assert.equal(replies[0].requestId,'r03-failed');assert.equal(replies[0].ok,false);
         assert.equal(replies[0].data,undefined);
     }finally{explorer.dispose();}
+});
+
+test('an interrupted Search retains prior evidence and exposes a retryable failure until a new read succeeds', async () => {
+    const { explorer, host } = controller();
+    const availableSpecs = host.specs;
+    let recovering = false;
+    host.specs = () => recovering ? [] : availableSpecs();
+    Object.assign(host, { serviceRecovering: () => recovering });
+    const observe = (identity: string) => {
+        Object.assign(host.control.controller, { observationIdentity: identity });
+        (explorer as any).observedControl();
+    };
+    try {
+        explorer.open('#search/query');
+        const panel = panels.at(-1);
+        panel.send({ v: 1, type: 'ready', requestId: 'ready' });
+        await flush();
+        const pending = r03Pending(explorer);
+        const snapshot = () => panel.posted.filter((row: any) => row.type === 'search.session').at(-1).session;
+        panel.send({ ...r03Request('baseline'), query: 'earlier' });
+        pending[0].resolve(r03Evidence('earlier evidence'));
+        await flush();
+        const prior = snapshot().result;
+        assert.equal(prior.hits[0].text, 'earlier evidence');
+        panel.send({ ...r03Request('interrupted'), query: 'new query' });
+        assert.deepEqual(snapshot().result, prior);
+        recovering = true; observe('service stopped');
+        assert.equal(snapshot().busy, true, 'old results do not complete the replacement query');
+        assert.deepEqual(snapshot().result, prior);
+        const refusal = { exitCode: 4, class: 'service_missing', error: { code: 'service_start_failed', retryable: false } };
+        pending[1].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }, refusal));
+        await flush();
+        assert.deepEqual(snapshot().result, prior);
+        assert.equal(snapshot().busy, false);
+        assert.equal(snapshot().failure.code, 'service_unavailable');
+        assert.equal(snapshot().failure.retryable, true);
+        assert.deepEqual(snapshot().nativeFailure, refusal);
+        assert.equal(pending.length, 2, 'the failed read is not replayed');
+        recovering = false; observe('new service instance');
+        assert.deepEqual(snapshot().result, prior);
+        assert.equal(snapshot().failure.retryable, true);
+        panel.send({ ...r03Request('retried'), query: 'new query' });
+        assert.deepEqual(snapshot().result, prior);
+        pending[2].resolve(r03Evidence('new evidence'));
+        await flush();
+        assert.equal(snapshot().result.hits[0].text, 'new evidence');
+        assert.equal(snapshot().result.query, 'new query');
+        assert.equal(snapshot().failure, undefined);
+        assert.equal(snapshot().nativeFailure, undefined);
+    } finally { explorer.dispose(); }
 });
 
 test('superseded Search keeps one winning evidence delivery and independently correlated outcomes',async()=>{

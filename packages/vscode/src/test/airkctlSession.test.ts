@@ -209,6 +209,24 @@ test('evidence reads become `tools call` with the reviewed selection named expli
     await assert.rejects(tools.request('tools/call', { name: 'airk_search', arguments: { query: 'x'.repeat(MAX_INVOKE_ARG_BYTES) } }, 1000), /32 KiB/);
 });
 
+test('evidence transport classifies restart and legacy service-missing replies without replay', async () => {
+    let calls = 0, recoveries = 0;
+    const startFailure = { exitCode: 4, class: 'service_missing', stdout: '', stderr: 'original stderr',
+        error: { airkctl_error: 1, class: 'service_missing', code: 'service_start_failed', message: 'Exited before readiness.', retryable: false } } as const;
+    const denied = { ...startFailure, class: 'refused', error: { ...startFailure.error, class: 'refused', code: 'permission_denied' } } as const;
+    const native = { closed: false, invoke: async () => {
+        calls++;
+        if (calls === 1) { throw new SessionError('service_restarted', true, true, false); }
+        return calls === 2 ? startFailure : denied;
+    } };
+    const transport = new AirkctlToolSession(native as never, { window: true }, { serviceReadInterrupted: () => recoveries++ });
+    const read = () => transport.request('tools/call', { name: 'airk_search', arguments: { query: 'first' } }, 1000);
+    await assert.rejects(read(), { code: 'service_restarted', retryable: true });
+    await assert.rejects(read(), { code: 'service_unavailable', retryable: true, result: startFailure });
+    await assert.rejects(read(), { code: 'rpc', result: denied });
+    assert.equal(calls, 3);
+    assert.equal(recoveries, 2);
+});
 
 test('retiring a verified session child resets event subscription and discards its later events', async () => {
     const children:FakeChild[]=[],seen:ClientEvent[]=[];

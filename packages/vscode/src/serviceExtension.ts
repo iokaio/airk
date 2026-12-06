@@ -15,7 +15,8 @@ import { targetOf } from './airkctl/bootstrap/release';
 import { Airkctl, AirkctlCommandError, DOWNLOAD_URL, errorOf, type AirkctlState } from './airkctl/index';
 import { systemVerifyHost } from './airkctl/verify';
 import { AirkctlToolSession, evidenceSelection } from './airkctl/tools';
-import { AirkctlExplorerHost, describe, projectRows } from './airkctl/features/explorerHost';
+import { AirkctlExplorerHost, projectRows } from './airkctl/features/explorerHost';
+import { describe } from './airkctl/states';
 import { AdminOpener, type AdminTarget } from './airkctl/features/adminOpener';
 import { ADMIN_PAGES, type AdminPage } from './explorerContracts';
 import { ACTION_LABELS, guidance, type GuidanceAction } from './airkctl/status/guidance';
@@ -114,7 +115,7 @@ class SplitExtension implements vscode.Disposable {
                 if(this.disposed){return;}
                 this.output.appendLine(`AIRK installation: ${JSON.stringify(outcome)}`);
                 if (outcome.kind === 'failed' || outcome.kind === 'refused') {
-                    void vscode.window.showErrorMessage(`AIRK: ${outcome.detail}${outcome.receipt ? ` Recovery: ${outcome.receipt}` : ''}`,'Show Output','Install manually').then(choice => { if (choice==='Show Output') { this.output.show(true); } else if (choice==='Install manually') {void vscode.env.openExternal(vscode.Uri.parse(DOWNLOAD_URL));} });
+                    this.notify('error', `${outcome.detail}${outcome.receipt ? ` Recovery: ${outcome.receipt}` : ''}`, ['airk.explorer.open', 'airk.showExtensionOutput']);
                 } else if (outcome.kind === 'ready') { void vscode.window.showInformationMessage('AIRK Service is installed, verified and ready.'); }
             },
         });
@@ -131,14 +132,17 @@ class SplitExtension implements vscode.Disposable {
         // The selection is chosen per call (evidenceSelection): the window scope can change while the transport lives.
         setEvidenceTransport((spec, client) => new AirkctlToolSession(this.airkctl.session,
             () => evidenceSelection(spec, client, this.host.windowScope.active, this.host.windowScope.readRoute()),
-            { windowReadFailed: code => this.host.windowScope.refused(code), windowReadScope: () => this.host.windowScope.retryScope() }));
+            { windowReadFailed: code => this.host.windowScope.refused(code), windowReadScope: () => this.host.windowScope.retryScope(),
+                serviceReadInterrupted: () => this.airkctl.noteReadInterruption() }));
     }
 
     private stateChanged(state: AirkctlState): void {
         const advice = guidance(state);
+        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
         this.status.text = advice.status; this.status.tooltip = advice.message;
         void vscode.commands.executeCommand('setContext', 'airk.nativeCommandsAvailable', state.kind === 'ready');
         void vscode.commands.executeCommand('setContext', 'airk.serviceState', state.kind);
+        void vscode.commands.executeCommand('setContext', 'airk.freshSetupAvailable', state.kind === 'not_installed' && !setupPending);
         this.definitions.fire();
         if (state.kind === 'not_installed') { void this.sweep(); }
         if (state.kind === 'ready') { void this.retireStdioEntries(); }
@@ -146,8 +150,10 @@ class SplitExtension implements vscode.Disposable {
         const key = JSON.stringify([state.kind, 'code' in state ? state.code : undefined, 'reason' in state ? state.reason : undefined]);
         if (advice.severity === 'none' || key === this.lastNotified) { return; }
         this.lastNotified = key;
-        if (state.kind === 'not_installed' && this.context.globalState.get<boolean>(INSTALL_DEFERRED_KEY,false)) {return;}
-        if (state.kind === 'not_installed' && targetOf(process.platform,process.arch) && !vscode.env.remoteName && !this.context.globalState.get<boolean>(INSTALL_PENDING_KEY,false)) {
+        if (state.kind === 'not_installed' && setupPending) {
+            this.notify('warning', 'Review the previous AIRK setup attempt before trying again.', ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+        } else if (state.kind === 'not_installed' && this.context.globalState.get<boolean>(INSTALL_DEFERRED_KEY, false)) { return; }
+        else if (state.kind === 'not_installed' && targetOf(process.platform, process.arch) && !vscode.env.remoteName) {
             void vscode.window.showInformationMessage('AIRK Service is not installed. Choose how to install it.',
                 'Download and install automatically','Install manually','Not now').then(choice => {
                 if (choice) { return this.installService(choice === 'Download and install automatically' ? 'automatic' : choice === 'Install manually' ? 'manual' : 'defer'); }
@@ -164,7 +170,14 @@ class SplitExtension implements vscode.Disposable {
     }
 
     async installService(selected?: BootstrapChoice): Promise<void> {
-        const automatic = Boolean(targetOf(process.platform,process.arch)) && !vscode.env.remoteName && vscode.workspace.isTrusted && nativeExecutionAllowed() && !this.context.globalState.get<boolean>(INSTALL_PENDING_KEY,false);
+        const state = await this.airkctl.check();
+        const setupPending = this.context.globalState.get<boolean>(INSTALL_PENDING_KEY, false);
+        if (state.kind !== 'not_installed' || setupPending) {
+            this.notify('warning', setupPending ? 'Review the previous AIRK setup attempt before trying again.' : describe(state),
+                ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput']);
+            return;
+        }
+        const automatic = Boolean(targetOf(process.platform, process.arch)) && !vscode.env.remoteName && vscode.workspace.isTrusted && nativeExecutionAllowed();
         const choice = selected ? {value:selected} : await vscode.window.showQuickPick([
             ...(automatic ? [{label:'Download and install automatically',value:'automatic' as BootstrapChoice}] : []),
             {label:'Install manually',value:'manual' as BootstrapChoice},
@@ -200,7 +213,7 @@ class SplitExtension implements vscode.Disposable {
             const previous = this.context.workspaceState.get<RemovedEntry[]>(REMOVED_ENTRIES_KEY, []);
             await this.context.workspaceState.update(REMOVED_ENTRIES_KEY, [...previous, ...removed].slice(-256));
             for (const entry of removed) { this.output.appendLine(`AIRK: removed ${entry.agent} entry "${entry.serverKey}" from ${entry.file}: ${entry.reason}`); }
-            this.notify('info', `Removed ${removed.length} AIRK agent ${removed.length === 1 ? 'entry' : 'entries'} that no installed AIRK Service can serve (see Output). Connect again once AIRK Service is installed and an index exists.`, ['airk.showExtensionOutput', 'airk.downloadService']);
+            this.notify('info', `Removed ${removed.length} AIRK agent ${removed.length === 1 ? 'entry' : 'entries'} that no installed AIRK Service can serve (see Output). Connect again once AIRK Service is installed and an index exists.`, ['airk.showExtensionOutput']);
         })().finally(() => { this.sweeping = undefined; });
         return this.sweeping;
     }

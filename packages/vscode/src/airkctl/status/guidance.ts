@@ -4,8 +4,7 @@
 //! Start runs `airk service start`; Install offers explicit automatic/manual/defer
 //! choices, Installation instructions opens the official page and Check again re-runs
 //! discovery. This pure module performs no setup effects.
-import type { AirkctlState } from '../index';
-import { describe } from '../features/explorerHost';
+import { describe, type AirkctlState } from '../states';
 
 export type GuidanceAction = 'airk.explorer.open' | 'airk.serviceStart' | 'airk.downloadService' | 'airk.installationInstructions'
     | 'airk.checkAgain' | 'airk.manageWorkspaceTrust' | 'airk.enableNativeExecution' | 'airk.showExtensionOutput';
@@ -38,8 +37,8 @@ export function guidance(state: AirkctlState): Guidance {
             actions: state.reason === 'workspace_untrusted' ? ['airk.manageWorkspaceTrust'] : ['airk.enableNativeExecution'],
         };
         case 'not_installed': return { severity: 'info', message, status: '$(cloud-download) AIRK Service not installed', actions: ['airk.downloadService', 'airk.installationInstructions', 'airk.checkAgain'] };
-        case 'unverified': return { severity: 'error', message, status: '$(error) AIRK Service unverified', actions: ['airk.downloadService', 'airk.checkAgain', 'airk.showExtensionOutput'] };
-        case 'incompatible': return { severity: 'warning', message, status: '$(warning) AIRK incompatible', actions: ['airk.downloadService', 'airk.checkAgain'] };
+        case 'unverified': return { severity: 'error', message, status: '$(error) AIRK Service unverified', actions: ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput'] };
+        case 'incompatible': return { severity: 'warning', message, status: '$(warning) AIRK incompatible', actions: ['airk.checkAgain', 'airk.explorer.open'] };
         case 'stopped': return { severity: 'info', message, status: '$(debug-stop) AIRK Service stopped', actions: ['airk.serviceStart', 'airk.checkAgain'] };
         case 'refused': return { severity: 'warning', message, status: '$(warning) AIRK refused', actions: ['airk.checkAgain', 'airk.explorer.open', 'airk.showExtensionOutput'] };
         case 'ready': return {

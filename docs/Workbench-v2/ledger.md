@@ -3421,3 +3421,45 @@ Self-review, syntax checks for both changed scripts, `git diff --check` and
 eight harness tests, including the stale-session regression. The verified
 shell and default owner matched the desktop SID above. Installed execution
 remains for the coordinator's run with the lifecycle fix.
+
+### 6 December 2026 — VS Code lifecycle and bootstrap regressions
+
+Dispatch `task_14015e2625c0` branched `prep/extension-lifecycle` from
+`4f76d1b184790b8557ec397e47af09d9425394e7` (1.8.219). The worktree was clean
+with no Orca terminals. The shell account, logged-in Explorer account and
+token default owner all matched `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were absent
+from discovery. Local builds and tests used the checked Windows guard.
+The installed AIRK and VS Code profile were outside this run.
+
+- 12.3 uses bounded local status checks to observe an external Start and
+  reconnect the existing window. The status probe cannot start the service.
+- 12.5 offers fresh setup only after canonical discovery confirms absence.
+  A corrupt digest, conflicting CLI discovery, unknown service status and
+  pending setup keep recovery actions available. Activation makes zero
+  installer-network calls.
+- 13.9 exposes a retryable Explorer read interruption and retains prior
+  results for the same project and scope. It keeps the exact CLI failure and
+  its native retry flag for diagnostics. Native code and contracts were
+  unchanged. The installed suite can assert `session.failure.retryable` and
+  compare `session.result` to the prior result on interruption, then require
+  a distinct, successful observation for the replacement query.
+
+A focused `tsc` and `node --test --test-name-pattern` run reproduced six
+failures on the 1.8.219 implementation. The focused follow-up passed all
+eight selected tests. `npm test --prefix packages/vscode` passed in 25.678 s
+with 1,136 passes and two opt-in native fixture cases skipped. Its output
+SHA-256 is `52b3071fd2623de6a6cc9a801cddd5c8cc5c283236798558f33086459c89b889`.
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed in 52.539 s,
+including generated TypeScript drift checks for I2, I3, Workbench packets and
+Workbench reads. Its output SHA-256 is
+`680a01f046eb71f765e3189d83605333e39b74b2353b511a239ecc7aa5553b03`.
+Both logs are in `temp/extension-lifecycle-dispatch`.
+
+The local extension batch reserved up to 1 GiB above a 179 GiB operating
+floor. C: had 314,021,261,312 bytes available before npm and 313,216,180,224
+after. The fixture and npm cache roots are confined to the dispatch folder.
+The execution policy rejected recursive removal and left 107 audited files
+totaling 1,651,523 bytes. C: then had 310,666,792,960 bytes available.
+Security review and a rerun of the three identified cases on a disposable
+installed candidate remain pending.

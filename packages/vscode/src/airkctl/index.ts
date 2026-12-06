@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import type { ErrorLine, ServiceStatus } from '../generated/i2';
 import { airkctlEnvironment, exitClass, spawnBounded, splitErrorLine, type Spawner } from './runner';
 import { AirkctlCommandError, AirkctlSession, type InvokeResult, type SessionOptions } from './session';
-import { deriveState, executable, type AirkctlState, type Observations } from './states';
+import { deriveState, executable, waitingForService, type AirkctlState, type Observations } from './states';
 import { compatibility, EXTENSION_REQUIREMENTS, parseVersionDocument, VersionDocumentInvalid } from './version';
 import { AirkctlVerifier, type Verification, type VerifyHost } from './verify';
 import { decodeReplacementNotice, MAX_REPLACEMENT_NOTICE_BYTES, replacementNoticePath } from './install';
@@ -39,11 +39,13 @@ export interface AirkctlOptions {
     readonly gate: () => 'workspace_untrusted' | 'native_execution_disabled' | undefined;
     readonly session?: Omit<SessionOptions, 'clientVersion'>;
     readonly log?: (line: string) => void;
-    /** Replacement-notice poll interval; 0 turns polling off (tests drive `poll`). Default 1 s. */
+    /** Lifecycle timer interval; 0 turns the timer off (tests drive `poll`). Default 1 s. */
     readonly noticePollMs?: number;
     /** Unix milliseconds; tests inject a clock. */
     readonly now?: () => number;
 }
+
+const STATUS_POLL_MS = 5000;
 
 type VerifiedInstall = Verification & { state: 'verified' };
 
@@ -65,6 +67,9 @@ export class Airkctl {
     private replacing?: string;
     private noticeTimer?: ReturnType<typeof setInterval>;
     private polling?: Promise<void>;
+    private nextStatusCheck = 0;
+    private readInterrupted = false;
+    private disposed = false;
     readonly session: AirkctlSession;
 
     constructor(private readonly options: AirkctlOptions) {
@@ -77,7 +82,9 @@ export class Airkctl {
         });
         const every = options.noticePollMs ?? 1000;
         if (every > 0) {
-            this.noticeTimer = setInterval(() => { void this.poll(); }, every);
+            this.noticeTimer = setInterval(() => {
+                void this.poll().catch(error => this.options.log?.(`AIRK lifecycle check failed: ${String(error)}`));
+            }, every);
             this.noticeTimer.unref?.();
         }
     }
@@ -93,14 +100,15 @@ export class Airkctl {
         } catch { return undefined; }
     }
     /**
-     * One observation of the replacement notice. While setup replaces or
-     * removes the installed files, release the installed `airk` (end the
-     * session; no command runs) so the installer never waits on this window;
-     * once the notice is gone or expired, verify and reconnect.
+     * Release airk during setup. Recheck local readiness after setup or when
+     * a verified service is stopped or temporarily unavailable. Status cannot
+     * start the service; an external start is observed through the same check.
      */
     poll(): Promise<void> {
+        if (this.disposed) { return Promise.resolve(); }
         this.polling ??= (async () => {
             const program = await this.notice();
+            if (this.disposed) { return; }
             if (program !== undefined && this.replacing === undefined) {
                 this.replacing = program;
                 this.options.log?.(`AIRK Service is being updated (${program}); releasing airk.`);
@@ -110,10 +118,20 @@ export class Airkctl {
                 this.replacing = undefined;
                 this.options.log?.('AIRK Service update finished; reconnecting.');
                 await this.check();
+            } else if (program === undefined && (this.readInterrupted || waitingForService(this.current))) {
+                const now = (this.options.now ?? Date.now)();
+                if (now >= this.nextStatusCheck) {
+                    this.nextStatusCheck = now + STATUS_POLL_MS;
+                    this.readInterrupted = false;
+                    await this.check();
+                }
             }
         })().finally(() => { this.polling = undefined; });
         return this.polling;
     }
+    /** A read lost service contact. The lifecycle timer will observe readiness without replaying it. */
+    noteReadInterruption(): void { if (this.current.kind === 'ready') { this.readInterrupted = true; } }
+
     get state(): AirkctlState { return this.current; }
     /** The verified installation, after a successful check. */
     get installation(): (Verification & { state: 'verified' }) | undefined { return this.verified; }
@@ -195,7 +213,13 @@ export class Airkctl {
     private publish(observed: Observations): AirkctlState {
         // A check that started before the notice appeared cannot clear it.
         const next = deriveState(this.replacing !== undefined && observed.replacing === undefined ? { ...observed, replacing: this.replacing } : observed);
+        const prior = this.current;
         this.current = next;
+        if (this.disposed) { return next; }
+        if (next.kind === 'stopped' && prior.kind === 'stopped' && next.version === prior.version
+            && next.explicitlyStopped === prior.explicitlyStopped) { return next; }
+        if (next.kind === 'refused' && prior.kind === 'refused' && next.version === prior.version
+            && JSON.stringify(next.error) === JSON.stringify(prior.error)) { return next; }
         for (const listener of [...this.listeners]) { try { listener(next); } catch { /* Listener failures stay local. */ } }
         return next;
     }
@@ -213,6 +237,7 @@ export class Airkctl {
         return this.direct(argv, options);
     }
     private requireConsent(): void {
+        if (this.disposed) { throw new AirkctlUnavailable('disposed'); }
         const gate = this.options.gate();
         if (gate) { throw new AirkctlUnavailable(gate); }
     }
@@ -266,6 +291,7 @@ export class Airkctl {
     openAdmin(args: readonly string[] = []): Promise<InvokeResult> { return this.oneShot(['open', ...args]); }
 
     dispose(): void {
+        this.disposed = true;
         if (this.noticeTimer !== undefined) { clearInterval(this.noticeTimer); this.noticeTimer = undefined; }
         this.session.dispose(); this.listeners.clear();
     }

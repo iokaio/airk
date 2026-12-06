@@ -38,7 +38,7 @@ test('a search survives tab consumers, keeps edited form/page and consumes incom
     assert.equal(reopened.searchSnapshot().result.publication, 'old-publication');
 });
 
-test('search pages contain twenty results with no omissions, and new runs reset the page', () => {
+test('search pages contain twenty results, and only a replacement result resets the page', () => {
     const { api } = store(); api.selectSearchProject(project, 1); api.acceptSearchSession(session(api));
     const hits = api.searchSnapshot().result.hits;
     const pages = Array.from({ length: 5 }, (_, page) => api.searchPage(hits, page));
@@ -47,8 +47,12 @@ test('search pages contain twenty results with no omissions, and new runs reset 
     assert.equal(api.searchPage(hits.slice(0, 45), 2).length, 5);
     api.editSearchPage(99); assert.equal(api.searchSnapshot().page, 4);
     const old = api.beginSearch(api.searchSnapshot().form), latest = api.beginSearch(api.searchSnapshot().form);
+    assert.equal(api.searchSnapshot().result.publication, 'old-publication');
     api.failSearch(old, 'late failure'); assert.equal(api.searchSnapshot().error, undefined);
     api.failSearch(latest, 'current failure'); assert.equal(api.searchSnapshot().error, 'current failure');
+    assert.equal(api.searchSnapshot().result.publication, 'old-publication');
+    assert.equal(api.searchSnapshot().page, 4);
+    api.acceptSearchSession({ ...session(api), result: { ...session(api).result, publication: 'new-publication' } });
     assert.equal(api.searchSnapshot().page, 0);
     api.selectSearchProject(project, 2); api.acceptSearchSession(session(api));
     assert.equal(api.searchSnapshot().result, undefined, 'old binding snapshots are refused');
