@@ -146,8 +146,8 @@ export const workbenchCases = {
     try {
       for (const [role,prompt] of Object.entries(rolePrompts)) {
         await openView(c,'search',base);
-        const roleControl = c.page.getByRole('button',{name:new RegExp('^'+role+'(?:$|[ ·])','i')}).first();
-        await roleControl.click();
+        await exact(c.page,'link','Workflow guide').click();
+        await button(c.page,'Use ' + role + ' search').click();
         const viewer = await cite(c,c.queries[0],role.toLowerCase());
         const add = viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first();
         await add.click();
