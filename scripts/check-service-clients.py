@@ -1086,13 +1086,23 @@ class Fixture:
         deadline = time.monotonic() + self.job_timeout
         result = self.run(*self.open_service(), "--root", root, "--data-dir", data,
                           "library", "setup", "--name", name, "--index-collection", name,
-                          "--watch", "off", "--apply", check=False, timeout=remaining(deadline, 90))
-        lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        assert 1 <= len(lines) <= 2 and lines[0].get("status") == "catalog_index_setup_draft", (
-            f"Native setup did not return one reviewed draft: {result.stderr[-4096:]} {lines}")
-        request = lines[0]["draft"]["request"]
+                          "--watch", "off", "--apply", "--output", "json", check=False, timeout=remaining(deadline, 90))
+        try:
+            document = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            # The retained split-pair predecessor emits separate JSON lines.
+            lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+            document = ({"status": "catalog_index_setup", "draft": lines[0], "outcome": lines[1]}
+                        if len(lines) == 2 else {})
+        if document.get("status") == "catalog_index_setup_draft" and result.returncode != 0:
+            # The predecessor can lose the apply reply after printing the draft.
+            document = {"status": "catalog_index_setup", "draft": document, "outcome": None}
+        draft = document.get("draft", {})
+        assert document.get("status") == "catalog_index_setup" and draft.get("status") == "catalog_index_setup_draft", (
+            f"Native setup did not return a reviewed draft: {result.stderr[-4096:]} {document}")
+        request = draft["draft"]["request"]
         lookup = {"caller": request["caller"], "key": request["key"]}
-        response = lines[1] if len(lines) == 2 else None
+        response = document["outcome"]
         while True:
             if response is not None:
                 status = response.get("status")

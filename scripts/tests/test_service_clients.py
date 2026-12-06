@@ -556,7 +556,9 @@ class ServiceClientTests(unittest.TestCase):
                    "receipt": {"request": request, "stage": "ready", "index_id": "idx-exact"}}
         fixture.rpc = Mock(side_effect=[{"status": "catalog_index_setup_receipt", "receipt": None}, receipt])
         fixture.run = Mock(side_effect=[
-            subprocess.CompletedProcess([], 1, json.dumps(draft) + "\n" + json.dumps(unknown), ""),
+            subprocess.CompletedProcess([], 6, json.dumps({
+                "status": "catalog_index_setup", "draft": draft, "outcome": unknown,
+            }), ""),
             subprocess.CompletedProcess([], 0, json.dumps({"content": [{"type": "text", "text": '{"hits":[]}'}]}), ""),
         ])
         with patch.object(Path, "samefile", autospec=True, side_effect=lambda a, b: a == b):
@@ -566,7 +568,7 @@ class ServiceClientTests(unittest.TestCase):
         self.assertEqual(fixture.run.call_args.args, (
             "--service-runtime-dir", "owned-control", "--root", source, "--data-dir", parent / "fiction",
             "library", "setup", "--name", "fiction", "--index-collection", "fiction",
-            "--watch", "off", "--apply"))
+            "--watch", "off", "--apply", "--output", "json"))
         self.assertEqual([call.args for call in fixture.rpc.call_args_list], [
             ({"catalog_index_setup_receipt": {"caller": request["caller"], "key": request["key"]}},),
         ] * 2)

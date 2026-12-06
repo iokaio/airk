@@ -729,3 +729,304 @@ fn agents_connect_removed_selection_file_is_a_usage_error_before_installation_or
     let refusal: Value = serde_json::from_slice(&stderr).unwrap();
     assert_eq!(refusal["class"], "usage");
 }
+
+mod library_json {
+    use super::{online_admission, run_line};
+    use airk_ipc::endpoint::{Listener, endpoint, read_message, write_message};
+    use serde_json::{Value, json};
+    use std::time::Duration;
+
+    const INDEX: &str = "idx_01010101010101010101010101010101";
+    const SET: &str = "prj_02020202020202020202020202020202";
+    const SOURCE: &str = "src_03030303030303030303030303030303";
+
+    fn page(items: Vec<Value>, continuation: Value) -> Value {
+        json!({
+            "status": "catalog_page",
+            "page": {"namespace": "04".repeat(16), "revision": 1, "items": items,
+                     "continuation": continuation},
+            "capabilities": {"maximum_registry_schema": 2, "authority_contract": 1,
+                             "policy_contract": 1, "production_activation_enabled": true}
+        })
+    }
+
+    fn registration() -> Value {
+        json!({"binding": "05".repeat(32), "root": "/source", "data_root": "/data",
+               "collection": "fixture"})
+    }
+
+    fn project(id: &str) -> Value {
+        json!({"kind": "project", "value": {"id": id, "name": "Fixture",
+               "definition_revision": 1, "scope_revision": 1, "defaults_revision": 1,
+               "default_indexes": []}})
+    }
+
+    fn index() -> Value {
+        json!({"kind": "index", "value": {"id": INDEX, "name": "Fixture",
+               "backing": registration(), "definition_revision": 1, "source_revision": 1,
+               "policy": null, "tombstone": false, "source_import": "complete"}})
+    }
+
+    fn detail(item: Value) -> Value {
+        json!({
+            "status": "catalog_detail",
+            "detail": {"namespace": "04".repeat(16), "revision": 1, "item": item},
+            "capabilities": page(vec![], Value::Null)["capabilities"],
+        })
+    }
+
+    fn epoch() -> Value {
+        json!({"status": "request_epoch", "namespace": "04".repeat(16), "epoch": 1})
+    }
+
+    async fn exchange(
+        arguments: &[&str],
+        replies: impl FnMut(&Value) -> Value,
+    ) -> anyhow::Result<((u8, String, String), Vec<Value>)> {
+        let control = tempfile::tempdir()?;
+        let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
+        let args = ["--output", "json", "--service-runtime-dir"]
+            .into_iter()
+            .chain([control.path().to_str().unwrap()])
+            .chain(arguments.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut cli = tokio::task::spawn_blocking(move || {
+            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+            online_admission::with_probe(|_| Ok(()), || run_line(&args))
+        });
+        let wait = Duration::from_secs(10);
+        let mut observed = Vec::new();
+        let mut replies = replies;
+        let result = tokio::time::timeout(wait, async {
+            loop {
+                let mut stream = tokio::select! {
+                    result = &mut cli => break Ok::<_, anyhow::Error>(result?),
+                    stream = listener.accept() => stream?,
+                };
+                let request: Value = read_message(&mut stream, wait).await?.unwrap();
+                let reply = replies(&request["method"]);
+                write_message(&mut stream, &reply, wait).await?;
+                observed.push(reply);
+            }
+        })
+        .await??;
+        Ok((result, observed))
+    }
+
+    #[tokio::test]
+    async fn library_json_setup_apply_keeps_the_full_draft_and_outcome() -> anyhow::Result<()> {
+        for outcome_kind in ["applied", "unknown"] {
+            let ((code, stdout, stderr), replies) = exchange(
+                &["library", "setup", "--name", "Fixture", "--data-dir", ".", "--revision", "1", "--apply"],
+                |method| {
+                    if method == "request_epoch" {
+                        return epoch();
+                    }
+                    if let Some(selection) = method.get("catalog_index_setup_draft") {
+                        let request = json!({"caller": "06".repeat(16),
+                            "key": selection["selection"]["key"], "expected_catalog_revision": 1,
+                            "name": "Fixture", "registration": registration(), "sources": [{
+                                "canonical_path": "/source", "aliases": [], "owner": true
+                            }], "setup_watch": true
+                        });
+                        return json!({"status": "catalog_index_setup_draft", "request_digest": "07".repeat(32),
+                            "draft": {"schema": 1, "request": request, "storage_action": "create_missing_leaf",
+                                      "review_digest": "08".repeat(32)}});
+                    }
+                    let draft = &method["catalog_index_setup_apply"]["draft"];
+                    assert_eq!(draft["review_digest"], "08".repeat(32));
+                    let request = &draft["request"];
+                    if outcome_kind == "unknown" {
+                        return json!({"status": "catalog_outcome_unknown",
+                                      "code": "catalog_index_setup_outcome_unknown",
+                                      "caller": request["caller"], "key": request["key"],
+                                      "request_digest": "07".repeat(32)});
+                    }
+                    json!({"status": "catalog_index_setup_applied", "receipt": {
+                        "schema": 1, "operation_id": "09".repeat(16), "request": request,
+                        "request_digest": "07".repeat(32), "index_id": INDEX, "source_ids": [SOURCE],
+                        "stage": "reserved", "catalog_revision": 1, "source_revision": 1,
+                        "preparation": null, "completion": null
+                    }})
+                },
+            )
+            .await?;
+            let doc: Value = serde_json::from_str(&stdout)?;
+            assert_eq!(
+                doc,
+                json!({"status": "catalog_index_setup", "draft": replies[1], "outcome": replies[2]})
+            );
+            if outcome_kind == "unknown" {
+                assert_eq!(code, 6);
+                let error: Value = serde_json::from_str(&stderr)?;
+                assert_eq!(error["native"], doc["outcome"]);
+                assert!(
+                    error["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("catalog_index_setup_receipt")
+                );
+            } else {
+                assert_eq!(code, 0, "{stderr}");
+                assert!(stderr.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn library_json_catalog_apply_commands_keep_every_step() -> anyhow::Result<()> {
+        let cases: &[(&[&str], &[&str], bool)] = &[
+            (
+                &[
+                    "change",
+                    "--operation",
+                    r#"{"operation":"create_project","id":"prj_02020202020202020202020202020202","name":"Fixture"}"#,
+                ],
+                &["create_project"],
+                false,
+            ),
+            (
+                &["set-create", "--name", "Fixture"],
+                &["create_project"],
+                false,
+            ),
+            (
+                &["set-create", "--name", "Fixture", "--index", INDEX],
+                &["create_project", "set_membership"],
+                false,
+            ),
+            (
+                &["set-create", "--name", "Fixture", "--index", INDEX],
+                &["set_membership"],
+                true,
+            ),
+            (
+                &["set-rename", "--set", SET, "--name", "Updated"],
+                &["rename_project"],
+                false,
+            ),
+            (
+                &["set-delete", "--set", SET, "--confirm", "Fixture"],
+                &["delete_project"],
+                false,
+            ),
+            (
+                &["rename", "--index", INDEX, "--name", "Updated"],
+                &["rename_index"],
+                false,
+            ),
+            (
+                &["retire", "--index", INDEX, "--confirm", "Fixture"],
+                &["retire_index"],
+                false,
+            ),
+            (
+                &["describe", "--index", INDEX, "--text", "Updated"],
+                &["set_index_description"],
+                false,
+            ),
+            (
+                &["describe", "--set", SET, "--clear"],
+                &["set_project_description"],
+                false,
+            ),
+        ];
+        for &(args, expected_ops, reuse) in cases {
+            let argv = ["library"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["--yes"])
+                .collect::<Vec<_>>();
+            let ((code, stdout, stderr), replies) = exchange(&argv, |method| {
+                if method == "request_epoch" {
+                    return epoch();
+                }
+                if let Some(request) = method.get("catalog_page") {
+                    let items = match request["request"]["kind"].as_str().unwrap() {
+                        "sources" => vec![json!({"kind": "source", "value": {"id": SOURCE, "index_id": INDEX,
+                                                "canonical_path": "/source", "owner": true, "enabled": true, "aliases": []}})],
+                        "projects" if reuse => vec![project(SET)],
+                        _ => vec![],
+                    };
+                    return page(items, Value::Null);
+                }
+                if let Some(detail_request) = method.get("catalog_detail") {
+                    let entity = &detail_request["entity"];
+                    return if entity["kind"] == "index" {
+                        detail(index())
+                    } else {
+                        detail(project(entity["id"].as_str().expect("project detail id")))
+                    };
+                }
+                if let Some(preview) = method.get("catalog_preview") {
+                    return json!({"status": "catalog_preview", "preview_digest": "10".repeat(32), "preview": {
+                        "request_digest": "11".repeat(32), "catalog_revision": 1, "next_revision": 2,
+                        "operation": preview["request"]["operation"], "before": [], "after": [],
+                        "authority_fence_required": false, "file_data_changes": false
+                    }});
+                }
+                assert_eq!(method["catalog_apply"]["preview_digest"], "10".repeat(32));
+                let request = &method["catalog_apply"]["request"];
+                json!({"status": "catalog_applied", "receipt": {"schema": 1, "operation_id": "12".repeat(16),
+                      "caller": request["caller"], "key": request["key"], "request_digest": "11".repeat(32),
+                      "catalog_revision": 2, "authority_fence_required": false}})
+            }).await?;
+            assert_eq!((code, stderr.as_str()), (0, ""), "{argv:?}");
+            let doc: Value = serde_json::from_str(&stdout)?;
+            let mut steps = replies
+                .into_iter()
+                .filter(|reply| {
+                    matches!(
+                        reply["status"].as_str(),
+                        Some("catalog_preview" | "catalog_applied")
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(steps.len(), expected_ops.len() * 2);
+            for (step, operation) in steps.iter().step_by(2).zip(expected_ops) {
+                assert_eq!(
+                    step["preview"]["operation"]["operation"], *operation,
+                    "{argv:?}"
+                );
+            }
+            if reuse {
+                steps.insert(
+                    0,
+                    json!({"status": "index_set_reused", "id": SET, "name": "Fixture"}),
+                );
+            }
+            assert_eq!(
+                doc,
+                json!({"status": "catalog_change", "steps": steps}),
+                "{argv:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn library_json_list_all_keeps_complete_pages_in_order() -> anyhow::Result<()> {
+        let cursor = json!({"kind": "indexes", "namespace": "04".repeat(16), "revision": 1, "index_id": null,
+                            "project_id": null, "after": INDEX});
+        let ((code, stdout, stderr), replies) = exchange(&["library", "list", "--all"], |method| {
+            let request = &method["catalog_page"]["request"];
+            if request["after"].is_null() {
+                page(vec![index()], cursor.clone())
+            } else {
+                assert_eq!(request["after"], cursor);
+                assert_eq!(request["expected_catalog_revision"], 1);
+                page(vec![], Value::Null)
+            }
+        })
+        .await?;
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        assert_eq!(replies.len(), 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&stdout)?,
+            json!({"status": "catalog_list", "pages": replies})
+        );
+        Ok(())
+    }
+}

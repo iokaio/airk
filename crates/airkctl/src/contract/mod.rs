@@ -53,6 +53,35 @@ pub struct SetupReceiptObservation {
 }
 /// The product this client belongs to (U31).
 pub const PRODUCT: &str = "AIRK Service";
+
+/// Compound one-shot catalog results. Native replies keep their I1 fields and tags.
+#[derive(Serialize)]
+#[serde(tag = "status")]
+pub(crate) enum LibraryDocument<'a> {
+    #[serde(rename = "catalog_index_setup")]
+    IndexSetup {
+        draft: &'a ControlResponse,
+        outcome: Option<&'a ControlResponse>,
+    },
+    #[serde(rename = "catalog_change")]
+    Change { steps: &'a [CatalogChangeStep] },
+    #[serde(rename = "catalog_list")]
+    List { pages: &'a [ControlResponse] },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum CatalogChangeStep {
+    Control(Box<ControlResponse>),
+    Reused(IndexSetReused),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename = "index_set_reused")]
+pub(crate) struct IndexSetReused {
+    pub id: airk_core::index_catalog::QueryProjectId,
+    pub name: String,
+}
 /// Editor session protocol. Version 1 stays with `airk service session` until
 /// that command retires.
 pub const SESSION_PROTOCOL: u32 = 2;

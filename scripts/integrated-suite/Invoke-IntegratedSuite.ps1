@@ -215,25 +215,14 @@ function Read-Json([string]$Text) {
     ConvertFrom-Json -InputObject $Text -AsHashtable -Depth 100
 }
 
-function Read-JsonDocuments([string]$Text) {
-    try {
-        Read-Json $Text
-    } catch {
-        # Legacy catalog commands print one complete JSON value per line.
-        foreach ($line in $Text -split '\r?\n') {
-            if ($line.Trim()) { Read-Json $line }
-        }
-    }
-}
-
 function Read-IndexSetupOutcome($ProcessResult, [string]$IndexName) {
     Assert-Exit $ProcessResult
-    $documents = @(Read-JsonDocuments $ProcessResult.stdout)
-    Require ($documents.Count -eq 1 -or
-        ($documents.Count -eq 2 -and $documents[0].status -eq 'catalog_index_setup_draft')) 'Expected one setup outcome, optionally preceded by its draft.'
-    $outcome = $documents[-1]
-    if ($documents.Count -eq 2) {
-        Require ($documents[0].request_digest -and $documents[0].request_digest -eq $outcome.receipt.request_digest) 'Setup outcome does not belong to the preceding draft.'
+    $document = Read-Json $ProcessResult.stdout
+    $outcome = $document
+    if ($document.status -eq 'catalog_index_setup') {
+        $outcome = $document.outcome
+        Require ($document.draft.status -eq 'catalog_index_setup_draft' -and $document.draft.request_digest -and
+            $document.draft.request_digest -eq $outcome.receipt.request_digest) 'Setup outcome does not belong to the draft.'
     }
     Require ($outcome.status -eq 'catalog_index_setup_applied' -and $outcome.receipt.stage -eq 'ready' -and
         $outcome.receipt.index_id -match '^idx_[a-f0-9]{32}$' -and
@@ -567,14 +556,36 @@ function No-Project {
     } | Out-Null
 }
 
-function Read-IndexCatalog($ProcessResult) {
+function Read-CatalogPages($ProcessResult, [switch]$UpgradeBaseline) {
     Assert-Exit $ProcessResult
-    $pages = @(Read-JsonDocuments $ProcessResult.stdout)
-    Require ($pages.Count -gt 0 -and $pages[0].page.namespace -and !$pages[-1].page.continuation) 'Unable to establish a complete index catalog.'
+    if ($UpgradeBaseline) {
+        try {
+            $document = Read-Json $ProcessResult.stdout
+        } catch {
+            # The verified 1.8.217 baseline can emit one document per page.
+            $document = @{ status = 'catalog_list'; pages = @(
+                $ProcessResult.stdout -split '\r?\n' | Where-Object { $_.Trim() } | ForEach-Object { Read-Json $_ }
+            ) }
+        }
+        if ($document.status -eq 'catalog_page') {
+            $document = @{ status = 'catalog_list'; pages = @($document) }
+        }
+    } else {
+        $document = Read-Json $ProcessResult.stdout
+    }
+    Require ($document.status -eq 'catalog_list') 'Expected a catalog list document.'
+    $pages = @($document.pages)
+    Require ($pages.Count -gt 0 -and $pages[0].page.namespace -and
+        $null -ne $pages[0].page.revision -and !$pages[-1].page.continuation) 'Unable to establish a complete index catalog.'
     foreach ($page in $pages) {
         Require ($page.status -eq 'catalog_page' -and $page.page.namespace -eq $pages[0].page.namespace -and
             $page.page.revision -eq $pages[0].page.revision) 'Index catalog changed during traversal.'
     }
+    $pages
+}
+
+function Read-IndexCatalog($ProcessResult) {
+    $pages = @(Read-CatalogPages $ProcessResult)
     $pages.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.tombstone -eq $false } |
         ForEach-Object { $_.value }
 }
@@ -946,8 +957,9 @@ function Review-IndexSet {
     Need-Pass (Run-Native '4.7-set-apply' $cli ($setArgs + @('--yes','--output','json')) $empty {
         param($s)
         Assert-Exit $s
-        $outcomes = @(Read-JsonDocuments $s.stdout)
-        Require (@($outcomes | Where-Object status -eq 'catalog_applied').Count -eq 3) 'Expected a set and two applied memberships.'
+        $document = Read-Json $s.stdout
+        Require ($document.status -eq 'catalog_change' -and $document.steps.Count -eq 3 -and
+            @($document.steps | Where-Object status -eq 'catalog_applied').Count -eq 3) 'Expected a set and two applied memberships.'
     })
     Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set',$smokeSetName,'--mode','lexical') {
         param($d)
@@ -1324,7 +1336,7 @@ function Uninstall-Tests {
     Need-Pass $same
     $sameIndexes = Air '9.1-same-indexes' @('library','list','--all') $empty {
         param($d)
-        Require ($d.page.namespace -eq $before.data.page.namespace -and $d.page.revision -eq $before.data.page.revision) 'The unconsented uninstall changed the catalog.'
+        Require ($d.pages[0].page.namespace -eq $before.data.pages[0].page.namespace -and $d.pages[0].page.revision -eq $before.data.pages[0].page.revision) 'The unconsented uninstall changed the catalog.'
     }
     Need-Pass $sameIndexes
     $sameRecords = Air '9.1-same-records' @('records','list','--index','munarium') $empty {
@@ -1380,7 +1392,7 @@ function Uninstall-Tests {
     Install-Candidate '9.4'
     Need-Pass (Air '9.4-health' @('service','health') $empty { param($d) Check-Health $d })
     Need-Pass (Air '9.4-empty' @('library','list','--all') $empty {
-        param($d) Require ($d.page -and @($d.page.items).Count -eq 0 -and $d.page.namespace -ne $before.data.page.namespace) 'Reinstall did not publish an empty, fresh catalog.'
+        param($d) Require ($d.status -eq 'catalog_list' -and $d.pages.Count -eq 1 -and @($d.pages[0].page.items).Count -eq 0 -and $d.pages[0].page.namespace -ne $before.data.pages[0].page.namespace) 'Reinstall did not publish an empty, fresh catalog.'
     })
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $setup = Set-Up-Index '9.4-index' 'munarium' $repo -Review
@@ -1409,17 +1421,23 @@ function In-Place-Upgrade {
         }
     }
     Need-Pass $beforeLocations
-    $libraryCheck = {
-        param($d)
-        Require ($d.page.namespace -and $null -ne $d.page.revision -and
-            @($d.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.name -eq 'munarium' }).Count -eq 1) 'The fixture catalog does not list munarium exactly once.'
+    $libraryArguments = @('library','list','--all','--output','json')
+    function Capture-UpgradeCatalog([string]$Id, [switch]$UpgradeBaseline) {
+        Need-Pass (Run-Native $Id $cli $libraryArguments $empty {
+            param($result)
+            $pages = @(Read-CatalogPages $result -UpgradeBaseline:$UpgradeBaseline)
+            Require (@($pages.page.items | Where-Object { $_.kind -eq 'index' -and
+                $_.value.name -eq 'munarium' -and $_.value.tombstone -eq $false }).Count -eq 1) 'The fixture catalog does not list munarium exactly once.'
+            # Retain every page and keep the original stdout in the step receipt.
+            Save-Text (Join-Path $receipt "$Id.pages.json") (ConvertTo-Json @{ pages = $pages } -Depth 100)
+        })
     }
     $readyCheck = {
         param($d)
         Require ($d.files -gt 0 -and $d.discovery_readiness.state -eq 'ready' -and
             $d.semantic_readiness.state -eq 'ready' -and $d.publication) 'The existing munarium publication is not ready.'
     }
-    Need-Pass (Air '10-before-library' @('library','list','--all') $empty $libraryCheck)
+    Capture-UpgradeCatalog '10-before-library' -UpgradeBaseline
     $beforeIndex = Air '10-before-index' @('index','status') $repo $readyCheck
     Need-Pass $beforeIndex
     $arguments = @('search',$cases.search[0].query,'--mode','lexical','--limit','8')
@@ -1442,7 +1460,7 @@ function In-Place-Upgrade {
             Require ($saved.path -ieq $location.path) "Upgrade changed the $($location.kind) location."
         }
     })
-    Need-Pass (Air '10-after-library' @('library','list','--all') $empty $libraryCheck)
+    Capture-UpgradeCatalog '10-after-library'
     Need-Pass (Air '10-after-index' @('index','status') $repo {
         param($d)
         & $readyCheck $d
@@ -1450,8 +1468,9 @@ function In-Place-Upgrade {
     })
     Need-Pass (Air '10-after-search' $arguments $repo $searchCheck $SearchDeadlineSeconds)
     foreach ($read in 'library','search') {
+        $suffix = if ($read -eq 'library') { '.pages.json' } else { '.stdout.txt' }
         Need-Pass (Run-Native "10-same-$read" 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),
-            'same',(Join-Path $receipt "10-before-$read.stdout.txt"),(Join-Path $receipt "10-after-$read.stdout.txt")) $empty)
+            'same',(Join-Path $receipt "10-before-$read$suffix"),(Join-Path $receipt "10-after-$read$suffix")) $empty)
     }
 }
 

@@ -412,7 +412,10 @@ fn catalog_exports_after_reload_and_source_movement() -> Result<()> {
                 &Value::Null,
             )?;
             ensure!(
-                code == 0 && rows.iter().any(|row| row["status"] == "catalog_applied"),
+                code == 0
+                    && rows.len() == 1
+                    && rows[0]["status"] == "catalog_change"
+                    && rows[0]["steps"][1]["status"] == "catalog_applied",
                 "fixture set creation failed at {n}"
             );
         }

@@ -2978,7 +2978,7 @@ Commands:
   list         One catalog page (or every page with --all): indexes, index sets (projects), memberships, sources, grants or contexts
   show         One catalog entity: an index or an index set
   setup        Draft a new index for --root (and --data-dir) and print the service's review; --apply also creates it
-  setup-apply  Apply a draft `setup` printed (the whole `catalog_index_setup_draft` line or its `draft`)
+  setup-apply  Apply a draft `setup` printed. Accepts the bare draft or a full setup result
   change       Preview any catalog operation (JSON, as the admin pages send it); --yes applies the preview
   set-create   Create an index set; with --index, add each index with every enabled source root, whole (an empty set with the same name is reused instead of creating another)
   set-rename   Rename an index set
@@ -3188,7 +3188,7 @@ Options:
           [default: 49152]
 
       --all
-          Follow every continuation at the first page's revision
+          Follow every continuation at the first page's revision. JSON output contains all pages in one document
 
       --runtime-dir <RUNTIME_DIR>
           The service's control directory (default: --service-runtime-dir, else the installation's)
@@ -3503,7 +3503,7 @@ Options:
           [default: .]
 
       --apply
-          Apply the draft right after printing it
+          Apply the draft. JSON output contains the complete draft and outcome in one document
 
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
@@ -3521,7 +3521,7 @@ Options:
 ## airk library setup-apply
 
 ```text
-Apply a draft `setup` printed (the whole `catalog_index_setup_draft` line or its `draft`)
+Apply a draft `setup` printed. Accepts the bare draft or a full setup result
 
 Usage: airk library setup-apply [OPTIONS] --draft-file <DRAFT_FILE>
 

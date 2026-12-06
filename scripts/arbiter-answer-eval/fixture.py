@@ -415,9 +415,6 @@ class Commands:
         path, _ = self.run(label, *arguments, **options)
         return read_json(path)
 
-    def lines(self, label, *arguments):
-        path, _ = self.run(label, *arguments)
-        return [json.loads(line) for line in path.read_bytes().splitlines() if line.strip()]
 
     def tool(self, label, tool, index_id, arguments=None, args_file=None, attempts=240):
         """One tool call. A typed retry (``status: retry``, ``retryable: true``, e.g. publication_busy)
@@ -982,10 +979,11 @@ def ensure_index(commands, repo, root, data_root, state_path, first_vectors, rec
         data = data_root / repo
         data.mkdir(parents=True, exist_ok=False)
         started = time.monotonic()
-        lines = commands.lines(f"setup-{repo}", "--root", str(root), "--data-dir", str(data), "library", "setup",
-                               "--name", f"answer-eval-{repo}", "--watch", "off", "--apply")
-        require(len(lines) == 2 and "draft" in lines[0] and "receipt" in lines[1], "setup draft or receipt missing")
-        receipt = lines[1]["receipt"]
+        setup = commands.json(f"setup-{repo}", "--root", str(root), "--data-dir", str(data), "library", "setup",
+                              "--name", f"answer-eval-{repo}", "--watch", "off", "--apply")
+        require(setup["status"] == "catalog_index_setup" and "draft" in setup["draft"]
+                and "receipt" in (setup["outcome"] or {}), "setup draft or receipt missing")
+        receipt = setup["outcome"]["receipt"]
         state = {"repository": repo, "root": str(root), "data_dir": str(data), "index_id": receipt["index_id"],
                  "binding": receipt["request"]["registration"]["binding"], "setup_seconds": time.monotonic() - started,
                  "trims": [], "indexed": None, "vectors_installed": False}

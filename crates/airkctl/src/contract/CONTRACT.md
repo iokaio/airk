@@ -13,6 +13,35 @@ extension, scripts and users (split plan §4.2; draft in
 
 ## Interface
 
+### Compound catalog CLI JSON
+
+The compound catalog commands below changed their public stdout wire format
+from multiple JSON lines to one JSON object. Each nested service reply keeps
+its native status, schema and fields, including any continuation, receipt
+or failure details. Text mode continues to emit replies as they arrive.
+
+- `library setup --apply` emits `{"status":"catalog_index_setup","draft":…,"outcome":…}`
+  when a draft reaches the apply step. `draft` is the full
+  `catalog_index_setup_draft` response, including `request_digest`. `outcome`
+  is the full apply response or `null` when no apply reply arrives. Failures
+  before a draft is available keep the existing single-response or stderr
+  error behavior. `library setup` without `--apply` and `library setup-apply`
+  keep their standalone responses. `setup-apply --draft-file` accepts the
+  combined object, the standalone review response or the bare draft.
+- `library change`, `set-create`, `set-rename`, `set-delete`, `rename`,
+  `retire` and `describe` with `--yes` emit
+  `{"status":"catalog_change","steps":[…]}`. The array keeps the replies in
+  order, including previews, apply replies and any `index_set_reused` record.
+  With repeated `--index` on `set-create`, it includes each attempted
+  membership change. A failure stops the sequence and preserves replies
+  already observed. Preview-only output keeps its standalone shape.
+- `library list --all` emits `{"status":"catalog_list","pages":[…]}`.
+  The array keeps each full response in order, including any final native
+  refusal. Listing one page without `--all` keeps its standalone shape.
+
+These commands continue to report errors on stderr with the same exit
+classes. If no reply was observed, stdout can be empty.
+
 `contract::agent_entry` owns the I2 Entry, Agent, Scope, Class and Transport
 data and their unchanged strict decode/schema rules. Agent configuration keeps
 classification, finding/label behavior and editing, reexporting those same

@@ -3038,3 +3038,51 @@ Scoped test and audit results on the follow-up to `469591079`:
   used incremental compilation and a 64 GiB reservation with a 175 GiB
   floor. Audits checked 178 test outputs and 19 Clippy outputs. C: had
   431,265,325,056 bytes free after Clippy.
+
+### 5 December 2026 — One JSON document for compound catalog commands
+
+On `prep/json-one-document` from `a063b3e4c`, the CLI now keeps the complete
+index setup draft and apply response in one JSON object. The catalog apply
+commands `change`, `set-create`, `set-rename`, `set-delete`, `rename`,
+`retire` and `describe` retain their ordered replies in `steps`. Paginated
+`library list --all` retains its full native replies in `pages`. The
+[I2 contract](../../crates/airkctl/src/contract/CONTRACT.md#compound-catalog-cli-json)
+records the wire change. Service lifecycle commands and standalone
+`library setup-apply` already used one terminal result. The separately
+documented interactive, framed and raw-output paths keep their format.
+
+The CLI CI-profile Nextest batch passed 8 tests with 390 skipped in
+88.37 seconds including compilation. The private IPC fixture compared full
+JSON values through the CLI parser for setup success and uncertainty, each
+catalog apply command, set reuse, and two-page output. The native Help
+generation batch passed 3 tests with 205 skipped in 114.79 seconds. The
+generated CLI reference and parser, native and UI Help catalogs agree. Both
+UI Help manifest tests and all 73 service-client Python tests passed. The
+integrated-suite PowerShell parsers accepted synthetic setup and list
+envelopes. The repository check passed for 5,136 files. The browser export
+journey requires the separately provisioned sealed fixture.
+
+The one warnings-denied Clippy invocation flagged the prefix on the three
+new Rust variant names after 88.51 seconds. The variants were renamed
+while preserving the wire tags, and the subsequent CLI tests compiled and
+passed with those names. The dispatch specified one Clippy invocation.
+The exact validated Git blobs are as follows.
+
+- Library commands `4cf1a212a7364901bd5bc06247c1b7580c6b240e`
+- CLI tests `8ec34430d60c4aadba76cedf86f69c9ef39a4c1c`
+- CLI dispatcher `fcce8ba57fca4b3b942a451d2a8ee60c804583ff`
+- Typed contract `1ce43bc4c87cb5889460913713049b8234a5cbfb`
+
+The worktree keeps exact commands, timing paths and results in
+`temp/json-one-document/{clippy,nextest,help-generation,repository}.log`.
+
+The Windows shell ran as `TYAI\tdotn`, interactive SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Cargo used the worktree's
+`target`, incremental compilation and six jobs under a 25 GiB reservation
+above a 175 GiB floor. The three audits covered 720, 1,140 and 1,892 touched
+target entries and one Cargo cache entry. The test scratch was empty and
+removed after the writers exited. Free space on C was 438,292,287,488 bytes.
+The Python suite used the human's default temporary directory. Its policy
+was verified afterward, when the ephemeral fixtures were unavailable for
+per-file owner audit. AIRK MCP was unavailable in the dispatch, so source
+navigation used local tools. Installed validation was outside this dispatch.

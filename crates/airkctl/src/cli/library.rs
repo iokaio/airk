@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `airk library` (split completion M4; U6, U97, U98): the index library
 //! through the same catalog `ControlMethod`s the admin pages call, each
-//! answer printed complete as one compact JSON line. `airk index` keeps
+//! answer kept complete in the CLI output. `airk index` keeps
 //! its pre-split meaning (queue indexing for a project), so the management
 //! group is named after the admin page.
 //!
@@ -12,13 +12,17 @@
 //! request is, and stays in the printed draft so a later apply or receipt
 //! read can name it.
 //!
-//! Catalog changes (`change` and the set/rename/retire conveniences) print
+//! Catalog changes (`change` and its convenience commands) print
 //! the service's preview; `--yes` applies it under the same request identity.
+//! JSON output groups the observed replies into one document.
 //! A change that removes or retires something needs `--confirm <name>`
 //! (U98), checked against the target's current name with the core rule the
 //! admin pages use (`CatalogOperation::confirmation_target`).
-use super::{Context, Selection, VERSION, fail, installed, print_control, running, usage};
-use crate::contract::{ErrorLine, ExitClass};
+use super::{
+    Context, Output, Selection, VERSION, fail, installed, json_line, print_control,
+    report_control_error, running, usage,
+};
+use crate::contract::{CatalogChangeStep, ErrorLine, ExitClass, IndexSetReused, LibraryDocument};
 use airk_core::{
     catalog_management::{
         CatalogCursor, CatalogEntity, CatalogItem, CatalogKind, CatalogOperation,
@@ -33,6 +37,7 @@ use airk_core::{
     service::{ControlMethod, ControlResponse, RequestKey},
 };
 use clap::Subcommand;
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
@@ -71,13 +76,13 @@ pub(super) enum LibraryCommand {
         /// Draft against this catalog revision (default: the current one).
         #[arg(long)]
         revision: Option<u64>,
-        /// Apply the draft right after printing it.
+        /// Apply the draft. JSON output contains the complete draft and outcome in one document.
         #[arg(long)]
         apply: bool,
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
     },
-    /// Apply a draft `setup` printed (the whole `catalog_index_setup_draft` line or its `draft`).
+    /// Apply a draft `setup` printed. Accepts the bare draft or a full setup result.
     SetupApply {
         #[arg(long)]
         draft_file: PathBuf,
@@ -178,7 +183,7 @@ pub(super) struct LibraryList {
     /// Maximum serialized bytes in one page.
     #[arg(long, default_value_t = MAX_PAGE_BYTES)]
     max_bytes: usize,
-    /// Follow every continuation at the first page's revision.
+    /// Follow every continuation at the first page's revision. JSON output contains all pages in one document.
     #[arg(long)]
     all: bool,
     /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -251,9 +256,72 @@ fn revision(cx: &mut Context, value: Option<u64>) -> Result<Option<CatalogRevisi
         .transpose()
 }
 
+enum CatalogOutput {
+    Direct,
+    Pages(Vec<ControlResponse>),
+    Changes(Vec<CatalogChangeStep>),
+}
+
+impl CatalogOutput {
+    fn response(&mut self, cx: &mut Context, response: ControlResponse) -> u8 {
+        if matches!(self, Self::Direct) {
+            return print_control(cx, &response);
+        }
+        let code = report_control_error(cx, &response).unwrap_or(0);
+        match self {
+            Self::Pages(pages) => pages.push(response),
+            Self::Changes(steps) => steps.push(CatalogChangeStep::Control(Box::new(response))),
+            Self::Direct => unreachable!("direct output returned above"),
+        }
+        code
+    }
+
+    fn reused(&mut self, cx: &mut Context, reused: IndexSetReused) -> u8 {
+        let step = CatalogChangeStep::Reused(reused);
+        if let Self::Changes(steps) = self {
+            steps.push(step);
+            0
+        } else {
+            json_line(cx, &step)
+        }
+    }
+
+    fn finish(self, cx: &mut Context, result: Result<u8, u8>) -> u8 {
+        let printed = match &self {
+            Self::Pages(pages) if !pages.is_empty() => {
+                json_line(cx, &LibraryDocument::List { pages })
+            }
+            Self::Changes(steps) if !steps.is_empty() => {
+                json_line(cx, &LibraryDocument::Change { steps })
+            }
+            _ => 0,
+        };
+        match result {
+            Ok(0) => printed,
+            Ok(code) | Err(code) => code,
+        }
+    }
+}
+
 pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryCommand) -> u8 {
+    let mut output = match (&command, cx.output) {
+        (LibraryCommand::List(options), Output::Json) if options.all => {
+            CatalogOutput::Pages(Vec::new())
+        }
+        (
+            LibraryCommand::Change { apply, .. }
+            | LibraryCommand::SetCreate { apply, .. }
+            | LibraryCommand::SetRename { apply, .. }
+            | LibraryCommand::SetDelete { apply, .. }
+            | LibraryCommand::Rename { apply, .. }
+            | LibraryCommand::Retire { apply, .. }
+            | LibraryCommand::Describe { apply, .. },
+            Output::Json,
+        ) if apply.yes => CatalogOutput::Changes(Vec::new()),
+        _ => CatalogOutput::Direct,
+    };
     let result = match command {
-        LibraryCommand::List(options) => list(cx, &selection, options),
+        LibraryCommand::List(options) => list(cx, &selection, options, &mut output),
         LibraryCommand::Show {
             index,
             set,
@@ -287,7 +355,9 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
         } => setup_apply(cx, &selection, &draft_file, runtime_dir),
         LibraryCommand::Change { operation, apply } => {
             match serde_json::from_str::<CatalogOperation>(&operation) {
-                Ok(operation) => change(cx, &selection, apply, |_, _| Ok(operation)),
+                Ok(operation) => {
+                    change(cx, &selection, apply, &mut output, |_, _, _| Ok(operation))
+                }
                 Err(error) => Err(usage(cx, &format!("invalid --operation: {error}"))),
             }
         }
@@ -295,14 +365,18 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
             name,
             indexes,
             apply,
-        } if !indexes.is_empty() => set_create_with(cx, &selection, name, indexes, apply),
-        LibraryCommand::SetCreate { name, apply, .. } => change(cx, &selection, apply, |cx, _| {
-            let id = new_set_id(cx)?;
-            Ok(CatalogOperation::CreateProject { id, name })
-        }),
+        } if !indexes.is_empty() => {
+            set_create_with(cx, &selection, name, indexes, apply, &mut output)
+        }
+        LibraryCommand::SetCreate { name, apply, .. } => {
+            change(cx, &selection, apply, &mut output, |cx, _, _| {
+                let id = new_set_id(cx)?;
+                Ok(CatalogOperation::CreateProject { id, name })
+            })
+        }
         LibraryCommand::SetRename { set, name, apply } => {
-            change(cx, &selection, apply, |cx, control| {
-                let project = project(cx, control, &set)?;
+            change(cx, &selection, apply, &mut output, |cx, control, output| {
+                let project = project(cx, control, &set, output)?;
                 Ok(CatalogOperation::RenameProject {
                     id: project.id,
                     expected_definition_revision: project.definition_revision,
@@ -310,18 +384,20 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
                 })
             })
         }
-        LibraryCommand::SetDelete { set, apply } => change(cx, &selection, apply, |cx, control| {
-            let project = project(cx, control, &set)?;
-            Ok(CatalogOperation::DeleteProject {
-                id: project.id,
-                expected_definition_revision: project.definition_revision,
-                expected_scope_revision: project.scope_revision,
-                expected_defaults_revision: project.defaults_revision,
+        LibraryCommand::SetDelete { set, apply } => {
+            change(cx, &selection, apply, &mut output, |cx, control, output| {
+                let project = project(cx, control, &set, output)?;
+                Ok(CatalogOperation::DeleteProject {
+                    id: project.id,
+                    expected_definition_revision: project.definition_revision,
+                    expected_scope_revision: project.scope_revision,
+                    expected_defaults_revision: project.defaults_revision,
+                })
             })
-        }),
+        }
         LibraryCommand::Rename { index, name, apply } => {
-            change(cx, &selection, apply, |cx, control| {
-                let index = index_definition(cx, control, &index)?;
+            change(cx, &selection, apply, &mut output, |cx, control, output| {
+                let index = index_definition(cx, control, &index, output)?;
                 Ok(CatalogOperation::RenameIndex {
                     id: index.id,
                     expected_definition_revision: index.definition_revision,
@@ -335,11 +411,11 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
             text,
             apply,
             ..
-        } => change(cx, &selection, apply, |cx, control| {
+        } => change(cx, &selection, apply, &mut output, |cx, control, output| {
             // `--clear` (required when `--text` is absent) stores `None`.
             match (index, set) {
                 (Some(index), _) => {
-                    let index = index_definition(cx, control, &index)?;
+                    let index = index_definition(cx, control, &index, output)?;
                     Ok(CatalogOperation::SetIndexDescription {
                         id: index.id,
                         expected_definition_revision: index.definition_revision,
@@ -347,7 +423,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
                     })
                 }
                 (None, Some(set)) => {
-                    let project = project(cx, control, &set)?;
+                    let project = project(cx, control, &set, output)?;
                     Ok(CatalogOperation::SetProjectDescription {
                         id: project.id,
                         expected_definition_revision: project.definition_revision,
@@ -357,20 +433,27 @@ pub(super) fn run(cx: &mut Context, selection: Selection, command: LibraryComman
                 (None, None) => Err(usage(cx, "name --index or --set")),
             }
         }),
-        LibraryCommand::Retire { index, apply } => change(cx, &selection, apply, |cx, control| {
-            let index = index_definition(cx, control, &index)?;
-            Ok(CatalogOperation::RetireIndex {
-                id: index.id,
-                expected_definition_revision: index.definition_revision,
-                expected_source_revision: index.source_revision,
-                reason: IndexRetirementReason::Explicit,
+        LibraryCommand::Retire { index, apply } => {
+            change(cx, &selection, apply, &mut output, |cx, control, output| {
+                let index = index_definition(cx, control, &index, output)?;
+                Ok(CatalogOperation::RetireIndex {
+                    id: index.id,
+                    expected_definition_revision: index.definition_revision,
+                    expected_source_revision: index.source_revision,
+                    reason: IndexRetirementReason::Explicit,
+                })
             })
-        }),
+        }
     };
-    result.unwrap_or_else(|code| code)
+    output.finish(cx, result)
 }
 
-fn list(cx: &mut Context, selection: &Selection, options: LibraryList) -> Result<u8, u8> {
+fn list(
+    cx: &mut Context,
+    selection: &Selection,
+    options: LibraryList,
+    output: &mut CatalogOutput,
+) -> Result<u8, u8> {
     let LibraryList {
         kind,
         index,
@@ -408,20 +491,19 @@ fn list(cx: &mut Context, selection: &Selection, options: LibraryList) -> Result
             },
         };
         let response = request(cx, &control, method)?;
-        let code = print_control(cx, &response);
-        let ControlResponse::CatalogPage { page, .. } = &response else {
+        let next = match &response {
+            ControlResponse::CatalogPage { page, .. } if all => page
+                .continuation
+                .clone()
+                .map(|cursor| (cursor, page.revision)),
+            _ => None,
+        };
+        let code = output.response(cx, response);
+        let Some((cursor, revision)) = next.filter(|_| code == 0) else {
             return Ok(code);
         };
-        if code != 0 || !all {
-            return Ok(code);
-        }
-        match &page.continuation {
-            Some(next) => {
-                after = Some(next.clone());
-                expected = Some(page.revision);
-            }
-            None => return Ok(code),
-        }
+        after = Some(cursor);
+        expected = Some(revision);
     }
 }
 
@@ -513,7 +595,7 @@ fn setup(
         .map_err(|entry| usage(cx, &format!("--additional takes ALIAS=PATH, not {entry}")))?;
     let expected_catalog_revision = match revision(cx, choice.revision)? {
         Some(revision) => revision,
-        None => current_revision(cx, &control)?,
+        None => current_revision(cx, &control, &mut CatalogOutput::Direct)?,
     };
     let (namespace, epoch) =
         crate::journal::epoch(&control, VERSION).map_err(|line| fail(cx, &line))?;
@@ -539,18 +621,43 @@ fn setup(
         &control,
         ControlMethod::CatalogIndexSetupDraft { selection },
     )?;
-    let code = print_control(cx, &response);
-    if code != 0 || !choice.apply {
-        return Ok(code);
-    }
-    let ControlResponse::CatalogIndexSetupDraft { draft, .. } = response else {
-        return Ok(code);
+    let ControlResponse::CatalogIndexSetupDraft { draft, .. } = &response else {
+        return Ok(print_control(cx, &response));
     };
-    apply_setup(cx, &control, draft)
+    if !choice.apply {
+        return Ok(print_control(cx, &response));
+    }
+    if cx.output == Output::Text {
+        let code = print_control(cx, &response);
+        return if code == 0 {
+            apply_setup(cx, &control, draft.clone())
+        } else {
+            Ok(code)
+        };
+    }
+    let outcome = request(
+        cx,
+        &control,
+        ControlMethod::CatalogIndexSetupApply {
+            draft: draft.clone(),
+        },
+    );
+    let printed = json_line(
+        cx,
+        &LibraryDocument::IndexSetup {
+            draft: &response,
+            outcome: outcome.as_ref().ok(),
+        },
+    );
+    outcome.map(|response| setup_apply_error(cx, &response).unwrap_or(printed))
 }
 
 /// The catalog revision a draft is reviewed against: the first index page's.
-fn current_revision(cx: &mut Context, control: &Path) -> Result<CatalogRevision, u8> {
+fn current_revision(
+    cx: &mut Context,
+    control: &Path,
+    output: &mut CatalogOutput,
+) -> Result<CatalogRevision, u8> {
     let method = ControlMethod::CatalogPage {
         request: CatalogPageRequest {
             kind: CatalogKind::Indexes,
@@ -564,7 +671,7 @@ fn current_revision(cx: &mut Context, control: &Path) -> Result<CatalogRevision,
     };
     match request(cx, control, method)? {
         ControlResponse::CatalogPage { page, .. } => Ok(page.revision),
-        other => Err(print_control(cx, &other).max(1)),
+        other => Err(output.response(cx, other).max(1)),
     }
 }
 
@@ -579,10 +686,14 @@ fn setup_apply(
         .map_err(|error| usage(cx, &format!("--draft-file {}: {error}", file.display())))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|_| usage(cx, "--draft-file is not JSON"))?;
-    // The whole printed line (`{"status":"catalog_index_setup_draft","draft":…}`)
-    // or the draft object itself.
-    let draft = value.get("draft").cloned().unwrap_or(value);
-    let draft: IndexSetupDraft = serde_json::from_value(draft)
+    // Accept the standalone draft response, the combined result, or the draft itself.
+    let review = if value["status"] == "catalog_index_setup" {
+        &value["draft"]
+    } else {
+        &value
+    };
+    let draft = review.get("draft").unwrap_or(review);
+    let draft = IndexSetupDraft::deserialize(draft)
         .map_err(|_| usage(cx, "--draft-file holds no index setup draft"))?;
     apply_setup(cx, &control, draft)
 }
@@ -593,10 +704,14 @@ fn apply_setup(cx: &mut Context, control: &Path, draft: IndexSetupDraft) -> Resu
 }
 
 fn print_setup_apply(cx: &mut Context, response: &ControlResponse) -> u8 {
+    let printed = super::print_compact(cx, response);
+    setup_apply_error(cx, response).unwrap_or(printed)
+}
+
+fn setup_apply_error(cx: &mut Context, response: &ControlResponse) -> Option<u8> {
     let ControlResponse::CatalogOutcomeUnknown { code, .. } = response else {
-        return print_control(cx, response);
+        return report_control_error(cx, response);
     };
-    super::print_compact(cx, response);
     let mut line = ErrorLine::new(
         ExitClass::OutcomeUnknown,
         code,
@@ -604,7 +719,7 @@ fn print_setup_apply(cx: &mut Context, response: &ControlResponse) -> u8 {
         SETUP_OUTCOME_GUIDANCE,
     );
     line.native = serde_json::to_value(response).ok();
-    fail(cx, &line)
+    Some(fail(cx, &line))
 }
 
 /// The current detail of `entity` (at any revision).
@@ -613,6 +728,7 @@ fn detail(
     control: &Path,
     entity: CatalogEntity,
     revision: Option<CatalogRevision>,
+    output: &mut CatalogOutput,
 ) -> Result<Option<CatalogItem>, u8> {
     match request(
         cx,
@@ -623,13 +739,18 @@ fn detail(
         },
     )? {
         ControlResponse::CatalogDetail { detail, .. } => Ok(detail.item),
-        other => Err(print_control(cx, &other).max(1)),
+        other => Err(output.response(cx, other).max(1)),
     }
 }
 
-fn project(cx: &mut Context, control: &Path, set: &str) -> Result<QueryProject, u8> {
+fn project(
+    cx: &mut Context,
+    control: &Path,
+    set: &str,
+    output: &mut CatalogOutput,
+) -> Result<QueryProject, u8> {
     let id = parse(cx, "--set", Some(set.to_owned()))?.ok_or(2u8)?;
-    match detail(cx, control, CatalogEntity::Project { id }, None)? {
+    match detail(cx, control, CatalogEntity::Project { id }, None, output)? {
         Some(CatalogItem::Project(project)) if project.id == id => Ok(project),
         _ => Err(fail(
             cx,
@@ -638,9 +759,14 @@ fn project(cx: &mut Context, control: &Path, set: &str) -> Result<QueryProject, 
     }
 }
 
-fn index_definition(cx: &mut Context, control: &Path, index: &str) -> Result<IndexDefinition, u8> {
+fn index_definition(
+    cx: &mut Context,
+    control: &Path,
+    index: &str,
+    output: &mut CatalogOutput,
+) -> Result<IndexDefinition, u8> {
     let id = parse(cx, "--index", Some(index.to_owned()))?.ok_or(2u8)?;
-    match detail(cx, control, CatalogEntity::Index { id }, None)? {
+    match detail(cx, control, CatalogEntity::Index { id }, None, output)? {
         Some(CatalogItem::Index(index)) if index.id == id && !index.tombstone => Ok(index),
         _ => Err(fail(
             cx,
@@ -659,6 +785,7 @@ fn confirmation(
     control: &Path,
     operation: &CatalogOperation,
     revision: CatalogRevision,
+    output: &mut CatalogOutput,
 ) -> Result<Option<String>, u8> {
     let missing = |cx: &mut Context| {
         fail(
@@ -673,13 +800,25 @@ fn confirmation(
         None => Ok(None),
         Some(ConfirmationTarget::Id(id)) => Ok(Some(id)),
         Some(ConfirmationTarget::ProjectName(id)) => {
-            match detail(cx, control, CatalogEntity::Project { id }, Some(revision))? {
+            match detail(
+                cx,
+                control,
+                CatalogEntity::Project { id },
+                Some(revision),
+                output,
+            )? {
                 Some(CatalogItem::Project(project)) if project.id == id => Ok(Some(project.name)),
                 _ => Err(missing(cx)),
             }
         }
         Some(ConfirmationTarget::IndexName(id)) => {
-            match detail(cx, control, CatalogEntity::Index { id }, Some(revision))? {
+            match detail(
+                cx,
+                control,
+                CatalogEntity::Index { id },
+                Some(revision),
+                output,
+            )? {
                 Some(CatalogItem::Index(index)) if index.id == id => Ok(Some(index.name)),
                 _ => Err(missing(cx)),
             }
@@ -693,11 +832,20 @@ fn change(
     cx: &mut Context,
     selection: &Selection,
     apply: ApplyArgs,
-    build: impl FnOnce(&mut Context, &Path) -> Result<CatalogOperation, u8>,
+    output: &mut CatalogOutput,
+    build: impl FnOnce(&mut Context, &Path, &mut CatalogOutput) -> Result<CatalogOperation, u8>,
 ) -> Result<u8, u8> {
     let control = control(cx, selection, apply.runtime_dir)?;
-    let operation = build(cx, &control)?;
-    reviewed(cx, &control, operation, apply.yes, apply.confirm.as_deref()).map(|(code, _)| code)
+    let operation = build(cx, &control, output)?;
+    reviewed(
+        cx,
+        &control,
+        operation,
+        apply.yes,
+        apply.confirm.as_deref(),
+        output,
+    )
+    .map(|(code, _)| code)
 }
 
 /// Preview `operation` at the current revision and print the preview; when
@@ -710,8 +858,9 @@ fn reviewed(
     operation: CatalogOperation,
     yes: bool,
     confirm: Option<&str>,
+    output: &mut CatalogOutput,
 ) -> Result<(u8, bool), u8> {
-    let expected_catalog_revision = current_revision(cx, control)?;
+    let expected_catalog_revision = current_revision(cx, control, output)?;
     let (namespace, epoch) =
         crate::journal::epoch(control, VERSION).map_err(|line| fail(cx, &line))?;
     let caller = crate::journal::mint().map_err(|line| fail(cx, &line))?;
@@ -733,16 +882,22 @@ fn reviewed(
             request: request.clone(),
         },
     )?;
-    let code = print_control(cx, &response);
-    let ControlResponse::CatalogPreview { preview_digest, .. } = response else {
+    let preview_digest = match &response {
+        ControlResponse::CatalogPreview { preview_digest, .. } => Some(*preview_digest),
+        _ => None,
+    };
+    let code = output.response(cx, response);
+    let Some(preview_digest) = preview_digest.filter(|_| code == 0 && yes) else {
         return Ok((code, false));
     };
-    if code != 0 || !yes {
-        return Ok((code, false));
-    }
     // U98: the same rule and the same current name the admin pages check.
-    if let Some(name) = confirmation(cx, control, &request.operation, expected_catalog_revision)?
-        && confirm != Some(name.as_str())
+    if let Some(name) = confirmation(
+        cx,
+        control,
+        &request.operation,
+        expected_catalog_revision,
+        output,
+    )? && confirm != Some(name.as_str())
     {
         return Err(fail(
             cx,
@@ -760,11 +915,9 @@ fn reviewed(
             preview_digest,
         },
     )?;
-    let code = print_control(cx, &applied);
-    Ok((
-        code,
-        code == 0 && matches!(applied, ControlResponse::CatalogApplied { .. }),
-    ))
+    let has_receipt = matches!(applied, ControlResponse::CatalogApplied { .. });
+    let code = output.response(cx, applied);
+    Ok((code, code == 0 && has_receipt))
 }
 
 fn new_set_id(cx: &mut Context) -> Result<QueryProjectId, u8> {
@@ -782,6 +935,7 @@ fn pages(
     index_id: Option<IndexId>,
     project_id: Option<QueryProjectId>,
     revision: CatalogRevision,
+    output: &mut CatalogOutput,
 ) -> Result<Vec<CatalogItem>, u8> {
     let mut after: Option<CatalogCursor> = None;
     let mut items = Vec::new();
@@ -799,7 +953,7 @@ fn pages(
         };
         let page = match request(cx, control, method)? {
             ControlResponse::CatalogPage { page, .. } => page,
-            other => return Err(print_control(cx, &other).max(1)),
+            other => return Err(output.response(cx, other).max(1)),
         };
         if page.revision != revision {
             return Err(fail(
@@ -848,7 +1002,7 @@ fn whole_scope(index: IndexId, sources: &[CatalogSource]) -> Vec<ScopeAtom> {
 /// `set-create --index` (U104): the admin's Make readable for several
 /// indexes. Each index's whole scope is read first; an empty set named
 /// `name` is reused, otherwise one is created; then each index is added by a
-/// reviewed `SetMembership`. Every step's answer is printed and the first
+/// reviewed `SetMembership`. Every step's answer is retained and the first
 /// refusal stops. Without --yes only the creation of the set is previewed.
 fn set_create_with(
     cx: &mut Context,
@@ -856,6 +1010,7 @@ fn set_create_with(
     name: String,
     indexes: Vec<String>,
     apply: ApplyArgs,
+    output: &mut CatalogOutput,
 ) -> Result<u8, u8> {
     // Pure caller validation must precede automatic service admission: invalid
     // local input cannot probe/start an installation or change its failure.
@@ -868,7 +1023,7 @@ fn set_create_with(
         ids.push(id);
     }
     let control = control(cx, selection, apply.runtime_dir)?;
-    let revision = current_revision(cx, &control)?;
+    let revision = current_revision(cx, &control, output)?;
     let mut scopes = Vec::new();
     for index in &ids {
         let sources = pages(
@@ -878,6 +1033,7 @@ fn set_create_with(
             Some(*index),
             None,
             revision,
+            output,
         )?
         .into_iter()
         .filter_map(|item| match item {
@@ -902,7 +1058,15 @@ fn set_create_with(
     // Only an EMPTY set with this name is reused (one an interrupted run
     // left); a set that already holds indexes is never merged into.
     let mut reused = None;
-    for item in pages(cx, &control, CatalogKind::Projects, None, None, revision)? {
+    for item in pages(
+        cx,
+        &control,
+        CatalogKind::Projects,
+        None,
+        None,
+        revision,
+        output,
+    )? {
         let CatalogItem::Project(project) = item else {
             continue;
         };
@@ -916,6 +1080,7 @@ fn set_create_with(
             None,
             Some(project.id),
             revision,
+            output,
         )?;
         if members.is_empty() {
             reused = Some(project.id);
@@ -924,10 +1089,7 @@ fn set_create_with(
     }
     let id = match reused {
         Some(id) => {
-            let code = super::json_line(
-                cx,
-                &serde_json::json!({"status": "index_set_reused", "id": id, "name": name}),
-            );
+            let code = output.reused(cx, IndexSetReused { id, name });
             if code != 0 {
                 return Ok(code);
             }
@@ -939,7 +1101,7 @@ fn set_create_with(
                 id,
                 name: name.clone(),
             };
-            let (code, applied) = reviewed(cx, &control, operation, apply.yes, None)?;
+            let (code, applied) = reviewed(cx, &control, operation, apply.yes, None, output)?;
             if code != 0 || !applied {
                 return Ok(code);
             }
@@ -951,7 +1113,7 @@ fn set_create_with(
     }
     let set = id.to_string();
     for (index, scope) in scopes {
-        let project = project(cx, &control, &set)?;
+        let project = project(cx, &control, &set, output)?;
         let operation = CatalogOperation::SetMembership {
             membership: Membership {
                 project_id: id,
@@ -962,7 +1124,7 @@ fn set_create_with(
             expected_scope_revision: project.scope_revision,
             expected_membership_revision: None,
         };
-        let (code, applied) = reviewed(cx, &control, operation, true, None)?;
+        let (code, applied) = reviewed(cx, &control, operation, true, None, output)?;
         if code != 0 || !applied {
             return Ok(code.max(1));
         }

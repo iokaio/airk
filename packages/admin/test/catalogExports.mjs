@@ -55,8 +55,9 @@ export async function catalogExports(browser, fixture) {
     await browser.evaluate(button('Load more')+'.click()');
     await browser.observed(wire+'.length===2 && '+button('Load more')+'.disabled');
     const calls = await browser.evaluate(wire);
-    const native = (await terminal(fixture,['--output','json','library','list','--kind','projects','--all']))
-      .toString().trim().split(/\r?\n/).map(line=>JSON.parse(line));
+    const catalog = JSON.parse((await terminal(fixture,['--output','json','library','list','--kind','projects','--all'])).toString());
+    assert.equal(catalog.status,'catalog_list');
+    const native = catalog.pages;
     assert.equal(native.length,2);
     const pages = calls.map((call,index) => {
       assert.equal(call.status,200);

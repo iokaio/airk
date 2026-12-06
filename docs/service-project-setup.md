@@ -18,10 +18,15 @@ explicit failures. Refresh and review again if the catalog revision changed.
 If the selected storage is already registered, refresh the library and open the
 existing index.
 
+`airk library setup --apply --output json` returns one document with the
+complete review under `draft` and the apply reply under `outcome`. If the
+CLI loses the apply reply, `outcome` is null and the original draft is still
+available.
+
 If Apply reports an unknown outcome, use **Read receipt** in Index Library.
 For a CLI request, send `catalog_index_setup_receipt` through
-`airk service rpc --stdin` with the original caller and key printed in the draft.
-`airk library list --all` shows whether the index is present.
+`airk service rpc --stdin` with the original caller and key from the review's
+`draft.request`. Use `airk library list --all` to check whether the index is present.
 
 Opening a trusted folder does not create or start an index. Compatible native
 runtime upgrades and capability discovery happen independently and show actual

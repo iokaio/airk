@@ -1504,7 +1504,11 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
 /// The compact control response `airk` printed, then its refusal, if any.
 fn print_control(cx: &mut Context, response: &ControlResponse) -> u8 {
     let printed = print_compact(cx, response);
-    match response {
+    report_control_error(cx, response).unwrap_or(printed)
+}
+
+fn report_control_error(cx: &mut Context, response: &ControlResponse) -> Option<u8> {
+    let code = match response {
         ControlResponse::Failure { code } => {
             let mut line = crate::service::refusal(response);
             line.message = match crate::journal::refusal_guidance(code) {
@@ -1534,8 +1538,9 @@ fn print_control(cx: &mut Context, response: &ControlResponse) -> u8 {
             line.message = "native request protocol is incompatible".into();
             fail(cx, &line)
         }
-        _ => printed,
-    }
+        _ => return None,
+    };
+    Some(code)
 }
 
 /// `pause`, `resume` and `watch on|off` for the selected project (step 3c.2).
