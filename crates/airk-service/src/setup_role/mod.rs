@@ -1839,8 +1839,12 @@ impl Setup {
     /// the folders they leave empty. Anything else is left and reported.
     fn remove_program(&mut self) -> Result<String> {
         let program = self.program();
-        if std::fs::symlink_metadata(&program).is_err() {
-            return Ok("the program folder is absent".into());
+        match std::fs::symlink_metadata(&program) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok("the program folder is absent".into());
+            }
+            Err(error) => return Err(error).context("program location could not be verified"),
         }
         files::no_links(&program)?;
         let program_pin = self
@@ -1850,14 +1854,14 @@ impl Setup {
             .pinned_root("program")?
             .context("original program root not pinned")?;
         let airkctl = plan::program_file(&program, &self.inventory.executables.airkctl);
-        let link =
-            if self.existing.as_ref().is_some_and(|installed| {
-                installed.record.installed_by.installer == Installer::Portable
-            }) {
-                "portable installation owns no PATH link".into()
-            } else {
-                self.remove_link(&program, &airkctl)
-            };
+        let portable = self.existing.as_ref().is_some_and(|installed| {
+            installed.record.installed_by.installer == Installer::Portable
+        });
+        let link = if portable {
+            "portable installation owns no PATH link".into()
+        } else {
+            self.remove_link(&program, &airkctl)
+        };
         let installed = self
             .existing
             .as_ref()
@@ -1867,6 +1871,11 @@ impl Setup {
         ensure!(
             approved.is_none() || full_proof,
             "original removal inventory proof changed"
+        );
+        let keep_portable = portable && !plan::purges(self.operation.kind, &self.operation.options);
+        ensure!(
+            !keep_portable || full_proof,
+            "program_cleanup_incomplete: portable keep-data removal requires the original approved payload inventory"
         );
         let entries = plan::cleanup_candidates(
             &self.inventory,
@@ -1888,11 +1897,23 @@ impl Setup {
             match effects::program_files::remove(&program_pin, &relative, digest, bytes) {
                 Ok(effects::program_files::Removal::Removed) => removed += 1,
                 Ok(effects::program_files::Removal::Absent) => {}
+                Ok(effects::program_files::Removal::Changed) if keep_portable => bail!(
+                    "program_cleanup_incomplete: {} differs from the approved payload and was preserved",
+                    path.display()
+                ),
                 Ok(effects::program_files::Removal::Changed) => self.leave(
                     path.display().to_string(),
                     "it differs from the payload inventory, so it was not removed",
                     false,
                 ),
+                Err(error) if portable => {
+                    return Err(error).with_context(|| {
+                        format!(
+                            "program_cleanup_incomplete: could not remove {}",
+                            path.display()
+                        )
+                    });
+                }
                 Err(error) => self.leave(
                     path.display().to_string(),
                     format!("it could not be removed: {error}"),

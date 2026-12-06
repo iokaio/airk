@@ -528,20 +528,28 @@ impl Owner {
             old.locations.cache,
             old.locations.logs
         );
-        #[cfg(windows)]
-        if old.installed_by.installer == Installer::Inno && owner.pinned_root("program")?.is_some()
-        {
-            let (files, _) = files::list_program(Path::new(&old.locations.program))?;
-            ensure!(
-                !files.iter().any(|name| {
-                    let name = name.to_ascii_lowercase();
-                    name.starts_with("unins") && (name.ends_with(".exe") || name.ends_with(".dat"))
-                }),
-                "clean_break_uninstall_required: finish the original Windows uninstall first"
-            );
-        }
+        owner.require_kept_program_clean()?;
         super::in_place::verify_kept_state(Path::new(&selected.state))?;
         Ok(Some(owner))
+    }
+
+    fn require_kept_program_clean(&self) -> Result<()> {
+        let Some(_program_pin) = self.pinned_root("program")? else {
+            return Ok(());
+        };
+        let program = Path::new(&self.active.operation.locations.program);
+        let files = files::list_files(program).with_context(|| {
+            format!(
+                "kept_program_cleanup_incomplete: cannot verify cleanup in {}",
+                program.display()
+            )
+        })?;
+        ensure!(
+            files.is_empty(),
+            "kept_program_cleanup_incomplete: files remain in {}; finish the original program cleanup before setup",
+            program.display()
+        );
+        Ok(())
     }
 
     fn observe_where(
@@ -670,6 +678,7 @@ impl Owner {
                 "kept_data_unverified: the original removal or its roots changed before admission"
             );
             kept.settled_receipt(pointer)?;
+            kept.require_kept_program_clean()?;
             retain_settled(&owner.authority, &kept.active, &canonical(&kept.active))?;
         }
         owner.save(kept.is_some())?;

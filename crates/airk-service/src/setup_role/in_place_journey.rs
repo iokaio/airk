@@ -977,6 +977,196 @@ async fn kept_unreadable_service_format_refuses_both_setup_paths_without_effects
     Ok(())
 }
 
+async fn assert_adoption_refused(
+    journey: &ReinstallJourney,
+    [inno_reason, portable_reason]: [&str; 2],
+) -> Result<()> {
+    let inventory = journey.request.with_file_name(INVENTORY_FILE);
+    write(&inventory, &journey.payload)?;
+    let inno_image = journey
+        .request
+        .parent()
+        .unwrap()
+        .join(&journey.fixture.original.record.executables.airk.path);
+    PLATFORM.with_borrow(|p| p.as_ref().unwrap().image.replace(inno_image));
+    let install = journey.operation(67, OperationKind::Install);
+    let error = journey.run(&install, SetupMode::Prepare).await.unwrap_err();
+    assert!(format!("{error:#}").contains(inno_reason), "{error:#}");
+    let portable = portable_package(journey, 68, false)?;
+    let program = Path::new(&portable.locations.program);
+    use_payload(
+        program.join("runtime/airksvc.exe"),
+        &program.join(INVENTORY_FILE),
+        &journey.request,
+    )?;
+    let error = journey
+        .run(&portable, SetupMode::Complete)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains(portable_reason), "{error:#}");
+    assert!(!journey.fixture.pointer.try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn copied_index_folders_require_matching_settled_receipts_and_root_identity() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(61, OperationKind::Install))
+        .await?;
+    drop(seed_retained(&journey.fixture)?);
+    let keep = journey.operation(62, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    journey.run(&keep, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+
+    let data = Path::new(&keep.locations.data);
+    let original = data.with_file_name("original-data");
+    fs::rename(data, &original)?;
+    airk_ipc::endpoint::prepare_root(data)?;
+    let mut copied = Vec::new();
+    for relative in files::list_files(&original)? {
+        let bytes = fs::read(original.join(&relative))?;
+        let file = data.join(relative);
+        airk_ipc::endpoint::prepare_root(file.parent().context("copied index parent")?)?;
+        write(&file, &bytes)?;
+        copied.push((file, bytes));
+    }
+    assert!(
+        copied
+            .iter()
+            .any(|(file, _)| file.ends_with(airk_store::index::DATABASE_FILE))
+    );
+
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let receipt = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let active_bytes = fs::read(&active)?;
+    let receipt_bytes = fs::read(&receipt)?;
+    fs::remove_file(&active)?;
+    fs::remove_file(&receipt)?;
+    assert_adoption_refused(&journey, ["location_refused: data location"; 2]).await?;
+    assert!(!active.try_exists()? && !receipt.try_exists()?);
+
+    write(&active, &active_bytes)?;
+    write(&receipt, &receipt_bytes)?;
+    assert_adoption_refused(
+        &journey,
+        [
+            "retired_installation_unverified: the original uninstall locations or custody",
+            "kept_data_unverified: the settled uninstall or its original roots changed",
+        ],
+    )
+    .await?;
+    assert_eq!(fs::read(&active)?, active_bytes);
+    assert_eq!(fs::read(&receipt)?, receipt_bytes);
+    for (file, bytes) in copied {
+        assert_eq!(fs::read(file)?, bytes);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn portable_sharing_failure_prevents_settlement_and_either_adoption() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let journey = ReinstallJourney::new()?;
+    let portable = portable_package(&journey, 61, false)?;
+    let program = Path::new(&portable.locations.program);
+    let image = program.join("runtime/airksvc.exe");
+    let inventory = program.join(INVENTORY_FILE);
+    use_payload(image.clone(), &inventory, &journey.request)?;
+    journey.run(&portable, SetupMode::Complete).await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let client = program.join("runtime/airk.exe");
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&client)?;
+
+    let mut keep = portable.clone();
+    keep.operation_id = Incarnation::from_bytes([62; 16]);
+    keep.kind = OperationKind::Uninstall;
+    keep.requested_by = "airkctl".into();
+    keep.options.skip_path_alias_check = false;
+    let error = journey.run(&keep, SetupMode::Complete).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("program_cleanup_incomplete"),
+        "{error:#}"
+    );
+    let receipt_path = PathBuf::from(files_receipt_path(
+        Path::new(&keep.locations.state),
+        keep.operation_id,
+    ));
+    let failure_bytes = fs::read(&receipt_path)?;
+    let receipt = SetupReceipt::decode(&failure_bytes).expect("native failed receipt decodes");
+    assert!(receipt.closed && !receipt.reached(SetupPhase::Complete));
+    assert_eq!(
+        receipt
+            .failure
+            .context("expected failed uninstall receipt")?
+            .code,
+        "program_cleanup_incomplete"
+    );
+    let active_path = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let active_bytes = fs::read(&active_path)?;
+    let owner =
+        transaction::Owner::observe(&journey.fixture.pointer)?.context("original removal owner")?;
+    assert_eq!(owner.active.stage, Stage::RemovalApplied);
+    drop(owner);
+    assert!(client.is_file());
+    assert_adoption_refused(&journey, ["installation_in_progress"; 2]).await?;
+    assert_eq!(fs::read(&active_path)?, active_bytes);
+    assert_eq!(fs::read(receipt_path)?, failure_bytes);
+    retained.assert_preserved()?;
+
+    drop(locked);
+    use_payload(image, &inventory, &journey.request)?;
+    journey.run(&keep, SetupMode::Complete).await?;
+    let owner = transaction::Owner::observe(&journey.fixture.pointer)?
+        .context("settled original removal")?;
+    assert_eq!(owner.active.stage, Stage::Settled);
+    assert!(
+        owner
+            .settled_receipt(&journey.fixture.pointer)?
+            .failure
+            .is_none()
+    );
+    assert!(!client.try_exists()?);
+    retained.assert_preserved()
+}
+
+#[tokio::test]
+async fn a_settled_inno_receipt_with_payload_left_over_refuses_adoption() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(61, OperationKind::Install))
+        .await?;
+    let retained = seed_retained(&journey.fixture)?;
+    let keep = journey.operation(62, OperationKind::Uninstall);
+    journey.run(&keep, SetupMode::Complete).await?;
+    // The native receipt closes before the Inno program cleanup. An absent
+    // EXE/DAT pair alone cannot prove that cleanup completed.
+    fs::remove_file(journey.program().join("unins000.exe"))?;
+    fs::remove_file(journey.program().join("unins000.dat"))?;
+    let image = journey
+        .program()
+        .join(&journey.fixture.original.record.executables.airk.path);
+    let bytes = fs::read(&image)?;
+    assert_adoption_refused(&journey, ["kept_program_cleanup_incomplete"; 2]).await?;
+    assert_eq!(fs::read(image)?, bytes);
+    retained.assert_preserved()
+}
+
 // Run the wrapper's first file replacement in a child and exit before it can
 // place the second file or call native completion. Its only input is the
 // already-admitted fixture journal and the original retained package.

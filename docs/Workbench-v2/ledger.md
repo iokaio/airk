@@ -3548,3 +3548,41 @@ fresh archive folder. Installed execution of section 15, including the copied
 munarium index and GUI path, remains for a signed disposable candidate after
 security review. The workstation's installed service and real data roots
 were outside the checks.
+
+### 6 December 2026 — Decision 77 security review corrections
+
+The coordinator ruled that a process running as the same user is outside
+the adoption threat model. Setup uses owner-private custody, matching
+receipts and native root identities to refuse cross-user data and accidental
+copies. Both setup paths refused copied fixture indexes with no settled
+receipt and with the original receipt bound to another root object.
+
+Portable uninstall now fails its receipt when an owned payload deletion
+encounters a Windows sharing error. The original removal remains unsettled
+and both adoption paths refuse. The fixture released the locked executable
+and resumed the exact removal to settlement with its indexes preserved.
+Adoption also refused a settled Inno receipt whose program still contained
+payload files after the uninstaller pair was gone.
+
+Validation on `0d9c3b4c3` used `TYAI\tdotn` as the shell, default owner
+and Explorer identity, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The warm target was `temp/health-inno-layout/target` with incremental
+compilation on. C: had 276,868,378,624 bytes free before Clippy and
+271,945,682,944 after the focused rerun. The reservation was 24 GiB above a
+175 GiB floor. Exact commands, timings and output ownership audits are in
+`temp/keep-data-adoption-review`.
+
+- Warnings-denied Clippy for Service and CLI passed in 44.181 seconds.
+- The single full setup-role Nextest batch ran 106 cases in 13.114 seconds
+  with 1,044 filtered, or 107.704 seconds including compilation and startup.
+  It passed 105 cases, including sharing failure and exact removal retry.
+  The copied-root test expected the portable diagnostic from Inno's earlier
+  same-location refusal. After correcting the test assertion, the one-case
+  selection passed in 2.254 seconds, with 1,149 filtered. Production inputs
+  stayed unchanged between the runs.
+- All 51 installer tests passed in 32.825 seconds. Five compiled inert
+  Inno 6.7.1 journeys passed in 59.797 seconds. The wrapper receipt SHA-256
+  is `0dac142e2f739f377f2d683e693d96b4a0f59d79893e7a22f4c8d23eaca0d986`.
+  Formatting, whitespace and repository checks passed.
+
+Copilot recheck and the signed disposable Section 15 run remain pending.

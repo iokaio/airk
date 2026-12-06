@@ -265,15 +265,23 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   The latest settled owner projects Core's retained installation proof. Setup
   checks the closed uninstall receipt, exact original I4 image, absence of its
   pointer and record, and the original private data, state, cache and logs
-  identities. On Windows, remaining Inno uninstaller files require the original
-  uninstall to finish. Prepare or complete checks under the installation lock
-  and refuses an answering service at the kept state location.
+  identities. A settled native receipt cannot establish that the outer Inno
+  cleanup finished. Setup verifies that no files remain in the original
+  program folder and refuses if it cannot verify that cleanup. Prepare or
+  complete checks under the installation lock and refuses an answering
+  service at the kept state location.
   The selected roots must match the kept paths. Setup checks the record's state
   contract and uses the store's read-only service registry, catalog and index
   format checks. Unreadable or incompatible formats refuse before admission,
   with root and receipt ownership kept intact. Admission archives the old owner
   before atomically replacing its fixed record. The new install ID reuses the
   kept catalog and publications without reindexing.
+
+  The receipts are owner-private custody records. A process running as the
+  same user can already modify that user's AIRK data and is outside the
+  threat model. The checks refuse cross-user data, foreign or unreadable
+  formats, corrupt or partial receipts and accidental copies whose settled
+  receipt or root identity is missing or mismatched.
 - **Legacy repair/upgrade handling of unowned AIRK folders** (`plan::recognizably_airk`, `files::set_aside`). For
   a fresh admission (`--plan`/`--prepare`, no owner), a non-empty location that
   is not adopted (existing, retained or owner) and whose names show AIRK made it
@@ -470,7 +478,11 @@ at the same path is never adopted as the original root.
   `airkctl-link-owner.txt` only while it points at this `airk`, then the
   receipt; then the folders left empty and the program folder. A changed or
   foreign file is left and listed as a leftover (`plan::program_removal`,
-  `plan::owned_link`, `plan::link_action`). An interruption after the running
+  `plan::owned_link`, `plan::link_action`). A portable payload deletion
+  error, including a sharing violation, fails the native uninstall receipt.
+  Portable keep-data removal also fails if it lacks the approved original
+  inventory or finds a changed tracked file. The user can release the lock
+  and resume the exact original operation. An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
   Inno-tracked files to the Inno uninstaller. A purge removes owned index data,
   state, cache and logs. The state folder keeps setup receipts, and locations
