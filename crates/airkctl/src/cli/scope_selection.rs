@@ -58,7 +58,15 @@ pub(super) fn run(cx: &mut Context, control: PathBuf, request: SelectionArgs) ->
         index_ids: request.indexes,
         project_ids: request.sets,
     };
-    run_selected(cx, control, selection, request.tool, arguments, None)
+    run_selected(
+        cx,
+        control,
+        selection,
+        request.tool,
+        arguments,
+        None,
+        ReadProjection::Workbench,
+    )
 }
 
 fn run_selected(
@@ -68,6 +76,7 @@ fn run_selected(
     tool: Option<String>,
     arguments: Map<String, Value>,
     expected_instance: Option<Incarnation>,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     let (window_id, lease, instance) = match crate::service::request_fenced(
         &control,
@@ -129,11 +138,11 @@ fn run_selected(
                     },
                     tool,
                     arguments,
-                    ReadProjection::Workbench,
+                    projection,
                 )
             }
         },
-        Ok(other) => fail(cx, &crate::service::refusal(&other)),
+        Ok(other) => projection.fail(cx, crate::service::refusal(&other)),
         Err(error) => fail(cx, &error),
     };
     // A one-shot selection does not outlive the invocation. Close the native
@@ -344,6 +353,15 @@ pub(super) fn catalog(
     selection: &Selection,
     scope: &ReadScope,
 ) -> Result<CatalogScope, ErrorLine> {
+    catalog_with_root(cx, selection, scope, false)
+}
+
+pub(super) fn catalog_with_root(
+    cx: &Context,
+    selection: &Selection,
+    scope: &ReadScope,
+    require_root: bool,
+) -> Result<CatalogScope, ErrorLine> {
     if cx.io.window.is_some() || !scope.sets.is_empty() || scope.workspace.is_some() {
         return Err(catalog_scope_error());
     }
@@ -360,6 +378,13 @@ pub(super) fn catalog(
         namespace: clock.namespace,
     };
     let project_id = match selection.catalog_project {
+        selected if require_root => {
+            let inferred = catalog.infer_project(selection)?;
+            if selected.is_some_and(|id| id != inferred) {
+                return Err(catalog_scope_error());
+            }
+            Some(inferred)
+        }
         Some(id) => Some(id),
         None if scope.indexes.is_empty() && selection.project.is_none() => {
             Some(catalog.infer_project(selection)?)
@@ -427,33 +452,36 @@ pub(super) fn catalog_read(
     scope: CatalogScope,
     tool: &str,
     mut arguments: Map<String, Value>,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     use airk_core::workbench_records::reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL};
-    if matches!(
-        airk_core::tool_names::operation(tool),
-        READ_WORK_TOOL | TRAIL_QUERY_TOOL
-    ) {
-        if arguments.contains_key("index_ids") || arguments.contains_key("project_ids") {
-            return fail(cx, &catalog_scope_error());
+    match airk_core::tool_names::operation(tool) {
+        // The window grant admits the scope. Help arguments describe release content.
+        "help" => {}
+        READ_WORK_TOOL | TRAIL_QUERY_TOOL => {
+            if arguments.contains_key("index_ids") || arguments.contains_key("project_ids") {
+                return fail(cx, &catalog_scope_error());
+            }
         }
-    } else {
-        let result =
-            check_argument_subset(&mut arguments, "index_ids", &scope.grant.index_ids, &[])
-                .and_then(|()| {
-                    check_argument_subset(
-                        &mut arguments,
-                        "project_ids",
-                        &scope.grant.project_ids,
-                        &[],
-                    )
-                });
-        if let Err(error) = result {
-            return fail(cx, &error);
-        }
-        if !scope.grant.project_ids.is_empty() {
-            arguments
-                .entry("project_ids")
-                .or_insert_with(|| serde_json::json!(scope.grant.project_ids));
+        _ => {
+            let result =
+                check_argument_subset(&mut arguments, "index_ids", &scope.grant.index_ids, &[])
+                    .and_then(|()| {
+                        check_argument_subset(
+                            &mut arguments,
+                            "project_ids",
+                            &scope.grant.project_ids,
+                            &[],
+                        )
+                    });
+            if let Err(error) = result {
+                return fail(cx, &error);
+            }
+            if !scope.grant.project_ids.is_empty() {
+                arguments
+                    .entry("project_ids")
+                    .or_insert_with(|| serde_json::json!(scope.grant.project_ids));
+            }
         }
     }
     run_selected(
@@ -463,6 +491,7 @@ pub(super) fn catalog_read(
         Some(tool.into()),
         arguments,
         Some(scope.instance),
+        projection,
     )
 }
 
@@ -472,7 +501,7 @@ pub(super) fn window_read(
     tool: String,
     mut arguments: Map<String, Value>,
     scope: &ReadScope,
-    projection: ReadProjection,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     let control = match super::control(cx, selection) {
         Ok(control) => control,
@@ -484,7 +513,7 @@ pub(super) fn window_read(
         lease: route.lease.clone(),
     };
     let Some(admitted) = &route.selection else {
-        return fail(cx, &catalog_scope_error());
+        return projection.fail(cx, catalog_scope_error());
     };
     let catalog = Catalog {
         control: &control,
@@ -495,7 +524,7 @@ pub(super) fn window_read(
     if let Err(error) =
         window_arguments(&catalog, admitted, selection, scope, &tool, &mut arguments)
     {
-        return fail(cx, &error);
+        return projection.fail(cx, error);
     }
     call_resolved(cx, control, selected, tool, arguments, projection)
 }
@@ -537,7 +566,16 @@ fn window_arguments(
         indexes.clone_from(&entry.index_ids);
         projects.clone_from(&entry.index_set_ids);
     }
-    if let Some(project) = selection.catalog_project {
+    let project = if tool == "airk_help" && selection.root_explicit {
+        let inferred = catalog.infer_project(selection)?;
+        if selection.catalog_project.is_some_and(|id| id != inferred) {
+            return Err(catalog_scope_error());
+        }
+        Some(inferred)
+    } else {
+        selection.catalog_project
+    };
+    if let Some(project) = project {
         if !projects.is_empty() && projects.iter().any(|id| *id != project) {
             return Err(catalog_scope_error());
         }
@@ -558,6 +596,14 @@ fn window_arguments(
             return Err(catalog_scope_error());
         }
         indexes = matched;
+    }
+    if tool == "airk_help" {
+        if indexes.iter().any(|id| !admitted.index_ids.contains(id))
+            || projects.iter().any(|id| !admitted.project_ids.contains(id))
+        {
+            return Err(catalog_scope_error());
+        }
+        return Ok(());
     }
     check_argument_subset(arguments, "index_ids", &admitted.index_ids, &indexes)?;
     check_argument_subset(arguments, "project_ids", &admitted.project_ids, &projects)?;

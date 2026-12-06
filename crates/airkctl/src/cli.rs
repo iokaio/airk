@@ -16,7 +16,7 @@ use airk_core::service::{
     ControlMethod, ControlResponse, ProjectBinding, ToolResponseMode, ToolSelection,
     ToolsCatalogDetail,
 };
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -1028,6 +1028,7 @@ struct Selection {
     catalog_project: Option<airk_core::index_catalog::QueryProjectId>,
     /// `--root`, `--data-dir` and `--collection` for a project named by its folder.
     root: PathBuf,
+    root_explicit: bool,
     data_dir: Option<PathBuf>,
     collection: String,
 }
@@ -2643,14 +2644,39 @@ fn projects(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>
 }
 
 #[derive(Clone, Copy)]
-enum ReadProjection {
+enum ReadProjection<'a> {
     Legacy,
     Workbench,
+    ScopedHelp(&'a str),
     Citation {
         index: airk_core::index_catalog::IndexId,
         revision: airk_core::identity::RevisionToken,
         hash: airk_core::identity::Sha256Digest,
     },
+}
+
+impl ReadProjection<'_> {
+    fn fail(self, cx: &mut Context, mut error: ErrorLine) -> u8 {
+        if let Self::ScopedHelp(selectors) = self
+            && matches!(
+                error.code.as_str(),
+                airk_core::agent_scope::SCOPE_UNAVAILABLE
+                    | "window_scope_not_granted"
+                    | "window_unknown"
+                    | "window_lease_invalid"
+            )
+        {
+            use crate::contract::MAX_ERROR_MESSAGE_CHARS;
+            let prefix = "Help could not admit ";
+            let suffix = ". Run `airk help` without selection flags to read the guides.";
+            let selectors: String = selectors
+                .chars()
+                .take(MAX_ERROR_MESSAGE_CHARS - prefix.len() - suffix.len())
+                .collect();
+            error.message = format!("{prefix}{selectors}{suffix}");
+        }
+        fail(cx, &error)
+    }
 }
 
 /// One native read route with an output projection selected by its caller.
@@ -2659,7 +2685,7 @@ fn call(
     selection: &Selection,
     tool: String,
     arguments: Map<String, Value>,
-    projection: ReadProjection,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     if cx.io.window.is_some()
         && (selection.project.is_some() || selection.catalog_project.is_some())
@@ -2690,7 +2716,7 @@ fn open_call(
     tool: String,
     arguments: Map<String, Value>,
     open: ToolSelection,
-    projection: ReadProjection,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     if cx.io.window.is_some() {
         let ToolSelection::Open {
@@ -2741,7 +2767,7 @@ fn call_resolved(
     selection: ToolSelection,
     tool: String,
     arguments: Map<String, Value>,
-    projection: ReadProjection,
+    projection: ReadProjection<'_>,
 ) -> u8 {
     let read_attempt = match read_budget(cx) {
         Ok(budget) => budget,
@@ -2788,6 +2814,12 @@ fn call_resolved(
     match projection {
         ReadProjection::Legacy => tool_call_response(cx, response, local_help),
         ReadProjection::Workbench => workbench::read_response(cx, response),
+        ReadProjection::ScopedHelp(_) => match response {
+            ControlResponse::Failure { .. } => {
+                projection.fail(cx, crate::service::refusal(&response))
+            }
+            _ => workbench::read_response(cx, response),
+        },
         ReadProjection::Citation {
             index,
             revision,
@@ -3854,7 +3886,6 @@ fn requested_output(arguments: &[OsString]) -> Output {
 /// Every visible command's long help keyed by its path (`""` is the root):
 /// the catalog the service embeds for `airk_help command=…` (contracts C11a).
 pub fn help_catalog() -> std::collections::BTreeMap<String, String> {
-    use clap::CommandFactory;
     fn visit(
         mut command: clap::Command,
         name: String,
@@ -3916,8 +3947,15 @@ pub fn run(arguments: Vec<OsString>, io: &mut Io) -> u8 {
 fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -> u8 {
     let output = requested_output(arguments.get(1..).unwrap_or_default());
     let mut cx = Context { output, io };
-    let cli = match Cli::try_parse_from(&arguments) {
-        Ok(cli) => cli,
+    let parsed = Cli::command()
+        .try_get_matches_from(&arguments)
+        .and_then(|mut matches| {
+            let root_explicit =
+                matches.value_source("root") == Some(clap::parser::ValueSource::CommandLine);
+            Cli::from_arg_matches_mut(&mut matches).map(|cli| (cli, root_explicit))
+        });
+    let (cli, root_explicit) = match parsed {
+        Ok(parsed) => parsed,
         Err(error) => {
             use clap::error::ErrorKind;
             return match error.kind() {
@@ -3968,6 +4006,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         project: cli.service_project,
         catalog_project: cli.project,
         root: cli.root,
+        root_explicit,
         data_dir: cli.data_dir,
         collection: cli.collection,
     };

@@ -816,6 +816,7 @@ async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
             project: None,
             catalog_project: None,
             root: temp.path().to_owned(),
+            root_explicit: true,
             data_dir: None,
             collection: "fixture".into(),
         };

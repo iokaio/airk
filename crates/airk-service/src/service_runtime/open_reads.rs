@@ -245,22 +245,10 @@ async fn response_inner(
     if let Err(error) = selection.validate() {
         return tools_call::failed(&error);
     }
-    // Help reads no index: answered in process against the U110 local catalog.
-    if airk_frontend::tool_call::is_local_help(&call.tool) {
-        let mut catalog = if matches!(caller, Caller::Loopback) {
-            airk_mcp::open::agent_catalog()
-        } else {
-            Vec::new()
-        };
-        catalog.extend(airk_mcp::open::local_catalog());
-        let answer = airk_mcp::help::call_with_catalog(Value::Object(call.arguments), catalog);
-        return match serde_json::to_value(answer) {
-            Ok(mut result) => {
-                complete_help_envelope(&mut result);
-                ControlResponse::ToolResult { result }
-            }
-            Err(error) => tools_call::failed(&error.into()),
-        };
+    let help = airk_frontend::tool_call::is_local_help(&call.tool);
+    // Loopback Help is always a guide lookup, independent of connection defaults.
+    if help && matches!(caller, Caller::Loopback) {
+        return help_response(call.arguments, caller);
     }
     if call.tool == airk_mcp::open::LIST_SCOPES {
         return list(state, &call).await;
@@ -300,7 +288,11 @@ async fn response_inner(
             Err(error) => return tools_call::failed(&error),
         };
         let Some(entry) = defaults.matching(workspace) else {
-            return scope_required(Some(workspace));
+            return if help {
+                refused(agent_scope::SCOPE_UNAVAILABLE)
+            } else {
+                scope_required(Some(workspace))
+            };
         };
         stored_default = entry.clone();
         scope = json!({"source": "workspace_default", "workspace_folder": stored_default.folder});
@@ -326,11 +318,15 @@ async fn response_inner(
                 Err(error) => tools_call::failed(&error),
             };
         }
+        Err(_) if help => return refused(agent_scope::SCOPE_UNAVAILABLE),
         Err(code) => return refused(code),
     };
     let Some(revision) = listing.revision else {
         return refused(agent_scope::SCOPE_UNAVAILABLE);
     };
+    if help {
+        return help_response(call.arguments, caller);
+    }
     let index_ids_text: Vec<String> = index_ids.iter().map(ToString::to_string).collect();
     let identity = match agent_plane::open_scope_identity(listing.namespace, revision, &index_ids) {
         Ok(identity) => identity,
@@ -538,6 +534,23 @@ fn with_scope(result: &mut Value, scope: Value) {
     if let Some(Value::Object(mut text)) = text {
         text.insert("read_scope".into(), scope);
         result["content"][0]["text"] = Value::String(Value::Object(text).to_string());
+    }
+}
+
+fn help_response(arguments: Map<String, Value>, caller: Caller) -> ControlResponse {
+    let mut catalog = if matches!(caller, Caller::Loopback) {
+        airk_mcp::open::agent_catalog()
+    } else {
+        Vec::new()
+    };
+    catalog.extend(airk_mcp::open::local_catalog());
+    let answer = airk_mcp::help::call_with_catalog(Value::Object(arguments), catalog);
+    match serde_json::to_value(answer) {
+        Ok(mut result) => {
+            complete_help_envelope(&mut result);
+            ControlResponse::ToolResult { result }
+        }
+        Err(error) => tools_call::failed(&error.into()),
     }
 }
 

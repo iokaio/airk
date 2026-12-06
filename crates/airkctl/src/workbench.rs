@@ -143,6 +143,9 @@ pub(crate) enum GeneralCommand {
         action: ResultCommand,
     },
     /// Read AIRK Help without starting an agent.
+    ///
+    /// Omit scope selectors for release guides and the topic list from any folder.
+    /// Pass --root, --project, --index or --set to require an admitted selection.
     Help {
         /// Topic name. Use --args or --args-file to ask a question or select a continuation.
         #[arg(conflicts_with_all = ["args", "args_file"])]

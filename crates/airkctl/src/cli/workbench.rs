@@ -629,7 +629,13 @@ fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) 
         _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
     };
     match resolved {
-        Some(scope) => super::scope_selection::catalog_read(cx, scope, READ_WORK_TOOL, arguments),
+        Some(scope) => super::scope_selection::catalog_read(
+            cx,
+            scope,
+            READ_WORK_TOOL,
+            arguments,
+            ReadProjection::Workbench,
+        ),
         None => super::scope_selection::window_read(
             cx,
             &selection,
@@ -695,7 +701,24 @@ pub(super) fn scoped_read(
     arguments: Map<String, Value>,
     scope: ReadScope,
 ) -> u8 {
-    let projection = ReadProjection::Workbench;
+    let no_open_selectors =
+        scope.indexes.is_empty() && scope.sets.is_empty() && scope.workspace.is_none();
+    let selectors;
+    let projection = if tool == "airk_help" {
+        selectors = help_selectors(&selection, &scope);
+        if selectors.is_empty() {
+            return call(
+                cx,
+                &selection,
+                tool.into(),
+                arguments,
+                ReadProjection::Workbench,
+            );
+        }
+        ReadProjection::ScopedHelp(&selectors)
+    } else {
+        ReadProjection::Workbench
+    };
     if cx.io.window.is_some() {
         return super::scope_selection::window_read(
             cx,
@@ -706,8 +729,6 @@ pub(super) fn scoped_read(
             projection,
         );
     }
-    let no_open_selectors =
-        scope.indexes.is_empty() && scope.sets.is_empty() && scope.workspace.is_none();
     if tool == READ_WORK_TOOL && no_open_selectors && selection.catalog_project.is_none() {
         return fail(
             cx,
@@ -719,15 +740,20 @@ pub(super) fn scoped_read(
             ),
         );
     }
-    if selection.catalog_project.is_some() || no_open_selectors && selection.project.is_none() {
-        let resolved = match super::scope_selection::catalog(cx, &selection, &scope) {
-            Ok(resolved) => resolved,
-            Err(error) => return fail(cx, &error),
-        };
+    let require_root = tool == "airk_help" && selection.root_explicit;
+    if require_root
+        || selection.catalog_project.is_some()
+        || no_open_selectors && selection.project.is_none()
+    {
+        let resolved =
+            match super::scope_selection::catalog_with_root(cx, &selection, &scope, require_root) {
+                Ok(resolved) => resolved,
+                Err(error) => return projection.fail(cx, error),
+            };
         if tool == READ_WORK_TOOL && resolved.indexes.len() != 1 {
             return fail(cx, &single_index_required());
         }
-        return super::scope_selection::catalog_read(cx, resolved, tool, arguments);
+        return super::scope_selection::catalog_read(cx, resolved, tool, arguments, projection);
     }
     if no_open_selectors {
         if tool == READ_WORK_TOOL {
@@ -741,6 +767,30 @@ pub(super) fn scoped_read(
         workspace: scope.workspace,
     };
     open_call(cx, &selection, tool.into(), arguments, open, projection)
+}
+
+fn help_selectors(selection: &Selection, scope: &ReadScope) -> String {
+    let mut flags = Vec::new();
+    if selection.root_explicit {
+        flags.push(format!("--root {:?}", selection.root));
+    }
+    if let Some(project) = selection.catalog_project {
+        flags.push(format!("--project {project}"));
+    }
+    if let Some(binding) = selection.project {
+        flags.push(format!("--service-project {binding}"));
+    }
+    flags.extend(
+        scope
+            .indexes
+            .iter()
+            .map(|index| format!("--index {index:?}")),
+    );
+    flags.extend(scope.sets.iter().map(|set| format!("--set {set:?}")));
+    if let Some(workspace) = &scope.workspace {
+        flags.push(format!("--workspace {workspace:?}"));
+    }
+    flags.join(" ")
 }
 
 pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {

@@ -2220,7 +2220,9 @@ Options:
 ## airk help
 
 ```text
-Read AIRK Help without starting an agent
+Read AIRK Help without starting an agent.
+
+Omit scope selectors for release guides and the topic list from any folder. Pass --root, --project, --index or --set to require an admitted selection.
 
 Usage: airk help [OPTIONS] [TOPIC]
 
@@ -2271,7 +2273,7 @@ Options:
           [default: default]
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## airk hook

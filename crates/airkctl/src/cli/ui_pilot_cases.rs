@@ -46,6 +46,7 @@ fn ui_pilot_cli_semantic_cases() {
                     catalog_project: None,
                     project: None,
                     root: PathBuf::from("."),
+                    root_explicit: false,
                     data_dir: None,
                     collection: "fixture".into(),
                 };

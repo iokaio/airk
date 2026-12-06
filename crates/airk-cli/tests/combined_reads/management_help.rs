@@ -13,6 +13,89 @@ use std::os::windows::process::CommandExt;
 
 const TOOL: &str = "airk_help";
 const HELP_ROUTE: &str = "/admin/spaces/service/manage/help";
+const NO_PROJECT_GUIDE: &str = "workbench-open-help";
+const UNKNOWN_INDEX: &str = "idx_01010101010101010101010101010101";
+
+fn guide_cli(client: &Path, control: &Path, cwd: &Path) -> Command {
+    let mut cli = fixture_child_command(client);
+    cli.creation_flags(0x0800_0000)
+        .current_dir(cwd)
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(["help", "--output", "json"]);
+    cli
+}
+
+fn assert_project_free_cli_help(client: &Path, control: &Path, cwd: &Path) -> Result<()> {
+    for (args, topic) in [
+        (&[][..], "overview"),
+        (&[NO_PROJECT_GUIDE][..], NO_PROJECT_GUIDE),
+    ] {
+        let output = guide_cli(client, control, cwd).args(args).output()?;
+        ensure!(
+            output.status.success(),
+            "airk help in {}: {output:?}",
+            cwd.display()
+        );
+        let envelope: Value = serde_json::from_slice(&output.stdout)?;
+        let guide = contents(&envelope)?;
+        assert_eq!(guide["topic"], topic);
+        assert!(guide.get("read_scope").is_none(), "{guide}");
+        if args.is_empty() {
+            let topics = guide["topics"].as_array().context("missing topic list")?;
+            assert!(topics.iter().any(|entry| entry["id"] == "topics"));
+            let documents = guide["documents"]
+                .as_array()
+                .context("missing guide list")?;
+            assert!(documents.iter().any(|id| id == NO_PROJECT_GUIDE));
+        } else {
+            let text = guide["content"].as_str().context("missing guide text")?;
+            assert!(
+                text.lines()
+                    .any(|line| line == "### Find a guide before setup")
+            );
+            assert!(
+                text.lines()
+                    .any(|line| line == "The cited guide opens while no workspace is selected.")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn top_level_help_stays_project_free_inside_an_indexed_folder() -> Result<()> {
+    let fixture = Fixture::without_gte_payload(true, false)?;
+    let _service = fixture.start().await?;
+    let installation = fixture
+        .isolated_i4
+        .as_ref()
+        .context("private I4 installation")?;
+    let root = Path::new(&fixture.registrations[0].root).join("api");
+    assert_project_free_cli_help(&installation.airkctl, &fixture.control, &root)?;
+
+    let index = fixture.indexes[0].to_string();
+    let project = fixture.projects[0].to_string();
+    for (flag, value) in [
+        ("--index", index.as_str()),
+        ("--set", project.as_str()),
+        ("--project", project.as_str()),
+        ("--root", "."),
+    ] {
+        let output = guide_cli(&installation.airkctl, &fixture.control, &root)
+            .args([NO_PROJECT_GUIDE, flag, value])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "admitted Help selection {flag}: {output:?}"
+        );
+        assert_eq!(
+            contents(&serde_json::from_slice(&output.stdout)?)?["topic"],
+            NO_PROJECT_GUIDE
+        );
+    }
+    Ok(())
+}
 
 async fn exchange(
     host: &str,
@@ -146,9 +229,15 @@ async fn compare(
         bail!("Native Help refused: {}", serde_json::to_string(&native)?)
     };
     let exit = i32::from(expected["isError"] == true);
-    let cli_args = [
-        "tools", "call", TOOL, "--args", &args_json, "--output", "json",
-    ];
+    let cli_args: &[&str] = if args == &json!({}) {
+        &["help", "--output", "json"]
+    } else if args == &json!({"topic":NO_PROJECT_GUIDE}) {
+        &["help", NO_PROJECT_GUIDE, "--output", "json"]
+    } else {
+        &[
+            "tools", "call", TOOL, "--args", &args_json, "--output", "json",
+        ]
+    };
     let i2_reply = i2.call(json!({"invoke":{"argv":cli_args,"deadline_ms":15000}}))?;
     ensure!(
         i2_reply["status"] == "invoked" && i2_reply["exit_code"] == exit,
@@ -311,6 +400,32 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
     let service = fixture.start()?;
     let reads = common::block_on(async {
         let installation = service.installation();
+        assert_project_free_cli_help(
+            &installation.airkctl,
+            &installation.control,
+            &installation.root,
+        )?;
+        for (flag, value) in [("--index", UNKNOWN_INDEX), ("--root", ".")] {
+            let output = guide_cli(
+                &installation.airkctl,
+                &installation.control,
+                &installation.root,
+            )
+            .args([flag, value])
+            .output()?;
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            let error: Value = serde_json::from_slice(&output.stderr)?;
+            assert_eq!(error["airkctl_error"], 1, "{error}");
+            assert_eq!(error["class"], "refused", "{error}");
+            assert_eq!(error["code"], "scoped_read_unavailable", "{error}");
+            assert_eq!(error["retryable"], false, "{error}");
+            let message = error["message"]
+                .as_str()
+                .context("missing scope refusal message")?;
+            assert!(message.contains(&format!("{flag} {value:?}")), "{error}");
+            assert!(message.contains("without selection flags"), "{error}");
+        }
         let ControlResponse::HttpEndpoint {
             endpoint: Some(endpoint),
             ..
@@ -378,6 +493,7 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
         let mut cases = vec![
             json!({"question":fixture["question"]}),
             json!({"topic":fixture["topic"]}),
+            json!({}),
         ];
         for topic in [
             "overview",

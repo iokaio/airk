@@ -104,6 +104,21 @@ pub(super) async fn response(
             code: super::scope_grant::SCOPE_UNAVAILABLE.into(),
         };
     }
+    if let ToolSelection::Project { binding } = &selection
+        && is_local_help(&tool)
+        && airk_frontend::service_frontend::saved(
+            control,
+            Some(*binding),
+            Path::new(""),
+            Path::new(""),
+            "",
+        )
+        .is_err()
+    {
+        return ControlResponse::Failure {
+            code: super::scope_grant::SCOPE_UNAVAILABLE.into(),
+        };
+    }
     match run(control, tool, arguments, selection, mode, client, context).await {
         Ok(result) => ControlResponse::ToolResult { result },
         Err(error) => failed(&error),
@@ -212,6 +227,9 @@ pub(super) async fn selection_read(
     caller: crate::workbench_records::reads::Caller,
 ) -> std::result::Result<Value, SelectionRead> {
     require_live(&context).map_err(SelectionRead::Failed)?;
+    if is_local_help(&tool) {
+        return local_help(arguments).map_err(SelectionRead::Failed);
+    }
     if crate::workbench_records::reads::is_read(&tool) {
         let listing = super::open_reads::listing(state, true)
             .await

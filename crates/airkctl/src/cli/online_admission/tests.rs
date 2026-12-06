@@ -304,6 +304,7 @@ fn online_window_admission_preserves_original_bound_selection() {
             catalog_project: None,
             project: None,
             root: PathBuf::from("."),
+            root_explicit: false,
             data_dir: None,
             collection: "fixture".into(),
         };

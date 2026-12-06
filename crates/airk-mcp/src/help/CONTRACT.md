@@ -12,6 +12,15 @@ Loopback MCP Help prefers the same advertised public schemas and retains its
 existing local catalog for additional guidance. Other explicit catalogs
 remain authoritative for their callers.
 
+The top-level `airk help` command reads release guides and the topic catalog
+through the unselected native Help call when no scope selector is given. The
+current folder grants no scope, even inside an indexed project or an I2 window.
+An explicit selector requires admission before the guide lookup. A selector
+that cannot be admitted returns a typed refusal. The CLI names the selection
+and explains how to retry without it. Browser Admin, Workbench Management and
+loopback MCP can read the same release guides with no project. A selected index
+never adds project content to a release guide.
+
 ## Shared content contract
 
 The approved generation path is the native owner followed by the existing

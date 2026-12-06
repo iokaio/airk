@@ -2769,3 +2769,15 @@ Observed C: free bytes were 548,502,773,760 before the follow-up and
 settlement. The three final logs are under `temp/` with prefix
 `index-setup-refusal-9d2e018ea-`. Formatting, repository and whitespace checks
 passed. Copilot recheck remains pending.
+
+## 5 December 2026 — Project-free CLI Help
+
+On `prep/help-no-project` from `2bd9bdebd`, top-level Help routes to the release guide owner without consulting the project catalog unless the user passes a scope selector. Explicit selections require admission, and a scope refusal identifies the selection and suggests retrying without selectors. MCP, Browser Admin and Workbench Management use the same release guide owner. The CLI reference, embedded Help catalog, shared Help manifest and sealed Admin assets were regenerated.
+
+Windows execution used `TYAI\tdotn`. The effective SID, default owner and interactive desktop owner matched `S-1-5-21-3678370870-3858642417-826968105-1002`. The AIRK MCP connector was unavailable in the worker session, so source tracing used the worktree and runtime checks targeted private fixtures. The target was `wb-clean-tests/target`, with incremental compilation enabled. C: had 587,235,581,952 free bytes at initial inspection. The worker reserved 25 GiB above the 175 GiB floor for compilation and serialized fixtures.
+
+Formatting and the single scoped Clippy run passed. Clippy took 131.62 seconds across `airkctl`, `airk-service` and `airk-cli` with the Windows I4 fixture features. Repository checks passed for 5,126 files. The sealed Admin bundle reproduced byte for byte under Node 24.15.0, and 10 Help presentation tests passed under the host's Node 24.21.0. The source input manifest SHA-256 is `33751f3a6f926f62beb9b9167ba38ef30fa113c06e4d884eb929ed733466681e`. The exact commands, timing paths and input digests are in the worker's `temp/help-no-project-receipts/`.
+
+The single Windows Nextest run selected 26 cases. It passed 23, failed three and skipped 1,987 in 242.70 seconds. The no-selector CLI topic list returned successfully in the empty fixture, then the regression looked for the guide ID in the structural topic list. The assertion now checks the guide ID in the response's document list. The indexed-folder and existing CLI/I2/MCP projection tests stopped before service launch because the temporary parent grants mutation to other principals. The existing worktree source-scratch baseline has no such grants on the parent. The run did not reach the explicit-selector refusals or the Admin/I2/MCP comparison. The dispatch allowed one run, so the amended assertion and those fixture paths still need runtime verification.
+
+The matched client and service digests were EE3FF709B924B4422ACC09656252308522BA4F3D0EA8C56455CA5ED0E3FBC5A4 and EA859847985D9F2BFBF65444EA5E685EB617B7EAFA580FF1FE423C3DA6699CAC. The Windows compiler and fixture processes exited, and the worker audited the changed target, scratch and Cargo cache entries for human ownership. The warm target and small receipts were retained. After the worker removed 1,357,740 disposable scratch bytes, C: had 566,537,576,448 bytes free. Security review is pending before integration.
