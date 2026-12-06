@@ -119,14 +119,16 @@ Run these in an isolated profile created with `--user-data-dir` and `--extension
 
 ## 9. Uninstall and reinstall
 
-These run last. Record the index and record state before each step.
+Run these last and capture the index and record state before removal. Inno
+installs require consent to purge. The keep-data choice applies to portable
+installs.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 9.1 | Uninstall from Windows Settings with the **keep data** choice. | The program and pointer are removed. Data, state and munarium are untouched. No `airk` on PATH. |
-| 9.2 | Reinstall the same 1.8.217 installer. | Behaviour follows the documented clean-break and reinstall policy: refusal or reuse, exactly as the installer contract states. |
-| 9.3 | Uninstall with **remove data (purge)**. Confirm the consent prompt. | AIRK's own data, state, cache and logs are removed. munarium and other sources are untouched. |
-| 9.4 | Install 1.8.217 again for continued use, and index munarium again. | A clean installation, healthy, with the index ready. |
+| 9.1 | Run `airk service uninstall` without `--yes`, then run the registered signed Inno uninstaller with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` and a private `/LOG` path. Omit `/ACKNOWLEDGE-RESET=1`. | The CLI prompts or refuses. Silent Inno refuses and records the required acknowledgement. The installation, catalog and records remain available. Mark the keep-data choice SKIPPED: by design: installer-managed removal purges with consent; keep-data applies to portable installs. |
+| 9.2 | Reinstall after keep-data removal. | SKIPPED for installer-managed AIRK because the predecessor step is inapplicable. Check the fresh reinstall in 9.4. |
+| 9.3 | With the destructive switch, add `/ACKNOWLEDGE-RESET=1` to the silent Inno command or confirm purge in the GUI. Capture the data, state, cache and log locations and a source census before removal. | AIRK's own data, state, cache, logs, program, installation pointer and registration are removed. The same source paths and hashes remain, and AIRK is absent from a refreshed PATH. |
+| 9.4 | Install the same signed 1.8.217 artifact for continued use and index munarium again. | A clean installation with an empty successor catalog before indexing, verified service health and a ready index. |
 
 ## 10. Reporting
 

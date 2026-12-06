@@ -1,0 +1,96 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Integrated installed test suite
+
+Use this suite to qualify signed Windows AIRK 1.8.217 against the actual installation and an index of munarium. It reads the source repository, uses the installed local service, and retains evidence for the [integrated test plan](../../docs/testing/integrated-suite.md).
+
+The suite never writes to the source repository, makes a paid model call, or sends a Workbench turn. It creates indexes and fixtures, changes and restores Search scoring, and stops and starts the service in the selected sections. Only section 9 with explicit consent removes installed AIRK data.
+
+## Before running
+
+- Use PowerShell 7 on the interactive workstation as **TYAI\tdotn** with SID **S-1-5-21-3678370870-3858642417-826968105-1002**. The receipt and scratch writers check the active account, output owner and parent policy.
+- Have the signed 1.8.217 installer and its SHA-256 from the reviewed build receipt ready. The unattended setup pins the default per-user program, data and cache roots so the run cannot pick up a redirected location from a predecessor. If a predecessor is registered, finish its authorized clean break with its own installer before a fresh unattended run. The runner reports installer refusal and retains its evidence without repeating it.
+- Verify that the agents' active AIRK MCP connector is separate from this installation. The plan records **https://127.0.0.1:61021/mcp** for that connector. The runner records candidate URLs in existing checkout configuration when present. The section 4.8 probe discovers the test installation's own loopback HTTP endpoint from verified native state.
+- Leave room for the installed payload, the munarium index, model caches and receipts. Record the disk reservation in the Workbench ledger. Quiesce other writers to AIRK and the source during this run. Open a fresh terminal with the canonical CLI on PATH.
+- Use Python 3 for result comparison and Node 22 or newer for Edge. The section 7 runbook uses a reviewed VSIX and an existing VS Code executable. All tools must already be available.
+
+Start from the AIRK checkout. Preview the complete plan without launching any process from the runner or writing receipts.
+
+```powershell
+pwsh -NoProfile -Command '& ./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 1,2,3,4,8,9 -WhatIf'
+```
+
+## CLI sections
+
+The commands below assume you have set `$installer` and `$sha256` to the path and digest from the build receipt. Run 1.1 before removing the predecessor. For an unattended first install, provide the installer and digest to section 1. The runner uses `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` and captures `/LOG=<receipt directory>\1.3-setup.log`. The default AIRK-specific options create login registration and start the service. The runner supplies `/DIR`, `/DATA` and `/CACHE` for those per-user roots. The installer selects tasks and its CLI alias and generates the operation ID. `-AcknowledgeInstallReset` passes `/ACKNOWLEDGE-RESET=1` only when the user has reviewed and approved the identified reset. Use `-Interactive` for the GUI and display-scaling observation in 1.3. Use `-VerifyInstalledOnly` when setup already ran elsewhere.
+
+```powershell
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 1 -BeforeInstall -InstallerPath $installer -InstallerSha256 $sha256
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 1 -InstallerPath $installer -InstallerSha256 $sha256
+```
+
+Run the next sections in order. Section 2 expects a clean catalog. Section 3 previews the proposed index and checks that storage is separate from the source before applying. With `-Interactive` the operator reviews the draft and types `APPLY`. The default source is `D:\code\github\munarium`. If that checkout has moved, pass `-RepoRoot` and confirm the queries and file locations still apply. Section 4 creates the second, uniquely located `airk-smoke` source and the two-member `integrated-suite` index set. Run it once against the fresh catalog. Keep its scratch folder for the Admin and VS Code checks.
+
+```powershell
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 2,3,4 -Interactive -AdminDebugPort $edgePort
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 8
+```
+
+Before section 4.8, start an operator-owned Microsoft Edge window with a loopback debugging port. Open the Admin overview in the same Edge profile through `airk open --page overview`. A profile selected to handle external links can be used when Edge requires a dedicated `--user-data-dir` for DevTools. Confirm that the signed-in page belongs to that instance. Keep the debugging socket local and close it with Edge when the checks end.
+
+```powershell
+$edgePort = 9222
+$edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+& $edge "--remote-debugging-port=$edgePort" '--remote-debugging-address=127.0.0.1' 'about:blank'
+$bookmark = airk admin url --page overview --output json | ConvertFrom-Json
+airk open --page overview
+$origin = ([uri]$bookmark.url).GetLeftPart('Authority')
+```
+
+Pass `-AdminDebugPort` for the authenticated I3 comparison in section 4.8. It uses the signed-in tab and compares the complete envelope with the CLI and the real MCP `tools/call` reply using the repository's `http_fixture.parity_envelope`. The raw packets remain available if a difference survives that comparison.
+
+Section 8.3 requires a separate observed login or verified Task Scheduler simulation. Record the current service instance and the AIRK task history, sign out and back in, then capture `airk service health --output json` and the task execution history in the new session. Match the new service process to the task and the same verified installation. A service already running before the task is insufficient. Run the other lifecycle tests before signing out.
+
+## Admin, Workbench and VS Code
+
+**Section 5.** Keep the signed-in Edge debugging window from section 4.8. Set `$installReceipts` to the section 1 run folder. From the checkout, capture the two CLI controls with the same lexical search options that the Admin page uses by default. Save these in the private Admin receipt folder along with the three section 1 controls. Use a fresh empty folder under the suite's scratch area for the canceled setup review.
+
+```powershell
+# Use the checked Windows execution procedure to create these fresh paths first.
+$adminReceipts = Join-Path $PWD 'temp/integrated-suite/admin'
+$cancelRoot = Join-Path $env:TEMP 'airk-integrated-admin-review'
+$source = 'D:\code\github\munarium'
+Push-Location $source
+try {
+    airk search pin_matrix_root --mode lexical --limit 10 --output json |
+        Set-Content -LiteralPath (Join-Path $adminReceipts 'admin-search-identifier.stdout.txt') -Encoding utf8
+    airk search MUNARIUM_MATRIX_PIN_ROOT --mode lexical --limit 10 --output json |
+        Set-Content -LiteralPath (Join-Path $adminReceipts 'admin-search-config.stdout.txt') -Encoding utf8
+} finally { Pop-Location }
+Copy-Item -LiteralPath (Join-Path $installReceipts '1.5-health.stdout.txt'),
+    (Join-Path $installReceipts '1.5-status.stdout.txt'),
+    (Join-Path $installReceipts '1.5-inventory.stdout.txt') -Destination $adminReceipts
+node scripts/integrated-suite/edge-admin.mjs pages $origin $edgePort $adminReceipts $adminReceipts $cancelRoot
+```
+
+Save the script's stdout, stderr and exit code with its PNGs. A changed service instance invalidates the dashboard comparison, so take the CLI controls against the same service lifetime. The Admin scoring page in the landed source displays status and directs changes to CLI or VS Code. The harness records Admin scoring status and skips the unavailable page toggle in 5.4. The CLI checks exercise both settings.
+
+**Section 6.** Use the [Workbench runbook](workbench.md) for the two console sizes, browser, client inventory and four previews.
+
+**Section 7.** Use the [VS Code runbook](vscode-extension.md) for the private extension profile and the installed service checks.
+
+## Removal and fresh reinstall
+
+Run section 9 last. The default performs the CLI and silent Inno consent refusals. Installer-managed removal requires purge consent. The keep-data journey applies to portable installs and is skipped here.
+
+```powershell
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 9
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 9 -AllowDestructive -InstallerPath $installer -InstallerSha256 $sha256
+```
+
+Use one invocation per live journey. The second form captures refusals first, then passes `/ACKNOWLEDGE-RESET=1` to the verified registered uninstaller, checks removal and source hashes, and reinstalls and reindexes. With `-Interactive`, confirm removal in the GUI and keep the prefilled locations on reinstall. Keep screenshots, installation receipts and the uninstall log in the run's receipt directory.
+
+## Receipts
+
+`-ReceiptDir` defaults to a new timestamped folder below `temp/integrated-suite/`. The optional override must also name a fresh directory below that root. Each executed CLI check writes its argv, working directory, exit code, elapsed milliseconds, verdict and reason, plus separate UTF-8 stdout and stderr. The summaries are `summary.json` and `summary.md`. A failed assertion exits nonzero. The two-hour index observation budget and 15-second interval can be selected with `-ReadinessSeconds` and `-PollSeconds`. The readiness receipt measures elapsed time from before the setup draft. The runner polls successful readiness observations and stops after a failed sample.
+
+Retain screenshots and the receipts for the original operation on a failure. Report completion, qualified checks, failures and skips in the existing [Workbench ledger](../../docs/Workbench-v2/ledger.md). Keep evidence and fixture files private. This suite's source-only validation does not establish installed results.

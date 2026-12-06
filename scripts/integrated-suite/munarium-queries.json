@@ -1,0 +1,71 @@
+{
+  "search": [
+    {
+      "id": "identifier",
+      "query": "pin_matrix_root",
+      "path": "server/tools/matrix_pin.py",
+      "note": "Defined by the Matrix pin tool and used by the server gate tests."
+    },
+    {
+      "id": "behaviour",
+      "query": "How does the Server choose the Matrix checkout for its consumer export pin?",
+      "path": "server/tools/matrix_pin.py",
+      "note": "The pin tool documents the override and implements the fallback in pin_matrix_root."
+    },
+    {
+      "id": "config",
+      "query": "MUNARIUM_MATRIX_PIN_ROOT",
+      "path": "server/tools/matrix_pin.py",
+      "note": "The exact environment key read by pin_matrix_root."
+    },
+    {
+      "id": "markdown",
+      "query": "pinned Matrix consumer export",
+      "path": "server/docs/design/README.md",
+      "note": "The phrase is in the design index's description of the Matrix switch receipts."
+    },
+    {
+      "id": "nonsense",
+      "query": "zrqqnxvplksuite",
+      "note": "Invented token checked for absence with a read-only literal source-tree search. Use lexical mode for the negative control."
+    }
+  ],
+  "symbols": [
+    {
+      "id": "class",
+      "name": "PinError",
+      "line": 58,
+      "note": "Exception class declared in matrix_pin.py and raised later in the same file."
+    },
+    {
+      "id": "function",
+      "name": "pin_matrix_root",
+      "line": 62,
+      "note": "Defined in matrix_pin.py and imported and called from test_gate_catalog.py."
+    },
+    {
+      "id": "dotted",
+      "name": "CatalogTests.test_configured_pin_root_never_falls_back",
+      "note": "Qualified Python test method in test_gate_catalog.py.",
+      "path": "server/tools/test_gate_catalog.py"
+    }
+  ],
+  "files": {
+    "source": {
+      "path": "server/tools/matrix_pin.py",
+      "language": "python",
+      "start": 58,
+      "end": 63
+    },
+    "markdown": {
+      "path": "server/docs/design/matrix-switch-receipts.md",
+      "language": "markdown",
+      "phrase": "What the Server consumes"
+    },
+    "binary": {
+      "path": "server/docs/history/images/06-collection-query.png",
+      "note": "Tracked PNG from the server history."
+    }
+  },
+  "SPDX-License-Identifier": "Apache-2.0"
+}

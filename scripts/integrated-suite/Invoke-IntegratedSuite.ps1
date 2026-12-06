@@ -1,0 +1,1055 @@
+# SPDX-License-Identifier: Apache-2.0
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [ValidateSet(1, 2, 3, 4, 8, 9)][int[]]$Section = @(1, 2, 3, 4, 8),
+    [string]$InstallerPath,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
+    [string]$RepoRoot = 'D:\code\github\munarium',
+    [string]$ReceiptDir,
+    [ValidateRange(30, 86400)][int]$ReadinessSeconds = 7200,
+    [ValidateRange(1, 120)][int]$PollSeconds = 15,
+    [ValidateRange(1, 120)][int]$SearchDeadlineSeconds = 60,
+    [int]$AdminDebugPort,
+    [switch]$BeforeInstall,
+    [switch]$VerifyInstalledOnly,
+    [switch]$AcknowledgeInstallReset,
+    [switch]$Interactive,
+    [switch]$AllowDestructive,
+    [switch]$WhatIf
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$checkout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$repo = [IO.Path]::GetFullPath($RepoRoot)
+$temp = [IO.Path]::GetFullPath($env:TEMP)
+$sessionName = 'airk-integrated-' + [guid]::NewGuid().ToString('N')
+$scratch = Join-Path $temp $sessionName
+$empty = Join-Path $scratch 'unindexed'
+$smoke = Join-Path $scratch 'airk-smoke'
+$watchScratch = Join-Path $scratch 'watch-scratch'
+$defaultBin = Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin'
+$expectedCli = Join-Path $defaultBin 'airk.exe'
+$version = '1.8.217'
+$sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
+$cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
+$gte = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-catalog.json') -Raw | ConvertFrom-Json -AsHashtable
+if (!$ReceiptDir) { $ReceiptDir = 'temp/integrated-suite/' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ') }
+$receipt = [IO.Path]::GetFullPath($ReceiptDir, $checkout)
+$results = [Collections.Generic.List[object]]::new()
+$started = [DateTime]::UtcNow
+$utf8 = [Text.UTF8Encoding]::new($false)
+$cli = 'airk'
+$startSpace = $null
+$identity = $null
+
+function Require([bool]$Condition, [string]$Reason) {
+    if (!$Condition) { throw $Reason }
+}
+
+function Contains-Path([string]$Parent, [string]$Path) {
+    $base = $Parent.TrimEnd('\', '/')
+    return $Path -ieq $base -or $Path.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Save-Text([string]$Path, [AllowEmptyString()][string]$Text, [string]$Root = $checkout) {
+    Assert-AirkOutputPathObservation -Path $Path -Root $Root -Identity $identity | Out-Null
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew)
+    try {
+        $writer = [IO.StreamWriter]::new($stream, $utf8)
+        try { $writer.Write($Text) } finally { $writer.Dispose() }
+    } finally { $stream.Dispose() }
+    Assert-AirkCreatedOutput -Path $Path -Root $Root -ExpectedSid $sid | Out-Null
+}
+
+function Make-Directory([string]$Path, [string]$Root) {
+    if (Test-Path -LiteralPath $Path -PathType Container) { return }
+    Make-Directory ([IO.Path]::GetDirectoryName($Path)) $Root
+    Assert-AirkOutputPathObservation -Path $Path -Root $Root -Identity $identity | Out-Null
+    [IO.Directory]::CreateDirectory($Path) | Out-Null
+    Assert-AirkCreatedOutput -Path $Path -Root $Root -ExpectedSid $sid | Out-Null
+}
+
+function Format-Command([string[]]$Words) {
+    '& ' + (($Words | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ' ')
+}
+
+function Record-Step($Step, [string]$Verdict, [string]$Reason) {
+    $Step.verdict = $Verdict
+    $Step.reason = $Reason
+    $outFile = $Step.id + '.stdout.txt'
+    $errFile = $Step.id + '.stderr.txt'
+    Save-Text (Join-Path $receipt $outFile) $Step.stdout
+    Save-Text (Join-Path $receipt $errFile) $Step.stderr
+    $log = [ordered]@{
+        id = $Step.id; verdict = $Verdict; reason = $Reason; command = $Step.command
+        argv = $Step.argv; cwd = $Step.cwd; exit_code = $Step.exit_code
+        elapsed_ms = $Step.elapsed_ms; stdout = $outFile; stderr = $errFile
+    }
+    Save-Text (Join-Path $receipt ($Step.id + '.json')) (ConvertTo-Json -InputObject $log -Depth 12)
+    $results.Add($log)
+    Write-Host "$Verdict $($Step.id) $Reason"
+    $Step
+}
+
+function New-Step([string]$Id, [string]$Command, [string]$Directory, [string[]]$Argv) {
+    [ordered]@{
+        id = $Id; command = $Command; argv = $Argv; cwd = $Directory
+        exit_code = $null; elapsed_ms = 0; stdout = ''; stderr = ''; verdict = $null; data = $null
+    }
+}
+
+function Skip-Step([string]$Id, [string]$Reason, [string]$Command = '') {
+    if ($WhatIf) { Write-Host "$Id [conditional] $Command ($Reason)"; return }
+    Record-Step (New-Step $Id $Command $empty @()) SKIPPED $Reason | Out-Null
+}
+
+function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory) {
+    $words = @($Exe) + $Arguments
+    $step = New-Step $Id (Format-Command $words) $Directory $words
+    if ($WhatIf) {
+        Write-Host "$Id [$Directory] $($step.command)"
+        return $null
+    }
+    Assert-AirkCurrentToken $identity
+    $settings = [Diagnostics.ProcessStartInfo]::new()
+    $settings.FileName = $Exe
+    $settings.WorkingDirectory = $Directory
+    $settings.UseShellExecute = $false
+    $settings.RedirectStandardOutput = $true
+    $settings.RedirectStandardError = $true
+    $settings.RedirectStandardInput = $true
+    $settings.StandardOutputEncoding = $utf8
+    $settings.StandardErrorEncoding = $utf8
+    foreach ($argument in $Arguments) { $settings.ArgumentList.Add($argument) }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $child = [Diagnostics.Process]::Start($settings)
+        $child.StandardInput.Close()
+        return @{
+            step = $step; clock = $clock; child = $child
+            out = $child.StandardOutput.ReadToEndAsync(); err = $child.StandardError.ReadToEndAsync()
+        }
+    } catch {
+        $step.stderr = $_.Exception.Message
+        return @{ step = $step; clock = $clock; child = $null }
+    }
+}
+
+function Complete-Logged($Run, [scriptblock]$Check, [int]$Seconds) {
+    if ($WhatIf) { return $null }
+    $step = $Run.step
+    try {
+        Require ($null -ne $Run.child) "Process could not start. See stderr."
+        $left = [Math]::Max(0, 1000 * $Seconds - [int]$Run.clock.ElapsedMilliseconds)
+        $finished = $Run.child.WaitForExit($left)
+        if (!$finished) {
+            if (!$Run.child.HasExited) { $Run.child.Kill() }
+            $Run.child.WaitForExit(2000) | Out-Null
+        }
+        $step.elapsed_ms = $Run.clock.ElapsedMilliseconds
+        if ($Run.child.HasExited) { $step.exit_code = $Run.child.ExitCode }
+        if ($Run.out.Wait(2000)) { $step.stdout = $Run.out.Result }
+        if ($Run.err.Wait(2000)) { $step.stderr = $Run.err.Result }
+        Require $finished "Command exceeded its $Seconds second wall deadline."
+        $step.data = & $Check $step
+        Record-Step $step PASS 'Observed the expected result.'
+    } catch {
+        $step.elapsed_ms = $Run.clock.ElapsedMilliseconds
+        Record-Step $step FAIL $_.Exception.Message
+    } finally {
+        if ($Run.child) { $Run.child.Dispose() }
+    }
+}
+
+function Run-Native(
+    [string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory,
+    [scriptblock]$Check = { param($s) Assert-Exit $s }, [int]$Seconds = 120
+) {
+    Complete-Logged (Start-Logged $Id $Exe $Arguments $Directory) $Check $Seconds
+}
+
+function Assert-Exit($Step, [int]$Code = 0) {
+    Require ($Step.exit_code -eq $Code) "Expected exit $Code, got $($Step.exit_code). See stdout and stderr."
+}
+
+function Read-Json([string]$Text) {
+    ConvertFrom-Json -InputObject $Text -AsHashtable -Depth 100
+}
+
+function Native-Body($Value) {
+    if ($Value.structuredContent) { return $Value.structuredContent }
+    if ($Value.content) { return Read-Json $Value.content[0].text }
+    return $Value
+}
+
+function Air(
+    [string]$Id, [string[]]$Arguments, [string]$Directory = $empty,
+    [scriptblock]$Check = { param($body) }, [int]$Seconds = 120
+) {
+    Run-Native $Id $cli ($Arguments + @('--output', 'json')) $Directory {
+        param($s)
+        Assert-Exit $s
+        $body = Native-Body (Read-Json $s.stdout)
+        & $Check $body
+        $body
+    } $Seconds
+}
+
+function Need-Pass($Step) {
+    if (!$WhatIf) { Require ($Step.verdict -eq 'PASS') "Dependency $($Step.id) failed. Inspect the receipts before resuming." }
+}
+
+function Observe([string]$Id, [string]$Command, [scriptblock]$Action) {
+    if ($WhatIf) { Write-Host "$Id [$empty] $Command"; return }
+    $s = New-Step $Id $Command $empty @()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $s.data = & $Action
+        $s.stdout = ConvertTo-Json -InputObject $s.data -Depth 100
+        $s.exit_code = 0
+        $verdict = 'PASS'
+        $reason = 'Observed the expected result.'
+    } catch {
+        $s.stderr = $_.Exception.Message
+        $s.exit_code = 1
+        $verdict = 'FAIL'
+        $reason = $s.stderr
+    }
+    $s.elapsed_ms = $clock.ElapsedMilliseconds
+    Record-Step $s $verdict $reason
+}
+
+function Operator([string]$Id, [string]$Instruction) {
+    if (!$Interactive -and !$WhatIf) { Skip-Step $Id 'Operator evidence requires -Interactive.' $Instruction; return }
+    if ($WhatIf) { Write-Host "$Id [operator] $Instruction"; return }
+    Write-Host $Instruction
+    $s = New-Step $Id $Instruction $empty @()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $verdict = (Read-Host 'Result (PASS, FAIL or SKIPPED)').ToUpperInvariant()
+    $evidence = Read-Host 'Observation and relative receipt or screenshot path'
+    if ($verdict -notin 'PASS','FAIL','SKIPPED' -or !$evidence) {
+        $verdict = 'FAIL'
+        $evidence = 'An operator verdict and evidence are required.'
+    }
+    $s.stdout = $evidence
+    $s.elapsed_ms = $clock.ElapsedMilliseconds
+    Record-Step $s $verdict $evidence
+}
+
+function Disk-Space {
+    foreach ($drive in 'C', 'D') {
+        $volume = [IO.DriveInfo]::new($drive)
+        @{ drive = $drive; free_bytes = $volume.AvailableFreeSpace }
+    }
+}
+
+function Resolve-Airk {
+    if ($WhatIf) { return 'airk' }
+    if (!(Get-Command airk -ErrorAction SilentlyContinue)) {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    }
+    if (!(Get-Command airk -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $expectedCli)) {
+        $env:Path = "$defaultBin;$env:Path"
+    }
+    $resolved = Get-Command airk -ErrorAction Stop
+    Require ($resolved.CommandType -eq 'Application' -and $resolved.Source -ieq $expectedCli) 'The selected airk is not the canonical installed executable. Use a fresh terminal and correct PATH before proceeding.'
+    $resolved.Source
+}
+
+function Check-Installer([string]$Id = '1.2') {
+    if (!$WhatIf -and (!$InstallerPath -or !$InstallerSha256)) {
+        Skip-Step $Id 'Provide -InstallerPath and -InstallerSha256 from the reviewed build receipt.'
+        return
+    }
+    $installer = if ($InstallerPath) { $InstallerPath } else { '<installer.exe>' }
+    Observe $Id ("Get-AuthenticodeSignature, Get-FileHash -Algorithm SHA256 and Get-Item for " + (Format-Command @($installer))) {
+        $script:approvedInstaller = (Resolve-Path -LiteralPath $installer).Path
+        $signature = Get-AuthenticodeSignature -LiteralPath $approvedInstaller
+        $digest = Get-FileHash -LiteralPath $approvedInstaller -Algorithm SHA256
+        $details = @{
+            path = $approvedInstaller; bytes = (Get-Item -LiteralPath $approvedInstaller).Length
+            signature = $signature.Status.ToString(); signer = $signature.SignerCertificate.Subject
+            sha256 = $digest.Hash; expected_sha256 = $InstallerSha256
+        }
+        if ($details.signature -ne 'Valid' -or $details.signer -notmatch '(?:^|,\s*)(?:CN|O)=Ioka LLC(?:,|$)' -or $digest.Hash -ne $InstallerSha256) {
+            throw "Installer authentication failed. Observation: $(ConvertTo-Json $details -Compress)"
+        }
+        $details
+    }
+}
+
+function Check-Health($Response) {
+    $h = $Response.observation
+    Require ($h.version -eq $version -and $null -ne $h.build -and $null -eq $h.build_error) 'Health lacks verified 1.8.217 build metadata.'
+}
+
+function Check-Inventory($Response) {
+    $locations = $Response.inventory.locations
+    foreach ($kind in 'program', 'data', 'state', 'cache', 'logs') {
+        Require (@($locations | Where-Object { $_.kind -eq $kind -and [IO.Path]::IsPathFullyQualified($_.path) }).Count -eq 1) "Missing or ambiguous storage location: $kind."
+    }
+}
+
+function Check-Scoring($Body, [bool]$Enabled) {
+    Require ($Body.model -eq $gte.model -and $Body.model_revision -eq $gte.revision -and $Body.verification -eq 'verified') 'The scoring model or its pinned verification differs.'
+    Require ($Body.active_route.backend -eq 'cpu' -and $Body.active_route.availability -eq 'verified') 'Scoring does not report a verified CPU route.'
+    Require ($Body.search_enabled -eq $Enabled -and $Body.screen_context_enabled -eq $true) 'The Search or Screen context setting differs.'
+}
+
+function Refusal($Step, [string]$Expected) {
+    Assert-Exit $Step 1
+    $errorLine = Read-Json $Step.stderr
+    Require ($errorLine.code -match $Expected -and $errorLine.message -and $errorLine.class -eq 'refused') "Expected typed refusal matching $Expected."
+}
+
+function Get-InstallationTrees {
+    @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter 'airk-setup-recovery-*' -Force).FullName
+}
+
+function Install-Candidate([string]$Id) {
+    $installRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
+    $arguments = @("/DIR=$installRoot\program", "/DATA=$installRoot", "/CACHE=$installRoot")
+    if (!$Interactive) { $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') + $arguments }
+    if ($AcknowledgeInstallReset) { $arguments += '/ACKNOWLEDGE-RESET=1' }
+    $innoLog = Join-Path $receipt "$Id-setup.log"
+    $arguments += "/LOG=$innoLog"
+    $installer = if ($WhatIf) { '<verified installer.exe>' } else { $approvedInstaller }
+    if (!$WhatIf) {
+        Require ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -eq $InstallerSha256) 'Installer changed after authentication.'
+        $treesBefore = Get-InstallationTrees
+        Assert-AirkOutputPathObservation -Path $innoLog -Root $checkout -Identity $identity | Out-Null
+        Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $env:LOCALAPPDATA) $identity
+        Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $temp) $identity
+        foreach ($root in @($installRoot, (Join-Path $env:LOCALAPPDATA 'AIRK'))) {
+            Get-AirkCheckedPath $root $env:LOCALAPPDATA | Out-Null
+            if (Test-Path -LiteralPath $root -PathType Container) {
+                Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $root) $identity
+                foreach ($directory in Get-ChildItem -LiteralPath $root -Force -Directory) {
+                    Assert-AirkOutputPathObservation -Path $directory.FullName -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
+                    Assert-AirkDirectoryPolicy (Get-Acl -LiteralPath $directory.FullName) $identity
+                }
+            }
+        }
+    }
+    $setup = Run-Native $Id $installer $arguments $empty {
+        param($s)
+        Assert-AirkCreatedOutput -Path $innoLog -Root $checkout -ExpectedSid $sid | Out-Null
+        Assert-Exit $s
+    } 1800
+    Observe "$Id-retained" 'Inventory new %LOCALAPPDATA%\airk-setup-recovery-* folders and capture leftovers.txt and leftovers-summary.txt' {
+        $folders = @(Get-InstallationTrees | Where-Object { $_ -notin $treesBefore })
+        $observed = @(foreach ($folder in $folders) {
+            Assert-AirkCreatedOutput -Path $folder -Root $env:LOCALAPPDATA -ExpectedSid $sid | Out-Null
+            foreach ($item in Get-ChildItem -LiteralPath $folder -Force -Recurse) {
+                Assert-AirkOutputPathObservation -Path $item.FullName -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
+                if (!$item.PSIsContainer -and $item.Name -in 'leftovers.txt','leftovers-summary.txt','wrapper-outcome.txt') {
+                    Require ($item.Length -le 2MB) "Installer evidence exceeds 2 MiB: $($item.Name)."
+                    $name = "$Id-$($item.Directory.Name)-$($item.Name)"
+                    Save-Text (Join-Path $receipt $name) ([IO.File]::ReadAllText($item.FullName))
+                    @{ original = $item.FullName; captured = $name }
+                }
+            }
+        })
+        @{ recovery_folders = $folders; evidence = $observed }
+    } | Out-Null
+    if ($Interactive -and ($WhatIf -or $setup.verdict -eq 'PASS')) {
+        Operator "$Id-display" 'Capture the completion dialog at current scaling. If leftovers are reported, check the notice at 150% and 175%, including the OK button and full report path.' | Out-Null
+    }
+    Need-Pass $setup
+    if (!$WhatIf) {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $script:cli = Resolve-Airk
+    }
+    Air "$Id-receipt" @('service','setup-receipt') $empty {
+        param($d)
+        Require ($d.closed -eq $true -and $d.successful -eq $true -and $d.receipt) 'No closed, successful setup receipt.'
+    } | Out-Null
+}
+
+function Check-StartState([bool]$PreInstall) {
+    $expectedVersion = if ($PreInstall) { '1.8.213' } else { $version }
+    Run-Native '1.1-path' 'where.exe' @('airk') $empty | Out-Null
+    Air '1.1-install' @('version') $empty { param($d) Require ($d.version -eq $expectedVersion) "Expected $expectedVersion." } | Out-Null
+    Air '1.1-service' @('service','status') $empty {
+        param($d)
+        Require ($d.service.state -in 'running','not_running','incompatible') 'No initial service observation.'
+    } | Out-Null
+    Observe '1.1-disk' '[IO.DriveInfo]::AvailableFreeSpace for C: and D:' { Disk-Space } | Out-Null
+    Observe '1.1-mcp-routing' 'Inspect AIRK MCP connector URLs without starting a client' {
+        $paths = @((Join-Path $checkout '.mcp.json'), (Join-Path $checkout '.codex/config.toml')) |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+        $urls = @($paths | ForEach-Object {
+            [regex]::Matches((Get-Content -LiteralPath $_ -Raw), 'https?://(?:127\.0\.0\.1|localhost):\d+/mcp\b').Value
+        })
+        Require (@($urls | Where-Object { $_ -ne 'https://127.0.0.1:61021/mcp' }).Count -eq 0) 'A checked-in MCP URL differs from the plan.'
+        @{ config_files = @($paths); urls = $urls; note = 'Verify active agent binding separately before setup.' }
+    } | Out-Null
+}
+
+function Check-Installed {
+    $pathProbe = Run-Native '1.4-path' 'where.exe' @('airk') $empty {
+        param($s)
+        Assert-Exit $s
+        $paths = @($s.stdout.Trim() -split '\r?\n')
+        Require ($paths.Count -eq 1 -and $paths[0] -ieq $expectedCli) 'PATH must contain only the installed airk.exe.'
+    }
+    Need-Pass $pathProbe
+    $v = Run-Native '1.4-version-flag' $cli @('--version') $empty {
+        param($s)
+        Assert-Exit $s
+        Require ($s.stdout.Trim() -eq "airk $version") "Expected airk $version."
+    }
+    Need-Pass $v
+    $v = Air '1.4-version' @('version') $empty {
+        param($d)
+        Require ($d.version -eq $version -and $d.installation.state -eq 'complete' -and $d.installation.pair -eq 'exact') 'The installed pair differs from the candidate.'
+    }
+    Need-Pass $v
+    Air '1.5-status' @('service','status') $empty {
+        param($d) Require ($d.service.state -eq 'running') 'The service is not running.'
+    } | Out-Null
+    $health = Air '1.5-health' @('service','health') $empty { param($d) Check-Health $d }
+    $inventory = Air '1.5-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
+    Air '1.6' @('scoring','status') $empty { param($d) Check-Scoring $d $true } | Out-Null
+    Air '1.7-login' @('service','login','status') $empty {
+        param($d) Require ($d.startup.registered -eq $true -or $d.login.registered -eq $true -or $d.registered -eq $true) 'No registered login startup.'
+    } | Out-Null
+    Observe '1.7-processes' 'Get-CimInstance Win32_Process; Invoke-CimMethod GetOwnerSid; Get-ScheduledTask' {
+        $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
+        $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'airksvc.exe' OR Name = 'airk.exe'")
+        $process = @($processes | Where-Object ProcessId -eq $health.data.observation.process_id)
+        Require ($process.Count -eq 1 -and $process[0].ExecutablePath -and (Contains-Path $program $process[0].ExecutablePath)) 'The health process is not the installed service image.'
+        $owner = Invoke-CimMethod -InputObject $process[0] -MethodName GetOwnerSid
+        $serviceProcesses = @($processes | Where-Object { $_.ProcessId -eq $process[0].ProcessId -or $_.Name -eq 'airksvc.exe' -or $_.CommandLine -match 'service-login|managed-serve' })
+        $tasks = @(Get-ScheduledTask | Where-Object { $_.TaskName -match '^airksvc-|^airk-' } | Where-Object {
+            $_.Principal.UserId -in $identity.UserName, $sid, $env:USERNAME
+        })
+        Require ($owner.Sid -eq $sid -and $serviceProcesses.Count -eq 1 -and $tasks.Count -eq 1) 'Service image ownership or AIRK login/process count differs.'
+        @{ processes = $serviceProcesses | Select-Object Name, ProcessId, ParentProcessId, ExecutablePath; owner_sid = $owner.Sid; tasks = $tasks | Select-Object TaskName,TaskPath,State }
+    } | Out-Null
+}
+
+function No-Project {
+    foreach ($topic in '', 'cli', 'overview') {
+        $cmd = @('help')
+        if ($topic) { $cmd += $topic }
+        $label = if ($topic) { $topic } else { 'topics' }
+        Air "2.1-$label" $cmd $empty {
+            param($d) Require ($d.topics -or $d.matches -or $d.text -or $d.topic -or $d.guide) 'Help has no topic catalog or guide.'
+        } | Out-Null
+    }
+    Air '2.2-library' @('library','list') $empty {
+        param($d) Require ($d.page -and @($d.page.items).Count -eq 0) 'Expected an empty index catalog.'
+    } | Out-Null
+    Air '2.2-projects' @('projects') $empty {
+        param($d) Require ($d.Contains('projects') -and @($d.projects).Count -eq 0) 'Expected no registered projects.'
+    } | Out-Null
+    Air '2.2-settings' @('settings','show') | Out-Null
+    Air '2.3-url' @('admin','url','--page','overview') $empty {
+        param($d) Require ($d.url -match '^http://127\.0\.0\.1:[1-9][0-9]*/admin/spaces/service/manage/overview$') 'Expected the service Admin bookmark.'
+    } | Out-Null
+    Run-Native '2.3-open' $cli @('open','--page','overview') $empty | Out-Null
+    Operator '2.3-signed-in' 'Verify Overview opened in a signed-in Admin browser session.' | Out-Null
+    Run-Native '2.4' $cli @('find',$cases.symbols[1].name,'--output','json') $empty {
+        param($s) Refusal $s '(scope|project|index).*(required|unavailable|not_found|unindexed)|catalog_scope|scoped_read_unavailable'
+    } | Out-Null
+}
+
+function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review) {
+    $command = @('library','setup','--name',$Name,'--root',$Root)
+    $draft = Air "$Id-draft" $command $empty {
+        param($d)
+        $request = $d.draft.request
+        $draftRoot = [string]$request.registration.root
+        $data = [string]$request.registration.data_root
+        Require ($draftRoot.TrimEnd('\','/') -ieq $Root.TrimEnd('\','/') -and [IO.Path]::IsPathFullyQualified($data) -and $request.setup_watch -eq $true) 'The draft must disclose the exact root, separate data location and enabled watch.'
+        Require (!(Contains-Path $Root $data) -and !(Contains-Path $data $Root) -and !(Contains-Path $repo $data) -and !(Contains-Path $data $repo)) 'The draft data directory overlaps a source root.'
+        Assert-AirkOutputPathObservation -Path $data -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
+    }
+    Need-Pass $draft
+    if ($Review -and $Interactive -and !$WhatIf) {
+        Write-Host $draft.stdout
+        Require ((Read-Host 'Type APPLY after reviewing the index setup draft') -ceq 'APPLY') 'The draft was not approved.'
+    }
+    $answer = Air "$Id-apply" ($command + '--apply') $empty {
+        param($d)
+        Require ($d.receipt.stage -eq 'ready' -and $d.receipt.index_id -and $d.receipt.request.name -eq $Name) 'Setup did not report a ready catalog entry.'
+    }
+    Need-Pass $answer
+    $answer
+}
+
+function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [int]$MinimumFiles) {
+    $check = {
+        param($d)
+        Require ($d.discovery_readiness.state -ne 'failed' -and !$d.discovery_readiness.failure -and
+            $d.semantic_readiness.state -notin 'failed','unavailable','disabled' -and !$d.semantic_readiness.failure) 'An indexing readiness state reports failure or unavailable semantic search.'
+    }
+    $statusArgs = @('index','status','--output','json')
+    if ($WhatIf) {
+        Run-Native "$Id-poll" $cli $statusArgs $Root | Out-Null
+        Air "$Id-progress" @('progress') $Root | Out-Null
+        Write-Host "Repeat successful observations only, every $PollSeconds seconds up to $ReadinessSeconds seconds."
+        return
+    }
+    $lexical = $null
+    $semantic = $null
+    $sample = 0
+    $status = $null
+    while ($Clock.Elapsed.TotalSeconds -lt $ReadinessSeconds) {
+        $sample++
+        $remaining = [Math]::Max(1, [Math]::Min(120, [int][Math]::Floor($ReadinessSeconds - $Clock.Elapsed.TotalSeconds)))
+        $status = Air ('{0}-poll-{1:D4}' -f $Id,$sample) @('index','status') $Root $check $remaining
+        if ($status.verdict -ne 'PASS') { break }
+        if ($null -eq $lexical -and $status.data.publication -and $status.data.files -gt 0) {
+            $lexical = $Clock.ElapsedMilliseconds
+        }
+        if ($status.data.semantic_readiness.state -eq 'ready' -and $status.data.discovery_readiness.state -eq 'ready') {
+            $semantic = $Clock.ElapsedMilliseconds
+            break
+        }
+        $remainMs = [int][Math]::Max(0, 1000 * $ReadinessSeconds - $Clock.ElapsedMilliseconds)
+        Start-Sleep -Milliseconds ([Math]::Min(1000 * $PollSeconds, $remainMs))
+    }
+    $progress = Air "$Id-progress" @('progress') $Root
+    $measurement = [ordered]@{
+        lexical_observed_ms = $lexical; full_observed_ms = $semantic; polls = $sample
+        indexed_files = $status.data.files; expected_minimum = $MinimumFiles
+        discovery = $status.data.discovery_readiness; semantic = $status.data.semantic_readiness
+    }
+    Save-Text (Join-Path $receipt "$Id-readiness.json") (ConvertTo-Json $measurement -Depth 30)
+    $ready = Observe "$Id-ready" 'Evaluate the captured status and progress samples' {
+        Require ($null -ne $lexical -and $null -ne $semantic -and $semantic -le 1000 * $ReadinessSeconds) "Index did not reach lexical and full semantic readiness within $ReadinessSeconds seconds."
+        Require ($status.data.files -ge $MinimumFiles -and $status.data.files -eq $status.data.discovery_readiness.committed_artifacts) 'Published file count disagrees with scan accounting or the minimum source census.'
+        Require ($progress.verdict -eq 'PASS' -and !$progress.data.pending_job -and @($progress.data.queued_jobs).Count -eq 0 -and $progress.data.project_paused -eq $false) 'Index progress shows pending work, pause or a failed observation.'
+        $measurement
+    }
+    Need-Pass $ready
+}
+
+function Index-Munarium {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Set-Up-Index '3.1' 'munarium' $repo -Review | Out-Null
+    Run-Native '3.2' $cli @('library','setup','--name','munarium','--root',$repo,'--apply','--output','json') $empty {
+        param($s) Refusal $s '^index_setup_(already_registered|storage_occupied)$'
+    } | Out-Null
+    # Compare the committed scanner count independently with the plan's approximate source census.
+    Wait-Index '3.3' $repo $clock 10000
+    Air '3.3-size' @('service','inventory') $empty {
+        param($d)
+        Check-Inventory $d
+        $data = $d.inventory.locations | Where-Object kind -eq 'data'
+        Require ($data.bytes -gt 0 -and $data.complete -eq $true) 'The inventory did not observe a complete nonzero data size.'
+    } | Out-Null
+    Air '3.4-files' @('files') $repo { param($d) Require ($d.paths.Count -gt 0 -or $d.items.Count -gt 0) 'No indexed paths.' } | Out-Null
+    Air '3.4-map' @('map') $repo | Out-Null
+    foreach ($kind in 'source', 'markdown', 'binary') {
+        $file = $cases.files[$kind]
+        Air "3.4-info-$kind" @('info',$file.path) $repo {
+            param($d)
+            Require ($d.path -eq $file.path -and $d.parse_status -and $d.extraction_method -and $d.source_bytes -gt 0) "Incomplete file metadata for $($file.path)."
+            if ($file.language) { Require ($d.language -ieq $file.language) "Unexpected language for $($file.path)." }
+            if ($kind -eq 'binary') { Require ($d.indexed_lines -eq 0) 'Binary was reported as source lines.' }
+        } | Out-Null
+    }
+    Observe '3.5-scratch' 'Write a copy of the selected source inside the isolated, unindexed watch-scratch directory' {
+        Make-Directory $watchScratch $temp
+        $original = Join-Path $repo $cases.files.source.path
+        $copy = Join-Path $watchScratch 'matrix_pin.py'
+        Save-Text $copy ([IO.File]::ReadAllText($original) + [Environment]::NewLine + '# Integrated suite scratch copy') $temp
+        @{ source = $original; scratch = $copy }
+    } | Out-Null
+    Air '3.5-watch' @('index','watch','status') $repo {
+        param($d) Require ($d.observation.enabled -eq $true) 'Watching is off.'
+    } | Out-Null
+    Air '3.5-pause' @('index','pause') $repo | Out-Null
+    Air '3.5-paused' @('progress') $repo { param($d) Require ($d.project_paused -eq $true) 'Index did not pause.' } | Out-Null
+    Air '3.5-resume' @('index','resume') $repo | Out-Null
+    Air '3.5-resumed' @('progress') $repo { param($d) Require ($d.project_paused -eq $false) 'Index did not resume.' } | Out-Null
+}
+
+function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check, [int]$Seconds = 120) {
+    $human = Run-Native "$Id-text" $cli $Arguments $repo {
+        param($s)
+        Assert-Exit $s
+        Require (![string]::IsNullOrWhiteSpace($s.stdout)) 'Text mode returned no result.'
+    } $Seconds
+    $machine = Air "$Id-json" $Arguments $repo $Check $Seconds
+    if ($WhatIf) { Write-Host "$Id Compare complete text and JSON result fields."; return }
+    if ($human.verdict -ne 'PASS' -or $machine.verdict -ne 'PASS') {
+        Skip-Step "$Id-fields" 'A read form failed. See the two raw receipts.'
+        return $machine
+    }
+    Run-Native "$Id-fields" 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),
+        'text',(Join-Path $receipt "$Id-text.stdout.txt"),(Join-Path $receipt "$Id-json.stdout.txt")) $empty | Out-Null
+    $machine
+}
+
+function Require-Search($Body, [bool]$Empty) {
+    Require ($Body.Contains('hits') -and $Body.publication.revision) 'Missing hit array or publication revision.'
+    if ($Empty) { Require (@($Body.hits).Count -eq 0) 'The nonsense query returned hits.'; return }
+    Require (@($Body.hits).Count -gt 0) 'Expected search hits.'
+    foreach ($hit in $Body.hits) {
+        Require ($hit.citation.path -and $hit.citation.start_line -ge 1 -and $hit.citation.end_line -ge $hit.citation.start_line) 'A hit has no file and line citation.'
+    }
+    $verified = $Body.source_verification
+    Require ($verified.status -eq 'verified' -and @($verified.sources).Count -gt 0 -and
+        @($verified.sources | Where-Object state -ne 'matched').Count -eq 0) 'Saved-source verification did not report matched sources.'
+}
+
+function Search-Cases([string]$Id, [string]$Scoring = '') {
+    $scored = 0
+    foreach ($query in $cases.search) {
+        $arguments = @('search', $query.query, '--limit', '8')
+        if ($query.id -eq 'nonsense') { $arguments += @('--mode','lexical') }
+        $label = "$Id-$($query.id)"
+        $result = Comparable-Read $label $arguments {
+            param($d)
+            Require-Search $d ($query.id -eq 'nonsense')
+            if ($query.path -and $query.id -in 'identifier','config','markdown') {
+                Require (@($d.hits | Where-Object { $_.citation.path -eq $query.path }).Count -gt 0) "Expected cited source $($query.path)."
+            }
+        } $SearchDeadlineSeconds
+        if (!$WhatIf -and $Scoring -and $result.verdict -eq 'PASS') {
+            $observation = Observe "$label-order" 'Inspect scoring metadata in JSON and the Scored order line in text stderr' {
+                $envelope = Read-Json $result.stdout
+                $order = if ($envelope._meta) { $envelope._meta['airk.workbench.search-scoring/1'] }
+                $text = [IO.File]::ReadAllText((Join-Path $receipt "$label-text.stderr.txt"))
+                if ($Scoring -eq 'off') {
+                    Require (!$order -and $text -notmatch 'Scored order') 'Disabled scoring produced scored ordering.'
+                } elseif ($query.id -ne 'nonsense') {
+                    Require ($order.state -eq 'scored' -and $order.availability -eq 'verified' -and
+                        @($order.scored).Count -gt 0 -and $text -match 'Scored order.*Original positions') 'Scoring did not disclose the original positions.'
+                }
+                $order
+            }
+            if ($observation.verdict -eq 'PASS' -and $observation.data.state -eq 'scored') {
+                $ranks = @($observation.data.scored | ForEach-Object { [int]$_.ordinary_rank })
+                if (($ranks -join ',') -ne (($ranks | Sort-Object) -join ',')) { $scored++ }
+            }
+        }
+    }
+    if ($Scoring -eq 'on') {
+        Observe "$Id-reordered" 'Check that at least one comparable hit list changed order' {
+            Require ($scored -gt 0) 'No scored result changed its ordinary order.'
+            @{ reordered_queries = $scored }
+        } | Out-Null
+    }
+}
+
+function Review-IndexSet {
+    Observe '4.7-fixture' 'Create a uniquely owned airk-smoke folder and one invented Markdown file under %TEMP%' {
+        Make-Directory $smoke $temp
+        Save-Text (Join-Path $smoke 'smoke.md') "# pin_matrix_root integration fixture$([Environment]::NewLine)Synthetic test evidence for pin_matrix_root." $temp
+        @{ root = $smoke }
+    } | Out-Null
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Set-Up-Index '4.7-setup' 'airk-smoke' $smoke | Out-Null
+    Wait-Index '4.7-smoke' $smoke $clock 1
+    $list = Air '4.7-index-ids' @('library','list','--all')
+    Need-Pass $list
+    $ids = @('<munarium index ID>', '<airk-smoke index ID>')
+    if (!$WhatIf) {
+        $ids = @($list.data.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.name -in 'munarium','airk-smoke' } | ForEach-Object { $_.value.id })
+        Require ($ids.Count -eq 2 -and @($ids | Where-Object { $_ -match '^idx_[a-f0-9]{32}$' }).Count -eq 2) 'Could not resolve both IDs from the index catalog.'
+    }
+    $setArgs = @('library','set-create','--name','integrated-suite','--index',$ids[0],'--index',$ids[1])
+    Need-Pass (Air '4.7-set-review' $setArgs)
+    Need-Pass (Air '4.7-set-apply' ($setArgs + '--yes'))
+    Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set','integrated-suite','--mode','lexical') {
+        param($d)
+        Require ($d.schema -eq 'airk.combined-read/1' -and @($d.members).Count -eq 2 -and
+            $d.coverage -and $d.publication_vector -and @($d.members | Where-Object { !$_.result }).Count -eq 0) 'Combined response lacks both member results, coverage or publication vector.'
+    } | Out-Null
+}
+
+function Read-Parity {
+    if (!$AdminDebugPort -and !$WhatIf) {
+        Skip-Step '4.8' 'Pass -AdminDebugPort for the signed-in Edge CDP window described in the README.'
+        return
+    }
+    $base = Air '4.8-bookmark' @('admin','url','--page','overview')
+    Need-Pass $base
+    $inventory = Air '4.8-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
+    Need-Pass $inventory
+    $origin = if ($WhatIf) { 'http://127.0.0.1:<AIRK port>' } else { ([uri]$base.data.url).GetLeftPart('Authority') }
+    $control = if ($WhatIf) { '<installed state directory>' } else { ($inventory.data.inventory.locations | Where-Object kind -eq 'state').path }
+    $port = if ($AdminDebugPort) { [string]$AdminDebugPort } else { '<Edge debugging port>' }
+    $admin = Run-Native '4.8-i3' 'node' @((Join-Path $PSScriptRoot 'edge-admin.mjs'),'parity',$origin,$port) $empty
+    Need-Pass $admin
+    $endpointHealth = Air '4.8-health' @('service','health') $empty { param($d) Check-Health $d }
+    Need-Pass $endpointHealth
+    $params = [ordered]@{ query = $cases.symbols[1].name; response_mode = 'full' }
+    $arguments = ConvertTo-Json $params -Compress
+    Run-Native '4.8-cli' $cli @('tools','call','airk_find_code','--index','munarium','--args',$arguments,'--output','json') $repo | Out-Null
+    Run-Native '4.8-mcp-and-compare' 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),'parity',
+        $control,(Join-Path $receipt '4.8-health.stdout.txt'),(Join-Path $receipt '4.8-cli.stdout.txt'),
+        (Join-Path $receipt '4.8-i3.stdout.txt')) $empty | Out-Null
+}
+
+
+function Read-Munarium {
+    Search-Cases '4.1'
+    foreach ($symbol in $cases.symbols) {
+        $definitionPath = if ($symbol.path) { $symbol.path } else { $cases.files.source.path }
+        Comparable-Read "4.2-find-$($symbol.id)" @('find',$symbol.name,'--detail') {
+            param($d)
+            $first = @($d.results)[0]
+            Require ($first.role -and $first.kind -eq 'definition' -and $first.path -eq $definitionPath -and
+                $first.range.start -gt 0 -and $first.range.end -ge $first.range.start) "Expected a definition and source range for $($symbol.name)."
+        } | Out-Null
+    }
+    $name = $cases.symbols[1].name
+    Comparable-Read '4.2-related' @('related',$name,'--detail') {
+        param($d) Require ($d.target -or $d.items -or $d.suggestions -or $d.links) 'No related evidence.'
+    } | Out-Null
+    Comparable-Read '4.2-refs' @('refs',$name) {
+        param($d) Require ($d.evidence.hits -or $d.hits) 'Expected at least one observed use.'
+    } | Out-Null
+    Comparable-Read '4.2-symbol' @('symbol',$name) {
+        param($d) Require ($d.symbols -or $d.items) 'Expected at least one symbol definition.'
+    } | Out-Null
+    $source = $cases.files.source
+    $markdown = $cases.files.markdown
+    Comparable-Read '4.3-read' @('read','--start-line',"$($source.start)",'--end-line',"$($source.end)",$source.path) {
+        param($d)
+        $lines = [IO.File]::ReadAllLines((Join-Path $repo $source.path))
+        $expected = $lines[($source.start - 1)..($source.end - 1)] -join [char]10
+        $first = @($d.hits)[0]
+        Require ($first.citation.path -eq $source.path -and $first.citation.start_line -eq $source.start -and
+            $first.citation.end_line -eq $source.end -and $d.publication.revision) 'Read returned the wrong citation.'
+        Require (($first.text -replace '\r\n', [char]10).TrimEnd([char]10) -ceq $expected) 'Indexed lines differ from disk.'
+    } | Out-Null
+    Comparable-Read '4.3-markdown' @('read-document',$markdown.path,'--phrase',$markdown.phrase) {
+        param($d)
+        Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($markdown.phrase) -and
+            (ConvertTo-Json $d -Depth 100 -Compress).Contains($markdown.path)) 'The document reply lacks the expected phrase and path.'
+    } | Out-Null
+    $office = if (!$WhatIf) {
+        Get-ChildItem -LiteralPath $repo -File -Recurse -Include '*.pdf','*.docx','*.xlsx','*.pptx' |
+            Where-Object { $_.FullName -notmatch '[\\/](\.git|target|node_modules)[\\/]' } | Select-Object -First 1
+    }
+    if ($office) {
+        $relative = [IO.Path]::GetRelativePath($repo,$office.FullName).Replace('\','/')
+        Comparable-Read '4.3-office' @('read-document',$relative) {
+            param($d) Require ((ConvertTo-Json $d -Depth 100 -Compress).Contains($relative)) 'The Office/PDF reply lacks its original file location.'
+        } | Out-Null
+    } else { Skip-Step '4.3-office' 'No Office or PDF source found in the run input.' 'airk read-document <Office or PDF file>' }
+    Comparable-Read '4.3-outline' @('outline',$source.path) { param($d) Require ($d.symbols -or $d.items -or $d.outline) 'No source outline.' } | Out-Null
+    $checks = @(
+        @('imports',$source.path),
+        @('facts',$markdown.path),
+        @('code-facts','--path',$source.path),
+        @('relationships',$name)
+    )
+    foreach ($arguments in $checks) {
+        Comparable-Read "4.4-$($arguments[0])" $arguments {
+            param($d) Require ($d.Count -gt 0 -and !$d.error) 'No native evidence body.'
+        } | Out-Null
+    }
+    foreach ($mode in 'lexical','vector','hybrid') {
+        Comparable-Read "4.5-$mode" @('search',$cases.search[0].query,'--mode',$mode,'--limit','8') {
+            param($d)
+            Require-Search $d $false
+            Require ($d.execution.served_mode -eq $mode) "Expected served mode $mode."
+        } $SearchDeadlineSeconds | Out-Null
+    }
+    Comparable-Read '4.5-lexical-and' @('search',("$name " + $cases.search[-1].query),'--mode','lexical') {
+        param($d) Require ($d.execution.served_mode -eq 'lexical' -and @($d.hits).Count -eq 0) 'Lexical search matched a query containing an absent term.'
+    } $SearchDeadlineSeconds | Out-Null
+    $initial = Air '4.6-initial' @('scoring','status')
+    Need-Pass $initial
+    $changed = $false
+    try {
+        Need-Pass (Air '4.6-enable' @('scoring','on') $empty { param($d) Check-Scoring $d $true })
+        $changed = $true
+        Search-Cases '4.6-on' 'on'
+        Need-Pass (Air '4.6-disable' @('scoring','off') $empty { param($d) Check-Scoring $d $false })
+        Search-Cases '4.6-off' 'off'
+    } finally {
+        if ($WhatIf -or ($changed -and $initial.data.search_enabled -eq $true -and ($results | Where-Object { $_.id -eq '4.6-disable' -and $_.verdict -eq 'PASS' }))) {
+            Air '4.6-restore' @('scoring','on') $empty { param($d) Check-Scoring $d $true } | Out-Null
+        }
+    }
+    Review-IndexSet
+    Read-Parity
+}
+
+
+function Service-Lifecycle {
+    Need-Pass (Air '8.1-stop' @('service','stop'))
+    $stopped = Air '8.1-status' @('service','status') $empty {
+        param($d) Require ($d.service.state -eq 'not_running' -and !$d.service.pending_lifecycle) 'The service did not stop cleanly.'
+    }
+    $startedService = Air '8.1-start' @('service','start')
+    Need-Pass $stopped
+    Need-Pass $startedService
+    Need-Pass (Air '8.1-health' @('service','health') $empty { param($d) Check-Health $d })
+    $lookup = Start-Logged '8.2-search' $cli @('search',$cases.search[1].query,'--mode','hybrid','--output','json') $repo
+    $searchClock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        if ($WhatIf -or ($lookup.child -and !$lookup.child.HasExited)) {
+            $restarted = Air '8.2-restart' @('service','restart')
+        } else { Skip-Step '8.2-restart' 'The search exited before the restart could overlap.' }
+    } finally {
+        Complete-Logged $lookup {
+            param($s)
+            if ($s.exit_code -eq 0) {
+                Require (@((Native-Body (Read-Json $s.stdout)).hits).Count -gt 0) 'Search completion had no evidence.'
+            } else { Refusal $s '(interrupt|stop|restart|instance_changed)' }
+        } $SearchDeadlineSeconds | Out-Null
+    }
+    if (!$WhatIf -and (!$restarted -or $restarted.verdict -ne 'PASS')) {
+        Observe '8.2-overlap' 'Check observed process overlap with the restart invocation' {
+            throw "No successful overlapping restart at $($searchClock.ElapsedMilliseconds) ms."
+        } | Out-Null
+    }
+    $before = Air '8.3-before' @('service','health') $empty { param($d) Check-Health $d }
+    $status = Air '8.3-registration' @('service','login','status')
+    $taskName = '<verified AIRK login task>'
+    $taskPath = '\'
+    if (!$WhatIf) {
+        $task = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'airksvc-*' -and $_.Principal.UserId -in $identity.UserName,$sid,$env:USERNAME })
+        if ($task.Count -eq 1 -and $status.verdict -eq 'PASS') { $taskName = $task[0].TaskName; $taskPath = $task[0].TaskPath }
+        else { Skip-Step '8.3' 'A unique current-user AIRK login task could not be established.' }
+    }
+    if ($WhatIf -or $taskName -ne '<verified AIRK login task>') {
+        if (!$Interactive -and !$WhatIf) {
+            Skip-Step '8.3' 'The installed CLI saves an explicit Stop, so observe a real sign-out/sign-in with the operator runbook.'
+        } else {
+            Operator '8.3' "Capture health and task details for $taskPath$taskName. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.observation.instance)." | Out-Null
+        }
+    }
+    Air '8.4-logs' @('service','logs','--limit','32') $empty {
+        param($d)
+        $raw = ConvertTo-Json $d -Depth 100 -Compress
+        Require ($raw.Length -lt 1MB -and $raw -notmatch '(?i)Bearer\s+[a-f0-9]{32,}|AKIA[A-Z0-9]{16}|-----BEGIN .*PRIVATE KEY-----|def pin_matrix_root\(') 'Log output was unbounded or contained a secret/source canary.'
+        Require ($raw -match 'start|stop|restart|lifecycle') 'No lifecycle evidence was found in recent logs.'
+    } | Out-Null
+}
+
+
+function Source-Census([string]$Id) {
+    $list = Run-Native "$Id-paths" 'git' @('--no-optional-locks','ls-files','--cached','--others','--exclude-standard','-z') $repo
+    Need-Pass $list
+    Observe $Id 'Hash every tracked and nonignored source path reported by git ls-files' {
+        $files = [ordered]@{}
+        $names = @($list.stdout -split [char]0 | Where-Object { $_ } | Sort-Object -Unique -CaseSensitive)
+        Require ($names.Count -gt 0) 'The source census is empty.'
+        foreach ($name in $names) {
+            $file = Get-AirkCheckedPath (Join-Path $repo $name) $repo
+            $files[$name] = if ([IO.File]::Exists($file)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash } else { $null }
+        }
+        $json = ConvertTo-Json $files -Depth 2 -Compress
+        @{
+            paths = $files.Count
+            sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($json)))
+        }
+    }
+}
+
+function Uninstall-Tests {
+    $verify = Air '9-installed' @('version') $empty {
+        param($d) Require ($d.version -eq $version -and $d.installation.pair -eq 'exact') 'Uninstall checks require the verified 1.8.217 pair.'
+    }
+    Need-Pass $verify
+    $locations = Air '9-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
+    Need-Pass $locations
+    $before = Air '9-before-indexes' @('library','list','--all')
+    Need-Pass $before
+    $beforeRecords = Air '9-before-records' @('records','list','--index','munarium')
+    Need-Pass $beforeRecords
+    $uninstaller = '<signed registered AIRK uninstaller.exe>'
+    if (!$WhatIf) {
+        $app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1'
+        $program = ($locations.data.inventory.locations | Where-Object kind -eq 'program').path
+        $registered = Get-ItemPropertyValue -LiteralPath $app -Name UninstallString
+        Require ($registered -match '^"([^"]+\\unins[0-9]+\.exe)"$') 'Unexpected uninstall registry command.'
+        $uninstaller = Get-AirkCheckedPath $Matches[1] $program
+        Assert-AirkOutputPathObservation -Path $uninstaller -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
+        $signature = Get-AuthenticodeSignature -LiteralPath $uninstaller
+        Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '(?:^|,\s*)(?:CN|O)=Ioka LLC(?:,|$)') 'The registered uninstaller signature is unverified.'
+    }
+    Skip-Step '9.1-keep' 'by design: installer-managed removal purges with consent; keep-data applies to portable installs'
+    $cliRefusal = Run-Native '9.1-cli-consent' $cli @('service','uninstall','--output','json') $empty {
+        param($s)
+        Assert-Exit $s 2
+        Require ($s.stderr -match 'requires --yes.*confirm removal') 'The CLI did not refuse removal without --yes.'
+    }
+    Need-Pass $cliRefusal
+    $silentFlags = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
+    $refusalLog = Join-Path $receipt '9.1-uninstall-refused.log'
+    if (!$WhatIf) { Assert-AirkOutputPathObservation -Path $refusalLog -Root $checkout -Identity $identity | Out-Null }
+    $refused = Run-Native '9.1-inno-consent' $uninstaller ($silentFlags + "/LOG=$refusalLog") $empty {
+        param($s)
+        Assert-AirkCreatedOutput -Path $refusalLog -Root $checkout -ExpectedSid $sid | Out-Null
+        Require ($s.exit_code -ne 0 -and [IO.File]::ReadAllText($refusalLog).Contains('Pass /ACKNOWLEDGE-RESET=1')) 'Missing the silent uninstall consent refusal.'
+    } 1800
+    Need-Pass $refused
+    $same = Air '9.1-same-install' @('version') $empty {
+        param($d) Require ($d.installation.install_id -eq $verify.data.installation.install_id) 'The unconsented uninstall changed the installation.'
+    }
+    Need-Pass $same
+    $sameIndexes = Air '9.1-same-indexes' @('library','list','--all') $empty {
+        param($d)
+        Require ($d.page.namespace -eq $before.data.page.namespace -and $d.page.revision -eq $before.data.page.revision) 'The unconsented uninstall changed the catalog.'
+    }
+    Need-Pass $sameIndexes
+    $sameRecords = Air '9.1-same-records' @('records','list','--index','munarium') $empty {
+        param($d)
+        $observed = ConvertTo-Json -InputObject $d.result -Depth 100 -Compress
+        $original = ConvertTo-Json -InputObject $beforeRecords.data.result -Depth 100 -Compress
+        Require ($d.Contains('result') -and $observed -ceq $original) 'The unconsented uninstall changed the record list.'
+    }
+    Need-Pass $sameRecords
+    Skip-Step '9.2' 'The keep-data predecessor is inapplicable for an Inno installation. Check fresh reinstall in 9.4.'
+    if (!$AllowDestructive) {
+        Skip-Step '9.3' 'Pass -AllowDestructive to consent to removal of AIRK-owned data, state, cache and logs.'
+        Skip-Step '9.4' 'Depends on the consented purge.'
+        if (!$WhatIf) { return }
+    }
+    $installerCheck = Check-Installer '9-installer'
+    Need-Pass $installerCheck
+    if (!$WhatIf) { Require (!!$approvedInstaller) 'Provide the 1.8.217 signed installer and digest before purge.' }
+    $sourceBefore = Source-Census '9.3-source-before'
+    Need-Pass $sourceBefore
+    $purgeLog = Join-Path $receipt '9.3-uninstall.log'
+    if (!$WhatIf) {
+        Assert-AirkOutputPathObservation -Path $purgeLog -Root $checkout -Identity $identity | Out-Null
+        foreach ($location in $locations.data.inventory.locations) {
+            Require (!(Contains-Path $location.path $repo) -and !(Contains-Path $repo $location.path) -and
+                !(Contains-Path $location.path $receipt) -and !(Contains-Path $location.path $scratch)) 'The proposed purge overlaps protected source or suite output.'
+            Assert-AirkOutputPathObservation -Path $location.path -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
+        }
+    }
+    $purgeArgs = $silentFlags + @('/ACKNOWLEDGE-RESET=1', "/LOG=$purgeLog")
+    if ($Interactive) { $purgeArgs = @("/LOG=$purgeLog") }
+    $removed = Run-Native '9.3-purge' $uninstaller $purgeArgs $empty {
+        param($s)
+        Assert-AirkCreatedOutput -Path $purgeLog -Root $checkout -ExpectedSid $sid | Out-Null
+        Assert-Exit $s
+    } 1800
+    $sourceAfter = Source-Census '9.3-source-after'
+    Need-Pass $sourceAfter
+    $effects = Observe '9.3-effects' 'Verify owned data/state/cache/logs, program binary, installation pointer and registry removal; compare the source census' {
+        Require ($sourceBefore.data.sha256 -eq $sourceAfter.data.sha256 -and $sourceBefore.data.paths -eq $sourceAfter.data.paths) 'The indexed source census changed.'
+        foreach ($location in $locations.data.inventory.locations | Where-Object kind -ne 'program') {
+            Require (!(Test-Path -LiteralPath $location.path)) "Uninstall retained $($location.kind): $($location.path)"
+        }
+        Require (!(Test-Path -LiteralPath $expectedCli) -and !(Test-Path -LiteralPath $app)) 'The program or uninstall registration remains.'
+        $pointer = Join-Path $env:LOCALAPPDATA 'AIRK/install-pointer/current.json'
+        Require (!(Test-Path -LiteralPath $pointer)) 'The installation pointer remains.'
+        @{ source_sha256 = $sourceAfter.data.sha256; checked_locations = $locations.data.inventory.locations }
+    }
+    Need-Pass $removed
+    Need-Pass $effects
+    if (!$WhatIf) {
+        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    }
+    Need-Pass (Run-Native '9.3-path' 'where.exe' @('airk') $empty { param($s) Assert-Exit $s 1 })
+    Install-Candidate '9.4'
+    Need-Pass (Air '9.4-health' @('service','health') $empty { param($d) Check-Health $d })
+    Need-Pass (Air '9.4-empty' @('library','list','--all') $empty {
+        param($d) Require ($d.page -and @($d.page.items).Count -eq 0 -and $d.page.namespace -ne $before.data.page.namespace) 'Reinstall did not publish an empty, fresh catalog.'
+    })
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Set-Up-Index '9.4-index' 'munarium' $repo -Review | Out-Null
+    Wait-Index '9.4-index' $repo $clock 10000
+}
+
+
+function Write-Summary {
+    $finished = [DateTime]::UtcNow
+    $summary = [ordered]@{
+        started_utc = $started.ToString('o'); finished_utc = $finished.ToString('o')
+        selected_sections = $Section; candidate = $version; installer_sha256 = $InstallerSha256
+        identity = $identity | Select-Object UserName, UserSid, OwnerSid, SessionId, InteractiveOwnerSids
+        source_root = $repo; unindexed_cwd = $empty; smoke_root = $smoke
+        elapsed_ms = [int64]($finished - $started).TotalMilliseconds
+        free_space_start = $startSpace; free_space_end = @(Disk-Space); results = @($results.ToArray())
+    }
+    Save-Text (Join-Path $receipt 'summary.json') (ConvertTo-Json $summary -Depth 50)
+    $lines = @(
+        "# AIRK $version integrated suite", '',
+        "Source: $repo", "Started: $($summary.started_utc)", "Finished: $($summary.finished_utc)", '',
+        '| Test | Result | Exit | ms | Reason |', '| --- | --- | ---: | ---: | --- |'
+    )
+    foreach ($result in $results) {
+        $reason = $result.reason -replace '\|', '\|' -replace '[\r\n]+', ' '
+        $lines += "| [$($result.id)]($($result.id).json) | $($result.verdict) | $($result.exit_code) | $($result.elapsed_ms) | $reason |"
+    }
+    Save-Text (Join-Path $receipt 'summary.md') ($lines -join [Environment]::NewLine)
+    Write-Host "Receipts: $receipt"
+}
+
+if ($WhatIf) {
+    Write-Host "Dry run for AIRK $version. No process launch or file creation."
+} else {
+    . (Join-Path $checkout 'scripts/dev/assert-human-execution.ps1')
+    $identity = Assert-AirkHumanExecution $sid
+    Require (!$BeforeInstall -or ($Section.Count -eq 1 -and $Section[0] -eq 1)) '-BeforeInstall requires -Section 1.'
+    if ($Section | Where-Object { $_ -in 3, 4, 8, 9 }) {
+        Require ([IO.Directory]::Exists($repo)) "Source repository does not exist: $repo"
+        Get-AirkCheckedPath $repo $repo | Out-Null
+    }
+    $privateRoot = Join-Path $checkout 'temp/integrated-suite'
+    Require ((Contains-Path $privateRoot $receipt) -and $receipt -ine $privateRoot -and
+        !(Contains-Path $repo $receipt) -and !(Contains-Path $repo $scratch)) 'Use a new receipt directory under checkout temp/integrated-suite, outside the source tree.'
+    Require (!(Test-Path -LiteralPath $receipt) -and !(Test-Path -LiteralPath $scratch)) 'Receipt and scratch roots must be fresh.'
+    Make-Directory $receipt $checkout
+    Make-Directory $empty $temp
+    $startSpace = @(Disk-Space)
+}
+try {
+    if (1 -in $Section) {
+        if ($BeforeInstall) {
+            $cli = Resolve-Airk
+            Check-StartState $true
+            Check-Installer | Out-Null
+        } else {
+            $canInstall = $WhatIf -or ($InstallerPath -and $InstallerSha256 -and !$VerifyInstalledOnly)
+            if ($canInstall -and !$VerifyInstalledOnly) {
+                if ($WhatIf -or (Test-Path -LiteralPath $expectedCli)) {
+                    $cli = Resolve-Airk
+                    Check-StartState $true
+                } else { Skip-Step '1.1-install' 'No default pre-existing CLI; capture any predecessor in the separate pre-install run.' }
+                $installerCheck = Check-Installer
+                Need-Pass $installerCheck
+                Install-Candidate '1.3'
+            } else {
+                Skip-Step '1.1-preinstall' 'Use the separate -BeforeInstall run before replacement.'
+                Check-Installer | Out-Null
+                Skip-Step '1.3' 'Setup was performed separately or installer inputs were omitted.'
+                $cli = Resolve-Airk
+            }
+            Check-Installed
+        }
+    }
+    if (!$BeforeInstall -and (2 -in $Section -or 3 -in $Section -or 4 -in $Section -or 8 -in $Section -or 9 -in $Section)) {
+        $cli = Resolve-Airk
+        if (1 -notin $Section) {
+            Need-Pass (Air 'installed-version' @('version') $empty {
+                param($d) Require ($d.version -eq $version -and $d.installation.pair -eq 'exact') 'The selected sections require installed AIRK 1.8.217.'
+            })
+        }
+        if (2 -in $Section) { No-Project }
+        if (3 -in $Section) { Index-Munarium }
+        if (4 -in $Section) { Read-Munarium }
+        if (8 -in $Section) { Service-Lifecycle }
+        if (9 -in $Section) { Uninstall-Tests }
+    }
+} catch {
+    if ($WhatIf) { throw }
+    $failureReason = $_.Exception.Message
+    Observe 'suite-blocked' 'Check the required dependency for the remaining selected actions' {
+        throw $failureReason
+    } | Out-Null
+} finally {
+    if (!$WhatIf) { Write-Summary }
+}
+if ($results | Where-Object verdict -eq 'FAIL') { exit 1 }
