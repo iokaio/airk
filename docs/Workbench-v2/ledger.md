@@ -5758,3 +5758,21 @@ permission_resolved event carrying choice_id decodes instead of being refused.
 
 Disk: C: had 1,323,015,008,256 free bytes with this target at 5,993,486,805
 bytes; the incremental cache is removed after the commit.
+## 6 December 2026 · Decision 82 multi-index transfer proposal
+
+The [portable v3 proposal](record-transfer-v3-proposal.md) records the proposed
+bundle and archive contracts, source and destination scope checks, replay
+and compatibility for coordinator approval. Source, fixtures and runtime
+checks are pending approval. The worker branch is `prep/record-transfer`
+at base `50cb6ef9e449afe0078085a91b7a3542482b810f` before the proposal.
+Decisions 57, 58, 63 and 69 were reviewed with decision 82 at `60e0608c4`.
+
+The active Windows user, shell and Orca default owner matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The checkout audit covered 6,005 files and directories. Before checkout
+C: had 1,338,019,983,360 bytes free and D: had 1,954,188,840,960. The
+checkout allowance was 1 GiB above each decision 39 floor. The proposal
+created no Cargo target, made no paid calls and used no installed AIRK.
+AIRK MCP was unavailable. The proposal-only repository check
+(`pwsh -NoProfile -File scripts/check-repo.ps1`, 54.60 seconds) passed
+for 5,176 public files. It supplies no runtime evidence.
