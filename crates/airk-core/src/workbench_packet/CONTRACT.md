@@ -129,7 +129,8 @@ The native feedback form uses the same text rules on bounded issue fields,
 selected diagnostics and final issue text. The text-only entry takes no indexed
 origin. The shared agent diagnostic screen masks credential values in
 diagnostics and prompt labels. It keeps the surrounding guidance and ordinary
-links, and masks URL userinfo and credential-bearing query values. Evidence keeps the filename rule, all three input fields and rule precedence.
+links, and masks URL userinfo, credential-bearing query values, complete
+credential headers, and recognized standalone credential values. Evidence keeps the filename rule, all three input fields and rule precedence.
 This bounded heuristic may remove public examples, sample filenames and
 identifiers. It can miss unrecognized, encoded or fragmented secrets.
 The local preview names the rule and allows the person to inspect and

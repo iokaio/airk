@@ -123,18 +123,17 @@ pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
             continue;
         }
         if let Some(key) = diagnostic_assignment(&lower[..at]) {
-            let after = at + delimiter.len();
-            let tail = lower[after..].trim_start();
-            let offset = lower.len() - tail.len();
-            let value_at = if key == "authorization" {
-                tail.split_once(char::is_whitespace)
-                    .filter(|(scheme, _)| matches!(*scheme, "bearer" | "basic"))
-                    .map_or(offset, |(_, value)| lower.len() - value.len())
-            } else {
-                offset
-            };
-            let is_cookie = matches!(key, "cookie" | "cookies" | "set-cookie" | "setcookie");
-            ranges.extend(value_range(&text, value_at, is_cookie));
+            let header = matches!(
+                key,
+                "authorization"
+                    | "proxy-authorization"
+                    | "cookie"
+                    | "cookies"
+                    | "set-cookie"
+                    | "setcookie"
+                    | "x-api-key"
+            ) || key.ends_with("-authorization");
+            ranges.extend(value_range(&text, at + delimiter.len(), header));
         }
     }
     for url in urls {
@@ -163,7 +162,7 @@ pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn value_range(text: &str, from: usize, is_cookie: bool) -> Option<Range<usize>> {
+fn value_range(text: &str, from: usize, header: bool) -> Option<Range<usize>> {
     let value = text[from..].trim_start();
     let start = text.len() - value.len();
     let first = value.chars().next()?;
@@ -177,10 +176,12 @@ fn value_range(text: &str, from: usize, is_cookie: bool) -> Option<Range<usize>>
         }
         return (value.len() > 1).then_some(start + 1..text.len());
     }
-    if value.starts_with(REDACTED) {
-        return None;
-    }
-    let size = if matches!(first, '{' | '[') {
+    let marker_len = if value.starts_with(REDACTED) {
+        REDACTED.len()
+    } else {
+        0
+    };
+    let size = if marker_len == 0 && matches!(first, '{' | '[') {
         let mut json =
             serde_json::Deserializer::from_str(value).into_iter::<serde::de::IgnoredAny>();
         if json.next().is_some_and(|item| item.is_ok()) {
@@ -188,17 +189,45 @@ fn value_range(text: &str, from: usize, is_cookie: bool) -> Option<Range<usize>>
         } else {
             value.find(['\n', '\r']).unwrap_or(value.len())
         }
-    } else if is_cookie {
-        value.find([',', '\n', '\r']).unwrap_or(value.len())
+    } else if header {
+        header_value_end(value)
     } else {
-        value
-            .find(|c: char| {
-                c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '}' | '!' | '"' | '\'')
-            })
-            .unwrap_or(value.len())
+        value[marker_len..]
+            .find([',', ';', '\n', '\r', ')', ']', '}', '!'])
+            .map_or(value.len(), |end| marker_len + end)
     };
-    let size = value[..size].trim_end_matches(['.', ' ']).len();
+    let size = value[..size]
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .len();
     (size > 0).then_some(start..start + size)
+}
+
+// Header payloads can contain comma-separated credentials, including quoted
+// Digest parameters. Only a line boundary or a separate prose clause ends one.
+fn header_value_end(value: &str) -> usize {
+    let line = value
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let mut quoted = false;
+    let mut escaped = false;
+    for (at, c) in line.char_indices() {
+        if c == '"' && !escaped {
+            quoted = !quoted;
+        }
+        if c == ',' && !quoted {
+            let next = line[at + 1..].trim_start();
+            if ["then ", "and then ", "please "]
+                .iter()
+                .any(|prefix| next.starts_with(prefix))
+            {
+                return at;
+            }
+        }
+        escaped = quoted && c == '\\' && !escaped;
+    }
+    line.len()
 }
 
 fn url_credentials(url: &str, offset: usize, ranges: &mut Vec<Range<usize>>) {
@@ -256,6 +285,56 @@ fn url_credential_key(key: &str) -> bool {
 }
 
 fn recognizable_credentials(text: &str, lower: &str, ranges: &mut Vec<Range<usize>>) {
+    for marker in [
+        "access token ",
+        "refresh token ",
+        "session token ",
+        "api key ",
+        "password ",
+    ] {
+        for (at, _) in lower.match_indices(marker) {
+            let start = at + marker.len();
+            let tail = lower[start..].trim_start();
+            let value_at = tail
+                .strip_prefix("is ")
+                .map_or(start, |value| lower.len() - value.len());
+            if (at == 0 || !identifier(lower.as_bytes()[at - 1]))
+                && let Some(range) = value_range(text, value_at, false)
+            {
+                let first = lower[range.clone()]
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                    .next()
+                    .unwrap_or_default();
+                if !matches!(
+                    first,
+                    "manager"
+                        | "reset"
+                        | "policy"
+                        | "field"
+                        | "required"
+                        | "expired"
+                        | "invalid"
+                        | "missing"
+                        | "in"
+                        | "from"
+                        | "to"
+                        | "for"
+                        | "is"
+                ) {
+                    ranges.push(range);
+                }
+            }
+        }
+    }
+    static OPAQUE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"[A-Za-z0-9_-]{40,}").expect("opaque identifier pattern")
+    });
+    for token in OPAQUE.find_iter(text) {
+        if token.as_str().bytes().any(|byte| byte.is_ascii_digit()) {
+            ranges.push(token.range());
+        }
+    }
+
     for marker in [
         "device code ",
         "verification code ",

@@ -63,6 +63,58 @@ fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
         ),
         ("token: abc123", "token: [redacted]"),
         (
+            "Use access token abc123, then retry",
+            "Use access token [redacted], then retry",
+        ),
+        (
+            "Use refresh token x, then retry",
+            "Use refresh token [redacted], then retry",
+        ),
+        (
+            "Use session token tiny, then retry",
+            "Use session token [redacted], then retry",
+        ),
+        (
+            "Use api key short, then retry",
+            "Use api key [redacted], then retry",
+        ),
+        (
+            "Use password correct horse, then retry",
+            "Use password [redacted], then retry",
+        ),
+        (
+            "The password is hunter2, then retry",
+            "The password is [redacted], then retry",
+        ),
+        (
+            "Retry after 1234567890abcdefghijklmnopqrstuvwxyzABCD, then close",
+            "Retry after [redacted], then close",
+        ),
+        (
+            "Reference abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN before retry",
+            "Reference abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN before retry",
+        ),
+        (
+            "Authorization: Digest username=u, response=x",
+            "Authorization: [redacted]",
+        ),
+        (
+            r#"Authorization: Digest username="u, then retry", response=x, then retry"#,
+            "Authorization: [redacted], then retry",
+        ),
+        (
+            "Proxy-Authorization: Custom first=x, second=y, then retry",
+            "Proxy-Authorization: [redacted], then retry",
+        ),
+        (
+            "x-api-key: custom multi word value, then retry",
+            "x-api-key: [redacted], then retry",
+        ),
+        (
+            "passphrase: blue horse battery, then retry",
+            "passphrase: [redacted], then retry",
+        ),
+        (
             "Read token: abc123, then retry",
             "Read token: [redacted], then retry",
         ),
@@ -80,7 +132,7 @@ fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
         ),
         (
             "Authorization: Bearer z, then retry",
-            "Authorization: Bearer [redacted], then retry",
+            "Authorization: [redacted], then retry",
         ),
         (
             "Device code ABCD-EFGH, then retry",

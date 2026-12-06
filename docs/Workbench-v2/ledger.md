@@ -5587,3 +5587,25 @@ The 32 GiB seat reservation covered the existing 9,841,966,585 logical bytes
 of target output and this batch. C: had 1,350,669,680,640 free bytes at entry
 and 1,349,743,456,256 at the final test receipt. Incremental compilation was
 off. The rebase remains pending the coordinator's landed Decision 78 head.
+
+### Decision 81 credential headers and standalone values
+
+The last redaction review restored value masking for delimiter-free credential
+phrases and opaque identifiers of at least 40 characters that contain a digit.
+The diagnostic screen also masks complete credential header values, including
+Digest parameters, and multi-word unquoted assignments. Fixed cases preserve
+password-manager guidance and the text after a credential field. The existing
+retained-trail path fence still withholds text containing ordinary URLs. The
+coordinator deferred that display loss for separate follow-up.
+
+Warnings-denied Core Clippy passed in 40.489s. Nextest ran the selected cases
+once and passed all 14, with 1,947 skipped, in 2m 36.191s. The exact commands
+and results are in `target/receipts/decision81-header-and-standalone-redaction.log`.
+Cargo timing receipts were `cargo-timing-20261206T174534567Z-8d0957227dcff5cf.html`
+and `cargo-timing-20261206T174617725Z-8d0957227dcff5cf.html`.
+The repository check passed for 5,173 public files.
+
+The seat reserved 32 GiB, including 9,847,626,427 existing logical target
+bytes. C: had 1,337,217,970,176 bytes free at reservation and
+1,336,347,525,120 bytes free at the last test receipt. Incremental compilation
+was off. The rebase remains pending the coordinator's landed Decision 78 head.
