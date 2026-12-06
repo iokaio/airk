@@ -266,10 +266,15 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   checks the closed uninstall receipt, exact original I4 image, absence of its
   pointer and record, and the original private data, state, cache and logs
   identities. A settled native receipt cannot establish that the outer Inno
-  cleanup finished. Setup verifies that no files remain in the original
-  program folder and refuses if it cannot verify that cleanup. Prepare or
-  complete checks under the installation lock and refuses an answering
-  service at the kept state location.
+  cleanup finished. A keep-data uninstall with an owned program file left
+  behind fails the portable uninstall receipt or the outer Inno uninstall,
+  as applicable. Any remaining program file blocks adoption. An empty owned
+  program directory or root may remain after a settled keep-data uninstall.
+  Cleanup reports the empty tree as a leftover. On the next verified Windows
+  Setup that reuses the retired Inno program location, Prepare clears the
+  empty owned directories before placement and can reuse the empty root.
+  Prepare or complete checks under the installation lock and refuses an
+  answering service at the kept state location.
   The selected roots must match the kept paths. Setup checks the record's state
   contract and uses the store's read-only service registry, catalog and index
   format checks. Unreadable or incompatible formats refuse before admission,
