@@ -763,14 +763,23 @@ fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()>
     for (granting, valid) in [(1, true), (2, false)] {
         let mut resolved = query.resolve_open(&whole, agent_observation())?;
         resolved.project_ids.push(project(1));
-        resolved.members[0].memberships.push(member(granting, 1, ""));
+        resolved.members[0]
+            .memberships
+            .push(member(granting, 1, ""));
         resolved.members[0].scope = resolved.members[0].memberships[0].membership.scope.clone();
-        assert_eq!(resolved.validate().is_ok(), valid, "membership from {granting}");
+        assert_eq!(
+            resolved.validate().is_ok(),
+            valid,
+            "membership from {granting}"
+        );
     }
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
     resolved.project_ids.push(project(1));
     resolved.selection.owner = crate::scoped_reads::SelectionOwnerKind::Window;
-    assert!(resolved.validate().is_err(), "a window member needs a membership");
+    assert!(
+        resolved.validate().is_err(),
+        "a window member needs a membership"
+    );
     Ok(())
 }
 
