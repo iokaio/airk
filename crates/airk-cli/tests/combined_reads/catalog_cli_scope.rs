@@ -229,6 +229,10 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     );
     let parent_api = Path::new(&fixture.registrations[0].root).join("api");
     assert_scoped_passages(&fixture, &parent_api, 0).await?;
+    let feature = parent_api.join("feature");
+    fs::create_dir(&feature)?;
+    // The api/policy.md hit is a sibling of feature inside the covering atom.
+    assert_scoped_passages(&fixture, &feature, 0).await?;
     let parent_private = Path::new(&fixture.registrations[0].root).join("private");
     assert_scope_refusal(&fixture, &parent_private, &[0], "no project membership").await?;
     assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
@@ -373,6 +377,57 @@ async fn assert_scope_refusal(
             let label = format!("\"combined{index}\" ({})", fixture.indexes[index]);
             assert!(message.contains(&label), "{message}");
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_cli_ambiguity_keeps_all_covering_index_names_and_ids() -> Result<()> {
+    let fixture = Fixture::with_indexes(true, 20)?;
+    let folder = &fixture.registrations[0].root;
+    let mut expected = Vec::new();
+    let mut name_chars = 0;
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        let setup = db.unchecked_transaction()?;
+        for (number, index) in fixture.indexes.iter().enumerate() {
+            let name = format!("Fictional index {number:02} {}", "long-label-".repeat(20));
+            assert_eq!(
+                setup.execute(
+                    "UPDATE index_definitions SET name=?1 WHERE id=?2",
+                    params![name, index.to_string()],
+                )?,
+                1
+            );
+            if number != 0 {
+                let source =
+                    SourceRootId::from_identity(Incarnation::from_bytes([100 + number as u8; 16]));
+                setup.execute(
+                    "INSERT INTO index_sources VALUES(?1,?2,?3,0,1)",
+                    params![source.to_string(), index.to_string(), folder],
+                )?;
+            }
+            name_chars += name.chars().count();
+            expected.push(json!({"id": index, "name": name}));
+        }
+        setup.commit()?;
+    }
+    assert!(name_chars > airkctl::contract::MAX_ERROR_MESSAGE_CHARS);
+
+    let _service = fixture.start().await?;
+    for command in PROBE_READS {
+        let args = [&["--root", folder.as_str(), "--output=json"][..], command].concat();
+        let (code, stdout, stderr) = airkctl_full(&fixture, &args).await?;
+        assert_eq!(code, 1, "{command:?}: {stdout}\n{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
+        let error: airkctl::contract::ErrorLine = serde_json::from_str(&stderr)?;
+        error.validate().map_err(anyhow::Error::msg)?;
+        assert_eq!(error.code, SCOPE_UNAVAILABLE);
+        assert!(error.message.contains("--output json"), "{error:?}");
+        assert_eq!(
+            error.native.context("missing ambiguity diagnostic")?,
+            json!({"covering_indexes": expected})
+        );
     }
     Ok(())
 }

@@ -133,12 +133,17 @@ including selections outside the folder. A stale stored default returns the
 native refusal.
 
 Without a stored default, the CLI counts live indexes with an enabled source
-root containing the folder. A unique index gets a revision-fenced window with
-only that index and its memberships that cover the folder. The grant preserves
-the native membership scopes. Zero or several covering indexes, or a unique
-index without a covering membership, returns `scoped_read_unavailable`.
-Ambiguity identifies the competing indexes by name and ID within the error
-message budget and reports any omitted count.
+root containing the folder. For a unique index, the folder selects that index
+and the memberships whose scope covers the folder. A revision-fenced window
+gives the owner CLI the full configured scope of those memberships. A read
+from `api/feature` under an `api` subtree membership can return other files
+under `api`.
+
+Zero or several covering indexes, or a unique index without a covering
+membership, returns `scoped_read_unavailable`. For ambiguity, the CLI error
+line's `native.covering_indexes` diagnostic holds every covering index in
+catalog order as an object with `id` and `name`. If the names and IDs exceed
+the message budget, the message points to `--output json` for the complete list.
 
 MCP workspace reads require a stored default or another explicit scope under
 the native open-read contract. Requiring that selection prevents a client's

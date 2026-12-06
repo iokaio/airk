@@ -45,7 +45,10 @@ requests and replies for review.
 
 The Windows `catalog_cli_reads_use_the_same_default_root` case checks Search
 and Read against an index shared by two sets, a folder covered by two indexes,
-and a folder outside all covering memberships. It applies an explicit
+and a folder outside all covering memberships. A read from `api/feature`
+can reach siblings in the `api` membership. The companion ambiguity case
+checks complete structured identities for 20 covering indexes whose names
+exceed the error message budget. The default-root case applies an explicit
 workspace default to an index outside the covered pair and verifies its
 passages. Two fixture child processes then exercise the full command roster
 from distinct current directories. One has a stored workspace default and

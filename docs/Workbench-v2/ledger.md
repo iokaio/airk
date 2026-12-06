@@ -3198,3 +3198,38 @@ owner. C: had 416,897,601,536 bytes free. The fixture removed its transient
 payloads and the execution tool blocked removal of the empty scratch parent.
 The warm target and validation receipts were retained. Independent security
 review is the next step.
+
+### 5 December 2026 — Implicit scope review follow-up
+
+On `9b388bfee`, the coordinator confirmed that the working folder selects the
+index and its covering memberships. The owner CLI reads the full configured
+scope of those memberships. The fixture now starts Search and Read from
+`api/feature` and requires the `api/policy.md` sibling, while Search excludes
+the matching passages outside `api`. MCP workspace reads still require a
+configured, explicit or stored scope.
+
+The ambiguity refusal uses the existing error line's
+`native.covering_indexes` field to carry every covering index name and ID.
+The human message lists the indexes if they fit and points to the JSON
+diagnostic when they exceed the message budget. The new Windows case verifies
+complete 20-index lists through both Search and Read. The I2 schema comparison
+and error-line decoding and message-budget controls passed.
+
+Windows Rust 1.100.1 reused `temp/cargo-gte-decision76` with incremental
+compilation and six build jobs. Warnings-denied Clippy passed in one
+invocation in 7.820 s. The debug I4 companion built in 10.784 s. Nextest
+0.9.148 used the CI profile and selected six cases across three binaries.
+All six passed and 521 were filtered. Run ID
+`2e6b8d8a-aa54-4caa-a811-4f007f7852ac`. The run took 56.061 s and 97.971 s
+including compilation. Exact commands, Cargo timing paths, source hashes
+and client and service SHA-256 digests are in
+`temp/implicit-scope-review-validation`.
+
+The shell, token default owner and interactive desktop matched `TYAI\tdotn`
+and SID `S-1-5-21-3678370870-3858642417-826968105-1002`. C: had
+414,381,154,304 free bytes before the 20 GiB reservation above the 175 GiB
+floor. When the disposable service and compiler exited, the audit verified
+1,045 touched target entries and one Cargo cache entry. The fixture removed
+its transient payloads and left its scratch empty. C: had 413,423,992,832
+bytes free. The installed service was outside validation. Copilot recheck
+follows.

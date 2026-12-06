@@ -537,25 +537,7 @@ fn implicit_at(control: &Path, selection: &Selection) -> Result<Option<ImplicitS
             return Err(error);
         }
         1 => {}
-        _ => {
-            let mut message = "This folder is covered by several indexes. Pass --index or set an airk scope default.".to_owned();
-            let mut chars = message.chars().count();
-            for (position, covering_index) in covering.iter().enumerate() {
-                let index = &covering_index.index;
-                let item = format!(" \"{}\" ({})", index.name, index.id);
-                chars += item.chars().count();
-                if chars > crate::contract::MAX_ERROR_MESSAGE_CHARS - 64 {
-                    message.push_str(&format!(
-                        " [{} more covering indexes]",
-                        covering.len() - position
-                    ));
-                    break;
-                }
-                message.push_str(&item);
-            }
-            error.message = message;
-            return Err(error);
-        }
+        _ => return Err(ambiguous_folder_scope(&covering)),
     }
     let covering = covering.pop().expect("one covering index");
     let projects = catalog.covering_projects(&covering)?;
@@ -569,6 +551,31 @@ fn implicit_at(control: &Path, selection: &Selection) -> Result<Option<ImplicitS
     Ok(Some(ImplicitScope::Window(
         catalog.grant(vec![covering.index], projects),
     )))
+}
+
+fn ambiguous_folder_scope(covering: &[CoveringIndex]) -> ErrorLine {
+    let mut error = catalog_scope_error();
+    let summary =
+        "This folder is covered by several indexes. Pass --index or set an airk scope default.";
+    let labels = covering
+        .iter()
+        .map(|covering| format!(" \"{}\" ({})", covering.index.name, covering.index.id))
+        .collect::<String>();
+    error.message =
+        if summary.len() + labels.chars().count() <= crate::contract::MAX_ERROR_MESSAGE_CHARS {
+            format!("{summary}{labels}")
+        } else {
+            format!(
+                "{summary} Run with --output json for all {} index names and IDs.",
+                covering.len()
+            )
+        };
+    error.native = Some(serde_json::json!({
+        "covering_indexes": covering.iter().map(|covering| {
+            serde_json::json!({"id": covering.index.id, "name": covering.index.name})
+        }).collect::<Vec<_>>()
+    }));
+    error
 }
 
 fn catalog_clock(control: &Path) -> Result<Option<Catalog<'_>>, ErrorLine> {
