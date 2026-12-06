@@ -1105,6 +1105,26 @@ class ServiceClientTests(unittest.TestCase):
         fixture.control = Path("fictional-control")
         return fixture
 
+    def test_scoped_connection_refusal_observes_resources_without_replaying_the_read(self):
+        fixture = CLIENTS.Fixture.__new__(CLIENTS.Fixture)
+        fixture.compatibility = {"topology": "split_pair"}
+        fixture.control = Path("owned-control")
+        fixture.scopes = {"project": {"index_id": "idx_" + "01" * 16}}
+        body = {"error": {"code": "scoped_connection_unavailable", "query_submitted": False,
+                          "retryable": True, "fresh_brokerage_required": True, "retry_after_ms": 100}}
+        envelope = {"content": [{"type": "text", "text": json.dumps(body)}],
+                    "structuredContent": body, "isError": True}
+        fixture.run = Mock(return_value=subprocess.CompletedProcess([], 1, json.dumps(envelope), ""))
+        resources = {"status": "resources", "observation": {"resident_limit": 1, "resident_workers": 1}}
+        fixture.rpc = Mock(return_value=resources)
+        deadline = 44.0
+        with patch.object(CLIENTS.time, "monotonic", return_value=42.0):
+            with self.assertRaisesRegex(AssertionError, "scoped_connection_unavailable") as failed:
+                fixture.query("project", "tools", "call", "airk_search", "--args", "{}", deadline=deadline)
+        self.assertEqual(failed.exception.__notes__, [f"Native resource observation: {resources}"])
+        fixture.run.assert_called_once()
+        fixture.rpc.assert_called_once_with("resources", deadline=deadline)
+
     def test_metadata_success_retains_the_complete_native_read_and_original_deadline(self):
         fixture, clock = self.metadata_fixture(), [0.0]
         method = {"job": {"id": "accepted-job"}}

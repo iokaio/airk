@@ -1240,7 +1240,18 @@ class Fixture:
             result = self.run(*exact, check=False, timeout=remaining(until, 90))
             assert result.returncode in (0, 1), f"Native read process failed: exit {result.returncode}"
             envelope = json.loads(result.stdout)
-            assert result.returncode == 0 or read_retry_delay(envelope) is not None, "Native read failed without a typed rejection"
+            if result.returncode != 0 and read_retry_delay(envelope) is None:
+                failure = AssertionError(f"Native read failed without a supported typed rejection: {envelope}")
+                structured = envelope.get("structuredContent")
+                error = structured.get("error") if isinstance(structured, dict) else None
+                if isinstance(error, dict) and error.get("code") == "scoped_connection_unavailable":
+                    try:
+                        snapshot = self.rpc("resources", deadline=min(until, time.monotonic() + 3))
+                    except Exception as observation_error:
+                        failure.add_note(f"Native resource observation failed: {observation_error}")
+                    else:
+                        failure.add_note(f"Native resource observation: {snapshot}")
+                raise failure
             return envelope
         envelope, _ = read_envelope(read, deadline, 41 if retry or admission_only else 1, admission_only)
         return tool_value(envelope)
