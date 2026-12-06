@@ -104,6 +104,75 @@ test('browser recipes reject out-of-scope replies and drop a pending result when
   assert.equal(await browser.evaluate(area + '.textContent.includes("Contents from the retired index")'), false);
 });
 
+test('browser Workbench renders indexed passages while their optional outlines are pending', {
+  skip: browserAvailable ? false : 'Edge is unavailable.', timeout: 30_000,
+}, async t => {
+  const path = projectBase + '/workbench/search';
+  const requestedOutline = Promise.withResolvers();
+  const releaseOutline = Promise.withResolvers();
+  const index = indexes[0];
+  const sourcePath = 'src/csv.rs';
+  const server = createServer(async (req, res) => {
+    if (req.url === path) return res.writeHead(200, Object.fromEntries(cspFixture.kinds.shell)).end(shell);
+    if (req.url === '/admin/assets/test.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(javascript);
+    if (req.url === '/admin/assets/test.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end(stylesheet);
+    if (req.method !== 'POST') return res.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const request = JSON.parse(Buffer.concat(chunks).toString());
+    const operation = req.url.split('/').at(-1);
+    const tool = request.method?.tools_call?.tool;
+    let result = respond(operation, request);
+    if (tool === 'airk_search') {
+      const data = result.result.structuredContent;
+      const member = data.members[0].result.structuredContent;
+      member.scope_observation.members[0].source_root_ids = [index.rootId];
+      member.scope_observation.members[0].memberships = [{ project_id: project }];
+      data.members[0].result.content = [{ type: 'text', text: JSON.stringify(member) }];
+      data.ranking = [{ index_id: index.id, result_pointer: '/members/0/result/structuredContent/hits/0',
+        origin: { index_id: index.id, project_ids: [project], source_root_id: index.rootId,
+          source_relative_path: sourcePath, publication_ref: { member: 0 } } }];
+      result.result.content = [{ type: 'text', text: JSON.stringify(data) }];
+    } else if (tool === 'airk_outline') {
+      requestedOutline.resolve(request);
+      await releaseOutline.promise;
+      result = { status: 'tool_result', result: { isError: true,
+        structuredContent: { error: { code: 'verification_deadline_exhausted' } } } };
+    }
+    res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    releaseOutline.resolve();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const browser = await browserHarness();
+  t.after(() => browser.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  await browser.call('Network.setCookie', { name: 'airk_local', value: 'fixture-only', url: origin, path: '/admin', httpOnly: true, sameSite: 'Strict' });
+  await browser.call('Page.navigate', { url: origin + path });
+  await browser.observed('document.querySelector("#wb-query")');
+  const select = (selector, value) => browser.evaluate(`{const input=document.querySelector(${JSON.stringify(selector)});input.value=${JSON.stringify(value)};
+    input.dispatchEvent(new Event("change",{bubbles:true}));}`);
+  await browser.evaluate('document.querySelector(".wk-search-options").open = true');
+  await select('#wb-search-index', index.id);
+  await select('#wb-search-kind', 'passages');
+  await browser.evaluate(`{const input=document.querySelector("#wb-query");input.value=${JSON.stringify(query)};
+    input.dispatchEvent(new Event("input",{bubbles:true}));}`);
+  await browser.evaluate('document.querySelector("#wb-query").form.requestSubmit()');
+
+  const results = 'document.querySelector(\'[aria-labelledby="wb-results"] .wb-citations\')';
+  await browser.observed(results + '?.innerText.includes("src/csv.rs")');
+  const outline = await requestedOutline.promise;
+  assert.deepEqual(outline.selection.index_ids, [index.id]);
+  assert.equal(outline.method.tools_call.arguments.origin_publication, index.publication.token);
+  assert.equal(await browser.evaluate('document.querySelector("#wb-query").form.querySelector("button[type=submit]").disabled'), false);
+  releaseOutline.resolve();
+  await browser.observed('document.body.innerText.includes("Source outline unavailable · src/csv.rs")');
+  assert.match(await browser.evaluate(results + '.innerText'), /src\/csv\.rs/);
+});
+
 test('browser Workbench retains search through explicit indexing, opens the indexed cell, and curates locally', {
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {

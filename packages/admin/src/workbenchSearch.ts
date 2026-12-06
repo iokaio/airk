@@ -353,7 +353,9 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
       return { indexes, read: readEvidence };
     },
 
-    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string, kind: 'code' | 'documents' | 'passages' = 'code', tree?:TreeSearch): Promise<WorkbenchSearchResult> {
+    async search(query: string, workspace: string | undefined, check: CheckCurrent, selectedIndex?: string,
+      kind: 'code' | 'documents' | 'passages' = 'code', tree?: TreeSearch,
+      showPassages?: (snapshot: WorkbenchSearchResult) => void): Promise<WorkbenchSearchResult> {
       if(tree && (tree.index!==selectedIndex || kind!=='passages')) throw Error('Select the tree item again.');
       if (tree?.file && !fileMatchesBranch(tree.file, project.id, tree.index, tree.root)) {
         throw Error('The listed file does not belong to the selected tree item. Refresh the tree.');
@@ -405,11 +407,18 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
           || hit.relative!==tree.file.path || hit.revision!==tree.file.origin.publication.token))){
           throw Error('A passage belongs to a different tree item or publication. Refresh the listing.');
         }
-        // A passage carries its indexed text and citation. Resolve optional names from
-        // the same file publication, once per file and only for this search.
+        result.citations = projected.citations;
+        result.coverage.push(...projected.coverage);
+        result.partial ||= projected.partial;
+        if (result.citations.length === 0) return result;
+
+        // The validated passages are usable while optional same-publication titles load.
+        showPassages?.(result);
         const outlines = new Map<string,SearchCitation[]>();
-        result.titleReads = [];
-        for (const hit of projected.citations) {
+        const titleReads: NativePacket[] = [];
+        const notices = [...result.notices];
+        const citations: SearchCitation[] = [];
+        for (const hit of result.citations) {
           const key = JSON.stringify([selection,hit.indexId,hit.rootId,hit.relative,hit.revision]);
           let facts = outlines.get(key);
           if (!facts) {
@@ -417,23 +426,20 @@ export function browserWorkbenchSearch(project: KnownSpace, port: BrowserPort = 
             try {
               const outline = await read(projectSelection(project,[index.id]),'airk_outline',{
                 path:hit.path,origin_publication:hit.revision,compact:false,limit:100,max_bytes:16384,
-              },check,packet=>result.titleReads!.push(packet));
+              },check,packet=>titleReads.push(packet));
               const names = projectDocuments(outline,[index]);
               facts = names.citations;
-              if (names.partial) result.notices.push('Partial source outline · '+hit.relative);
+              if (names.partial) notices.push('Partial source outline · '+hit.relative);
             } catch {
               check();
               facts = [];
-              result.notices.push('Source outline unavailable · '+hit.relative);
+              notices.push('Source outline unavailable · '+hit.relative);
             }
             outlines.set(key,facts);
           }
-          hit.title = passageTitle(hit,facts);
+          citations.push({ ...hit, title: passageTitle(hit,facts) });
         }
-        result.citations = projected.citations;
-        result.coverage.push(...projected.coverage);
-        result.partial ||= projected.partial;
-        return result;
+        return { ...result, citations, notices, titleReads };
       }
       const input = kind === 'code' ? defaultCodeSearch(query)
         : { tool: 'airk_document_facts', arguments: { name: query, limit: 32, max_bytes: 65536, compact: false } };

@@ -124,6 +124,10 @@ response cannot synthesize or retry an answer. The browser sends the
 request only from an explicit option activation and never auto-approves.
 [Host permission contract](../../../airkctl/src/workbench/CONTRACT.md#turn-and-approval)
 
+### Workbench passage display
+
+The browser displays an admitted passage search response and its coverage when the native result is ready. It reads optional source outlines separately against the same publication. If an outline is unavailable, the browser keeps the passage and reports the outline status. A view, scope, or session change discards a pending outline response. [Decision 69](../../../../docs/Workbench-v2/decisions.md)
+
 ### Browser record disclosure and owner policy under decision 21
 
 Tag selected reads explicitly when their transport admits them. Set the

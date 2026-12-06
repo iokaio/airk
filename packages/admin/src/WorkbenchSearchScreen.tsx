@@ -186,7 +186,13 @@ export function WorkbenchSearchScreen(props: {
     setResult(undefined);
     try {
       setOrdinaryOrder(false);
-      const next = await port.search(requested, workspace, check, within?.index ?? (index || undefined), within ? 'passages' : kind, within ?? undefined);
+      const next = await port.search(requested, workspace, check, within?.index ?? (index || undefined),
+        within ? 'passages' : kind, within ?? undefined, snapshot => {
+          if (current(ticket)) {
+            setResult(snapshot);
+            setBusy(false);
+          }
+        });
       if (current(ticket)) setResult(next);
     } catch (error) {
       if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
