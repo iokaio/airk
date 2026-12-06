@@ -6167,6 +6167,49 @@ bytes free on C:. The exact commands, timings, test output and
 cleanup receipts remain in `temp/record-browse-receipts/`.
 The rebased branch is ready for the coordinator's security recheck.
 
+### 6 December 2026 · Decision 82 private witness projection
+
+Copilot's recheck identified an unfiltered witness array in the shared
+saved-record projector. Source inspection confirmed that single-record
+`read_work` and the exact browser detail path at `f323410b3` already
+used this projector and disclosed private witness IDs. The correction
+covers those existing reads and both record list views. The canonical
+projector now includes only retained ordinary trail targets that the
+presenting scope can read directly. The read owner checks them within
+the record snapshot. Missing, expired, private or out-of-scope targets
+leave no omission entry. The list and detail response bounds use the
+filtered result. Portable v3 transfer has its own admission and its
+retained vectors still pass.
+
+The new Windows integration fixture compares complete CLI, framed I2,
+Win32 console and browser titles-only list responses, plus CLI, I2 and
+exact browser detail. It starts with two records and verifies one
+readable ordinary witness, with dangling and outside-scope links
+omitted. It adds a case witness and refused, completed and multi-index
+MCP witnesses to both records. Both records still fit on the same
+4 KiB page with no continuation, and all captured responses are equal.
+
+Warnings-denied Clippy passed across the four affected owners. Nextest
+run `7c65bea5-e5c6-4777-9cc3-01fa890810f5` passed 93 cases with
+3,063 filtered. The new case stopped while seeding a synthetic excerpt
+whose locator had no line range. The fixture now identifies that
+text as edited. The focused Clippy and Nextest recovery passed
+`d39cc998-048f-49fb-9e04-a6c75148c237`, one case with 106 filtered.
+All 94 distinct native cases passed across the two runs. The three
+serialized Edge Records cases passed once on Edge 158.0.4370.61 and
+Node 24.15.0. The audit verified all three browser jobs closed and
+all profiles were removed. Repository, generated contract drift and
+whitespace checks passed.
+
+The verified Windows human used `record-browse/target`, three Cargo
+jobs, incremental enabled and a 60 GiB reservation. The two
+pre-test attempts and the two test batches removed their incremental
+outputs. The final audit verified 1,280 changed target outputs and
+removed the fixture scratch. C: ended at 1,274,929,745,920 bytes
+free. Commands, timing reports and receipts are under
+`temp/record-browse-receipts/` and `target/cargo-timings/`. The
+candidate is ready for the coordinator's security recheck.
+
 ## 6 December 2026 · Stale airk-core tests on the integration head
 
 Three `airk-core` unit tests failed on the landed integration head

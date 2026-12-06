@@ -15,13 +15,31 @@ use airk_core::{
             TrailBinding, TrailCursorBinding, TrailDisclosure, TrailPage, TrailQuery,
             TrailQueryOutcome, TrailQueryResult, TrailReadGap, TrailReadGapKind, TrailSummary,
             TurnComparison, WorkAccess, WorkCursorBinding, WorkDisclosure, WorkPage, WorkView,
-            has_witnessed_open, project_event, project_i2_trail, project_saved_work,
-            schema_document, trail_status, turn_witnesses,
+            has_witnessed_open, project_event, project_i2_trail,
+            project_saved_work as project_authorized_work, schema_document, trail_status,
+            turn_witnesses,
         },
     },
 };
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+
+fn project_saved_work(
+    request: &ReadWork,
+    disclosure: &WorkDisclosure<'_>,
+    row: Option<&WorkRecord>,
+    now: u64,
+) -> (
+    airk_core::workbench_records::reads::WorkStatus,
+    Option<airk_core::workbench_records::reads::SavedWorkRecord>,
+) {
+    // The retained v1 fixture's output assertion is independently admitted.
+    let visible = "00000000000000000000000000000004".parse().unwrap();
+    project_authorized_work(request, disclosure, row, now, |witness| {
+        Ok(witness.event_id == visible)
+    })
+    .unwrap()
+}
 
 #[test]
 fn browser_saved_work_text_is_pinned_to_the_expanded_record() {

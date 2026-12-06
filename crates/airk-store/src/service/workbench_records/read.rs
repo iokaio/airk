@@ -175,6 +175,17 @@ impl ReadSnapshot<'_> {
         Ok(())
     }
 
+    /// Load a retained witness from its owning index in this snapshot.
+    /// The read owner decides whether its target can be disclosed.
+    pub fn retained_event(
+        &self,
+        index: airk_core::index_catalog::IndexId,
+        id: WorkbenchId,
+    ) -> Result<Option<TrailEvent>> {
+        self.db
+            .map_or(Ok(None), |db| rows::project_event(db, index, id))
+    }
+
     /// Retained rows include expiry metadata for distinguishing expired from
     /// missing. Callers must apply admission and expiry before projection.
     pub fn retained_record(

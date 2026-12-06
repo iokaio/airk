@@ -161,7 +161,8 @@ pub(super) async fn call(
     arguments: Map<String, Value>,
     context: ReadAttemptContext,
 ) -> Result<Value, SelectionRead> {
-    let is_trail = airk_core::tool_names::operation(&tool) == "trail_query";
+    let operation = airk_core::tool_names::operation(&tool);
+    let is_trail = operation == "trail_query";
     if admission.listing.revision != Some(admission.revision) {
         return Err(SelectionRead::Refused("catalog_revision_changed"));
     }
@@ -185,7 +186,7 @@ pub(super) async fn call(
     let list_view = arguments
         .get("view")
         .and_then(Value::as_str)
-        .filter(|_| airk_core::tool_names::operation(&tool) == READ_WORK_TOOL);
+        .filter(|_| operation == READ_WORK_TOOL);
     let (index, list_project) = match list_view {
         Some(view @ ("list" | "project_list")) => {
             let is_project = view == "project_list";
@@ -261,7 +262,7 @@ pub(super) async fn call(
         current: None,
         list_project,
         exact_mcp_session,
-        trail_members: if is_trail {
+        trail_members: if is_trail || operation == READ_WORK_TOOL {
             trail_members(&admission)
         } else {
             Default::default()

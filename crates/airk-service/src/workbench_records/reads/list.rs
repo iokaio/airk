@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Canonical scoped record list and keyset continuation.
 
-use super::{Scope, cursor::Codec};
+use super::{Scope, cursor::Codec, witness_reader};
 use airk_core::{
     identity::Incarnation,
     index_catalog::IndexId,
@@ -146,6 +146,7 @@ pub(super) fn query(
             })
             .transpose()
     };
+    let mut witness_is_readable = witness_reader(snapshot, scope, live);
     let mut stopped = false;
     let mut refusal = None;
     let count =
@@ -192,7 +193,9 @@ pub(super) fn query(
                         position = next;
                         return Ok(true);
                     }
-                    let mut record = project_admitted_work(&row, access);
+                    let mut record = project_admitted_work(&row, access, |reference| {
+                        witness_is_readable(row.index_id, reference)
+                    })?;
                     if !members[&row.index_id].whole_index {
                         filter_references(
                             snapshot,

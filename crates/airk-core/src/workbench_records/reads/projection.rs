@@ -3,13 +3,14 @@
 
 use super::super::{
     Action, Capture, GapKind, Observation, RecordBody, RecordReference, SourceLocator, Status,
-    TrailEvent, WorkRecord, WorkbenchId,
+    TrailEvent, WitnessReference, WorkRecord, WorkbenchId,
 };
 use super::{
     CitationRelation, ReadWork, SavedWorkBody, SavedWorkRecord, SavedWorkText, WorkAccess,
     WorkCitation, WorkDisclosureLevel,
 };
 use crate::index_catalog::{IndexId, SourceRootId};
+use anyhow::Result;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -242,16 +243,17 @@ pub fn project_saved_work(
     disclosure: &WorkDisclosure<'_>,
     retained: Option<&WorkRecord>,
     now_ms: u64,
-) -> (WorkStatus, Option<SavedWorkRecord>) {
+    witness_is_readable: impl FnMut(&WitnessReference) -> Result<bool>,
+) -> Result<(WorkStatus, Option<SavedWorkRecord>)> {
     let Some(access) = disclosure.access else {
-        return (WorkStatus::NotFound, None);
+        return Ok((WorkStatus::NotFound, None));
     };
     if let WorkAccess::BrowserDetail { reference } = access
         && (request.reference != reference
             || request.view != Some(crate::workbench_records::reads::WorkView::Detail)
             || request.cursor.is_some())
     {
-        return (WorkStatus::NotFound, None);
+        return Ok((WorkStatus::NotFound, None));
     }
     let Some(row) = retained.filter(|row| {
         row.index_id == disclosure.index
@@ -259,17 +261,31 @@ pub fn project_saved_work(
             && row.body.class() == request.reference.class.into()
             && record_in_scope(row, disclosure)
     }) else {
-        return (WorkStatus::NotFound, None);
+        return Ok((WorkStatus::NotFound, None));
     };
     if row.retention.expired_at(now_ms) {
-        return (WorkStatus::Expired, None);
+        return Ok((WorkStatus::Expired, None));
     }
-    (WorkStatus::Found, Some(project_admitted_work(row, access)))
+    let record = project_admitted_work(row, access, witness_is_readable)?;
+    Ok((WorkStatus::Found, Some(record)))
 }
 
-/// Projects a saved snapshot after the caller has checked every locator.
-pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkRecord {
+/// Projects an admitted snapshot. The read owner establishes which retained
+/// trail targets are independently readable before their IDs reach full text.
+pub fn project_admitted_work(
+    row: &WorkRecord,
+    access: WorkAccess,
+    mut witness_is_readable: impl FnMut(&WitnessReference) -> Result<bool>,
+) -> Result<SavedWorkRecord> {
     let full = access.level() == WorkDisclosureLevel::FullText;
+    let mut disclosed_witnesses = Vec::new();
+    if full {
+        for witness in row.body.witnesses() {
+            if witness_is_readable(witness)? {
+                disclosed_witnesses.push(*witness);
+            }
+        }
+    }
     let (title, decision_owner, locator, body) = match &row.body {
         RecordBody::Decision {
             text,
@@ -323,7 +339,7 @@ pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkR
             source,
             excerpt,
             excerpt_state,
-            witnesses,
+            ..
         } => (
             "Selected evidence".into(),
             None,
@@ -331,7 +347,7 @@ pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkR
             full.then(|| SavedWorkBody::SelectedEvidence {
                 excerpt: excerpt.clone(),
                 excerpt_state: *excerpt_state,
-                witnesses: witnesses.clone(),
+                witnesses: disclosed_witnesses,
             }),
         ),
         RecordBody::ChangeReport {
@@ -358,16 +374,16 @@ pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkR
             session_id,
             through_sequence,
             state,
-            witnesses,
+            ..
         } => (
             "Activity".into(),
             None,
             None,
-            full.then(|| SavedWorkBody::Activity {
+            full.then_some(SavedWorkBody::Activity {
                 session_id: *session_id,
                 through_sequence: *through_sequence,
                 state: *state,
-                witnesses: witnesses.clone(),
+                witnesses: disclosed_witnesses,
             }),
         ),
         RecordBody::SavedQuery { recipe } => (
@@ -402,13 +418,13 @@ pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkR
         retention: row.retention,
         body,
     });
-    SavedWorkRecord {
+    Ok(SavedWorkRecord {
         title,
         decision_owner,
         citations,
         locator,
         full_text,
-    }
+    })
 }
 
 fn record_citations(body: &RecordBody) -> Vec<(CitationRelation, &RecordReference)> {

@@ -2,15 +2,45 @@
 //! Sequence-fenced Workbench trail queries.
 
 use super::{Caller, Scope, cursor::Codec};
-use airk_core::workbench_records::{
-    Action, Capture, Observation, SnapshotStatus, Status, WitnessKind, WorkbenchId, reads::*,
-    trail_management::*,
+use airk_core::{
+    index_catalog::IndexId,
+    workbench_records::{
+        Action, Capture, CitationRefusal, Observation, SnapshotStatus, SourceLocator, Status,
+        WitnessKind, WorkbenchId, reads::*, trail_management::*,
+    },
 };
-use airk_store::service::workbench_records::{ReadSnapshot, RecordScope, TRAIL_SCAN_LIMIT};
+use airk_store::service::workbench_records::{
+    DispositionPublication, ReadSnapshot, RecordScope, TRAIL_SCAN_LIMIT,
+};
 use anyhow::Result;
 use std::collections::BTreeMap;
 
 const CURSOR: &[u8] = b"airk/trail-query/1";
+
+pub(super) fn check_source(
+    scope: &Scope,
+    source: &SourceLocator,
+    mcp: bool,
+    publications: &mut BTreeMap<IndexId, Option<DispositionPublication>>,
+) -> Result<SnapshotStatus, CitationRefusal> {
+    let member = scope
+        .trail_members
+        .get(&source.index_id)
+        .filter(|member| {
+            member.allows_path(source.source_root_id, &source.source_relative_path, mcp)
+        })
+        .ok_or(CitationRefusal::OutOfScope)?;
+    let (root, path) =
+        DispositionPublication::locate(&member.backing, member.roots.iter(), source)?;
+    let publication = publications
+        .entry(source.index_id)
+        .or_insert_with(|| DispositionPublication::open(&member.backing).ok());
+    publication
+        .as_ref()
+        .map_or(Ok(SnapshotStatus::CouldNotVerify), |publication| {
+            publication.check(&path, root, source)
+        })
+}
 
 pub(super) fn query(
     codec: &Codec,
@@ -122,27 +152,6 @@ pub(super) fn query(
         test_labels_safe: false,
     };
     let mut publications = BTreeMap::new();
-    let mut check_source = |source: &airk_core::workbench_records::SourceLocator, mcp: bool| {
-        use airk_core::workbench_records::CitationRefusal;
-        use airk_store::service::workbench_records::DispositionPublication;
-        let member = scope
-            .trail_members
-            .get(&source.index_id)
-            .filter(|member| {
-                member.allows_path(source.source_root_id, &source.source_relative_path, mcp)
-            })
-            .ok_or(CitationRefusal::OutOfScope)?;
-        let (root, path) =
-            DispositionPublication::locate(&member.backing, member.roots.iter(), source)?;
-        let publication = publications
-            .entry(source.index_id)
-            .or_insert_with(|| DispositionPublication::open(&member.backing).ok());
-        publication
-            .as_ref()
-            .map_or(Ok(SnapshotStatus::CouldNotVerify), |publication| {
-                publication.check(&path, root, source)
-            })
-    };
     let mut seen = 0;
     let mut processed = after;
     let mut omitted = 0;
@@ -184,7 +193,7 @@ pub(super) fn query(
                 .locators()
                 .iter()
                 .try_fold(None, |aggregate, source| {
-                    let next = check_source(source, mcp.is_some())?;
+                    let next = check_source(scope, source, mcp.is_some(), &mut publications)?;
                     Ok(Some(match (aggregate, next) {
                         (Some(SnapshotStatus::Changed), _) | (_, SnapshotStatus::Changed) => {
                             SnapshotStatus::Changed

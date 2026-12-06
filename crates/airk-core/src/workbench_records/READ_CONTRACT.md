@@ -281,6 +281,17 @@ As with other reads, return `byte_limit` with the required size when
 one eligible item cannot fit on an empty page. Preserve complete items
 and never skip an eligible item at a byte boundary.
 
+### Witness references in saved records
+
+Full-text record reads include a witness reference only when the read
+owner can resolve its retained trail target under the current scope.
+The target must still be retained, and its recording index and any
+source locators must admit an ordinary trail read. Case witnesses and
+MCP read witnesses require separate authority and are omitted from saved
+record responses. Missing and unavailable targets leave no omission
+entry. Record detail, trace and both lists apply the same projection
+before computing byte budgets and continuations.
+
 ## Cross-index project browsing
 
 Decision 82 exposes `read_work` with `view: "project_list"` and the same

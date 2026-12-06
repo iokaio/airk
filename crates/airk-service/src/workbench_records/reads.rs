@@ -13,12 +13,19 @@ use airk_core::{
     identity::{Incarnation, Sha256Digest},
     index_catalog::{IndexId, SourceRootId},
     service::ControlResponse,
-    workbench_records::{WorkbenchId, reads::*, trail_management::*},
+    workbench_records::{
+        Observation, WitnessReference, WorkbenchId, reads::*, trail_management::*,
+    },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::workbench_records::ReadSnapshot;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value};
-use std::{collections::BTreeSet, path::Path, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Mutex,
+};
 
 pub(crate) fn is_read(tool: &str) -> bool {
     matches!(
@@ -120,6 +127,46 @@ impl Scope {
             roots: self.roots.clone(),
             selector_digest,
         }
+    }
+}
+
+fn witness_reader<'a>(
+    snapshot: &'a ReadSnapshot<'_>,
+    scope: &'a Scope,
+    live: &'a impl Fn() -> Result<()>,
+) -> impl FnMut(IndexId, &WitnessReference) -> Result<bool> + 'a {
+    let mut publications = BTreeMap::new();
+    move |index, reference| {
+        live()?;
+        if !scope
+            .trail_members
+            .get(&index)
+            .is_some_and(TrailMember::fully_admitted)
+            || scope
+                .list_project
+                .as_ref()
+                .is_some_and(|members| members.get(&index).is_none_or(|member| !member.whole_index))
+        {
+            return Ok(false);
+        }
+        let Some(row) = snapshot.retained_event(index, reference.event_id)? else {
+            return Ok(false);
+        };
+        if row.retention.expired_at(snapshot.now_ms)
+            || matches!(
+                row.event,
+                Observation::CaseWitness(_) | Observation::McpRead(_)
+            )
+        {
+            return Ok(false);
+        }
+        Ok(row.event.locators().iter().all(|source| {
+            scope.list_project.as_ref().is_none_or(|members| {
+                members
+                    .get(&source.index_id)
+                    .is_some_and(|member| member.includes_locator(source))
+            }) && trail::check_source(scope, source, false, &mut publications).is_ok()
+        }))
     }
 }
 

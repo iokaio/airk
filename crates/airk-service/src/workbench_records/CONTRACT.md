@@ -44,7 +44,13 @@ access to every enabled root of the selected index. Receipts and other
 unlocated observations have no reliable attribution to an individual
 root. Saved-work detail still admits whole roots from a narrower grant.
 The service checks the live selection before reading and before handing off
-the result. The canonical envelopes are used in both MCP copies
+the result. Full-text list and detail projections resolve witness links by
+owning index in the same record snapshot. Only ordinary retained trail
+targets with direct trail admission and admitted locators can remain.
+Private case and MCP witnesses, expired targets, missing targets and
+unavailable locators leave no omission entry or reference count. Titles-only
+reads need no witness lookup. List and detail bounds apply to the resulting
+projection. The canonical envelopes are used in both MCP copies
 and the native response. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)
 
 Single-index and trail cursors use a fresh HMAC-SHA-256 key per service

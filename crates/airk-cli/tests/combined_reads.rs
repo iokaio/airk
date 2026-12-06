@@ -35,6 +35,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod project_disposition;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod record_witnesses;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_case;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod ui_parity;
@@ -10326,7 +10328,13 @@ mod surface_closure {
         );
         #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
         {
-            let console = capture_record_console(&fixture, project, &[*first, *second])?;
+            let console = capture_record_console(
+                &fixture,
+                project,
+                &[*first, *second],
+                "/records --limit 3",
+                "record-list-console.jsonl",
+            )?;
             assert_eq!(
                 with_scoped_record_cursor(&cli)?,
                 with_scoped_record_cursor(&console)?
@@ -10590,10 +10598,12 @@ mod surface_closure {
     }
 
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-    fn capture_record_console(
+    pub(super) fn capture_record_console(
         fixture: &Fixture,
         project: QueryProjectId,
         indexes: &[IndexId],
+        command: &str,
+        lane_name: &str,
     ) -> Result<Value> {
         use std::os::windows::process::CommandExt;
         let python =
@@ -10602,7 +10612,7 @@ mod surface_closure {
             .isolated_i4
             .as_ref()
             .context("isolated record console fixture")?;
-        let lane = installation.root.join("record-list-console.jsonl");
+        let lane = installation.root.join(lane_name);
         let run = fixture_child_command(python)
             .creation_flags(0x0800_0000)
             .args(["-B", "scripts/ui-review/search_parity.py"])
@@ -10610,7 +10620,7 @@ mod surface_closure {
             .arg(&installation.airkctl)
             .arg(&fixture.control)
             .arg(&fixture.registrations[0].root)
-            .arg("/records --limit 3")
+            .arg(command)
             .arg(&lane)
             .arg(project.to_string())
             .args(indexes.iter().map(ToString::to_string))

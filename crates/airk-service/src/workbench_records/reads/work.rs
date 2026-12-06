@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Saved records and a bounded direct-reference trace from one snapshot.
 
-use super::{Scope, cursor::Codec};
+use super::{Scope, cursor::Codec, witness_reader};
 use airk_core::workbench_records::{RecordReference, reads::*};
 use airk_store::service::workbench_records::{ReadSnapshot, RecordScope};
 use anyhow::Result;
@@ -49,8 +49,14 @@ pub(super) fn query(
         access: Some(access),
     };
     let retained = snapshot.retained_record(&admitted, request.reference.id)?;
-    let (status, record) =
-        project_saved_work(request, &disclosure, retained.as_ref(), snapshot.now_ms);
+    let mut witness_is_readable = witness_reader(snapshot, scope, live);
+    let (status, record) = project_saved_work(
+        request,
+        &disclosure,
+        retained.as_ref(),
+        snapshot.now_ms,
+        |reference| witness_is_readable(scope.index, reference),
+    )?;
     let view = request.view.unwrap_or_default();
     let citations: Vec<_> = record
         .as_ref()
@@ -147,8 +153,14 @@ fn trace_entry(
             max_bytes: None,
             cursor: None,
         };
-        let (status, projected) =
-            project_saved_work(&request, disclosure, retained.as_ref(), snapshot.now_ms);
+        // A trace entry can carry the target locator and status only.
+        let (status, projected) = project_saved_work(
+            &request,
+            disclosure,
+            retained.as_ref(),
+            snapshot.now_ms,
+            |_| Ok(false),
+        )?;
         entry.status = match status {
             WorkStatus::Found => {
                 let locator = projected.and_then(|record| record.locator);
