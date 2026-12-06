@@ -128,7 +128,12 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 User decision, 6 December 2026: the Workbench console tests are automated and part of the 1.9.0 gate. They use every AI agent CLI that is installed and signed in on this workstation: Claude Code (`claude`), Codex (`codex`), GitHub Copilot (`copilot`), Grok (`grok`) and Antigravity (`agy`). These are the same agents available in this Orca environment.
 
 - **A missing or signed-out agent** is recorded as SKIPPED, with the exact sign-in status from `airk workbench clients`. It is never counted as a pass.
-- **Where agent turns run.** Agent turns never run against munarium. They run in a disposable fixture repository of invented files under `temp/integrated-suite/agents/`, indexed as its own index. The agent's Workbench permission level is set to the most restrictive read-only level each adapter supports (decisions 53–55), and the fixture is hashed before and after every turn.
+- **Where agent turns run.** User decision, 6 December 2026: agent turns may run against munarium, and they may change its working tree, but nothing may be committed.
+  - Never commit, push, stash, reset, or change branches, history or the git configuration.
+  - Before the run, record `git status` and the full working-tree diff.
+  - After each case, restore exactly the files the test changed to their recorded pre-run content. Keep any pre-existing uncommitted changes, and verify that `git status` and the diff match the recording.
+  - The disposable fixture repository under `temp/integrated-suite/agents/` stays available for cases that need a fixed, known answer.
+  - Cases run at the most restrictive read-only level each adapter supports, unless a case states otherwise (decisions 53–55).
 - **Cost.** Turns use each CLI's own signed-in subscription. Prompts are short, fictional questions with one turn per case. Any metered spend counts against the Workbench paid-call cap in the current assignment, and the runner records each agent's reported usage.
 - **Evidence.** The runner records the console text frames and PNGs, the web screenshots, the recorded trail, and the process tree before, during and after each turn.
 
@@ -136,7 +141,7 @@ User decision, 6 December 2026: the Workbench console tests are automated and pa
 | --- | --- | --- |
 | 6A.1 | Start a turn with a fictional question about the fixture, for example "Where is the payout export and what does it reject?". | The agent CLI starts as the only child, with the selected scope. Its answer cites fixture files that AIRK supplied. The turn settles. |
 | 6A.2 | Read the recorded trail and activity for that turn. | The trail lists the AIRK tool calls (`find_code`, `read_document`, `airk_help` and the others used), with their evidence and citations. It reopens after a reload. |
-| 6A.3 | Ask for an edit. | The agent is refused or asks for permission under the read-only level. The fixture hash is unchanged. |
+| 6A.3 | Ask for an edit at the read-only level, then at an edit-permitting level on munarium. | At read-only, the agent is refused or asks for permission, and the files are unchanged. With edits permitted, the change appears in the working tree, is recorded in the trail and is never committed. The runner then restores the files to their pre-run content. |
 | 6A.4 | Stop an active turn. | The child and its sub-agents exit within the deadline. The trail records the stop. No process is left behind. |
 | 6A.5 | Sub-agents with "Allow sub-agents" on, for agents that support them. | Sub-agents appear in the console roster. The configured limit holds. Stopping the parent stops them. |
 | 6A.6 | Each agent in the console at 120 and 80 columns, light and dark. | The console renders the conversation, citations and status without clipping. |
