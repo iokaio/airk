@@ -35,6 +35,12 @@ fn main() -> ExitCode {
 }
 
 fn command_main() -> ExitCode {
+    let arguments: Vec<_> = std::env::args_os().collect();
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    let arguments = match fixture_arguments(arguments) {
+        Ok(arguments) => arguments,
+        Err(code) => return code,
+    };
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
     let mut stdin = std::io::stdin();
@@ -46,5 +52,26 @@ fn command_main() -> ExitCode {
         full_responses: std::env::var("AIRK_MCP_RESPONSE_MODE").as_deref() == Ok("full"),
         window: None,
     };
-    ExitCode::from(airkctl::cli::run(std::env::args_os().collect(), &mut io))
+    ExitCode::from(airkctl::cli::run(arguments, &mut io))
+}
+
+// Copilot security review: this entry point must be absent from release clients.
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+fn fixture_arguments(
+    mut arguments: Vec<std::ffi::OsString>,
+) -> Result<Vec<std::ffi::OsString>, ExitCode> {
+    if !arguments
+        .get(1)
+        .is_some_and(|arg| arg == "--test-browser-entry")
+    {
+        return Ok(arguments);
+    }
+    let command = &arguments[2..];
+    let allowed = command == ["open", "--page", "overview"] || command == ["workbench", "--web"];
+    if !allowed || !airkctl::admin::enable_fixture_browser_entry() {
+        eprintln!("Browser fixture entry requires a supported open command and piped stdout.");
+        return Err(ExitCode::from(2));
+    }
+    arguments.remove(1);
+    Ok(arguments)
 }

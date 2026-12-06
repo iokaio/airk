@@ -166,7 +166,43 @@ pub(crate) fn open_path(
     endpoint: &EndpointDescriptor,
     path: &str,
 ) -> Result<(), ErrorLine> {
-    browse(&browser_entry(control, endpoint, path)?)
+    let entry = browser_entry(control, endpoint, path)?;
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    if FIXTURE_BROWSER_ENTRY.load(std::sync::atomic::Ordering::Relaxed) {
+        use std::io::Write;
+        let output = std::io::stdout();
+        let mut output = output.lock();
+        return writeln!(output, "{entry}")
+            .and_then(|()| output.flush())
+            .map_err(|_| {
+                failed(
+                    "admin_fixture_entry_write_failed",
+                    "Could not deliver the browser fixture entry.",
+                )
+            });
+    }
+    browse(&entry)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+static FIXTURE_BROWSER_ENTRY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The debug integration client may deliver the normal one-time launch into a test pipe.
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+#[doc(hidden)]
+pub fn enable_fixture_browser_entry() -> bool {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+        System::Console::{GetStdHandle, STD_OUTPUT_HANDLE},
+    };
+    // SAFETY: GetFileType only inspects the borrowed process standard handle.
+    if unsafe { GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) } != FILE_TYPE_PIPE {
+        return false;
+    }
+    FIXTURE_BROWSER_ENTRY.store(true, Ordering::Relaxed);
+    true
 }
 
 fn browser_entry(
