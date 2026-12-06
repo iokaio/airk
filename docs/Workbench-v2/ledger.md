@@ -2985,3 +2985,26 @@ processes exited. Exact commands and observations are in the private
 Security review and a signed-candidate execution of section 10 on a
 disposable populated installation remain pending. No paid model calls or
 live installation changes ran in this worker.
+
+### 5 December 2026 — Upgrade validation follow-up
+
+On unchanged source `3a8c27158`, warnings-denied Clippy passed for all
+targets of Core, Installer, Service and Store in 41.048 seconds. One
+CI-profile Nextest run passed all 165 selected tests with 2,664 skipped.
+It covered the install record, setup role, state contract and checkpoint
+regressions in 70.025 seconds including compilation. No source correction
+was needed.
+
+Both runs used the same verified human, warm target, incremental setting,
+64 GiB reservation and 175 GiB free-space floor. The output audits checked
+309 and 280 touched entries. C: had 449,900,158,976 bytes free after Nextest.
+Timing reports and details are retained with `clippy-3a8c27158-receipt.txt`
+and `nextest-3a8c27158-receipt.txt` under the private `temp/inplace-upgrade`
+directory.
+
+```powershell
+cargo clippy --locked --offline --timings --all-targets --no-default-features -p airk-core -p airk-installer -p airk-service -p airk-store -- -D warnings
+cargo nextest run --profile ci --locked --offline --timings --lib --no-default-features -p airk-core -p airk-installer -p airk-service -p airk-store -E 'test(install_record::) | test(setup_role::) | test(runtime_install::state_contract::) | test(checkpoint)'
+```
+
+The coordinator owns the signed installed section 10 run with the next build.
