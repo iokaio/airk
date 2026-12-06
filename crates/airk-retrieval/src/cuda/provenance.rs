@@ -11,10 +11,41 @@ pub(super) const NAME: &str = "airk-cuda-build-provenance.json";
 const MAX_JSON: usize = 262_144;
 const CUDA_ARCHITECTURES_OPTION: &str = "CMAKE_CUDA_ARCHITECTURES";
 
-fn configured_architectures(value: &str) -> Option<&'static [[u32; 2]]> {
+/// The compute capabilities a provider build can run. `sass` lists exact
+/// machine-code targets. `ptx_from` admits the listed capability and every
+/// newer one through the embedded PTX, which the driver compiles at load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CudaArchitectures {
+    sass: &'static [[u32; 2]],
+    ptx_from: Option<[u32; 2]>,
+}
+
+impl CudaArchitectures {
+    pub(crate) const EMPTY: Self = Self {
+        sass: &[],
+        ptx_from: None,
+    };
+
+    pub(crate) fn admits(self, major: u32, minor: u32) -> bool {
+        self.sass.contains(&[major, minor])
+            || self.ptx_from.is_some_and(|floor| [major, minor] >= floor)
+    }
+}
+
+fn configured_architectures(value: &str) -> Option<CudaArchitectures> {
     match value {
-        "86" => Some(&[[8, 6]]),
-        "86;89;120" => Some(&[[8, 6], [8, 9], [12, 0]]),
+        "86" => Some(CudaArchitectures {
+            sass: &[[8, 6]],
+            ptx_from: None,
+        }),
+        "86;89;120" => Some(CudaArchitectures {
+            sass: &[[8, 6], [8, 9], [12, 0]],
+            ptx_from: None,
+        }),
+        "86-real;86-virtual" => Some(CudaArchitectures {
+            sass: &[[8, 6]],
+            ptx_from: Some([8, 6]),
+        }),
         _ => None,
     }
 }
@@ -538,7 +569,7 @@ pub(super) fn validate_product(
 }
 
 impl PublicRuntimeProvenance {
-    pub(super) fn architectures(&self) -> Result<&'static [[u32; 2]]> {
+    pub(super) fn architectures(&self) -> Result<CudaArchitectures> {
         self.options
             .iter()
             .find(|row| row.name == CUDA_ARCHITECTURES_OPTION)
@@ -557,5 +588,24 @@ impl PublicRuntimeProvenance {
                 sha256: v.file.sha256,
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod architecture_tests {
+    use super::configured_architectures;
+
+    #[test]
+    fn ptx_build_admits_compute_8_6_and_newer_only() {
+        let ptx = configured_architectures("86-real;86-virtual").unwrap();
+        for (major, minor) in [(8, 6), (8, 7), (8, 9), (9, 0), (10, 0), (12, 0)] {
+            assert!(ptx.admits(major, minor), "{major}.{minor} must be admitted");
+        }
+        for (major, minor) in [(7, 5), (8, 0), (8, 5), (6, 1)] {
+            assert!(!ptx.admits(major, minor), "{major}.{minor} must fall back");
+        }
+        let sass = configured_architectures("86").unwrap();
+        assert!(sass.admits(8, 6) && !sass.admits(8, 9) && !sass.admits(12, 0));
+        assert!(configured_architectures("86-virtual").is_none());
     }
 }

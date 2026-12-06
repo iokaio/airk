@@ -646,7 +646,7 @@ pub(super) struct LoadedRuntime {
     _modules: Vec<usize>,
     driver: Driver,
     product: bool,
-    architectures: &'static [[u32; 2]],
+    architectures: provenance::CudaArchitectures,
     vendor_custody: VendorCustody,
     identity: Sha256Digest,
 }
@@ -728,7 +728,7 @@ pub(super) fn admit(
         return Ok((existing, manifest, identity));
     }
     let mut sidecars = Vec::new();
-    let mut architectures: &[[u32; 2]] = &[];
+    let mut architectures = provenance::CudaArchitectures::EMPTY;
     match &manifest {
         manifest::RuntimeDescriptor::Scientific(value) => {
             let producer =
@@ -1058,7 +1058,7 @@ impl LoadedRuntime {
             && u32::try_from(id.compute_major)
                 .ok()
                 .zip(u32::try_from(id.compute_minor).ok())
-                .is_some_and(|(major, minor)| self.architectures.contains(&[major, minor]))
+                .is_some_and(|(major, minor)| self.architectures.admits(major, minor))
             && id.driver_api_version >= 12080
     }
 
