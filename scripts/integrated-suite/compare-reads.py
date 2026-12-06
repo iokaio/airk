@@ -125,6 +125,55 @@ def check_text(argv):
     print("Complete native bodies match after read-owner and timing normalization.")
 
 
+SCORING_META = "airk.workbench.search-scoring/1"
+
+
+def search_citations(envelope):
+    """Return the ordered citation identity visible in a scored CLI or browser read."""
+    payload = body(envelope)
+    if envelope.get("isError") or payload.get("error"):
+        raise ValueError("Search did not complete successfully.")
+    if payload.get("schema") == "airk.combined-read/1":
+        hits = []
+        for ranked in payload["ranking"]:
+            value = payload
+            pointer = ranked["result_pointer"]
+            if not pointer.startswith("/"):
+                raise ValueError("Search rank has an invalid result pointer.")
+            for part in pointer[1:].split("/"):
+                key = part.replace("~1", "/").replace("~0", "~")
+                value = value[int(key)] if isinstance(value, list) else value[key]
+            origin = ranked.get("origin") or {}
+            reference = origin.get("publication_ref", {}).get("member")
+            publication = origin.get("publication") or ranked.get("publication")
+            if reference is not None:
+                publication = payload["publication_vector"]["members"][reference]["publication"]
+            hits.append((value, publication or {}))
+    else:
+        hits = [(row, payload.get("publication") or {}) for row in payload["hits"]]
+    scoring = (envelope.get("_meta") or {}).get(SCORING_META, {})
+    if scoring.get("state") == "scored":
+        positions = [row["ordinary_rank"] - 1 for row in scoring["scored"]]
+        if len(set(positions)) != len(positions) or not all(0 <= pos < len(hits) for pos in positions):
+            raise ValueError("Search scoring does not refer to the retained ordinary ranks.")
+        positions += [pos for pos in range(len(hits)) if pos not in positions]
+        hits = [hits[pos] for pos in positions]
+    return [
+        (citation["path"], citation["start_line"], citation["end_line"],
+         citation.get("content_hash"), citation.get("source_revision") or
+         (publication.get("token") if isinstance(publication, dict) else publication))
+        for hit, publication in hits
+        for citation in [hit["citation"]]
+    ]
+
+
+def check_citations(paths):
+    left, right = (search_citations(load(path)) for path in paths)
+    if left != right:
+        raise ValueError(f"Ordered citation path, lines, hash or revision differ ({len(left)} CLI, {len(right)} browser).")
+    print(f"Ordered citation path, lines, hash and revision match ({len(left)} citations).")
+
+
 def check_parity(argv):
     control, health, cli, admin = argv
     saved = load(admin)
@@ -182,7 +231,12 @@ if __name__ == "__main__":
         if before != after:
             raise ValueError("Complete result changed across upgrade after timing normalization.")
         print("Complete results match across upgrade.")
+    elif mode == "citations" and len(paths) == 2:
+        try:
+            check_citations(paths)
+        except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "parity" and len(paths) == 4:
         check_parity(paths)
     else:
-        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, citations CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")

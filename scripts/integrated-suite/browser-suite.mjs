@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { adminCases } from './browser-admin.mjs';
+import { workbenchCases } from './browser-workbench.mjs';
+import { command, caseIO, HarnessFailure, MissingInput } from './browser-common.mjs';
+import { evidence, watchPage } from './browser-evidence.mjs';
+import { openPrivateEdge, privateContext } from './browser-edge.mjs';
+import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
+
+const journeys = {...adminCases,...workbenchCases};
+const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
+const controls = JSON.parse(await readFile(new URL('./munarium-queries.json', import.meta.url),'utf8'));
+const queries = ['identifier','config','markdown'].map(id => controls.search.find(query => query.id === id));
+const fixtureName = 'browser-suite-' + randomUUID().slice(0, 18);
+const cliOnly = new Set(['6.1','6.7']);
+const rows = [];
+let edge, preflight, edgeFailure, unsafeCleanup;
+let service;
+
+async function json(args) {
+  const result = await command(input.airk, [...args, '--output','json'], input.munarium);
+  if (result.code !== 0) throw new MissingInput('Installed AIRK refused ' + args.join(' '));
+  return JSON.parse(result.stdout);
+}
+
+async function edgeListener(port, pid) {
+  const result = await command(join(process.env.SystemRoot,'System32','netstat.exe'),
+    ['-ano','-p','tcp'], input.root, 10000);
+  assert.equal(result.code, 0, 'Could not verify the CDP listener');
+  const rows = result.stdout.split(/\r?\n/).flatMap(line => {
+    const entries = line.trim().split(/\s+/);
+    return entries[0] === 'TCP' && entries[1]?.endsWith(':'+port) && /:0$/.test(entries[2] ?? '') ? [entries] : [];
+  });
+  assert.equal(rows.length, 1, 'Expected exactly one CDP listener');
+  assert.equal(rows[0][1], '127.0.0.1:'+port, 'CDP listener escaped IPv4 loopback');
+  assert.equal(Number(rows[0].at(-1)), pid, 'CDP listener is outside the private Edge job');
+}
+
+async function prepareBrowser() {
+  if (edgeFailure) throw edgeFailure;
+  if (edge) return;
+  try {
+    edge = await openPrivateEdge({profile:input.profile,edge:input.edge,verifyListener:edgeListener});
+  } catch (cause) {
+    edgeFailure = new HarnessFailure('Private Edge startup failed. ' + withoutEntry(cause.message));
+    throw edgeFailure;
+  }
+}
+
+async function runCase(id) {
+  const started = performance.now();
+  const receipt = {id, verdict:'PASS', elapsed_ms:0, commands:[], evidence:[], problems:[]};
+  const c = {...caseIO(input,receipt), input, queries, fixtureName};
+  const pages = [], contexts = [], entries = [];
+  const monitors = new Map();
+  c.restore = async action => {
+    try { await action(); }
+    catch (cause) {
+      unsafeCleanup = true;
+      throw new HarnessFailure('Cleanup could not be verified. ' + withoutEntry(cause.message));
+    }
+  };
+  c.newPage = async () => {
+    const context = await privateContext(edge.browser,c.origin,{denyTurn:true});
+    contexts.push(context);
+    const page = await context.newPage();
+    pages.push(page);
+    monitors.set(page,evidence(page,watchPage(page,c.origin),c.directory,c.paths,receipt.problems));
+    return page;
+  };
+  c.captureOn = (page,name,options) => monitors.get(page).capture(name,options);
+  c.capture = (name,options) => c.captureOn(c.page,name,options);
+  c.mint = async kind => {
+    c.action({client:input.signInAirk, action:'mint one-time ' + kind + ' entry through private stdout'});
+    try {
+      const ticket = await mintBrowserEntry({signInAirk:input.signInAirk,origin:c.origin,cwd:input.munarium},kind);
+      entries.push(ticket);
+      return ticket;
+    } catch (cause) { throw new HarnessFailure(cause.message); }
+  };
+  try {
+    if (preflight) throw preflight;
+    if (unsafeCleanup) throw new MissingInput('A previous reversible mutation could not be restored');
+    assert.ok(journeys[id], 'Unknown journey: ' + id);
+    if (!cliOnly.has(id)) {
+      const bookmark = await c.cli(['admin','url','--page','overview'], {name:'admin-bookmark'});
+      const url = new URL(bookmark.url);
+      if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/.test(url.origin) || url.username || url.password) {
+        throw new MissingInput('Installed Admin did not report an IPv4 loopback bookmark');
+      }
+      c.origin = url.origin;
+      await prepareBrowser();
+      c.page = await c.newPage();
+      if (id !== '5.9') {
+        if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
+        const kind = id.startsWith('5.') ? 'admin' : 'workbench';
+        const ticket = await c.mint(kind);
+        await navigateEntry(c.page,ticket.entry,c.origin);
+        if (kind === 'admin') assert.equal(new URL(c.page.url()).pathname,url.pathname);
+        else assert.match(new URL(c.page.url()).pathname,/\/workbench\//);
+      }
+    }
+    await journeys[id](c);
+  } catch (cause) {
+    if (cause instanceof MissingInput) receipt.verdict = 'BLOCKED';
+    else if (cause instanceof HarnessFailure) receipt.verdict = 'HARNESS_FAIL';
+    else if (cause.name === 'TimeoutError') receipt.verdict = 'UNRESOLVED';
+    else receipt.verdict = 'FAIL';
+    receipt.reason = withoutEntry(cause.message).split('\nCall log:')[0].slice(0,600);
+    if (c.page?.url().startsWith(c.origin + '/') && !c.page.url().includes('/admin/enter?')) {
+      await c.capture('failure-state').catch(error=>receipt.problems.push('Failure-state capture failed. ' + withoutEntry(error.message).slice(0,180)));
+    }
+  } finally {
+    for (const [index,page] of pages.entries()) {
+      try { await monitors.get(page).finish('page-' + (index + 1)); }
+      catch { receipt.problems.push('Browser evidence could not be written'); receipt.verdict = 'HARNESS_FAIL'; }
+    }
+    for (const context of contexts.reverse()) {
+      try { await context.close(); }
+      catch { receipt.problems.push('Private browser context did not close'); receipt.verdict = 'HARNESS_FAIL'; }
+    }
+    for (const entry of entries.reverse()) await entry.close();
+    if (receipt.verdict === 'PASS' && receipt.problems.length) receipt.verdict = 'FAIL';
+    receipt.elapsed_ms = Math.round(performance.now() - started);
+    rows.push(receipt);
+    await writeFile(join(c.directory,'receipt.json'),JSON.stringify(receipt,null,2),{flag:'wx'});
+    console.log(id + ' ' + receipt.verdict + ' ' + receipt.elapsed_ms + 'ms ' + (receipt.reason ?? receipt.problems.join('; ')));
+  }
+}
+
+try {
+  try {
+    const health = await json(['service','health']);
+    service = health.observation;
+    if (service.version !== input.version || !service.instance ||
+        service.executable_sha256 === undefined) throw new MissingInput('Installed service does not match the expected version or identity');
+    const version = await json(['version']);
+    assert.equal(version.version, input.version);
+    assert.equal(version.executable_sha256.toLowerCase(),input.installedSha256.toLowerCase());
+  } catch (cause) {
+    preflight = new MissingInput(withoutEntry(cause.message));
+  }
+  for (const id of input.cases) await runCase(id);
+} finally {
+  try {
+    if (edge) await edge.close();
+  } catch {
+    unsafeCleanup = true;
+  }
+  const summary = {source:input.source, version:input.version, installation:service?.instance,
+    installed_cli_sha256:input.installedSha256, sign_in_client_sha256:input.signInSha256,
+    start_free_bytes:input.startFreeBytes, identity:input.identity, edge:edge?.observation,
+    cleanup_verified:!unsafeCleanup, results:rows};
+  const escape = value => String(value ?? '').replaceAll('|','\\|').replaceAll('\n',' ');
+  const md = ['# Admin and Workbench browser suite','',
+    '| Case | Verdict | Time (ms) | Detail |','| --- | --- | ---: | --- |',
+    ...rows.map(row => '| ['+row.id+']('+row.id+'/receipt.json) | '+row.verdict+' | '+row.elapsed_ms+' | '+
+      escape([row.reason,...row.problems].filter(Boolean).join(' / '))+' |'),'',
+    unsafeCleanup ? 'Check the receipt before removing scratch. Cleanup could not be verified.' : 'Private browser and service cleanup verified.',''];
+  await writeFile(join(input.run,'summary.json'),JSON.stringify(summary,null,2),{flag:'wx'});
+  await writeFile(join(input.run,'summary.md'),md.join('\n'),{flag:'wx'});
+  if (!unsafeCleanup) await writeFile(join(input.run,'cleanup-complete'),'verified\n',{flag:'wx'});
+  if (unsafeCleanup || rows.some(row => row.verdict !== 'PASS')) process.exitCode = 1;
+}

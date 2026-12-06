@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { body, catalogRows, exact, MissingInput, visit } from './browser-common.mjs';
+import { withScoring } from './browser-admin.mjs';
+
+const rolePrompts = {
+  Architect: 'What owns the Matrix consumer pin, and which boundary should a proposed audit view read?',
+  Developer: 'Where would you add a clearer message for an invalid Matrix pin root?',
+  QA: 'Which existing test covers refusal of an invalid explicit Matrix checkout?',
+  Writer: 'Which guide would you update to explain the Matrix checkout override?',
+};
+const button = (page, name) => exact(page, 'button', name);
+const boundProject = c => {
+  const route = new URL(c.page.url()).pathname;
+  const match = /^\/admin\/spaces\/(prj_[a-f0-9]{32})\/workbench\//.exec(route);
+  assert.ok(match, 'Workbench entry did not select a catalog project');
+  return '/admin/spaces/' + match[1] + '/workbench/';
+};
+const openView = async (c, name, base = boundProject(c)) => {
+  c.action({page:base + name});
+  await visit(c.page, c.origin, base + name);
+};
+const queryInput = page => page.locator('#wb-query:visible').first();
+
+async function search(c, query, { suffix = query.id, member, compare = true } = {}) {
+  const {page} = c, input = queryInput(page);
+  await input.waitFor();
+  const kind = page.locator('#wb-search-kind:visible');
+  if (await kind.count()) await kind.selectOption('passages');
+  if (member !== undefined) await page.locator('#wb-search-index').selectOption(member);
+  await input.fill(query.query);
+  const request = page.waitForResponse(response => {
+    if (!response.url().endsWith('/search.call')) return false;
+    const payload = response.request().postData() ?? '';
+    return payload.includes('"airk_search"') && payload.includes(JSON.stringify(query.query));
+  });
+  await input.press('Enter');
+  const response = await request;
+  const packet = await response.json();
+  assert.equal(packet.ok, true, packet.error?.code);
+  const sent = response.request().postDataJSON();
+  const original = packet.result?.result;
+  assert.ok(original, 'Browser search response omitted the retained native read');
+  await page.locator('.wb-citations, #wb-results, .wk-selection-state').first().waitFor({state:'attached'});
+  await c.capture('search-' + suffix);
+  if (compare) {
+    const arguments_ = sent.method?.tools_call?.arguments;
+    assert.ok(arguments_, 'Browser search request did not retain its native arguments');
+    const index = arguments_.index_ids;
+    const sets = arguments_.project_ids;
+    assert.ok(index.length && sets.length === 1, 'Expected one project and explicit index scope');
+    const cli = await c.cli(['tools','call','airk_search','--project',sets[0],
+      ...index.flatMap(id => ['--index',id]), '--args',JSON.stringify(arguments_)]);
+    await c.compare('citations', await c.record(suffix + '-cli', cli), await c.record(suffix + '-web', original));
+  }
+  return {packet: original, selection: sent.selection};
+}
+
+async function cite(c, query, suffix) {
+  await search(c, query, {suffix, compare:false});
+  const {page} = c;
+  const openers = page.locator('[data-help-action=open-citation]:visible');
+  await openers.first().click();
+  const viewer = page.locator('.wb-viewer:visible, .wk-source:visible').filter({has:page.locator('pre')}).first();
+  await viewer.waitFor();
+  const contents = await viewer.innerText();
+  assert.ok(contents.includes(query.path), 'Viewer did not render the expected cited path');
+  assert.match(contents, /(?:[0-9a-f]{8,}|airk-r1:)/i, 'Viewer omitted the indexed revision');
+  assert.match(await viewer.locator('pre').first().innerText(), /\S/, 'Viewer has no indexed lines');
+  await c.capture('citation-' + suffix);
+  return viewer;
+}
+
+async function agentProcesses(c, name) {
+  const command = "Get-Process -Name claude,codex,copilot,grok,agy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | ConvertTo-Json -AsArray";
+  const result = await c.run(c.input.pwsh, ['-NoProfile','-NonInteractive','-Command',command]);
+  assert.equal(result.code, 0);
+  const ids = result.stdout.trim() ? JSON.parse(result.stdout) : [];
+  await c.record(name, ids);
+  return ids;
+}
+
+export const workbenchCases = {
+  '6.1': async c => {
+    const query = c.queries[0];
+    const projects = await c.cli(['library','list','--kind','projects','--all']);
+    const project = catalogRows(projects,'project').find(row=>row.name==='munarium');
+    if (!project) throw new MissingInput('The console requires the existing munarium set');
+    const cli = await c.cli(['search',query.query,'--project',project.id,'--index','munarium']);
+    const control = await c.record('cli-search', cli);
+    const preflight = await c.run(c.input.python, ['-B','-c','import PIL, pyte, win32console, winpty'], {name:'console-dependencies'});
+    if (preflight.code !== 0) throw new MissingInput('The console driver requires Pillow, pyte, pywin32 and pywinpty');
+    const driver = join(c.input.root,'scripts/integrated-suite/browser-console.py');
+    const failures = [];
+    for (const width of [120,80]) {
+      for (const theme of ['light','dark']) {
+        const folder = theme + '-' + width;
+        const output = join(c.directory, folder);
+        const result = await c.run(c.input.python, ['-B',driver,c.input.airk,c.input.munarium,output,String(width),theme,query.query],
+          {name:folder + '-driver',timeout:85000});
+        for (const file of await readdir(output)) if (file !== 'raw') c.paths.push(folder + '/' + file);
+        for (const file of await readdir(join(output,'raw'))) c.paths.push(folder + '/raw/' + file);
+        if (result.code !== 0) failures.push(folder + ' capture failed');
+        else {
+          try { await c.compare('citations',control,join(output,'search.json')); }
+          catch (error) { failures.push(folder + ' ' + error.message); }
+        }
+      }
+    }
+    assert.deepEqual(failures, []);
+  },
+  '6.2': c => withScoring(c, async () => {
+    await openView(c,'search');
+    for (const query of c.queries) {
+      const result = await search(c, query);
+      assert.ok(result.packet);
+      await button(c.page,'Show ordinary order').waitFor();
+    }
+  }),
+  '6.3': async c => {
+    await openView(c,'search');
+    await cite(c,c.queries[0],'indexed-lines');
+  },
+  '6.4': async c => {
+    await openView(c,'search');
+    const viewer = await cite(c,c.queries[0],'note-source');
+    await viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first().click();
+    await openView(c,'records');
+    await c.capture('notes-and-history');
+    // The installed disposition owner admits save and reopen, with no targeted
+    // delete. Creating a persistent munarium record would leave test state.
+    throw new MissingInput('The installed service has no supported cleanup for a saved test note');
+  },
+  '6.5': async c => {
+    const initial = await agentProcesses(c,'agent-processes-before');
+    const base = boundProject(c);
+    try {
+      for (const [role,prompt] of Object.entries(rolePrompts)) {
+        await openView(c,'search',base);
+        const roleControl = c.page.getByRole('button',{name:new RegExp('^'+role+'(?:$|[ ·])','i')}).first();
+        await roleControl.click();
+        const viewer = await cite(c,c.queries[0],role.toLowerCase());
+        const add = viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first();
+        await add.click();
+        const compose = c.page.locator('[data-help-action=message]:visible').first();
+        await compose.fill(prompt);
+        const send = c.page.locator('[data-help-action=send-turn]:visible');
+        assert.equal(await send.isEnabled(), false, 'Send was available before preview');
+        const folder = c.page.locator('[data-help-action=working-folder]').first();
+        if (!await folder.inputValue()) {
+          const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
+          assert.ok(choices.length, 'No allowed working folder');
+          await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
+        }
+        await c.page.locator('[data-help-action=prepare-turn]:visible').click();
+        const packet = c.page.getByLabel('Attachment text',{exact:true});
+        await packet.waitFor();
+        const attachment = JSON.parse(await packet.textContent());
+        assert.ok(attachment.items.length, 'Preview omitted the attached evidence');
+        const primary = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium');
+        for (const item of attachment.items) assert.equal(item.origin.index_id,primary.id);
+        await c.capture('preview-' + role.toLowerCase());
+      }
+    } finally {
+      const after = await agentProcesses(c,'agent-processes-after');
+      assert.deepEqual(after.filter(id => !initial.includes(id)), [], 'An agent process appeared during preview');
+    }
+  },
+  '6.6': async c => {
+    const query = c.queries[0];
+    const index = catalogRows(await c.cli(['library','list','--all']),'index').find(row => row.name === 'munarium');
+    assert.ok(index);
+    const cli = await c.cli(['index','status'], {name:'default-folder-scope'});
+    assert.deepEqual(body(cli).read_scope.index_ids,[index.id]);
+    await openView(c,'search');
+    const single = await search(c,query,{suffix:'single',member:index.id});
+    assert.deepEqual(single.selection.index_ids,[index.id]);
+    const combined = await search(c,query,{suffix:'set',member:''});
+    assert.ok(combined.selection.index_ids.includes(index.id));
+    await c.record('compared-scopes', {single:single.selection, set:combined.selection});
+  },
+  '6.7': async c => {
+    const initial = await agentProcesses(c,'agent-processes-before');
+    try {
+      const {clients} = await c.cli(['workbench','clients'], {name:'installed-clients'});
+      assert.ok(clients.length);
+      for (const client of clients) {
+        assert.match(client.adapter_id,/^[a-z][a-z0-9-]*$/);
+        assert.ok(client.status_label?.trim(), 'Client has no sign-in status');
+      }
+      assert.ok(clients.some(client=>client.executable),'No installed client executable was reported');
+    } finally {
+      const after = await agentProcesses(c,'agent-processes-after');
+      assert.deepEqual(after.filter(id => !initial.includes(id)),[]);
+    }
+  },
+  '6.8': async c => {
+    await openView(c,'search');
+    await search(c,c.queries[0],{suffix:'baseline',compare:false});
+    const {page} = c;
+    const query = c.queries[1];
+    const input = queryInput(page);
+    await input.fill(query.query);
+    const requested = page.waitForRequest(request=>request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query)));
+    let stopping;
+    try {
+      await input.press('Enter');
+      await requested;
+      stopping = c.cli(['service','stop'], {name:'stop'});
+      await stopping;
+      await page.getByRole('alert').filter({hasText:/retry|unavailable|interrupted/i}).first().waitFor();
+      await c.capture('interrupted');
+    } finally {
+      if (stopping) await c.restore(() => c.cli(['service','start'], {name:'start'}));
+    }
+    await search(c,query,{suffix:'recovered'});
+    assert.ok(!(await page.getByRole('alert').filter({hasText:/retry|interrupted/i}).count()));
+  },
+  '6.9': async c => {
+    const base = boundProject(c);
+    await openView(c,'search',base);
+    await queryInput(c.page).waitFor();
+    await c.capture('search');
+    await openView(c,'records',base);
+    await c.page.getByRole('region',{name:'Project dispositions'}).waitFor();
+    await c.capture('record-note');
+    await openView(c,'compose',base);
+    await c.page.locator('[data-help-action=message]:visible').first().waitFor();
+    await c.capture('role-compose');
+  },
+};

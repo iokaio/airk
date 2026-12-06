@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
+import { withoutEntry } from './browser-signin.mjs';
+
+const execute = promisify(execFile);
+
+export class HarnessFailure extends Error {}
+export class MissingInput extends Error {}
+
+export async function command(image, args, cwd, timeout = 45000) {
+  const started = performance.now();
+  try {
+    const { stdout, stderr } = await execute(image, args, { cwd, windowsHide: true, timeout, maxBuffer: 24 * 1024 * 1024 });
+    return { code: 0, stdout, stderr, elapsed_ms: Math.round(performance.now() - started) };
+  } catch ({ code, killed, stdout = '', stderr = '' }) {
+    if (typeof code !== 'number' && !killed) throw new HarnessFailure('Could not execute ' + image + ' (' + code + ')');
+    return { code: code ?? 'deadline', stdout, stderr, elapsed_ms: Math.round(performance.now() - started) };
+  }
+}
+
+export function body(value) {
+  assert.ok(!value?.isError, 'Native read reported an error');
+  if (value?.structuredContent) {
+    if (value.content?.[0]?.type === 'text') assert.deepEqual(value.structuredContent, JSON.parse(value.content[0].text));
+    return value.structuredContent;
+  }
+  if (value?.content?.[0]?.type === 'text') return JSON.parse(value.content[0].text);
+  return value;
+}
+
+export function catalogRows(document, kind) {
+  return (document.pages ?? [document]).flatMap(({page}) => {
+    assert.ok(page?.items, 'Native catalog page missing');
+    return page.items.filter(item => item.kind === kind).map(item => item.value);
+  });
+}
+
+export async function poll(check, label, timeout = 30000) {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const result = await check();
+    if (result) return result;
+    if (performance.now() >= deadline) throw Error(label + ' did not settle within its deadline');
+    await delay(400);
+  }
+}
+
+export function caseIO(input, receipt) {
+  const directory = join(input.run, receipt.id);
+  const paths = receipt.evidence;
+  const action = suiteAction => receipt.commands.push(suiteAction);
+  const record = async (name, value) => {
+    const file = join(directory, name + '.json');
+    await writeFile(file, withoutEntry(JSON.stringify(value, null, 2)), { flag: 'wx' });
+    paths.push(name + '.json');
+    return file;
+  };
+  async function run(image, args, { cwd = input.munarium, timeout, name } = {}) {
+    const result = await command(image, args, cwd, timeout);
+    action({ image, args, cwd, exit: result.code, elapsed_ms: result.elapsed_ms });
+    if (name) await record(name, {stdout: result.stdout, stderr: result.stderr});
+    return result;
+  }
+  async function cli(args, { name, negative = false, ...options } = {}) {
+    const result = await run(input.airk, [...args, '--output', 'json'], options);
+    let payload;
+    try { payload = JSON.parse(result.stdout || result.stderr); }
+    catch {
+      if (name) await record(name, result);
+      throw Error('Installed CLI did not return the expected JSON for ' + args.slice(0, 2).join(' '));
+    }
+    if (name) await record(name, payload);
+    if (!negative || result.code === 0) assert.equal(result.code, 0, 'Installed CLI refused ' + args.slice(0, 2).join(' ') + ' (' + (payload.code ?? result.code) + ')');
+    return payload;
+  }
+  const compare = async (mode, ...files) => {
+    const result = await run(input.python, [join(input.root, 'scripts/integrated-suite/compare-reads.py'), mode, ...files], {name: 'comparison-' + receipt.commands.length});
+    assert.equal(result.code, 0, withoutEntry(result.stderr.trim() || 'Native comparison failed'));
+  };
+  return {directory, paths, action, record, cli, run, compare};
+}
+
+export function i3(page, operation, request) {
+  return page.evaluate(async ({operation, request}) => {
+    const response = await fetch('/admin/api/v1/call/' + operation, {
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: {'Content-Type': 'application/json', 'X-AIRK-Request': '1'},
+      body: JSON.stringify(request), signal: AbortSignal.timeout(25000),
+    });
+    return {status: response.status, body: await response.json()};
+  }, { operation, request });
+}
+
+export function exact(page, role, name) {
+  return page.getByRole(role, {name, exact: true}).first();
+}
+
+export async function visit(page, origin, path) {
+  await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
+  await page.locator('h1').first().waitFor({state: 'visible'});
+}

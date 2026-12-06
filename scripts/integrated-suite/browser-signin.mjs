@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+
+const pendingSecrets = new Set();
+export const entryLifetimeMs = 60000;
+export const adminOverview = '/admin/spaces/service/manage/overview';
+
+export function isEntry(value, origin) {
+  const url = URL.parse(value);
+  return url?.origin === origin && url.pathname === '/admin/enter' &&
+    /^\?l=[a-f0-9]{64}$/.test(url.search) && !url.hash && !url.username && !url.password;
+}
+
+export function publicUrl(value) {
+  const url = URL.parse(value);
+  if (!url) return '[unavailable]';
+  return url.origin + url.pathname;
+}
+
+export function withoutEntry(value) {
+  let safe = String(value).replace(/(?:https?:\/\/127\.0\.0\.1:\d+)?\/admin\/enter\?[^\s"'<>]*/gi, '[browser entry omitted]');
+  for (const proof of pendingSecrets) safe = safe.replaceAll(proof, '[browser proof omitted]');
+  return safe;
+}
+
+export async function mintBrowserEntry({ signInAirk, origin, cwd }, kind) {
+  if (!signInAirk) throw Error('A Windows debug test-support client is required for browser sign-in');
+  if (kind !== 'admin' && kind !== 'workbench') throw Error('Unknown browser entry kind');
+  const args = kind === 'admin' ? ['open', '--page', 'overview'] : ['workbench', '--web'];
+  const child = spawn(signInAirk, ['--test-browser-entry', ...args], {
+    cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
+  });
+  const stopped = new Promise(resolve => child.once('close', code => resolve(code)));
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let proof;
+  const close = async () => {
+    pendingSecrets.delete(proof);
+    lines.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await stopped;
+  };
+  try {
+    // Never carry native stdout/stderr, the launch, or a Playwright launch error into an exception.
+    const [entry] = await Promise.race([
+      once(lines, 'line', { signal: AbortSignal.timeout(10000) }),
+      once(child, 'error').then(() => []),
+      stopped.then(() => []),
+    ]);
+    if (!isEntry(entry, origin)) throw Error('The debug client did not issue a valid browser entry');
+    proof = new URL(entry).searchParams.get('l');
+    pendingSecrets.add(proof);
+    return { entry, close, issued: performance.now() };
+  } catch {
+    await close();
+    throw Error('The debug client did not issue a browser entry over its private pipe');
+  }
+}
+
+export async function navigateEntry(page, entry, origin) {
+  if (!isEntry(entry, origin)) throw Error('Invalid AIRK browser entry');
+  try {
+    await page.goto(entry, { waitUntil: 'domcontentloaded' });
+    if (page.url() === entry) {
+      await page.evaluate(() => history.replaceState(history.state, '', '/admin/enter'));
+    }
+    return publicUrl(page.url());
+  } catch {
+    throw Error('The private browser could not redeem the AIRK entry');
+  }
+}

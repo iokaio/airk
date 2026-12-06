@@ -37,46 +37,33 @@ Run the next sections in order. Section 2 expects a clean catalog. Section 3 ver
 .\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 8
 ```
 
-Before section 4.8, start an operator-owned Microsoft Edge window with a loopback debugging port. Open the Admin overview in the same Edge profile through `airk open --page overview`. A profile selected to handle external links can be used when Edge requires a dedicated `--user-data-dir` for DevTools. Confirm that the signed-in page belongs to that instance. Keep the debugging socket local and close it with Edge when the checks end.
-
-```powershell
-$edgePort = 9222
-$edge = 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-& $edge "--remote-debugging-port=$edgePort" '--remote-debugging-address=127.0.0.1' 'about:blank'
-$bookmark = airk admin url --page overview --output json | ConvertFrom-Json
-airk open --page overview
-$origin = ([uri]$bookmark.url).GetLeftPart('Authority')
-```
-
-Pass `-AdminDebugPort` for the authenticated I3 comparison in section 4.8. It uses the signed-in tab and compares the complete envelope with the CLI and the real MCP `tools/call` reply using the repository's `http_fixture.parity_envelope`. The raw packets remain available if a difference survives that comparison.
+Use the automated [section 5.10 browser suite](#admin-workbench-and-vs-code) for CLI, I3 and MCP parity. The older CLI runner's `-AdminDebugPort` remains available for retained section 4.8 diagnostics.
 
 Section 8.3 requires a separate observed login or verified Task Scheduler simulation. Record the current service instance and the AIRK task history, sign out and back in, then capture `airk service health --output json` and the task execution history in the new session. Match the new service process to the task and the same verified installation. A service already running before the task is insufficient. Run the other lifecycle tests before signing out.
 
 ## Admin, Workbench and VS Code
 
-**Section 5.** Keep the signed-in Edge debugging window from section 4.8. Set `$installReceipts` to the section 1 run folder and `$smokeName` to `smoke_name` from the section 4 summary. From the checkout, capture the two CLI controls with the same lexical search options that the Admin page uses by default. Save these in the private Admin receipt folder along with the three section 1 controls. Use a fresh empty folder under the suite's scratch area for the canceled setup review.
+Run sections 5 and 6 against the installed Windows service and the ready munarium index. The runner uses a dedicated Edge profile and connects through a verified IPv4 loopback DevTools listener. It uses the installed CLI for comparisons and the debug client only to sign in.
+
+Prepare the pinned dependencies with the [checked Windows execution procedure](../../CONTRIBUTING.md#checked-windows-execution). Case 6.1 also needs a Python environment with Pillow, pywin32, pywinpty 3.0.2 and pyte 0.8.2.
 
 ```powershell
-# Use the checked Windows execution procedure to create these fresh paths first.
-$adminReceipts = Join-Path $PWD 'temp/integrated-suite/admin'
-$cancelRoot = Join-Path $env:TEMP 'airk-integrated-admin-review'
-$source = 'D:\code\github\munarium'
-Push-Location $source
-try {
-    airk search pin_matrix_root --mode lexical --limit 10 --output json |
-        Set-Content -LiteralPath (Join-Path $adminReceipts 'admin-search-identifier.stdout.txt') -Encoding utf8
-    airk search MUNARIUM_MATRIX_PIN_ROOT --mode lexical --limit 10 --output json |
-        Set-Content -LiteralPath (Join-Path $adminReceipts 'admin-search-config.stdout.txt') -Encoding utf8
-} finally { Pop-Location }
-Copy-Item -LiteralPath (Join-Path $installReceipts '1.5-health.stdout.txt'),
-    (Join-Path $installReceipts '1.5-status.stdout.txt'),
-    (Join-Path $installReceipts '1.5-inventory.stdout.txt') -Destination $adminReceipts
-node scripts/integrated-suite/edge-admin.mjs pages $origin $edgePort $adminReceipts $adminReceipts $cancelRoot $smokeName
+npm ci --prefix scripts/integrated-suite --ignore-scripts
+cargo build --locked --timings -p airkctl --features test-support --bin airk
+$debugClient = Resolve-Path target/debug/airk.exe
+$consolePython = 'C:/path/to/console-env/Scripts/python.exe'
+./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -WhatIf
+./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Python $consolePython
+./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Case 5.9,5.10
 ```
 
-Save the script's stdout, stderr and exit code with its PNGs. A changed service instance invalidates the dashboard comparison, so take the CLI controls against the same service lifetime. The Admin scoring page in the landed source displays status and directs changes to CLI or VS Code. The harness records Admin scoring status and skips the unavailable page toggle in 5.4. The CLI checks exercise both settings.
+The debug client must match the installed service version. Its Windows-only flag sends the normal one-time sign-in link through stdout to a private pipe. Keep this client outside the installation. The shipping client has no flag. **Copilot security review is pending** for the test hook, including the two compile-time gates, pipe-only output and the browser's credential handling.
 
-**Section 6.** Use the [Workbench runbook](workbench.md) for the two console sizes, browser, client inventory and four previews.
+Select `-Case` to limit a run, and set `-ExpectedServiceVersion` when qualifying a different installed version. Use a quiet service window for 5.8 and 6.8. The run restores service and scoring, retires its uniquely named fixture and deletes checked scratch when cleanup is verified. Case 6.4 blocks before saving when the installed service lacks a supported way to remove the test note. Retiring an index leaves AIRK's documented tombstone.
+
+Each case writes a receipt with its commands, elapsed time, verdict and evidence paths. Browser checks capture visible text, screenshots, console and same-origin request failures in the private run folder. Layout checks use both viewports and themes. A nonpassing result exits nonzero. Check `summary.md`, `summary.json` and `output-audit.json` under `temp/integrated-suite/browser-<time>/`. Keep the receipts private.
+
+`browser-edge.mjs`, `browser-signin.mjs` and `browser-evidence.mjs` provide reusable launch, sign-in and evidence functions. The section 5 and 6 driver prohibits browser turn admission. It never actuates Send.
 
 **Section 7.** Use the [VS Code runbook](vscode-extension.md) for the private extension profile and the installed service checks.
 

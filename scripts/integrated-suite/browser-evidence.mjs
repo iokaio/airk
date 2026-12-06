@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { publicUrl, withoutEntry } from './browser-signin.mjs';
+
+export const viewports = [[1440, 900], [390, 844]];
+const themes = ['light', 'dark'];
+
+export function watchPage(page, origin) {
+  const console = [], failed = [];
+  const allowed = url => URL.parse(url)?.origin === origin && !url.includes('/admin/enter?');
+  page.on('console', message => console.push({
+    type: message.type(), text: withoutEntry(message.text()), location: publicUrl(message.location().url),
+  }));
+  page.on('pageerror', error => console.push({ type: 'pageerror', text: withoutEntry(error.message) }));
+  page.on('requestfailed', request => {
+    if (allowed(request.url())) failed.push({ method: request.method(), url: publicUrl(request.url()), error: request.failure()?.errorText });
+  });
+  page.on('response', response => {
+    if (response.status() >= 400 && allowed(response.url())) {
+      failed.push({ method: response.request().method(), url: publicUrl(response.url()), status: response.status() });
+    }
+  });
+  return { console, failed };
+}
+
+// Run in the document. Measure foreground against the composited background
+// beneath a text sample and test viewport/ancestor clipping of visible controls.
+export function inspectLayout() {
+  const shown = node => {
+    const style = getComputedStyle(node);
+    return node.getClientRects().length && style.visibility === 'visible';
+  };
+  const rgba = text => {
+    const value = /^rgba?\(([0-9.]+), ([0-9.]+), ([0-9.]+)(?:, ([0-9.]+))?\)$/.exec(text);
+    return value ? [Number(value[1]), Number(value[2]), Number(value[3]), Number(value[4] ?? 1)] : null;
+  };
+  const over = (top, below) => top.slice(0, 3).map((v, index) => v * top[3] + below[index] * (1 - top[3]));
+  const luminance = rgb => rgb.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+    .reduce((sum, v, index) => sum + v * [.2126, .7152, .0722][index], 0);
+  const sample = [...document.querySelectorAll('main p, main h1, [role=main] p, h1, body p')]
+    .find(node => shown(node) && node.innerText.trim());
+  let contrast = null;
+  if (sample) {
+    const layers = [];
+    for (let node = sample; node; node = node.parentElement) {
+      const color = rgba(getComputedStyle(node).backgroundColor);
+      if (color?.[3]) layers.push(color);
+      if (color?.[3] === 1) break;
+    }
+    const background = layers.reverse().reduce((below, top) => over(top, below), [255, 255, 255]);
+    const fg = rgba(getComputedStyle(sample).color);
+    if (fg) {
+      const values = [luminance(over(fg, background)), luminance(background)].sort((a, b) => b - a);
+      contrast = (values[0] + .05) / (values[1] + .05);
+    }
+  }
+  const clipped = [];
+  const viewport = document.documentElement.clientWidth;
+  const controls = [...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button]')];
+  for (const node of controls.filter(shown)) {
+    const box = node.getBoundingClientRect();
+    let cut = box.left < -1 || box.right > viewport + 1;
+    for (let ancestor = node.parentElement; !cut && ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+      const style = getComputedStyle(ancestor);
+      const bounds = ancestor.getBoundingClientRect();
+      if (/hidden|clip/.test(style.overflowX)) cut = box.left < bounds.left - 1 || box.right > bounds.right + 1;
+      if (!cut && /hidden|clip/.test(style.overflowY)) cut = box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1;
+    }
+    if (cut) clipped.push((node.getAttribute('aria-label') || node.innerText || node.id || node.tagName).trim().slice(0, 100));
+  }
+  return { pageWidth: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth), viewport, contrast, clipped };
+}
+
+export function evidence(page, monitor, directory, paths, problems) {
+  async function put(name, data) {
+    await writeFile(join(directory, name), data, { flag: 'wx' });
+    paths.push(name);
+  }
+  return {
+    async capture(name, { layouts = true } = {}) {
+      const original = page.viewportSize();
+      try {
+        for (const [width, height] of layouts ? viewports : [[original.width, original.height]]) {
+          for (const theme of layouts ? themes : ['light']) {
+            await page.setViewportSize({ width, height });
+            await page.emulateMedia({ colorScheme: theme });
+            await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(resolve))));
+            const prefix = name + '-' + width + 'x' + height + '-' + theme;
+            const screenshot = prefix + '.png';
+            await page.screenshot({ path: join(directory, screenshot), animations: 'disabled', timeout: 10000 });
+            paths.push(screenshot);
+            const text = await page.locator('body').innerText();
+            await put(prefix + '.txt', withoutEntry(text));
+            const metrics = await page.evaluate(inspectLayout);
+            await put(prefix + '-layout.json', JSON.stringify(metrics, null, 2));
+            if (layouts && (metrics.pageWidth > metrics.viewport + 1 || metrics.clipped.length ||
+                metrics.contrast === null || metrics.contrast < 4.5)) {
+              problems.push('Layout or main text contrast failed in ' + prefix);
+            }
+          }
+        }
+      } finally {
+        await page.setViewportSize(original);
+        await page.emulateMedia({ colorScheme: 'light' });
+      }
+    },
+    async finish(name) {
+      await put(name + '-console.json', JSON.stringify(monitor.console, null, 2));
+      await put(name + '-failed-requests.json', JSON.stringify(monitor.failed, null, 2));
+      if (monitor.console.some(event => ['error', 'pageerror'].includes(event.type))) problems.push('Browser console error');
+      if (monitor.failed.length) problems.push('Same-origin request failed');
+    },
+  };
+}

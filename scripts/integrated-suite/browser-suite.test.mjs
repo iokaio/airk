@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+import { adminCases } from './browser-admin.mjs';
+import { body } from './browser-common.mjs';
+import { watchPage } from './browser-evidence.mjs';
+import { isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
+import { workbenchCases } from './browser-workbench.mjs';
+
+const origin = 'http://127.0.0.1:18080';
+const proof = 'a'.repeat(64);
+const entry = origin + '/admin/enter?l=' + proof;
+
+test('selector IDs exactly cover the two release-gate sections', () => {
+  assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));
+  assert.deepEqual(Object.keys(workbenchCases), Array.from({length:9},(_,index)=>'6.'+(index+1)));
+});
+test('only a canonical loopback entry is admitted and error messages omit it', async () => {
+  assert.equal(isEntry(entry,origin),true);
+  for (const variant of [entry+'#bad',entry+'&next=1',entry.replace('127.0.0.1','localhost'), entry.replace(proof,'BAD')]) {
+    assert.equal(isEntry(variant,origin),false);
+  }
+  assert.equal(publicUrl(entry), origin+'/admin/enter');
+  assert.ok(!withoutEntry('go to '+entry).includes(proof));
+  await assert.rejects(navigateEntry({goto:()=>{throw Error(entry);}},entry,origin),
+    error=>!error.message.includes(proof));
+});
+test('browser diagnostics retain same-origin refusals and strip entry URLs', () => {
+  const page = new EventEmitter();
+  const data = watchPage(page, origin);
+  const request = url => ({ url:()=>url, method:()=> 'POST', failure:()=>({errorText:'lost'}) });
+  page.emit('requestfailed', request(entry));
+  page.emit('requestfailed', request('http://127.0.0.1:18081/elsewhere'));
+  page.emit('requestfailed', request(origin+'/admin/api/v1/call/service.health'));
+  page.emit('console', {type:()=> 'error', text:()=>entry, location:()=>({url:entry})});
+  page.emit('pageerror',new Error(entry));
+  assert.equal(data.failed.length,1);
+  assert.deepEqual(data.console.map(row=>row.type),['error','pageerror']);
+  assert.ok(!JSON.stringify(data).includes(proof));
+});
+test('the native JSON and structured copies must agree', () => {
+  const wire = {content:[{type:'text',text:'{"files":1}'}],structuredContent:{files:1}};
+  assert.deepEqual(body(wire),{files:1});
+  assert.throws(()=>body({...wire,structuredContent:{files:0}}));
+});
