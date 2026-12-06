@@ -1380,7 +1380,7 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 
 ### Check the client list
 
-Select **Choose or refresh clients** or run `{{client}} workbench clients` to check the adapter version and edit modes. See workbench-agent-feedback for prompts and recovery steps.
+Select **Choose or refresh clients** or run `{{client}} workbench clients` to check the adapter version and edit modes. See workbench-agent-feedback for prompts, recovery steps and the Copilot folder trust command.
 
 Windows versions checked.
 
@@ -1411,7 +1411,7 @@ words: agent feedback, folder trust, copilot exit, permission prompts, sign in, 
 
 When a launched agent offers an approval through its protocol, read the request, check its target and choose an available answer. Workbench sends that choice to the agent. When the agent requires an interactive terminal action, Workbench shows the reason, a credential-screened diagnostic when available and what to do in the CLI.
 
-For Copilot folder trust, open a terminal in the folder shown, run copilot and review its trust choices. The CLI can accept trust for that session, remember it for future launches, or stop. Return to Workbench when you are ready. Follow the corresponding instruction for sign-in, a usage limit or configuration.
+For Copilot folder trust, Workbench shows numbered steps. First, open a terminal and run the command shown. On Windows it is `Set-Location -LiteralPath '<folder>'; copilot` for PowerShell. On macOS and Linux it is `cd '<folder>' && copilot`. The web Workbench has a Copy button. Then, when Copilot asks "Confirm folder trust", choose "Yes, and remember this folder for future sessions"; plain "Yes" lasts only for that session. Finally, exit Copilot and retry. If startup access could not be verified, sign in if Copilot asks. A folder name that cannot be quoted safely gets a plain instruction instead of a command. Workbench does not pass Copilot's --trust-folder, because it activates the folder's hooks, MCP servers and plugin settings. Trust stays your one-time choice. Follow the corresponding instruction for sign-in, a usage limit or configuration.
 
 Select Retry in the web Workbench or use /retry in the console to prepare a fresh preview. Review and confirm Send as a separate step. If delivery was unconfirmed, check the earlier turn's activity first.
 
@@ -1521,7 +1521,7 @@ Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} 
 
 Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --output json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
-If Copilot asks for folder trust, run copilot once in the working folder shown and choose to trust it. If Copilot cannot verify startup access, also check that Copilot is signed in.
+If Copilot needs folder trust, the console prints numbered steps and the command to run. Choose "Yes, and remember this folder for future sessions" in Copilot. If Copilot cannot verify startup access, also sign in if it asks.
 
 One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. If the agent stops, follow the recovery step in the console. Enter /retry to prepare a fresh preview, then review and confirm Send separately.
 

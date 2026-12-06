@@ -30,6 +30,21 @@ impl Diagnostic {
     }
 
     pub fn feedback(self, adapter: &str, cwd: &Path) -> WorkbenchAgentFailure {
+        if self.reason == Reason::FolderTrust && adapter == "copilot" {
+            let steps = super::copilot_trust::TrustSteps::new(
+                super::copilot_trust::Shell::host(),
+                cwd,
+                false,
+            );
+            return WorkbenchAgentFailure {
+                reason: self.reason,
+                message: self.message,
+                recovery: steps.recovery(),
+                code: None,
+                steps: steps.steps,
+                command: steps.command,
+            };
+        }
         let folder = display(&cwd.display().to_string(), 1024);
         let terminal = format!("Run {adapter:?} in {folder}.");
         let recovery = match self.reason {
@@ -78,6 +93,8 @@ impl Diagnostic {
             message: self.message,
             recovery,
             code: None,
+            steps: Vec::new(),
+            command: None,
         }
     }
 }

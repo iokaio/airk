@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent Client Protocol v1 over the Workbench owner's private stdio link.
-use super::{agent_feedback, antigravity, auth, claude, codex, grok, protocol::EditMode};
+use super::{
+    agent_feedback, antigravity, auth, claude, codex, copilot_trust, grok, protocol::EditMode,
+};
 use crate::contract::workbench_owner::{WorkbenchBilling, WorkbenchClientCapability};
 use airk_core::service_events::workbench_lifecycle::{
     WorkbenchAgentFailure, WorkbenchAgentFailureReason,
@@ -29,7 +31,18 @@ impl CopilotStartupRefusal {
     }
 
     pub fn feedback(self, frame: &Value, cwd: &Path) -> WorkbenchAgentFailure {
-        let recovery = agent_feedback::display(&self.message(cwd), 1024);
+        self.feedback_for(copilot_trust::Shell::host(), frame, cwd)
+    }
+
+    pub fn feedback_for(
+        self,
+        shell: copilot_trust::Shell,
+        frame: &Value,
+        cwd: &Path,
+    ) -> WorkbenchAgentFailure {
+        let steps =
+            copilot_trust::TrustSteps::new(shell, cwd, self == Self::StartupAccessUnverified);
+        let recovery = steps.recovery();
         let error = &frame["error"];
         let (reason, diagnostic) = match self {
             Self::FolderTrustRequired => (
@@ -41,23 +54,19 @@ impl CopilotStartupRefusal {
                 error["message"].as_str(),
             ),
         };
+        let fallback = match self {
+            Self::FolderTrustRequired => "Copilot requires folder trust for this folder.",
+            Self::StartupAccessUnverified => {
+                "Copilot could not verify startup access to this folder."
+            }
+        };
         WorkbenchAgentFailure {
             reason,
-            message: agent_feedback::display(diagnostic.unwrap_or(&recovery), 1024),
+            message: agent_feedback::display(diagnostic.unwrap_or(fallback), 1024),
             recovery,
             code: Some(self.code().into()),
-        }
-    }
-
-    fn message(self, cwd: &Path) -> String {
-        let folder = cwd.display();
-        match self {
-            Self::FolderTrustRequired => format!(
-                "Copilot requires folder trust for {folder}. Run copilot there once and choose to trust the folder."
-            ),
-            Self::StartupAccessUnverified => format!(
-                "Copilot could not verify startup access to {folder}. Run copilot once there and choose to trust the folder, or check that Copilot is signed in."
-            ),
+            steps: steps.steps,
+            command: steps.command,
         }
     }
 }
@@ -924,21 +933,104 @@ mod tests {
         else {
             panic!("an explicit folder trust signal must take priority");
         };
-        let feedback = trust.feedback(&required, cwd);
+        let feedback = trust.feedback_for(copilot_trust::Shell::PowerShell, &required, cwd);
         assert_eq!(
             feedback.code.as_deref(),
             Some("workbench_copilot_folder_trust_required")
         );
         assert_eq!(feedback.reason, WorkbenchAgentFailureReason::FolderTrust);
         assert_eq!(feedback.message, "Confirm folder trust");
-        assert!(feedback.recovery.contains("C:/fixture/project"));
-        assert!(feedback.recovery.contains("Run copilot there once"));
+        assert_eq!(
+            feedback.command.as_deref(),
+            Some("Set-Location -LiteralPath 'C:/fixture/project'; copilot")
+        );
+        assert_eq!(feedback.steps.len(), 3);
+        assert!(
+            feedback
+                .recovery
+                .contains("Set-Location -LiteralPath 'C:/fixture/project'; copilot")
+        );
+        let unverified = unverified.feedback_for(copilot_trust::Shell::PowerShell, &auth, cwd);
+        assert_eq!(
+            unverified.steps.last().map(String::as_str),
+            Some(copilot_trust::SIGN_IN_STEP)
+        );
         let mut crossed = required.clone();
         crossed["id"] = json!(NEW_SESSION);
         assert!(matches!(
             configured.update(&crossed, EditMode::ReadOnly, cwd),
             Update::Ignore
         ));
+    }
+
+    /// Rust-emitted semantic cases. The console test and the web Edge test
+    /// both render these failures, so the two surfaces stay in parity.
+    #[test]
+    fn copilot_trust_feedback_cases() {
+        use copilot_trust::Shell;
+        let trust = json!({"jsonrpc":"2.0","id":INITIALIZE,"error":{
+            "code":-32000,"message":"Authentication required",
+            "data":{"message":"Confirm folder trust"}
+        }});
+        let auth = json!({"jsonrpc":"2.0","id":INITIALIZE,
+            "error":{"code":-32000,"message":"Authentication required"}});
+        let cases: Vec<Value> = [
+            (
+                "powershell_folder_trust",
+                CopilotStartupRefusal::FolderTrustRequired,
+                &trust,
+                Shell::PowerShell,
+                r"C:\Fixture\o'neil $HOME `tick` project",
+            ),
+            (
+                "posix_startup_access_unverified",
+                CopilotStartupRefusal::StartupAccessUnverified,
+                &auth,
+                Shell::Posix,
+                "/fixture/o'neil $HOME `tick` project",
+            ),
+            (
+                "posix_command_refused",
+                CopilotStartupRefusal::FolderTrustRequired,
+                &trust,
+                Shell::Posix,
+                "/fixture/line\nbreak",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, refusal, frame, shell, folder)| {
+            let failure = refusal.feedback_for(shell, frame, Path::new(folder));
+            json!({
+                "name":name,"folder":folder,
+                "console_lines":failure.recovery_lines(),"failure":failure,
+            })
+        })
+        .collect();
+        assert_eq!(
+            cases[0]["failure"]["command"],
+            r"Set-Location -LiteralPath 'C:\Fixture\o''neil $HOME `tick` project'; copilot"
+        );
+        assert_eq!(
+            cases[1]["failure"]["command"],
+            r"cd '/fixture/o'\''neil $HOME `tick` project' && copilot"
+        );
+        assert!(cases[2]["failure"].get("command").is_none());
+        let value = json!({"schema":"airk.workbench.copilot-trust-feedback-cases/1","cases":cases});
+        let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json");
+        if std::env::var_os("AIRK_WRITE_COPILOT_TRUST_CASES").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let saved = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(
+            saved == text,
+            "regenerate with AIRK_WRITE_COPILOT_TRUST_CASES=1 cargo test -p airkctl --lib copilot_trust_feedback_cases"
+        );
     }
 
     #[test]

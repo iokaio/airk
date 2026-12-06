@@ -436,7 +436,7 @@ fn vendor_feedback_captures_bounded_startup_diagnostics_and_silent_exit() {
             "feedback-trust",
             FailureReason::FolderTrust,
             "Confirm folder trust",
-            "folder trust prompt",
+            "Yes, and remember this folder for future sessions",
         ),
         (
             "feedback-configuration",

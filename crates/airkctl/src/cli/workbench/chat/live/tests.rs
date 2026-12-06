@@ -462,6 +462,83 @@ fn workbench_console_shows_agent_failure_and_retry_after_settlement() {
     );
 }
 
+/// Console side of the console/web parity check: the console prints each
+/// Rust-emitted case's canonical lines exactly; the web Edge test renders
+/// the same cases.
+#[test]
+fn workbench_console_prints_copilot_trust_steps_from_the_shared_cases() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json");
+    let cases: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let cases = cases["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let turn: WorkbenchTurnSnapshot = serde_json::from_value(serde_json::json!({
+            "phase":"terminal","terminal_kind":"refused","stop_status":"stopped",
+            "uncertain_reason":null,"vendor_session_id":null,"vendor_turn_id":null,
+            "receipt":{
+                "owner_id":"11".repeat(16),"conversation_id":"12".repeat(16),
+                "click_id":"13".repeat(16),"process_owner_id":"14".repeat(16),
+                "adapter_id":"copilot","packet_id":"15".repeat(16),"packet_sha256":"16".repeat(32),
+                "intended_write_folder":"D:/Fixture/Project","read_scope_id":"17".repeat(32),
+                "executable":"copilot","adapter_version":"fixture","destination":"test",
+                "effective_edit_mode":"ask_before_editing","history":{"kind":"fresh"},
+                "turn_kind":"work","allow_subagents":false,"child_limit":0
+            },
+            "agent_failure":case["failure"]
+        }))
+        .unwrap();
+        let mut input = Cursor::new(Vec::new());
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut io = Io {
+            read_attempt: None,
+            stdin: &mut input,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        render_turn_status(
+            &mut Context {
+                output: Output::Json,
+                io: &mut io,
+            },
+            &turn,
+        )
+        .unwrap();
+        let failure = &case["failure"];
+        let mut expected = format!(
+            "\nTurn settled · process stopped.\n{}\n{}\n",
+            if failure["reason"] == "folder_trust" {
+                "Folder trust"
+            } else {
+                "Agent error"
+            },
+            failure["message"].as_str().unwrap()
+        );
+        for line in case["console_lines"].as_array().unwrap() {
+            expected.push_str(line.as_str().unwrap());
+            expected.push('\n');
+        }
+        expected.push_str("Retry: type /retry to review a fresh preview.\n");
+        assert_eq!(
+            String::from_utf8(stderr).unwrap(),
+            expected,
+            "{}",
+            case["name"]
+        );
+        let steps = failure["steps"].as_array().unwrap();
+        let lines = case["console_lines"].as_array().unwrap();
+        let command = failure.get("command").and_then(|value| value.as_str());
+        assert_eq!(lines.len(), steps.len() + usize::from(command.is_some()));
+        if let Some(command) = command {
+            assert_eq!(lines[1], format!("   {command}"));
+        }
+    }
+}
+
 mod passages;
 
 #[test]

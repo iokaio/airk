@@ -354,7 +354,7 @@ every identity field, and may not claim an unobserved future sequence.
 
 | `event.kind` | Other exact fields |
 | --- | --- |
-| `turn` | `turn`. A failed or uncertain turn can include `agent_failure` with `reason`, `message`, `recovery` and an optional original refusal `code`. |
+| `turn` | `turn`. A failed or uncertain turn can include `agent_failure` with `reason`, `message`, `recovery`, an optional original refusal `code`, and optional `steps` and display-only `command` ([Copilot folder trust steps](../workbench/CONTRACT.md#copilot-folder-trust-steps)). |
 | `output` | `text` |
 | `permission_request` | `permission_id,child_id,action,options,target_path,target_root,outside_write_root`. Each option is `{choice_id,label}`. `child_id`, `target_path`, `target_root` and `outside_write_root` are nullable. |
 | `permission_resolved` | `permission_id,resolution` where `resolution` is `answered`, `expired` or `unresolved`. Optional `choice_id` records the selected presentation value `allow` or `deny` for the bound human owner. |

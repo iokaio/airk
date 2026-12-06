@@ -2252,7 +2252,7 @@ impl Turn {
             }
             acp::Update::CopilotRefused(refusal) if !self.fenced => {
                 let failure = refusal.feedback(frame, &self.cwd);
-                let recovery = failure.recovery.clone();
+                let recovery = failure.recovery_lines().join("\n");
                 self.record_failure(failure);
                 self.refuse_startup_with_message(refusal.code(), &recovery, now, outcomes);
             }

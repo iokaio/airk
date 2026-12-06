@@ -8,6 +8,7 @@ import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
 import { callProject } from './api';
 import { ComposerContext } from './ComposerContext';
+import { AgentRecovery } from './AgentRecovery';
 import { workbench } from './graphicalWorkbench';
 import { TurnActivity } from './TurnActivity';
 import { freezeContext, turnState, type FrozenContext } from '../../ui/src/workbench/turnActivity';
@@ -494,7 +495,7 @@ export function BrowserComposer(props: {
           usage_limit:'Usage limit',configuration:'Configuration',agent_error:'Agent error',
           exit_without_diagnostic:'Agent stopped without a diagnostic'}[failure.reason]}</h3>
         <p>{failure.message}</p>
-        <p>{failure.recovery}</p>
+        <AgentRecovery failure={failure} />
         {phase === 'uncertain' ? <p>The previous turn may have run. Check its activity before approving another Send.</p> : null}
         <button type="button" disabled={busy || !ready || inFlight} onClick={prepare}>Retry</button>
       </section> : null}

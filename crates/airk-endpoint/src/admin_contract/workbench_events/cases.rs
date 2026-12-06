@@ -403,6 +403,29 @@ fn draft_event_requests_refuse_cross_plane_and_secret_fields() {
 }
 
 #[test]
+fn agent_failure_steps_and_command_are_optional_and_typed() {
+    let mut failed = turn("terminal", Some("refused"), "stopped");
+    failed["agent_failure"] = json!({
+        "reason":"folder_trust","message":"Confirm folder trust",
+        "recovery":"1. Open PowerShell and run this command: Set-Location -LiteralPath 'C:\\w'; copilot",
+        "code":"workbench_copilot_folder_trust_required",
+        "steps":["Open PowerShell and run this command:"],
+        "command":"Set-Location -LiteralPath 'C:\\w'; copilot"
+    });
+    roundtrip::<WorkbenchTurnSnapshot>(&failed);
+    let mut earlier = failed.clone();
+    let failure = earlier["agent_failure"].as_object_mut().unwrap();
+    failure.remove("steps");
+    failure.remove("command");
+    roundtrip::<WorkbenchTurnSnapshot>(&earlier);
+    for (field, invalid) in [("steps", json!("not a list")), ("command", json!(7))] {
+        let mut malformed = failed.clone();
+        malformed["agent_failure"][field] = invalid;
+        assert!(serde_json::from_value::<WorkbenchTurnSnapshot>(malformed).is_err());
+    }
+}
+
+#[test]
 fn receipt_digests_use_the_canonical_sha256_wire_shape() {
     let snapshot = turn("terminal", Some("completed"), "stopped");
     roundtrip::<WorkbenchTurnSnapshot>(&snapshot);

@@ -5715,3 +5715,46 @@ The seat used the verified human SID and reserved 32 GiB with incremental
 compilation off. C had 1,324,584,755,200 bytes free at the comparison
 admission. The checked target held 12,659,401,569 logical bytes at admission.
 The final audit observed 13,322,766,895 logical target bytes and 1,323,137,290,240 free bytes on C.
+### Copilot folder trust steps
+
+Workbench now explains Copilot folder trust as numbered steps with an exact
+command. Copilot shows "Confirm folder trust" only in its own terminal, and in
+ACP mode it refuses, so Workbench cannot relay the choice. The steps are: run
+the command, choose "Yes, and remember this folder for future sessions", exit
+Copilot and retry. The unverified startup case adds a sign-in step.
+
+Decisions. The user decided on 6 December 2026 that Workbench does not pass
+Copilot's --trust-folder, because it activates the folder's hooks, MCP servers
+and plugin settings. Folder trust stays the user's one-time choice. The
+coordinator approved, as a contract decision under decision 81, optional
+`steps` and `command` fields on `WorkbenchAgentFailure`. The command is
+display-only, is built only by `copilot_trust::open_command`, and every step
+passes the decision 81 display redactor. The failure is a live projection;
+the trail records only reason and message, so the new fields are not
+persisted.
+
+Quoting. PowerShell uses `Set-Location -LiteralPath '<folder>'; copilot`
+with single quotes doubled. POSIX uses `cd '<folder>' && copilot` with `'\''`.
+Control characters, PowerShell typographic quotes, relative POSIX paths,
+overlong paths and text the redactor would alter produce a plain instruction
+instead of a command. Marked for security review.
+
+Validation, local Windows only, branch prep/copilot-trust-steps from
+cbf22fceb in its own worktree target with incremental on. Scoped Clippy with
+warnings denied passed for airk-core, airkctl and airk-endpoint in 1m 15s.
+`cargo test -p airkctl --lib` filtered to copilot_trust, acp::,
+workbench::host, workbench_console and contract_schema: 80 passed, 13
+ignored. airk-mcp Help tests: 26 passed after Help generation. I2 and I3
+schemas, TypeScript (drift check clean), the trust cases fixture, Help
+content, the shared Help manifest and the Admin assets were regenerated.
+check-workbench-help passed 368 mappings with 4 pending. Edge:
+workbenchSearch.dom 12 of 12 passed, including the three trust cases and
+the exact Copy; other Workbench Admin tests 51 of 51 passed.
+
+Pre-existing failure, not changed here:
+`admin_contract::workbench_events::cases::draft_event_requests_refuse_cross_plane_and_secret_fields`
+fails at cases.rs:384 on cbf22fceb with this change stashed. A
+permission_resolved event carrying choice_id decodes instead of being refused.
+
+Disk: C: had 1,323,015,008,256 free bytes with this target at 5,993,486,805
+bytes; the incremental cache is removed after the commit.

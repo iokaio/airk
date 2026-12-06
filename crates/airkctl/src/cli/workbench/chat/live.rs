@@ -2291,11 +2291,13 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
     if let Some(failure) = &turn.agent_failure {
         console_write(writeln!(
             cx.io.stderr,
-            "{}\n{}\n{}",
+            "{}\n{}",
             failure.reason,
             safe(&failure.message, false),
-            safe(&failure.recovery, false),
         ))?;
+        for line in failure.recovery_lines() {
+            console_write(writeln!(cx.io.stderr, "{}", safe(&line, false)))?;
+        }
         if matches!(
             turn.stop_status,
             WorkbenchStopStatus::Stopped | WorkbenchStopStatus::NotStarted

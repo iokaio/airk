@@ -31,7 +31,9 @@ export function snapshotOf(value: unknown, address: BrowserTurnAddress, expected
     const failure = fields(row.agent_failure);
     if (!failureReasons.some(reason => reason === failure.reason)
       || typeof failure.message !== 'string' || typeof failure.recovery !== 'string'
-      || (failure.code !== undefined && typeof failure.code !== 'string')) return undefined;
+      || (failure.code !== undefined && typeof failure.code !== 'string')
+      || (failure.steps !== undefined && (!Array.isArray(failure.steps) || !failure.steps.every(step => typeof step === 'string')))
+      || (failure.command !== undefined && typeof failure.command !== 'string')) return undefined;
   }
   return value as WorkbenchTurnSnapshot;
 }

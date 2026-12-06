@@ -1552,8 +1552,18 @@ fn copilot_startup_refusal_text(detail: Value, expected: &str) -> String {
         .iter()
         .find_map(|(_, row)| row["text"].as_str())
         .unwrap();
-    assert!(text.contains(&turn.cwd.display().to_string()));
-    assert!(text.contains("choose to trust the folder"), "{text}");
+    let failure = turn.snapshot.agent_failure.as_ref().unwrap();
+    let command = failure.command.as_deref().unwrap();
+    assert!(
+        command.contains(&turn.cwd.display().to_string()),
+        "{command}"
+    );
+    assert_eq!(text, failure.recovery_lines().join("\n") + "\n");
+    assert!(text.contains(&format!("\n   {command}\n")), "{text}");
+    assert!(
+        text.contains("choose \"Yes, and remember this folder for future sessions\""),
+        "{text}"
+    );
     assert!(!turn.fenced);
     text.to_owned()
 }
@@ -1562,9 +1572,8 @@ fn copilot_startup_refusal_text(detail: Value, expected: &str) -> String {
 fn copilot_startup_refusal_offers_both_checks_for_bare_authentication() {
     let text =
         copilot_startup_refusal_text(Value::Null, "workbench_copilot_startup_access_unverified");
-    assert!(text.contains("could not verify startup access"), "{text}");
     assert!(
-        text.contains("or check that Copilot is signed in"),
+        text.ends_with("4. If Copilot asks you to sign in, sign in, then retry.\n"),
         "{text}"
     );
 }
@@ -1575,8 +1584,8 @@ fn copilot_startup_refusal_gives_trust_only_for_explicit_folder_trust() {
         json!({"message":"Confirm folder trust"}),
         "workbench_copilot_folder_trust_required",
     );
-    assert!(text.contains("requires folder trust"), "{text}");
-    assert!(!text.contains("signed in"), "{text}");
+    assert!(text.contains("3. Exit Copilot"), "{text}");
+    assert!(!text.contains("sign in"), "{text}");
 }
 
 #[test]

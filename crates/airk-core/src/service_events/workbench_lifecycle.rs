@@ -107,6 +107,34 @@ pub struct WorkbenchAgentFailure {
     pub recovery: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// Ordered recovery steps for the user, already screened for display.
+    /// `recovery` carries the same steps as one line for older readers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// Display-only command for the first step. Workbench never runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl WorkbenchAgentFailure {
+    /// The canonical text rendering of the recovery: one numbered line per
+    /// step, with the command on its own indented line after the first step.
+    /// Without steps, the recovery text is the only line.
+    pub fn recovery_lines(&self) -> Vec<String> {
+        if self.steps.is_empty() {
+            return vec![self.recovery.clone()];
+        }
+        let mut lines = Vec::with_capacity(self.steps.len() + 1);
+        for (index, step) in self.steps.iter().enumerate() {
+            lines.push(format!("{}. {step}", index + 1));
+            if index == 0
+                && let Some(command) = &self.command
+            {
+                lines.push(format!("   {command}"));
+            }
+        }
+        lines
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

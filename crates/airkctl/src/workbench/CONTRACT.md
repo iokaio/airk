@@ -223,6 +223,53 @@ any supported choice that persists a setting. Interactive startup trust,
 account management and configuration open in the vendor CLI when the turn
 protocol cannot carry them.
 
+#### Copilot folder trust steps
+
+Copilot shows "Confirm folder trust" only in its own terminal interface. In
+ACP mode it refuses or exits, so Workbench cannot relay the choice and
+explains it instead. Workbench does not pass Copilot's `--trust-folder`,
+because that activates the folder's hooks, MCP servers and plugin settings;
+folder trust stays the user's one-time choice of "Yes, and remember this folder
+for future sessions" (user decision, 6 December 2026). Workbench never writes
+the Copilot configuration.
+
+For `workbench_copilot_folder_trust_required`,
+`workbench_copilot_startup_access_unverified` and a Copilot diagnostic
+classified as folder trust, `WorkbenchAgentFailure` carries two optional
+fields (coordinator contract decision under decision 81, 6 December 2026):
+
+- `steps`: the ordered steps, each screened by the decision 81 display
+  redactor. Open a terminal and run the command; choose "Yes, and remember this
+  folder for future sessions", since plain "Yes" lasts only for that session;
+  exit Copilot, then Retry or Send again. The unverified case adds a fourth
+  step: sign in if Copilot asks, then retry.
+- `command`: the display-only command for the first step. Workbench never
+  executes it. `copilot_trust::open_command` is its only builder. PowerShell
+  uses `Set-Location -LiteralPath '<folder>'; copilot` with a single quote
+  doubled. POSIX uses `cd '<folder>' && copilot` with a single quote written as
+  `'\''`. The field is absent when the folder is not valid UTF-8, contains a
+  control character, contains a PowerShell typographic single quote
+  (U+2018 to U+201B), is a relative POSIX path, exceeds 900 characters, or
+  would be changed by the display redactor. The first step then names the
+  screened folder as a plain instruction.
+
+`recovery` keeps the same steps on one line for readers without `steps`.
+`WorkbenchAgentFailure::recovery_lines` is the canonical text rendering: one
+numbered line per step, with the command indented on the line after step 1.
+The console prints those lines, and the host's refusal output uses them. The
+web Workbench renders `steps` as an ordered list, puts the command in a code
+block with a Copy button under step 1, and copies the exact command. Without
+`steps`, both surfaces show `recovery`. Both fields are skipped when empty,
+so earlier projections decode unchanged.
+
+`WorkbenchAgentFailure` is a live turn projection only. The trail's
+`AgentDecisionStage::Feedback` records the reason and message, not the
+recovery, so `steps` and `command` are excluded from persistence and no
+`airk-state/1` or trail schema changes. The Rust-emitted cases
+`fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json`
+(`AIRK_WRITE_COPILOT_TRUST_CASES=1 cargo test -p airkctl --lib copilot_trust_feedback_cases`)
+drive both the console test and the web Edge test.
+
 Retry in the browser and /retry in the console prepare a fresh preview.
 Only a separately confirmed Send starts a new turn. The browser exposes
 Retry after the previous process has settled. After uncertain delivery,

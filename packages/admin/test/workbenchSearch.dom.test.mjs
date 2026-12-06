@@ -1366,13 +1366,31 @@ test('browser composer starts on Send, answers a permission on click and stops i
     assert.match(await browser.evaluate('document.querySelector(".wk-history-count").innerText'),/2 messages/);
     assert.equal(await browser.evaluate(button('Send')+'.disabled'),false);
   }
-  agentFailure = { reason: 'folder_trust', message: 'Confirm folder trust <img src=x onerror="window.composeInjection=true">',
-    recovery: 'Run copilot in C:/Fixture/Project and review its folder trust choice.' };
-  await press('Check turn status');
+  // Web side of the console/web parity check: the same Rust-emitted cases the
+  // console test prints, rendered as a step list with an exact Copy.
+  const trustCases = JSON.parse(await readFile(new URL('../../../fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json', import.meta.url))).cases;
+  assert.equal(trustCases.length, 3);
   const feedback = 'document.querySelector(\'[aria-label="Agent feedback"]\')';
-  await browser.observed(feedback + ' && !' + button('Retry') + '.disabled');
-  assert.match(await browser.evaluate(feedback + '.textContent'), /Folder trust.*Confirm folder trust.*Run copilot in C:\/Fixture\/Project/);
-  assert.equal(await browser.evaluate(feedback + '.querySelector("img")'), null);
+  for (const [index, trustCase] of trustCases.entries()) {
+    agentFailure = { ...trustCase.failure, message: trustCase.failure.message + ' <img src=x onerror="window.composeInjection=true">' };
+    await press('Check turn status');
+    await browser.observed(feedback + '?.textContent.includes(' + JSON.stringify(trustCase.failure.steps[0]) + ') && !' + button('Retry') + '.disabled');
+    assert.equal(await browser.evaluate(feedback + '.querySelector("h3").textContent'), trustCase.failure.reason === 'folder_trust' ? 'Folder trust' : 'Agent error');
+    assert.equal(await browser.evaluate(feedback + '.querySelector("img")'), null);
+    assert.deepEqual(await browser.evaluate('[...' + feedback + '.querySelectorAll("ol > li > span")].map(item => item.textContent)'), trustCase.failure.steps);
+    const command = trustCase.failure.command;
+    assert.equal(await browser.evaluate(feedback + '.querySelector("ol > li:first-child code")?.textContent ?? null'), command ?? null);
+    assert.equal(await browser.evaluate(feedback + '.querySelectorAll("code").length'), command == null ? 0 : 1);
+    // The console prints the same steps, with the command on the line after step 1.
+    assert.deepEqual(trustCase.console_lines, trustCase.failure.steps.flatMap((step, at) =>
+      at === 0 && command != null ? [`${at + 1}. ${step}`, `   ${command}`] : [`${at + 1}. ${step}`]));
+    if (command != null) {
+      await browser.evaluate(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text;}}});window.copied=undefined;`);
+      await browser.evaluate(feedback + '.querySelector(".wb-agent-command button").click()');
+      await browser.observed('window.copied !== undefined');
+      assert.equal(await browser.evaluate('window.copied'), command, `case ${index}`);
+    }
+  }
   const previews = calls.filter(call => call.operation === 'workbench.prepare_turn').length;
   clickId = 'a7'.repeat(16);
   await press('Retry');

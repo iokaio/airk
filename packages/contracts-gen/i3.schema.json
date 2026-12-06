@@ -4809,6 +4809,13 @@
             "null"
           ]
         },
+        "command": {
+          "description": "Display-only command for the first step. Workbench never runs it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "message": {
           "type": "string"
         },
@@ -4817,6 +4824,13 @@
         },
         "recovery": {
           "type": "string"
+        },
+        "steps": {
+          "description": "Ordered recovery steps for the user, already screened for display.\n`recovery` carries the same steps as one line for older readers.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

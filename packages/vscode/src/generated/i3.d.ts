@@ -1268,9 +1268,18 @@ export type WorkReadRef = {
 
 export type WorkbenchAgentFailure = {
     code?: string | null;
+    /**
+     * Display-only command for the first step. Workbench never runs it.
+     */
+    command?: string | null;
     message: string;
     reason: WorkbenchAgentFailureReason;
     recovery: string;
+    /**
+     * Ordered recovery steps for the user, already screened for display.
+     * `recovery` carries the same steps as one line for older readers.
+     */
+    steps?: Array<string>;
 };
 
 export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";

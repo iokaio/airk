@@ -1,0 +1,71 @@
+{
+  "cases": [
+    {
+      "console_lines": [
+        "1. Open PowerShell and run this command:",
+        "   Set-Location -LiteralPath 'C:\\Fixture\\o''neil $HOME `tick` project'; copilot",
+        "2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+        "3. Exit Copilot, then select Retry in Workbench, or press Send again in the console."
+      ],
+      "failure": {
+        "code": "workbench_copilot_folder_trust_required",
+        "command": "Set-Location -LiteralPath 'C:\\Fixture\\o''neil $HOME `tick` project'; copilot",
+        "message": "Confirm folder trust",
+        "reason": "folder_trust",
+        "recovery": "1. Open PowerShell and run this command: Set-Location -LiteralPath 'C:\\Fixture\\o''neil $HOME `tick` project'; copilot 2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session. 3. Exit Copilot, then select Retry in Workbench, or press Send again in the console.",
+        "steps": [
+          "Open PowerShell and run this command:",
+          "When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+          "Exit Copilot, then select Retry in Workbench, or press Send again in the console."
+        ]
+      },
+      "folder": "C:\\Fixture\\o'neil $HOME `tick` project",
+      "name": "powershell_folder_trust"
+    },
+    {
+      "console_lines": [
+        "1. Open a terminal and run this command:",
+        "   cd '/fixture/o'\\''neil $HOME `tick` project' && copilot",
+        "2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+        "3. Exit Copilot, then select Retry in Workbench, or press Send again in the console.",
+        "4. If Copilot asks you to sign in, sign in, then retry."
+      ],
+      "failure": {
+        "code": "workbench_copilot_startup_access_unverified",
+        "command": "cd '/fixture/o'\\''neil $HOME `tick` project' && copilot",
+        "message": "Authentication required",
+        "reason": "agent_error",
+        "recovery": "1. Open a terminal and run this command: cd '/fixture/o'\\''neil $HOME `tick` project' && copilot 2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session. 3. Exit Copilot, then select Retry in Workbench, or press Send again in the console. 4. If Copilot asks you to sign in, sign in, then retry.",
+        "steps": [
+          "Open a terminal and run this command:",
+          "When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+          "Exit Copilot, then select Retry in Workbench, or press Send again in the console.",
+          "If Copilot asks you to sign in, sign in, then retry."
+        ]
+      },
+      "folder": "/fixture/o'neil $HOME `tick` project",
+      "name": "posix_startup_access_unverified"
+    },
+    {
+      "console_lines": [
+        "1. Open a terminal, change to the folder /fixture/linebreak, and run copilot. Workbench cannot show a ready-to-run command because the folder name contains characters it cannot quote safely.",
+        "2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+        "3. Exit Copilot, then select Retry in Workbench, or press Send again in the console."
+      ],
+      "failure": {
+        "code": "workbench_copilot_folder_trust_required",
+        "message": "Confirm folder trust",
+        "reason": "folder_trust",
+        "recovery": "1. Open a terminal, change to the folder /fixture/linebreak, and run copilot. Workbench cannot show a ready-to-run command because the folder name contains characters it cannot quote safely. 2. When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session. 3. Exit Copilot, then select Retry in Workbench, or press Send again in the console.",
+        "steps": [
+          "Open a terminal, change to the folder /fixture/linebreak, and run copilot. Workbench cannot show a ready-to-run command because the folder name contains characters it cannot quote safely.",
+          "When Copilot asks \"Confirm folder trust\", choose \"Yes, and remember this folder for future sessions\". Plain \"Yes\" lasts only for that session.",
+          "Exit Copilot, then select Retry in Workbench, or press Send again in the console."
+        ]
+      },
+      "folder": "/fixture/line\nbreak",
+      "name": "posix_command_refused"
+    }
+  ],
+  "schema": "airk.workbench.copilot-trust-feedback-cases/1"
+}

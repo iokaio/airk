@@ -82,6 +82,19 @@
   font-size: 1.05rem;
 }
 
+.wb-agent-command {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.wb-agent-command code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .wb-search .wb-activities,
 .wb-search .wb-actions,
 .wb-search-input {

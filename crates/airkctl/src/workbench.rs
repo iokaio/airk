@@ -36,6 +36,8 @@ pub use claude::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod copilot_trust;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod grok;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod host;
@@ -75,10 +77,10 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
             "The selected client closed before completing its startup handshake."
         }
         acp::COPILOT_FOLDER_TRUST_REQUIRED => {
-            "Run copilot once in the working folder and choose to trust the folder."
+            "Run copilot once in the working folder and choose \"Yes, and remember this folder for future sessions\"."
         }
         acp::COPILOT_STARTUP_ACCESS_UNVERIFIED => {
-            "Run copilot once in the working folder and choose to trust it, or check that Copilot is signed in."
+            "Run copilot once in the working folder, choose \"Yes, and remember this folder for future sessions\" and sign in if Copilot asks."
         }
         evidence_mcp::UNAVAILABLE => {
             "Could not establish the private AIRK tools connection for this turn."
