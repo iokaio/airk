@@ -56,6 +56,8 @@ Type `/help-chat` followed by a question and press F2 to preview a fresh, read-o
 
 Type `/feedback` and press F2 to open the same issue review form as `airk feedback`. The console keeps its draft and any active turn while the form is open. If the service is stopped, run `airk service start`. An empty project needs an indexed scope.
 
+Use `/trail` to open the recorded session for the last turn in this console. After reopening Workbench, use the displayed `/trail <session>` command to read that exact session. Use `/trail <session> <cursor>` for another page of the selected trail, or `/trail current` to query the current service session. The service controls which recorded text can be shown.
+
 With `--output json`, redirect stdout to a separate sink for native results and typed events. Terminal paint and prompts use the diagnostics console. A redirected input gets typed one-shot guidance. Use the existing `workbench preview` command to prepare inert input in a pipe.
 
 The console uses the native catalog, scoped tools, record and scoring operations directly. Decision 32 moves the general one-shots at the rename while keeping these operations available to the console. [Console plan](../../../../../docs/Workbench-v2/design/alt-airk.md) · [Decisions](../../../../../docs/Workbench-v2/decisions.md)

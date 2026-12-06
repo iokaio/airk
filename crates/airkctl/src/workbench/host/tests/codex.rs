@@ -65,6 +65,13 @@ fn workbench_codex_launch_leaves_profile_and_credential_selection_to_the_cli() {
             .all(|arg| !arg.contains("sqlite_home") && !arg.contains("credentials_store"))
     );
     let environment = claude::client_environment("codex").unwrap();
+    for key in ["SystemDrive", "ProgramData", "ALLUSERSPROFILE"] {
+        let parent = std::env::var(key).expect("Windows system folder environment");
+        let child = environment
+            .iter()
+            .find_map(|(name, value)| name.eq_ignore_ascii_case(key).then_some(value.as_str()));
+        assert_eq!(child, Some(parent.as_str()), "{key}");
+    }
     assert_eq!(
         environment.get("CODEX_HOME").map(String::as_str),
         std::env::var("CODEX_HOME").ok().as_deref()

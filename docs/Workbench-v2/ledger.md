@@ -4420,3 +4420,58 @@ the named request-stage evidence for any recurrence.
 | `admin-edge.txt` | `9316ca1635f62c56d723d1e61a01dbc8357856565314984470a05a418e04be4a` |
 | `guided-evidence-first-execution.txt` | `071263f9b87ac6b7b3bc3361bb744c76c5c28c86e839e621c1fcaf6c8871ad4a` |
 | `edge-job-verification.txt` | `4d2a59776122b6a872aae74fe626186e72882e9c2446d665a87ce2720dc00ee7` |
+
+### 6 December 2026 — Section 6A Workbench agent-turn fixes
+
+The worker started prep/agent-turn-fixes from c1b2e21cebe76c426c0ed778700b464a865c46bc.
+The effective account, default owner and interactive Explorer matched
+TYAI\tdotn and SID S-1-5-21-3678370870-3858642417-826968105-1002.
+AIRK MCP tools were unavailable in the worker session. The installed 1.8.219
+receipts supplied the reproduction. The installed binaries and user agent
+configurations were outside implementation and validation.
+
+- 6A.1: The shared allowlist now forwards SystemDrive, ProgramData and
+  ALLUSERSPROFILE on Windows. The existing Codex stdio fixture verifies the
+  read-only thread and turn sandbox and approval policy. Another adapter
+  regression verifies the folder variables and the existing credential exclusions.
+- 6A.6: The foreground console accepts the exact recorded session and its
+  native continuation over the current W4 grant. The settled turn prints
+  the reopen command. A fresh console asks for that ID. Exact reads request
+  the private owner's admitted text disclosure. An existing outline capture
+  remains an outline. Update the installed suite to pass the retained ID
+  in each reload view.
+- 6A.5: The one-shot picker has no recording owner, so both entries correctly
+  report children unavailable. Claude supports the isolated child route in
+  an eligible live turn. Codex disables its native multi-agent features and
+  has no qualified Workbench coordinator route. The installed fixture
+  should test Claude through the live owner.
+- 6A.2 remains open by coordinator direction. Claude's strict launch and
+  Codex's explicit empty MCP roster omit the AIRK evidence server. The open
+  loopback endpoint can re-resolve a wider scope than the W4 grant. Recording
+  tooling needs a scoped native evidence route and a reviewed MCP read witness.
+
+Validation used Rust 1.100.1 and the worker's persistent Windows target with
+development incremental compilation on. Formatting and repository checks
+passed. One preliminary Clippy pass preceded the removal of the roster
+fallback. On the final Rust sources, warnings-denied Clippy took 5.418 s.
+Nextest CI ran the adapter and console selections once with retries disabled.
+
+| Selection | Result | Elapsed with build | Nextest run |
+| --- | --- | --- | --- |
+| Claude, Codex, child route and capability picker | 12 passed, 387 skipped | 101.796 s | 60e5d842-ab54-44b4-b2fb-d189dc2aa69c |
+| Foreground console | 48 passed, 351 skipped | 2.249 s | f02390f2-e8bd-4c69-b863-797a8e44f2ca |
+
+The private receipts under temp/agent-turn-fixes retain the commands and
+outputs. Cargo timings use 20261206T133449958Z for final Clippy,
+20261206T133457798Z for native Nextest and 20261206T133641259Z for console
+Nextest. The Windows owner audit covered 1,725 touched target entries and
+the Cargo cache update. The owned writers had exited and the child temp
+directory was empty. The batch stayed above the 175 GiB floor with an 18 GiB
+workspace reservation. C: had 272,243,228,672 free bytes at the initial build
+and 264,461,631,488 at the final audit. The warm target and small receipts
+remain available for review.
+
+Security review covers Windows environment inheritance and the console's
+exact-session text disclosure. The next action is independent review, then
+requalification with a matched disposable installation and an exact
+recording ID in the reload harness. No paid requests ran.

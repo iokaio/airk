@@ -297,6 +297,9 @@ and approval policy `never`. Ask before editing requests the read-only sandbox
 with `on-request` approval and the user as reviewer. Read-only requests the
 read-only sandbox with approval policy `never`. These are vendor policy
 observations. The picker makes no Windows write-root enforcement claim.
+The restricted environment passes through the Windows system drive and
+shared-data folder names so vendor startup can resolve its native cache
+paths in read-only mode.
 
 In Ask mode, a file approval must match the active thread, turn and proposed
 item. The host exposes Allow once only for a single in-root file change
@@ -879,3 +882,9 @@ The console makes three admission attempts with short backoffs. After exhaustion
 The originating Search response binds the returned excerpt, its locator and its recorded revision. The console checks that the window still grants the selected project, indexes and source scope. A later member status timeout marks that member's coverage as “could not verify”. If the native status observation reports `combined_status_timeout` and requires fresh brokerage, the console authenticates a new catalog read through the existing window lease, checks the complete grant and marks each member unverified. The excerpt stays available to open or attach at its recorded revision. Continuations must still belong to the original query and publication. A changed grant, foreign source or substituted locator invalidates the selection.
 
 Recorded activity comes from the accepted outline events for the click-bound session. The console revalidates its window grant and recording address. It presents a cited source's “could not verify” notice alongside the recorded event. The frozen packet summary stays separate from the events.
+
+The console Trail command opens the last recorded turn in its live session.
+A reopened console can read an exact retained session under the new W4
+grant. The turn status prints the reopen command. Exact Trail reads request
+full text through the private owner and show the capture and disclosure
+the native records owner returns.

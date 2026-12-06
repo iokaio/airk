@@ -45,7 +45,7 @@ use airk_core::{
     },
     workbench_records::{
         SnapshotStatus,
-        reads::{READ_WORK_TOOL, TRAIL_QUERY_TOOL, WorkList, WorkListView},
+        reads::{READ_WORK_TOOL, WorkList, WorkListView},
     },
     workbench_scoring::{
         ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
@@ -96,7 +96,7 @@ const COMMANDS: &str = concat!(
     "/records [cursor]   Browse saved Workbench records\n",
     "/record <class> <id>  Reopen a saved record\n",
     "/turn-activity [cursor]   Read the current turn's recorded outline and agent reply\n",
-    "/trail [cursor]     Read retained scoped activity\n",
+    "/trail [session|current] [cursor]  Reopen recorded activity\n",
     "/clients            List installed client capabilities\n",
     "/skills [agent [install|update|remove|restore skill revision]]   Manage personal AIRK skills\n",
     "/client <adapter>   Select a client for subsequent previews\n",
@@ -1108,14 +1108,7 @@ impl Chat {
                 )
             }
             "/turn-activity" => self.turn_activity(cx, arg),
-            "/trail" => {
-                let arguments = if arg.is_empty() {
-                    Map::new()
-                } else {
-                    Map::from_iter([("cursor".into(), Value::String(arg.into()))])
-                };
-                self.read_args(cx, TRAIL_QUERY_TOOL, arguments)
-            }
+            "/trail" => self.trail(cx, arg),
             "/scoring" if matches!(arg, "on" | "off" | "screen on" | "screen off") => {
                 let status = self.scoring_request(ScoringRequest::Status)?;
                 let purpose = if arg.starts_with("screen ") {
@@ -2298,6 +2291,11 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
             cx.io.stderr,
             "Recorded activity · index {} · session {}",
             address.index_id, address.session_id
+        ))?;
+        console_write(writeln!(
+            cx.io.stderr,
+            "Reopen with /trail {}",
+            address.session_id
         ))?;
     }
     Ok(())

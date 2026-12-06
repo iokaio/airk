@@ -250,8 +250,15 @@ pub(super) fn client_environment(
                         | "XDG_CACHE_HOME"
                         | "XDG_RUNTIME_DIR"
                 );
+            // Windows expands system and shared-data folders from the child environment.
+            let windows_profile = cfg!(windows)
+                && matches!(
+                    upper.as_str(),
+                    "SYSTEMDRIVE" | "PROGRAMDATA" | "ALLUSERSPROFILE"
+                );
             if !credential
                 && !posix_profile
+                && !windows_profile
                 && !matches!(
                     upper.as_str(),
                     "APPDATA"

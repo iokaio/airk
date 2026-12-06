@@ -737,6 +737,115 @@ async fn confirmed_send_delivers_the_reviewed_attachment_to_the_owner() -> anyho
     exercise(Change::None, "/send").await
 }
 
+#[tokio::test]
+async fn reopened_console_reads_the_exact_retained_trail() -> anyhow::Result<()> {
+    const SESSION: &str = "e2c6c8dc2db12590b15e0ce47d9cd756";
+    const NEXT: &str = "native-trail-cursor";
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("no-service");
+    prepare_root(&control)?;
+    let mut listener = Listener::bind(&endpoint(&control, "control")?)?;
+    let (done, mut finished) = tokio::sync::oneshot::channel::<()>();
+    let server = async move {
+        let mut reads = Vec::new();
+        loop {
+            let mut stream = tokio::select! { _ = &mut finished => break, stream = listener.accept() => stream? };
+            let wait = Duration::from_secs(4);
+            let request: ControlRequest = read_message(&mut stream, wait).await?.unwrap();
+            let body = match request.method {
+                ControlMethod::ToolsCall {
+                    tool,
+                    selection,
+                    arguments,
+                    ..
+                } => {
+                    assert!(matches!(selection, ToolSelection::Window { window_id, .. }
+                        if window_id == Incarnation::from_bytes([2; 16])));
+                    let body = match (tool.as_str(), arguments.get("session")) {
+                        ("trail_query", Some(value)) if value == SESSION => {
+                            json!({"result":{"session_id":SESSION,"events":[{"statement_text":"retained answer"}]}})
+                        }
+                        _ => panic!("Unexpected retained trail read: {tool}: {arguments:?}"),
+                    };
+                    reads.push((tool, arguments));
+                    body
+                }
+                ControlMethod::WindowClose { .. } => Value::Null,
+                other => panic!(
+                    "Unexpected retained trail control: {}",
+                    serde_json::to_value(other)?
+                ),
+            };
+            let result = json!({"isError":false,"structuredContent":body});
+            write_message(&mut stream, &ControlResponse::ToolResult { result }, wait).await?;
+        }
+        assert_eq!(reads.len(), 2);
+        for (_, args) in &reads {
+            assert_eq!(args["capture"], "full_text");
+        }
+        assert_eq!(reads[0].1["cursor"], Value::Null);
+        assert_eq!(reads[1].1["cursor"], NEXT);
+        Ok::<_, anyhow::Error>(())
+    };
+    let client = tokio::task::spawn_blocking(move || {
+        let _done = done;
+        let cursor = WorkbenchTurnCursor {
+            owner_id: Incarnation::from_bytes([1; 16]),
+            conversation_id: Incarnation::from_bytes([2; 16]),
+            click_id: Incarnation::from_bytes([3; 16]),
+            sequence: 1,
+        };
+        let mut chat =
+            console_with_active_turn(temp.path(), &cursor, Incarnation::from_bytes([4; 16]));
+        chat.active = None;
+        assert!(chat.turn_activity.is_none());
+
+        let mut stdin = std::io::empty();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut io = Io {
+            stdin: &mut stdin,
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            read_attempt: None,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output: Output::Json,
+            io: &mut io,
+        };
+        let error = chat
+            .line(&mut cx, "/trail".to_owned(), |_| unreachable!())
+            .unwrap_err();
+        assert_eq!(error.code, "workbench_recording_unavailable");
+        assert!(error.message.contains("/trail <session>"));
+        for command in [
+            format!("/trail {SESSION}"),
+            format!("/trail {SESSION} {NEXT}"),
+        ] {
+            chat.line(&mut cx, command, |_| unreachable!()).unwrap();
+        }
+        let results: Vec<Value> = String::from_utf8(stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(results.len(), 2);
+        assert_eq!(
+            results[0]["structuredContent"]["result"]["session_id"],
+            SESSION
+        );
+        assert_eq!(
+            results[1]["structuredContent"]["result"]["events"][0]["statement_text"],
+            "retained answer"
+        );
+        drop(chat);
+    });
+    let (server, client) = tokio::join!(server, client);
+    client?;
+    server
+}
+
 async fn management_return_after_change(released: bool) -> anyhow::Result<()> {
     const OTHER: &str = "idx_44444444444444444444444444444444";
     let temp = tempfile::tempdir()?;

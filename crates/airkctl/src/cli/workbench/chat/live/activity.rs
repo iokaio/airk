@@ -13,7 +13,7 @@ use airk_core::{
     service_events::workbench_lifecycle::WorkbenchTerminalKind,
     workbench_packet::EvidenceOrigin,
     workbench_records::{
-        Capture, Observation, WitnessKind,
+        Capture, Observation, WitnessKind, WorkbenchId,
         reads::{
             Recording, SessionSelector, TRAIL_QUERY_TOOL, TrailPage, TrailQuery, TrailQueryOutcome,
             TrailQueryResult, TrailStatus,
@@ -354,6 +354,60 @@ fn unavailable() -> ErrorLine {
 }
 
 impl Chat {
+    pub(super) fn trail(&self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+        fn usage() -> ErrorLine {
+            owner_error("usage", "Use /trail [session|current] [cursor].")
+        }
+
+        let mut words = input.split_whitespace();
+        let first = words.next();
+        let second = words.next();
+        if words.next().is_some() {
+            return Err(usage());
+        }
+
+        let address = self
+            .turn_activity
+            .as_ref()
+            .and_then(|turn| turn.snapshot.recording_address.as_ref());
+        let (session, cursor) = match first {
+            None => (
+                Some(SessionSelector::Exact(
+                    address
+                        .ok_or_else(|| {
+                            owner_error(
+                                "workbench_recording_unavailable",
+                                "Use /trail <session> to reopen the recording ID shown with the turn.",
+                            )
+                        })?
+                        .session_id,
+                )),
+                None,
+            ),
+            Some("current") => (None, second),
+            Some(session) => match session.parse::<WorkbenchId>() {
+                Ok(session) => (Some(SessionSelector::Exact(session)), second),
+                // Preserve the existing current-session continuation form.
+                Err(_) if second.is_none() => (None, Some(session)),
+                Err(_) => return Err(usage()),
+            },
+        };
+        let recording_index = address
+            .filter(|address| session == Some(SessionSelector::Exact(address.session_id)))
+            .map(|address| address.index_id);
+        self.read_args(
+            cx,
+            TRAIL_QUERY_TOOL,
+            native_arguments(TrailQuery {
+                recording_index,
+                session,
+                capture: session.map(|_| Capture::FullText),
+                cursor: cursor.map(str::to_owned),
+                ..Default::default()
+            })?,
+        )
+    }
+
     pub fn turn_activity(&mut self, cx: &mut Context, cursor: &str) -> Result<(), ErrorLine> {
         let activity = self.turn_activity.as_mut().ok_or_else(unavailable)?;
         activity.rows.clear();
