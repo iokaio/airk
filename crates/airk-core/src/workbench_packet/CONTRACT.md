@@ -127,9 +127,9 @@ The first match in this fixed rule order is recorded locally.
 The last three rules scan final text, relative path and collection name.
 The native feedback form uses the same text rules on bounded issue fields,
 selected diagnostics and final issue text. The text-only entry takes no indexed
-origin. The shared agent diagnostic screen withholds a whole diagnostic or
-prompt label when it finds a credential assignment, a link, an authorization
-flow or a credential-like opaque value. Evidence keeps the filename rule, all three input fields and rule precedence.
+origin. The shared agent diagnostic screen masks credential values in
+diagnostics and prompt labels. It keeps the surrounding guidance and ordinary
+links, and masks URL userinfo and credential-bearing query values. Evidence keeps the filename rule, all three input fields and rule precedence.
 This bounded heuristic may remove public examples, sample filenames and
 identifiers. It can miss unrecognized, encoded or fragmented secrets.
 The local preview names the rule and allows the person to inspect and

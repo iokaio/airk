@@ -639,7 +639,7 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
         rows[2]["event"],
         serde_json::json!({
             "kind":"agent_decision","decision_id":feedback_id,
-            "decision":{"stage":"feedback","reason":"agent_error","message":null},
+            "decision":{"stage":"feedback","reason":"agent_error","message":"token: [redacted]"},
         })
     );
     assert!(

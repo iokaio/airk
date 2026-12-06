@@ -286,8 +286,8 @@ fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
                     .contains("label-secret")
             );
             (
-                "[Sensitive diagnostic withheld]",
-                "[Sensitive diagnostic withheld]",
+                "Visit https://provider.example/login, then retry. SessionId: [redacted]",
+                "Use the password manager, then retry. COOKIE=[redacted]",
             )
         } else {
             ("May I update the fixture?", "Keep the file as it is")
@@ -425,13 +425,13 @@ fn vendor_feedback_captures_bounded_startup_diagnostics_and_silent_exit() {
         (
             "feedback-credential",
             FailureReason::SignIn,
-            "[Sensitive diagnostic withheld]",
+            "Authentication failed: device code [redacted]",
             "copilot login",
         ),
         (
             "feedback-short-secret",
             FailureReason::AgentError,
-            "[Sensitive diagnostic withheld]",
+            "token: [redacted]",
             "Review any startup prompt",
         ),
         (

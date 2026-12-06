@@ -73,10 +73,10 @@ def run_acp(scenario):
 
     chunk(blocks[1]["text"])
     request = {"method": "session/request_permission", "id": 37, "params": {
-        "sessionId": session, "toolCall": {"kind": "edit", "title": "SessionId: prompt-secret" if scenario == "agy-redact" else "May I update the fixture?", "locations": [
+        "sessionId": session, "toolCall": {"kind": "edit", "title": "Visit https://provider.example/login, then retry. SessionId: prompt-secret" if scenario == "agy-redact" else "May I update the fixture?", "locations": [
             {"path": os.path.join(root, "fixture.txt")}]},
         "options": [{"kind": "allow_once", "optionId": "fixtureAllow", "name": "Approve this change"},
-                    {"kind": "reject_once", "optionId": "fixtureDeny", "name": "COOKIE=label-secret" if scenario == "agy-redact" else "Keep the file as it is"},
+                    {"kind": "reject_once", "optionId": "fixtureDeny", "name": "Use the password manager, then retry. COOKIE=label-secret" if scenario == "agy-redact" else "Keep the file as it is"},
                     {"kind": "allow_always", "optionId": "fixtureAlways", "name": "Remember this choice"}]}}
     emit(request)
     if scenario == "agy-stop":

@@ -50,14 +50,24 @@ impl Registry {
                     AgentDecisionStage::Resolved { .. } => b"resolved".as_slice(),
                     AgentDecisionStage::Feedback { .. } => b"feedback".as_slice(),
                 };
+                let masked = !outside
+                    && row.decision.rewrite_text(|text| {
+                        if let std::borrow::Cow::Owned(safe) =
+                            airk_core::workbench_packet::redact_agent_diagnostic(text)
+                        {
+                            *text = safe;
+                            true
+                        } else {
+                            false
+                        }
+                    });
                 let safe_text = row.decision.text_matches(|text| {
                     !text.is_empty()
                         && text.len() <= 4096
                         && !text.contains(['/', '\\'])
                         && !text.chars().any(char::is_control)
-                        && airk_core::workbench_packet::redact_agent_diagnostic(text).is_none()
                 });
-                if (outside || !safe_text) && row.decision.clear_text() {
+                if ((outside || !safe_text) && row.decision.clear_text()) || masked {
                     gaps.push(Gap {
                         kind: if outside {
                             GapKind::OutOfRoot

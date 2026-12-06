@@ -147,11 +147,8 @@ pub(super) fn without_diagnostic() -> Diagnostic {
 }
 
 pub(super) fn display(raw: &str, max_chars: usize) -> String {
-    if let Some(redacted) = redact_agent_diagnostic(raw) {
-        return redacted.into();
-    }
-    // Escape terminal formatting, bidi overrides and control bytes on both surfaces.
-    raw.chars()
+    // Screen credentials before trimming the text for either surface.
+    redact_agent_diagnostic(raw).chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'))
         .take(max_chars)
         .collect()

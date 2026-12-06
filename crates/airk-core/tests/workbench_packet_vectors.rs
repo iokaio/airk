@@ -23,8 +23,8 @@ const FIXTURE: &str = include_str!("fixtures/workbench_packet/cases-v1.json");
 const DEADLINE: Duration = Duration::from_secs(10);
 
 #[test]
-fn short_credential_assignments_are_withheld_before_diagnostic_disclosure() {
-    use airk_core::workbench_packet::{detect_secret_text, redact_agent_diagnostic};
+fn the_packet_detector_recognizes_short_credential_assignments() {
+    use airk_core::workbench_packet::detect_secret_text;
     for input in [
         "token: abc123",
         "CREDENTIAL=x",
@@ -45,21 +45,63 @@ fn short_credential_assignments_are_withheld_before_diagnostic_disclosure() {
             Some(SecretRule::CredentialKey),
             "{input}"
         );
+    }
+    assert_eq!(detect_secret_text("tokenizer: normal"), None);
+}
+
+#[test]
+fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
+    use airk_core::workbench_packet::redact_agent_diagnostic;
+    for (input, expected) in [
+        (
+            "Visit https://provider.example/login, then retry",
+            "Visit https://provider.example/login, then retry",
+        ),
+        (
+            "Use the password manager, then retry",
+            "Use the password manager, then retry",
+        ),
+        ("token: abc123", "token: [redacted]"),
+        (
+            "Read token: abc123, then retry",
+            "Read token: [redacted], then retry",
+        ),
+        (
+            "Visit https://user:pass@host/?token=x, then retry",
+            "Visit https://[redacted]@host/?token=[redacted], then retry",
+        ),
+        (
+            "Use https://host/login?next=repo&%74oken=x&view=main, then retry",
+            "Use https://host/login?next=repo&%74oken=[redacted]&view=main, then retry",
+        ),
+        (
+            r#"Read {"SessionId":"a\"b","retry":true} before continuing"#,
+            r#"Read {"SessionId":"[redacted]","retry":true} before continuing"#,
+        ),
+        (
+            "Authorization: Bearer z, then retry",
+            "Authorization: Bearer [redacted], then retry",
+        ),
+        (
+            "Device code ABCD-EFGH, then retry",
+            "Device code [redacted], then retry",
+        ),
+        (
+            "Cookie: a=b; session=c, then retry",
+            "Cookie: [redacted], then retry",
+        ),
+        (
+            "to\u{200b}ken: abc123, then retry",
+            "token: [redacted], then retry",
+        ),
+    ] {
+        assert_eq!(redact_agent_diagnostic(input), expected, "{input}");
         assert_eq!(
-            redact_agent_diagnostic(input),
-            Some("[Sensitive diagnostic withheld]"),
-            "{input}"
+            redact_agent_diagnostic(expected),
+            expected,
+            "already screened {expected}"
         );
     }
-    assert_eq!(
-        redact_agent_diagnostic("to\u{200b}ken: abc123"),
-        Some("[Sensitive diagnostic withheld]")
-    );
-    assert_eq!(
-        redact_agent_diagnostic("Permission denied. Retry in the working folder."),
-        None
-    );
-    assert_eq!(detect_secret_text("tokenizer: normal"), None);
 }
 
 #[derive(Deserialize)]

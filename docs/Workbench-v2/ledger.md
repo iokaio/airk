@@ -5565,3 +5565,25 @@ target output. C: held 1,352,383,926,272 free bytes at admission and
 Incremental compilation was off. The earlier incremental directory remains
 subject to the recorded cleanup restriction. The rebase uses the landed
 Decision 78 head supplied by the coordinator.
+
+### Decision 81 selective diagnostic redaction
+
+The diagnostic screen masks credential values and keeps ordinary guidance and
+links. Prompt labels use the same screen. The Workbench decision trail writer
+keeps screened text when scope and capture allow it. The coordinator ruled
+that streamed answers stay outside Decision 81 and deferred broader screening
+of general full-text trail statements.
+
+The fixed cases preserve the provider login URL and password-manager guidance,
+mask the short assignment and the credential-bearing URL, and exercise the
+same behavior through native prompt and trail delivery. Warnings-denied
+Clippy passed in 1m 38.194s. Nextest passed 14 selected tests with 1,947
+skipped in 2m 28.915s. `check-repo` passed for 5,173 public files. The
+commands and selections are in `target/receipts/decision81-selective-redaction.log`.
+The Cargo timing reports are `cargo-timing-20261206T173021420Z-8d0957227dcff5cf.html`
+and `cargo-timing-20261206T173201167Z-8d0957227dcff5cf.html`.
+
+The 32 GiB seat reservation covered the existing 9,841,966,585 logical bytes
+of target output and this batch. C: had 1,350,669,680,640 free bytes at entry
+and 1,349,743,456,256 at the final test receipt. Incremental compilation was
+off. The rebase remains pending the coordinator's landed Decision 78 head.

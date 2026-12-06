@@ -2,6 +2,7 @@
 //! Conservative, bounded tests over the bytes that an evidence item would disclose.
 
 use super::{EvidenceOrigin, SecretRule};
+use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
 const SENSITIVE_NAMES: &[&str] = &[".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519"];
 const KEY_PARTS: &[&str] = &[
@@ -94,45 +95,221 @@ pub fn detect_secret_text(text: &str) -> Option<SecretRule> {
     detect_fields(&[text.to_ascii_lowercase()])
 }
 
-/// Withhold a complete bounded diagnostic that may disclose credentials.
-/// A value can include escaped JSON, a cookie list, or adjacent opaque values.
-pub fn redact_agent_diagnostic(text: &str) -> Option<&'static str> {
-    // Check for spellings assembled with invisible formatting before display
-    // strips those characters. Whitespace remains a delimiter between words.
-    let lower: String = text
-        .chars()
-        .filter(|&c| (!c.is_control() || c.is_whitespace())
-            && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let sensitive = detect_secret_text(text).is_some()
-        || detect_fields(std::slice::from_ref(&lower)).is_some()
-        || lower.contains("://")
-        || [
-            "bearer ",
-            "device code",
-            "verification code",
-            "one-time code",
-            "authorization code",
-            "api key",
-            "access token",
-            "refresh token",
-            "session token",
-            "password",
-            "device_code",
-            "verification_code",
-            "authorization_code",
-            "eyj",
-            "aiza",
-            "xai-",
-            "ya29.",
-        ]
+const REDACTED: &str = "[redacted]";
+
+/// Mask credential values in bounded diagnostics and preserve their guidance.
+pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
+    static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)[a-z][a-z0-9+.-]*://[^\s<>"'\x60]+"#).expect("URL pattern")
+    });
+    let invisible = |c: char| {
+        (c.is_control() && !c.is_whitespace())
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    let text = if text.chars().any(invisible) {
+        Cow::Owned(text.chars().filter(|&c| !invisible(c)).collect())
+    } else {
+        Cow::Borrowed(text)
+    };
+    let lower = text.to_ascii_lowercase();
+    let mut ranges = Vec::new();
+    let mut urls = URL.find_iter(&text).peekable();
+    for (at, delimiter) in lower.match_indices(['=', ':']) {
+        while urls.peek().is_some_and(|url| at >= url.end()) {
+            let url = urls.next().expect("peeked URL");
+            url_credentials(url.as_str(), url.start(), &mut ranges);
+        }
+        if urls.peek().is_some_and(|url| at >= url.start()) {
+            continue;
+        }
+        if let Some(key) = diagnostic_assignment(&lower[..at]) {
+            let after = at + delimiter.len();
+            let tail = lower[after..].trim_start();
+            let offset = lower.len() - tail.len();
+            let value_at = if key == "authorization" {
+                tail.split_once(char::is_whitespace)
+                    .filter(|(scheme, _)| matches!(*scheme, "bearer" | "basic"))
+                    .map_or(offset, |(_, value)| lower.len() - value.len())
+            } else {
+                offset
+            };
+            let is_cookie = matches!(key, "cookie" | "cookies" | "set-cookie" | "setcookie");
+            ranges.extend(value_range(&text, value_at, is_cookie));
+        }
+    }
+    for url in urls {
+        url_credentials(url.as_str(), url.start(), &mut ranges);
+    }
+    recognizable_credentials(&text, &lower, &mut ranges);
+    if ranges.is_empty() {
+        return text;
+    }
+
+    ranges.sort_unstable_by_key(|range| range.start);
+    let mut output = String::new();
+    let mut copied = 0;
+    for range in ranges {
+        if range.start >= copied {
+            output.push_str(&text[copied..range.start]);
+            output.push_str(REDACTED);
+        }
+        copied = copied.max(range.end);
+    }
+    output.push_str(&text[copied..]);
+    if output == text {
+        text
+    } else {
+        Cow::Owned(output)
+    }
+}
+
+fn value_range(text: &str, from: usize, is_cookie: bool) -> Option<Range<usize>> {
+    let value = text[from..].trim_start();
+    let start = text.len() - value.len();
+    let first = value.chars().next()?;
+    if matches!(first, '"' | '\'') {
+        let mut escaped = false;
+        for (offset, c) in value.char_indices().skip(1) {
+            if c == first && !escaped {
+                return (offset > 1).then_some(start + 1..start + offset);
+            }
+            escaped = c == '\\' && !escaped;
+        }
+        return (value.len() > 1).then_some(start + 1..text.len());
+    }
+    if value.starts_with(REDACTED) {
+        return None;
+    }
+    let size = if matches!(first, '{' | '[') {
+        let mut json =
+            serde_json::Deserializer::from_str(value).into_iter::<serde::de::IgnoredAny>();
+        if json.next().is_some_and(|item| item.is_ok()) {
+            json.byte_offset()
+        } else {
+            value.find(['\n', '\r']).unwrap_or(value.len())
+        }
+    } else if is_cookie {
+        value.find([',', '\n', '\r']).unwrap_or(value.len())
+    } else {
+        value
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | ')' | ']' | '}' | '!' | '"' | '\'')
+            })
+            .unwrap_or(value.len())
+    };
+    let size = value[..size].trim_end_matches(['.', ' ']).len();
+    (size > 0).then_some(start..start + size)
+}
+
+fn url_credentials(url: &str, offset: usize, ranges: &mut Vec<Range<usize>>) {
+    let url = url.trim_end_matches([',', '.', ';', '!', ')']);
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return;
+    };
+    let host_at = scheme.len() + 3;
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if let Some(at) = rest[..authority_end].rfind('@')
+        && at > 0
+    {
+        ranges.push(offset + host_at..offset + host_at + at);
+    }
+    let suffix = &rest[authority_end..];
+    let Some(query_at) = suffix.find(['?', '#']) else {
+        return;
+    };
+    let mut cursor = host_at + authority_end + query_at + 1;
+    for field in url[cursor..].split(['&', ';', '#']) {
+        if let Some((key, value)) = field.split_once('=')
+            && !value.is_empty()
+            && url_credential_key(key)
+        {
+            let value_at = offset + cursor + key.len() + 1;
+            ranges.push(value_at..value_at + value.len());
+        }
+        cursor += field.len() + 1;
+    }
+}
+
+fn url_credential_key(key: &str) -> bool {
+    let mut decoded = String::with_capacity(key.len());
+    let mut index = 0;
+    while index < key.len() {
+        let current = key.as_bytes()[index];
+        if current == b'%'
+            && let Some(hex) = key.get(index + 1..index + 3)
+            && let Ok(byte) = u8::from_str_radix(hex, 16)
+        {
+            decoded.push(char::from(byte).to_ascii_lowercase());
+            index += 3;
+        } else {
+            decoded.push(
+                char::from(if current == b'+' { b' ' } else { current }).to_ascii_lowercase(),
+            );
+            index += 1;
+        }
+    }
+    diagnostic_assignment(&decoded).is_some()
+        || matches!(
+            decoded.as_str(),
+            "code" | "sig" | "signature" | "x-amz-signature"
+        )
+}
+
+fn recognizable_credentials(text: &str, lower: &str, ranges: &mut Vec<Range<usize>>) {
+    for marker in [
+        "device code ",
+        "verification code ",
+        "one-time code ",
+        "authorization code ",
+        "bearer ",
+    ] {
+        for (at, _) in lower.match_indices(marker) {
+            if (at == 0 || !identifier(lower.as_bytes()[at - 1]))
+                && let Some(range) = value_range(text, at + marker.len(), false)
+                && text[range.clone()]
+                    .bytes()
+                    .any(|b| b.is_ascii_digit() || b == b'-')
+            {
+                ranges.push(range);
+            }
+        }
+    }
+    for prefix in PREFIXES
         .iter()
-        .any(|marker| lower.contains(marker))
-        || lower
-            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
-            .any(|part| part.len() >= 40 && part.bytes().any(|byte| byte.is_ascii_digit()));
-    sensitive.then_some("[Sensitive diagnostic withheld]")
+        .copied()
+        .chain(["eyj", "aiza", "xai-", "ya29."])
+    {
+        for (at, _) in lower.match_indices(prefix) {
+            if at == 0 || !identifier(lower.as_bytes()[at - 1]) {
+                let after = at + prefix.len();
+                let length = text[after..]
+                    .bytes()
+                    .take_while(|&byte| identifier(byte) || byte == b'.')
+                    .count();
+                let token = text[after..after + length].trim_end_matches('.');
+                if token.len() >= 16 {
+                    ranges.push(at..after + token.len());
+                }
+            }
+        }
+    }
+
+    static PRIVATE_KEY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----(.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\z)",
+        )
+        .expect("private key pattern")
+    });
+    for matched in PRIVATE_KEY.captures_iter(text) {
+        if let Some(payload) = matched.get(1) {
+            let inner = payload.as_str().trim();
+            if !inner.is_empty() {
+                let start =
+                    payload.start() + payload.as_str().len() - payload.as_str().trim_start().len();
+                ranges.push(start..start + inner.len());
+            }
+        }
+    }
 }
 
 fn detect_fields(fields: &[String]) -> Option<SecretRule> {
@@ -171,17 +348,39 @@ fn identifier(byte: u8) -> bool {
 }
 
 fn credential_key(text: &str) -> bool {
-    text.match_indices(['=', ':']).any(|(at, _)| {
-        let end = text[..at].trim_end();
-        let end = end.strip_suffix(['"', '\'']).unwrap_or(end);
-        let name = last_identifier(end);
-        name.split(['_', '-'])
-            .any(|part| KEY_PARTS.contains(&part) || COMPOUND_KEYS.contains(&part))
-            || (matches!(name, "id" | "identifier")
-                && matches!(
-                    last_identifier(end[..end.len() - name.len()].trim_end()),
-                    "session" | "credential"
-                ))
+    text.match_indices(['=', ':'])
+        .any(|(at, _)| credential_assignment(&text[..at]).is_some())
+}
+
+fn assignment_words(before: &str) -> (&str, &str) {
+    let end = before.trim_end();
+    let end = end.strip_suffix(['"', '\'']).unwrap_or(end);
+    let name = last_identifier(end);
+    let previous = last_identifier(end[..end.len() - name.len()].trim_end());
+    (previous, name)
+}
+
+fn credential_assignment(before: &str) -> Option<&str> {
+    let (previous, name) = assignment_words(before);
+    (name
+        .split(['_', '-'])
+        .any(|part| KEY_PARTS.contains(&part) || COMPOUND_KEYS.contains(&part))
+        || (matches!(name, "id" | "identifier") && matches!(previous, "session" | "credential")))
+    .then_some(name)
+}
+
+fn diagnostic_assignment(before: &str) -> Option<&str> {
+    credential_assignment(before).or_else(|| {
+        let (previous, name) = assignment_words(before);
+        (matches!(
+            name,
+            "device_code" | "verification_code" | "authorization_code" | "one_time_code"
+        ) || (name == "code"
+            && matches!(
+                previous,
+                "device" | "verification" | "authorization" | "one-time"
+            )))
+        .then_some(name)
     })
 }
 

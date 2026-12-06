@@ -276,6 +276,20 @@ impl AgentDecisionStage {
         had_text
     }
 
+    pub fn rewrite_text(&mut self, mut rewrite: impl FnMut(&mut String) -> bool) -> bool {
+        match self {
+            Self::Prompt { text, labels, .. } => {
+                let mut changed = text.as_mut().is_some_and(&mut rewrite);
+                for label in labels.iter_mut().flatten() {
+                    changed |= rewrite(label);
+                }
+                changed
+            }
+            Self::Feedback { message, .. } => message.as_mut().is_some_and(rewrite),
+            Self::Resolved { .. } => false,
+        }
+    }
+
     pub fn text_matches(&self, predicate: impl Fn(&str) -> bool) -> bool {
         match self {
             Self::Prompt { text, labels, .. } => {
