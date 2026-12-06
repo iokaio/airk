@@ -503,6 +503,10 @@ end;
             self.assertIn("UsePreviousAppDir=no", source)
             self.assertIn("ChangesEnvironment=no", source)
             self.assertIn("DefaultDirName=" + str(scenario / "private"), source)
+            program_path = scenario / "private/fixture-uninstall-app-path"
+            self.assertIn(f"RegisteredProgram := ReadText('{program_path}');", source)
+            self.assertIn("Result := (RegisteredProgram <> '') and", source)
+            self.assertIn("CompareText(RemoveBackslashUnlessRoot(RegisteredProgram)", source)
             self.assertNotRegex(source, r"\b(?:HKCU|HKLM|GetPreviousData|SetPreviousData)\b")
             self.assertNotIn("1A421FBD-1C33-47AD-9770-AE490F2737CF", source)
             self.assertNotIn("{localappdata}", source.lower())

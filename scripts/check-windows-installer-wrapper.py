@@ -419,6 +419,17 @@ def isolate_source(source, work, name):
     source = re.sub(r"GetPreviousData\('(DataRoot|CacheRoot)', DefaultRoot\)", "DefaultRoot", source)
     source = replace_routine(source, "function OriginalUninstallRegistrationPresent: Boolean;",
                              "  Result := FileExists('" + str(work / "private/fixture-uninstall-registration") + "');")
+    registered_program_read = (
+        "  Result := RegQueryStringValue(HKCU, AppKey, "
+        "'Inno Setup: App Path', RegisteredProgram) and\n"
+    )
+    if source.count(registered_program_read) != 1:
+        raise ValueError("fixture source lost the registered program path lookup")
+    source = source.replace(
+        registered_program_read,
+        f"  RegisteredProgram := ReadText('{work / 'private/fixture-uninstall-app-path'}');\n"
+        "  Result := (RegisteredProgram <> '') and\n",
+    )
     source = replace_routine(source, "function PreviousRoot(const Name: String): String;", "  Result := DefaultRoot;")
     source = replace_routine(source, "procedure RegisterPreviousData(PreviousDataKey: Integer);", "  Log('Fixture leaves uninstall registration untouched');")
     source = replace_routine(source, "function ReadUserPath(var HadValue: Boolean): String;", "  HadValue := False;\n  Result := '';")
