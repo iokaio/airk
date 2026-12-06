@@ -2692,7 +2692,10 @@ impl Turn {
         self.record_failure(failure);
     }
 
-    fn record_failure(&mut self, failure: airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailure) {
+    fn record_failure(
+        &mut self,
+        failure: airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailure,
+    ) {
         if let Ok(Some(recorded)) = &mut self.recorded
             && let Ok(decision_id) = self.snapshot.receipt.process_owner_id.try_into()
         {

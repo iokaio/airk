@@ -433,7 +433,10 @@ impl Session {
                 }
             }
             Stage::Prompt => match result["stopReason"].as_str() {
-                Some(reason @ ("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests" | "refusal")) => {
+                Some(
+                    reason @ ("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests"
+                    | "refusal"),
+                ) => {
                     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
                     if let Some(reason) = [
                         "end_turn",
@@ -905,14 +908,31 @@ mod tests {
             Update::SignInRequired(_)
         ));
         let mut configured = Session::for_launch(Client::Copilot, true);
-        assert!(matches!(
-            configured.update(&auth, EditMode::ReadOnly, cwd),
-            Update::CopilotRefused(CopilotStartupRefusal::StartupAccessUnverified)
-        ));
-        assert!(matches!(
-            configured.update(&required, EditMode::ReadOnly, cwd),
-            Update::CopilotRefused(CopilotStartupRefusal::FolderTrustRequired)
-        ));
+        let Update::CopilotRefused(unverified) = configured.update(&auth, EditMode::ReadOnly, cwd)
+        else {
+            panic!("configured Copilot must report unverified startup access");
+        };
+        let feedback = unverified.feedback(&auth, cwd);
+        assert_eq!(
+            feedback.code.as_deref(),
+            Some("workbench_copilot_startup_access_unverified")
+        );
+        assert_eq!(feedback.reason, WorkbenchAgentFailureReason::AgentError);
+        assert_eq!(feedback.message, "Authentication required");
+
+        let Update::CopilotRefused(trust) = configured.update(&required, EditMode::ReadOnly, cwd)
+        else {
+            panic!("an explicit folder trust signal must take priority");
+        };
+        let feedback = trust.feedback(&required, cwd);
+        assert_eq!(
+            feedback.code.as_deref(),
+            Some("workbench_copilot_folder_trust_required")
+        );
+        assert_eq!(feedback.reason, WorkbenchAgentFailureReason::FolderTrust);
+        assert_eq!(feedback.message, "Confirm folder trust");
+        assert!(feedback.recovery.contains("C:/fixture/project"));
+        assert!(feedback.recovery.contains("Run copilot there once"));
         let mut crossed = required.clone();
         crossed["id"] = json!(NEW_SESSION);
         assert!(matches!(

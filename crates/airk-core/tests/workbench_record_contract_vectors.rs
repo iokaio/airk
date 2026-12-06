@@ -132,6 +132,41 @@ fn workbench_record_contract_vectors() {
 }
 
 #[test]
+fn retained_mcp_rows_distinguish_versions_three_and_four() {
+    let mut row: Value = serde_json::from_str(TRAIL.lines().next().unwrap()).unwrap();
+    row["witness"]["observation_id"] = json!("00000000000000000000000000000022");
+    row["event"] = json!({
+        "kind": "mcp_read",
+        "tool": "find_code",
+        "arguments_sha256": "1".repeat(64),
+        "scope_identity": "2".repeat(64),
+        "catalog_revision": 1,
+        "publications": {
+            "authority": "3".repeat(64),
+            "observed_from_unix_ms": 1796150000000_u64,
+            "observed_to_unix_ms": 1796150000001_u64,
+            "members": [{
+                "index_id": "idx_0000000000000000000000000000000a",
+                "state": "unpublished"
+            }]
+        },
+        "result_sha256": "4".repeat(64),
+        "citations": []
+    });
+    row["schema"] = json!("airk.workbench.trail-event/3");
+    let legacy = TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).unwrap();
+    assert_eq!(legacy.schema(), "airk.workbench.trail-event/3");
+    assert_eq!(serde_json::to_value(legacy).unwrap(), row);
+
+    row["event"]["outcome"] = json!({"kind":"completed"});
+    assert!(TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).is_err());
+    row["schema"] = json!("airk.workbench.trail-event/4");
+    let current = TrailEvent::decode(&serde_json::to_vec(&row).unwrap()).unwrap();
+    assert_eq!(current.schema(), "airk.workbench.trail-event/4");
+    assert_eq!(serde_json::to_value(current).unwrap(), row);
+}
+
+#[test]
 fn case_witness_v2_encoding_and_run_commitments() {
     use airk_core::workbench_records::{
         CASE_TRAIL_SCHEMA, Observation, TrailEvent, payload_digest,

@@ -4793,6 +4793,44 @@
       ],
       "type": "object"
     },
+    "WorkbenchAgentFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/WorkbenchAgentFailureReason"
+        },
+        "recovery": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason",
+        "message",
+        "recovery"
+      ],
+      "type": "object"
+    },
+    "WorkbenchAgentFailureReason": {
+      "enum": [
+        "folder_trust",
+        "permission",
+        "sign_in",
+        "usage_limit",
+        "configuration",
+        "agent_error",
+        "exit_without_diagnostic"
+      ],
+      "type": "string"
+    },
     "WorkbenchChildSnapshot": {
       "additionalProperties": false,
       "properties": {
@@ -5490,6 +5528,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "choice_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "cursor": {
               "$ref": "#/$defs/WorkbenchTurnCursor"
             },
@@ -5955,6 +5999,7 @@
         "command_launch",
         "command_exit",
         "agent_statement",
+        "agent_decision",
         "output_assertion",
         "file_action",
         "test_receipt",
@@ -6133,6 +6178,16 @@
     "WorkbenchTurnSnapshot": {
       "additionalProperties": false,
       "properties": {
+        "agent_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchAgentFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "phase": {
           "$ref": "#/$defs/WorkbenchTurnPhase"
         },

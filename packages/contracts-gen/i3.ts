@@ -1264,6 +1264,15 @@ export type WorkReadRef = {
     id: WorkbenchId;
 };
 
+export type WorkbenchAgentFailure = {
+    code?: string | null;
+    message: string;
+    reason: WorkbenchAgentFailureReason;
+    recovery: string;
+};
+
+export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
+
 export type WorkbenchChildSnapshot = {
     adapter_id: string;
     child_id: string;
@@ -1429,6 +1438,7 @@ export type WorkbenchOwnerEvent = {
     target_path: string | null;
     target_root: string | null;
 } | {
+    choice_id?: string | null;
     cursor: WorkbenchTurnCursor;
     kind: "permission_resolved";
     permission_id: string;
@@ -1540,7 +1550,7 @@ export type WorkbenchTrailNotice = {
     turn_id: string | null;
 };
 
-export type WorkbenchTrailObservationKind = "mcp_read" | "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
+export type WorkbenchTrailObservationKind = "mcp_read" | "command_launch" | "command_exit" | "agent_statement" | "agent_decision" | "output_assertion" | "file_action" | "test_receipt" | "gap";
 
 export type WorkbenchTrailStatus = "observed" | "asserted";
 
@@ -1583,6 +1593,7 @@ export type WorkbenchTurnReceipt = {
 };
 
 export type WorkbenchTurnSnapshot = {
+    agent_failure?: WorkbenchAgentFailure | null;
     phase: WorkbenchTurnPhase;
     receipt: WorkbenchTurnReceipt;
     recording_address?: WorkbenchRecordingAddress | null;

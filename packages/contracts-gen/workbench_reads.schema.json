@@ -18,6 +18,102 @@
       ],
       "type": "string"
     },
+    "AgentDecisionChoice": {
+      "enum": [
+        "allow",
+        "deny"
+      ],
+      "type": "string"
+    },
+    "AgentDecisionStage": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "choices": {
+              "items": {
+                "$ref": "#/$defs/AgentDecisionChoice"
+              },
+              "type": "array"
+            },
+            "labels": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "stage": {
+              "const": "prompt",
+              "type": "string"
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "stage",
+            "choices"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "answer": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgentDecisionChoice"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "outcome": {
+              "$ref": "#/$defs/WorkbenchPermissionResolution"
+            },
+            "stage": {
+              "const": "resolved",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage",
+            "outcome"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/WorkbenchAgentFailureReason"
+            },
+            "stage": {
+              "const": "feedback",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stage",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AssertionOutcome": {
       "enum": [
         "passed",
@@ -241,6 +337,7 @@
         "test_receipt",
         "case_witness",
         "mcp_read",
+        "agent_decision",
         "gap"
       ],
       "type": "string"
@@ -686,6 +783,27 @@
             "publications",
             "result_sha256",
             "citations"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "decision": {
+              "$ref": "#/$defs/AgentDecisionStage"
+            },
+            "decision_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "kind": {
+              "const": "agent_decision",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "decision_id",
+            "decision"
           ],
           "type": "object"
         },
@@ -2476,7 +2594,8 @@
         "airk.workbench.trail-event/1",
         "airk.workbench.trail-event/2",
         "airk.workbench.trail-event/3",
-        "airk.workbench.trail-event/4"
+        "airk.workbench.trail-event/4",
+        "airk.workbench.trail-event/5"
       ],
       "type": "string"
     },
@@ -2922,8 +3041,28 @@
       ],
       "type": "string"
     },
+    "WorkbenchAgentFailureReason": {
+      "enum": [
+        "folder_trust",
+        "permission",
+        "sign_in",
+        "usage_limit",
+        "configuration",
+        "agent_error",
+        "exit_without_diagnostic"
+      ],
+      "type": "string"
+    },
     "WorkbenchId": {
       "pattern": "^(0{0}[1-9a-f][0-9a-f]{31}|0{1}[1-9a-f][0-9a-f]{30}|0{2}[1-9a-f][0-9a-f]{29}|0{3}[1-9a-f][0-9a-f]{28}|0{4}[1-9a-f][0-9a-f]{27}|0{5}[1-9a-f][0-9a-f]{26}|0{6}[1-9a-f][0-9a-f]{25}|0{7}[1-9a-f][0-9a-f]{24}|0{8}[1-9a-f][0-9a-f]{23}|0{9}[1-9a-f][0-9a-f]{22}|0{10}[1-9a-f][0-9a-f]{21}|0{11}[1-9a-f][0-9a-f]{20}|0{12}[1-9a-f][0-9a-f]{19}|0{13}[1-9a-f][0-9a-f]{18}|0{14}[1-9a-f][0-9a-f]{17}|0{15}[1-9a-f][0-9a-f]{16}|0{16}[1-9a-f][0-9a-f]{15}|0{17}[1-9a-f][0-9a-f]{14}|0{18}[1-9a-f][0-9a-f]{13}|0{19}[1-9a-f][0-9a-f]{12}|0{20}[1-9a-f][0-9a-f]{11}|0{21}[1-9a-f][0-9a-f]{10}|0{22}[1-9a-f][0-9a-f]{9}|0{23}[1-9a-f][0-9a-f]{8}|0{24}[1-9a-f][0-9a-f]{7}|0{25}[1-9a-f][0-9a-f]{6}|0{26}[1-9a-f][0-9a-f]{5}|0{27}[1-9a-f][0-9a-f]{4}|0{28}[1-9a-f][0-9a-f]{3}|0{29}[1-9a-f][0-9a-f]{2}|0{30}[1-9a-f][0-9a-f]{1}|0{31}[1-9a-f][0-9a-f]{0})$",
+      "type": "string"
+    },
+    "WorkbenchPermissionResolution": {
+      "enum": [
+        "answered",
+        "expired",
+        "unresolved"
+      ],
       "type": "string"
     }
   },

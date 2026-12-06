@@ -63,6 +63,7 @@ function describe(row:TrailEvent):string {
       const files = event.citations.map(source => source.source_relative_path);
       const outcome = event.outcome?.kind === 'refused' ? ' · Refused' : '';
       return 'AIRK · ' + event.tool + outcome + (files.length ? ' · ' + files.join(', ') : '');
+    }
     case 'agent_decision': {
       const decision = event.decision;
       const label = decision.stage === 'prompt' ? 'Permission requested (' + decision.choices.join(' / ') + ')'

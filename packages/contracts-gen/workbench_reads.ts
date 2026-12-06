@@ -7,6 +7,23 @@ export type Action = "read" | "edit" | "search";
 
 export type ActivityState = "reviewed" | "reverted" | "observed" | "passed" | "unknown";
 
+export type AgentDecisionChoice = "allow" | "deny";
+
+export type AgentDecisionStage = {
+    choices: Array<AgentDecisionChoice>;
+    labels?: Array<string> | null;
+    stage: "prompt";
+    text?: string | null;
+} | {
+    answer?: AgentDecisionChoice | null;
+    outcome: WorkbenchPermissionResolution;
+    stage: "resolved";
+} | {
+    message?: string | null;
+    reason: WorkbenchAgentFailureReason;
+    stage: "feedback";
+};
+
 export type AssertionOutcome = "passed" | "failed";
 
 export type Authority = "unverified";
@@ -63,7 +80,7 @@ export type CurrentSession = "current";
 
 export type Disposition = "request_owner_approval" | "offer_patch" | "hold_sign_off" | "accept_wording";
 
-export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "mcp_read" | "gap";
+export type EventKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "case_witness" | "mcp_read" | "agent_decision" | "gap";
 
 export type ExcerptState = "location_only" | "source_excerpt" | "edited_excerpt";
 
@@ -154,6 +171,10 @@ export type Observation = {
     result_sha256: Sha256Digest;
     scope_identity: Sha256Digest;
     tool: string;
+} | {
+    decision: AgentDecisionStage;
+    decision_id: WorkbenchId;
+    kind: "agent_decision";
 } | {
     kind: "gap";
 };
@@ -527,7 +548,7 @@ export type TrailSummary = {
     test_receipt_event_ids: Array<WorkbenchId>;
 };
 
-export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3" | "airk.workbench.trail-event/4";
+export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3" | "airk.workbench.trail-event/4" | "airk.workbench.trail-event/5";
 
 export type TurnComparison = {
     asserted_event_ids: Array<WorkbenchId>;
@@ -633,4 +654,8 @@ export type WorkTraceStatus = "resolved" | "expired" | "missing" | "unresolved";
 
 export type WorkView = "detail" | "trace";
 
+export type WorkbenchAgentFailureReason = "folder_trust" | "permission" | "sign_in" | "usage_limit" | "configuration" | "agent_error" | "exit_without_diagnostic";
+
 export type WorkbenchId = string;
+
+export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";

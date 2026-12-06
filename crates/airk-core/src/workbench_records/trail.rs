@@ -652,7 +652,11 @@ impl TrailEvent {
         let schema = encoded_schema(bytes, MAX_EVENT_BYTES)?;
         if !matches!(
             schema.as_str(),
-            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA | MCP_OUTCOME_TRAIL_SCHEMA | AGENT_DECISION_TRAIL_SCHEMA
+            TRAIL_SCHEMA
+                | CASE_TRAIL_SCHEMA
+                | MCP_TRAIL_SCHEMA
+                | MCP_OUTCOME_TRAIL_SCHEMA
+                | AGENT_DECISION_TRAIL_SCHEMA
         ) {
             return Err(FormatRefusal::UnknownVersion);
         }

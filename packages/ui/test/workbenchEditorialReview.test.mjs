@@ -57,6 +57,12 @@ test('turn activity shows only its bound click and keeps the witness separate fr
   assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(refused)]}).rows,[
     {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool · Refused',gaps:[]},
   ]);
+  const expired = {...mcp, id:'expired-decision', event:{kind:'agent_decision',decision_id:'decision-a',
+    decision:{stage:'resolved',answer:null,outcome:'expired'}}};
+  assert.deepEqual(turnActivityPage(turn,{...page,events:[wrap(refused),wrap(expired)]}).rows,[
+    {id:'event-a',witness:'Workbench',summary:'AIRK · invented_tool · Refused',gaps:[]},
+    {id:'expired-decision',witness:'Workbench',summary:'Agent decision decision-a · No answer · expired',gaps:[]},
+  ]);
   const retained = {...page, events:[{...wrap(row), snapshot_status:'changed'}]};
   assert.deepEqual(turnActivityPage(turn,retained).rows,[{id:'event-a',witness:'Typed receipt',
     summary:'cargo · 6 passed, 0 failed, 0 ignored',gaps:['May be out of date']}]);
