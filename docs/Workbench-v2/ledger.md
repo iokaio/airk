@@ -4318,3 +4318,54 @@ cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --n
 
 Independent recheck and qualification on the installed candidate are
 pending.
+
+## 6 December 2026 — Four native scope-landing failures
+
+The filtered Windows run on `f434dff57` passed three cases and reproduced
+one pre-existing semantic split failure. The retained `e1ccf2f27` run
+selected other test binaries. Comparisons below use the provisioned
+`aca8db4dc` log at `wb-integ/temp/UI-gte-1819-scope-parity-landing/native-parity-provisioned.log`
+and earlier integration receipts under `wb-integ/temp`.
+
+- Management evidence passed in 135.281 s, and previously passed at
+  `d67b746d4` in 156.080 s and `ae107333c` in 153.652 s. See
+  `UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log` and
+  `UI-gte-1.8.215-native-qualification/workspace-native.log`. The landing
+  refusal `window_unknown` was the first this investigation found for
+  the public search flags. The test passes an explicit window. Its
+  30-second lease can expire while the test exercises the comparison
+  window. Earlier receipts report other failure signatures.
+- One Tree CLI passed in 12.782 s. The landing `combined_status_timeout`
+  occurred at the same inferred `index status` assertion as at
+  `b6f6e9178` in `UI-gte-final-combined-check/full-native.log`. Both
+  `e1ccf2f27` and the landing candidate use the combined Status path for
+  that command.
+- Interrupted funding acknowledgment passed in 72.774 s. Landing
+  returned `registry_busy` at a native Job status observation before
+  checking the funding acknowledgment. The pre-scope failure in
+  `UI-native-failures-b-landing/combined-parallel.log` reported a
+  different failure while verifying ordinary credit. The case passed
+  at `030593388` in `UI-native-failures-b-qualified-landing/combined-parallel.log`.
+- Semantic split failed in 23.038 s. The destination Configure job
+  returned `configuration_failed_reinspect` during `building`, yielding
+  `split_child_needs_attention`. The landing run and five pre-scope
+  runs report those same codes, including `d67b746d4` in
+  `UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log`.
+  The receipts do not expose the underlying Configure error.
+
+Nextest run `4c637cb7-8d99-40fb-a251-72a3666d9054` selected exactly four
+cases with 106 skipped and zero retries. It took 243.877 s for the tests
+and 480.192 s including compilation. The console, JUnit and exact
+command and inputs are retained in `temp/scope-parity/four-case-rerun.*`.
+
+Windows matched the effective user, default owner and current Explorer
+as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The owned target `temp/cargo-gte-decision76` used incremental compilation
+and three build jobs. The serial fixtures used verified local inference
+inputs and private scratch. C: had 182,877,536,256 free bytes at launch.
+The coordinator assigned 17,179,869,184 bytes above a 161,061,273,600-byte
+floor. Minimum observed free space was 174,490,869,760 bytes, a peak
+observed decrease of 8,386,666,496 bytes. C: had 175,707,426,816 free
+bytes after the batch. The output audit checked 6,500 touched target and
+scratch entries. All owned writers exited. The scratch was empty and
+automatic approval rejected removing the empty directory.
