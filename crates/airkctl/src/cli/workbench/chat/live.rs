@@ -2263,8 +2263,15 @@ fn render_turn(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), Err
     render_turn_status(cx, turn)
 }
 
+fn starting_antigravity(turn: &WorkbenchTurnSnapshot) -> bool {
+    turn.phase == WorkbenchTurnPhase::Admitted
+        && turn.receipt.adapter_id == "agy"
+        && turn.vendor_session_id.is_none()
+}
+
 fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<(), ErrorLine> {
     let phase = match turn.phase {
+        WorkbenchTurnPhase::Admitted if starting_antigravity(turn) => "Starting Antigravity...",
         WorkbenchTurnPhase::Admitted => "Turn admitted",
         WorkbenchTurnPhase::Acknowledged => "Turn acknowledged",
         WorkbenchTurnPhase::Streaming => "Turn streaming",

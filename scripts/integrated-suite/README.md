@@ -252,8 +252,11 @@ submits up to two subscription prompts. Each read or Stop scenario submits at
 most one. Read-revoke waits for natural completion, checks the cited Trail
 read and replays it with the copied locator while the console owner is still
 open. It requires a missing Windows pipe and zero response bytes from the
-relay. Discovery holds the prompt in the verified debug fixture and exercises
-the real ACP setup without submitting a provider prompt.
+relay. The witness checks the private owner subprocess before keeping a
+locator in memory. The Windows console regression is python -B -m unittest
+discover -s scripts/integrated-suite -p test_agent_turn_console.py.
+Discovery holds the prompt in the verified debug fixture and exercises the
+real ACP setup without submitting a provider prompt.
 For Antigravity, discovery-compare holds both prompts and compares an empty
 MCP server list with the real AIRK stdio descriptor in the same I4 fixture.
 It records the actual stdin write, session reply, setup timeout and bridge

@@ -81,6 +81,11 @@ def qualify(args):
         require(len(observed) <= 16_384, "The fixture observation limit was exceeded")
         result["acp_observations"] = project_acp_observations(
             json.loads(line) for line in observed.splitlines())
+        frames = [row for row in result["acp_observations"] if row["kind"] == "frame"]
+        session_new = {row["direction"]: row["elapsed_ms"]
+                       for row in frames if row["method"] == "session/new"}
+        round_trip = (session_new["received"] - session_new["sent"]
+                      if {"sent", "received"} <= session_new.keys() else None)
         turn_state = result.get("turn") or {}
         refusal = result.get("refusal") or {}
         print(json.dumps({
@@ -89,7 +94,9 @@ def qualify(args):
             "stop": turn_state.get("stop_status"), "uncertain": turn_state.get("uncertain_reason"),
             "stop_submitted": bool(result.get("requested_stop")),
             "elapsed_ms": elapsed_ms,
-            "last_acp_frames": [row for row in result["acp_observations"] if row["kind"] == "frame"][-8:],
+            "session_new_round_trip_ms": round_trip,
+            "startup_status_visible": bool(result.get("startup_status_visible")),
+            "last_acp_frames": frames[-8:],
             "acp_observations": [row for row in result["acp_observations"] if row["kind"] != "frame"],
             "copied_locator_probe": result.get("copied_locator_probe"),
             "harness_error": str(result.get("harness_error") or "").partition(":")[0],

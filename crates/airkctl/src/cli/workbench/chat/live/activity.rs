@@ -120,7 +120,11 @@ impl TurnActivity {
         let side_lines = self.panel_lines();
         Panels {
             label: "Agent reply",
-            body: self.reply.clone(),
+            body: if super::starting_antigravity(&self.snapshot) {
+                "Starting Antigravity...".into()
+            } else {
+                self.reply.clone()
+            },
             side: Some(("Turn details", PanelLine::plain(&side_lines))),
             side_lines,
             revision_notice: self.revision_notice,

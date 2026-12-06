@@ -5,10 +5,12 @@ the risk acknowledgement. The tested Default mode allowed a native edit
 without approval. Read-only, Auto, Ask and Workbench child controls refuse.
 Workbench supplies a private AIRK server descriptor per turn. On Windows,
 active Stop drained the client. A discovery replay with the AIRK descriptor
-started the guarded bridge and listed tools. The latest live read attempt
-timed out during ACP session setup before submitting the prompt. A cited
-read and copied-locator revocation remain unqualified. The setup below
-serves the client's own MCP configuration.
+started the guarded bridge and listed tools. With the 45-second startup
+budget, the live Windows follow-up received the session/new reply in
+16.792 s and recorded a cited AIRK read. Workbench later drained the process
+tree without receiving an ACP prompt acknowledgement. Natural completion
+and copied-locator revocation remain unqualified. The setup below serves
+the client's own MCP configuration.
 [Windows modes and limits](Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 
 Current 1.4.0 source exposes sixteen read-only tools, including airk_help; see the [current MCP catalog](mcp.md). The fifteen-tool 1.3 statements below describe that historical source.

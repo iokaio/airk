@@ -68,6 +68,7 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         broker::BUSY => "The Workbench service is busy. Try again.",
         broker::CAPACITY => "The Workbench owner reached its admission limit.",
         codex::IMPORT_TIMEOUT => codex::IMPORT_MESSAGE,
+        antigravity::STARTUP_TIMEOUT => antigravity::STARTUP_TIMEOUT_MESSAGE,
         acp::STARTUP_UNAVAILABLE => {
             "The selected client closed before completing its startup handshake."
         }

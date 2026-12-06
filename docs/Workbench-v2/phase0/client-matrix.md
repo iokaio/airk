@@ -61,14 +61,18 @@ recorded a command exit and removed access to the bridge pipe. Antigravity's
 read turn failed in the first follow-up. A later paired no-prompt replay
 timed out before a reply with an empty MCP list. In the same fixture the
 actual AIRK stdio descriptor opened an authenticated session, started the
-guarded bridge and served tools/list. The next live attempt used the exact
-AIRK descriptor and again timed out before the session/new reply. The
-process tree drained and the retained Trail reopened. Workbench had yet
-to submit the model prompt. A cited read and copied-locator revocation
-remain release gates for Antigravity.
+guarded bridge and served tools/list. After an additional startup timeout,
+Workbench raised Antigravity's admission budget to 45 seconds. The single
+Windows follow-up received the session/new reply in 16.792 s, listed tools
+and recorded a cited find_code read through the guarded bridge. Workbench
+received no prompt acknowledgement in its separate 15-second budget. It
+reported vendor_ack_missing, drained the process tree and reopened the
+retained Trail. Natural completion and copied-locator revocation remain
+release gates for Antigravity.
 [Decision 80 follow-up](../ledger.md#6-december-2026--decision-80-private-bridge-follow-up)
 · [Antigravity descriptor comparison](../ledger.md#6-december-2026--antigravity-acp-descriptor-comparison)
 · [Antigravity live read attempt](../ledger.md#6-december-2026--antigravity-single-live-read-attempt)
+· [Antigravity 45-second follow-up](../ledger.md#6-december-2026--antigravity-acp-startup-timing-and-45-second-budget)
 
 The picker runs an account-only command for Claude Code and Codex. It reports
 the other clients' version and effective Workbench capability. A vendor login

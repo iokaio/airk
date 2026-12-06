@@ -5202,3 +5202,135 @@ respectively. The verified per-entry cleanups reclaimed 2,014,406,285 and
 2,427,175,148 bytes. The final audit verified 4,223 target outputs,
 113 parents and the Cargo cache database. C: had 1,336,658,485,248 bytes
 free after the final cleanup.
+
+### 6 December 2026 — Antigravity ACP startup timing and 45-second budget
+
+In the previous Windows receipts, the guarded AIRK comparison reached
+Antigravity's session-served marker 3.316 s after session/new. Workbench
+confirmed the session reply. The most recent timed-out runs logged
+13.923 s for AIRK discovery, 13.617 s for the empty-list control and
+13.728 s for the single live AIRK read attempt. These are last vendor
+log times from session/new. None is an exact Workbench cutoff timestamp.
+The previous host measured its 15 s deadline from Send admission.
+
+A read-only inspection of the documented vendor ACP logs showed that
+each fresh worker received session/new 0.160–0.353 s after the front
+process received it. The failing workers logged token-cache refresh
+warnings at about 0.016 s, 5.5 s and 11 s after the worker received
+session/new. The successful worker logged them at 0.016 s, 0.038 s and
+0.083 s and entered backend creation at 0.088 s, compared with
+11.001–11.291 s in the failures. The success followed the empty-list
+attempt by 26.4 s. Cache state and the underlying reason for the retry
+delay remain unverified. The read-only inspection retained no vendor
+log payloads or configuration.
+
+Workbench now gives Antigravity 45 s from admission and retains the
+15 s startup limits for Grok and Copilot. The host applies the deadline
+before processing startup replies, shows Starting Antigravity... in the
+console and web during session setup, and reports
+workbench_antigravity_startup_timeout if setup expires before the prompt.
+A ready Antigravity session starts the ordinary 15 s prompt
+acknowledgement budget. The authorized live qualification budget is one
+Windows Full-access attempt on the disposable I4 fixture.
+
+#### Single Windows Full-access follow-up
+
+The matched debug I4 pair ran as TYAI\tdotn with desktop and default owner
+SID S-1-5-21-3678370870-3858642417-826968105-1002 on Windows x64. The
+wb-agent-qual worktree was based on 008ef44f538a324c06458695ec8b63ed19dcd98f.
+The installed Antigravity executable was unchanged since the 1.5.21 version
+probe. The run used its existing sign-in, a fresh disposable install and the
+fictional indexed source. Workbench used Full access after acknowledging
+risk in the fixture. The preflight found the fixture definition, and the
+confirmed turn sent one prompt requesting the exact find_code arguments.
+
+With AIRK_TEST_D80_ADAPTER=agy, AIRK_TEST_D80_SCENARIO=read-revoke and
+AIRK_TEST_I4_CONSOLE set to target/debug/examples/i4_console.exe, the test
+ran target/debug/build/airk-cli/130b892f1201e05e/out/combined_reads-130b892f1201e05e.exe
+with --ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp
+--nocapture.
+
+| Image | SHA-256 |
+| --- | --- |
+| Native test | c8ca92a87ece5bdf3b46ce59b8365f191ae8596e5d37dbf7bc1c1b9ccd5763d6 |
+| Debug console | c876416bc3cf889860808959be686bcbe62f8e66af8fca958cb65fc02e1cebc6 |
+| Private service | e9f1130e57e190193cd6cc67e0bfb01e5caf082be1c60fd65258f95a53466fcc |
+
+| Correlated ACP frame | Elapsed from fixture bind |
+| --- | --- |
+| initialize sent | 6,626 ms |
+| initialize reply received | 6,849 ms |
+| session/new with the AIRK descriptor sent | 6,850 ms |
+| session/new reply received | 23,642 ms |
+| session/prompt sent | 23,644 ms |
+
+The 16,792 ms session/new round trip exceeded the former 15 s admission
+budget and completed within the 45 s budget. The console displayed
+Starting Antigravity... before the reply. The exact AIRK stdio bridge entered
+and served tools/list. The retained Trail records a completed find_code
+call with the cited api/probe.rs fixture path and the exact selected index.
+The native tool endpoint requires membership in the guarded turn job before
+it accepts the request or returns its result. The Trail reopened with the
+same data and the fixture source was unchanged.
+
+Workbench observed neither a correlated ACP prompt reply nor a qualifying
+acknowledgement within 15 s. It reported an uncertain outcome
+with vendor_ack_missing and stopped process status. The vendor process tree
+drained. Natural turn completion and copied-locator revocation remain open.
+The locator witness also required the foreground console PID even though
+the private owner child creates the pipe. After the sole live attempt, the
+fixture was corrected to verify that owner process and its ancestry. The
+Windows regression exercises the corrected witness without a vendor call.
+The live receipt had no copied locator, and the relay replay did not run.
+
+The native case failed its complete-read-revocation assertion in 65.63 s
+with 103 tests filtered. The console capture took 45.536 s including
+preparation, the turn and teardown. The single authorized live attempt
+ended with that result. Its projected diagnostics are retained at
+temp/d80/agy-45-projected.json, and the invocation and image hashes are in
+temp/d80/agy-45-live-agy-read-revoke.log. No raw ACP payload, vendor
+configuration or locator is retained in the projection.
+
+#### Landed Decision 80 base
+
+The coordinator identified landed base 154a171e73251c0a6ed6bc93be1cb585fac25692
+after the single live attempt above had finished. The startup change and
+fixture corrections were transplanted onto that base. Comparing 008ef44f5
+with 154a171e7 showed the same native Workbench host, ACP, pipe and service
+recording sources. The intervening console harness adds a confirmed-Send
+timestamp. It also ships other changes to the integrated suite, Help and
+Admin assets. The live receipt identifies the original source and binary
+hashes. Landed-base validation remains a distinct check.
+
+On the landed base, formatting and warnings-denied Clippy passed. The
+selected native suite passed 36 tests with 591 filtered, including both
+injected-clock tests and the Help drift checks. Native Help generation
+passed two tests with 207 filtered. I2 and I3 each passed their generation
+test, with 417 and 149 filtered respectively. The retained semantic
+projection matched its previous bytes. The shared Help manifest and Admin
+assets were regenerated and the Admin check passed. The earlier web
+projection suite passed 16 tests. The landed harness passed 14 cases
+including the copied-locator witness and two receipt controls also passed.
+The repository check covered 5,183 public files and found zero Help mapping
+errors. The new debug console and combined_reads executable were built
+offline from the landed base in 26.430 s and 135.385 s respectively. Their
+build and test commands are in temp/d80/agy-45-landed-base-checks.log.
+This validation submitted zero provider prompts.
+
+The first warnings-denied check on the prior base passed. Its subsequent
+unit compile found that Terminal does not implement PartialEq. The test
+assertions now match the enum variants. The corrected fixture build, its
+inputs and the landed checks are recorded in temp/d80/agy-45-build-final.log
+and temp/d80/agy-45-landed-base-checks.log.
+
+The landed batch used the human-owned wb-agent-qual/target with
+incremental compilation and Rust 1.100.1. It started with
+1,344,157,556,736 free bytes on C:, reserving 21,474,836,480 bytes above
+the 161,061,273,600-byte floor. The checkpoint raised its reservation to
+32,212,254,720 bytes before the remaining native builds. Other seats'
+reservations were unavailable. The largest decrease between logged
+checkpoints and the admission reading was 15,763,169,280 bytes. The final
+audit verified 12,817 target files, 396 parents and the Cargo cache
+database. After compiler settlement the verified per-entry cleanup
+reclaimed 9,640,048,086 bytes from 12,365 owned incremental entries.
+C: had 1,337,451,266,048 free bytes after that cleanup.

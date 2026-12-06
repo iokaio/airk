@@ -1533,11 +1533,10 @@ Grok and Antigravity require Windows Full access and the risk acknowledgement.
 - Grok's first Stop ended uncertain and left listing and a cited read open.
   The Windows follow-up listed tools, returned a cited read, cancelled an
   active turn on Stop, and observed the bridge pipe close.
-- Antigravity started the guarded AIRK bridge and listed tools in the Windows
-  discovery replay. The empty-list control timed out. The next live attempt
-  timed out at session setup with the AIRK descriptor, before the prompt.
-  The process tree drained and Trail reopened. A cited AIRK read and
-  copied-locator revocation remain unqualified.
+- Antigravity has 45 seconds to start. In a Windows Full-access turn, the
+  guarded bridge listed tools and served a cited AIRK read. Workbench got no
+  prompt acknowledgement and drained the process tree with delivery uncertain.
+  Natural completion and copied-locator revocation remain unqualified.
 
 The connection serves the scope and revisions approved at Send. Review a new
 turn to read changed publications. Trail records the tool, outcome, scope,

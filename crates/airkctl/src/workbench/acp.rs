@@ -3,7 +3,7 @@
 use super::{antigravity, auth, claude, codex, grok, protocol::EditMode};
 use crate::contract::workbench_owner::{WorkbenchBilling, WorkbenchClientCapability};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path, thread};
+use std::{collections::BTreeSet, path::Path, thread, time::Duration};
 
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 pub(super) const STARTUP_UNAVAILABLE: &str = "workbench_acp_startup_unavailable";
@@ -125,6 +125,13 @@ impl Client {
             "grok" => Some(Self::Grok),
             "agy" => Some(Self::Antigravity),
             _ => None,
+        }
+    }
+
+    pub fn startup_limit(self) -> Duration {
+        match self {
+            Self::Copilot | Self::Grok => Duration::from_secs(15),
+            Self::Antigravity => antigravity::STARTUP_LIMIT,
         }
     }
 

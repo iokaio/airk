@@ -410,6 +410,14 @@ be verified. No mode is substituted for a refused mode. Release qualification
 requires each client to complete a live Stop and the private AIRK listing,
 read and revocation journey. The Windows inventory records observed results.
 
+The ACP startup deadline begins at Send admission. Grok and Copilot have
+15 seconds, and Antigravity has 45 seconds. The console and web show
+Starting Antigravity... while it opens the session. A startup timeout for
+Antigravity drains the process and returns workbench_antigravity_startup_timeout
+with the suggested CLI check before another Send. The timeout occurs
+before prompt submission. A ready Antigravity session starts the usual
+15-second vendor acknowledgement budget for the prompt.
+
 A correlated ACP authentication-required response from initialization or
 session creation ends the attempted transport before prompt submission. The
 owner view receives a fixed sign-in instruction for that client. Grok uses

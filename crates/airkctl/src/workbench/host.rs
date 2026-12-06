@@ -1533,7 +1533,9 @@ impl Turn {
             child_limit: 0,
         };
         let codex = prepared.launch.codex.then(codex::Session::new);
-        let startup_limit = if codex.is_some() {
+        let startup_limit = if let Some(client) = prepared.launch.acp {
+            client.startup_limit()
+        } else if codex.is_some() {
             codex::STARTUP_LIMIT
         } else {
             ACK_LIMIT
@@ -1747,7 +1749,27 @@ impl Turn {
         }
     }
 
+    fn acp_startup_expired(&self, now: Instant) -> bool {
+        self.acp.is_some()
+            && self.snapshot.phase == Phase::Admitted
+            && !self.fenced
+            && self.drain_deadline.is_none()
+            && now >= self.ack_deadline
+    }
+
     fn tick(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        // Enforce the admission deadline before consuming a queued startup reply.
+        if self.acp_startup_expired(now) {
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            super::claude::observe_i4_acp(super::claude::I4AcpObservation::StartupTimedOut);
+            if self.input.adapter_id == "agy" {
+                self.refuse_startup(super::antigravity::STARTUP_TIMEOUT, now, outcomes);
+            } else {
+                self.lost(now, outcomes);
+            }
+            self.poll_drain(now, Link::drain);
+            return;
+        }
         if let Some(launch) = self.prepared.as_ref()
             && self.link.is_none()
         {
@@ -1873,10 +1895,6 @@ impl Turn {
                     .is_some_and(|deadline| now >= deadline)
                     || (!self.acknowledged && now >= self.ack_deadline && self.link.is_some()))
             {
-                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-                if self.acp.is_some() && !self.fenced {
-                    super::claude::observe_i4_acp(super::claude::I4AcpObservation::StartupTimedOut);
-                }
                 self.lost(now, outcomes);
             }
         }
@@ -2123,6 +2141,11 @@ impl Turn {
                     super::claude::observe_i4_acp(super::claude::I4AcpObservation::PromptHeld);
                     self.changed();
                     return;
+                }
+                if self.input.adapter_id == "agy" {
+                    // Session setup is complete. The prompt gets the normal ACK budget.
+                    self.ack_deadline = now + ACK_LIMIT;
+                    self.changed();
                 }
                 self.fenced = true;
                 if let Some(frame) = self

@@ -30,6 +30,98 @@ fn vendor_modes_admit_only_fresh_full_access_work() {
     }
 }
 
+fn pending_startup(root: &Path, client: acp::Client, adapter: &str, now: Instant) -> Turn {
+    let mut prepared = prepare(root, "not-launched");
+    prepared.launch.acp = Some(client);
+    let mut body = start_body(2);
+    body["send"]["adapter_id"] = json!(adapter);
+    body["send"]["edit_mode"] = json!("full_access");
+    let input = serde_json::from_value(body["send"].take()).unwrap();
+    Turn::admit(identity(1), input, prepared, now).unwrap()
+}
+
+#[test]
+fn acp_startup_budget_uses_the_admission_clock_and_adapter() {
+    let root = tempfile::tempdir().unwrap();
+    let admitted = Instant::now();
+    for (client, adapter, seconds) in [
+        (acp::Client::Copilot, "copilot", 15),
+        (acp::Client::Grok, "grok", 15),
+        (acp::Client::Antigravity, "agy", 45),
+    ] {
+        let mut turn = pending_startup(root.path(), client, adapter, admitted);
+        turn.changed();
+        let from_admission = turn.cursor();
+        let deadline = admitted + Duration::from_secs(seconds);
+        assert_eq!(turn.ack_deadline, deadline);
+        assert!(!turn.acp_startup_expired(deadline - Duration::from_millis(1)));
+        assert!(turn.acp_startup_expired(deadline));
+
+        turn.tick(deadline, &mut Vec::new());
+        assert_eq!(turn.snapshot.phase, Phase::Terminal);
+        assert_eq!(turn.snapshot.stop_status, StopStatus::Stopped);
+        assert!(!turn.fenced);
+        assert!(turn.link.is_none());
+        if client == acp::Client::Antigravity {
+            assert!(matches!(
+                turn.snapshot.terminal_kind,
+                Some(Terminal::Refused)
+            ));
+            assert_eq!(
+                turn.read(None),
+                Err("workbench_antigravity_startup_timeout")
+            );
+            let stream = turn.read(Some(from_admission)).unwrap();
+            assert!(stream["events"].as_array().unwrap().iter().any(|row| {
+                row["kind"] == "output"
+                    && row["text"].as_str().is_some_and(|text| {
+                        text.contains("within 45 seconds")
+                            && text.contains("did not send your message")
+                            && text.contains("Run agy in the working folder")
+                    })
+            }));
+        } else {
+            assert!(matches!(
+                turn.snapshot.terminal_kind,
+                Some(Terminal::Failed)
+            ));
+        }
+    }
+}
+
+#[test]
+fn antigravity_ready_before_deadline_starts_the_normal_prompt_ack_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let admitted = Instant::now();
+    let mut turn = pending_startup(root.path(), acp::Client::Antigravity, "agy", admitted);
+    assert!(matches!(
+        turn.acp.as_mut().unwrap().update(
+            &json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+            EditMode::FullAccess,
+            root.path(),
+        ),
+        acp::Update::Send(_)
+    ));
+    let reply_at = admitted + Duration::from_secs(44);
+    assert!(!turn.acp_startup_expired(reply_at));
+    // Drive the correlated reply without launching a vendor or waiting on wall time.
+    turn.vendor_acp(
+        &json!({"jsonrpc":"2.0","id":2,"result":{
+            "sessionId":"fixture-accepted",
+            "_meta":{"antigravity":{"tier":{"id":"fixture-signed-in"}}}
+        }}),
+        reply_at,
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        turn.snapshot.vendor_session_id.as_deref(),
+        Some("fixture-accepted")
+    );
+    assert!(turn.fenced);
+    assert_eq!(turn.ack_deadline, reply_at + Duration::from_secs(15));
+    assert!(!turn.acp_startup_expired(admitted + Duration::from_secs(45)));
+}
+
 fn candidate(host: &mut Host<'_>, root: &Path, client: acp::Client, scenario: &str) {
     let interpreter = PathBuf::from(
         std::env::var_os("AIRK_WORKBENCH_PROBE_PYTHON").expect("audited Python path"),

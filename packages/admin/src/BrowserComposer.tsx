@@ -35,6 +35,7 @@ function workbenchRefusal(code: string): string {
     case 'workbench_scope_changed': return 'The Workbench scope changed after Preview. Preview again before Send.';
     case 'workbench_codex_import_timeout': return 'Codex is waiting for its local session import. Wait for it to finish before sending again.';
     case 'workbench_codex_startup_unavailable': return 'Codex did not finish starting. Check the CLI before sending again.';
+    case 'workbench_antigravity_startup_timeout': return 'Antigravity did not finish starting within 45 seconds. Workbench did not send your message. Run agy in the working folder to check startup, then preview and send again.';
     case 'workbench_client_not_signed_in': return 'The selected client is not signed in. Use its login command in the client list.';
     case 'workbench_client_auth_unavailable': return 'Could not verify sign-in for the selected client.';
     case 'workbench_help_read_only_unavailable': return 'The selected client could not verify the Help-only tool policy.';
@@ -302,10 +303,11 @@ export function BrowserComposer(props: {
     })().catch(error => {
       if (stop.signal.aborted) return;
       if (error instanceof Error && ['workbench_codex_import_timeout', 'workbench_codex_startup_unavailable',
-          'workbench_client_not_signed_in', 'workbench_client_auth_unavailable', 'workbench_help_read_only_unavailable'].includes(error.message)) {
+          'workbench_antigravity_startup_timeout', 'workbench_client_not_signed_in',
+          'workbench_client_auth_unavailable', 'workbench_help_read_only_unavailable'].includes(error.message)) {
         currentTurn.current = undefined;
         setAddress(undefined);
-        setHint(workbenchRefusal(error.message));
+        setProblem(workbenchRefusal(error.message));
       } else {
         if (error instanceof WorkbenchStreamGap) setTranscript(previous => ({ ...previous, gap: true }));
         setHint(message(error, 'Live replies are unavailable. Check the current turn status.'));

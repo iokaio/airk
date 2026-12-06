@@ -6,7 +6,8 @@ import type { TrailEvent, TrailPage, WitnessKind } from '../../../contracts-gen/
 
 export function turnState(turn: WorkbenchTurnSnapshot): string {
   switch (turn.phase) {
-    case 'admitted': return 'Starting';
+    case 'admitted': return turn.receipt.adapter_id === 'agy' && !turn.vendor_session_id
+      ? 'Starting Antigravity...' : 'Starting';
     case 'acknowledged': return 'Message received';
     case 'streaming': return 'Responding';
     case 'waiting_for_approval': return 'Waiting for permission';

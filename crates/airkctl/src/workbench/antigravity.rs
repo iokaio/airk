@@ -2,6 +2,14 @@
 //! Antigravity ACP uses a private session worker and the user's normal CLI profile.
 use super::protocol::EditMode;
 use serde_json::Value;
+use std::time::Duration;
+
+// Windows 1.5.21 recorded token-cache refresh warnings through 11.3 s of
+// session/new and was cut off by the 15 s admission budget. See the
+// Antigravity single live read attempt and startup timing in the Workbench ledger.
+pub(super) const STARTUP_LIMIT: Duration = Duration::from_secs(45);
+pub(super) const STARTUP_TIMEOUT: &str = "workbench_antigravity_startup_timeout";
+pub(super) const STARTUP_TIMEOUT_MESSAGE: &str = "Antigravity did not finish starting within 45 seconds. Workbench did not send your message. Run agy in the working folder to check startup, then preview and send again.";
 
 pub(super) const DESTINATION: &str = "Google Antigravity subscription";
 pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";

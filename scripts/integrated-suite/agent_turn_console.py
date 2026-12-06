@@ -101,13 +101,20 @@ class ProcessWitness:
             if process.cmdline()[1:] != ["workbench", "evidence-mcp"]:
                 return
             locator = process.environ().get("AIRK_WORKBENCH_EVIDENCE_PIPE", "")
+            parts = locator.split(":", 2)
+            if (len(parts) != 3 or not re.fullmatch(r"[0-9]{1,10}", parts[0])
+                    or not re.fullmatch(r"[0-9]{1,20}", parts[1])
+                    or not re.fullmatch(r"\\\\\.\\pipe\\airk-1\.4-wb-child-[0-9a-f]{32}", parts[2])):
+                return
+            # The private owner child opens the pipe. Its foreground console
+            # parent keeps running when the turn's guarded descendants exit.
+            owner_pid = int(parts[0])
+            owner = next((parent for parent in process.parents() if parent.pid == owner_pid), None)
+            if (owner and owner.ppid() == self.client and normalized(owner.exe()) == self.bridge
+                    and owner.cmdline()[1:] == ["workbench", "owner-stdio"]):
+                self.bridge_pipes[parts[2]] = locator
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return
-        parts = locator.split(":", 2)
-        if (len(parts) == 3 and parts[0] == str(self.client)
-                and re.fullmatch(r"[0-9]{1,20}", parts[1])
-                and re.fullmatch(r"\\\\\.\\pipe\\airk-1\.4-wb-child-[0-9a-f]{32}", parts[2])):
-            self.bridge_pipes[parts[2]] = locator
 
     def bridge_closed(self):
         if not self.bridge_pipes:
@@ -354,11 +361,15 @@ def run_turn(console, config, witness, result):
                     result["roster_events"] = children
                 result["requested_stop"] = stop_active(console, result, start)
 
-        events, frame = console.wait(
-            lambda rows, _: terminal(latest_turn(rows)) or
-            (latest_turn(rows) and latest_turn(rows)["phase"] == "waiting_for_approval"),
-            timeout=85, start=start,
-        )
+        def settled_or_approval(rows, frame):
+            if (config.get("replay_bridge_read") and not result.get("startup_status_visible")
+                    and "Starting Antigravity..." in frame):
+                result["startup_status_visible"] = True
+                console.capture("starting", frame)
+            turn = latest_turn(rows)
+            return terminal(turn) or (turn and turn["phase"] == "waiting_for_approval")
+
+        events, frame = console.wait(settled_or_approval, timeout=85, start=start)
         if latest_turn(events)["phase"] == "waiting_for_approval":
             result["approval"] = True
             console.capture("approval", frame)
