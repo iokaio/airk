@@ -307,6 +307,7 @@ fn online_window_admission_preserves_original_bound_selection() {
             root_explicit: false,
             data_dir: None,
             collection: "fixture".into(),
+            collection_explicit: true,
         };
         let resolved = resolve_call(&mut cx, &selection, "search");
         if permitted {

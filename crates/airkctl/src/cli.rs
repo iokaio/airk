@@ -1031,9 +1031,14 @@ struct Selection {
     root_explicit: bool,
     data_dir: Option<PathBuf>,
     collection: String,
+    collection_explicit: bool,
 }
 
 impl Selection {
+    fn explicit_registration(&self) -> bool {
+        self.project.is_some() || self.data_dir.is_some() || self.collection_explicit
+    }
+
     /// The M3 selection: a project binding, if one is named.
     fn tool_selection(&self) -> ToolSelection {
         match self.project {
@@ -1291,7 +1296,11 @@ fn project_for(
                 ExitClass::Refused,
                 &code,
                 false,
-                "project is not registered with this service; review registration before indexing or connecting",
+                if selection.explicit_registration() {
+                    "project is not registered with this service; review registration before indexing or connecting"
+                } else {
+                    "This operation requires a service registration. Pass --service-project to select one, or use `airk index status` for catalog index evidence."
+                },
             ),
         )),
         Ok(other) => Err(fail(cx, &crate::service::refusal(&other))),
@@ -2700,6 +2709,15 @@ fn call(
             projection,
         );
     }
+    if !matches!(tool.as_str(), "airk_help" | "help") {
+        match scope_selection::implicit_catalog(cx, selection) {
+            Ok(Some(scope)) => {
+                return scope_selection::catalog_read(cx, scope, &tool, arguments, projection);
+            }
+            Ok(None) => {}
+            Err(code) => return code,
+        }
+    }
     let (control, selection) = match resolve_call(cx, selection, &tool) {
         Ok(resolved) => resolved,
         Err(code) => return code,
@@ -3950,11 +3968,13 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
     let parsed = Cli::command()
         .try_get_matches_from(&arguments)
         .and_then(|mut matches| {
-            let root_explicit =
-                matches.value_source("root") == Some(clap::parser::ValueSource::CommandLine);
-            Cli::from_arg_matches_mut(&mut matches).map(|cli| (cli, root_explicit))
+            let explicit =
+                |name| matches.value_source(name) == Some(clap::parser::ValueSource::CommandLine);
+            let (root_explicit, collection_explicit) = (explicit("root"), explicit("collection"));
+            Cli::from_arg_matches_mut(&mut matches)
+                .map(|cli| (cli, root_explicit, collection_explicit))
         });
-    let (cli, root_explicit) = match parsed {
+    let (cli, root_explicit, collection_explicit) = match parsed {
         Ok(parsed) => parsed,
         Err(error) => {
             use clap::error::ErrorKind;
@@ -4009,6 +4029,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         root_explicit,
         data_dir: cli.data_dir,
         collection: cli.collection,
+        collection_explicit,
     };
     if !native_owner && matches!(&cli.command, Command::Open { .. } | Command::Rotate) {
         return not_yet_served(&mut cx);

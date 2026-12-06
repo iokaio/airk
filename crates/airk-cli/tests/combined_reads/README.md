@@ -43,6 +43,14 @@ feature. Use the approved private temporary parent. The test closes the I4
 service and verifies its cleanup. Nextest output retains the complete
 requests and replies for review.
 
+The Windows `catalog_cli_reads_use_the_same_default_root` case runs the real
+CLI parser and native control path from two fixture child processes with
+different current directories. The indexed folder has a ready catalog
+membership and no legacy registration for the default data and collection.
+The second folder has no catalog membership. The case prints the observed
+outcome for every command. The `open` row sends a deliberately invalid
+bookmark so it exercises launch admission without opening a desktop window.
+
 The Windows recording case uses the debug-only I4 fixture. It checks the
 silent CLI callbacks for three vendor event shapes with disposable cwd
 folders, then inserts independent console evidence through the native

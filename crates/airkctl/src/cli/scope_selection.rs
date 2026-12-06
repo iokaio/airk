@@ -175,6 +175,7 @@ pub(super) struct CatalogScope {
     pub(super) indexes: Vec<IndexDefinition>,
     pub(super) grant: WindowScopeSelection,
     pub(super) instance: Incarnation,
+    project_defaults: bool,
 }
 
 struct Catalog<'a> {
@@ -318,10 +319,14 @@ impl Catalog<'_> {
             }
         }
         let ids: Vec<_> = projects.into_iter().collect();
-        match ids.as_slice() {
-            [only] => Ok(*only),
-            _ => Err(catalog_scope_error()),
+        let mut error = catalog_scope_error();
+        error.message = match ids.as_slice() {
+            [only] => return Ok(*only),
+            [] => "This folder is outside the catalog projects. Choose an indexed folder or pass --project.",
+            _ => "This folder matches several catalog projects. Pass --project to select one.",
         }
+        .into();
+        Err(error)
     }
 
     fn index(&self, selector: &str) -> Result<IndexDefinition, ErrorLine> {
@@ -366,11 +371,45 @@ pub(super) fn catalog_with_root(
         return Err(catalog_scope_error());
     }
     let control = super::window_control_path(selection)?;
+    catalog_at(control, selection, scope, require_root)?.ok_or_else(catalog_scope_error)
+}
+
+/// Default evidence reads use the same catalog grant as Search and Find.
+/// A legacy service or an explicit legacy selector keeps its registration route.
+pub(super) fn implicit_catalog(
+    cx: &mut Context,
+    selection: &Selection,
+) -> Result<Option<CatalogScope>, u8> {
+    if cx.io.window.is_some()
+        || selection.catalog_project.is_some()
+        || selection.explicit_registration()
+    {
+        return Ok(None);
+    }
+    let control = super::control(cx, selection)?;
+    catalog_at(control, selection, &ReadScope::default(), false)
+        .map(|scope| {
+            scope.map(|scope| CatalogScope {
+                project_defaults: false,
+                ..scope
+            })
+        })
+        .map_err(|error| fail(cx, &error))
+}
+
+fn catalog_at(
+    control: PathBuf,
+    selection: &Selection,
+    scope: &ReadScope,
+    require_root: bool,
+) -> Result<Option<CatalogScope>, ErrorLine> {
     let health = crate::service::request(&control, ControlMethod::Health, VERSION)?;
     let ControlResponse::Health { observation } = health else {
         return Err(crate::service::refusal(&health));
     };
-    let clock = observation.catalog_clock.ok_or_else(catalog_scope_error)?;
+    let Some(clock) = observation.catalog_clock else {
+        return Ok(None);
+    };
     let catalog = Catalog {
         control: &control,
         instance: observation.instance,
@@ -434,7 +473,7 @@ pub(super) fn catalog_with_root(
     if indexes.is_empty() {
         return Err(catalog_scope_error());
     }
-    Ok(CatalogScope {
+    Ok(Some(CatalogScope {
         control,
         grant: WindowScopeSelection {
             namespace: clock.namespace,
@@ -444,7 +483,8 @@ pub(super) fn catalog_with_root(
         },
         indexes,
         instance: observation.instance,
-    })
+        project_defaults: true,
+    }))
 }
 
 pub(super) fn catalog_read(
@@ -477,7 +517,13 @@ pub(super) fn catalog_read(
             if let Err(error) = result {
                 return fail(cx, &error);
             }
-            if !scope.grant.project_ids.is_empty() {
+            // The grant already carries the inferred project. Only a
+            // combined projection or an explicit subset needs argument defaults.
+            if !scope.grant.project_ids.is_empty()
+                && (scope.project_defaults
+                    || arguments.contains_key("index_ids")
+                    || arguments.contains_key("member_availability"))
+            {
                 arguments
                     .entry("project_ids")
                     .or_insert_with(|| serde_json::json!(scope.grant.project_ids));

@@ -310,14 +310,19 @@ impl I4Fixture {
     pub(crate) fn discovery(
         &self,
     ) -> impl Fn() -> airkctl::install::Discovery + Send + Sync + 'static {
-        let root = self.root.clone();
-        let pointer = self.pointer.clone();
-        let control = self.control.clone();
+        assert_eq!(self.pointer, self.root.join("install-pointer/current.json"));
+        assert_eq!(self.control, self.root.join("state"));
+        Self::discovery_at(self.root.clone())
+    }
+
+    pub(crate) fn discovery_at(
+        root: PathBuf,
+    ) -> impl Fn() -> airkctl::install::Discovery + Send + Sync + 'static {
+        let pointer = root.join("install-pointer/current.json");
+        let control = root.join("state");
         move || {
             use airkctl::install::{Discovery, read};
 
-            assert_eq!(pointer, root.join("install-pointer/current.json"));
-            assert_eq!(control, root.join("state"));
             let bytes = private_record::read_private(
                 &root.join("install-pointer"),
                 "current.json",

@@ -97,6 +97,15 @@ Restart keeps its existing intentional lifecycle owner. Root selected-index
 by nonstarting observations; online helpers never replace its ownership or
 explicit runtime-directory rules.
 
+A one-shot evidence read with no explicit legacy registration uses the catalog
+project covering the selected folder when the service has a catalog clock.
+The CLI uses the same catalog grant and native handler as Search and Find.
+A missing or ambiguous catalog project returns `scoped_read_unavailable` and
+details the folder selection problem. Explicit legacy selectors and services
+without a catalog retain registration resolution. Registration-specific reads
+such as Usage identify a missing registration and name the explicit selector.
+Release Help and the service's browser bookmark are available without a project.
+
 The `test-support` feature exposes only a Rust-scoped installation-discovery
 fixture. Its factory is thread-local and restored by RAII, including nested
 panic unwinds; normal discovery remains unchanged and there is no environment,

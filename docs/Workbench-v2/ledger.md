@@ -2781,3 +2781,50 @@ Formatting and the single scoped Clippy run passed. Clippy took 131.62 seconds a
 The single Windows Nextest run selected 26 cases. It passed 23, failed three and skipped 1,987 in 242.70 seconds. The no-selector CLI topic list returned successfully in the empty fixture, then the regression looked for the guide ID in the structural topic list. The assertion now checks the guide ID in the response's document list. The indexed-folder and existing CLI/I2/MCP projection tests stopped before service launch because the temporary parent grants mutation to other principals. The existing worktree source-scratch baseline has no such grants on the parent. The run did not reach the explicit-selector refusals or the Admin/I2/MCP comparison. The dispatch allowed one run, so the amended assertion and those fixture paths still need runtime verification.
 
 The matched client and service digests were EE3FF709B924B4422ACC09656252308522BA4F3D0EA8C56455CA5ED0E3FBC5A4 and EA859847985D9F2BFBF65444EA5E685EB617B7EAFA580FF1FE423C3DA6699CAC. The Windows compiler and fixture processes exited, and the worker audited the changed target, scratch and Cargo cache entries for human ownership. The warm target and small receipts were retained. After the worker removed 1,357,740 disposable scratch bytes, C: had 566,537,576,448 bytes free. Security review is pending before integration.
+
+## 5 December 2026 — Default-folder CLI read verification
+
+Help validation settled 26 of 26 cases across the original run and the three authorized reruns. Commit `819a23e85` stayed unchanged for the reruns. The rejected scratch parent was `C:/Users/tdotn/AppData/Local/Temp/airk-help-no-project`. Its owner was `TYAI\tdotn`, and inherited Modify grants to other principals failed the native fixture policy. The rerun used a new child of the approved, same-owner `wb-clean-tests-source-scratch` sibling. Access policy and ownership required no changes.
+
+The catalog-read sweep used one ready published catalog index in the private Windows fixture. The same service refused a legacy resolution request for the indexed folder, installation data directory and default collection. The CLI test ran from that indexed folder and a separate unindexed folder. Each run invoked every listed command once per folder through the native control pipe. An invalid `open` route exercised launch admission without starting a desktop browser. `admin url` returned the valid service bookmark from both folders.
+
+On `819a23e85`, 15 read commands or forms incorrectly tried legacy registration lookup. The shared CLI path now uses the same catalog grant as Search and Find. A default single-index read takes its authority from the grant without adding a combined-read selector. Explicit legacy registration routes and explicit combined projections retain their existing authority. Progress and Usage report registration-specific state. Their refusals now explain how to select a service registration.
+
+The table retains the observed exit outcome. `scoped_read_unavailable` now explains when the folder is outside the catalog projects. `project_not_registered` names the registration requirement and the `--service-project` selector.
+
+| CLI command | Indexed before | Indexed after | Unindexed before | Unindexed after |
+| --- | --- | --- | --- | --- |
+| `search --mode lexical boundaryneedle` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `find wb_probe` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `read --start-line 1 --end-line 2 api/policy.md` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `read-document api/policy.md` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `context api/policy.md 1` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `outline api/probe.rs` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `symbol wb_probe` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `refs wb_probe` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `related wb_probe` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `info api/policy.md` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `files api` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `map` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `imports api` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `facts api` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `code-facts --name wb_probe` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `relationships wb_probe` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `parse find wb_probe` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `tests api/probe.rs` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `index status` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `index watch status` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `progress` | `project_not_registered` | `project_not_registered` | `project_not_registered` | `project_not_registered` |
+| `trail` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `records list` | `ok` | `ok` | `scoped_read_unavailable` | `scoped_read_unavailable` |
+| `usage policy` | `project_not_registered` | `project_not_registered` | `project_not_registered` | `project_not_registered` |
+| `usage report` | `project_not_registered` | `project_not_registered` | `project_not_registered` | `project_not_registered` |
+| `tools call airk_read_file --args {"path":"api/policy.md","start_line":1,"end_line":2}` | `project_not_registered` | `ok` | `project_not_registered` | `scoped_read_unavailable` |
+| `help workbench-open-help` | `ok` | `ok` | `ok` | `ok` |
+| `admin url` | `ok` | `ok` | `ok` | `ok` |
+| `open --path /not-an-airk-admin-route` | `admin_launch_refused` | `admin_launch_refused` | `admin_launch_refused` | `admin_launch_refused` |
+| `settings show` | `ok` | `ok` | `ok` | `ok` |
+
+The baseline emitted all 60 observations and failed its candidate expectations in 57.58 seconds including compilation. After correction the sweep passed all 60 observations in 53.99 seconds including compilation. Each Nextest run selected one test and skipped 96. The original legacy fixture timed out waiting for indexing to settle before it reached the CLI read. The exact commands and Cargo timings are in the worker's `temp/help-no-project-receipts/catalog-cli-observed-before.log`, `catalog-cli-grant-after.log` and `catalog-cli-after.log`. Production installation and model calls were outside these fixture runs.
+
+The follow-up fixture verified both explicit legacy selections. The backing registration received the native authority-1 refusal, and an explicitly supplied default collection preserved the legacy registration lookup and typed error. The test passed in 29.29 seconds including compilation, with 97 tests skipped. Formatting passed, scoped Clippy passed in 22.81 seconds, and repository checks passed for 5,126 files. The compiler and fixture processes exited. The worker audited 4,041 touched target entries and one Cargo cache entry under the verified human owner. The temporary directory was empty. The execution tool rejected deletion of the empty directory as blocked by policy. C: had 536,712,830,976 bytes free at the final audit. The warm target and receipts were retained.

@@ -26,6 +26,8 @@ mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod case_witness;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    mod catalog_cli_scope;
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod management_evidence;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod management_help;

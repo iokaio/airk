@@ -49,6 +49,7 @@ fn ui_pilot_cli_semantic_cases() {
                     root_explicit: false,
                     data_dir: None,
                     collection: "fixture".into(),
+                    collection_explicit: true,
                 };
                 let (control, selection) = online_admission::with_probe(
                     |_| Ok(()),
