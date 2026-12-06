@@ -3,13 +3,13 @@
 param(
     [ValidateSet('claude','codex','copilot','grok','agy')]
     [string[]]$Agent = @('claude','codex','copilot','grok','agy'),
-    [ValidateSet('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6','6A.7')]
+    [ValidateSet('6A.1','6A.2','6A.3','6A.3-edit','6A.4','6A.5','6A.6','6A.7')]
     [string[]]$Case = @('6A.1','6A.2','6A.3','6A.4','6A.5','6A.6'),
     [switch]$IncludeWeb,
     [switch]$WhatIf,
     [string]$Version = '1.8.219',
     [string]$Python = 'python',
-    [Parameter(DontShow)][string]$RemoveOwnedEdit
+    [Parameter(DontShow)][string]$RestoreFixtureFile
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
@@ -18,14 +18,19 @@ $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $identity = Assert-AirkHumanExecution $sid
 $munarium = 'D:\code\github\munarium'
 
-if ($RemoveOwnedEdit) {
-    $target = Get-AirkCheckedPath -Path $RemoveOwnedEdit -Root $munarium
-    if ([IO.Path]::GetDirectoryName($target) -ne $munarium -or
-        [IO.Path]::GetFileName($target) -cnotmatch '^airk-payout-edit-[a-f0-9]{32}\.txt$') {
-        throw 'The cleanup path is outside the owned single-file edit case.'
+if ($RestoreFixtureFile) {
+    $target = Get-AirkCheckedPath -Path $RestoreFixtureFile -Root $repo
+    $relative = [IO.Path]::GetRelativePath($repo, $target).Replace('\', '/')
+    if ($relative -cnotmatch '^temp/integrated-suite/agents/[0-9]{8}T[0-9]{6}\.[0-9]{7}Z-[a-f0-9]{6}/payout/payout_export\.py$') {
+        throw 'Restore requires the exact payout module in an owned section 6A fixture.'
     }
-    $null = Assert-AirkCreatedOutput -Path $target -Root $munarium -ExpectedSid $sid
-    Remove-Item -LiteralPath $target
+    $null = Assert-AirkOutputPathObservation $target $repo $identity
+    $original = [Convert]::FromBase64String([Console]::In.ReadLine())
+    $expected = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($original))
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or (Get-FileHash -LiteralPath $target).Hash -ne $expected) {
+        [IO.File]::WriteAllBytes($target, $original)
+    }
+    $null = Assert-AirkCreatedOutput -Path $target -Root $repo -ExpectedSid $sid
     return
 }
 
@@ -55,7 +60,8 @@ foreach ($entry in (Get-ChildItem -LiteralPath $serviceDirectory -File -Force)) 
 }
 
 $munariumBlock = ''
-if ('6A.3' -in $Case) {
+if ('6A.3' -in $Case -or '6A.3-edit' -in $Case) {
+    $munariumBlock = 'The current assignment permits edit turns only in the fictional fixture.'
     try {
         $null = Assert-AirkOutputPathObservation (Join-Path $munarium 'airk-payout-edit-policy.witness') $munarium $identity
     } catch {

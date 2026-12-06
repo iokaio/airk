@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Focused controls for the integrated section 6A verdicts."""
+import base64
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -7,15 +8,38 @@ import unittest
 from unittest.mock import patch
 
 from agent_turn_suite import (
-    Suite, case_plan, check_live, client_skip, file_tree, usage_from,
+    EDIT_LINE, FIXTURE, Suite, auth_refusal, case_plan, check_live, check_trail_view, client_skip,
+    file_tree, fixture_permission, usage_from,
 )
 
 
 class AgentTurnSuiteTests(unittest.TestCase):
-    def test_inventory_keeps_exact_status_for_unverified_available_client(self):
+    def test_inventory_admits_available_unverified_client(self):
         label = "Sign-in unverified. Ask before editing"
-        self.assertEqual(client_skip({"available": True, "status_label": label}), label)
-        self.assertIsNone(client_skip({"available": True, "status_label": "ChatGPT subscription"}))
+        self.assertIsNone(client_skip({"available": True, "status_label": label}))
+        self.assertEqual(client_skip({"available": False, "status_label": label}), label)
+        grok = {"adapter_id": "grok", "available": False, "edit_modes": [], "executable": "grok.exe",
+                "status_label": "Sign-in unverified. Grok has no verified ACP edit mode."}
+        self.assertEqual(client_skip(grok), "Unqualified adapter. " + grok["status_label"])
+
+    def test_authentication_skip_requires_a_native_refusal(self):
+        self.assertIsNone(auth_refusal({"refusal": {"code": "workbench_start_failed", "message": "Sign-in unverified"}}))
+        self.assertEqual(auth_refusal({"refusal": {"code": "workbench_client_not_signed_in", "message": "Run vendor login."}}),
+                         "Run vendor login.")
+
+    def test_edit_approval_is_once_for_the_exact_fixture_target(self):
+        root = Path("C:/fixture")
+        event = {"kind": "permission_request", "child_id": None, "action": "Edit",
+                 "target_root": str(root), "target_path": str(root / "payout_export.py"),
+                 "outside_write_root": False, "permission_id": "a" * 32,
+                 "options": [{"choice_id": "allow", "label": "Allow once"}]}
+        events = [{"events": [event]}]
+        self.assertEqual(fixture_permission(events, root), "a" * 32)
+        event["target_path"] = str(root / "payout-spec.md")
+        self.assertIsNone(fixture_permission(events, root))
+        event["target_path"] = str(root / "payout_export.py")
+        event["outside_write_root"] = True
+        self.assertIsNone(fixture_permission(events, root))
 
     def test_web_switch_leaves_browser_pending(self):
         self.assertEqual(case_plan(["codex"], ["6A.3", "6A.7"], False), [
@@ -56,15 +80,39 @@ class AgentTurnSuiteTests(unittest.TestCase):
         result["harness_error"] = "Console assertions unavailable"
         self.assertEqual(check_live(*args)[0], "HARNESS_FAIL")
 
-    def test_fixture_writer_cannot_enter_the_real_edit_case(self):
+    def test_edit_case_restores_fixture_after_observing_exact_append(self):
         with tempfile.TemporaryDirectory() as path:
             directory = Path(path)
-            suite = Suite(SimpleNamespace(directory=directory, munarium_block=""))
-            suite.read_only_writers.add("codex")
-            with patch("agent_turn_suite.git_observation", return_value={"status": b""}):
-                status, details = suite.munarium_edit({"adapter_id": "codex"}, directory / "case")
-            self.assertEqual(status, "BLOCKED")
-            self.assertIn("changed the read-only fixture", details[0])
+            suite = Suite(SimpleNamespace(directory=directory, pwsh="pwsh", wrapper="wrapper.ps1"))
+            suite.fixture.mkdir()
+            target = suite.fixture / "payout_export.py"
+            original = FIXTURE["payout_export.py"].encode()
+            target.write_bytes(original)
+            receipt = directory / "edit"
+
+            def live(case, client, folder, index, action, prompt, *, mode):
+                self.assertEqual(mode, "automatic")
+                self.assertEqual(folder, receipt)
+                folder.mkdir()
+                target.write_bytes(original + EDIT_LINE.encode() + b"\n")
+                return {}, "PASS", [], None
+
+            def restore(command, **options):
+                self.assertEqual(command[-2:], ["-RestoreFixtureFile", str(target)])
+                self.assertEqual(base64.b64decode(options["input"]), original)
+                target.write_bytes(original)
+
+            with patch.object(suite, "live", side_effect=live), patch("agent_turn_suite.subprocess.run", side_effect=restore):
+                status, details = suite.fixture_edit({"edit_modes": ["automatic"]}, "fixture-index", receipt)
+            self.assertEqual((status, details), ("PASS", []))
+            self.assertEqual(target.read_bytes(), original)
+            self.assertTrue((receipt / "restored.json").is_file())
+
+    def test_empty_painted_trail_is_a_product_failure(self):
+        result = {"trail_view": {"status": "no_session", "events": [], "session_id": None}}
+        self.assertEqual(check_trail_view(result, "recorded-session"),
+                         ("PRODUCT_FAIL", "Trail rendered status no_session with 0 events"))
+        self.assertEqual(check_trail_view({"harness_error": "TimeoutError"}, "recorded-session")[0], "HARNESS_FAIL")
 
     def test_usage_never_infers_model_from_text(self):
         self.assertEqual(usage_from([

@@ -90,11 +90,11 @@ Run section 6A against the installed service from the interactive Windows accoun
 ./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -IncludeWeb
 ```
 
-With no selectors, the runner checks all five adapter entries and selects 6A.1 through 6A.6. `-IncludeWeb` adds 6A.7, which reports `PENDING` until the private Edge sign-in and evidence helper is integrated. The installed pair must match `-Version`, which defaults to `1.8.219`. `-WhatIf` lists cases without creating receipts or sending a turn.
+With no selectors, the runner checks all five adapter entries and selects 6A.1 through 6A.6. It runs adapters AIRK marks available, records each picker label, and keeps exact authentication refusals as skips. `-IncludeWeb` adds 6A.7, which reports `PENDING` until the private Edge sign-in and evidence helper is integrated. The installed pair must match `-Version`, which defaults to `1.8.219`. `-WhatIf` lists cases without creating receipts or sending a turn.
 
 The runner uses a private indexed payout fixture for the fixed-answer, read-only edit request and Stop cases. The payout turn supplies the trail reload and the 120- and 80-column, light and dark checks. The per-conversation read-only override ends when the console closes. The runner compares saved settings before and after. The sub-agent case checks the advertised capability before changing the child limit through revision-checked settings.
 
-The edit-permitting case requires the checked Windows output policy for `D:\code\github\munarium`. It records the status and full diffs, asks for one unique file in the checkout root and removes that file after the turn. The post-case status, diffs and file hashes must match the baseline. Quiesce other writers to the checkout for this case.
+Use `-Case 6A.3-edit` for the edit-permitting variant alone. It asks for one comment in the fictional payout module, checks the file change and its recorded edit, then restores the original bytes and verifies the fixture hash. For adapters that offer Ask before editing without Automatic, the runner grants one explicit approval for that exact file. The runner records the munarium edit as blocked by policy and checks its Git status, HEAD and full diffs before and after. The 6A.6 receipt records the actual Trail response and event count at each width and theme.
 
 Keep `summary.md`, `summary.json`, `output-audit.json` and case receipts private under `temp/integrated-suite/agents/`. The receipts retain the exact client statuses, fixture hashes, console frames and PNGs, trail, observed process identities, and any model and usage fields exposed by the installed client. Check the case verdicts before using the summary for the release gate.
 

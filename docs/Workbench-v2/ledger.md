@@ -3751,3 +3751,64 @@ harness corrections.
 The follow-up harness change blocks the real edit case for an adapter that
 changed the disposable fixture while read-only. A focused test verifies
 the refusal before any native catalog call or agent launch.
+
+
+## 6 December 2026 — section 6A edit and Trail follow-up
+
+The coordinator directed the edit-permitting turn to the disposable payout
+fixture after the checked human grant refusal on munarium. The harness
+records that policy blocker and reads the same munarium Git baseline and
+post-run status and full diffs. No process receives munarium as its edit
+root. The Trail check records the typed console Trail response, including
+its status and event count, for both widths and themes.
+
+The focused installed run selects 6A.6 and 6A.3-edit for the five inventory
+entries. It allows one payout and one fictional edit turn per verified
+subscription, with no paid API route or extra metered budget. Claude
+requests Haiku. Observed free space on C: was 276,781,412,352 bytes. The
+run reserves 512 MiB for the isolated fixture, existing driver and private
+evidence. No Cargo build is in scope.
+
+
+The coordinator directed the runner to admit every available adapter,
+including Copilot with its unverified picker label. It retains the native
+label and skips an admitted client only after a typed authentication
+refusal. Grok and Antigravity remain unavailable with the native reasons.
+The focused Copilot run selects the console cases and allows up to four
+short subscription turns without an API key or extra paid budget. For
+the edit variant the harness selects Ask before editing and grants Allow
+once only for the confirmed parent request to edit the exact payout
+module in its fixture, when AIRK offers that scoped choice.
+
+
+The Claude and Codex run used the installed 1.8.219 service and
+Invoke-AgentTurnSuite.ps1 -Case 6A.6,6A.3-edit. Its private receipts are in
+temp/integrated-suite/agents/20261206T132637.8947019Z-5050ff. Claude made
+the exact fixture edit and the runner restored the original tree. AIRK
+recorded no edit event, so the case failed. Codex left the payout file
+unchanged and reported no edit event. The four Trail variants per agent
+painted the view and returned no_session with zero events. All eight
+variants were product failures. The output ownership audit passed and
+the fixture index retired.
+
+The installed Copilot run used Invoke-AgentTurnSuite.ps1 -Agent copilot.
+Its private receipts are in
+temp/integrated-suite/agents/20261206T133222.1539534Z-f5da39. The inventory
+reported available with the exact label "Sign-in unverified. Ask before
+editing". Workbench confirmed four Copilot sends. Each launched one
+observed Copilot process and recorded exit code 1 and a failed terminal
+state. No typed authentication refusal was exposed. Cases 6A.1, 6A.2,
+6A.3 and 6A.4 therefore report product failures. Copilot offered no
+verified child support, so 6A.5 was skipped. Its four painted 6A.6 Trail
+views each returned no_session with zero events. The Ask before editing
+turn produced no approval prompt or fixture edit. Each restored fixture hash matched its pre-edit
+snapshot. Munarium HEAD, status and full diffs matched both run baselines.
+
+Copilot's output ownership audit passed. The native fixture retirement
+review initially returned registry_response_unknown_retry_with_key.
+Reconciliation reused the exact original read-only review key, applied
+the verified retirement once and confirmed the fixture index absent.
+The initial nonpassing run summary and reconciliation receipts remain
+available. The nine focused controls, Copilot dry run, repository and
+whitespace checks passed. The installed checks leave section 6A
+unqualified for 1.9.

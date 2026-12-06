@@ -15,6 +15,8 @@ import win32api
 import win32con
 import win32job
 
+from agent_turn_suite import fixture_permission
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ui-review"))
 from console import cells, key, wait_for
 from console_boards import save
@@ -207,6 +209,7 @@ def run_turn(console, config, witness, result):
     console.capture("preview", preview)
     prepared = next((row for row in reversed(events) if row.get("status") == "turn_prepared"), None)
     if not prepared or prepared["result"]["outcome"]["status"] != "ready":
+        result["refusal"] = turn_notice(events)
         keep_failure(result, f"Installed console could not prepare the turn: {turn_notice(events) or prepared}")
         return
 
@@ -229,6 +232,7 @@ def run_turn(console, config, witness, result):
     console.capture("confirm", confirm)
     challenge = re.search(r"Type SEND ([0-9a-f]{8})", confirm)
     if not challenge:
+        result["refusal"] = turn_notice(events)
         keep_failure(result, f"Workbench refused Send confirmation: {turn_notice(events)}")
         return
 
@@ -242,6 +246,7 @@ def run_turn(console, config, witness, result):
         )
         initial = latest_turn(events)
         if not initial:
+            result["refusal"] = turn_notice(events)
             keep_failure(result, f"Workbench refused the confirmed send: {turn_notice(events)}")
             console.capture("refused", frame)
             return
@@ -278,7 +283,13 @@ def run_turn(console, config, witness, result):
         if latest_turn(events)["phase"] == "waiting_for_approval":
             result["approval"] = True
             console.capture("approval", frame)
-            stop_active(console, result, start)
+            grant = fixture_permission(events, config["root"]) if config["action"] == "fixture-edit" else None
+            if grant:
+                console.command(f"/permission {grant} allow")
+                result["fixture_permission"] = grant
+                console.wait(lambda rows, _: terminal(latest_turn(rows)), timeout=55, start=start)
+            else:
+                stop_active(console, result, start)
         console.capture("settled")
     except TimeoutError as error:
         keep_failure(result, str(error))
@@ -298,15 +309,25 @@ def run_turn(console, config, witness, result):
             keep_failure(result, str(error))
 
 
+def trail_view(events):
+    for row in reversed(events):
+        body = row.get("structuredContent") or {}
+        if body.get("schema") == "airk.workbench.trail-query/1":
+            return body["result"]
+    return None
+
+
 def reopen(console, config, result):
-    activity, frame = expect_view(console, "/trail", "reloaded-trail", lambda rows, _: bool(rows))
+    def painted_trail(rows, frame):
+        return "Trail" in frame.partition("\n")[0] and trail_view(rows) is not None
+
+    activity, frame = expect_view(console, "/trail", "reloaded-trail", painted_trail)
     result["reloaded"] = activity
+    result["trail_view"] = trail_view(activity)
     if turn_notice(activity):
         keep_failure(result, f"Reopened console trail refused: {turn_notice(activity)}")
     result["frame"] = frame
-    if config["action"] == "render":
-        # This is a read-only console reload of the actual turn's trail.
-        result["theme"] = config["theme"]
+    result["theme"] = config["theme"]
 
 
 def start_marker(mode):
