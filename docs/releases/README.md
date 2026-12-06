@@ -4,6 +4,7 @@ The Workbench v2 installer release notes cover multi-index record transfer and t
 
 **Current source version: 1.8.219.** Version 1.9.0 is reserved for final delivery after its gates pass.
 
+- [1.9.0 release notes](release-1.9.0.md): Workbench v2 and its four role flows, per-turn AIRK tools, qualified agent CLIs, agent prompts, keep-data uninstall, multi-index record transfer and the bundled gte scorer. The release is built after its gate passes; the same file keeps the earlier 1.9.0 candidate record.
 - [1.8.219 Workbench source candidate](release-1.8.219.md) fixes implicit CLI scope and Windows reinstall after uninstall.
 - [1.8.218 Workbench source candidate](release-1.8.218.md) covers Windows predecessor reset, in-place upgrades and catalog JSON output.
 - [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.
@@ -18,9 +19,7 @@ The Workbench v2 installer release notes cover multi-index record transfer and t
 - [1.8.208 local source candidate](release-1.8.208.md): local trust simplification (plain HTTP on loopback, no credentials or grants, fences as consistency checks, automatic migration of https installs with CA removal), operation-record pruning and service-owned Answer jobs. Installed and platform qualification remain separately recorded.
 - [1.8.207 local source candidate](release-1.8.207.md): canonical manual agent setup, open-read and Workbench repairs, shared 8192-token/120-second defaults, Service/Agents navigation and additive qualification contracts. Artifact, installed and model qualification remain separately recorded.
 
-- [Historical 1.9.0 source candidate and planned promotion](release-1.9.0.md): retained development checkpoints for shared Help/UI, native Admin custody, portable setup/recovery and optional default-off Arbiter controls. This is neither the current manifest version nor a qualified or published release.
-
-The following notices retain historical candidate status and do not stop the currently authorized Arbiter final implementation work.
+The following notices retain historical candidate status.
 
 The 1.8.23 manual installation reported an HTTP cleanup refusal. Its subsequent
 native fix is an untested source checkpoint; no replacement installer was built.
@@ -47,7 +46,7 @@ Repair and qualification stopped at the user's direction on 10 November 2026.
 - [1.8.12 manual-test working build](release-1.8.12.md): persistent Explorer notice dismissal, automatic AIRK extension replacement and current local qualification.
 - [1.8.11 manual-test working build](release-1.8.11.md): simplified Indexing, index deletion and its original Windows package evidence.
 - [1.8.8 manual-test checkpoint](release-1.8.8.md): retained phase identities and validation before later manual acceptance and promotion.
-- [Planned 1.9.0](release-1.9.0.md): release target, original development checkpoints and performance/relevance controls; historical tested identities remain unchanged.
+- [1.9.0](release-1.9.0.md): the release notes, followed by the original development checkpoints and performance/relevance controls; historical tested identities remain unchanged.
 - [1.8.7](release-1.8.7.md): all unpublished 1.8.0-1.8.6 changes, complete CLI/MCP/Workbench read results, configured concurrency and dated validation.
 
 Versioned release notes and dated release evidence live here. Each record retains its original version, date and qualification limits; a record alone does not establish publication. Current release procedures remain in the [release workflow](../release-workflow.md).

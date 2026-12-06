@@ -99,7 +99,7 @@ The service installer and the portable archives include `Alibaba-NLP/gte-reranke
 - `airk scoring status` shows the model, its verification and the active route.
 - `airk scoring off` turns off Search reranking. `airk scoring off --screen-context` turns off Screen context selection.
 
-Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). The INT8 graph runs on CPU on every platform. In this release scoring runs on CPU, including on NVIDIA systems (see Known issues; final GPU status **TBD**). If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
+Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). The INT8 graph runs on CPU on every platform. Release builds do not enable the optional NVIDIA CUDA route, so scoring runs on CPU on every system, including NVIDIA ones (see Known issues). If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernBERT) ship with the model. The old Arbiter and Focus models, `airk arbiter` commands, Answer and Gather Context are removed (decision 72).
 
@@ -113,10 +113,10 @@ Copy-only setup runs AIRK from an extracted archive with no installer. The archi
 
 ### Record browsing and multi-index transfer (portable v3)
 
-**TBD: confirm that `prep/record-browse` and `prep/record-transfer` have landed on `feat/workbench2` before publishing this section.**
+Multi-index transfer is on the integration branch. **TBD: confirm that record browsing (`prep/record-browse`) has landed before publishing the Browsing item.**
 
 - **Browsing.** The browser Records page, the console and `airk records` list a project's saved records across its indexes. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each row is rechecked against the live scope. A record outside your scope shows a typed reason and is never silently dropped (decision 82).
-- **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. The transfer contract is `docs/Workbench-v2/record-transfer-v3-proposal.md` on `prep/record-transfer` (TBD: link it once it lands). [Decision 82](../Workbench-v2/decisions.md)
+- **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. [Recorded transfer contract](../Workbench-v2/record-transfer-v3-proposal.md) · [Decision 82](../Workbench-v2/decisions.md)
 - **Import.** Import previews against the destination project and your live scope. It resolves each citation separately, as an exact revision, matching bytes or a typed unresolved reason. It creates no index, grant or source root.
 - **Compatibility.** Existing bundles (schema `airk.workbench.transfer/1`, called portable v2 in the Workbench documents) still import. A bundle with no multi-index content can still be written in the old schema.
 
@@ -141,6 +141,8 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 
 **TBD.** List each published installer, portable archive and the VSIX with its SHA-256, signature and provenance status.
 
+The downloads page at https://airk.ioka.io/ lists every installer, portable archive and native payload with the size and SHA-256 from the release record, so this table only needs the final values for the release notes.
+
 | Platform | Package | SHA-256 | Signing |
 | --- | --- | --- | --- |
 | Windows x64 | TBD | TBD | TBD |
@@ -158,7 +160,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
 - **GPU scoring.** NVIDIA CUDA scoring is held for a later candidate. The FP16 graph ships but is unused, and scoring runs on CPU (about 99 ms p50 for four pairs on the reference workstation). macOS GPU scoring is deferred. Intel Macs are not qualified.
 - **macOS packages.** Packages without a Developer ID signature and notarization are blocked by Gatekeeper until you allow them. Final signing status: **TBD**.
-- **Portable record transfer.** If decision 82 has not landed (**TBD**), portable v2 transfer cannot export a note or trail row that cites several indexes. Bulk export counts each as `outside_scope`, and a single download returns `multi_index_export_unavailable`.
+- **One-way import archive.** The first multi-index import upgrades the private import archive to `airk.workbench.import-store/3`, which an older AIRK build refuses.
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
 - **Case witnesses.** Version 1 supports only a direct native executable that reads the fixture on stdin and writes Manuscript DOCX on stdout, within 60 seconds, a 256 MiB executable, a 1 MiB fixture and an 8 MiB document. Other cases return `custody_unavailable` before launch.
 - **Python test counts.** Python `unittest` has no qualified runner, and a pytest console report does not establish its pass count. Review these runs as indexed logs.

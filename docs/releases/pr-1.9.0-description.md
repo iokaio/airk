@@ -15,7 +15,8 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - **Six-tool MCP catalog.** `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`, over plain HTTP on loopback with no token.
 - **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, CPU INT8 on every platform, verified by build-pinned fingerprints.
 - **Installation.** `airk` and `airksvc` replace `airkctl` with a clean break. Windows upgrades current-format installations in place. Uninstall can keep data, and installer or copy-only setup adopts it.
-- **Records.** Saved dispositions, case acceptance, saved queries and read plans. Record browsing across indexes and portable v3 multi-index transfer (TBD: landing of `prep/record-browse` and `prep/record-transfer`).
+- **Records.** Saved dispositions, case acceptance, saved queries and read plans. Portable v3 multi-index transfer with a one-way import-archive upgrade, and record browsing across indexes (TBD: landing of `prep/record-browse`).
+- **Release media.** The downloads page lists only 1.9.0 files, with sizes and SHA-256 values from the release record, and four product screenshots. The release bundle carries the same four PNGs beside `release.json`; the Marketplace README links them.
 - **Removals.** The legacy Arbiter and Focus stack, Answer, Gather Context, change history, hook-added context and the Qwen scorer.
 
 ## Version and build identities
@@ -26,6 +27,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 | Head commit | TBD |
 | Gate candidate | TBD (installed 1.8.220) |
 | Installer, portable archive and VSIX SHA-256 values | TBD |
+| Product screenshots in `site/screenshots/` (captured with `scripts/release-screenshots`) | TBD |
 
 ## Decisions included
 
@@ -52,7 +54,7 @@ All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows t
 | Record browsing and multi-index transfer | 82 |
 | Process | 14, 15, 39, 50 |
 
-Decision 76 (GPU scoring held for a later candidate) is cited in the [Workbench known issues](../Workbench-v2/known-issues.md) but has no row in the decisions table. TBD: add the row or correct the reference before merge.
+Decision 76 is cited in the [Workbench known issues](../Workbench-v2/known-issues.md) but has no row in the decisions table on this branch. Its only row is on the unmerged branch `prep/gte-packaging-cuda-design` (commit `99030ecbe`, 5 December 2026), as "Protected Workbench CUDA provider production (proposed)", with a proposal document. Commit `01738651a` on `prep/gte-scorer` also names it. Release builds do not enable the CUDA route. TBD: record the decision or correct the known-issues reference before merge.
 
 ## Validation performed
 
