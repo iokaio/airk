@@ -101,6 +101,33 @@ def cli_comparison_copy(raw):
     return parity_value(value)
 
 
+def upgrade_comparison_copy(envelope):
+    """Compare one read before and after an upgrade or service restart.
+
+    The scope fingerprint and the saved-source verification digests hash the
+    in-memory grant, which carries the service instance and grant nonce
+    (`SelectionScopeRef`), so a new service draws new values for an unchanged
+    scope. They keep their digest-shape check and become the same owner
+    placeholder as in text mode. Selection identity, catalog revision,
+    members, publication and results stay exact.
+    """
+    value = parity_envelope(envelope)
+    for block in value.get("content", []) if isinstance(value, dict) else []:
+        if isinstance(block, dict) and isinstance(block.get("text"), dict):
+            normalize_cli_member(block["text"])
+    if isinstance(value, dict) and isinstance(value.get("structuredContent"), dict):
+        normalize_cli_member(value["structuredContent"])
+    return value
+
+
+def check_same(paths):
+    before, after = (upgrade_comparison_copy(load(path)) for path in paths)
+    if before != after:
+        differences = ", ".join(difference_paths(before, after))
+        raise ValueError(f"Complete result changed across upgrade at: {differences}")
+    print("Complete results match across upgrade after timing and read-owner normalization.")
+
+
 def difference_paths(left, right, path=""):
     if isinstance(left, dict) and isinstance(right, dict):
         for key in sorted(left.keys() | right.keys()):
@@ -238,10 +265,10 @@ if __name__ == "__main__":
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     elif mode == "same" and len(paths) == 2:
-        before, after = (parity_envelope(load(path)) for path in paths)
-        if before != after:
-            raise ValueError("Complete result changed across upgrade after timing normalization.")
-        print("Complete results match across upgrade.")
+        try:
+            check_same(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "health" and len(paths) == 2:
         try:
             check_health(paths)
