@@ -9838,7 +9838,11 @@ mod surface_closure {
     #[tokio::test]
     async fn i3_and_open_find_code_keep_the_same_set_membership() -> Result<()> {
         use airk_core::{
-            scoped_reads::{ScopeObservation, SelectionOwnerKind},
+            index_catalog::CatalogRevision,
+            scoped_reads::{
+                ScopeMemberObservation, ScopeMembershipObservation, ScopeObservation,
+                SelectionOwnerKind,
+            },
             workbench_scoring::{SEARCH_KEY, SEARCH_SCORING_META, SearchScoring},
         };
 
@@ -9847,6 +9851,20 @@ mod surface_closure {
         let _service = fixture.start().await?;
         let index = fixture.indexes[2];
         let project = fixture.projects[2];
+        // The fixture seeds this index's source and membership at revision one.
+        let expected_members = [ScopeMemberObservation {
+            index_id: index,
+            memberships: vec![ScopeMembershipObservation {
+                project_id: project,
+                membership_revision: CatalogRevision::INITIAL,
+            }],
+            source_root_ids: vec![SourceRootId::from_identity(Incarnation::from_bytes(
+                [52; 16],
+            ))],
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        }];
         let set = project.to_string();
         let clock = pipe::clock(&fixture.control).await?;
         let mut mcp = McpSession::start_configured(&fixture, &set)?;
@@ -9898,10 +9916,7 @@ mod surface_closure {
             scope.validate()?;
             assert_eq!(scope.selection.owner, owner);
             assert_eq!(scope.selection.catalog_revision, clock.revision);
-            assert_eq!(scope.members.len(), 1);
-            assert_eq!(scope.members[0].index_id, index);
-            assert_eq!(scope.members[0].memberships.len(), 1);
-            assert_eq!(scope.members[0].memberships[0].project_id, project);
+            assert_eq!(scope.members, expected_members);
             body["scope_observation"]["selection"]["owner"] = json!("<delivery-owner>");
             body["scope_observation"]["selection"]["scope_identity"] = json!("<delivery-scope>");
             body["scope_observation"]["fingerprint"] = json!("<delivery-fingerprint>");
