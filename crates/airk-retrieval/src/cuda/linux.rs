@@ -284,9 +284,11 @@ fn admit_host_libraries(
             let directory = path.parent().context("Linux driver directory")?;
             let wsl = directory == Path::new(WSL_DRIVER_ROOT);
             // The WSL proxy opens libdxcore at initialization. A newer GPU JITs
-            // compute_86 PTX through the driver's compiler companion.
+            // compute_86 PTX through the driver's compiler companion. The WSL
+            // D3D12 libraries are graphics-only and carry an $ORIGIN RUNPATH, so
+            // they are never admitted.
             let companions: &[(&str, bool)] = if wsl {
-                &[("libdxcore.so", true), ("libd3d12.so", false), ("libd3d12core.so", false), (PTX_JIT, false)]
+                &[("libdxcore.so", true), (PTX_JIT, false)]
             } else {
                 &[(PTX_JIT, false)]
             };

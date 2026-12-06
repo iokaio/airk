@@ -218,7 +218,8 @@ impl Held {
         let observed = super::super::elf::inspect(file, self.stamp.size, deadline)?;
         ensure!(
             !host || !observed.origin_search,
-            "host library changes loader search path"
+            anyhow::Error::new(super::super::UntrustedLibraryLocation)
+                .context("host library changes loader search path")
         );
         self.recheck(deadline)?;
         Ok(manifest::linux::ElfFile {
