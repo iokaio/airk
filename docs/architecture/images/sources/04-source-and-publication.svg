@@ -5,7 +5,7 @@
 <text x="60" y="96" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="32" fill="#172b46" font-weight="600" text-anchor="start">Read-only sources; owned derived state</text>
 <text x="60" y="136" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#50647b" font-weight="400" text-anchor="start">The workspace is authoritative. Publication and cleanup mutate only AIRK-owned state.</text>
 <path d="M60 1000 H1540" stroke="#d7e2eb"/>
-<text x="60" y="1030" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="16" fill="#50647b" font-weight="400" text-anchor="start">1.9.0 unpublished source architecture | Component diagrams are not release or model qualification.</text>
+<text x="60" y="1030" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="16" fill="#50647b" font-weight="400" text-anchor="start">Unpublished source architecture | Component diagrams are not release or model qualification.</text>
 <rect x="60" y="200" width="450" height="160" rx="12" fill="#edf9f7" stroke="#087f82" stroke-width="1.7"/>
 <path d="M78 216 V344" stroke="#087f82" stroke-width="4"/>
 <text x="95" y="234" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">Selected sources</text>

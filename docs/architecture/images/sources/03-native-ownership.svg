@@ -5,10 +5,10 @@
 <text x="60" y="96" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="32" fill="#172b46" font-weight="600" text-anchor="start">Native components and dependency direction</text>
 <text x="60" y="136" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#50647b" font-weight="400" text-anchor="start">Selected production dependencies; all 19 crate owners and direct edges are explained in the guide.</text>
 <path d="M60 1000 H1540" stroke="#d7e2eb"/>
-<text x="60" y="1030" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="16" fill="#50647b" font-weight="400" text-anchor="start">1.9.0 unpublished source architecture | Component diagrams are not release or model qualification.</text>
+<text x="60" y="1030" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="16" fill="#50647b" font-weight="400" text-anchor="start">Unpublished source architecture | Component diagrams are not release or model qualification.</text>
 <rect x="60" y="190" width="960" height="115" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M78 206 V289" stroke="#2563a6" stroke-width="4"/>
-<text x="95" y="224" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airk executable to airk-service</text>
+<text x="95" y="224" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="26" fill="#172b46" font-weight="600" text-anchor="start">airksvc executable to airk-service</text>
 <text x="95" y="253" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="22" fill="#172b46" font-weight="400" text-anchor="start">Thin entry and resident composition; private setup / login roles.</text>
 <rect x="1130" y="190" width="410" height="115" rx="12" fill="#eef5fc" stroke="#2563a6" stroke-width="1.7"/>
 <path d="M1148 206 V289" stroke="#2563a6" stroke-width="4"/>

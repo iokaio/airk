@@ -27,7 +27,7 @@ class Diagram:
         self.text(60,96,title,32,INK,True)
         self.text(60,136,subtitle,22,MUTED)
         self.parts.append('<path d="M60 1000 H1540" stroke="#d7e2eb"/>')
-        self.text(60,1030,'1.9.0 unpublished source architecture | Component diagrams are not release or model qualification.',16,MUTED)
+        self.text(60,1030,'Unpublished source architecture | Component diagrams are not release or model qualification.',16,MUTED)
     def text(self,x,y,text,size=22,color=INK,bold=False,anchor='start'):
         self.parts.append(f'<text x="{x}" y="{y}" font-family="Segoe UI, DejaVu Sans, sans-serif" font-size="{size}" fill="{color}" font-weight="{600 if bold else 400}" text-anchor="{anchor}">{escape(text)}</text>')
     def box(self,x,y,w,h,title,lines=(),color=BLUE,fill='#eef5fc'):

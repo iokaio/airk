@@ -9,43 +9,43 @@
       "png": "images/01-product-interaction.png",
       "svg": "images/sources/01-product-interaction.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "f10d9244e258dfc6e0cbe002e3cbf026abcea3515173a069dc8539fd650c150c",
-      "svg_sha256": "d1cabf9459fe378d47432a782b5d289aae7ad4ba2a60bf10f82f3592f0612e56"
+      "png_sha256": "f53ae408a86b639ea98d7900f7ff67fcb53cebd5556adffe1f6ca469b7da3fb2",
+      "svg_sha256": "41902786f3ce6fa814dcc15c919766b70168d897d8b92a6896b8e9902e559a9e"
     },
     {
       "png": "images/02-processes-and-planes.png",
       "svg": "images/sources/02-processes-and-planes.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "836ca871fe9407436d2b07f5e78dcdd7559c19a7893e172e310f38a610d062fd",
-      "svg_sha256": "2e115a8963b409cd81168161cc9f44293fabb0fbe9a4fd0f253c1f91f7cf37f2"
+      "png_sha256": "0600d0484653613c65a58ba9147f12b3e4973356b68a6b6755007b9a78ceee46",
+      "svg_sha256": "8bbbab97d0508d733f1e212d5fc0bcde06a9627463789d21fc2717c956e3edc8"
     },
     {
       "png": "images/03-native-ownership.png",
       "svg": "images/sources/03-native-ownership.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "0d22d34c6dd3cf91a7687b2513c4cb28fc25d64bd857e4ba500f2f43599eb006",
-      "svg_sha256": "6b1184be0481cea20159ea98cdc5c7a2e9c78fd0ded5dfc5590a3069e3c89e2c"
+      "png_sha256": "032b10e3043c07c709d4bd985ce182ef00612f6f18bec7c60be801a1e77df6d3",
+      "svg_sha256": "932160fc1f48f419caf24ebce095faf73ba3798474bb13cbfd15c10ea7f67b39"
     },
     {
       "png": "images/04-source-and-publication.png",
       "svg": "images/sources/04-source-and-publication.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "70947353f374654aaa56f7d9327669e2118026f7c1b4a7fee0287c5efe4186f5",
-      "svg_sha256": "b4f4e42fa0ecb2442aa721cfd6c85ff53a9a69f6d8130cb43979341eb3b1843e"
+      "png_sha256": "7c039d55cdddf20333b38e76e006c9bc1977dea22e4fe49d9aa5789761ab71b8",
+      "svg_sha256": "7a59111b8b461a941408e40ffb738ce6b76f788fc2f6ff9a268c7315c8820342"
     },
     {
       "png": "images/05-query-and-answer.png",
       "svg": "images/sources/05-query-and-answer.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "352d978385101ee7a6e6bda63072a5ba9b32375211c30a7a8e504e2fb8885dbf",
-      "svg_sha256": "28796a606a3bd9c09f0fc1a310c34af1d86a2dc4854d95d7c79fec650703a5c4"
+      "png_sha256": "cb91ad7dda7725ada7a967737706013490ea43786c2351d94f99f33a2de6e77f",
+      "svg_sha256": "482614a5fe21dc210c47b73d6adc17d7e9055c1b2688eb3723417e96d2fab5f4"
     },
     {
       "png": "images/06-scope-and-trust.png",
       "svg": "images/sources/06-scope-and-trust.svg",
       "dimensions": "3200x2100",
-      "png_sha256": "75c8dae400f2ef0035a2506f9a86489761d55c6f1ce365ff5541c7634668e9db",
-      "svg_sha256": "83bf24b1e80b14be63c29f935e2b224104b84b5b124c85282514edc023aca4cb"
+      "png_sha256": "780b03e50dd103e3e6c807357ac94ca037962efae6d6577a6ab015dd9bb18527",
+      "svg_sha256": "5d6fc41ae5ad408e969787d606f4c7fced8a15d32daf525841397a3faa435681"
     }
   ]
 }
