@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { body, catalogRows, exact, HarnessFailure, MissingInput, visit, withScoring } from './browser-common.mjs';
+import { navigateEntry } from './browser-signin.mjs';
+
+export const fixtureNotePrefix = 'AIRK integrated suite test note';
 
 const rolePrompts = {
   Architect: 'What owns the Matrix consumer pin, and which boundary should a proposed audit view read?',
@@ -88,6 +91,114 @@ async function agentProcesses(c, name) {
   return ids;
 }
 
+async function fixtureDispositionProject(c, fixture) {
+  const projects = await c.cli(['library','list','--kind','projects','--all']);
+  const project = catalogRows(projects,'project').find(row => row.name === fixture.name);
+  assert.match(project?.id ?? '',/^prj_[a-f0-9]{32}$/,'Fixture index set is missing');
+  const memberships = await c.cli(['library','list','--kind','memberships','--set',project.id,'--all']);
+  assert.deepEqual(catalogRows(memberships,'membership').map(row => row.index_id),[fixture.index],
+    'The note project has indexes beyond the owned fixture');
+  return project.id;
+}
+
+function dispositionResponse(page, action, interact) {
+  return Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/workbench.record.disposition')
+      && response.request().postDataJSON()?.request?.action === action),
+    interact(),
+  ]).then(async ([response]) => {
+    const packet = await response.json();
+    assert.equal(packet.ok,true,packet.error?.code);
+    return packet.result;
+  });
+}
+
+async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
+  const area = c.page.getByRole('region',{name:'Project dispositions'});
+  await area.getByLabel('Record index',{exact:true}).selectOption(fixture.index);
+  await area.getByLabel('Saved record ID',{exact:true}).fill(saved.id);
+  const opened = await dispositionResponse(c.page,'reopen',() => button(area,'Reopen disposition').click());
+  assert.equal(opened.status,'found');
+  assert.equal(opened.id,saved.id);
+  assert.ok(opened.author.startsWith(fixtureNotePrefix));
+  const citation = opened.citations.find(row => row.id === saved.evidence[0].id);
+  assert.equal(citation?.status,'available');
+  assert.deepEqual(citation.locator,saved.evidence[0].locator);
+
+  const detail = await dispositionResponse(c.page,'read_detail',
+    () => area.getByRole('checkbox',{name:'Show note text',exact:true}).check());
+  assert.equal(detail.status,'note_detail');
+  assert.equal(detail.text,note);
+  await area.getByText(note,{exact:true}).waitFor();
+  const excerpt = await dispositionResponse(c.page,'read_detail',
+    () => area.getByRole('checkbox',{name:'Show citation details',exact:true}).check());
+  assert.equal(excerpt.status,'evidence_detail');
+  assert.equal(excerpt.id,citation.id);
+  assert.deepEqual(excerpt.locator,citation.locator);
+  assert.ok(excerpt.excerpt?.includes(fixture.query.query),'The reopened citation omitted the fixture passage');
+  await c.record(suffix + '-disposition',{opened,detail,excerpt});
+  await c.capture(suffix);
+}
+
+async function persistFixtureNote(c) {
+  const fixture = c.fixture;
+  if (!fixture) throw new MissingInput('Case 6.4 requires a suite-owned fixture index');
+  assert.match(fixture.name,/^browser-suite-[a-f0-9-]+$/);
+  assert.match(fixture.index,/^idx_[a-f0-9]{32}$/);
+  assert.ok(fixture.query.path.startsWith(fixtureNotePrefix));
+  const project = await fixtureDispositionProject(c,fixture);
+  const base = '/admin/spaces/' + project + '/workbench/';
+  const inventory = await c.cli(['service','inventory']);
+  const state = inventory.inventory.locations.find(row => row.kind === 'state');
+  assert.ok(state?.path,'Installed service state location is missing');
+  const database = join(state.path,'workbench-records','records.sqlite3');
+  const note = fixtureNotePrefix + ' · ' + fixture.name;
+  await openView(c,'search',base);
+  await search(c,fixture.query,{member:fixture.index,compare:false});
+  await c.page.locator('[data-help-action=open-citation]:visible').first().click();
+  const source = c.page.locator('.wk-source:visible').filter({hasText:fixture.query.path});
+  await source.locator('[data-help-action=graphical-add]').click();
+  await exact(c.page,'link','Local records').click();
+  const area = c.page.getByRole('region',{name:'Project dispositions'});
+  await area.getByLabel('Record index',{exact:true}).selectOption(fixture.index);
+  await area.getByText(/1 selected citations? from this project/i).waitFor();
+  await area.getByLabel('Reviewer',{exact:true}).fill(fixtureNotePrefix);
+  await area.getByLabel('Review note',{exact:true}).fill(note);
+  const saved = await dispositionResponse(c.page,'save',() => button(area,'Save recommendation').click());
+  assert.equal(saved.status,'saved');
+  c.retainFixtureRows(database,[
+    {index_id:fixture.index,id:saved.id,class:'review_note',title:note},
+    ...saved.evidence.map(({class:recordClass,id,locator}) => ({
+      index_id:locator?.index_id ?? fixture.index,id,class:recordClass,title:locator?.source_relative_path,
+    })),
+  ]);
+  await c.record('saved-disposition',saved);
+  assert.match(saved.id,/^[a-f0-9]{32}$/);
+  assert.equal(saved.evidence_omitted,false);
+  assert.equal(saved.evidence.length,1);
+  const [reference] = saved.evidence;
+  assert.equal(reference.class,'selected_evidence');
+  assert.match(reference.id,/^[a-f0-9]{32}$/);
+  assert.equal(reference.locator.index_id,fixture.index);
+  assert.equal(reference.locator.source_relative_path,fixture.query.path);
+  await c.capture('saved-note');
+
+  await c.page.reload({waitUntil:'domcontentloaded'});
+  await reopenFixtureDisposition(c,saved,note,fixture,'reloaded-note');
+
+  await c.page.close();
+  c.page = await c.newPage();
+  const ticket = await c.mint('admin');
+  await navigateEntry(c.page,ticket.entry,c.origin);
+  await openView(c,'records',base);
+  await reopenFixtureDisposition(c,saved,note,fixture,'reopened-note');
+
+  const history = c.page.getByRole('region',{name:/search history|recent searches/i}).first();
+  const listed = await history.isVisible() && await history.getByText(fixture.query.query,{exact:true}).first().isVisible();
+  await c.record('search-history',{query:fixture.query.query,listed});
+  if (!listed) throw new MissingInput('The note and citation reopened. Workbench did not list the earlier search.');
+}
+
 export {search as searchWorkbench, cite as citeWorkbench};
 
 export const workbenchCases = {
@@ -133,13 +244,7 @@ export const workbenchCases = {
     await openView(c,'search');
     await cite(c,c.queries[0],'indexed-lines');
   },
-  '6.4': async c => {
-    await openView(c,'records');
-    await c.capture('notes-and-history');
-    // The installed disposition owner admits save and reopen, with no targeted
-    // delete. Creating a persistent munarium record would leave test state.
-    throw new MissingInput('The installed service has no supported cleanup for a saved test note');
-  },
+  '6.4': persistFixtureNote,
   '6.5': async c => {
     const initial = await agentProcesses(c,'agent-processes-before');
     const base = boundProject(c);

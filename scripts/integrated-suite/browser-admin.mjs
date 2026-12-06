@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { body, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
-import { searchWorkbench, citeWorkbench } from './browser-workbench.mjs';
+import { searchWorkbench, citeWorkbench, fixtureNotePrefix } from './browser-workbench.mjs';
 import { adminOverview, entryLifetimeMs, navigateEntry } from './browser-signin.mjs';
 
 const admin = name => '/admin/spaces/service/manage/' + name;
@@ -87,13 +87,16 @@ async function retireOwnedFixture(c, name, root, storage) {
     const remaining = await c.cli(['library','list','--kind','memberships','--set',generated.id,'--all']);
     assert.deepEqual(catalogRows(remaining,'membership'),[], 'The fixture index set still has members');
     await c.cli(['library','set-delete','--set',generated.id,'--yes','--confirm',name],{name:'fixture-set-retirement'});
+    const settled = await c.cli(['library','list','--kind','projects','--all']);
+    assert.ok(!catalogRows(settled,'project').some(project => project.id === generated.id),'The fixture set is still accessible');
   }
   await c.record('catalog-cleanup',after);
+  await c.record('fixture-retirement',{index:located.id,retired:true,fixtureSet:generated?.id ?? null});
 }
 
 async function recoverOwnedFixture(c) {
   const prior = c.input.recoverFixtureRun;
-  const receipt = JSON.parse(await readFile(join(prior,'5.3','create-result.json'),'utf8'));
+  const receipt = JSON.parse(await readFile(join(prior,c.input.recoverFixtureCase,'create-result.json'),'utf8'));
   const catalogBefore = indexes(await catalog(c));
   const root = join(prior,'tmp','fixture-root'), storage = join(prior,'tmp','fixture-data');
   const own = catalogBefore.find(row => normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
@@ -101,6 +104,50 @@ async function recoverOwnedFixture(c) {
   assert.ok(receipt.ok === true && own && JSON.stringify(receipt.result).includes(own.id),
     'The saved creation receipt does not identify the retained fixture');
   await c.restore(() => retireOwnedFixture(c,own.name,root,storage));
+  await c.capture('retired');
+  await verifyCatalog(c,await catalog(c),'catalog-retired');
+}
+
+export async function withOwnedFixture(c, exercise) {
+  const before = await catalog(c);
+  const {page, fixtureName: name} = c;
+  const root = join(c.input.tmp,'fixture-root');
+  const storage = join(c.input.tmp,'fixture-data');
+  const title = c.input.cases.includes('6.4') ? fixtureNotePrefix : 'Private fictional fixture';
+  const path = c.input.cases.includes('6.4') ? title + '.md' : 'fixture.md';
+  const query = {id:'fixture',query:'airkbrowsersuitefixture',path};
+  await writeFile(join(root,path),'# ' + title + '\n\n' + query.query + '\n',{flag:'wx'});
+  const draft = await review(c,name,root,storage);
+  assert.equal(draft.ok,true,draft.error?.code);
+  await c.capture('fixture-reviewed');
+  try {
+    const [applied] = await Promise.all([
+      page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_apply')),
+      button(page,'Create index').click(),
+    ]);
+    const packet = await applied.json();
+    await c.record('create-result',packet);
+    assert.equal(packet.ok,true,packet.error?.code);
+    const row = await poll(async () => indexes(await catalog(c)).find(row => row.name === name && !row.tombstone), 'Fixture catalog entry');
+    assert.equal(normalFixturePath(row.backing?.root),normalFixturePath(root));
+    assert.equal(normalFixturePath(row.backing?.data_root),normalFixturePath(storage));
+    await verifyCatalog(c,await catalog(c),'catalog-created');
+    await poll(async () => {
+      const result = body(await c.cli(['index','status','--index',row.id]));
+      return result.discovery_readiness?.state === 'ready' && result.files >= 1;
+    },'Fixture publication',90000);
+    const found = body(await c.cli(['search',query.query,'--index',row.id,'--mode','lexical'],{name:'fixture-search'}));
+    assert.ok(found.hits?.some(hit => hit.citation.path === query.path));
+    await exercise({name,index:row.id,query});
+  } finally {
+    await c.restore(async () => {
+      const current = await catalog(c);
+      if (indexes(current).some(row => row.name === name)) await retireOwnedFixture(c,name,root,storage);
+      const after = await catalog(c);
+      assert.ok(!indexes(after).some(row => row.name === name && !row.tombstone),'Suite index is still active');
+      assert.deepEqual(productionRows(after,name),productionRows(before,name),'An unrelated index changed');
+    });
+  }
   await c.capture('retired');
   await verifyCatalog(c,await catalog(c),'catalog-retired');
 }
@@ -176,33 +223,10 @@ export const adminCases = {
   },
   '5.3': async c => {
     if (c.input.recoverFixtureRun) return recoverOwnedFixture(c);
-    const before = await catalog(c);
-    const {page, fixtureName: name} = c;
-    const root = join(c.input.tmp, 'fixture-root');
-    const storage = join(c.input.tmp, 'fixture-data');
-    const canary = 'airkbrowsersuitefixture';
-    await writeFile(join(root, 'fixture.md'), 'Private fictional fixture ' + canary + '\n', {flag: 'wx'});
-    await writeFile(join(c.input.tmp, 'occupied-data', 'occupied.txt'), 'Private occupied-storage control\n', {flag: 'wx'});
-    const draft = await review(c, name, root, storage);
-    assert.equal(draft.ok, true, draft.error?.code);
-    await c.capture('fixture-reviewed');
-    let applyRequested = false;
-    try {
-      applyRequested = true;
-      const applied = page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_apply'));
-      await button(page, 'Create index').click();
-      const packet = await (await applied).json();
-      await c.record('create-result', packet);
-      assert.equal(packet.ok, true, packet.error?.code);
-      const row = await poll(async () => indexes(await catalog(c)).find(row => row.name === name && !row.tombstone), 'Fixture catalog entry');
-      assert.equal(normalFixturePath(row.backing?.root), normalFixturePath(root));
-      await verifyCatalog(c, await catalog(c), 'catalog-created');
-      await poll(async () => {
-        const result = body(await c.cli(['index', 'status', '--index', row.id]));
-        return result.discovery_readiness?.state === 'ready' && result.files >= 1;
-      }, 'Fixture publication', 90000);
-      const found = body(await c.cli(['search', canary, '--index', row.id, '--mode', 'lexical'], {name: 'fixture-search'}));
-      assert.ok(found.hits?.some(hit => hit.citation.path === 'fixture.md'));
+    await withOwnedFixture(c, async ({name,index,query}) => {
+      const {page} = c;
+      if (c.runFixtureNote) await c.runFixtureNote({name,index,query});
+      await writeFile(join(c.input.tmp, 'occupied-data', 'occupied.txt'), 'Private occupied-storage control\n', {flag: 'wx'});
       for (const [label, indexName, code] of [
         ['duplicate', name, /name.*(?:taken|in_use|exists|conflict|duplicate)|duplicate.*name/i],
         ['occupied', name + '-occupied', /storage_occupied/i],
@@ -224,17 +248,7 @@ export const adminCases = {
         await c.capture(label + '-refusal');
       }
       await c.record('negative-reviews-completed',{name});
-    } finally {
-      if (applyRequested) await c.restore(async () => {
-        const current = await catalog(c);
-        if (indexes(current).some(row => row.name === name)) await retireOwnedFixture(c,name,root,storage);
-        const after = await catalog(c);
-        assert.ok(!indexes(after).some(row => row.name === name && !row.tombstone), 'Suite index is still active');
-        assert.deepEqual(productionRows(after, name), productionRows(before, name), 'An unrelated index changed');
-      });
-    }
-    await c.capture('retired');
-    await verifyCatalog(c,await catalog(c),'catalog-retired');
+    });
   },
   '5.4': c => withScoring(c, async () => {
     const project = await munariumProject(c);

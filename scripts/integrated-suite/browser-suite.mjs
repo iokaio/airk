@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { adminCases } from './browser-admin.mjs';
+import { adminCases, withOwnedFixture } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
 import { command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
@@ -50,10 +50,20 @@ async function prepareBrowser() {
   }
 }
 
-async function runCase(id) {
+const sharedNoteFixture = input.cases.includes('5.3') && input.cases.includes('6.4');
+
+async function runCase(id, fixture) {
   const started = performance.now();
   const receipt = {id, verdict:'PASS', elapsed_ms:0, commands:[], evidence:[], problems:[]};
-  const c = {...caseIO(input,receipt), input, queries, fixtureName};
+  const c = {...caseIO(input,receipt), input, queries, fixtureName, fixture};
+  if (id === '5.3' && sharedNoteFixture) {
+    c.runFixtureNote = fixture => runCase('6.4',fixture);
+  }
+  c.retainFixtureRows = (database, rows) => {
+    receipt.retained_fixture_rows = {
+      database, table:'wb_record', retirement_case:sharedNoteFixture ? '5.3' : id, rows,
+    };
+  };
   const pages = [], contexts = [], entries = [];
   const monitors = new Map();
   c.restore = async action => {
@@ -93,6 +103,7 @@ async function runCase(id) {
   try {
     if (preflight) throw preflight;
     if (unsafeCleanup) throw new MissingInput('A previous reversible mutation could not be restored');
+    if (id === '6.4' && sharedNoteFixture && !fixture) throw new MissingInput('Case 5.3 did not publish the shared fixture index');
     assert.ok(journeys[id], 'Unknown journey: ' + id);
     if (!cliOnly.has(id)) {
       const bookmark = await c.cli(['admin','url','--page','overview'], {name:'admin-bookmark'});
@@ -105,7 +116,7 @@ async function runCase(id) {
       c.page = await c.newPage();
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
-        const projectRead = id.startsWith('6.');
+        const projectRead = id.startsWith('6.') && id !== '6.4';
         const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
@@ -132,7 +143,18 @@ async function runCase(id) {
         }
       }
     }
-    await journeys[id](c);
+    if (id === '6.4' && !fixture) {
+      await withOwnedFixture(c, async owned => {
+        const page = await c.newPage();
+        const ticket = await c.mint('admin');
+        await navigateEntry(page,ticket.entry,c.origin);
+        const noteCase = {...c,fixture:owned,page};
+        noteCase.capture = (name,options) => c.captureOn(noteCase.page,name,options);
+        await journeys[id](noteCase);
+      });
+    } else {
+      await journeys[id](c);
+    }
   } catch (cause) {
     if (cause instanceof MissingInput) receipt.verdict = 'BLOCKED';
     else if (cause instanceof HarnessFailure) receipt.verdict = 'HARNESS_FAIL';
@@ -173,7 +195,10 @@ try {
   } catch (cause) {
     preflight = new MissingInput(withoutEntry(cause.message));
   }
-  for (const id of input.cases) await runCase(id);
+  for (const id of input.cases) {
+    if (!rows.some(row => row.id === id)) await runCase(id);
+  }
+  rows.sort((first,second) => input.cases.indexOf(first.id) - input.cases.indexOf(second.id));
 } finally {
   try {
     if (edge) await edge.close();

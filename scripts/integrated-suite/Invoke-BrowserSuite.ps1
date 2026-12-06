@@ -48,7 +48,12 @@ if ($RecoverFixtureRun) {
         [IO.Path]::GetFileName($RecoverFixtureRun) -notlike 'browser-*') {
         throw 'Recovery requires a retained browser-suite run under temp/integrated-suite.'
     }
-    foreach ($name in @('inputs.json','5.3/create-result.json','tmp/fixture-root','tmp/fixture-data')) {
+    $producer = @('5.3','6.4' | Where-Object {
+        Test-Path -LiteralPath (Join-Path $RecoverFixtureRun "$_/create-result.json") -PathType Leaf
+    })
+    if ($producer.Count -ne 1) { throw 'Recovery requires one case receipt for the fixture creation.' }
+    $recoverFixtureCase = $producer[0]
+    foreach ($name in @('inputs.json',"$recoverFixtureCase/create-result.json",'tmp/fixture-root','tmp/fixture-data')) {
         $path = Join-Path $RecoverFixtureRun $name
         Assert-AirkOutputPathObservation $path $root $identity | Out-Null
         if (!(Test-Path -LiteralPath $path)) { throw "Recovery input missing: $name" }
@@ -61,8 +66,11 @@ $startFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpac
 foreach ($directory in @((Join-Path $root 'temp'), $base, $run, $profile, $tmp)) { Add-Directory $directory }
 foreach ($id in $cases) { Add-Directory (Join-Path $run $id) }
 if ('5.2' -in $cases) { Add-Directory (Join-Path $tmp 'cancel-root') }
+if ('5.3' -in $cases -or '6.4' -in $cases) {
+    foreach ($name in @('fixture-root','fixture-data')) { Add-Directory (Join-Path $tmp $name) }
+}
 if ('5.3' -in $cases) {
-    foreach ($name in @('fixture-root', 'fixture-data', 'duplicate-root', 'duplicate-data', 'occupied-root', 'occupied-data')) {
+    foreach ($name in @('duplicate-root', 'duplicate-data', 'occupied-root', 'occupied-data')) {
         Add-Directory (Join-Path $tmp $name)
     }
 }
@@ -78,7 +86,7 @@ Assert-AirkOutputPathObservation $config $root $identity | Out-Null
 [IO.File]::WriteAllText($config, (ConvertTo-Json -Depth 5 -InputObject @{
     root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
-    pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun
+    pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun; recoverFixtureCase = $recoverFixtureCase
     version = $ExpectedServiceVersion; source = (git -C $root rev-parse HEAD)
     installedSha256 = (Get-FileHash -LiteralPath $Airk).Hash
     signInSha256 = $(if ($SignInAirk) { (Get-FileHash -LiteralPath $SignInAirk).Hash })
