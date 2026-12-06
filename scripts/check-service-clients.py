@@ -687,7 +687,7 @@ def original_pair_inputs(runtime):
 
 
 def original_split_pair_payload(runtime):
-    """Opt-in U93 fixture source: verify and stage the original C7 pair unchanged.
+    """Verify and stage the original C7 pair unchanged for private lifecycle checks.
 
     This is an isolated legacy lifecycle fixture, never modern I4 setup.
     The default split_fixture_payload adapter remains historical and unchanged.
@@ -785,6 +785,17 @@ def split_fixture_payload(pair, destination):
         json.dump({"schema": 1, **identity, "files": dict(sorted(copied.items()))}, stream, indent=2)
         stream.write("\n")
     return destination
+
+
+def split_fixture_source(pair, destination, *, preserve_pair_metadata=False):
+    if preserve_pair_metadata:
+        return original_split_pair_payload(pair)
+    metadata = original_pair_json(original_pair_metadata(pair / "airk-runtime.json", 4096))
+    # In a current Mac bundle the legacy single-image path names the CLI.
+    # Retain the complete pair so native staging resolves the service and CLI separately.
+    if metadata["os"] == "macos":
+        return original_split_pair_payload(pair)
+    return split_fixture_payload(pair, destination)
 
 
 def classify_runtime(runtime):
@@ -980,11 +991,8 @@ class Fixture:
         if self.managed_installation:
             source = self.runtime
             if self.cli is not None:
-                if self.preserve_pair_metadata:
-                    source = original_split_pair_payload(self.runtime)
-                else:
-                    # Preserve the historical schema-2 fixture adapter by default.
-                    source = split_fixture_payload(self.runtime, self.owner / "pair-fixture-payload")
+                source = split_fixture_source(self.runtime, self.owner / "pair-fixture-payload",
+                                              preserve_pair_metadata=self.preserve_pair_metadata)
             identity = hashlib.sha256((source / "airk-install.json").read_bytes()).hexdigest()
             staged = json.loads(self.service_run("runtime", "stage", "--source", source, "--install-dir", self.install,
                 "--state-dir", self.owner / "state", "--approved-sha256", identity,

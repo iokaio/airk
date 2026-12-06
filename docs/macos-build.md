@@ -23,6 +23,7 @@ set -eu
 umask 077
 test "$(id -u)" = "$(stat -f %u /dev/console)"
 export MACOSX_DEPLOYMENT_TARGET=13.3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
+# Let Cargo create and tag its disposable target directory.
 export CARGO_TARGET_DIR="$lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export AIRK_BUNDLED_MODEL_DIR="$minilm" AIRK_TEST_MODEL_DIR="$minilm/minilm-l6-v2-fp16-v1"
 export AIRK_GTE_MODEL_CACHE="$gte" AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
@@ -51,6 +52,7 @@ python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py dmg --target "$
 The runtime builder applies its normal ad hoc app seal for native execution.
 The DMG is an unsigned readiness artifact. Run the native client and install
 smokes against the exact runtime, then the platform regressions selected by CI.
+Both smokes stage the original macOS pair and its sealed manifest.
 
 ```sh
 python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --model \

@@ -153,22 +153,28 @@ class ServiceClientTests(unittest.TestCase):
                     self.assertEqual(commands,[])
                     self.assertFalse(fixture.managed_started)
 
-    def split_pair(self, root, version="1.8.24"):
-        """A fictional schema-4 Windows-layout pair; its images are never executed."""
+    def split_pair(self, root, version="1.8.24", *, operating_system="windows"):
+        """A fictional schema-4 pair whose images are never executed."""
         runtime = root / "runtime"
-        (runtime / "notices").mkdir(parents=True)
-        files = {"airksvc.exe": b"fictional airksvc service image", "airk.exe": b"fictional airk image",
+        if operating_system == "macos":
+            service = "AIRK.app/Contents/MacOS/airksvc"
+            cli = "AIRK.app/Contents/MacOS/airk"
+        else:
+            service, cli = "airksvc.exe", "airk.exe"
+        files = {service: b"fictional airksvc service image", cli: b"fictional airk image",
                  "LICENSE": b"Original fixture license", "notices/fixture.txt": b"Original fixture notice"}
         for name, value in files.items():
-            (runtime / name).write_bytes(value)
+            path = runtime / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(value)
         digest = lambda path: CLIENTS.hashlib.sha256(path.read_bytes()).hexdigest()
-        metadata = {"schema": 4, "version": version, "os": "windows", "arch": "x86_64",
-                    "airk_sha256": digest(runtime / "airksvc.exe"), "airkctl_sha256": digest(runtime / "airk.exe"),
+        metadata = {"schema": 4, "version": version, "os": operating_system, "arch": "x86_64",
+                    "airk_sha256": digest(runtime / service), "airkctl_sha256": digest(runtime / cli),
                     "i1_protocol": 1, "i2_contract": 1, "admin_inventory_sha256": "e" * 64}
         (runtime / "airk-runtime.json").write_text(json.dumps(metadata), encoding="utf-8")
         (runtime / "airk-build.json").write_text(json.dumps({"runtime": metadata}), encoding="utf-8")
         inventory = {name: digest(runtime / name) for name in [*files, "airk-runtime.json", "airk-build.json"]}
-        (runtime / "airk-install.json").write_text(json.dumps({"schema": 2, "version": version, "os": "windows",
+        (runtime / "airk-install.json").write_text(json.dumps({"schema": 2, "version": version, "os": operating_system,
                                                                "arch": "x86_64", "files": inventory}), encoding="utf-8")
         return runtime, metadata
 
@@ -283,11 +289,13 @@ class ServiceClientTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sealed inventory"):
                 CLIENTS.split_fixture_payload(runtime, root / "changed")
 
-    def original_c7_pair(self, root):
-        runtime, metadata = self.split_pair(root)
+    def original_c7_pair(self, root, *, operating_system="windows"):
+        runtime, metadata = self.split_pair(root, operating_system=operating_system)
         retained = Path(__file__).parents[2] / "fixtures/split/receipts/build_receipt_2.json"
         receipt = json.loads(retained.read_text(encoding="utf-8"))["base"]
         receipt["runtime"] = metadata
+        if operating_system == "macos":
+            receipt["static_ort"]["target"] = "x86_64-apple-darwin"
         receipt["admin_assets"]["inventory_sha256"] = metadata["admin_inventory_sha256"]
         (runtime / "airk-build.json").write_text(json.dumps(receipt), encoding="utf-8")
         manifest_path = runtime / "airk-install.json"
@@ -312,6 +320,27 @@ class ServiceClientTests(unittest.TestCase):
             self.assertEqual(json.loads((legacy / "airk-runtime.json").read_text())["schema"], 2)
             self.assertFalse((legacy / "airk-build.json").exists())
             self.assertEqual(json.loads(before["airk-runtime.json"]), metadata)
+
+    def test_mac_split_pair_stages_original_source_by_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            runtime, _ = self.original_c7_pair(root, operating_system="macos")
+            manifest = runtime / "airk-install.json"
+            identity = CLIENTS.file_sha256(manifest)
+            owner = root / "owner"
+            owner.mkdir()
+            fixture = CLIENTS.Fixture(runtime, owner)
+            try:
+                with patch.object(fixture, "service_run", side_effect=RuntimeError("stage observed")) as native:
+                    with self.assertRaisesRegex(RuntimeError, "stage observed"):
+                        fixture.start()
+                native.assert_called_once_with("runtime", "stage", "--source", runtime,
+                    "--install-dir", fixture.install, "--state-dir", owner / "state",
+                    "--approved-sha256", identity, "--verification-basis", "organization-digest")
+                self.assertFalse((owner / "pair-fixture-payload").exists())
+                self.assertEqual(CLIENTS.file_sha256(manifest), identity)
+            finally:
+                fixture.log.close()
 
     def test_original_pair_fixture_opt_in_stages_original_source_without_receipt_projection(self):
         with tempfile.TemporaryDirectory() as temporary:

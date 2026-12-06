@@ -424,10 +424,8 @@ def main():
         original = b"Original project data must survive runtime uninstall.\n"
         (user_data / "sentinel").write_bytes(original)
         if source_pair is not None:
-            # U93: the interim stage reads schema-2 receipts. Stage the pair's
-            # verified files under one (check-service-clients split_fixture_payload).
             source_identity = hashlib.sha256(source_manifest).hexdigest()
-            payload = clients.split_fixture_payload(source_pair, fixture / "pair-fixture-payload")
+            payload = clients.split_fixture_source(source_pair, fixture / "pair-fixture-payload")
         identity = sha256(payload / "airk-install.json")
         inventory = json.loads((payload / "airk-install.json").read_text(encoding="utf-8"))
         version = inventory["version"]
