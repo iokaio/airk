@@ -472,6 +472,28 @@ def split_producer():
                 artifacts={name: dict(id=index + 1, digest="sha256:" + f"{index:x}" * 64) for index, name in enumerate(names)})
 
 
+# The four product screenshots a 1.9.0 release publishes beside release.json, written out
+# rather than read from the publication contract.
+SCREENSHOT_NAMES = ("airk-admin-web.png", "airk-workbench-console.png", "airk-workbench-vscode.png", "airk-workbench-web.png")
+
+
+def screenshot_png(marker):
+    return b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR" + bytes(17) + marker.encode()
+
+
+def write_screenshots(directory, names=SCREENSHOT_NAMES):
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (directory / name).write_bytes(screenshot_png(name))
+    return directory
+
+
+def reseal(bundle):
+    (bundle / "SHA256SUMS").write_text("".join(
+        f"{release.digest(path)}  {path.name}\n" for path in sorted(bundle.iterdir()) if path.name != "SHA256SUMS"),
+        encoding="utf-8")
+
+
 class SplitReleaseContracts(MainReleaseFixture):
     standalone_fixture = ServicePairReleaseContracts.standalone_fixture
     write_installer = ServicePairReleaseContracts.write_installer
@@ -813,7 +835,80 @@ class SplitReleaseContracts(MainReleaseFixture):
             self.assertFalse((root / "legacy").exists())
 
 
+    def test_screenshot_release_assembles_and_verifies_the_four_pngs_beside_release_json(self):
+        # The fixture catalog is 1.8.24; the 1.9.0 screenshot policy is applied to it here.
+        names = set(SCREENSHOT_NAMES)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inputs, producer = self.split_inputs(root, "preview")
+            with patch.object(release.publication, "screenshot_assets", return_value=names):
+                with patch.object(release, "SCREENSHOT_SOURCE", root / "absent"):
+                    with self.assertRaisesRegex(ValueError, "missing, linked, oversized or not a PNG"):
+                        self.assemble(inputs, root / "missing", "preview", producer)
+                self.assertFalse((root / "missing").exists())
+                source = write_screenshots(root / "screenshots")
+                with patch.object(release, "SCREENSHOT_SOURCE", source):
+                    record = self.assemble(inputs, root / "out", "preview", producer)
+                bundle = root / "out"
+                self.assertTrue(names.isdisjoint(record["assets"]))
+                for name in SCREENSHOT_NAMES:
+                    self.assertEqual((bundle / name).read_bytes(), screenshot_png(name))
+                sums = (bundle / "SHA256SUMS").read_text(encoding="utf-8")
+                for name in SCREENSHOT_NAMES:
+                    self.assertIn(f"{release.digest(bundle / name)}  {name}\n", sums)
+                notes = (bundle / "release-notes.md").read_text(encoding="utf-8")
+                self.assertIn("SHA256SUMS covers packages and build records and product screenshots.", notes)
+                for name in SCREENSHOT_NAMES:
+                    self.assertIn(f"(https://github.com/iokaio/airk/releases/download/v1.8.24/{name})", notes)
+                self.assertEqual(release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1"), record)
+                (bundle / "airk-admin-web.png").write_bytes(b"GIF89a fictional")
+                reseal(bundle)
+                with self.assertRaisesRegex(ValueError, "not a PNG"):
+                    release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1")
+                (bundle / "airk-admin-web.png").unlink()
+                reseal(bundle)
+                with self.assertRaisesRegex(ValueError, "Unexpected release bundle files"):
+                    release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1")
+            # Without the 1.9.0 policy the same extra files are refused.
+            write_screenshots(bundle)
+            reseal(bundle)
+            with self.assertRaisesRegex(ValueError, "Unexpected release bundle files"):
+                release.verify_bundle(bundle, COMMIT, SPLIT, "v" + SPLIT, "456", "1")
+
+
 class GithubReleaseContracts(MainReleaseFixture):
+    def test_release_files_beside_the_asset_inventory_gain_screenshots_from_190(self):
+        records = {"release.json", "release-notes.md", "SHA256SUMS"}
+        for version in ("1.8.24", "1.8.35", "1.8.220"):
+            self.assertEqual(release.publication.record_files(version), records)
+            self.assertEqual(release.publication.screenshot_assets(version), set())
+        for version in ("1.9.0", "1.9.1", "2.0.0"):
+            self.assertEqual(release.publication.screenshot_assets(version), set(SCREENSHOT_NAMES))
+            self.assertEqual(release.publication.record_files(version), records | set(SCREENSHOT_NAMES))
+        self.assertTrue(set(SCREENSHOT_NAMES).isdisjoint(release.publication.release_assets("1.9.0", "stable")))
+        with self.assertRaises(ValueError):
+            release.publication.record_files("v1.9.0")
+
+    def test_screenshot_sources_require_four_bounded_png_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = write_screenshots(Path(temporary) / "shots")
+            self.assertEqual([path.name for path in release.screenshot_sources("1.9.0", source)], list(SCREENSHOT_NAMES))
+            self.assertEqual(release.screenshot_sources("1.8.220", Path(temporary) / "absent"), [])
+            (source / "airk-workbench-web.png").write_bytes(screenshot_png("x") + bytes(2_097_152))
+            with self.assertRaisesRegex(ValueError, "oversized"):
+                release.screenshot_sources("1.9.0", source)
+            (source / "airk-workbench-web.png").unlink()
+            with self.assertRaisesRegex(ValueError, "missing"):
+                release.screenshot_sources("1.9.0", source)
+
+    def test_190_release_notes_link_the_screenshot_release_assets(self):
+        notes = release.interface_previews("1.9.0", COMMIT, "v1.9.0")
+        for name in SCREENSHOT_NAMES:
+            self.assertIn(f"(https://github.com/iokaio/airk/releases/download/v1.9.0/{name})", notes)
+        self.assertNotIn("raw.githubusercontent.com", notes)
+        self.assertIn("/releases/download/v1.9.0-build.2/airk-admin-web.png",
+                      release.interface_previews("1.9.0", COMMIT, "v1.9.0-build.2"))
+
     def test_product_screenshot_links_are_bound_to_release_source_and_preserve_old_release_notes(self):
         notes = release.interface_previews("1.7.1", COMMIT)
         self.assertIn(f"/{COMMIT}/docs/workbench/images/workbench-1.7.1-results.png", notes)

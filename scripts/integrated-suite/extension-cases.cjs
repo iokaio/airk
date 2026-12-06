@@ -699,4 +699,4 @@ const cases = {
     },
 };
 
-module.exports = { cases, settledSearchAfterBusy };
+module.exports = { cases, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };

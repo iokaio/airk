@@ -596,7 +596,7 @@ def verify_tag(tag, commit):
         raise ValueError("Release provenance differs from the split release catalog")
     assets = {asset["name"]: asset.get("digest") for asset in release["assets"]}
     if (len(assets) != len(release["assets"]) or len(record["assets"]) != len(catalog)
-            or set(assets) != set(record["assets"]) | {"release.json", "release-notes.md", "SHA256SUMS"}
+            or set(assets) != set(record["assets"]) | publication.record_files(version)
             or any(assets.get(name) != "sha256:" + digest for name, digest in record["assets"].items())):
         raise ValueError("Published asset set differs from verified release provenance")
     print(f"Verified published tag {tag} from CI {record['producer']['run_id']}")

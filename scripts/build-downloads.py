@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Build AIRK's static downloads page from published GitHub release metadata.
 
-Split releases (split_receipts.split_version) present two steps: Install AIRK Service (the
-per-platform installer and its service pair ZIP) and Install VS Code Extension (one universal
-VSIX). Their assets are advertised only after each one's GitHub-computed digest agrees with the
-release's own published build record (release.json), whose bytes are fetched and checked too.
+The page offers only releases from PAGE_VERSION on, the newest in each channel. Each release
+presents two steps: Install AIRK Service (per platform: the installer, the installer-free portable
+archive and the developer native payload ZIP) and Install VS Code Extension (one universal VSIX).
+Assets are advertised only after each one's GitHub-computed digest agrees with the release's own
+published build record (release.json), whose bytes are fetched and checked too. Every listed size
+and SHA-256 value comes from that verified release data at build time.
+
+Product screenshots are local page assets under site/screenshots. Until they are captured
+(scripts/release-screenshots), the page shows a placeholder; a verified release refuses one.
 """
 import argparse
 import hashlib
@@ -29,7 +34,7 @@ PLATFORMS = (
     ("darwin-x64", "x86_64-apple-darwin", "macOS", "Intel x64", "MAC / X64"),
     ("linux-x64", "x86_64-unknown-linux-gnu", "Linux", "x64", "LINUX"),
 )
-PRODUCT_SCREENSHOTS = {"workbench-1.7.1-results.png": "workbench", "explorer-1.7.1.png": "explorer"}
+PAGE_VERSION = (1, 9, 0)
 NUMBER = r"(?:0|[1-9][0-9]*)"
 TAG = re.compile(rf"v({NUMBER}\.{NUMBER}\.{NUMBER})(?:-build\.([1-9][0-9]*))?")
 _spec = importlib.util.spec_from_file_location("standalone_contract", ROOT / "scripts/standalone-installer-contract.py")
@@ -44,8 +49,25 @@ _spec.loader.exec_module(help_site)
 _spec = importlib.util.spec_from_file_location("publication_contract", ROOT / "scripts/publication-contract.py")
 publication = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publication)
-RECORD_FILES = {"release.json", "release-notes.md", "SHA256SUMS"}
 RECORD_BYTES = 1 << 20
+SCREENSHOT_BYTES = 2_097_152
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+PLACEHOLDER = "screenshot-placeholder.svg"
+# Published name -> (heading, description, alt text). Names are the release-asset names too.
+SCREENSHOTS = {
+    "airk-admin-web.png": ("Admin in the browser",
+                           "Index library, activity, scoring and service status, opened with airk open.",
+                           "AIRK Admin in the browser showing a fictional fixture index"),
+    "airk-workbench-web.png": ("Workbench in the browser",
+                               "Search indexed evidence, preview exactly what an agent will receive, then Send.",
+                               "AIRK Workbench in the browser with cited search results from a fictional fixture"),
+    "airk-workbench-vscode.png": ("Workbench in VS Code",
+                                  "The same Workbench, built for the editor, beside your code.",
+                                  "AIRK Workbench in VS Code with cited search results from a fictional fixture"),
+    "airk-workbench-console.png": ("Workbench console",
+                                   "airk workbench opens the same flow in the terminal.",
+                                   "AIRK Workbench console in a terminal with search results from a fictional fixture"),
+}
 
 
 def release_metadata(release, *, record=None):
@@ -78,9 +100,10 @@ def checked_assets(tag, assets):
 def split_metadata(release, tag, version, published, record):
     """The exact split catalog (split_receipts.release_assets), verified against release.json."""
     channel = "preview" if release["prerelease"] else "stable"
-    expected = publication.release_assets(version, channel) | RECORD_FILES
+    expected = publication.release_assets(version, channel)
     assets = release["assets"]
     names = {asset["name"] for asset in assets}
+    expected |= publication.record_files(version)
     if names != expected or len(names) != len(assets):
         raise ValueError(f"{tag}: incomplete or unexpected release assets")
     by_name = checked_assets(tag, assets)
@@ -92,14 +115,17 @@ def split_metadata(release, tag, version, published, record):
         published_assets = document.get("assets") if isinstance(document, dict) else None
         if (not isinstance(document, dict) or document.get("schema") != (publication.RELEASE if publication.current(version, channel) else "airk-github-release/1") or document.get("tag") != tag
                 or document.get("package_version") != version or document.get("channel") != channel
-                or not isinstance(published_assets, dict) or set(published_assets) != expected - RECORD_FILES
+                or not isinstance(published_assets, dict) or set(published_assets) != expected - publication.record_files(version)
                 or any(by_name[name]["digest"] != "sha256:" + str(value) for name, value in published_assets.items())):
             raise ValueError(f"{tag}: published assets differ from the release build record")
         if publication.current(version, channel):
             publication.validate_release(document)
         verified = True
     installers = {}
+    files = {}
     if verified:
+        files = {name: {"url": by_name[name]["browser_download_url"], "size": by_name[name]["size"],
+                        "sha256": published_assets[name]} for name in published_assets}
         for platform, target, *_ in PLATFORMS:
             name = standalone.artifact(version, target)
             if name in by_name:
@@ -109,7 +135,7 @@ def split_metadata(release, tag, version, published, record):
     extension = {"url": by_name[vsix]["browser_download_url"],
                  "manifest": by_name[vsix + "-manifest.json"]["browser_download_url"]} if verified else None
     return {"tag": tag, "version": version, "published": published, "installers": installers,
-            "channel": channel, "verified": verified, "extension": extension}
+            "channel": channel, "verified": verified, "extension": extension, "files": files}
 
 
 def published_record(release):
@@ -137,11 +163,35 @@ def select_releases(catalog, fetch_record=None):
     return [selected[channel] for channel in ("stable", "preview") if channel in selected]
 
 
+def page_release(record):
+    """Only releases from PAGE_VERSION on appear on the page; older ones are never mentioned."""
+    return tuple(map(int, record["version"].split("."))) >= PAGE_VERSION
+
+
+def human_size(size):
+    """Decimal units, as file managers on the three supported systems show them."""
+    for unit, scale in (("GB", 10**9), ("MB", 10**6), ("KB", 10**3)):
+        if size >= scale:
+            return f"{size / scale:.1f} {unit}"
+    return f"{size} bytes"
+
+
+def file_meta(item):
+    size = item["size"]
+    return (f'<span class="file-meta"><data value="{size}">{human_size(size)}</data> · SHA-256 '
+            f'<code class="sha256">{escape(item["sha256"])}</code></span>')
+
+
+def file_link(item, label, aria):
+    return (f'<li><a class="native-link" aria-label="{escape(aria, quote=True)}" '
+            f'href="{escape(item["url"], quote=True)}">{escape(label)}</a>{file_meta(item)}</li>')
+
+
 def render_downloads(records):
     if not records:
         return f"""<div class="pending-release">
-        <h3>The first download is on its way.</h3>
-        <p>Packaged downloads will appear here after the first GitHub release is published. You can explore the source and build instructions now.</p>
+        <h3>AIRK 1.9.0 is on its way.</h3>
+        <p>Downloads will appear here when the AIRK 1.9.0 GitHub release is published. You can explore the source and build instructions now.</p>
         <a class="text-link" href="{GITHUB}">Explore AIRK on GitHub <span aria-hidden="true">↗</span></a>
       </div>"""
     return "\n".join(render_split(record) for record in records)
@@ -151,39 +201,44 @@ def render_split(record):
     """Two steps: Install AIRK Service (per platform), then Install VS Code Extension (universal)."""
     tag, version, channel = (record[key] for key in ("tag", "version", "channel"))
     base = f"{GITHUB}/releases/download/{tag}"
+    files = record.get("files", {})
     cards = []
     for platform, target, system, architecture, mark in PLATFORMS:
         installer = record["installers"].get(platform)
-        signing = "Unsigned · extract and run install.sh" if system == "Linux" else (
-            "Signed and notarized · disk image" if system == "macOS" else "Signed · Windows installer")
-        if installer:
-            label = escape(f"Download {channel} AIRK Service installer for {system} {architecture}")
-            download = f'<a class="button primary" aria-label="{label}" href="{escape(installer["url"], quote=True)}">Download installer <span aria-hidden="true">↓</span></a>'
-            provenance = f'<a class="native-link" href="{escape(installer["manifest"], quote=True)}">Installer build and signing record</a>'
-            if system == "Linux":
-                signing = 'Unsigned · <a href="https://github.com/iokaio/airk/blob/main/docs/release-verification.md#artifact-attestations">Verify build provenance</a>'
+        name = standalone.artifact(version, target)
+        if installer and name in files:
+            label = f"Download {channel} AIRK Service installer for {system} {architecture}"
+            download = (f'<a class="button primary" aria-label="{escape(label, quote=True)}" '
+                        f'href="{escape(installer["url"], quote=True)}">Download installer <span aria-hidden="true">↓</span></a>'
+                        f'<p class="installer-meta">{file_meta(files[name])}</p>'
+                        f'<a class="native-link" href="{escape(installer["manifest"], quote=True)}">Installer build and signing record</a>')
         else:
             state = "Installer not published" if record["verified"] else "Installer not verified"
             download = f'<span class="button unavailable-download" aria-disabled="true">{state}</span>'
-            provenance = ''
-        pair = (f'<a class="native-link" aria-label="Download {channel} AIRK Service and airk ZIP for {system} {architecture}" '
-                f'href="{base}/airk-{version}-{target}.zip">Service and airk ZIP</a>') if record["verified"] else ''
-        if record["verified"] and publication.current(version, channel):
-            pair = (f'<a class="native-link" href="{base}/{standalone.portable_artifact(version, target)}">Portable AIRK Service ZIP (manual included)</a>'
-                    f'<a class="native-link" href="{base}/{standalone.portable_manifest(version, target)}">Portable build record</a>'
-                    f'<a class="native-link" href="{base}/airk-{version}-{target}.zip">Developer native payload</a>')
+        others = []
+        if record["verified"]:
+            portable = standalone.portable_artifact(version, target)
+            if portable in files:
+                kind = "ZIP" if portable.endswith(".zip") else "tar.gz"
+                others.append(file_link(files[portable], f"Portable AIRK Service {kind} (manual included)",
+                                        f"Download {channel} installer-free AIRK Service {kind} for {system} {architecture}"))
+                others.append(f'<li><a class="native-link" href="{base}/{standalone.portable_manifest(version, target)}">Portable build record</a></li>')
+            payload = f"airk-{version}-{target}.zip"
+            others.append(file_link(files[payload], "Developer native payload",
+                                    f"Download {channel} AIRK Service and airk ZIP for {system} {architecture}"))
+        listing = f'<ul class="file-list">{"".join(others)}</ul>' if others else ""
         cards.append(f"""<article class="download-card">
             <span class="os-mark" aria-hidden="true">{mark}</span>
             <h4>{system}</h4><p>{architecture}</p>
-            <p class="installer-signing">{signing}</p>
             {download}
-            {provenance}
-            {pair}
+            {listing}
           </article>""")
     extension = record["extension"]
-    if extension:
+    vsix_name = f"airk-{version}.vsix"
+    if extension and vsix_name in files:
         vsix = (f'<a class="button primary" aria-label="Download {channel} VS Code extension (universal VSIX)" '
                 f'href="{escape(extension["url"], quote=True)}">Download VSIX <span aria-hidden="true">↓</span></a>'
+                f'<p class="installer-meta">{file_meta(files[vsix_name])}</p>'
                 f'<a class="native-link" href="{escape(extension["manifest"], quote=True)}">Extension build record</a>')
     else:
         vsix = '<span class="button unavailable-download" aria-disabled="true">Extension not verified</span>'
@@ -191,12 +246,12 @@ def render_split(record):
     note = ("Preview builds are for early testing. " if channel == "preview" else "")
     return f"""<section class="release-block" aria-labelledby="{channel}-title">
         <div class="release-heading">
-          <h3 id="{channel}-title"><span class="badge {channel}">{channel.capitalize()}</span> {tag}</h3>
-          <p>Package {version} · Published <time datetime="{date}">{date}</time></p>
+          <h3 id="{channel}-title"><span class="badge {channel}">{channel.capitalize()}</span> AIRK {escape(version)}</h3>
+          <p>Release {escape(tag)} · Published <time datetime="{date}">{date}</time></p>
         </div>
         <h4 class="step-label">Step 1 · Install AIRK Service</h4>
         <div class="download-grid">{''.join(cards)}</div>
-        <h4 class="step-label">Step 2 · Install VS Code Extension</h4>
+        <h4 class="step-label">Step 2 · Install VS Code Extension (optional)</h4>
         <div class="download-grid"><article class="download-card">
             <h4>VS Code</h4><p>All platforms</p>
             <p class="installer-signing">One universal VSIX with no native code; it connects to the AIRK Service from step 1.</p>
@@ -208,8 +263,47 @@ def render_split(record):
           <a href="{base}/SHA256SUMS">SHA-256 checksums ↓</a>
           <a href="{base}/release.json">Build record ↓</a>
         </div>
-        <p class="release-note">{note}Downloads appear only after their published digests match this release's build record. “Installer not published” means this release has no AIRK Service installer for that platform. Package version: {version}.</p>
+        <p class="release-note">{note}Downloads appear only after their published digests match this release's build record. Sizes and SHA-256 values come from that record. “Installer not published” means this release has no AIRK Service installer for that platform.</p>
       </section>"""
+
+
+def png_size(data):
+    """Width and height from a PNG header, for layout-stable img attributes."""
+    if data[:8] != PNG_SIGNATURE or data[12:16] != b"IHDR":
+        raise ValueError("Product screenshot is not a PNG")
+    width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if not (0 < width <= 8192 and 0 < height <= 8192):
+        raise ValueError("Product screenshot has invalid dimensions")
+    return width, height
+
+
+def stage_screenshots(output, require):
+    """Copy captured screenshots, or one placeholder while they are pending."""
+    (output / "screenshots").mkdir()
+    figures, pending = [], []
+    for name, (heading, description, alt) in SCREENSHOTS.items():
+        source = ROOT / "site" / "screenshots" / name
+        if source.exists() or source.is_symlink():
+            if source.is_symlink() or not source.is_file() or not 0 < source.stat().st_size <= SCREENSHOT_BYTES:
+                raise ValueError("Invalid or oversized product screenshot: " + name)
+            data = source.read_bytes()
+            width, height = png_size(data)
+            (output / "screenshots" / name).write_bytes(data)
+            image = f'./screenshots/{name}'
+            label = alt
+        else:
+            pending.append(name)
+            width, height = 1440, 900
+            image = f'./screenshots/{PLACEHOLDER}'
+            label = f"Placeholder for the {heading} screenshot"
+        figures.append(f'<figure><a href="{image}"><img src="{image}" width="{width}" height="{height}" '
+                       f'alt="{escape(label, quote=True)}" loading="lazy"></a>'
+                       f'<figcaption><strong>{escape(heading)}</strong><p>{escape(description)}</p></figcaption></figure>')
+    if pending:
+        if require:
+            raise ValueError("A published release requires captured product screenshots: " + ", ".join(pending))
+        shutil.copyfile(ROOT / "site" / PLACEHOLDER, output / "screenshots" / PLACEHOLDER)
+    return "\n        ".join(figures)
 
 
 def help_from_vsix(archive, asset, version):
@@ -286,22 +380,18 @@ def build_help(records, catalog, output, fetch_help):
 
 def build(catalog, output, fetch_record=None, fetch_help=None):
     # Deliberate allowlist: never upload the checkout, release archives or local state.
-    records = select_releases(catalog, fetch_record)
+    records = [record for record in select_releases(catalog, fetch_record) if page_release(record)]
     rendered = render_downloads(records)
     template = (ROOT / "site/index.html").read_text(encoding="utf-8")
-    marker = "<!-- RELEASE_DOWNLOADS -->"
-    if template.count(marker) != 1:
-        raise ValueError("Expected exactly one download section marker")
+    markers = ("<!-- RELEASE_DOWNLOADS -->", "<!-- PRODUCT_SCREENSHOTS -->")
+    if any(template.count(marker) != 1 for marker in markers):
+        raise ValueError("Expected exactly one download and one screenshot section marker")
     output.mkdir(parents=True, exist_ok=False)
-    (output / "index.html").write_text(template.replace(marker, rendered), encoding="utf-8")
+    figures = stage_screenshots(output, any(record["verified"] for record in records))
+    page = template.replace(markers[0], rendered).replace(markers[1], figures)
+    (output / "index.html").write_text(page, encoding="utf-8")
     for name in ("style.css", "favicon.svg"):
         shutil.copyfile(ROOT / "site" / name, output / name)
-    (output / "images").mkdir()
-    for name, component in PRODUCT_SCREENSHOTS.items():
-        source = ROOT / "docs" / component / "images" / name
-        if source.is_symlink() or not source.is_file() or source.stat().st_size > 2_097_152:
-            raise ValueError("Invalid or oversized product screenshot: " + name)
-        shutil.copyfile(source, output / "images" / name)
     build_help(records, catalog, output, fetch_help)
 
 

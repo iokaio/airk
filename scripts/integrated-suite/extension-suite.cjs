@@ -59,7 +59,22 @@ function verifyUpgradePair(input) {
         'Case 12.6 requires an older previous candidate VSIX');
 }
 
-async function preflight(input) {
+const EDITOR_SETTINGS = Object.freeze({
+    'airk.mcp.registrationEnabled': false,
+    'airk.runtime.nativeExecution': true,
+    'extensions.autoCheckUpdates': false,
+    'extensions.autoUpdate': false,
+    'chat.disableAIFeatures': true,
+    'telemetry.telemetryLevel': 'off',
+    'update.mode': 'none',
+    'window.restoreWindows': 'none',
+    'window.dialogStyle': 'custom',
+    'workbench.startupEditor': 'none',
+    'workbench.enableExperiments': false,
+    'security.workspace.trust.startupPrompt': 'never',
+});
+
+async function resolveEditor(input) {
     require('@vscode/test-electron');
     const directory = path.dirname(input.editor);
     const launcher = await fs.readFile(path.join(directory, 'bin', 'code.cmd'), 'utf8');
@@ -68,6 +83,10 @@ async function preflight(input) {
     input.editorCli = await fs.realpath(path.join(directory, match[1] ?? '', 'resources/app/out/cli.js'));
     requireInput(!path.relative(directory, input.editorCli).startsWith('..'), 'VS Code CLI resolves outside the selected editor installation');
     input.candidate = await archive(input.vsix, input.vsixSha256);
+}
+
+async function preflight(input) {
+    await resolveEditor(input);
     if (input.cases.includes('12.6') && input.previousVsix) input.previous = await archive(input.previousVsix, input.previousVsixSha256);
     input.pointerBefore = await optionalRead(input.pointer);
     if (input.allowServiceRemoval) {
@@ -112,21 +131,7 @@ async function runCase(input, id, preflightIssue) {
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
         if (id.startsWith('13.') && id !== '13.6') requireInput(input.index, 'Munarium has no ready index on the installed service');
-        const settings = {
-            'airk.mcp.registrationEnabled': false,
-            'airk.runtime.nativeExecution': true,
-            'extensions.autoCheckUpdates': false,
-            'extensions.autoUpdate': false,
-            'chat.disableAIFeatures': true,
-            'telemetry.telemetryLevel': 'off',
-            'update.mode': 'none',
-            'window.restoreWindows': 'none',
-            'window.dialogStyle': 'custom',
-            'workbench.startupEditor': 'none',
-            'workbench.enableExperiments': false,
-            'security.workspace.trust.startupPrompt': 'never',
-        };
-        await write(path.join(c.profile, 'User', 'settings.json'), settings);
+        await write(path.join(c.profile, 'User', 'settings.json'), { ...EDITOR_SETTINGS });
         if (!installMoreThanOnce.has(id)) {
             c.installed = await c.install();
         } else if (id === '12.6' && input.previous) {
@@ -218,4 +223,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { verifyUpgradePair, verifyVersionPair };
+module.exports = { verifyUpgradePair, verifyVersionPair, resolveEditor, EDITOR_SETTINGS };

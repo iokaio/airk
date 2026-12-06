@@ -24,10 +24,26 @@ RELEASE='airk-github-release/2'
 SHA=re.compile(r'[0-9a-f]{64}')
 GIT=re.compile(r'[0-9a-f]{40}')
 POSITIVE=re.compile(r'[1-9][0-9]*')
+# Product screenshots published beside release.json from 1.9.0. They are listing
+# media for the downloads page and the Marketplace README, not packages, so
+# release.json's asset inventory and digests stay unchanged; SHA256SUMS covers them.
+SCREENSHOTS=('airk-admin-web.png','airk-workbench-web.png','airk-workbench-vscode.png','airk-workbench-console.png')
+SCREENSHOT_VERSION=(1,9,0)
+RECORD_FILES=('release.json','release-notes.md','SHA256SUMS')
 
 
 def current(version,channel):
     return standalone.portable_required(version,channel)
+
+
+def screenshot_assets(version):
+    standalone.required(version,'stable')  # Validate the version grammar.
+    return set(SCREENSHOTS) if tuple(map(int,version.split('.')))>=SCREENSHOT_VERSION else set()
+
+
+def record_files(version):
+    """Published files beside the release.json asset inventory."""
+    return set(RECORD_FILES)|screenshot_assets(version)
 
 
 def portable_assets(version):

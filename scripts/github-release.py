@@ -38,6 +38,9 @@ publication = module("publication_contract", "publication-contract.py")
 receipts = extension.package.receipts
 SIGNED_TARGETS = {"x86_64-pc-windows-msvc", "aarch64-apple-darwin", "x86_64-apple-darwin"}
 REPOSITORY = "iokaio/airk"
+SCREENSHOT_SOURCE = ROOT / "site" / "screenshots"
+SCREENSHOT_BYTES = 2_097_152
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 WORKFLOW = REPOSITORY + "/.github/workflows/github-release.yml@refs/heads/main"
 
 
@@ -290,9 +293,31 @@ def stage_signing(directory, target, commit, version, *, tree=None, cuda=None):
         (output / name).chmod(0o755)
 
 
-def interface_previews(version, commit):
+def screenshot_file(path):
+    """A published product screenshot: a regular, bounded PNG file."""
+    if (path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= SCREENSHOT_BYTES
+            or path.read_bytes()[:8] != PNG_SIGNATURE):
+        raise ValueError("Product screenshot is missing, linked, oversized or not a PNG: " + path.name)
+    return path
+
+
+def screenshot_sources(version, source=None):
+    """The checked-in screenshots a release of `version` publishes, validated before assembly."""
+    source = SCREENSHOT_SOURCE if source is None else source
+    return [screenshot_file(source / name) for name in sorted(publication.screenshot_assets(version))]
+
+
+def interface_previews(version, commit, tag=None):
     if tuple(map(int, version.split("."))) < (1, 7, 1):
         return ""
+    if publication.screenshot_assets(version):
+        base = f"https://github.com/{REPOSITORY}/releases/download/{tag or identity(version)}"
+        return ("\n## Screenshots\n\n"
+                f"![AIRK Admin in the browser]({base}/airk-admin-web.png)\n\n"
+                f"![AIRK Workbench in the browser]({base}/airk-workbench-web.png)\n\n"
+                f"![AIRK Workbench in VS Code]({base}/airk-workbench-vscode.png)\n\n"
+                f"![AIRK Workbench console]({base}/airk-workbench-console.png)\n\n"
+                "Captured from an installed build with a fictional fixture index.\n")
     base = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/docs"
     return ("\n## Workbench and Explorer\n\n"
             "Collect cited evidence directly in Workbench, or inspect sources and manage indexing in Explorer. "
@@ -638,9 +663,12 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
     if ({name for _, name in selected}
             != publication.catalog_names(version, channel, commit, producer, dict(run_id=str(run_id)))[2]):
         raise ValueError("Assembled assets differ from the split release catalog")
+    screenshots = screenshot_sources(version)
     output.mkdir(parents=True, exist_ok=False)
     for source, name in selected:
         shutil.copyfile(source, output / name)
+    for source in screenshots:
+        shutil.copyfile(source, output / source.name)
     record = {"schema": "airk-github-release/1", "tag": tag, "package_version": version,
               "commit": commit, "tree": tree, "channel": channel, "run_id": str(run_id), "attempt": str(attempt),
               "assets": {name: digest(output / name) for _, name in selected}, "producer": producer}
@@ -665,11 +693,12 @@ def assemble_split(directory, output, commit, version, tag, channel, run_id, att
              f"(airk-{version}.vsix) with no native code; it connects to a separately installed AIRK service. "
              "Windows uses Ioka LLC Azure Artifact Signing. macOS executables use Developer ID signing, accepted "
              "Apple notarization and a stapled app ticket. Linux is unsigned.\n\n"
-             "SHA256SUMS covers packages and build records. The release tag matches the service and "
+             "SHA256SUMS covers packages and build records" + (" and product screenshots" if screenshots else "") +
+             ". The release tag matches the service and "
              "extension version.\n\n"
              "Installed-editor and oldest-OS qualification remain separate. Review the release checklist "
              "and dependency notices. This release does not publish to Visual Studio Marketplace.\n")
-    notes += interface_previews(version, commit)
+    notes += interface_previews(version, commit, tag)
     (output / "release-notes.md").write_text(notes, encoding="utf-8")
     sums = {path.name: digest(path) for path in output.iterdir()}
     checksums = "".join(f"{value}  {name}\n" for name, value in sorted(sums.items()))
@@ -718,12 +747,14 @@ def verify_bundle(directory, commit, version, tag, run_id, attempt):
                                             dict(run_id=str(run_id)))[2])
     if set(record["assets"]) != expected:
         raise ValueError("Release bundle asset set differs")
-    expected.update(("release.json", "release-notes.md", "SHA256SUMS"))
+    expected.update(publication.record_files(version))
     actual_names = set(p.name for p in directory.iterdir())
     if directory.is_symlink() or actual_names != expected:
         raise ValueError("Unexpected release bundle files")
     if any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
         raise ValueError("Release bundle links rejected")
+    for name in publication.screenshot_assets(version):
+        screenshot_file(directory / name)
     for name, value in record["assets"].items():
         if digest(directory / name) != value:
             raise ValueError("Release bundle digest mismatch")
