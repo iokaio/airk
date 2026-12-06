@@ -939,9 +939,42 @@ mod library_json {
                 .chain(args.iter().copied())
                 .chain(["--yes"])
                 .collect::<Vec<_>>();
+            let retirement = expected_ops == ["retire_index"];
+            let mut prepared_retirement = None;
             let ((code, stdout, stderr), replies) = exchange(&argv, |method| {
                 if method == "request_epoch" {
                     return epoch();
+                }
+                if let Some(draft) = method.get("catalog_source_mutation_draft") {
+                    use airk_core::catalog_management::{CatalogPreview, CatalogRequest};
+
+                    assert!(retirement && prepared_retirement.is_none(), "{method}");
+                    let selection = &draft["selection"];
+                    let key = &selection["key"];
+                    assert_eq!(key["namespace"], "04".repeat(16));
+                    assert_eq!(key["epoch"], 1);
+                    assert_eq!(selection, &json!({"key": key, "expected_catalog_revision": 1,
+                        "index_id": INDEX, "change": {"operation":"retire_index"}}));
+                    let operation = json!({"operation":"retire_index", "id":INDEX,
+                        "expected_definition_revision":1, "expected_source_revision":1,
+                        "reason":{"reason":"explicit"}});
+                    let request: CatalogRequest = serde_json::from_value(json!({
+                        "caller":"06".repeat(16), "key":key, "expected_catalog_revision":1,
+                        "operation":operation
+                    })).expect("independent native retirement request");
+                    let preview: CatalogPreview = serde_json::from_value(json!({
+                        "request_digest":request.identity().unwrap(), "catalog_revision":1,
+                        "next_revision":2, "operation":operation, "before":[], "after":[],
+                        "authority_fence_required":true, "file_data_changes":false
+                    })).expect("independent native retirement preview");
+                    let preview_digest = preview.identity().unwrap();
+                    prepared_retirement = Some((
+                        json!({"request":request, "preview_digest":preview_digest}),
+                        preview.request_digest,
+                    ));
+                    return json!({"status":"catalog_source_mutation_draft", "draft":{
+                        "request":request, "preview":preview, "preview_digest":preview_digest
+                    }});
                 }
                 if let Some(request) = method.get("catalog_page") {
                     let items = match request["request"]["kind"].as_str().unwrap() {
@@ -961,27 +994,36 @@ mod library_json {
                     };
                 }
                 if let Some(preview) = method.get("catalog_preview") {
+                    assert!(!retirement, "retirement must use the native source draft: {method}");
                     return json!({"status": "catalog_preview", "preview_digest": "10".repeat(32), "preview": {
                         "request_digest": "11".repeat(32), "catalog_revision": 1, "next_revision": 2,
                         "operation": preview["request"]["operation"], "before": [], "after": [],
                         "authority_fence_required": false, "file_data_changes": false
                     }});
                 }
-                assert_eq!(method["catalog_apply"]["preview_digest"], "10".repeat(32));
-                let request = &method["catalog_apply"]["request"];
+                let apply = method.get("catalog_apply").unwrap_or_else(|| panic!("unexpected native request: {method}"));
+                let request = &apply["request"];
+                let request_digest = if retirement {
+                    let (approved, digest) = prepared_retirement.take().expect("one reviewed retirement");
+                    assert_eq!(apply, &approved);
+                    json!(digest)
+                } else {
+                    assert_eq!(apply["preview_digest"], "10".repeat(32));
+                    json!("11".repeat(32))
+                };
                 json!({"status": "catalog_applied", "receipt": {"schema": 1, "operation_id": "12".repeat(16),
-                      "caller": request["caller"], "key": request["key"], "request_digest": "11".repeat(32),
-                      "catalog_revision": 2, "authority_fence_required": false}})
+                      "caller": request["caller"], "key": request["key"], "request_digest": request_digest,
+                      "catalog_revision": 2, "authority_fence_required": retirement}})
             }).await?;
             assert_eq!((code, stderr.as_str()), (0, ""), "{argv:?}");
             let doc: Value = serde_json::from_str(&stdout)?;
             let mut steps = replies
                 .into_iter()
-                .filter(|reply| {
-                    matches!(
-                        reply["status"].as_str(),
-                        Some("catalog_preview" | "catalog_applied")
-                    )
+                .filter_map(|reply| match reply["status"].as_str() {
+                    Some("catalog_preview" | "catalog_applied") => Some(reply),
+                    Some("catalog_source_mutation_draft") => Some(json!({"status":"catalog_preview",
+                        "preview":reply["draft"]["preview"], "preview_digest":reply["draft"]["preview_digest"]})),
+                    _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(steps.len(), expected_ops.len() * 2);
