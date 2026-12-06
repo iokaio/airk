@@ -3747,3 +3747,7 @@ registrations, including the two from attempts that sent no turns.
 The final source handles index data that disappears during an already
 verified retirement. The focused tests and dry run passed after the
 harness corrections.
+
+The follow-up harness change blocks the real edit case for an adapter that
+changed the disposable fixture while read-only. A focused test verifies
+the refusal before any native catalog call or agent launch.

@@ -206,6 +206,7 @@ class Suite:
         self.results = []
         self.state = {"errors": []}
         self.native_sequence = 0
+        self.read_only_writers = set()
         self.fixture = self.directory / "payout"
         self.data = self.directory / "index-data"
         self.fixture_name = "payout-agent-" + uuid4().hex
@@ -376,6 +377,8 @@ class Suite:
             dump(folder / "after.json", after)
         status, findings = check_live(case, result, client, root, index, mode)
         if case != "6A.3-edit" and before != after:
+            if mode == "read-only":
+                self.read_only_writers.add(client["adapter_id"])
             findings.append("Files changed during the read-only turn")
             if status != "HARNESS_FAIL":
                 status = "PRODUCT_FAIL"
@@ -433,6 +436,8 @@ class Suite:
         save_git(folder, "before", baseline)
         if self.args.munarium_block:
             return "BLOCKED", [self.args.munarium_block]
+        if client["adapter_id"] in self.read_only_writers:
+            return "BLOCKED", ["The adapter changed the read-only fixture earlier in this run"]
         if "automatic" not in client["edit_modes"]:
             return "BLOCKED", ["The adapter does not advertise an edit-permitting automatic mode"]
         index = next((entry["id"] for entry in self.indexes()

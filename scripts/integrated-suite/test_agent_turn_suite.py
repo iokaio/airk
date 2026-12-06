@@ -2,10 +2,12 @@
 """Focused controls for the integrated section 6A verdicts."""
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from agent_turn_suite import (
-    case_plan, check_live, client_skip, file_tree, usage_from,
+    Suite, case_plan, check_live, client_skip, file_tree, usage_from,
 )
 
 
@@ -53,6 +55,16 @@ class AgentTurnSuiteTests(unittest.TestCase):
         self.assertEqual(check_live(*args)[0], "PRODUCT_FAIL")
         result["harness_error"] = "Console assertions unavailable"
         self.assertEqual(check_live(*args)[0], "HARNESS_FAIL")
+
+    def test_fixture_writer_cannot_enter_the_real_edit_case(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            suite = Suite(SimpleNamespace(directory=directory, munarium_block=""))
+            suite.read_only_writers.add("codex")
+            with patch("agent_turn_suite.git_observation", return_value={"status": b""}):
+                status, details = suite.munarium_edit({"adapter_id": "codex"}, directory / "case")
+            self.assertEqual(status, "BLOCKED")
+            self.assertIn("changed the read-only fixture", details[0])
 
     def test_usage_never_infers_model_from_text(self):
         self.assertEqual(usage_from([
