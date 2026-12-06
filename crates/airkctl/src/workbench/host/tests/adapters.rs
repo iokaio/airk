@@ -67,10 +67,38 @@ fn acp_startup_budget_uses_the_admission_clock_and_adapter() {
                 turn.snapshot.terminal_kind,
                 Some(Terminal::Refused)
             ));
+            assert!(turn.children.is_none());
+            assert!(turn.child_job.is_none());
+            assert!(turn.drain_deadline.is_none());
+
+            let retained = turn.read(None).unwrap();
+            assert_eq!(retained["status"], "turn_read");
+            let snapshot = &retained["turn"];
+            assert_eq!(snapshot["phase"], "terminal");
+            assert_eq!(snapshot["stop_status"], "stopped");
+            assert_eq!(snapshot["terminal_kind"], "refused");
+            assert!(snapshot["vendor_turn_id"].is_null());
+            let failure = &snapshot["agent_failure"];
+            assert_eq!(failure["code"], "workbench_antigravity_startup_timeout");
+            assert_eq!(failure["reason"], "agent_error");
             assert_eq!(
-                turn.read(None),
-                Err("workbench_antigravity_startup_timeout")
+                failure["message"],
+                concat!(
+                    "Antigravity did not finish starting within 45 seconds. ",
+                    "Workbench did not send your message. ",
+                    "Run agy in the working folder to check startup, then preview and send again."
+                )
             );
+            let recovery = failure["recovery"].as_str().unwrap();
+            let folder = recovery
+                .strip_prefix("Run \"agy\" in ")
+                .and_then(|rest| {
+                    rest.strip_suffix(
+                        ". Review any startup prompt or error in that terminal before retrying.",
+                    )
+                })
+                .expect("the Decision 81 terminal recovery guidance");
+            assert!(!folder.is_empty());
             let stream = turn.read(Some(from_admission)).unwrap();
             assert!(stream["events"].as_array().unwrap().iter().any(|row| {
                 row["kind"] == "output"
