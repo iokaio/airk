@@ -523,6 +523,8 @@ pub(super) fn validate(
 }
 
 /// Load and packaging use the same held provenance/requirement architecture binding.
+// Windows-only; compiled into Linux unit tests but unused there.
+#[cfg_attr(all(test, not(windows)), allow(dead_code))]
 pub(super) fn validate_product(
     raw: &[u8],
     product: &manifest::ProductRuntimeManifest,

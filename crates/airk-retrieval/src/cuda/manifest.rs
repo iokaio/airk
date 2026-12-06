@@ -198,8 +198,12 @@ impl ProductRuntimeManifest {
 ))]
 pub(super) enum RuntimeDescriptor {
     #[cfg(any(test, all(windows, target_arch = "x86_64")))]
+    // Windows-only descriptors are compiled into Linux unit tests but unused there.
+    #[cfg_attr(all(test, not(windows)), allow(dead_code))]
     Scientific(RuntimeManifest),
     #[cfg(any(test, all(windows, target_arch = "x86_64")))]
+    // Windows-only descriptors are compiled into Linux unit tests but unused there.
+    #[cfg_attr(all(test, not(windows)), allow(dead_code))]
     Product(ProductRuntimeManifest),
 }
 #[cfg(any(
@@ -260,6 +264,8 @@ impl RuntimeDescriptor {
             Self::Product(v) => &v.system_imports,
         }
     }
+    // Windows-only descriptors are compiled into Linux unit tests but unused there.
+    #[cfg_attr(all(test, not(windows)), allow(dead_code))]
     pub fn is_product(&self) -> bool {
         #[cfg(not(any(test, all(windows, target_arch = "x86_64"))))]
         {
