@@ -51,7 +51,7 @@ function session() {
     const described: unknown[][] = [];
     const library = {
         createSet: async () => ({}),
-        describe: async (kind: string, id: string, text: string | undefined) => { described.push([kind, id, text]); revision++; return { argv: describeArgv(kind as 'index', id, text), class: 'success', lines: [{ status: 'catalog_applied' }] }; },
+        describe: async (kind: string, id: string, text: string | undefined) => { described.push([kind, id, text]); revision++; return { argv: describeArgv(kind as 'index', id, text), class: 'success', steps: [{ status: 'catalog_applied' }] }; },
     };
     return { fake, library, events, described };
 }
@@ -101,12 +101,24 @@ test('U105 descriptions: library describe argv, bounds, and the catalog descript
     assert.deepEqual(describeArgv('index', idx(1), '- bullet'), ['library', 'describe', '--index', idx(1), '--text=- bullet', '--yes']);
     assert.deepEqual(describeArgv('set', prj(1), undefined), ['library', 'describe', '--set', prj(1), '--clear', '--yes']);
     const invoked: unknown[] = [];
-    const commands = libraryCommands({ invoke: async (argv, options) => { invoked.push([argv, options]);
-        return argv.includes('--clear') ? { exitCode: 2, class: 'refused', stdout: '', stderr: '', error: { code: 'catalog_revision_changed', message: 'Changed.' } }
-            : { exitCode: 0, class: 'success', stdout: '{"status":"catalog_applied"}\n', stderr: '' }; } });
-    assert.deepEqual(await commands.describe!('index', idx(1), 'Text'), { argv: ['library', 'describe', '--index', idx(1), '--text=Text', '--yes'], class: 'success', exitCode: 0, lines: [{ status: 'catalog_applied' }] });
-    await assert.rejects(commands.describe!('set', prj(1), undefined), (error: any) => error.code === 'catalog_revision_changed' && /not cleared/.test(error.message));
-    assert.deepEqual(invoked.map(item => (item as unknown[])[1]), [{ deadlineMs: 60_000 }, { deadlineMs: 60_000 }]);
+    const steps = [
+        { status: 'catalog_preview', preview: { operation: { operation: 'set_index_description', description: 'Text' } } },
+        { status: 'catalog_applied', receipt: { catalog_revision: 8 } },
+    ];
+    const commands = libraryCommands({ invoke: async (argv, options) => {
+        invoked.push([argv, options]);
+        return argv.includes('--clear') ? { exitCode: 1, class: 'refused', stdout: '', stderr: '',
+            error: { airkctl_error: 1, class: 'refused', code: 'catalog_revision_changed', message: 'Changed.', retryable: false } }
+            : { exitCode: 0, class: 'success', stdout: JSON.stringify({ status: 'catalog_change', steps }) + '\n', stderr: '' };
+    } });
+    const args = ['library', 'describe', '--index', idx(1), '--text=Text', '--yes', '--output', 'json'];
+    assert.deepEqual(await commands.describe!('index', idx(1), 'Text'), { status: 'catalog_change', argv: args, class: 'success', exitCode: 0, steps });
+    await assert.rejects(commands.describe!('set', prj(1), undefined), (error: any) =>
+        error.code === 'catalog_revision_changed' && /not cleared/.test(error.message) && error.nativeResponse.steps.length === 0);
+    assert.deepEqual(invoked, [
+        [args, { deadlineMs: 60_000 }],
+        [['library', 'describe', '--set', prj(1), '--clear', '--yes', '--output', 'json'], { deadlineMs: 60_000 }],
+    ]);
 
     const s = session(), scope = new WindowScope(s.fake, ready, memento(), base, () => {}, s.library);
     await scope.readSearchScope();

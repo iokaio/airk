@@ -33,7 +33,14 @@ def verify_sources(airkctl: Path, control: Path, index: str, work: Path) -> None
     result = subprocess.check_output([str(airkctl), "--service-runtime-dir", str(control), "--output", "json",
                                       "library", "list", "--kind", "sources", "--index", index, "--all"],
                                      stderr=subprocess.PIPE, timeout=30)
-    sources = [row["value"] for row in json.loads(result)["page"]["items"] if row["value"]["enabled"]]
+    document = json.loads(result)
+    common.require(isinstance(document, dict) and document.get("status") == "catalog_list",
+                   "expected the native all-pages catalog document")
+    pages = document.get("pages")
+    common.require(isinstance(pages, list) and pages
+                   and all(isinstance(page, dict) and page.get("status") == "catalog_page" for page in pages),
+                   "expected complete native catalog pages")
+    sources = [row["value"] for page in pages for row in page["page"]["items"] if row["value"]["enabled"]]
     common.require(len(sources) == 1 and sources[0]["index_id"] == index
                    and Path(sources[0]["canonical_path"]).samefile(work),
                    "native index must contain only the private session work folder")

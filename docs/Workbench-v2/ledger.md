@@ -3102,3 +3102,35 @@ reservation. Ownership audits covered 995 Clippy entries, 2,228 Nextest
 entries and one Cargo cache entry. The writers exited and the private test
 folders were empty at cleanup. C had 428,664,254,464 bytes available during
 the final audit.
+
+Copilot's consumer review found that the maintained Bearing replay verifier
+read a catalog page at the top level and that the VS Code window-scope
+adapter split CLI stdout into lines. The verifier now checks every page in
+the catalog list. The adapter requests JSON on the framed CLI invocation and
+keeps the change steps and typed error details. The sweep also found the
+same old list assumption in the Admin transport parity test. That test now
+compares the complete CLI envelope with the HTTP and framed editor pages.
+
+Warnings-denied Clippy passed for all targets in `airk-cli`, `airkctl` and
+`airk-mcp` with the private I4 fixture feature in 62.59 seconds including
+formatting. Six Bearing admission tests and 39 VS Code scope tests passed,
+along with the repository and whitespace checks. One VS Code test file
+initially could not load the generated metadata codec in its isolated build.
+After the owner generator supplied that module, the previously unloaded
+file's 29 tests passed.
+
+The private I4 companion build passed in 29.21 seconds. The Admin parity
+case passed the catalog page comparison and set recovery, then failed
+waiting for reviewed index work to settle. Its last observation showed a
+ready index with `indexed=true` and `idle=false`. Nextest selected one case
+with 20 skipped. The case ran for 127.80 seconds, and the batch including
+compilation took 252.02 seconds. The fixture shut down and its scratch was
+empty. Copilot recheck remains.
+
+The exact commands, artifact and timing identities, and diagnostics are
+in the `consumer-*.log` receipts under `temp/json-one-document/`. The verified
+Windows human used the same worktree target with incremental compilation
+and six jobs under a 32 GiB reservation above a 175 GiB floor. The output
+audits covered 1,114 Clippy entries, 672 companion build entries and 4,894
+Nextest entries, along with one touched Cargo cache entry. The private
+scratch was removed after its writers exited. C had 422,909,054,976 bytes free.

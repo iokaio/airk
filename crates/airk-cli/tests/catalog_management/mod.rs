@@ -106,9 +106,11 @@ fn cli(
         .input(serde_json::to_vec(input)?)
         .output()?;
     let code = u8::try_from(output.status.code().context("CLI exit code")?)?;
-    let records = serde_json::Deserializer::from_slice(&output.stdout)
-        .into_iter::<Value>()
-        .collect::<Result<Vec<_>, _>>()?;
+    let records = if output.stdout.is_empty() {
+        Vec::new()
+    } else {
+        vec![serde_json::from_slice(&output.stdout)?]
+    };
     if code == 0 {
         ensure!(
             output.stderr.is_empty(),
@@ -250,7 +252,10 @@ impl Catalog<'_> {
                 && pages[1]["page"]["continuation"].is_null()
         );
         let (code, all) = self.cli(&["library", "list", "--limit", "1", "--all"], &Value::Null)?;
-        ensure!(code == 0 && all == pages, "all pages differ");
+        ensure!(
+            code == 0 && all == [json!({"status": "catalog_list", "pages": &pages})],
+            "all pages differ: {all:?}"
+        );
         let revision = pages[0]["page"]["revision"]
             .as_u64()
             .context("catalog revision")?;

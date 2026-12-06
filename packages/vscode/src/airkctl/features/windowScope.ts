@@ -28,6 +28,7 @@ import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, ty
 import type { LaunchSpec } from '../../model';
 import type { ReadRouteView, SearchScopeSummary } from '../../explorerContracts';
 import type { AgentDefaultScope } from '../agents/index';
+import type { InvokeResult } from '../session';
 
 export const WINDOW_SCOPE_CAPABILITY = 'window-scope/1';
 /** workspaceState key of the remembered choice (selection only; never a grant or lease). */
@@ -74,21 +75,41 @@ export function describeArgv(kind: DescriptionKind, id: string, text: string | u
 }
 /** The structural `AirkctlSession.invoke` the library command runs through. */
 export interface LibraryInvoker {
-    invoke(argv: readonly string[], options?: { deadlineMs?: number }): Promise<{ exitCode: number; class: string; stdout: string; stderr: string; error?: { code: string; message: string } }>;
+    invoke(argv: readonly string[], options?: { deadlineMs?: number }): Promise<InvokeResult>;
 }
 /** The exact `library set-create` argv for one new index set. */
 export function setCreateArgv(name: string, index_ids: readonly string[]): string[] {
     return ['library', 'set-create', '--name', name, ...index_ids.flatMap(id => ['--index', id]), '--yes'];
 }
-/** Run `library set-create` and `library describe`; every printed control response line is kept, a refusal keeps its code. */
+function catalogChangeDocument(stdout: string) {
+    if (!stdout.trim()) { return undefined; }
+    try {
+        const document = catalogObject(JSON.parse(stdout));
+        if (document.status !== 'catalog_change' || !Array.isArray(document.steps) || !document.steps.length) { return undefined; }
+        const steps = document.steps.map(catalogObject);
+        if (steps.some(step => typeof step.status !== 'string' || !step.status)) { return undefined; }
+        return { ...document, status: document.status, steps };
+    } catch {
+        return undefined;
+    }
+}
+
+/** Keep the native catalog steps in order, including steps observed before a refusal. */
 export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
-    const run = async (argv: string[], fallback: string, failed: (reason: string) => string) => {
+    const run = async (args: string[], fallback: string, failed: (reason: string) => string) => {
+        const argv = [...args, '--output', 'json'];
         const result = await session.invoke(argv, { deadlineMs: 60_000 });
-        const lines = result.stdout.split('\n').filter(line => line.trim()).map(line => { try { return JSON.parse(line) as unknown; } catch { return line; } });
-        const outcome = { argv, class: result.class, exitCode: result.exitCode, lines, ...(result.stderr ? { stderr: result.stderr } : {}), ...(result.error ? { error: result.error } : {}) };
-        if (result.class !== 'success') {
+        const document = catalogChangeDocument(result.stdout);
+        const outcome = {
+            ...document, argv, class: result.class, exitCode: result.exitCode, steps: document?.steps ?? [],
+            ...(!document && result.stdout ? { stdout: result.stdout } : {}),
+            ...(result.stderr ? { stderr: result.stderr } : {}),
+            ...(result.error ? { error: result.error } : {}),
+        };
+        if (result.class !== 'success' || !document) {
             const code = result.error?.code && /^[a-z0-9_]{1,128}$/.test(result.error.code) ? result.error.code : fallback;
-            throw new WindowScopeError(code, failed(result.error?.message ?? result.class), { status: 'refused', code, ...outcome });
+            const reason = result.error?.message ?? (result.class === 'success' ? 'AIRK returned an invalid catalog change document.' : result.class);
+            throw new WindowScopeError(code, failed(reason), { ...outcome, status: 'refused', code });
         }
         return outcome;
     };

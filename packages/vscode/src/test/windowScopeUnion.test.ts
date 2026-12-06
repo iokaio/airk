@@ -6,6 +6,7 @@
 // here, never derived from the code under test.
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import type { InvokeResult } from '../airkctl/session';
 import { libraryCommands, WINDOW_SCOPE_KEY, WindowScope, type ScopeSession } from '../airkctl/features/windowScope';
 
 const namespace = 'ab'.repeat(16);
@@ -51,7 +52,7 @@ function unionSession() {
         events.push('createSet'); created.push([name, [...ids]]);
         if (ids.length === 1 && ids[0] === idx(6)) { holds[prj(9)] = [6]; } else { holds[prj(8)] = ids.map(id => parseInt(id.slice(4, 6), 16)); }
         revision++;
-        return { argv: ['library', 'set-create'], class: 'success', lines: [{ status: 'catalog_applied' }] };
+        return { argv: ['library', 'set-create'], class: 'success', steps: [{ status: 'catalog_applied' }] };
     } };
     return { fake, library, events, selects, created };
 }
@@ -111,16 +112,36 @@ test('U104 Save as index set creates one set from the checked indexes and the me
     await assert.rejects(without.saveIndexSet('X', { index_ids: [idx(1)] }), (error: any) => error.code === 'index_set_create_unavailable');
 });
 
-test('U104 library set-create runs the exact argv and keeps every printed line; a refusal keeps its code', async () => {
+test('U104 library set-create requests one JSON document and preserves its ordered steps', async () => {
     const calls: unknown[][] = [];
-    let answer: any = { exitCode: 0, class: 'success', stdout: '{"status":"catalog_preview"}\n{"status":"catalog_applied","revision":8}\n', stderr: '' };
+    const preview = { status: 'catalog_preview', preview: { catalog_revision: 7 }, preview_digest: 'a1'.repeat(32) };
+    const applied = { status: 'catalog_applied', receipt: { catalog_revision: 8 }, fenced_receipt: { proof: { bound: true } } };
+    const steps = [preview, applied];
+    let answer: InvokeResult = { exitCode: 0, class: 'success', stdout: JSON.stringify({ status: 'catalog_change', steps }, null, 2) + '\n', stderr: '' };
     const library = libraryCommands({ invoke: async (argv, options) => { calls.push([argv, options]); return answer; } });
     const outcome = await library.createSet('Index 6', [idx(6), idx(5)]);
-    assert.deepEqual(calls, [[['library', 'set-create', '--name', 'Index 6', '--index', idx(6), '--index', idx(5), '--yes'], { deadlineMs: 60000 }]]);
-    assert.deepEqual(outcome.lines, [{ status: 'catalog_preview' }, { status: 'catalog_applied', revision: 8 }]);
-    answer = { exitCode: 1, class: 'refused', stdout: '', stderr: '', error: { code: 'catalog_name_conflict', message: 'The name is used.' } };
-    await assert.rejects(library.createSet('Index 6', [idx(6)]), (error: any) => error.code === 'catalog_name_conflict' && /was not created: The name is used/.test(error.message)
-        && error.nativeResponse.class === 'refused');
+    assert.deepEqual(calls, [[['library', 'set-create', '--name', 'Index 6', '--index', idx(6), '--index', idx(5), '--yes', '--output', 'json'], { deadlineMs: 60000 }]]);
+    assert.equal(outcome.status, 'catalog_change');
+    assert.deepEqual(outcome.steps, steps);
+
+    const refusal = { status: 'failure', code: 'catalog_name_conflict' };
+    const partial = [preview, refusal];
+    answer = { exitCode: 1, class: 'refused', stdout: JSON.stringify({ status: 'catalog_change', steps: partial }), stderr: '',
+        error: { airkctl_error: 1, class: 'refused', code: 'catalog_name_conflict', message: 'The name is used.', retryable: false, native: refusal } };
+    await assert.rejects(library.createSet('Index 6', [idx(6)]), (error: any) => {
+        assert.equal(error.code, 'catalog_name_conflict');
+        assert.match(error.message, /was not created: The name is used/);
+        assert.equal(error.nativeResponse.class, 'refused');
+        assert.deepEqual(error.nativeResponse.steps, partial);
+        assert.deepEqual(error.nativeResponse.error, answer.error);
+        return true;
+    });
+
+    for (const stdout of [steps.map(step => JSON.stringify(step)).join('\n'), JSON.stringify({ status: 'catalog_change', steps: [null] })]) {
+        answer = { exitCode: 0, class: 'success', stdout, stderr: '' };
+        await assert.rejects(library.createSet('Index 6', [idx(6)]), (error: any) =>
+            error.code === 'index_set_create_failed' && error.nativeResponse.stdout === stdout);
+    }
 });
 
 test('U104 the automatic scope is marked automatic in the choices and the summary; applying it makes it the user choice', async () => {

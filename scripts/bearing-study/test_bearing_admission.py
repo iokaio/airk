@@ -73,13 +73,26 @@ class AdmissionTests(unittest.TestCase):
             root = Path(tmp)
             work = root / "work"
             work.mkdir()
-            result = {"page": {"items": [{"value": {
-                "index_id": "idx_test", "canonical_path": str(work), "enabled": True,
-            }}]}}
-            with patch.object(bearing_mcp.subprocess, "check_output", return_value=common.canonical_json(result)):
+            disabled = {"value": {"index_id": "idx_test", "canonical_path": str(root), "enabled": False}}
+            enabled = {"value": {"index_id": "idx_test", "canonical_path": str(work), "enabled": True}}
+            result = {"status": "catalog_list", "pages": [
+                {"status": "catalog_page", "page": {"items": [disabled]}},
+                {"status": "catalog_page", "page": {"items": [enabled]}},
+            ]}
+            with patch.object(bearing_mcp.subprocess, "check_output") as output:
+                output.return_value = common.canonical_json(result)
                 bearing_mcp.verify_sources(root / "airkctl", root, "idx_test", work)
+                self.assertEqual(output.call_args.args[0][-7:],
+                                 ["library", "list", "--kind", "sources", "--index", "idx_test", "--all"])
                 with self.assertRaises(common.HarnessError):
                     bearing_mcp.verify_sources(root / "airkctl", root, "idx_test", root)
+                disabled["value"]["enabled"] = True
+                output.return_value = common.canonical_json(result)
+                with self.assertRaises(common.HarnessError):
+                    bearing_mcp.verify_sources(root / "airkctl", root, "idx_test", work)
+                output.return_value = common.canonical_json(result["pages"][1])
+                with self.assertRaisesRegex(common.HarnessError, "all-pages catalog document"):
+                    bearing_mcp.verify_sources(root / "airkctl", root, "idx_test", work)
 
     def test_judge_packet_uses_frozen_task_and_ignores_transcript_and_arm(self):
         with tempfile.TemporaryDirectory() as tmp:
