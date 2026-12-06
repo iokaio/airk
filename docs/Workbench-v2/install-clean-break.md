@@ -1,5 +1,10 @@
 # Workbench v2 installation clean break
 
+**5 December 2026 update.** Verified current-format Windows installations
+upgrade or repair in place and keep their catalog and indexes. The rest of
+this page records the earlier clean-break design and its predecessor scope.
+[Current installer contract](../../installers/CONTRACT.md#workbench-installation-boundary)
+
 Phase 4 must close the predecessor-to-successor journey before Phase 5 freezes installer inputs. Phase 6 repeats it with the actual packages. A reinstall starts a new service installation with an empty catalog and no prior Workbench records or grants, even when the candidate bytes and locations match. Reopening VS Code or applying a compatible harness update against the same running v2 installation preserves that installation's records. This is the source inventory and proposed behavior at `13d2b2ca74d8f9998e9ce908d40547354e66a60c`. [Phase 4](implementation-plan.md#phase-4--complete-the-release-scope-and-retire-the-old-ui) · [Phase 6](implementation-plan.md#phase-6--install-qualify-and-hand-off) · [Decisions 11, 13 and 19](decisions.md)
 
 ## Implementation boundary

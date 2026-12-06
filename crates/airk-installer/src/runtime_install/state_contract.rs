@@ -21,7 +21,7 @@ struct Marker {
     namespace: Incarnation,
 }
 
-fn version(value: &str) -> Result<(u64, u64, u64)> {
+pub fn release_version(value: &str) -> Result<(u64, u64, u64)> {
     ensure!(
         value.split('.').all(|part| !part.is_empty()
             && part.bytes().all(|byte| byte.is_ascii_digit())
@@ -37,7 +37,7 @@ fn version(value: &str) -> Result<(u64, u64, u64)> {
 }
 
 pub(super) fn modern(value: &str) -> Result<bool> {
-    Ok(version(value)? >= version(BASELINE)?)
+    Ok(release_version(value)? >= release_version(BASELINE)?)
 }
 
 /// A flag that ends a registry busy wait when the request that started it is gone.
@@ -168,7 +168,7 @@ pub(super) fn candidate(root: &Path, identity: &str) -> Result<()> {
     if let Some(selected) = activation::selection(root)? {
         let (_, predecessor) = verify_runtime(root, &selected.active)?;
         ensure!(
-            version(&approved.version)? >= version(&predecessor.version)?,
+            release_version(&approved.version)? >= release_version(&predecessor.version)?,
             "clean_break_downgrade_refused: a newer installed runtime cannot be reset by an older candidate"
         );
     }

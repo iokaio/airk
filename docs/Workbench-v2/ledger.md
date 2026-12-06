@@ -2946,3 +2946,42 @@ reservation was 25 GiB above the 175 GiB floor. After the target writers
 exited, the audit covered 1,159 touched target entries and 264 direct output
 parents, with empty fixture scratch and 449,894,871,040 free bytes on C:.
 Copilot recheck and signed installer replay remain pending.
+
+## 5 December 2026 — Current-format Windows upgrade
+
+The 1.8.217 baseline at `073dad7d6` rejects both the GUI and silent install
+before placement when the current I4 pointer exists. The setup plan and
+prepare require the original uninstall. If removal retains nonempty roots,
+fresh Install refuses those roots. A fresh install after purge creates an
+empty catalog. The user directed subsequent compatible Windows builds to
+retain the populated installation. [Setup contract](../../crates/airk-service/src/setup_role/CONTRACT.md#current-format-windows-replacement)
+
+The candidate admits a verified `airk-install-record/2` Inno upgrade or same
+release repair at the original roots. It verifies state before and after the
+service drain, preserves the install ID and rejects downgrades. The native
+fixture advanced from 1.8.217 to 1.8.218 with the same catalog namespace and
+revision, index file bytes and lexical results. [Installed suite section 10](../testing/integrated-suite.md#10-in-place-upgrade)
+
+Windows execution verified `TYAI\tdotn`, interactive SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The warm
+`temp/health-inno-layout/target` used incremental compilation and a 64 GiB
+reservation against a 175 GiB floor. C: had 457,423,941,632 bytes free before
+Clippy and 451,197,456,384 after Nextest. Both runs retained the timing report
+and audited their updated outputs. Scratch was empty after the native test
+processes exited. Exact commands and observations are in the private
+`temp/inplace-upgrade` receipts.
+
+- Scoped Clippy stopped after 91.356 seconds at an obsolete caller name in
+  the shared version parser. The caller was corrected before the native test
+  batch. The requested single Clippy invocation leaves a final Clippy pass
+  pending.
+- The CI-profile Nextest batch passed all 135 selected cases, with 2,261
+  skipped. It took 182.499 seconds including compilation. The audit checked
+  5,466 touched outputs.
+- All 15 installer source checks passed. Section 10's dry run emitted the
+  fixture-only silent command and both before/after comparisons. Repository
+  checks, whitespace checks and AGENTS/CLAUDE equality passed.
+
+Security review and a signed-candidate execution of section 10 on a
+disposable populated installation remain pending. No paid model calls or
+live installation changes ran in this worker.

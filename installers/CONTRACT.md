@@ -41,7 +41,7 @@ payload, location, upgrade, and recovery checks still apply.
 
 From 1.9.0, portable recovery is `airk service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
 
-All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Windows and Linux retain user-level login startup defaults, which do not request OS consent. Optional native startup support is not inferred from a placed app bundle.
+All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Fresh Windows and Linux installs keep their user-level login startup defaults without requesting OS consent. Optional native startup support is not inferred from a placed app bundle.
 
 ## Workbench installation boundary
 
@@ -49,9 +49,28 @@ Windows Setup returns `predecessor_uninstall_required` for a live Inno schema-1 
 
 After a verified schema-1 uninstall settles, Setup can reset its remaining owned roots. The wizard discloses the version and cleanup scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1` and returns `predecessor_acknowledgement_required` without consent. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Unknown or malformed ownership records require the original uninstaller or support.
 
-This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles. Fresh setup requires empty locations and permits the original private setup receipts in the state root.
+This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles.
 
-Fresh setup publishes its own install ID. The service starts with empty catalog Genesis and waits for explicit indexing. Wrapper finalization leaves agent reconnection to the user once an index exists. [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
+Both Windows installer modes use the native plan to select upgrade, repair
+or fresh install. A verified current-format Inno installation upgrades in
+place when the candidate is newer. Running the same release repairs the
+installation in place. Native setup refuses a downgrade, incompatible saved
+state or placement at different locations. Inno checks that its uninstall
+registration points to the reviewed program folder.
+
+Upgrade and repair keep the existing program location, data, state, cache,
+logs and user integration settings. Setup drains the service under the
+replacement notice, verifies the placed pair and starts it again. Run
+`/VERYSILENT` without `/ACKNOWLEDGE-RESET` for a headless upgrade that keeps the
+indexes. The GUI shows the same plan on its review page.
+
+Fresh setup requires empty locations apart from the original private setup
+receipts in the state root. Any original uninstall registration must clear
+before placement. A keep-data uninstall leaves retained roots for review.
+Fresh setup publishes a new install ID and starts the service with an empty
+catalog Genesis. The service waits for explicit indexing, and the user
+reconnects agents once an index exists.
+[Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery
 

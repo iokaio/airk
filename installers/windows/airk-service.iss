@@ -132,6 +132,7 @@ var
   PlanProgressPage: TOutputMarqueeProgressWizardPage;
   NeedsAcknowledgement: Boolean;
   PredecessorResetToken: String;
+  PlacementKind: String;
   SetupOperation: String;
   PrivateFolder: String;
   ProjectionOperation: String;
@@ -378,7 +379,7 @@ begin
     RaiseException('AIRK could not create its setup operation folder ' + Folder);
   Created := UnixMillis;
   AliasPathOption := '';
-  if (Kind = 'install') and SkipPathAliasCheck then
+  if ((Kind = 'install') or (Kind = 'upgrade') or (Kind = 'repair')) and SkipPathAliasCheck then
     AliasPathOption := ',"skip_path_alias_check":true';
   Text := '{"schema":"airk-setup-operation/1","operation_id":"' + Id + '"' +
     ',"kind":"' + Kind + '"' +
@@ -495,6 +496,19 @@ begin
   Result := RegKeyExists(HKCU, AppKey);
 end;
 
+function PlacementRegistrationAllowed: Boolean;
+var
+  RegisteredProgram: String;
+begin
+  if PlacementKind = 'install' then begin
+    Result := not OriginalUninstallRegistrationPresent;
+    Exit;
+  end;
+  Result := RegQueryStringValue(HKCU, AppKey, 'Inno Setup: App Path', RegisteredProgram) and
+    (CompareText(RemoveBackslashUnlessRoot(RegisteredProgram),
+      RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0);
+end;
+
 { The U13 disclosure: run setup --plan and load what it found. Returns False
   when the chosen locations cannot be used. }
 function LoadPlan(var Text: String): Boolean;
@@ -510,8 +524,22 @@ begin
   PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
   NeedsAcknowledgement := (PredecessorResetToken <> '') or (Pos('"removed":true', Json) > 0);
   Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
-  if Result and (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin
-    Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+  PlacementKind := 'install';
+  if not Result then Exit;
+  { A supported placement kind comes from the native plan, never from a flag.
+    A fresh install plan has kind install even when it contains predecessor plans. }
+  if Pos('"kind":"install"', Json) = 0 then begin
+    if Pos('"kind":"upgrade"', Json) > 0 then PlacementKind := 'upgrade'
+    else if Pos('"kind":"repair"', Json) > 0 then PlacementKind := 'repair'
+    else RaiseException('Invalid AIRK setup placement kind.');
+  end;
+  if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then
+    RaiseException('A predecessor reset requires a fresh install plan.');
+  if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin
+    if PlacementKind = 'install' then
+      Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.'
+    else
+      Text := Text + #13#10 + 'The Windows uninstall registration does not match this setup plan. Finish any original removal or recover the registered installation, then retry.';
     Result := False;
   end;
 end;
@@ -827,7 +855,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((WizardSilent or SkipPathAliasCheck) and (PageID = AliasPage.ID)) or
+  Result := ((WizardSilent or SkipPathAliasCheck or (PlacementKind <> 'install')) and (PageID = AliasPage.ID)) or
     ((RecoveryOperation <> '') and
      ((PageID = wpSelectDir) or (PageID = DataPage.ID) or (PageID = AliasPage.ID) or (PageID = DisclosurePage.ID)));
 end;
@@ -945,6 +973,7 @@ begin
     DisclosurePage.SurfaceWidth, ScaleY(24));
   AcknowledgeBox.OnClick := @AcknowledgeClicked;
 
+  PlacementKind := 'install';
   PlanProgressPage := CreateOutputMarqueeProgressPage('Checking AIRK data locations',
     'Setup is checking the chosen folders and looking for earlier AIRK installations.');
   LoadRecovery;
@@ -1035,6 +1064,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Text, AliasArguments: String;
+  FreshInstall: Boolean;
 begin
   Result := '';
   try
@@ -1057,13 +1087,17 @@ begin
       if WizardSilent then Result := Text + #13#10 + Result;
       Exit;
     end;
-    if (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin
-      Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+    FreshInstall := PlacementKind = 'install';
+    if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed then begin
+      if FreshInstall then
+        Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.'
+      else
+        Result := 'The Windows uninstall registration does not match this setup plan.';
       Exit;
     end;
-    SetupOperation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
-      Acknowledged, True, True);
-    if PredecessorResetToken <> '' then begin
+    SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',
+      FreshInstall and Acknowledged, FreshInstall, True);
+    if FreshInstall and (PredecessorResetToken <> '') then begin
       if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
         Utf8Encode(PredecessorResetToken), False) then
         RaiseException('AIRK could not retain the disclosed predecessor identity.');
@@ -1079,7 +1113,8 @@ begin
       Exit;
     end;
     { Retirement and the drain run before any file is replaced (section 9.6). }
-    AliasArguments := AliasFlags;
+    AliasArguments := '';
+    if FreshInstall then AliasArguments := AliasFlags;
     if AliasArguments <> '' then AliasArguments := ' ' + AliasArguments;
     if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + AliasArguments) <> 0 then
       Result := SetupFailure(SetupOperation);

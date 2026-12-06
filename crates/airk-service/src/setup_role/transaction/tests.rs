@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use airk_core::{
-    identity::framed_digest,
+    identity::{Sha256Digest, framed_digest},
     install_record::{
         IndexDeletion, InstallRecord, Installer, OperationKind, SETUP_RECEIPT_SCHEMA, SetupPhase,
         SetupStep,
     },
 };
 use serde_json::{Value, json};
+use std::fs;
 
 struct Fixture {
     _owner: tempfile::TempDir,
@@ -1506,5 +1507,262 @@ fn predecessor_reset_does_not_select_schema_two_even_with_consent() -> Result<()
     assert_eq!(std::fs::read(&f.pointer)?, pointer_bytes);
     assert_eq!(std::fs::read(record_path)?, record_bytes);
     assert_eq!(std::fs::read(index)?, b"current-format index");
+    Ok(())
+}
+
+struct MetadataReadiness;
+impl airk_store::service::registry::catalog::genesis::activation::AuthorityV1ReadinessProducer
+    for MetadataReadiness
+{
+    fn required_predecessor_identities(&self) -> Result<Vec<Sha256Digest>> {
+        Ok(Vec::new())
+    }
+
+    fn qualify(
+        &self,
+        expected: &airk_store::service::registry::catalog::genesis::activation::AuthorityV1CandidateObservation,
+    ) -> Result<
+        airk_store::service::registry::catalog::genesis::activation::AuthorityV1NativeQualification,
+    > {
+        Ok(airk_store::service::registry::catalog::genesis::activation::AuthorityV1NativeQualification {
+            candidate: expected.clone(),
+            predecessor_refusals: Vec::new(),
+        })
+    }
+}
+
+fn set_versions(f: &mut Fixture, old: &str, new: &str) -> Result<()> {
+    for (image, version) in [(&mut f.original, old), (&mut f.candidate, new)] {
+        image.record.version = version.into();
+        image.pointer.version = version.into();
+        image.pointer.record_sha256 = files::digest_bytes(&canonical(&image.record));
+        image.validate().map_err(refusal)?;
+    }
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    write(
+        &Path::new(&f.original.record.locations.program).join(RECORD_FILE),
+        &canonical(&f.original.record),
+    )
+}
+
+#[test]
+fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<()> {
+    use airk_core::{extraction::IndexDetail, service::ProjectRegistration};
+    use airk_store::{
+        current::{CurrentScope, collection::CollectionConfiguration, plain},
+        index::{
+            Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, IndexWriter, LexicalQuery,
+        },
+        service::{
+            ServiceLease,
+            collection::Collection,
+            registry::{ServiceRegistry, catalog::genesis::CatalogGenesis},
+        },
+    };
+
+    let mut fixture = fixture(false)?;
+    set_versions(&mut fixture, "1.8.217", "1.8.218")?;
+    let locations = &fixture.original.record.locations;
+    let control = Path::new(&locations.state);
+    let source = fixture._owner.path().join("source");
+    airk_ipc::endpoint::prepare_root(&source)?;
+    let slot = Incarnation::from_bytes([0x62; 16]);
+    let mut genesis = CatalogGenesis::begin(
+        ServiceLease::acquire(control)?,
+        Sha256Digest::from_bytes([0x63; 32]),
+        Incarnation::from_bytes([0x64; 16]),
+    )?;
+    genesis.backup()?;
+    genesis.migrate()?;
+    genesis.promote_authority_v1()?;
+    genesis
+        .record_authority_v1_readiness(Incarnation::from_bytes([0x65; 16]), &MetadataReadiness)?;
+    genesis.settle_authority_v1()?;
+    drop(genesis);
+
+    let project = ProjectRegistration::new(
+        source.canonicalize()?.to_string_lossy().into_owned(),
+        Path::new(&locations.data)
+            .canonicalize()?
+            .to_string_lossy()
+            .into_owned(),
+        "munarium".into(),
+    )?;
+    let registry_path = control.join("service-1.4.sqlite3");
+    let catalog = ServiceRegistry::open_saved(control)?
+        .catalog_state()?
+        .context("fixture catalog")?;
+    {
+        // Seed one legacy-backed registration into the real activated schema.
+        // The fixture bypasses catalog setup jobs and model provisioning.
+        let db = rusqlite::Connection::open(&registry_path)?;
+        db.execute(
+            "INSERT INTO projects(binding,payload,epoch,paused,registered) VALUES(?1,?2,1,0,1)",
+            rusqlite::params![project.binding.to_string(), serde_json::to_vec(&project)?],
+        )?;
+    }
+    let collection = Collection::initialize(
+        Path::new(&project.data_root),
+        &project.root,
+        &project.collection,
+        slot,
+    )?;
+    let store = collection.selected_store()?;
+    let scope = CurrentScope {
+        root: project.root,
+        collection: project.collection,
+        incarnation: slot,
+    };
+    let entry = "replace_me_only_in_program";
+    let configuration = CollectionConfiguration {
+        retained_profile: None,
+        source_policy_digest: None,
+        roots: Default::default(),
+        extractor_version: "fixture/1".into(),
+        extraction_policy_digest: files::digest_bytes(b"policy"),
+        index_detail: IndexDetail::Balanced,
+        vector_selection: Default::default(),
+        model: None,
+    };
+    {
+        let lock = store.lock()?;
+        store.plain_create(&lock, &scope, &configuration)?;
+        IndexWriter::open(store.directory())?.apply(Batch {
+            files: vec![FileChange::Upsert(Box::new(FileEntry {
+                path: "test.txt".into(),
+                source_hash: files::digest_bytes(entry.as_bytes()),
+                language: "text".into(),
+                record: b"fixture record".to_vec(),
+                metadata: b"fixture metadata".to_vec(),
+                stat: None,
+                payload: EncodedPayload::encode(entry.as_bytes())?,
+                chunks: vec![ChunkEntry {
+                    stable_id: files::digest_bytes(b"fixture chunk"),
+                    citation: b"test.txt:1".to_vec(),
+                    terms: "upgradefixture".into(),
+                }],
+                selectors: vec![],
+                handles: vec![],
+                vector_pending: false,
+            }))],
+            meta: vec![(
+                plain::LEXICAL_COMMIT_KEY.into(),
+                plain::lexical_commit(&scope, 1).as_bytes().to_vec(),
+            )],
+            ..Batch::default()
+        })?;
+    }
+
+    let files = [
+        (
+            Path::new(&locations.data).join("retained-data"),
+            b"index data".as_slice(),
+        ),
+        (control.join("retained-settings"), b"settings"),
+        (control.join("retained-workbench"), b"Workbench record"),
+        (Path::new(&locations.cache).join("retained-cache"), b"cache"),
+        (Path::new(&locations.logs).join("retained-logs"), b"logs"),
+    ];
+    for (path, contents) in &files {
+        write(path, contents)?;
+    }
+    let search = || {
+        let read = store.plain_read()?;
+        Ok::<_, anyhow::Error>((
+            read.sequence(),
+            read.reader().lexical(&LexicalQuery {
+                terms: vec!["upgradefixture".into()],
+                path_prefix: None,
+                paths: None,
+                limit: 8,
+                ranked: true,
+            })?,
+        ))
+    };
+    let baseline = search()?;
+    assert_eq!(baseline.1.0[0].path, "test.txt");
+    let index_path = store.directory().join(airk_store::index::DATABASE_FILE);
+    let saved_index = fs::read(&index_path)?;
+    let saved_catalog = fs::read(&registry_path)?;
+
+    fixture.operation.options.delete_indexes = IndexDeletion::Keep;
+    fixture.operation.kind = super::super::in_place::replacement_kind(
+        &fixture.original.record,
+        &fixture.operation,
+        &fixture.candidate.record.version,
+    )?;
+    assert_eq!(fixture.operation.kind, OperationKind::Upgrade);
+    super::super::in_place::verify_state(control)?;
+    let mut owner = admit(&fixture, false)?;
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    // Simulate the signed wrapper's completed placement. Native owner,
+    // canonical publication and persisted-format readers are real here.
+    let program = Path::new(&locations.program);
+    let program_file = program.join("fixture-program");
+    write(&program_file, b"version 1.8.217")?;
+    write(&program_file, b"version 1.8.218")?;
+    owner.revalidate()?;
+    let program_root = owner.pinned_root("program")?.context("program root")?;
+    files::write_record(&program_root, &fixture.candidate.record)?;
+    files::write_pointer(owner.authority(), &fixture.candidate.pointer)?;
+    owner.advance(Stage::PairPublished)?;
+    let installed = owner
+        .existing(&fixture.pointer)?
+        .context("published candidate")?;
+    assert_eq!(installed.record.version, "1.8.218");
+    assert_eq!(
+        installed.record.install_id,
+        fixture.original.record.install_id
+    );
+    assert_eq!(fs::read(program_file)?, b"version 1.8.218");
+
+    super::super::in_place::verify_state(control)?;
+    let after = ServiceRegistry::open_saved(control)?
+        .catalog_state()?
+        .context("retained catalog")?;
+    assert_eq!(
+        (after.namespace, after.revision),
+        (catalog.namespace, catalog.revision)
+    );
+    assert_eq!(search()?, baseline);
+    assert_eq!(fs::read(&index_path)?, saved_index);
+    assert_eq!(fs::read(&registry_path)?, saved_catalog);
+    for (path, contents) in files {
+        assert_eq!(fs::read(path)?, contents);
+    }
+
+    let invalid_format = rusqlite::Connection::open(&index_path)?;
+    invalid_format.pragma_update(None, "user_version", 32767)?;
+    drop(invalid_format);
+    let error = super::super::in_place::verify_state(control).unwrap_err();
+    assert!(format!("{error:#}").contains("in_place_state_incompatible"));
+    Ok(())
+}
+
+#[test]
+fn in_place_repair_and_downgrade_follow_the_installed_release() -> Result<()> {
+    let mut f = fixture(false)?;
+    set_versions(&mut f, "1.8.217", "1.8.217")?;
+    f.operation.options.delete_indexes = IndexDeletion::Keep;
+    let kind = |candidate| {
+        super::super::in_place::replacement_kind(&f.original.record, &f.operation, candidate)
+    };
+    assert_eq!(kind("1.8.217")?, OperationKind::Repair);
+    assert_eq!(kind("1.9.0")?, OperationKind::Upgrade);
+    assert!(
+        kind("1.8.216")
+            .unwrap_err()
+            .to_string()
+            .starts_with("in_place_downgrade_refused:")
+    );
+    let mut incompatible = f.original.record;
+    incompatible.contracts.state = "airk-state/2".into();
+    assert!(
+        super::super::in_place::replacement_kind(&incompatible, &f.operation, "1.9.0")
+            .unwrap_err()
+            .to_string()
+            .starts_with("in_place_state_incompatible:")
+    );
     Ok(())
 }

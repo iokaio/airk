@@ -68,7 +68,11 @@ A saved open scopes validation only. Multi-statement readers use
 `with_saved_before` so the scope extends through status stamps and project
 lookup, HTTP catalog readiness and pending fences, and grant catalog details.
 The checkpoint capture retains its five-second scope through transaction
-commit. HTTP and request-context status and grant waiters signal the same flag
+commit. In-place setup uses the same bounded, pinned publication readers to
+check the activated catalog and retained index formats. The check reads
+metadata without capturing history, provisioning storage, or opening source
+files. Active backing storage with an obsolete or unavailable publication
+refuses placement. HTTP and request-context status and grant waiters signal the same flag
 on cancellation, deadline expiry or drop.
 Before, every statement got a fixed two-second wait even with time left, and a
 loaded machine could fail a client request with SQLite code 5 before it was

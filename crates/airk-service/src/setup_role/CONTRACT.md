@@ -170,16 +170,37 @@ that original completed placing operation when this evidence exists. An
 installation predating these private records has no invented history proof;
 the surviving legacy ownership boundary must be qualified separately.
 
-Candidate build preflight runs before drain or placement. Fresh Workbench
-setup requires settled removal of any installed I4 predecessor. The plan
-discloses the installed version and exact locations. Each new placing
-operation derives a new installation ID from the operation ID.
-A new installation starts after the original owned removal settles and its
-selected roots are empty. A private state root with only setup receipts is
-admissible. Install leaves unproved nonempty folders in place.
-A replay of the exact already-admitted placing operation follows its original
-custody. The inventory version must equal the setup executable's build before
-effects.
+Candidate build preflight runs before drain or placement. A fresh installation
+derives its install ID from the operation ID and requires empty selected roots.
+The state root may contain setup receipts. An admitted placing operation
+resumes under its original custody and exact inventory. The inventory version
+must equal the setup executable's build.
+
+### Current-format Windows replacement
+
+A Windows Inno plan classifies a verified `airk-install-record/2` at the same
+five locations as `upgrade` for a newer release or `repair` for the installed
+release. It refuses an older candidate, a change of roots, or a reset request.
+The existing installation must have a verified pair, finalized Inno custody
+and a completed payload inventory. Existing candidate destinations must be
+regular private files that match the original approved inventory.
+
+Native setup checks the recorded `airk-state/1`, saved registry and catalog
+capabilities, and retained index formats using the store's read-only
+publication readers. It repeats the state check after the drain, before
+allowing file placement. Failures name the incompatible or unverifiable state.
+Once admitted, the transaction binds the exact original pair and all five
+root identities. Upgrade and repair publish the new pair under the original
+install ID and keep the data, state, cache, logs, catalog, indexes, Workbench
+records, settings and login registration. They do not retire earlier installs
+or require reset acknowledgement.
+
+Setup announces replacement before draining the old service. VS Code releases
+its session and verifies the pair again after the notice clears. HTTP MCP
+connections close with the old service. Clients open a new session against
+the restarted service endpoint. If a local process still holds an installed executable, setup asks
+the user to close it before retrying. The wrapper uses the original operation
+for verified placement, publication, service startup and recovery.
 
 Native program cleanup uses the original opened program object and nofollow
 ancestors, retaining changed/aliased payload files. Windows opens each file

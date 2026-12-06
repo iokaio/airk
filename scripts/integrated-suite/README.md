@@ -91,6 +91,25 @@ Run section 9 last. The default performs the CLI and silent Inno consent refusal
 
 Use one invocation per live journey. The second form captures refusals first, then passes `/ACKNOWLEDGE-RESET=1` to the verified registered uninstaller, checks removal and source hashes, and reinstalls and reindexes. With `-Interactive`, confirm removal in the GUI and keep the prefilled locations on reinstall. Keep screenshots, installation receipts and the uninstall log in the run's receipt directory.
 
+## In-place upgrade
+
+Run section 10 in a disposable Windows installation where the same user's
+active Inno registration and native install pointer already name the fixture.
+The fixture must use a separate root under LocalAppData and contain a ready
+munarium index built by 1.8.217. Freeze the source checkout and use the newer
+signed installer and its SHA-256 from the reviewed build receipt.
+
+```powershell
+.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 10 `
+    -UpgradeFixtureRoot $fixtureRoot -UpgradeVersion 1.8.218 `
+    -InstallerPath $newInstaller -InstallerSha256 $newSha256
+```
+
+The runner captures the installed pair, locations, library and munarium
+readiness before setup. It installs headless using those same locations and
+compares the full library and ordered search result afterward. The receipt
+keeps the raw outputs and setup log. See [section 10](../../docs/testing/integrated-suite.md#10-in-place-upgrade).
+
 ## Receipts
 
 `-ReceiptDir` defaults to a new timestamped folder below `temp/integrated-suite/`. The optional override must also name a fresh directory below that root. Each executed CLI check writes its argv, working directory, exit code, elapsed milliseconds, verdict and reason, plus separate UTF-8 stdout and stderr. The summaries are `summary.json` and `summary.md`. A failed assertion exits nonzero. The two-hour index observation budget and 15-second interval can be selected with `-ReadinessSeconds` and `-PollSeconds`. The readiness receipt measures elapsed time from before the setup draft on a fresh index. A resumed run records how long it took to observe readiness, with the original build timings left unset. The runner polls successful readiness observations and stops after a failed sample.

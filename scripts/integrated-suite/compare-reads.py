@@ -177,7 +177,12 @@ if __name__ == "__main__":
             check_text(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
+    elif mode == "same" and len(paths) == 2:
+        before, after = (parity_envelope(load(path)) for path in paths)
+        if before != after:
+            raise ValueError("Complete result changed across upgrade after timing normalization.")
+        print("Complete results match across upgrade.")
     elif mode == "parity" and len(paths) == 4:
         check_parity(paths)
     else:
-        raise SystemExit("Expected text TEXT JSON or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER or parity CONTROL HEALTH CLI ADMIN.")

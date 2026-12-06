@@ -119,7 +119,7 @@ Run these in an isolated profile created with `--user-data-dir` and `--extension
 
 ## 9. Uninstall and reinstall
 
-Run these last and capture the index and record state before removal. Inno
+Run removal after the non-removal checks for this installation. Capture the index and record state before removal. Inno
 installs require consent to purge. The keep-data choice applies to portable
 installs.
 
@@ -130,7 +130,20 @@ installs.
 | 9.3 | With the destructive switch, add `/ACKNOWLEDGE-RESET=1` to the silent Inno command or confirm purge in the GUI. Capture the data, state, cache and log locations and a source census before removal. | AIRK's own data, state, cache, logs, program, installation pointer and registration are removed. The same source paths and hashes remain, and AIRK is absent from a refreshed PATH. |
 | 9.4 | Install the same signed 1.8.217 artifact for continued use and index munarium again. | A clean installation with an empty successor catalog before indexing, verified service health and a ready index. |
 
-## 10. Reporting
+## 10. In-place upgrade
+
+Use a disposable Windows installation with the verified 1.8.217 Inno pair
+and a ready munarium index. Run this section on its own with the signed newer
+installer and build-receipt digest. Supply the fixture root and candidate
+version to the [runner](../../scripts/integrated-suite/README.md#in-place-upgrade).
+
+| # | Test | Pass condition |
+| --- | --- | --- |
+| 10.1 | Capture the installed identity, health, five locations, index library, munarium readiness and the lexical search for `pin_matrix_root`. | The fixture has the exact 1.8.217 pair and a ready, searchable munarium publication. |
+| 10.2 | Run the new installer headless with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, the fixture locations and a private log. Omit reset acknowledgement. | Native setup completes and starts the newer verified pair with the original install ID and paths. |
+| 10.3 | Read the library, munarium readiness and the same search again. | Munarium is still ready with the same file count. The library and search match the saved results, including catalog revision, result order, publication and citations, after timing normalization. |
+
+## 11. Reporting
 
 - Ledger entry: version and installer digest, the verified identity, start and end free space, a table of every test with its result and elapsed time, and links to the receipts and screenshots.
 - Each new failure gets an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason.

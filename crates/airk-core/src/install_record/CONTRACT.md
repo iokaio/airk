@@ -148,6 +148,10 @@ has a 256 KiB raw-byte bound before parsing.
   install ID. A fresh or moved installation retains the existing writer's
   derivation: the first 16 bytes of `framed_digest(b"airk/install-id/1",
   &[operation_id.as_bytes()])`. The operation ID itself is not the install ID.
+- Current-format Windows upgrade and repair use the existing placing kinds,
+  prior-pair binding and identical selected roots. The setup adapter checks
+  the version order and state formats before placement. The published record
+  keeps the previous install ID and identifies the new operation and payload.
 - Under the installation lock, only exact prior pointer/prior record,
   prior pointer/candidate record, or candidate pointer/candidate record bytes
   classify as the three possible publication positions. A fresh installation

@@ -72,7 +72,7 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("Use /SKIPPATHALIASCHECK by itself", wizard)
 
         writer = text[text.index("function WriteOperation"):text.index("function ReadText")]
-        self.assertIn("if (Kind = 'install') and SkipPathAliasCheck then", writer)
+        self.assertIn("if ((Kind = 'install') or (Kind = 'upgrade') or (Kind = 'repair')) and SkipPathAliasCheck then", writer)
         self.assertIn('AliasPathOption := \',"skip_path_alias_check":true\';', writer)
         self.assertRegex(writer, r'delete_indexes[^\n]+DeleteIndexes[^\n]+AliasPathOption')
         self.assertIn("SaveStringToFile(Result, Utf8Encode(Text), False)", writer)
@@ -81,7 +81,7 @@ class ServiceInstallerSource(unittest.TestCase):
         flags = text[text.index("function AliasFlags"):text.index("function ProbeAlias")]
         self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
         self.assertIn("Result := '';\n    Exit;", flags)
-        self.assertIn("(WizardSilent or SkipPathAliasCheck) and (PageID = AliasPage.ID)", text)
+        self.assertIn("(WizardSilent or SkipPathAliasCheck or (PlacementKind <> 'install')) and (PageID = AliasPage.ID)", text)
         self.assertLess(text.index("if SkipPathAliasCheck or (Trim"),
                         text.index("Text := ProbeAlias(AliasFlags);"))
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
@@ -118,14 +118,22 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
-        self.assertIn("if Result and (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin", text)
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertIn("if (PredecessorResetToken <> '') and (PlacementKind <> 'install') then", plan)
+        self.assertIn("if (PredecessorResetToken = '') and not PlacementRegistrationAllowed then begin", plan)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        ordinary = prepare.index("if (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent")
+        ordinary = prepare.index("if not (FreshInstall and (PredecessorResetToken <> '')) and not PlacementRegistrationAllowed")
         reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
-        self.assertLess(ordinary, prepare.index("WriteOperation('install'"))
+        self.assertLess(ordinary, prepare.index("WriteOperation(PlacementKind"))
         self.assertLess(prepare.index("'--retire-predecessor'"), reset)
         self.assertLess(reset, prepare.index("'--prepare' + AliasArguments"))
+        start = text.index("function PlacementRegistrationAllowed")
+        registration = text[start:text.index("\nend;", start)]
+        self.assertIn("if PlacementKind = 'install' then begin", registration)
+        self.assertIn("Result := not OriginalUninstallRegistrationPresent;", registration)
+        self.assertIn("'Inno Setup: App Path', RegisteredProgram", registration)
+        self.assertIn("ExpandConstant('{app}')", registration)
 
     def test_predecessor_reset_discloses_gui_choice_and_requires_exact_silent_consent(self):
         text = SCRIPT.read_text(encoding="utf-8")
@@ -146,7 +154,8 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(prepare.index("if not LoadPlan(Text)"), consent)
         self.assertLess(consent, retirement)
         self.assertIn("predecessor_acknowledgement_required:", prepare)
-        self.assertIn("Acknowledged, True, True", prepare)
+        self.assertIn("FreshInstall and Acknowledged, FreshInstall, True", prepare)
+        self.assertIn("if FreshInstall and (PredecessorResetToken <> '') then begin", prepare)
         self.assertLess(retirement, prepare.index("AcquireWrapperLease", retirement))
         self.assertLess(retirement, prepare.index("'--prepare' + AliasArguments"))
         self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
@@ -161,6 +170,20 @@ class ServiceInstallerSource(unittest.TestCase):
         silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(silent.index("if not LoadPlan(Text)"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
         self.assertRegex(silent, r"except\s+Result := GetExceptionMessage;")
+
+    def test_silent_upgrade_and_repair_use_the_native_plan_with_keep(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("{ ---------- User PATH")]
+        for kind in ("upgrade", "repair"):
+            self.assertIn(f"""Pos('"kind":"{kind}"', Json) > 0 then PlacementKind := '{kind}'""", plan)
+        self.assertLess(plan.index("if not Result then Exit"), plan.index("PlacementKind := 'upgrade'"))
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(prepare.index("if not LoadPlan(Text)"), prepare.index("WriteOperation(PlacementKind"))
+        self.assertIn("if NeedsAcknowledgement and not Acknowledged then", prepare)
+        self.assertIn("SetupOperation := WriteOperation(PlacementKind, InstallLocations, '{#AirkInventorySHA}', 'keep',\n"
+                      "      FreshInstall and Acknowledged, FreshInstall, True);", prepare)
+        self.assertLess(prepare.index("AcquireWrapperLease", prepare.index("WriteOperation(PlacementKind")),
+                        prepare.index("SetupOperation, '--prepare' + AliasArguments"))
 
     def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
         text = SCRIPT.read_text(encoding="utf-8")

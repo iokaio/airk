@@ -395,9 +395,18 @@ fn snapshot_with_publications(
     capture_jobs(&registry, &mut result)?;
     capture_requests(connection, &mut result)?;
     capture_other_work(connection, &mut result)?;
-    capture_indexes(connection, &mut result)?;
+    if table(&result, "index_definitions") {
+        result.indexes = capture_indexes(connection, &result.project_bindings)?;
+    }
     if publications {
-        capture_publications(&registry, &mut result, until)?;
+        result.publications = capture_publications(
+            &registry,
+            &result.project_bindings,
+            &result.indexes,
+            table(&result, "service_setup_pending"),
+            until,
+            false,
+        )?;
     }
     super::scope::scope_remaining(Some(until))
         .map_err(|_| CheckpointLimit("observation deadline"))?;
@@ -406,17 +415,78 @@ fn snapshot_with_publications(
     Ok(result)
 }
 
-fn capture_indexes(connection: &Connection, snapshot: &mut CheckpointSnapshot) -> Result<()> {
-    if !table(snapshot, "index_definitions") {
+/// Check installed collection formats with the same pinned, read-only readers
+/// used for checkpoint publications, without capturing history or opening source.
+pub fn verify_retained_publication_formats(control: &Path) -> Result<()> {
+    if !control.join("service-1.4.sqlite3").try_exists()? {
+        ensure!(
+            !control.join("index-catalog-genesis.json").try_exists()?,
+            "retained catalog registry is missing"
+        );
         return Ok(());
     }
+    let until = super::scope::scope_now() + Duration::from_secs(5);
+    ServiceRegistry::with_saved_before(control, Some(until), None, |registry| {
+        let tx = registry.connection.unchecked_transaction()?;
+        ensure!(
+            registry
+                .catalog_state()?
+                .is_some_and(|state| state.activated),
+            "the existing registry has no activated index catalog"
+        );
+        let has_table = |name: &str| {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+                [name],
+                |row| row.get::<_, bool>(0),
+            )
+        };
+        let bindings = registry.bindings()?;
+        let indexes = if has_table("index_definitions")? {
+            capture_indexes(&tx, &bindings)?
+        } else {
+            Vec::new()
+        };
+        let publications = capture_publications(
+            registry,
+            &bindings,
+            &indexes,
+            has_table("service_setup_pending")?,
+            until,
+            true,
+        )?;
+        for publication in publications {
+            let active = publication.registered
+                || indexes
+                    .iter()
+                    .any(|index| index.binding == publication.binding && !index.retired);
+            ensure!(
+                !active
+                    || !matches!(
+                        publication.publication,
+                        PublicationState::UnavailableStorage | PublicationState::Legacy { .. }
+                    ),
+                "retained index storage is unavailable or uses an obsolete format for {}",
+                publication.binding
+            );
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+fn capture_indexes(
+    connection: &Connection,
+    bindings: &[airk_core::service::ProjectBinding],
+) -> Result<Vec<CatalogIndexCheckpoint>> {
+    let mut indexes = Vec::new();
     let mut statement = connection.prepare(
         "SELECT id,legacy_binding,tombstone,source_import_state FROM index_definitions ORDER BY id",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         ensure!(
-            snapshot.indexes.len() < airk_core::index_catalog::MAX_DEFINITIONS,
+            indexes.len() < airk_core::index_catalog::MAX_DEFINITIONS,
             CheckpointLimit("catalog index count")
         );
         let index = CatalogIndexCheckpoint {
@@ -426,20 +496,24 @@ fn capture_indexes(connection: &Connection, snapshot: &mut CheckpointSnapshot) -
             source_import_state: row.get(3)?,
         };
         ensure!(
-            snapshot.project_bindings.contains(&index.binding),
+            bindings.contains(&index.binding),
             "checkpoint catalog index retained backing is missing"
         );
-        snapshot.indexes.push(index);
+        indexes.push(index);
     }
-    Ok(())
+    Ok(indexes)
 }
 
 fn capture_publications(
     registry: &ServiceRegistry,
-    snapshot: &mut CheckpointSnapshot,
+    bindings: &[airk_core::service::ProjectBinding],
+    indexes: &[CatalogIndexCheckpoint],
+    has_setup_pending: bool,
     until: Instant,
-) -> Result<()> {
-    for binding in &snapshot.project_bindings {
+    verify_current: bool,
+) -> Result<Vec<PublicationCheckpoint>> {
+    let mut publications = Vec::new();
+    for binding in bindings {
         super::scope::scope_remaining(Some(until))
             .map_err(|_| CheckpointLimit("publication observation deadline"))?;
         let saved = registry.retained_project(*binding)?;
@@ -456,7 +530,7 @@ fn capture_publications(
         let data = Path::new(&registration.data_root);
         let logical = data.join("collections-1.4").join(&registration.collection);
         let pending_adoption =
-            snapshot.indexes.iter().any(|index| {
+            indexes.iter().any(|index| {
                 index.binding == *binding
                     && !index.retired
                     && index.source_import_state == "pending_metadata"
@@ -464,7 +538,7 @@ fn capture_publications(
         let publication = if pending_adoption {
             PublicationState::NotInitialized
         } else if !data.try_exists()? || !logical.try_exists()? {
-            let setup_pending = if table(snapshot, "service_setup_pending") {
+            let setup_pending = if has_setup_pending {
                 registry.project_setup_pending(*binding)?
             } else {
                 registry.connection.query_row("SELECT EXISTS(SELECT 1 FROM service_jobs WHERE project=?1 AND kind='model_setup' AND state IN('pending','running'))", [binding.to_string()], |row| row.get::<_, bool>(0))?
@@ -486,6 +560,12 @@ fn capture_publications(
             let store = &selected.store;
             let database = store.directory().join(crate::index::DATABASE_FILE);
             let has_database = database.try_exists()?;
+            if verify_current && !has_database {
+                ensure!(
+                    !store.directory().join("current.sqlite3").try_exists()?,
+                    "retained index uses an obsolete format for {binding}"
+                );
+            }
             if has_database {
                 ensure!(
                     !store.directory().join("current.sqlite3").try_exists()?,
@@ -515,13 +595,13 @@ fn capture_publications(
                 PublicationState::Empty
             }
         };
-        snapshot.publications.push(PublicationCheckpoint {
+        publications.push(PublicationCheckpoint {
             binding: *binding,
             registered,
             publication,
         });
     }
-    Ok(())
+    Ok(publications)
 }
 
 fn table(snapshot: &CheckpointSnapshot, name: &str) -> bool {

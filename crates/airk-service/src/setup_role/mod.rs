@@ -11,6 +11,7 @@
 //! like `service-detached` in automatic mode after its authority check.
 pub(crate) mod effects;
 mod files;
+mod in_place;
 mod inno;
 mod leftovers;
 mod mac_login;
@@ -49,7 +50,7 @@ const I2_CONTRACT: u32 = 1;
 /// The I4 record version this writer emits.
 const I4_RECORD: u32 = 2;
 /// The persisted state contract the service keeps (U26).
-const STATE_CONTRACT: &str = "airk-state/1";
+const STATE_CONTRACT: &str = airk_installer::runtime_install::state_contract::CONTRACT;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What the `setup` role was asked to do with its operation.
@@ -381,11 +382,14 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         }
         return setup.plan_report(predecessor.as_ref());
     }
-    if setup.owner.is_none()
-        && !plan::removes(setup.operation.kind)
-        && let Some(problem) = setup.clean_break_blocker()
-    {
-        bail!("{problem}");
+    if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
+        let placement = setup.placement_kind()?;
+        if in_place::is_replacement(&setup.operation) || setup.existing.is_some() {
+            ensure!(
+                placement == setup.operation.kind && request.mode == SetupMode::Prepare,
+                "in_place_prepare_required: prepare the verified {placement:?} before replacing installed files"
+            );
+        }
     }
     setup.bind_alias_intent(&request)?;
     if request.mode == SetupMode::AdmitRemoval {
@@ -906,7 +910,7 @@ impl Setup {
             }) {
                 continue;
             }
-            if self.owner.is_some() {
+            if self.owner.is_some() || self.owns_in_place_locations() {
                 continue;
             }
             let acceptable = match role {
@@ -1017,6 +1021,39 @@ impl Setup {
         ))
     }
 
+    fn owns_in_place_locations(&self) -> bool {
+        self.operation.requested_by == "inno"
+            && self.existing.as_ref().is_some_and(|installed| {
+                installed.record.schema == RECORD_SCHEMA
+                    && installed.record.installed_by.installer == Installer::Inno
+                    && installed.record.locations == self.operation.locations
+            })
+    }
+
+    fn placement_kind(&self) -> Result<airk_core::install_record::OperationKind> {
+        let Some(installed) = &self.existing else {
+            ensure!(
+                !in_place::is_replacement(&self.operation),
+                "in_place_installation_missing: no current AIRK Service to upgrade or repair"
+            );
+            return Ok(self.operation.kind);
+        };
+        if (self.operation.requested_by != "inno"
+            || installed.record.schema != RECORD_SCHEMA
+            || installed.record.installed_by.installer != Installer::Inno)
+            && let Some(blocker) = self.clean_break_blocker()
+        {
+            bail!("{blocker}");
+        }
+        let kind = in_place::replacement_kind(
+            &installed.record,
+            &self.operation,
+            &self.inventory.version,
+        )?;
+        in_place::verify_installation(self, installed)?;
+        Ok(kind)
+    }
+
     fn operation_preflight(&self) -> Result<()> {
         if !plan::removes(self.operation.kind) {
             ensure!(
@@ -1039,6 +1076,13 @@ impl Setup {
     }
 
     fn retire(&mut self) -> Result<()> {
+        if in_place::is_replacement(&self.operation) {
+            return self.record(
+                SetupPhase::PredecessorsRetired,
+                "skipped",
+                "in-place replacement",
+            );
+        }
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
         let found = effects::predecessors(&candidate, &operation)?;
@@ -1149,6 +1193,9 @@ impl Setup {
         if self.mode == Mode::Prepare || plan::removes(self.operation.kind) {
             details.push(effects::await_sessions(&paths)?);
         }
+        if self.mode == Mode::Prepare && in_place::is_replacement(&self.operation) {
+            in_place::verify_state(&self.state())?;
+        }
         if self.mode != Mode::Prepare
             && !plan::removes(self.operation.kind)
             && let Some((prior, _)) = self
@@ -1246,8 +1293,13 @@ impl Setup {
         )
     }
 
-    /// Derive the new installation identity from the original operation.
+    /// Keep the original identity for in-place placement and its login integration.
     fn install_id(&self) -> Incarnation {
+        if in_place::is_replacement(&self.operation)
+            && let Some(installed) = &self.existing
+        {
+            return installed.record.install_id;
+        }
         let digest = airk_core::identity::framed_digest(
             b"airk/install-id/1",
             &[self.operation.operation_id.as_bytes()],
@@ -1566,6 +1618,13 @@ impl Setup {
     /// retire. A failure leaves the CA and its receipt for review and is
     /// recorded, never fatal.
     fn retire_legacy_trust(&mut self) -> Result<()> {
+        if in_place::is_replacement(&self.operation) {
+            return self.record(
+                SetupPhase::LegacyTrustRetired,
+                "skipped",
+                "in-place replacement",
+            );
+        }
         if self
             .existing
             .as_ref()
@@ -2195,8 +2254,21 @@ impl Setup {
     fn plan_report(&self, reset: Option<&predecessor_reset::Predecessor>) -> Result<()> {
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
-        let predecessors = effects::predecessors(&candidate, &operation)?;
-        let mut unretired = effects::unretired_items()?;
+        let placement = if plan::removes(self.operation.kind) {
+            Ok(self.operation.kind)
+        } else {
+            self.placement_kind()
+        };
+        let kind = placement.as_ref().copied().unwrap_or(self.operation.kind);
+        let replacing = self.owns_in_place_locations();
+        let (predecessors, mut unretired) = if replacing {
+            (Vec::new(), Vec::new())
+        } else {
+            (
+                effects::predecessors(&candidate, &operation)?,
+                effects::unretired_items()?,
+            )
+        };
         if let Some(reset) = reset {
             reset.verify(&files::pointer_path()?)?;
         }
@@ -2212,8 +2284,8 @@ impl Setup {
         if !plan::removes(self.operation.kind) && reset.is_none() {
             if let Some(removal) = transaction::pending_removal(&files::pointer_path()?)? {
                 blockers.push(format!("clean_break_removal_incomplete: resume the original removal {removal} before installing again."));
-            } else if let Some(problem) = self.clean_break_blocker() {
-                blockers.push(problem);
+            } else if let Err(problem) = placement {
+                blockers.push(format!("{problem:#}"));
             }
         }
         let mut text = String::new();
@@ -2231,7 +2303,14 @@ impl Setup {
             .filter(|found| !matches!(found.plan, Ok((false, _))))
             .collect();
         if let Some(installed) = &self.existing {
-            let action = match self.operation.kind {
+            use airk_core::install_record::OperationKind;
+            let action = match kind {
+                OperationKind::Upgrade => {
+                    "upgrades it in place and keeps its indexes, state, cache and logs"
+                }
+                OperationKind::Repair => {
+                    "repairs it in place and keeps its indexes, state, cache and logs"
+                }
                 kind if plan::removes(kind) && plan::purges(kind, &self.operation.options) => {
                     "removes it and deletes its owned local data"
                 }
@@ -2303,7 +2382,7 @@ impl Setup {
         let report = json!({
             "schema": "airk-setup-plan/1",
             "operation_id": self.operation.operation_id,
-            "kind": self.operation.kind,
+            "kind": kind,
             "predecessors": found,
             "leftovers": unretired,
             "location_problems": problems,

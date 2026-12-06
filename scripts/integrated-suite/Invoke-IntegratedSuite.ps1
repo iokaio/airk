@@ -2,13 +2,15 @@
 #requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet(1, 2, 3, 4, 8, 9)][int[]]$Section = @(1, 2, 3, 4, 8),
+    [ValidateSet(1, 2, 3, 4, 8, 9, 10)][int[]]$Section = @(1, 2, 3, 4, 8),
     [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
         '2','2.1','2.2','2.3','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
-        '8','8.1','8.2','8.3','8.4','9')]
+        '8','8.1','8.2','8.3','8.4','9','10')]
     [string[]]$Skip = @(),
     [string]$InstallerPath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$UpgradeVersion,
+    [string]$UpgradeFixtureRoot,
     [string]$RepoRoot = 'D:\code\github\munarium',
     [string]$ReceiptDir,
     [ValidateRange(30, 86400)][int]$ReadinessSeconds = 7200,
@@ -38,7 +40,13 @@ $scratch = Join-Path $temp $sessionName
 $empty = Join-Path $scratch 'unindexed'
 $smoke = Join-Path $scratch 'airk-smoke'
 $watchScratch = Join-Path $scratch 'watch-scratch'
-$defaultBin = Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin'
+$defaultInstallRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
+$installRoot = if ($UpgradeFixtureRoot) {
+    [IO.Path]::GetFullPath($UpgradeFixtureRoot)
+} elseif ($WhatIf -and 10 -in $Section) {
+    Join-Path $env:LOCALAPPDATA 'AIRK Upgrade Fixture'
+} else { $defaultInstallRoot }
+$defaultBin = Join-Path $installRoot 'program/bin'
 $expectedCli = Join-Path $defaultBin 'airk.exe'
 $version = '1.8.217'
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
@@ -367,9 +375,9 @@ function Check-Installer([string]$Id = '1.2') {
     }
 }
 
-function Check-Health($Response) {
+function Check-Health($Response, [string]$ExpectedVersion = $version) {
     $h = $Response.observation
-    Require ($h.version -eq $version -and $null -ne $h.build -and $null -eq $h.build_error) 'Health lacks verified 1.8.217 build metadata.'
+    Require ($h.version -eq $ExpectedVersion -and $null -ne $h.build -and $null -eq $h.build_error) "Health lacks verified AIRK $ExpectedVersion build metadata."
 }
 
 function Check-Inventory($Response) {
@@ -401,7 +409,6 @@ function Get-InstallationTrees {
 }
 
 function Install-Candidate([string]$Id) {
-    $installRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
     $arguments = @("/DIR=$installRoot\program", "/DATA=$installRoot", "/CACHE=$installRoot")
     if (!$Interactive) { $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') + $arguments }
     if ($AcknowledgeInstallReset) { $arguments += '/ACKNOWLEDGE-RESET=1' }
@@ -1255,11 +1262,80 @@ function Uninstall-Tests {
 }
 
 
+function In-Place-Upgrade {
+    $before = Air '10-before-version' @('version') $empty {
+        param($d)
+        Require ($d.version -eq $version -and $d.installation.state -eq 'complete' -and
+            $d.installation.pair -eq 'exact') "Upgrade requires the verified AIRK $version fixture."
+    }
+    Need-Pass $before
+    Need-Pass (Air '10-before-health' @('service','health') $empty { param($d) Check-Health $d })
+    $beforeLocations = Air '10-before-inventory' @('service','inventory') $empty {
+        param($d)
+        Check-Inventory $d
+        $expected = @{
+            program = 'program'; data = 'data/indexes'; state = 'state/service'
+            cache = 'cache/service'; logs = 'logs/service'
+        }
+        foreach ($location in $d.inventory.locations | Where-Object kind -in $expected.Keys) {
+            $wanted = Join-Path $installRoot $expected[$location.kind]
+            Require ([IO.Path]::GetFullPath($location.path) -ieq [IO.Path]::GetFullPath($wanted)) "Fixture $($location.kind) is outside the expected layout."
+        }
+    }
+    Need-Pass $beforeLocations
+    $libraryCheck = {
+        param($d)
+        Require ($d.page.namespace -and $null -ne $d.page.revision -and
+            @($d.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.name -eq 'munarium' }).Count -eq 1) 'The fixture catalog does not list munarium exactly once.'
+    }
+    $readyCheck = {
+        param($d)
+        Require ($d.files -gt 0 -and $d.discovery_readiness.state -eq 'ready' -and
+            $d.semantic_readiness.state -eq 'ready' -and $d.publication) 'The existing munarium publication is not ready.'
+    }
+    Need-Pass (Air '10-before-library' @('library','list','--all') $empty $libraryCheck)
+    $beforeIndex = Air '10-before-index' @('index','status') $repo $readyCheck
+    Need-Pass $beforeIndex
+    $arguments = @('search',$cases.search[0].query,'--mode','lexical','--limit','8')
+    $searchCheck = { param($d) Require-Search $d $false }
+    Need-Pass (Air '10-before-search' $arguments $repo $searchCheck $SearchDeadlineSeconds)
+    Need-Pass (Check-Installer '10-candidate')
+    Install-Candidate '10-upgrade'
+
+    Need-Pass (Air '10-after-version' @('version') $empty {
+        param($d)
+        Require ($d.version -eq $UpgradeVersion -and $d.installation.pair -eq 'exact' -and
+            $d.installation.install_id -eq $before.data.installation.install_id) 'Upgrade did not publish the verified newer pair under the original installation identity.'
+    })
+    Need-Pass (Air '10-after-health' @('service','health') $empty { param($d) Check-Health $d $UpgradeVersion })
+    Need-Pass (Air '10-after-inventory' @('service','inventory') $empty {
+        param($d)
+        Check-Inventory $d
+        foreach ($location in $beforeLocations.data.inventory.locations) {
+            $saved = $d.inventory.locations | Where-Object kind -eq $location.kind
+            Require ($saved.path -ieq $location.path) "Upgrade changed the $($location.kind) location."
+        }
+    })
+    Need-Pass (Air '10-after-library' @('library','list','--all') $empty $libraryCheck)
+    Need-Pass (Air '10-after-index' @('index','status') $repo {
+        param($d)
+        & $readyCheck $d
+        Require ($d.files -eq $beforeIndex.data.files) 'Upgrade changed the published file count.'
+    })
+    Need-Pass (Air '10-after-search' $arguments $repo $searchCheck $SearchDeadlineSeconds)
+    foreach ($read in 'library','search') {
+        Need-Pass (Run-Native "10-same-$read" 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),
+            'same',(Join-Path $receipt "10-before-$read.stdout.txt"),(Join-Path $receipt "10-after-$read.stdout.txt")) $empty)
+    }
+}
+
+
 function Write-Summary {
     $finished = [DateTime]::UtcNow
     $summary = [ordered]@{
         started_utc = $started.ToString('o'); finished_utc = $finished.ToString('o')
         selected_sections = $Section; skipped_groups = $Skip; candidate = $version; installer_sha256 = $InstallerSha256
+        upgrade_version = $UpgradeVersion; upgrade_fixture = $UpgradeFixtureRoot
         identity = $identity | Select-Object UserName, UserSid, OwnerSid, SessionId, InteractiveOwnerSids
         source_root = $repo; unindexed_cwd = $empty; smoke_root = $smoke
         elapsed_ms = [int64]($finished - $started).TotalMilliseconds
@@ -1282,6 +1358,17 @@ function Write-Summary {
 Require (!($BeforeInstall -or $VerifyInstalledOnly) -or ($Section.Count -eq 1 -and $Section[0] -eq 1)) '-BeforeInstall and -VerifyInstalledOnly require -Section 1.'
 Require (!($BeforeInstall -and $VerifyInstalledOnly)) 'Select one of -BeforeInstall and -VerifyInstalledOnly.'
 Require (!$ReadOnly -or ($Section.Count -eq 1 -and $Section[0] -eq 4)) '-ReadOnly requires -Section 4.'
+if (10 -in $Section) {
+    Require ($Section.Count -eq 1 -and !$Interactive -and !$AcknowledgeInstallReset -and !$AllowDestructive) 'Run section 10 by itself in silent keep-data mode.'
+    if (!$WhatIf) {
+        Require ($UpgradeFixtureRoot -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
+            $InstallerPath -and $InstallerSha256) 'Provide a disposable -UpgradeFixtureRoot, -UpgradeVersion newer than 1.8.217, and the reviewed installer and digest.'
+        Require ($installRoot -ine $env:LOCALAPPDATA -and (Contains-Path $env:LOCALAPPDATA $installRoot) -and
+            !(Contains-Path $defaultInstallRoot $installRoot) -and !(Contains-Path $installRoot $defaultInstallRoot)) 'Section 10 requires a separate fixture under LocalAppData.'
+    }
+} else {
+    Require (!$UpgradeFixtureRoot -and !$UpgradeVersion) 'Upgrade options require section 10.'
+}
 if ($WhatIf) {
     Write-Host "Dry run for AIRK $version. No process launch or file creation."
     Write-Host 'Startup reloads the process PATH from the User and Machine registry values.'
@@ -1350,6 +1437,7 @@ try {
     if (4 -in $laterSections) { Invoke-SuiteGroup '4' { Read-Munarium } }
     if (8 -in $laterSections) { Invoke-SuiteGroup '8' { Service-Lifecycle } }
     if (9 -in $laterSections) { Invoke-SuiteGroup '9' { Uninstall-Tests } }
+    if (10 -in $laterSections) { Invoke-SuiteGroup '10' { In-Place-Upgrade } }
 } catch {
     if ($WhatIf) { throw }
     $failureReason = $_.Exception.Message
