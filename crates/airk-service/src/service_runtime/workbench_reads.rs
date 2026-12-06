@@ -2,6 +2,8 @@
 //! Admit a catalog snapshot before dispatching the canonical Workbench read owner.
 
 mod related;
+#[cfg(test)]
+mod tests;
 pub(super) use related::RelatedScope;
 
 use super::{

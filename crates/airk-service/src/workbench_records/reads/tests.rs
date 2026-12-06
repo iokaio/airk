@@ -112,6 +112,17 @@ fn workbench_partial_trail_reopens_only_its_exact_mcp_witness() -> Result<()> {
                 "publication":RevisionEnvelope::new("fixture".into(),revision)}]},
         "result_sha256":"56".repeat(32),"citations":[]
     });
+    wire["event"]["scope_identity"] = json!(Sha256Digest::from_bytes([5; 32]));
+    let other_scope = TrailEvent::decode(&serde_json::to_vec(&wire)?)?;
+    assert!(matches!(
+        repo.append(&record_scope, other_scope.draft())?,
+        WriteResult::Accepted(_)
+    ));
+    assert_eq!(read(&scope)?.session_id, None);
+
+    wire["id"] = json!("00000000000000000000000000000101");
+    wire["witness"]["observation_id"] = json!("000000000000000000000000000000fe");
+    wire["event"]["scope_identity"] = json!(scope.identity);
     let witness = TrailEvent::decode(&serde_json::to_vec(&wire)?)?;
     assert!(matches!(
         repo.append(&record_scope, witness.draft())?,

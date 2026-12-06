@@ -8211,14 +8211,14 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         foreign_list.to_string().contains("scoped_read_unavailable"),
         "foreign Project admitted: {foreign_list}"
     );
-    let result = session.call(
-        json!({"invoke":{"argv":["tools","call","trail_query","--args",trail.to_string()],
-        "deadline_ms":15000}}),
-    )?;
-    ensure!(
-        result.to_string().contains("scoped_read_unavailable"),
-        "prefix grant widened: {result}"
-    );
+    // This private prefix grant has no retained MCP witness for the session.
+    let withheld = workbench_session(&mut session, "trail_query", &trail)?;
+    assert_eq!(withheld["schema"], "airk.workbench.trail-query/1");
+    let page = &withheld["result"];
+    assert_eq!(page["status"], "no_session");
+    assert_eq!(page["session_id"], Value::Null);
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(page["next_cursor"], Value::Null);
     Ok(())
 }
 
