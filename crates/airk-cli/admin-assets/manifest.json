@@ -4,13 +4,13 @@
       "content_type": "text/css; charset=utf-8",
       "sha256": "a7077064a8aa51892d14c1389ec2cbab55f3ebee08d7b2d60f0304329eb12569"
     },
-    "app.d65d9abf.js": {
+    "app.cc2fdc03.js": {
       "content_type": "text/javascript; charset=utf-8",
-      "sha256": "d65d9abfeb00c3c11226a90591a5dbf9c444ee389c9a5768e64b7d8e2b9e6a96"
+      "sha256": "cc2fdc03abb9526a8edd53f18f4a2202b74158714302318d0f8af9ceb7f0666d"
     },
     "index.html": {
       "content_type": "text/html; charset=utf-8",
-      "sha256": "0b323d8d713046c10d6737787b58c894a1a8fec001c438ac83571d393d7f0980"
+      "sha256": "661e39b6b4e4304cb52e0193e3b4eb0db3442f58c392afb280552ff61373e06d"
     }
   },
   "schema": "airk-admin-assets/1"
