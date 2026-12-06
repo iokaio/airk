@@ -496,24 +496,139 @@ fn a_location_parent_may_be_readable_by_others_but_an_existing_location_may_not(
 
 #[test]
 fn a_leftover_is_reported_to_the_installer_and_nothing_else_is() {
-    assert_eq!(super::leftover_notice(&[]), None);
-    let notice = super::leftover_notice(&[
-        airk_core::install_record::Leftover {
-            item: r"C:\Users\fixture\AppData\Local\AIRK\runtime".into(),
-            reason: "captured runtime manager command differs from its installation".into(),
-            restarts_old_service: true,
-        },
-        airk_core::install_record::Leftover {
-            item: "stale trust".into(),
-            reason: "not found".into(),
-            restarts_old_service: false,
-        },
-    ])
+    use super::{Leftover, leftovers::leftover_notice};
+    use std::path::Path;
+
+    let report = Path::new("fixture/leftovers.txt");
+    assert_eq!(leftover_notice(&[], report), None);
+    let notice = leftover_notice(
+        &[
+            Leftover {
+                item: r"C:\Users\fixture\AppData\Local\AIRK\runtime".into(),
+                reason: "captured runtime manager command differs from its installation".into(),
+                restarts_old_service: true,
+            },
+            Leftover {
+                item: "stale trust".into(),
+                reason: "not found".into(),
+                restarts_old_service: false,
+            },
+        ],
+        report,
+    )
     .expect("a notice");
     assert_eq!(
         notice,
-        "AIRK Service is installed, but setup could not remove these earlier AIRK items. They are still installed and may still be running:\n  - C:\\Users\\fixture\\AppData\\Local\\AIRK\\runtime: captured runtime manager command differs from its installation\n    (this can start the old AIRK service again at sign-in)\n  - stale trust: not found\n"
+        concat!(
+            "Earlier AIRK programs, registrations, or possible restart risks\n",
+            "  - C:\\Users\\fixture\\AppData\\Local\\AIRK\\runtime (possible old-service restart) — captured runtime manager command differs from its installation\n",
+            "Files kept in place and other setup observations\n",
+            "  - Other setup observations in the report: 1.\n",
+            "Summary only. Full details: fixture/leftovers.txt\n",
+        )
     );
+}
+
+#[test]
+fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::Result<()> {
+    use super::{Leftover, leftovers};
+
+    let temporary = tempfile::tempdir()?;
+    let directory = temporary
+        .path()
+        .join("launcher")
+        .join("extension-uninstall");
+    let report_path = temporary.path().join("leftovers.txt");
+    let items: Vec<_> = (1..=26)
+        .map(|i| Leftover {
+            item: directory.join(format!("{i:064x}.json")).display().to_string(),
+            reason: format!(
+                "unproven_preserved: original extension PATH/shell retirement receipt number {i}; preserved, no cleanup was authorized by this observation"
+            ),
+            restarts_old_service: false,
+        })
+        .collect();
+    leftovers::publish(
+        temporary.path(),
+        &items,
+        &temporary.path().join("receipt.json"),
+    );
+    let summary = std::fs::read_to_string(temporary.path().join("leftovers-summary.txt"))?;
+    assert_eq!(
+        summary,
+        format!(
+            "Files kept in place and other setup observations\n  - 26 items in {} — kept for their original owner and safe to leave.\nSummary only. Full details: {}\n",
+            directory.display(),
+            report_path.display()
+        )
+    );
+    assert!(!summary.contains("may still be running"));
+
+    let full = std::fs::read_to_string(report_path)?;
+    let rows: Vec<_> = full.lines().collect();
+    assert_eq!(rows.len(), 52);
+    for (i, pair) in (1..=26).zip(rows.as_chunks::<2>().0) {
+        assert_eq!(
+            pair[0],
+            format!(
+                "{}: unproven_preserved: original extension PATH/shell retirement receipt number {i}; preserved, no cleanup was authorized by this observation",
+                directory.join(format!("{i:064x}.json")).display()
+            )
+        );
+        assert_eq!(pair[1], "  restarts_old_service: false");
+    }
+    Ok(())
+}
+
+#[test]
+fn setup_notice_caps_running_items_and_multiline_details_before_other_groups() {
+    use super::{Leftover, leftovers::leftover_notice};
+
+    let root = std::env::current_dir().unwrap();
+    let mut items = vec![
+        Leftover {
+            item: root.join("data.previous").display().to_string(),
+            reason: "set_aside: renamed original data".into(),
+            restarts_old_service: false,
+        },
+        Leftover {
+            item: root.join("cache/copy.json").display().to_string(),
+            reason: "unproven_preserved: saved cache".into(),
+            restarts_old_service: false,
+        },
+        Leftover {
+            item: "editor airk.exe".into(),
+            reason: "unproven_preserved: old editor CLI copy; retained".into(),
+            restarts_old_service: false,
+        },
+    ];
+    items.extend((1..=6).map(|i| Leftover {
+        item: format!("startup registration {i}"),
+        reason: format!("unproven_preserved: {}\nforged line", "界".repeat(200)),
+        restarts_old_service: true,
+    }));
+    let notice = leftover_notice(&items, &root.join("leftovers.txt")).unwrap();
+    let lines: Vec<_> = notice.lines().collect();
+    assert_eq!(
+        lines[0],
+        "Earlier AIRK programs, registrations, or possible restart risks"
+    );
+    for (index, line) in lines.iter().skip(1).take(5).enumerate() {
+        let i = index + 1;
+        assert!(line.starts_with(&format!(
+            "  - startup registration {i} (possible old-service restart)"
+        )));
+        assert!(line.ends_with('…'));
+    }
+    assert_eq!(lines[6], "  - and 2 more");
+    assert!(lines[7].starts_with("Setup recovered"));
+    assert!(lines[9].starts_with("Files kept"));
+    assert!(!notice.contains("forged line"));
+    assert!(lines.len() <= 19 && notice.chars().count() <= 3_400);
+
+    let explicit = leftover_notice(&items[..3], &root.join("leftovers.txt")).unwrap();
+    assert!(explicit.lines().nth(1).unwrap().contains("editor airk.exe"));
+    assert!(!explicit.contains("possible old-service restart"));
 }
 
 #[test]

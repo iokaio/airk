@@ -95,6 +95,7 @@ home=${HOME:-}
 [[ $home == /?* ]] || fail 'the home folder of this account could not be determined.'
 work=$(/usr/bin/mktemp -d "$home/.airk-setup-recovery.XXXXXXXXXX") || fail 'no temporary folder.'
 trap 'printf "AIRK setup recovery: %s\nOriginal request: %s\n" "$work" "${recovery_request:-${operation:-$resume}}" >&2' EXIT
+
 /bin/cp -R payload/AIRK.app "$work/AIRK.app"
 /usr/bin/codesign --verify --strict -R "$requirement" "$work/AIRK.app" || fail 'the retained setup bundle failed signature verification.'
 image="$work/$airk_relative"
@@ -107,6 +108,16 @@ recovery_field() {
 }
 # Command substitution removes trailing LF; a success-only suffix preserves
 # the native scalar exactly, including any suffix already present in a root.
+show_completion() { # operation folder, did native completion run
+    # Keep the structured result for redirected consumers and in setup.out.
+    if [ "$2" = true ] && [ ! -t 1 ]; then cat "$work/setup.out"; fi
+    if [ -s "$1/leftovers-summary.txt" ]; then
+        cat "$1/leftovers-summary.txt" >&2 || :
+    elif [ "$2" = true ] && [ -s "$work/setup.err" ]; then
+        cat "$work/setup.err" >&2 || :
+    fi
+}
+
 recovery_location() {
     case $1 in program|data|state|cache|logs) ;; *) return 64 ;; esac
     recovery_scalar=$(recovery_field "$1" && printf '.') || return "$?"
@@ -161,8 +172,8 @@ if [ -n "$resume" ]; then
             case $completion_required in true|false) ;; *) fail 'invalid native removal observation.' ;; esac
             if [ "$completion_required" = true ]; then
                 "$image" __airk_role setup --operation "$resume" >"$work/setup.out" 2>"$work/setup.err" || fail 'original removal did not complete; preserve the original request and recovery image.'
-                cat "$work/setup.out"
             fi
+            show_completion "${resume%/*}" "$completion_required"
             printf '%s\n' 'Original native removal completed; retained diagnostics are preserved.'
             exit 0 ;;
     esac
@@ -343,9 +354,8 @@ if ! run_setup "$image"; then
     setup_failure
     fail 'AIRK Service files are installed, but setup did not complete. Run "airk service status"; preserve the reported recovery folder and check service status before recovery.'
 fi
-/bin/cat "$work/setup.out"
-
 fi
+show_completion "$folder" "$completion_required"
 
 # ---------- airk on PATH: one receipt-owned link, no shell startup edits ----------
 airkctl="$program/$airkctl_relative"

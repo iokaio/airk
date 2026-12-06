@@ -3412,7 +3412,16 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 logs,
                 skip_path_alias_check,
             }) {
-                Ok(value) => json_line(cx, &value),
+                Ok((value, notice)) => {
+                    if cx.output == Output::Text
+                        && std::io::IsTerminal::is_terminal(&std::io::stdout())
+                        && let Some(notice) = notice
+                    {
+                        let result = write!(cx.io.stdout, "{notice}");
+                        return written(cx, result);
+                    }
+                    json_line(cx, &value)
+                }
                 Err(line) => fail(cx, &line),
             };
         }

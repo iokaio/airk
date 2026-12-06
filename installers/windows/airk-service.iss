@@ -1090,6 +1090,72 @@ begin
     RaiseException('The retained original uninstall inventory changed.');
 end;
 
+procedure OpenLeftoverReport(Sender: TObject);
+var
+  Code: Integer;
+begin
+  if not ShellExec('open', TNewButton(Sender).Hint, '', '', SW_SHOWNORMAL, ewNoWait, Code) then
+    MsgBox('Windows could not open the AIRK setup report. ' + SysErrorMessage(Code),
+      mbInformation, MB_OK);
+end;
+
+procedure ShowSetupLeftovers(const Operation: String);
+var
+  Folder, Summary, ReportPath: String;
+  Form: TSetupForm;
+  Memo: TNewMemo;
+  OKButton, ReportButton: TNewButton;
+begin
+  Folder := ExtractFileDir(Operation);
+  Summary := ReadText(Folder + '\leftovers-summary.txt');
+  if Summary = '' then Exit;
+  ReportPath := Folder + '\leftovers.txt';
+
+  Form := CreateCustomForm(480, 300, True, True);
+  try
+    Form.Caption := 'AIRK setup leftovers';
+    Form.BorderStyle := bsSizeable;
+    Form.Constraints.MinWidth := ScaleX(300);
+    Form.Constraints.MinHeight := ScaleY(180);
+
+    Memo := TNewMemo.Create(Form);
+    Memo.Parent := Form;
+    Memo.SetBounds(ScaleX(12), ScaleY(12), Form.ClientWidth - ScaleX(24),
+      Form.ClientHeight - ScaleY(56));
+    Memo.Anchors := [akLeft, akTop, akRight, akBottom];
+    Memo.ReadOnly := True;
+    Memo.ScrollBars := ssVertical;
+    Memo.WordWrap := True;
+    StringChangeEx(Summary, #10, #13#10, True);
+    Memo.Text := Summary;
+
+    OKButton := TNewButton.Create(Form);
+    OKButton.Parent := Form;
+    OKButton.Caption := 'OK';
+    OKButton.SetBounds(Form.ClientWidth - ScaleX(92), Form.ClientHeight - ScaleY(36),
+      ScaleX(80), ScaleY(24));
+    OKButton.Anchors := [akRight, akBottom];
+    OKButton.Default := True;
+    OKButton.Cancel := True;
+    OKButton.ModalResult := mrOk;
+
+    if FileExists(ReportPath) then begin
+      ReportButton := TNewButton.Create(Form);
+      ReportButton.Parent := Form;
+      ReportButton.Caption := 'Open full report';
+      ReportButton.SetBounds(ScaleX(12), OKButton.Top, ScaleX(136), ScaleY(24));
+      ReportButton.Anchors := [akLeft, akBottom];
+      ReportButton.Hint := ReportPath;
+      ReportButton.OnClick := @OpenLeftoverReport;
+    end;
+
+    Form.ActiveControl := Memo;
+    Form.ShowModal;
+  finally
+    Form.Free;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
@@ -1110,11 +1176,13 @@ begin
       if not SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('complete' + #10 + 'operation_sha256=' + GetSHA256OfFile(ExtractFileDir(SetupOperation) + '\operation-request.json') + #10), False) then
         RaiseException('AIRK could not retain its wrapper completion diagnostic.');
-      { Earlier installations setup could not remove are still installed. }
-      if FileExists(ExtractFileDir(SetupOperation) + '\leftovers.txt') and (not WizardSilent) then
-        MsgBox(Trim(ReadText(ExtractFileDir(SetupOperation) + '\leftovers.txt')) + #13#10 + #13#10 +
-          'Details are in the setup receipt; "airk service status" shows the new service.',
-          mbInformation, MB_OK);
+      if not WizardSilent then begin
+        try
+          ShowSetupLeftovers(SetupOperation);
+        except
+          Log('AIRK could not show its setup leftovers: ' + GetExceptionMessage);
+        end;
+      end;
     except
       FinalizationFailed := True;
       FinalizationError := GetExceptionMessage + #13#10 + #13#10 +

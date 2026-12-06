@@ -262,8 +262,17 @@ at the same path is never adopted as the original root.
   is taken over by the next operation, which plans afresh and keeps the
   earlier identity consumed. A journal past its freeze resumes only under its
   own operation and otherwise stays `replacement_in_progress`.
-  On close, leftovers are written to `leftovers.txt` beside the operation
-  (`leftover_notice`), which the Inno installer shows after placement.
+  On successful close, native setup writes the complete receipt rows to the
+  owner-private `leftovers.txt` beside the operation and the human notice to
+  `leftovers-summary.txt`. If the text report cannot be written, the notice
+  points to the setup receipt. The notice lists possible restart risks,
+  programs and registrations first, with at most five entries, then recovery
+  actions and counts of preserved files by folder. It discloses the summary
+  and names the full report. Preflight uses the same summary and points to
+  `plan.json`. The Windows installer shows the completion summary in a
+  resizable, scrollable dialog. The macOS and Linux wrappers and portable setup
+  display the native summary on the terminal. Structured setup output retains
+  all receipt rows, including the original reasons and restart flags.
 - `drain`: for the operation's and the existing record's control roots, a
   `Health` from this user's service whose reported image SHA-256 is the
   existing record's or the payload's `airk`, then `Shutdown` fenced to its

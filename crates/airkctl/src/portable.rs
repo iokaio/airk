@@ -383,7 +383,9 @@ fn invoke_plan(airk: &Path, operation: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn setup(options: Options) -> Result<SetupReceiptObservation, ErrorLine> {
+pub(crate) fn setup(
+    options: Options,
+) -> Result<(SetupReceiptObservation, Option<String>), ErrorLine> {
     let mut recovery = None::<PathBuf>;
     let mut effects_possible = false;
     let mut process_id = None;
@@ -528,7 +530,15 @@ pub(crate) fn setup(options: Options) -> Result<SetupReceiptObservation, ErrorLi
         );
         Ok(observation)
     })();
-    result.map_err(|error|{
+    result.map(|observation| {
+        let notice = recovery.as_deref().and_then(Path::parent).and_then(|folder| {
+            airk_ipc::private_record::read_private(folder, "leftovers-summary.txt", 16 * 1024)
+                .ok()
+                .flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+        });
+        (observation, notice)
+    }).map_err(|error|{
         let mut line=ErrorLine::new(if effects_possible{ExitClass::OutcomeUnknown}else{ExitClass::Refused},
             if effects_possible{"portable_setup_outcome_unknown"}else{"portable_setup_failed"},false,
             &format!("{}{error:#}",recovery.as_ref().map(|path|format!("retained original operation {}; ",path.display())).unwrap_or_default()));

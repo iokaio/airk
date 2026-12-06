@@ -12,6 +12,7 @@
 pub(crate) mod effects;
 mod files;
 mod inno;
+mod leftovers;
 mod mac_login;
 #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
 pub mod portable_fixture;
@@ -525,40 +526,6 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         Some((code, message)) => bail!("{code}: {message}"),
         None => Ok(()),
     }
-}
-
-/// Pure: the notice an installer shows when earlier installations were left
-/// in place, or `None` when nothing was left.
-pub(crate) fn leftover_notice(leftovers: &[Leftover]) -> Option<String> {
-    if leftovers.is_empty() {
-        return None;
-    }
-    // Recovery records (set aside / superseded) were handled, not left running.
-    let handled = |leftover: &&Leftover| {
-        leftover.reason.starts_with("set_aside:") || leftover.reason.starts_with("superseded:")
-    };
-    let mut text = String::new();
-    let recovered: Vec<&Leftover> = leftovers.iter().filter(handled).collect();
-    if !recovered.is_empty() {
-        text.push_str("Setup recovered from an earlier AIRK installation that could not finish:\n");
-        for leftover in &recovered {
-            text.push_str(&format!("  - {}: {}\n", leftover.item, leftover.reason));
-        }
-    }
-    let remaining: Vec<&Leftover> = leftovers.iter().filter(|item| !handled(item)).collect();
-    if remaining.is_empty() {
-        return Some(text);
-    }
-    text.push_str(
-        "AIRK Service is installed, but setup could not remove these earlier AIRK items. They are still installed and may still be running:\n",
-    );
-    for leftover in remaining {
-        text.push_str(&format!("  - {}: {}\n", leftover.item, leftover.reason));
-        if leftover.restarts_old_service {
-            text.push_str("    (this can start the old AIRK service again at sign-in)\n");
-        }
-    }
-    Some(text)
 }
 
 fn files_receipt_path(state: &Path, operation_id: Incarnation) -> String {
@@ -2147,14 +2114,15 @@ impl Setup {
             .as_mut()
             .context("setup owner missing")?
             .settle(&self.receipt)?;
-        // What setup could not remove stays installed and may still run; the
-        // platform installer shows `leftovers.txt` (best effort, not removed
-        // with the operation files below).
-        if let (Some(notice), Some(folder)) = (
-            leftover_notice(&self.receipt.leftovers),
-            self.operation_path.parent(),
-        ) {
-            let _ = files::write_owner_file(folder, "leftovers.txt", notice.as_bytes());
+        if let Some(folder) = self.operation_path.parent() {
+            leftovers::publish(
+                folder,
+                &self.receipt.leftovers,
+                Path::new(&files_receipt_path(
+                    &self.state(),
+                    self.operation.operation_id,
+                )),
+            );
         }
         // Consume the ordinary admission filename. Retain the exact backup and
         // raw inventory for outer cleanup reconciliation under the same key.
@@ -2242,11 +2210,9 @@ impl Setup {
                 restarts_old_service: item.1.contains("login startup"),
             });
         }
-        if !unretired.is_empty() {
-            text.push_str("These items will be left and reported:\r\n");
-            for item in &unretired {
-                text.push_str(&format!("  - {}: {}\r\n", item.item, item.reason));
-            }
+        let folder = self.operation_path.parent().context("operation folder")?;
+        if let Some(notice) = leftovers::leftover_notice(&unretired, &folder.join("plan.json")) {
+            text.push_str(&notice.replace('\n', "\r\n"));
         }
         if let Some(found) = &self.takeover {
             text.push_str(&format!(
@@ -2288,7 +2254,6 @@ impl Setup {
                 "program": installed.record.locations.program,
             })),
         });
-        let folder = self.operation_path.parent().context("operation folder")?;
         files::write_owner_file(folder, "plan.json", format!("{report}\n").as_bytes())?;
         files::write_owner_file(folder, "plan.txt", text.as_bytes())?;
         println!("{report}");

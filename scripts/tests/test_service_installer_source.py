@@ -132,6 +132,35 @@ class ServiceInstallerSource(unittest.TestCase):
         prepare = text[start:text.index("\nend;", start)]
         self.assertRegex(prepare, r"if WizardSilent then begin\s+if not LoadPlan\(Text\)")
 
+    def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("procedure ShowSetupLeftovers")
+        dialog = text[start:text.index("\nend;", start)]
+        self.assertIn(r"Summary := ReadText(Folder + '\leftovers-summary.txt');", dialog)
+        self.assertIn("CreateCustomForm(480, 300, True, True)", dialog)
+        self.assertIn("Form.BorderStyle := bsSizeable;", dialog)
+        self.assertIn("Memo.ReadOnly := True;", dialog)
+        self.assertIn("Memo.ScrollBars := ssVertical;", dialog)
+        self.assertIn("Memo.Text := Summary;", dialog)
+        self.assertIn("OKButton.Anchors := [akRight, akBottom];", dialog)
+        self.assertIn("OKButton.ModalResult := mrOk;", dialog)
+        self.assertIn(r"ReportPath := Folder + '\leftovers.txt';", dialog)
+        self.assertIn("ReportButton.OnClick := @OpenLeftoverReport;", dialog)
+        self.assertNotIn("MsgBox(", dialog)
+        start = text.index("procedure CurStepChanged")
+        post_install = text[start:text.index("\nend;", start)]
+        self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
+        self.assertNotIn("leftovers.txt", post_install)
+
+    def test_unix_wrappers_display_the_native_summary_on_completion(self):
+        for path in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn('cat "$1/leftovers-summary.txt" >&2', text)
+                self.assertIn('if [ "$2" = true ] && [ ! -t 1 ]; then cat "$work/setup.out"; fi', text)
+                self.assertIn('show_completion "$folder" "$completion_required"', text)
+                self.assertIn('show_completion "${resume%/*}" "$completion_required"', text)
+
     def test_no_line_starts_with_a_preprocessor_hash_except_directives(self):
         # ISPP reads any line whose first non-blank character is `#` as a
         # directive, so a Pascal character code (#13#10) cannot start a line.

@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Human-facing setup disclosures. The receipt and setup JSON keep their full rows.
+
+use super::{Leftover, files};
+use std::{collections::BTreeMap, fmt::Write, path::Path};
+
+const FULL_REPORT: &str = "leftovers.txt";
+const SUMMARY: &str = "leftovers-summary.txt";
+const PROGRAM_LIMIT: usize = 5;
+const RECOVERY_LIMIT: usize = 2;
+const FOLDER_LIMIT: usize = 3;
+const ITEM_CHARS: usize = 96;
+const REASON_CHARS: usize = 110;
+const FOLDER_CHARS: usize = 210;
+const REPORT_PATH_CHARS: usize = 240;
+
+fn is_recovery(leftover: &Leftover) -> bool {
+    leftover.reason.starts_with("set_aside:") || leftover.reason.starts_with("superseded:")
+}
+
+fn is_program_or_registration(leftover: &Leftover) -> bool {
+    // The restart bit describes automatic service startup. Manual CLI copies
+    // and uninstall registrations also belong in the explicit list.
+    let name = Path::new(&leftover.item)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    leftover.restarts_old_service
+        || matches!(
+            name.as_str(),
+            "airk" | "airkctl" | "airksvc" | "rk" | "airk.app"
+        )
+        || [".exe", ".cmd", ".bat"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+        || [
+            "unproven_preserved: old editor CLI copy;",
+            "unproven_preserved: uninstall registration;",
+            "old payload retained:",
+            "the program folder was preserved:",
+        ]
+        .iter()
+        .any(|prefix| leftover.reason.starts_with(prefix))
+}
+
+fn one_line(text: &str, limit: usize) -> String {
+    let mut chars = text.chars();
+    let mut line: String = chars
+        .by_ref()
+        .take(limit)
+        .map(|ch| if is_layout_control(ch) { ' ' } else { ch })
+        .collect();
+    if chars.next().is_some() {
+        line.pop();
+        line.push('…');
+    }
+    line
+}
+
+fn is_layout_control(ch: char) -> bool {
+    ch.is_control()
+        || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn write_items(text: &mut String, heading: &str, items: &[&Leftover], limit: usize) {
+    if items.is_empty() {
+        return;
+    }
+    let _ = writeln!(text, "{heading}");
+    for leftover in items.iter().take(limit) {
+        let restart = if leftover.restarts_old_service {
+            " (possible old-service restart)"
+        } else {
+            ""
+        };
+        let _ = writeln!(
+            text,
+            "  - {}{restart} — {}",
+            one_line(&leftover.item, ITEM_CHARS),
+            one_line(&leftover.reason, REASON_CHARS)
+        );
+    }
+    if items.len() > limit {
+        let _ = writeln!(text, "  - and {} more", items.len() - limit);
+    }
+}
+
+/// Human summary for both planning and completion. The three capped sections
+/// and capped fields bound the output to 19 lines and 3,400 Unicode characters.
+pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Option<String> {
+    if leftovers.is_empty() {
+        return None;
+    }
+
+    let mut programs = Vec::new();
+    let mut recovered = Vec::new();
+    let mut folders = BTreeMap::new();
+    let mut observations = 0;
+    for leftover in leftovers {
+        if is_recovery(leftover) {
+            recovered.push(leftover);
+        } else if is_program_or_registration(leftover) {
+            programs.push(leftover);
+        } else if let Some(folder) = Path::new(&leftover.item)
+            .parent()
+            .filter(|folder| folder.is_absolute())
+        {
+            *folders.entry(folder).or_insert(0) += 1;
+        } else {
+            observations += 1;
+        }
+    }
+    // Keep known restart risks ahead of programs that can only be run manually.
+    programs.sort_by_key(|item| !item.restarts_old_service);
+
+    let mut text = String::new();
+    write_items(
+        &mut text,
+        "Earlier AIRK programs, registrations, or possible restart risks",
+        &programs,
+        PROGRAM_LIMIT,
+    );
+    write_items(
+        &mut text,
+        "Setup recovered from an earlier AIRK installation that could not finish",
+        &recovered,
+        RECOVERY_LIMIT,
+    );
+    if !folders.is_empty() || observations != 0 {
+        text.push_str("Files kept in place and other setup observations\n");
+        for (folder, count) in folders.iter().take(FOLDER_LIMIT) {
+            let noun = if *count == 1 { "item" } else { "items" };
+            let _ = writeln!(
+                text,
+                "  - {count} {noun} in {} — kept for their original owner and safe to leave.",
+                one_line(&folder.to_string_lossy(), FOLDER_CHARS)
+            );
+        }
+        if folders.len() > FOLDER_LIMIT {
+            let _ = writeln!(
+                text,
+                "  - and {} more folders",
+                folders.len() - FOLDER_LIMIT
+            );
+        }
+        if observations != 0 {
+            let _ = writeln!(
+                text,
+                "  - Other setup observations in the report: {observations}."
+            );
+        }
+    }
+
+    let path = report_path.to_string_lossy();
+    if path.chars().count() <= REPORT_PATH_CHARS && !path.chars().any(is_layout_control) {
+        let _ = writeln!(text, "Summary only. Full details: {path}");
+    } else {
+        let name = report_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let folder = if name == FULL_REPORT || name == "plan.json" {
+            "the retained setup operation folder"
+        } else {
+            "the setup folder inside the service state directory"
+        };
+        let _ = writeln!(
+            text,
+            "Summary only. Full details: {} in {folder}.",
+            one_line(&name, ITEM_CHARS)
+        );
+    }
+    Some(text)
+}
+
+pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) {
+    if leftovers.is_empty() {
+        return;
+    }
+    let mut report = String::new();
+    for item in leftovers {
+        let _ = writeln!(report, "{}: {}", item.item, item.reason);
+        let _ = writeln!(
+            report,
+            "  restarts_old_service: {}",
+            item.restarts_old_service
+        );
+    }
+    let report_path = match files::write_owner_file(folder, FULL_REPORT, report.as_bytes()) {
+        Ok(()) => folder.join(FULL_REPORT),
+        Err(_) => receipt_path.to_path_buf(),
+    };
+    if let Some(notice) = leftover_notice(leftovers, &report_path) {
+        let _ = files::write_owner_file(folder, SUMMARY, notice.as_bytes());
+        eprint!("{notice}");
+    }
+}
