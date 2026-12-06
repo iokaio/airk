@@ -142,7 +142,7 @@ export const adminCases = {
     const browserHealth = successful(await i3(page, 'service.health', 'health')).observation;
     assert.equal(browserHealth.version, version.version);
     assert.equal(browserHealth.instance, health.observation.instance);
-    await c.compare('same', await c.record('cli-health', health.observation), await c.record('i3-health', browserHealth));
+    await c.compare('health', await c.record('cli-health', health.observation), await c.record('i3-health', browserHealth));
     const storage = successful(await i3(page, 'storage.inventory', {storage_inventory: {}})).inventory;
     await c.compare('same', await c.record('cli-storage', inventory.inventory), await c.record('i3-storage', storage));
   },

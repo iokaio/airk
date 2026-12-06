@@ -3812,3 +3812,55 @@ The initial nonpassing run summary and reconciliation receipts remain
 available. The nine focused controls, Copilot dry run, repository and
 whitespace checks passed. The installed checks leave section 6A
 unqualified for 1.9.
+
+## 6 December 2026 — installed Admin and Workbench browser suite
+
+`prep/browser-suite` started at `976ab6485`. One run selected all 19 cases against installed AIRK 1.8.219 and munarium. Focused runs followed on corrected harness code. Six cases passed in installed runs, and the captured 5.1 responses matched on re-comparison. The 1.9 gate remains unsatisfied.
+
+The interactive Windows account, token and default owner were `TYAI\tdotn` with SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP navigation tools were unavailable in this session. The installed CLI SHA-256 was `16ce90eafcaf4705faf372bc9fccffe8f3486e601bd557caa39b39086a4b0e68`. The verified service-image SHA-256 was `d58810ebf3e4b4898f9393db4bcc619db3fe1f6133b7d50d2d56f1e6b82250b4`. The run used the existing installation, with no installer input. The debug sign-in client SHA-256 was `6ef485f6aa539c688626605aa17f88017f448ae0d116d7d288edce656751aed7` on the full run and `2544f07dd19dd491de48ccf1b47d5f73090ced530d23926e34e5fb86289d4308` on the focused runs.
+
+C: had 279,936,757,760 bytes free at full-run launch and 276,817,829,888 bytes free after the focused runs. The batch reserved 6 GiB against a 20 GiB operating reserve. The build target reached about 3.0 GB. Admin recovery verified retirement of `idx_183608edc5e71fabb111c5394a36a091` and removed the test index set. Execution review rejected removal of the retained scratch from the failed fixture runs. The installed service was healthy at the end, with instance `4d79ce7262074e228a5e6c4a36968050`. A receipt scan found zero sign-in URL references. The suite sent no turns and made no paid model calls.
+
+| Case | Full run | Follow-up evidence | Qualification finding |
+| --- | --- | --- | --- |
+| 5.1 | UNRESOLVED / 16.54 s | Recompared / 9.30 s | Full Admin page capture completed. Retained CLI and I3 health matched after verifying uptime. Storage inventories matched. The installed run preceded the health normalizer correction. |
+| 5.2 | UNRESOLVED / 16.44 s | Pass / 10.14 s | Munarium and the second index appeared. Cancelling the setup review preserved the catalog. |
+| 5.3 | UNRESOLVED / 12.34 s | Partial / 12.71 s | The installed service created and searched the fixture. Admin recovery retired it and removed its empty index set. The final duplicate and occupied-storage probes await installed validation. |
+| 5.4 | UNRESOLVED / 12.70 s | Unresolved / 15.05 s | I3 returned a search response. The project Search view remained busy at the result observation deadline. |
+| 5.5 | PASS / 6.06 s | Pass / 6.06 s | The scoring page matched the installed CLI. Switching and restoring scoring completed. |
+| 5.6 | FAIL / 2.37 s | Pass / 3.01 s | Two bundled Help searches returned guides in a service-only session. |
+| 5.7 | FAIL / 3.66 s | Product failure / 3.66 s | The Admin Agents page omitted an installed CLI reported by the Workbench inventory. |
+| 5.8 | FAIL / 6.11 s | Product failure / 6.11 s | The Admin Stop POST lost its connection and the original outcome remained unresolved. Native Start succeeded and health confirmed a new service instance. |
+| 5.9 | FAIL / 63.79 s | Pass / 63.83 s | Unsigned, reused and expired entry attempts returned the locked page. The expected 401 navigation denials were retained. |
+| 5.10 | FAIL / 2.95 s | Product parity failure / 7.32 s | All three transports replied. I3 differed in read scope and membership fields. MCP omitted scoring metadata present in the CLI envelope. |
+| 6.1 | FAIL / 84.81 s | Product parity failure / 36.50 s | Win32 and ConPTY produced frames and PNGs at both widths and themes. Both reads returned 16 hits, with different citation end lines. |
+| 6.2 | HARNESS_FAIL / 1.68 s | Unresolved / 14.01 s | The Workbench search result observation expired after explicitly selecting the index. |
+| 6.3 | HARNESS_FAIL / 1.65 s | Unresolved / 13.21 s | The browser search did not settle in time to open the citation. |
+| 6.4 | HARNESS_FAIL / 1.64 s | Blocked / 3.57 s | The native disposition contract supports saving and reopening a note but has no targeted cleanup. The case stopped before saving. |
+| 6.5 | HARNESS_FAIL / 1.63 s | Harness blocked / 2.86 s | The test client could not obtain a Workbench helper sign-in entry with an explicit munarium project. |
+| 6.6 | HARNESS_FAIL / 1.64 s | Product scope failure / 5.50 s | The folder CLI resolved munarium. The Workbench project had an empty default-index selection. |
+| 6.7 | FAIL / 0.46 s | Pass / 1.21 s | The installed CLI reported adapters and sign-in status. The before/after process snapshots showed no new agent. |
+| 6.8 | HARNESS_FAIL / 1.68 s | Harness blocked / 1.68 s | The full run stopped at Workbench helper sign-in before reaching the service interruption. This case still needs an installed restart check. |
+| 6.9 | HARNESS_FAIL / 1.87 s | Pass / 4.30 s | Search, notes and compose passed the two-viewport, two-theme layout checks. |
+
+Private receipts are under `temp/integrated-suite/browser-<run>/`. Each directory contains its own `summary.md`, `summary.json`, per-case receipt and output audit.
+
+- `20261206T130043.3513581Z` at `05156f75f`, 19 selected cases.
+- `20261206T130904.5998383Z` at `e1423864d`, 10 selected cases and retained scratch.
+- `20261206T131236.2947449Z` at `f942414fc`, 1 selected case and retained scratch.
+- `20261206T131426.1434990Z` at `d708ebe9c`, 1 selected case.
+- `20261206T131617.3329183Z` at `d708ebe9c`, 12 selected cases.
+- `20261206T132048.4321816Z` at `fa35b1ff1`, 8 selected cases.
+- `20261206T132428.5687343Z` at `2e7c7da9b`, 2 selected cases.
+
+The full run used `./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Python $consolePython`. Focused runs used the case selectors recorded in each `inputs.json`. Fixture recovery selected `-Case '5.3' -RecoverFixtureRun $priorRun`.
+
+Five focused Node tests, the full and selected `-WhatIf` runs, repository checks and Git whitespace checks passed. Scoped Windows Rust validation used the pinned toolchain, offline Cargo, incremental enabled and the isolated `temp/browser-suite-build/target`.
+
+- `cargo clippy --locked --offline --timings --target-dir temp/browser-suite-build/target -p airkctl --features test-support --bin airk -- -D warnings`.
+- `cargo build --locked --offline --timings --target-dir temp/browser-suite-build/target -p airkctl --features test-support --bin airk`.
+- `cargo nextest run --profile ci --locked --offline --timings --target-dir temp/browser-suite-build/target -p airkctl --lib --features test-support -E 'test(admin::tests)'`.
+
+The initial Clippy run took 54.11 s, debug build 71 s and Nextest build 35.05 s. Nextest passed all three selected Admin tests with 400 filtered. After the explicit-project flag change, Clippy and build took 0.48 s and 3.34 s. Cargo HTML timing receipts remain under the named target.
+
+Admin UI owns the roster and stop-outcome failures. Native read owners must reconcile the complete parity fields and the console citation ranges. The Workbench owner must settle the default scope, helper admission and supported note cleanup before the missing journeys can qualify. Copilot security review of the debug sign-in hook remains pending. [Browser suite runbook](../../scripts/integrated-suite/README.md)

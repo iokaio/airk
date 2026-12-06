@@ -167,6 +167,16 @@ def search_citations(envelope):
     ]
 
 
+def check_health(paths):
+    before, after = (parity_envelope(load(path)) for path in paths)
+    uptimes = [reply.pop("uptime_ms") for reply in (before, after)]
+    if not all(type(value) is int and value >= 0 for value in uptimes) or uptimes[0] > uptimes[1]:
+        raise ValueError("Health observations have invalid or decreasing uptime.")
+    if before != after:
+        raise ValueError("Health observations differ after normalizing timing.")
+    print("Complete health observations match after timing normalization.")
+
+
 def check_citations(paths):
     left, right = (search_citations(load(path)) for path in paths)
     if left != right:
@@ -232,6 +242,11 @@ if __name__ == "__main__":
         if before != after:
             raise ValueError("Complete result changed across upgrade after timing normalization.")
         print("Complete results match across upgrade.")
+    elif mode == "health" and len(paths) == 2:
+        try:
+            check_health(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "citations" and len(paths) == 2:
         try:
             check_citations(paths)
@@ -243,4 +258,4 @@ if __name__ == "__main__":
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     else:
-        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, citations CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, health CLI BROWSER, citations CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")
