@@ -36,6 +36,15 @@ Assert-Check ((@(& $runner -DisplaceWorkingInstall -WhatIf -Section 9 -Case 9.2)
 Assert-Check ((@(& $runner -DisplaceWorkingInstall -WhatIf -Section 9 -Case 9.4).AlsoCovers -join ',') -ceq '9.3,9.4') '9.4 must run after 9.3 on the same fixture.'
 Assert-Check ((@(& $runner -DisplaceWorkingInstall -WhatIf -Section 15 -Case 15.10).Case -join ',') -ceq '15.10-inno,15.10-portable') 'Both setup modes must refuse unreadable data.'
 
+$digest = 'a' * 64
+Assert-Rejected { & $runner -DisplaceWorkingInstall -WhatIf -EmptySlotVsix 'candidate.vsix' } 'together'
+$withEmptySlot = @(& $runner -DisplaceWorkingInstall -WhatIf -Section 15 -EmptySlotVsix 'candidate.vsix' -EmptySlotVsixSha256 $digest)
+Assert-Check ($withEmptySlot[0].Case -ceq '12.4' -and $withEmptySlot[0].Transition -ceq 'empty-slot' -and
+    $withEmptySlot.Count -eq 13) '12.4 must run first, in the working keep-data window, before the section 15 rows.'
+$keepSource = Get-Content -LiteralPath $runner -Raw
+Assert-Check ($keepSource.IndexOf("Capture-Removed 'working-kept'") -lt $keepSource.IndexOf('if ($EmptySlotVsix) { Invoke-EmptySlotExtensionCase }') -and
+    $keepSource.Contains('-Case 12.4 -AllowServiceRemoval')) '12.4 must start only after the verified working keep-data removal.'
+
 $matrix = ($actual | Where-Object Case -eq '15.3').UninstallFlags
 $expectedFlags = @(
     '/VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART,/PURGE=1'

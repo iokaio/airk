@@ -13,6 +13,8 @@ param(
     [string]$WorkingInstallerPath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WorkingInstallerSha256,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WorkingUninstallerDatSha256,
+    [string]$EmptySlotVsix,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$EmptySlotVsixSha256,
     [string]$Munarium = 'D:\code\github\munarium',
     [ValidateRange(1, 2048)][int]$ReserveGiB,
     [ValidateRange(1, 2048)][int]$FreeFloorGiB = 175,
@@ -44,6 +46,27 @@ $plan = @(
     @{ id = '15.10-inno'; seed = 'inno'; removal = 'format'; next = 'inno' }
     @{ id = '15.10-portable'; seed = 'inno'; removal = 'format'; next = 'portable' }
 )
+function Require-EmptySlotInputs {
+    if (!$EmptySlotVsix -and !$EmptySlotVsixSha256) { return }
+    if (!($EmptySlotVsix -and $EmptySlotVsixSha256)) { throw 'Supply -EmptySlotVsix and -EmptySlotVsixSha256 together.' }
+}
+
+# Extension case 12.4 needs an installation slot with no account pointer. The
+# working keep-data removal provides one without a purge, so run it here, then
+# confirm the slot is still empty and the kept working data is unchanged.
+function Invoke-EmptySlotExtensionCase {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $suite = Join-Path $PSScriptRoot 'Invoke-ExtensionSuite.ps1'
+    & (Get-Process -Id $PID).Path -NoProfile -File $suite -Vsix $EmptySlotVsix -VsixSha256 $EmptySlotVsixSha256 `
+        -Case 12.4 -AllowServiceRemoval -ExpectedSid $ExpectedSid
+    $code = $LASTEXITCODE
+    Require (Test-EmptySlot) 'Extension case 12.4 left the per-user installation slot claimed.'
+    Assert-KeptData $working $protected
+    $verdict = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
+    $report.Add(@{ id = '12.4'; covers = @('12.4'); verdict = $verdict; exit_code = $code; elapsed_ms = $clock.ElapsedMilliseconds
+        receipts = 'temp/integrated-suite/editor-<time> (printed by the extension suite)' })
+    Write-Host "$verdict 12.4 (empty slot)"
+}
 $plan = @($plan | Where-Object { [int]($_.id.Split('.')[0]) -in $Section })
 if ($Case) {
     foreach ($selection in $Case) {
@@ -56,11 +79,15 @@ if ($Case) {
         $Case | Where-Object { $_ -in $row.covers -or $row.id -eq $_ -or $row.id.StartsWith("$_-") }
     })
 }
+Require-EmptySlotInputs
 if (!$DisplaceWorkingInstall) {
     throw 'Pass -DisplaceWorkingInstall to reserve the exclusive per-user AIRK slot and authorize the keep-only working-installation round trip. This also applies to the dry run.'
 }
 if (!$PSCmdlet.ShouldProcess('the exclusive per-user AIRK installation slot', 'Keep the working data, run disposable cases, then restore and verify the working build')) {
     Write-Host 'Plan only. Capture and copy the working index, use silent default keep, run the selected rows, then adopt and compare the working build.'
+    if ($EmptySlotVsix) {
+        [pscustomobject]@{ Case = '12.4'; AlsoCovers = @('12.4'); Seed = 'working-kept'; Transition = 'empty-slot'; Successor = $null; UninstallFlags = $null }
+    }
     foreach ($row in $plan) {
         [pscustomobject]@{
             Case = $row.id; AlsoCovers = $row.covers; Seed = $row.seed; Transition = $row.removal; Successor = $row.next
@@ -118,7 +145,8 @@ Write-Host "Keep-data receipts are in $receipt."
 $working = New-Layout $default (Join-Path $default 'program')
 $workingCli = Get-CliPath $working 'inno'
 $workingQueries = @('pin_matrix_root', 'MUNARIUM_MATRIX_PIN_ROOT')
-foreach ($inputPath in @($InstallerPath, $WorkingInstallerPath, $PortableZip, $Munarium) | Where-Object { $_ }) {
+if ($EmptySlotVsix) { $EmptySlotVsix = Resolve-Artifact $EmptySlotVsix $EmptySlotVsixSha256 }
+foreach ($inputPath in @($InstallerPath, $WorkingInstallerPath, $PortableZip, $EmptySlotVsix, $Munarium) | Where-Object { $_ }) {
     Require (!$inputPath.StartsWith($default + '\', [StringComparison]::OrdinalIgnoreCase) -and $inputPath -ine $default) "The run input is inside the working installation: $inputPath."
 }
 $workingStopped = $false
@@ -153,6 +181,7 @@ try {
     Remove-Inno 'working-keep' $working @() -ExpectedDat $WorkingUninstallerDatSha256
     Capture-Removed 'working-kept' $working 'inno' 'working-before.json' -Keep
     Assert-KeptData $working $protected
+    if ($EmptySlotVsix) { Invoke-EmptySlotExtensionCase }
 
     foreach ($row in $plan) {
         Check-FreeSpace
@@ -222,3 +251,4 @@ try {
     }
 }
 if ($failure) { throw $failure }
+if ($report | Where-Object verdict -eq 'FAIL') { throw "A selected case failed. See $receipt." }
