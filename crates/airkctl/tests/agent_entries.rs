@@ -309,16 +309,30 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
         return;
     }
     const POLICY: &str = "Automatic config editing was refused; apply the edit manually: Automatic editing cannot safely retain a recovery copy here. Apply the agent configuration edit manually.";
-    const SHARED: &str = "Automatic config editing was refused; apply the edit manually: parent grants foreign mutation";
-    const FOREIGN_ACCESS: &str = "Automatic config editing was refused; apply the edit manually: private object grants foreign access";
+    #[cfg(windows)]
+    let shared_refusals = [
+        "Automatic config editing was refused; apply the edit manually: parent grants foreign mutation",
+        "Automatic config editing was refused; apply the edit manually: private object grants foreign access",
+        POLICY,
+    ];
+    #[cfg(unix)]
+    let shared_refusals = [
+        "Automatic config editing was refused; apply the edit manually: parent permits foreign mutation",
+        POLICY,
+    ];
     for private in [false, true] {
         let temporary = tempfile::tempdir().unwrap();
+        let canonical = if cfg!(unix) {
+            temporary.path().canonicalize().unwrap()
+        } else {
+            temporary.path().to_path_buf()
+        };
         let project = if private {
-            let directory = temporary.path().join("private-without-git-or-package");
+            let directory = canonical.join("private-without-git-or-package");
             airk_ipc::endpoint::prepare_root(&directory).unwrap();
             directory
         } else {
-            temporary.path().to_path_buf()
+            canonical
         };
         let file = project.join(".mcp.json");
         let original = b"{\"mcpServers\":{\"airk-refused\":{\"command\":\"airk\"}},\"unrelatedSecret\":\"fictional-private-field\"}\n";
@@ -341,8 +355,8 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
             // eligibility. A shared temporary target can refuse at either fence;
             // an already protected temporary target still lacks recovery policy.
             assert!(
-                [SHARED, FOREIGN_ACCESS, POLICY].contains(&error),
-                "unexpected native refusal: {error}"
+                shared_refusals.contains(&error),
+                "unexpected native refusal for {project:?}: {result}"
             );
         }
         assert_eq!(
@@ -371,7 +385,8 @@ fn hook_action(
             ctl.env_remove(key);
         }
     }
-    ctl.env("CLAUDE_CONFIG_DIR", homes[0])
+    ctl.env_remove("AIRK_ERROR_FORMAT")
+        .env("CLAUDE_CONFIG_DIR", homes[0])
         .env("CODEX_HOME", homes[1])
         .env("COPILOT_HOME", homes[2])
         .args([
@@ -393,7 +408,8 @@ fn hook_action(
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    serde_json::from_slice(&output.stdout)
+        .with_context(|| format!("invalid {client:?} hook {action} response: {output:?}"))
 }
 
 #[test]
@@ -416,7 +432,8 @@ fn hook_install_refuses_existing_private_profiles_without_retention_eligibility(
         let file = homes[idx].join(name);
         fs::write(&file, "{}")?;
         let error = hook_action(homes, control.path(), Some(client), "install").unwrap_err();
-        let refusal: Value = serde_json::from_str(&error.to_string())?;
+        let refusal: Value = serde_json::from_str(&error.to_string())
+            .with_context(|| format!("invalid {client} hook install refusal: {error:#}"))?;
         assert_eq!(refusal["code"], "agent_config_edit_refused", "{refusal}");
         assert_eq!(fs::read_to_string(&file)?, "{}");
         assert!(!homes[idx].join(".airk").exists());
