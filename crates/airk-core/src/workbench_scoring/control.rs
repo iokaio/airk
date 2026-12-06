@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 pub const SEARCH_KEY: &str = "workbench.scoring.search";
 pub const CONTEXT_KEY: &str = "workbench.scoring.screenContext";
+/// Default on. Off keeps scoring on the built-in CPU route.
+pub const GPU_KEY: &str = "workbench.scoring.gpu";
 pub const STATUS_SCHEMA: &str = "airk.workbench.scoring-status/2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

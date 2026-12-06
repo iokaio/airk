@@ -15,7 +15,7 @@ pub use assets::{Asset, AssetRole};
 pub use bundle::*;
 pub use control::{
     Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, ContextSelection, FallbackReason,
-    ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA,
+    GPU_KEY, ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA,
     ScoredSearchPosition, ScoringUse, SearchScoring, Status, Verification,
 };
 
