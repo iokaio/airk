@@ -74,11 +74,11 @@ class CoreMlDestinationTests(unittest.TestCase):
             self.assertEqual(CORE.provider_of(coreml), "coreml")
             plain = CORE.configure_argv(cpu, MAC, tools())
             self.assertIn("-Donnxruntime_USE_COREML=OFF", plain)
-            self.assertFalse(any("OBJCXX" in flag for flag in plain))
+            self.assertFalse(any("unguarded-availability" in flag for flag in plain))
             accelerated = CORE.configure_argv(coreml, MAC, tools())
             self.assertIn("-Donnxruntime_USE_COREML=ON", accelerated)
             self.assertNotIn("-Donnxruntime_USE_COREML=OFF", accelerated)
-            self.assertIn("-DCMAKE_OBJCXX_FLAGS=-Wno-error=unguarded-availability-new", accelerated)
+            self.assertIn("-DCMAKE_CXX_FLAGS=-Wno-error=unguarded-availability-new", accelerated)
             self.assertIn("-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3", accelerated)
             with self.assertRaises(ValueError):
                 CORE.owned_destination(coreml, MAC, provider="cpu")

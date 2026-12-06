@@ -1028,8 +1028,9 @@ def configure_argv(destination, target, tools):
         # The pinned Core ML model.mm uses macOS 14.4 and 15.0 APIs without
         # availability guards. AIRK keeps its 13.3 floor: the compiler weak-links
         # those symbols, and the service admits Core ML only on macOS 15 or later.
+        # ORT compiles model.mm through the C++ rule, so the C++ flags carry it.
         command.extend(["-Donnxruntime_USE_COREML=ON",
-                        "-DCMAKE_OBJCXX_FLAGS=-Wno-error=unguarded-availability-new"])
+                        "-DCMAKE_CXX_FLAGS=-Wno-error=unguarded-availability-new"])
     operating_system, architecture = TARGETS[target]
     if operating_system == "Windows":
         command.extend(WINDOWS_CMAKE_DEBUG_FLAGS)
