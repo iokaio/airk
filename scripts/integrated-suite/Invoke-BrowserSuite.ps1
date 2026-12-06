@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string[]]$Case,
+    [object[]]$Case,
+    [string]$RecoverFixtureRun,
     [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$SignInAirk,
     [string]$Munarium = 'D:/code/Github/munarium',
@@ -14,9 +15,13 @@ $ErrorActionPreference = 'Stop'
 $cases = @((1..10 | ForEach-Object { "5.$_" }); (1..9 | ForEach-Object { "6.$_" }))
 if ($Case) {
     foreach ($id in $Case) {
+        if ($id -isnot [string]) { throw 'Quote each case ID, including 5.10, when calling from PowerShell.' }
         if ($id -notin $cases) { throw "Unknown case $id." }
     }
     $cases = @($cases | Where-Object { $_ -in $Case })
+}
+if ($RecoverFixtureRun -and ($cases.Count -ne 1 -or $cases[0] -ne '5.3')) {
+    throw 'Select case 5.3 alone to recover a suite fixture.'
 }
 if (!$PSCmdlet.ShouldProcess(($cases -join ', '), 'Run the installed Admin and Workbench journeys with a private Edge profile')) { return }
 
@@ -37,6 +42,18 @@ if ($SignInAirk) {
     if ($SignInAirk -eq $Airk) { throw 'Use the separate debug test-support client for -SignInAirk.' }
 }
 $base = Join-Path $root 'temp/integrated-suite'
+if ($RecoverFixtureRun) {
+    $RecoverFixtureRun = Get-AirkCheckedPath (Resolve-Path -LiteralPath $RecoverFixtureRun).Path $base
+    if ([IO.Path]::GetDirectoryName($RecoverFixtureRun) -ne $base -or
+        [IO.Path]::GetFileName($RecoverFixtureRun) -notlike 'browser-*') {
+        throw 'Recovery requires a retained browser-suite run under temp/integrated-suite.'
+    }
+    foreach ($name in @('inputs.json','5.3/create-result.json','tmp/fixture-root','tmp/fixture-data')) {
+        $path = Join-Path $RecoverFixtureRun $name
+        Assert-AirkOutputPathObservation $path $root $identity | Out-Null
+        if (!(Test-Path -LiteralPath $path)) { throw "Recovery input missing: $name" }
+    }
+}
 $run = Join-Path $base ('browser-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
 $profile = Join-Path $run 'edge'
 $tmp = Join-Path $run 'tmp'
@@ -61,7 +78,7 @@ Assert-AirkOutputPathObservation $config $root $identity | Out-Null
 [IO.File]::WriteAllText($config, (ConvertTo-Json -Depth 5 -InputObject @{
     root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
-    pwsh = (Get-Process -Id $PID).Path
+    pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun
     version = $ExpectedServiceVersion; source = (git -C $root rev-parse HEAD)
     installedSha256 = (Get-FileHash -LiteralPath $Airk).Hash
     signInSha256 = $(if ($SignInAirk) { (Get-FileHash -LiteralPath $SignInAirk).Hash })

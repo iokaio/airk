@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { body, catalogRows, exact, i3, MissingInput, poll, visit, withScoring } from './browser-common.mjs';
@@ -55,6 +55,44 @@ async function munariumProject(c) {
   const project = catalogRows(projects, 'project').find(row => row.name === 'munarium');
   if (!project) throw new MissingInput('The installed catalog has no munarium index set');
   return project;
+}
+
+const normalFixturePath = path => String(path).toLowerCase().replace(/^\\\\\?\\/, '');
+
+async function retireOwnedFixture(c, name, root, storage) {
+  assert.match(name, /^browser-suite-[a-f0-9-]+$/);
+  const located = indexes(await catalog(c)).find(row => row.name === name &&
+    normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
+    normalFixturePath(row.backing?.data_root) === normalFixturePath(storage));
+  assert.ok(located, 'A retained index matching the exact fixture backing was not found');
+  if (!located.tombstone) {
+    const {page} = c;
+    await open(c,'index-library');
+    await page.locator('li.item').filter({hasText:name}).getByRole('button',{name:'Open',exact:true}).first().click();
+    await button(page,'Maintenance').click();
+    await button(page,'Read retirement evidence').click();
+    await button(page,'Review retirement').click();
+    await page.getByLabel(/type .* to confirm/i).filter({visible:true}).last().fill(name);
+    await button(page,'Retire index').click();
+    await poll(async () => indexes(await catalog(c)).some(row => row.id === located.id && row.tombstone), 'Fixture retirement');
+  }
+  const after = await catalog(c);
+  assert.ok(indexes(after).some(row => row.id === located.id && row.tombstone), 'Fixture retirement was not verified');
+  await c.record('catalog-cleanup',after);
+  await c.capture('retired');
+  await verifyCatalog(c,after,'catalog-retired');
+}
+
+async function recoverOwnedFixture(c) {
+  const prior = c.input.recoverFixtureRun;
+  const receipt = JSON.parse(await readFile(join(prior,'5.3','create-result.json'),'utf8'));
+  const catalogBefore = indexes(await catalog(c));
+  const root = join(prior,'tmp','fixture-root'), storage = join(prior,'tmp','fixture-data');
+  const own = catalogBefore.find(row => normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
+    normalFixturePath(row.backing?.data_root) === normalFixturePath(storage));
+  assert.ok(receipt.ok === true && own && JSON.stringify(receipt.result).includes(own.id),
+    'The saved creation receipt does not identify the retained fixture');
+  await c.restore(() => retireOwnedFixture(c,own.name,root,storage));
 }
 
 export const adminCases = {
@@ -115,6 +153,7 @@ export const adminCases = {
     assert.deepEqual(await catalog(c), before, 'Cancelling changed the catalog');
   },
   '5.3': async c => {
+    if (c.input.recoverFixtureRun) return recoverOwnedFixture(c);
     const before = await catalog(c);
     const {page, fixtureName: name} = c;
     const root = join(c.input.tmp, 'fixture-root');
@@ -134,7 +173,7 @@ export const adminCases = {
       await c.record('create-result', packet);
       assert.equal(packet.ok, true, packet.error?.code);
       const row = await poll(async () => indexes(await catalog(c)).find(row => row.name === name && !row.tombstone), 'Fixture catalog entry');
-      assert.equal(row.backing?.root.toLowerCase().replace(/^\\\\\?\\/, ''), root.toLowerCase());
+      assert.equal(normalFixturePath(row.backing?.root), normalFixturePath(root));
       await verifyCatalog(c, await catalog(c), 'catalog-created');
       await poll(async () => {
         const result = body(await c.cli(['index', 'status', '--index', row.id]));
@@ -152,27 +191,14 @@ export const adminCases = {
         assert.match(JSON.stringify(refused), code);
         await c.capture(label + '-refusal');
       }
-      await open(c, 'index-library');
-      await page.locator('li.item').filter({hasText:name}).getByRole('button', {name:'Open',exact:true}).first().click();
-      await button(page, 'Read retirement evidence').click();
-      await button(page, 'Review retirement').click();
-      await page.getByLabel(/confirm/i).last().fill(name);
-      await button(page, 'Retire index').click();
-      await poll(async () => indexes(await catalog(c)).find(row => row.name === name && row.tombstone), 'Fixture retirement');
-      await c.capture('retired');
-      await verifyCatalog(c, await catalog(c), 'catalog-retired');
+      await c.record('negative-reviews-completed',{name});
     } finally {
       if (applyRequested) await c.restore(async () => {
         const current = await catalog(c);
-        const owned = indexes(current).find(row => row.name === name);
-        if (owned && !owned.tombstone) {
-          assert.equal(owned.backing?.root.toLowerCase().replace(/^\\\\\?\\/, ''), root.toLowerCase());
-          await c.cli(['library', 'retire', '--index', owned.id, '--yes', '--confirm', name], {name: 'cleanup-retire'});
-        }
+        if (indexes(current).some(row => row.name === name)) await retireOwnedFixture(c,name,root,storage);
         const after = await catalog(c);
         assert.ok(!indexes(after).some(row => row.name === name && !row.tombstone), 'Suite index is still active');
         assert.deepEqual(productionRows(after, name), productionRows(before, name), 'An unrelated index changed');
-        await c.record('catalog-cleanup', after);
       });
     }
   },

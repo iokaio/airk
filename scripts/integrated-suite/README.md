@@ -54,12 +54,12 @@ $debugClient = Resolve-Path target/debug/airk.exe
 $consolePython = 'C:/path/to/console-env/Scripts/python.exe'
 ./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -WhatIf
 ./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Python $consolePython
-./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Case 5.9,5.10
+./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Case '5.9','5.10'
 ```
 
 The debug client must match the installed service version. Its Windows-only flag sends the normal one-time sign-in link through stdout to a private pipe. Keep this client outside the installation. The shipping client has no flag. **Copilot security review is pending** for the test hook, including the two compile-time gates, pipe-only output and the browser's credential handling.
 
-Select `-Case` to limit a run, and set `-ExpectedServiceVersion` when qualifying a different installed version. Use a quiet service window for 5.8 and 6.8. The run restores service and scoring, retires its uniquely named fixture and deletes checked scratch when cleanup is verified. Case 6.4 blocks before saving when the installed service lacks a supported way to remove the test note. Retiring an index leaves AIRK's documented tombstone.
+Select `-Case` to limit a run, and set `-ExpectedServiceVersion` when qualifying a different installed version. Use a quiet service window for 5.8 and 6.8. The run restores service and scoring, retires its uniquely named fixture and deletes checked scratch when cleanup is verified. Case 6.4 blocks before saving when the installed service lacks a supported way to remove the test note. Retiring an index leaves AIRK's documented tombstone. If 5.3 retains an active fixture, rerun with `-Case '5.3' -RecoverFixtureRun $priorRun`. The recovery checks the saved creation receipt and both backing paths before retiring that fixture through Admin.
 
 Each case writes a receipt with its commands, elapsed time, verdict and evidence paths. Browser checks capture visible text, screenshots, console and same-origin request failures in the private run folder. Layout checks use both viewports and themes. A nonpassing result exits nonzero. Check `summary.md`, `summary.json` and `output-audit.json` under `temp/integrated-suite/browser-<time>/`. Keep the receipts private.
 
