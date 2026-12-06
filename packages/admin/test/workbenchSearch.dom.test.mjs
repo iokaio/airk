@@ -680,12 +680,62 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.ok(!(await browser.evaluate(tree + '.innerText')).includes('first.rs'));
 });
 
-const page = disclosure => ({
+// Capture the request before dispatch so an early arrival stays observable.
+// The request deadline starts after CDP acknowledges the action that can send it.
+async function bookmarkRequest(action, received, stage) {
+  await action;
+  let timer;
+  try {
+    return await Promise.race([received, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Bookmark request deadline: ' + stage)), 5000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+test('bookmark request observation keeps early arrivals through a delayed action acknowledgment', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const action = Promise.withResolvers();
+  const received = Promise.withResolvers();
+  const observation = bookmarkRequest(action.promise, received.promise, 'metadata');
+  let settled = false;
+  void observation.then(() => { settled = true; }, () => { settled = true; });
+
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  received.resolve({ ref: 'original bookmark' });
+  action.resolve();
+  assert.deepEqual(await observation, { ref: 'original bookmark' });
+});
+
+test('bookmark request observation keeps the five-second request deadline after action acknowledgment', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const action = Promise.withResolvers();
+  const received = Promise.withResolvers();
+  const observation = bookmarkRequest(action.promise, received.promise, 'details');
+  let rejected = false;
+  const expected = assert.rejects(observation, error => {
+    rejected = true;
+    return error.message === 'Bookmark request deadline: details';
+  });
+
+  action.resolve();
+  await action.promise;
+  t.mock.timers.tick(4999);
+  await new Promise(setImmediate);
+  assert.equal(rejected, false);
+  t.mock.timers.tick(1);
+  await expected;
+});
+
+const page = (disclosure, body = prose) => ({
   schema: 'airk.workbench.read-work/1',
   result: {
     status: 'found', view: 'detail', disclosure, ref: record, references: [], next_cursor: null,
     record: { title: 'Decision', decision_owner: 'Maya', citations: [], locator: null,
-      full_text: disclosure === 'full_text' ? { body: { class: 'decision', text: prose } } : null },
+      full_text: disclosure === 'full_text' ? { body: { class: 'decision', text: body } } : null },
   },
 });
 
@@ -693,7 +743,11 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {
   const calls = [];
-  let moved = false, holdDetail, detailArrived;
+  const summary = Promise.withResolvers();
+  const firstDetail = Promise.withResolvers();
+  const releaseFirstDetail = Promise.withResolvers();
+  const staleText = 'The collapsed expansion returned this obsolete fixture text.';
+  let moved = false, expectBookmarkSummary = false;
   const session = '81'.repeat(16);
   const trail = (cursor = null) => ({ schema: 'airk.workbench.trail-query/1', result: {
     status: 'found', client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
@@ -721,8 +775,9 @@ test('direct project bookmarks show approved metadata and fetch one record only 
     for await (const chunk of req) packets.push(chunk);
     const request = JSON.parse(Buffer.concat(packets).toString());
     const operation = req.url.split('/').at(-1);
-    calls.push({ operation, request, url: req.url, origin: req.headers.origin,
-      cookie: req.headers.cookie, csrf: req.headers['x-airk-csrf'] });
+    const observed = { operation, request, url: req.url, origin: req.headers.origin,
+      cookie: req.headers.cookie, csrf: req.headers['x-airk-csrf'] };
+    calls.push(observed);
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api))
       .end(JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }));
     if (operation === 'project.describe') {
@@ -732,14 +787,19 @@ test('direct project bookmarks show approved metadata and fetch one record only 
     }
     if (operation === 'search.call') {
       const call = request.method.tools_call;
-      if (call.arguments.ref?.id === record.id && call.arguments.view === 'detail') server.emit('recordSummary');
+      if (expectBookmarkSummary && call.tool === 'read_work') {
+        expectBookmarkSummary = false;
+        summary.resolve(observed);
+      }
       const packet = call.tool === 'trail_query' ? trail(call.arguments.cursor) : page('titles_only');
       return ok({ status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(packet) }],
         structuredContent: packet, isError: false } });
     }
     if (operation === 'workbench.record.details') {
-      if (detailArrived) {
-        await new Promise(resolve => { holdDetail = resolve; detailArrived(); detailArrived = undefined; });
+      if (calls.filter(call => call.operation === operation).length === 1) {
+        firstDetail.resolve(observed);
+        await releaseFirstDetail.promise;
+        return ok(page('full_text', staleText));
       }
       return ok(page('full_text'));
     }
@@ -758,7 +818,7 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
-  t.after(() => { holdDetail?.(); return new Promise(resolve => server.close(resolve)); });
+  t.after(() => { releaseFirstDetail.resolve(); return new Promise(resolve => server.close(resolve)); });
   const browser = await browserHarness();
   t.after(async () => {
     try { await browser.close(); }
@@ -767,7 +827,11 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   const go = path => browser.call('Page.navigate', { url: origin + path });
   const noProse = async () => assert.equal(await browser.evaluate('document.body.textContent.includes("Save the recommendation.")'), false);
   const click = label => browser.evaluate('[...document.querySelectorAll("button")].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ').click()');
+  const scopedCall = '/admin/api/v1/spaces/' + project + '/call/';
   const details = () => calls.filter(call => call.operation === 'workbench.record.details');
+  const titles = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.tool === 'read_work');
+  const disclosure = 'document.querySelector(".wb-disclosure input")';
+  const bodyText = 'document.querySelector(".wb-record-text")?.textContent';
   const space = async () => {
     await browser.call('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, text: ' ' });
     await browser.call('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
@@ -796,11 +860,17 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await noProse();
   assert.equal(details().length, 0);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { ref: record, view: 'detail' });
-  assert.equal(calls.at(-1).url, '/admin/api/v1/spaces/' + project + '/call/search.call');
-  // Observe the destination's fresh summary request before evaluating its DOM.
-  await Promise.all([once(server, 'recordSummary', {signal: AbortSignal.timeout(5000)}),
-    browser.evaluate('document.querySelector(".wb-citation h3 a").click()')]);
-  await browser.observed('location.pathname.endsWith(' + JSON.stringify(record.id) + ') && document.querySelector(".wb-disclosure input")');
+  assert.equal(calls.at(-1).url, scopedCall + 'search.call');
+  assert.equal(titles().length, 1);
+  expectBookmarkSummary = true;
+  const linkedSummary = await bookmarkRequest(
+    browser.evaluate('document.querySelector(".wb-citation h3 a").click()'),
+    summary.promise, 'linked bookmark metadata request');
+  assert.equal(linkedSummary.url, scopedCall + 'search.call');
+  assert.deepEqual(linkedSummary.request.method.tools_call.arguments, { ref: record, view: 'detail' });
+  assert.deepEqual(linkedSummary.request.selection.index_ids, [indexes[0].id]);
+  assert.equal(titles().length, 2);
+  await browser.observed('location.pathname === ' + JSON.stringify(bookmark) + ' && ' + disclosure);
   await noProse();
   assert.equal(details().length, 0);
 
@@ -815,20 +885,28 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   assert.equal(await browser.evaluate('getComputedStyle(document.activeElement).outlineStyle'), 'solid');
   assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true,
     await browser.evaluate('[...document.querySelectorAll("body *")].filter(node=>node.getBoundingClientRect().right>320).slice(0,12).map(node=>node.tagName+"."+node.className+" "+Math.round(node.getBoundingClientRect().x)+"/"+Math.round(node.getBoundingClientRect().width)).join(", ")'));
-  const arrived = new Promise(resolve => { detailArrived = resolve; });
-  await space();
-  await Promise.race([arrived, once(server, 'close', { signal: AbortSignal.timeout(5000) })]);
+  const opened = await bookmarkRequest(space(), firstDetail.promise, 'first explicit record details request');
   assert.equal(details().length, 1);
-  assert.deepEqual(details()[0].request, expected);
+  assert.equal(opened.url, scopedCall + 'workbench.record.details');
+  assert.deepEqual(opened.request, expected);
+  await browser.observed(disclosure + '.checked && document.body.textContent.includes("Loading this record")');
+
   await space();
-  holdDetail();
-  await browser.observed('window.detailResponses===1 && !document.querySelector(".wb-disclosure input").checked');
+  await browser.observed('!' + disclosure + '.checked');
+  assert.equal(await browser.evaluate('window.detailResponses'), 0);
   await noProse();
 
   await space();
-  await browser.observed('document.querySelector(".wb-record-text")?.textContent.includes("Save the recommendation.")');
+  await browser.observed(bodyText + ' === ' + JSON.stringify(prose));
   assert.equal(details().length, 2);
-  assert.ok(details().every(call => call.url === '/admin/api/v1/spaces/' + project + '/call/workbench.record.details'));
+  assert.deepEqual(details()[1].request, expected);
+  assert.equal(details()[1].url, scopedCall + 'workbench.record.details');
+
+  releaseFirstDetail.resolve();
+  await browser.observed('window.detailResponses === 2');
+  await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  assert.equal(await browser.evaluate(bodyText), prose);
+  assert.equal(await browser.evaluate('document.body.textContent.includes(' + JSON.stringify(staleText) + ')'), false);
   assert.equal(await browser.evaluate('document.querySelector(".wb-record-text img")'), null);
   assert.equal(await browser.evaluate('[...Object.values(localStorage),...Object.values(sessionStorage)].some(value=>String(value).includes("Save the recommendation."))'), false);
   assert.deepEqual(await browser.evaluate('window.violations'), []);

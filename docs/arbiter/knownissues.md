@@ -77,6 +77,11 @@ Job reply.
 **Receipts** Landing line 165, filtered line 89,
 `UI-native-failures-b-qualified-landing/combined-parallel.log:64` at
 `030593388` and `UI-native-failures-b-landing/combined-parallel.log:180`.
+## Workbench Windows browser validation
+
+| Issue | Owner | Reason | Next action |
+| --- | --- | --- | --- |
+| Intermittent direct-project bookmark test deadline under full Admin Edge load | Browser Admin test harness | The bookmark metadata wait charged CDP click delivery to the request deadline. The first detail wait used server closure as its timeout path. The failure on `25ed1c170` only named the Node abort and left the affected stage unknown. | Browser Admin harness owner. Keep the clock-controlled and out-of-order disclosure checks in the full suite. If a labeled deadline recurs, inspect that loopback request and its browser action. |
 
 ## Agent hooks in the 1.9 candidate
 

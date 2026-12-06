@@ -4369,3 +4369,54 @@ observed decrease of 8,386,666,496 bytes. C: had 175,707,426,816 free
 bytes after the batch. The output audit checked 6,500 touched target and
 scratch entries. All owned writers exited. The scratch was empty and
 automatic approval rejected removing the empty directory.
+### 6 December 2026 — Direct-project bookmark Edge wait
+
+Dispatch `task_db6a0762c779` starts `prep/admin-bookmark-race` at integration
+commit `e5291f2222c5d21b6da7043665ee7a592ebb24d3`. The lander's serialized
+Admin log at `25ed1c170` recorded a generic Node event-wait abort for the
+direct-project bookmark. It did not identify the metadata or detail stage.
+The retained log SHA-256 is `e791ac56b0be5860faec71fcdba92704d488a2125faee034f85c316cb882f8b1`.
+
+The metadata wait started its five-second request timer alongside the CDP
+click, so delayed action delivery could use up the request budget. The
+first details wait used a server-close listener as a deadline proxy. The
+fixture now captures early requests and starts the unchanged five-second
+request budget after the browser acknowledges each initiating action. A
+timeout names the stage. Two mocked-clock tests cover a delayed action
+acknowledgment, preserved early arrival and the exact request deadline.
+The real browser case verifies the titles-only bookmark and exact detail
+POSTs. It holds the first full-text response through collapse and
+reopening, then releases it after the next result is visible. The late
+response left the independently expected new text visible. This sequence
+passed with the existing product code.
+
+The effective Windows shell account, default owner and interactive Explorer
+matched `TYAI\tdotn` and SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. The Node 24.21.0 and Edge 158.0.4370.45 run used
+disposable loopback fixtures. The initial focused run passed the two mocked
+cases and caught the new assertion's missing `/api/v1` URL prefix. The
+literal wire expectation was corrected before the full run.
+
+The full serialized Admin invocation ran once in 69.87 s. It reported 283
+entries, 280 passes, one load failure and two opt-in skips. The bookmark
+and both mocked-clock cases passed in that run. The separate guided-evidence
+file imports esbuild from the editor's dependency directory, which was
+absent in this fresh worktree. Its eight cases executed once and passed
+after provisioning the lock-matched package. The full-run receipt retains
+the load error, and no full-suite retry was run.
+
+C: had 1,280,432,484,352 free bytes before worktree creation and
+1,270,450,868,224 at full-suite admission. This worker reserved 1 GiB
+above the 150 GiB operating floor. The run created no Cargo target. The
+audit observed zero active members across 20 Edge jobs and zero owned
+profiles. The final audit measured 1,265,360,609,280 free bytes, with
+49,146,239 logical bytes retained in local dependencies and receipts.
+The remaining integration action is to review the fixture diff and keep
+the named request-stage evidence for any recurrence.
+
+| Receipt under `temp/bookmark-race` | SHA-256 |
+| --- | --- |
+| `focused.txt` | `0a63e9602377048cbd5954a3784f42e83707da338913746478b5310b9a9ec617` |
+| `admin-edge.txt` | `9316ca1635f62c56d723d1e61a01dbc8357856565314984470a05a418e04be4a` |
+| `guided-evidence-first-execution.txt` | `071263f9b87ac6b7b3bc3361bb744c76c5c28c86e839e621c1fcaf6c8871ad4a` |
+| `edge-job-verification.txt` | `4d2a59776122b6a872aae74fe626186e72882e9c2446d665a87ce2720dc00ee7` |
