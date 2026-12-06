@@ -3086,3 +3086,19 @@ The Python suite used the human's default temporary directory. Its policy
 was verified afterward, when the ephemeral fixtures were unavailable for
 per-file owner audit. AIRK MCP was unavailable in the dispatch, so source
 navigation used local tools. Installed validation was outside this dispatch.
+
+The review follow-up passed warnings-denied Clippy on commit `097f6b347`
+across all targets for `airkctl`, `airk-cli` and `airk-mcp`, with default
+features disabled. Formatting and Clippy took 72.18 seconds together. One CI-profile
+Nextest run passed all 11 CLI and Help tests with 595 skipped in 79.65 seconds
+including compilation. The 73 service-client tests and 2 UI Help manifest
+tests also passed. The repository check passed for 5,136 public files.
+
+The worktree retains exact commands and timings in the `clippy-review-097f6b347.log`,
+`nextest-review-097f6b347.log` and `script-tests-review-097f6b347.log` receipts
+under `temp/json-one-document/`. The follow-up reused the verified Windows
+identity, worktree Cargo target, six jobs, incremental compilation and 25 GiB
+reservation. Ownership audits covered 995 Clippy entries, 2,228 Nextest
+entries and one Cargo cache entry. The writers exited and the private test
+folders were empty at cleanup. C had 428,664,254,464 bytes available during
+the final audit.
