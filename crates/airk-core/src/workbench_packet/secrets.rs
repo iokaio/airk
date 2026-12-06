@@ -122,18 +122,8 @@ pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
         if urls.peek().is_some_and(|url| at >= url.start()) {
             continue;
         }
-        if let Some(key) = diagnostic_assignment(&lower[..at]) {
-            let header = matches!(
-                key,
-                "authorization"
-                    | "proxy-authorization"
-                    | "cookie"
-                    | "cookies"
-                    | "set-cookie"
-                    | "setcookie"
-                    | "x-api-key"
-            ) || key.ends_with("-authorization");
-            ranges.extend(value_range(&text, at + delimiter.len(), header));
+        if diagnostic_assignment(&lower[..at]).is_some() {
+            ranges.extend(value_range(&text, at + delimiter.len(), true));
         }
     }
     for url in urls {
@@ -162,70 +152,95 @@ pub fn redact_agent_diagnostic(text: &str) -> Cow<'_, str> {
     }
 }
 
-fn value_range(text: &str, from: usize, header: bool) -> Option<Range<usize>> {
-    let value = text[from..].trim_start();
-    let start = text.len() - value.len();
+fn value_range(text: &str, from: usize, assignment: bool) -> Option<Range<usize>> {
+    let line = text[from..].split(['\r', '\n']).next().unwrap_or_default();
+    let value = line.trim_start();
+    let start = from + line.len() - value.len();
     let first = value.chars().next()?;
     if matches!(first, '"' | '\'') {
+        let quoted = &text[start..];
         let mut escaped = false;
-        for (offset, c) in value.char_indices().skip(1) {
+        for (offset, c) in quoted.char_indices().skip(1) {
             if c == first && !escaped {
                 return (offset > 1).then_some(start + 1..start + offset);
             }
             escaped = c == '\\' && !escaped;
         }
-        return (value.len() > 1).then_some(start + 1..text.len());
+        return (quoted.len() > 1).then_some(start + 1..text.len());
     }
     let marker_len = if value.starts_with(REDACTED) {
         REDACTED.len()
     } else {
         0
     };
-    let size = if marker_len == 0 && matches!(first, '{' | '[') {
+    let json_field = assignment
+        && text[..from]
+            .strip_suffix(':')
+            .is_some_and(|key| key.trim_end().ends_with('"'));
+    let size = if json_field && marker_len > 0 {
+        marker_len
+    } else if json_field || marker_len == 0 && matches!(first, '{' | '[') {
         let mut json =
-            serde_json::Deserializer::from_str(value).into_iter::<serde::de::IgnoredAny>();
+            serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde::de::IgnoredAny>();
         if json.next().is_some_and(|item| item.is_ok()) {
             json.byte_offset()
         } else {
-            value.find(['\n', '\r']).unwrap_or(value.len())
+            value.len()
         }
-    } else if header {
-        header_value_end(value)
+    } else if assignment {
+        field_value_end(value)
     } else {
         value[marker_len..]
-            .find([',', ';', '\n', '\r', ')', ']', '}', '!'])
+            .find([',', ';', ')', ']', '}', '!'])
             .map_or(value.len(), |end| marker_len + end)
     };
-    let size = value[..size]
+    let size = text[start..start + size]
         .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
         .len();
     (size > 0).then_some(start..start + size)
 }
 
-// Header payloads can contain comma-separated credentials, including quoted
-// Digest parameters. Only a line boundary or a separate prose clause ends one.
-fn header_value_end(value: &str) -> usize {
-    let line = value
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mut quoted = false;
+fn field_value_end(line: &str) -> usize {
+    static PARAMETER_LIST: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:[A-Za-z][\w-]*[ \t]+)?[A-Za-z_][\w.-]*[ \t]*=")
+            .expect("credential parameter list pattern")
+    });
+    static NEXT_FIELD: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^[A-Za-z_][\w.-]*[ \t]*([=:])").expect("diagnostic field pattern")
+    });
+    // Equals assignments in a parameter list or after a comma can belong to
+    // the credential payload. Keep masking through those ambiguous boundaries.
+    let parameter_list = PARAMETER_LIST.is_match(line);
+    let mut quote = None;
     let mut escaped = false;
     for (at, c) in line.char_indices() {
-        if c == '"' && !escaped {
-            quoted = !quoted;
-        }
-        if c == ',' && !quoted {
-            let next = line[at + 1..].trim_start();
-            if ["then ", "and then ", "please "]
-                .iter()
-                .any(|prefix| next.starts_with(prefix))
+        if let Some(open) = quote {
+            if c == open && !escaped {
+                quote = None;
+            }
+            escaped = c == '\\' && !escaped;
+        } else if matches!(c, '"' | '\'') {
+            quote = Some(c);
+        } else if at > 0 && matches!(c, ' ' | '\t' | ',' | ';') {
+            let tail = &line[at + c.len_utf8()..];
+            let next = tail.trim_start();
+            if c == ','
+                && ["then ", "and then ", "please "].iter().any(|prefix| {
+                    next.get(..prefix.len())
+                        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+                })
+            {
+                return at;
+            }
+            if let Some(field) = NEXT_FIELD.captures(next)
+                && let Some(delimiter) = field.get(1)
+                && (delimiter.as_str() == ":"
+                    || !parameter_list && c != ',' && !line[..at].trim_end().ends_with(','))
+                && !next[delimiter.end()..].starts_with("//")
             {
                 return at;
             }
         }
-        escaped = quoted && c == '\\' && !escaped;
     }
     line.len()
 }
@@ -289,16 +304,25 @@ fn recognizable_credentials(text: &str, lower: &str, ranges: &mut Vec<Range<usiz
         "access token ",
         "refresh token ",
         "session token ",
+        "token ",
         "api key ",
         "password ",
+        "credential ",
+        "credentials ",
+        "secret ",
+        "client secret ",
+        "passphrase ",
+        "pin ",
+        "auth code ",
     ] {
         for (at, _) in lower.match_indices(marker) {
             let start = at + marker.len();
-            let tail = lower[start..].trim_start();
-            let value_at = tail
-                .strip_prefix("is ")
-                .map_or(start, |value| lower.len() - value.len());
+            let tail = lower[start..]
+                .trim_start_matches(|c: char| c.is_whitespace() && !matches!(c, '\r' | '\n'));
+            let value = tail.strip_prefix("is ").unwrap_or(tail);
+            let value_at = lower.len() - value.len();
             if (at == 0 || !identifier(lower.as_bytes()[at - 1]))
+                && !tail.starts_with(['=', ':'])
                 && let Some(range) = value_range(text, value_at, false)
             {
                 let first = lower[range.clone()]
@@ -453,11 +477,18 @@ fn diagnostic_assignment(before: &str) -> Option<&str> {
         let (previous, name) = assignment_words(before);
         (matches!(
             name,
-            "device_code" | "verification_code" | "authorization_code" | "one_time_code"
+            "device_code"
+                | "verification_code"
+                | "authorization_code"
+                | "one_time_code"
+                | "auth_code"
+                | "auth-code"
+                | "authcode"
+                | "pin"
         ) || (name == "code"
             && matches!(
                 previous,
-                "device" | "verification" | "authorization" | "one-time"
+                "device" | "verification" | "authorization" | "one-time" | "auth"
             )))
         .then_some(name)
     })

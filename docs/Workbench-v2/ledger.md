@@ -5609,3 +5609,23 @@ The seat reserved 32 GiB, including 9,847,626,427 existing logical target
 bytes. C: had 1,337,217,970,176 bytes free at reservation and
 1,336,347,525,120 bytes free at the last test receipt. Incremental compilation
 was off. The rebase remains pending the coordinator's landed Decision 78 head.
+
+### Decision 81 closing redaction review
+
+The diagnostic screen masks standalone token, credential, secret, client
+secret, passphrase, PIN and auth code values. Credential fields include
+comma-bearing values and scheme parameters. The fixed cases preserve the
+password-manager guidance, later independent fields and retry instructions.
+
+Warnings-denied Core Clippy passed in 35.291s. Ten cases passed in the initial
+Nextest selection. Four adapter cases stopped before launch because the
+fixture interpreter was absent from the test environment. Those four ran once
+with the audited interpreter and passed in 1.148s. The two Nextest run IDs are
+8f420bb1-ecf9-48c7-ac0b-af015756d64f and
+b0e1ec37-3b20-4e63-a6ee-548a8dafb6d4. The commands and Cargo timing paths are
+in target/receipts/decision81-complete-credential-fields.log. Formatting,
+the repository check and the whitespace check passed.
+
+The seat reserved 32 GiB, with 9,891,096,295 logical target bytes at admission.
+C: had 1,350,073,368,576 bytes free at the start and 1,350,044,553,216 at the
+final test receipt. Incremental compilation was off.

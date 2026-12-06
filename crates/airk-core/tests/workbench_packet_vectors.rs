@@ -87,6 +87,38 @@ fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
             "The password is [redacted], then retry",
         ),
         (
+            "Use token abc123, then retry",
+            "Use token [redacted], then retry",
+        ),
+        (
+            "Present credential x, then retry",
+            "Present credential [redacted], then retry",
+        ),
+        (
+            "Present credentials x y, then retry",
+            "Present credentials [redacted], then retry",
+        ),
+        (
+            "Use secret a, then retry",
+            "Use secret [redacted], then retry",
+        ),
+        (
+            "Your Client Secret is b, then retry",
+            "Your Client Secret is [redacted], then retry",
+        ),
+        (
+            "Use passphrase correct horse, then retry",
+            "Use passphrase [redacted], then retry",
+        ),
+        (
+            "Enter PIN 7, then retry",
+            "Enter PIN [redacted], then retry",
+        ),
+        (
+            "Enter auth code z, then retry",
+            "Enter auth code [redacted], then retry",
+        ),
+        (
             "Retry after 1234567890abcdefghijklmnopqrstuvwxyzABCD, then close",
             "Retry after [redacted], then close",
         ),
@@ -119,6 +151,25 @@ fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
             "Read token: [redacted], then retry",
         ),
         (
+            "credentials: Digest username=u, response=x",
+            "credentials: [redacted]",
+        ),
+        (
+            "password: correct, horse=6, then retry",
+            "password: [redacted], then retry",
+        ),
+        (
+            "credentials: Custom first=a, second=b, status: denied\nRetry in provider settings",
+            "credentials: [redacted], status: denied\nRetry in provider settings",
+        ),
+        (
+            "password=deep blue shop status=denied\nRetry in provider settings",
+            "password=[redacted] status=denied\nRetry in provider settings",
+        ),
+        ("PIN=5", "PIN=[redacted]"),
+        ("auth code : g", "auth code : [redacted]"),
+        ("token:\nRetry later", "token:\nRetry later"),
+        (
             "Visit https://user:pass@host/?token=x, then retry",
             "Visit https://[redacted]@host/?token=[redacted], then retry",
         ),
@@ -129,6 +180,14 @@ fn diagnostic_redaction_masks_values_and_keeps_the_surrounding_guidance() {
         (
             r#"Read {"SessionId":"a\"b","retry":true} before continuing"#,
             r#"Read {"SessionId":"[redacted]","retry":true} before continuing"#,
+        ),
+        (
+            r#"Read {"pin":7,"retry":true}"#,
+            r#"Read {"pin":[redacted],"retry":true}"#,
+        ),
+        (
+            "Read {\"token\":[\n  \"abc123\"\n],\"retry\":true}",
+            "Read {\"token\":[redacted],\"retry\":true}",
         ),
         (
             "Authorization: Bearer z, then retry",
