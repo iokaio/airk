@@ -2165,6 +2165,15 @@ impl Turn {
                 }
                 self.client_output(&text);
             }
+            acp::Update::ToolProgress if self.fenced => {
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                if !self.acknowledged {
+                    super::claude::observe_i4_acp(
+                        super::claude::I4AcpObservation::PromptToolProgress,
+                    );
+                }
+                self.acknowledge();
+            }
             acp::Update::Permission(permission) if self.fenced => {
                 let vendor_id = permission.rpc_id.to_string();
                 let path = permission.path.clone();

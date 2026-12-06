@@ -207,6 +207,7 @@ pub(super) enum I4AcpObservation {
     EmptyMcpSent,
     PromptSent,
     SessionNewReply,
+    PromptToolProgress,
     StartupTimedOut,
     PromptHeld,
     BridgeEntered,

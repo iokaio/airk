@@ -22,14 +22,12 @@ without asking. The AIRK MCP grant remains limited to the approved turn scope.
 - **Antigravity.** The native ACP editor completed a Default-mode edit
   without approval. Workbench refuses Read-only, Auto and Ask. Vendor
   sub-agent policy remains vendor-controlled. Active Stop passed with a
-  recorded exit. Earlier ACP starts timed out under the 15-second budget.
-  Workbench now allows 45 seconds from admission. The Windows Full-access
-  follow-up opened the session in 16.792 s from session/new, listed tools
-  through the guarded bridge and recorded a cited find_code read. Workbench
-  received no ACP prompt acknowledgement within its separate 15-second
-  budget. It reported vendor_ack_missing, drained the process tree and
-  reopened Trail. Natural completion and copied-locator revocation remain
-  unqualified.
+  recorded exit. Workbench allows 45 seconds from admission for startup,
+  following earlier timeouts under the 15-second budget. On the landed-base
+  follow-up, Antigravity opened its session in 16.438 s from session/new.
+  Workbench acknowledged tool progress, recorded a cited find_code read,
+  received end_turn, drained the process tree and reopened Trail. The
+  copied locator failed at transport after teardown and returned no data.
 - **Both.** Workbench-managed child start and limits, vendor resume and
   read-only Help chat are unavailable. Isolated Full-access sessions drained
   and reopened the retained Trail.

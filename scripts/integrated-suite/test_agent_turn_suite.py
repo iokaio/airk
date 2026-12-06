@@ -159,6 +159,7 @@ class AgentTurnSuiteTests(unittest.TestCase):
         self.assertEqual(project_acp_observations([
             {"kind": "bridge_served_list", "env": {"vendor": "private"}},
             {"kind": "empty_mcp_sent", "cwd": "private"},
+            {"kind": "prompt_tool_progress", "rawInput": "private"},
             {"kind": "prompt_sent", "text": "private"},
             {"kind": "prompt_error", "code": -32603, "class": "quota",
              "message": "private vendor text"},
@@ -173,6 +174,7 @@ class AgentTurnSuiteTests(unittest.TestCase):
         ]), [
             {"kind": "bridge_served_list"},
             {"kind": "empty_mcp_sent"},
+            {"kind": "prompt_tool_progress"},
             {"kind": "prompt_sent"},
             {"kind": "prompt_error", "code": -32603, "class": "quota"},
             {"kind": "prompt_error", "code": None, "class": "unknown"},

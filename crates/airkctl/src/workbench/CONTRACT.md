@@ -416,7 +416,10 @@ Starting Antigravity... while it opens the session. A startup timeout for
 Antigravity drains the process and returns workbench_antigravity_startup_timeout
 with the suggested CLI check before another Send. The timeout occurs
 before prompt submission. A ready Antigravity session starts the usual
-15-second vendor acknowledgement budget for the prompt.
+15-second vendor acknowledgement budget for the prompt. A same-session
+Antigravity tool update with a valid tool call ID can acknowledge a
+submitted prompt. Natural completion still requires the correlated
+session/prompt reply with stopReason end_turn.
 
 A correlated ACP authentication-required response from initialization or
 session creation ends the attempted transport before prompt submission. The

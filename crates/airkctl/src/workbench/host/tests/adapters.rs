@@ -122,6 +122,83 @@ fn antigravity_ready_before_deadline_starts_the_normal_prompt_ack_budget() {
     assert!(!turn.acp_startup_expired(admitted + Duration::from_secs(45)));
 }
 
+#[test]
+fn antigravity_tool_activity_acknowledges_but_does_not_finish_the_prompt() {
+    let root = tempfile::tempdir().unwrap();
+    let admitted = Instant::now();
+    for kind in ["tool_call", "tool_call_update"] {
+        let mut turn = pending_startup(root.path(), acp::Client::Antigravity, "agy", admitted);
+        let mode = EditMode::FullAccess;
+        let acp = turn.acp.as_mut().unwrap();
+        assert!(matches!(
+            acp.update(
+                &json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                mode,
+                root.path(),
+            ),
+            acp::Update::Send(_)
+        ));
+        assert!(matches!(
+            acp.update(
+                &json!({"jsonrpc":"2.0","id":2,"result":{
+                    "sessionId":"fixture-session",
+                    "_meta":{"antigravity":{"tier":{"id":"fixture-signed-in"}}}
+                }}),
+                mode,
+                root.path(),
+            ),
+            acp::Update::Ready(_)
+        ));
+        let prompt = acp
+            .prompt("fixture-session", vec!["Read the fixture".into()])
+            .unwrap();
+        assert_eq!(prompt["id"], 4);
+        let progress = |session, tool| {
+            json!({"jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":session,"update":{
+                    "sessionUpdate":kind,"toolCallId":tool,"title":"Read the fixture","status":"in_progress"
+                }
+            }})
+        };
+        let observed_at = admitted + Duration::from_secs(2);
+        let mut outcomes = Vec::new();
+        turn.fenced = true;
+        turn.prepared = None;
+        turn.vendor_acp(
+            &progress("foreign-session", "call-1"),
+            observed_at,
+            &mut outcomes,
+        );
+        turn.vendor_acp(&progress("fixture-session", ""), observed_at, &mut outcomes);
+        assert!(!turn.acknowledged);
+        turn.vendor_acp(
+            &progress("fixture-session", "call-1"),
+            observed_at,
+            &mut outcomes,
+        );
+        assert!(turn.acknowledged);
+        assert_eq!(turn.snapshot.phase, Phase::Acknowledged);
+        assert!(turn.snapshot.terminal_kind.is_none());
+
+        let completion_at = admitted + Duration::from_secs(18);
+        turn.vendor_acp(
+            &json!({"jsonrpc":"2.0","id":99,"result":{"stopReason":"end_turn"}}),
+            completion_at,
+            &mut outcomes,
+        );
+        assert!(turn.snapshot.terminal_kind.is_none());
+        turn.vendor_acp(
+            &json!({"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}),
+            completion_at,
+            &mut outcomes,
+        );
+        assert!(matches!(
+            turn.snapshot.terminal_kind,
+            Some(Terminal::Completed)
+        ));
+    }
+}
+
 fn candidate(host: &mut Host<'_>, root: &Path, client: acp::Client, scenario: &str) {
     let interpreter = PathBuf::from(
         std::env::var_os("AIRK_WORKBENCH_PROBE_PYTHON").expect("audited Python path"),

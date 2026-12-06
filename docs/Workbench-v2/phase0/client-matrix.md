@@ -67,12 +67,17 @@ Windows follow-up received the session/new reply in 16.792 s, listed tools
 and recorded a cited find_code read through the guarded bridge. Workbench
 received no prompt acknowledgement in its separate 15-second budget. It
 reported vendor_ack_missing, drained the process tree and reopened the
-retained Trail. Natural completion and copied-locator revocation remain
-release gates for Antigravity.
+retained Trail. The landed-base follow-up recognized ACP tool progress as
+acknowledgement. The session/new reply arrived in 16.438 s. The guarded
+bridge listed tools, returned a cited find_code read, and the turn
+completed with end_turn. The process tree drained and Trail reopened.
+Replaying the copied locator after turn teardown failed at the Windows
+pipe with error 2 and produced zero response bytes.
 [Decision 80 follow-up](../ledger.md#6-december-2026--decision-80-private-bridge-follow-up)
 · [Antigravity descriptor comparison](../ledger.md#6-december-2026--antigravity-acp-descriptor-comparison)
 · [Antigravity live read attempt](../ledger.md#6-december-2026--antigravity-single-live-read-attempt)
 · [Antigravity 45-second follow-up](../ledger.md#6-december-2026--antigravity-acp-startup-timing-and-45-second-budget)
+· [Antigravity natural completion and revocation](../ledger.md#6-december-2026--antigravity-tool-progress-and-prompt-acknowledgement)
 
 The picker runs an account-only command for Claude Code and Codex. It reports
 the other clients' version and effective Workbench capability. A vendor login

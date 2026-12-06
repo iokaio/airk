@@ -5334,3 +5334,126 @@ audit verified 12,817 target files, 396 parents and the Cargo cache
 database. After compiler settlement the verified per-entry cleanup
 reclaimed 9,640,048,086 bytes from 12,365 owned incremental entries.
 C: had 1,337,451,266,048 free bytes after that cleanup.
+
+### 6 December 2026 — Antigravity tool progress and prompt acknowledgement
+
+The previous projected receipt contained a flushed session/prompt at
+23,644 ms from fixture bind and no correlated reply. Workbench accepts
+same-session answer text, a permission request it can present, or the
+correlated prompt outcome as acknowledgement. ACP v1 expects a reply to
+the original session/prompt with stopReason end_turn for natural completion.
+The retained run lost its link after the 15 s prompt acknowledgement
+deadline and reported vendor_ack_missing, even though the guarded bridge
+had served the cited read.
+
+Read-only inspection of the documented ACP worker log for that exact run
+found session/prompt received at 11:15:13.384515 and a tool update reported
+at 11:15:14.366907 local time, 0.982 s later. The vendor log showed no
+turn-end entry or prompt response. The log reports progress without
+retaining its wire frame. The Workbench ACP adapter ignored tool updates,
+so real tool work before answer text could leave the prompt unacknowledged.
+Workbench now acknowledges same-session Antigravity tool progress with a
+valid tool call ID after the prompt was fenced. Only the correlated
+end_turn can complete the turn. Neither timeout budget changes.
+
+The starting source is 49dd691268adacf3c844370be5bf0d591c6965e8, on
+154a171e73251c0a6ed6bc93be1cb585fac25692. The coordinator authorized one
+additional Windows Full-access turn on the isolated fixture after this
+inspection and the associated regression. Its private artifact inputs
+are rebuilt with this correction. No vendor log payload or profile data
+was copied during the inspection.
+
+The acknowledgement regression accepts tool_call and tool_call_update
+for the fenced session, ignores a foreign session and an empty tool call
+ID, and keeps the turn open on tool activity. A response with the wrong
+prompt ID leaves it open. The matching end_turn response completes it.
+The ACP prompt and tool-call rules are documented in the
+[ACP v1 prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+and [tool calls](https://agentclientprotocol.com/protocol/v1/tool-calls).
+
+#### Landed-base live completion and transport revocation
+
+The authorized additional turn ran on Windows x64 as TYAI\tdotn with
+desktop and token owner SID S-1-5-21-3678370870-3858642417-826968105-1002.
+The source started at 49dd691268adacf3c844370be5bf0d591c6965e8 on the
+landed Decision 80 base, with the tool-progress correction above. The
+test used the matched disposable I4 installation, fictional source,
+existing Antigravity 1.5.21 sign-in and one Full-access prompt after risk
+acknowledgement. It used the 45 s startup and 15 s prompt acknowledgement
+budgets.
+
+With AIRK_TEST_D80_ADAPTER=agy, AIRK_TEST_D80_SCENARIO=read-revoke and
+AIRK_TEST_I4_CONSOLE set to target/debug/examples/i4_console.exe, the
+invocation was target/debug/build/airk-cli/130b892f1201e05e/out/combined_reads-130b892f1201e05e.exe
+--ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp
+--nocapture.
+
+| Image | SHA-256 |
+| --- | --- |
+| Native test | 8bd8520648380768694039e2c2b7ca84faa2622e6c86e2838665368384a0fc9a |
+| Debug console | fc9bf5f4edbb247818cb32c0b6a49b32cfb52b387fc8f2b1ae7921c9e071f370 |
+| Private service | 8d61ed5776b944e0a3cc6d0b00b102ecbc3c40fb2b87733a3b21a22f98a03f9f |
+
+| Correlated ACP frame | Elapsed from fixture bind |
+| --- | --- |
+| initialize sent | 5,526 ms |
+| initialize reply received | 5,713 ms |
+| session/new with the AIRK descriptor sent | 5,714 ms |
+| session/new reply received | 22,152 ms |
+| session/prompt sent | 22,153 ms |
+| session/prompt reply received | 30,840 ms |
+
+The console displayed Starting Antigravity... while opening the session.
+The session/new round trip took 16,438 ms. The guarded AIRK bridge started,
+served tools/list and returned a cited find_code read. The retained Trail
+contains api/probe.rs on the selected index and reopened with the same
+data. Workbench recorded a same-session tool-progress acknowledgement.
+The correlated prompt reply carried end_turn after 8,687 ms. The turn
+settled completed with stopped process status and the vendor tree drained.
+There was no operator Stop request and the fixture source was unchanged.
+
+The fixture copied the locator from the exact bridge while its private
+owner was identifiable, then replayed it after the turn ended and before
+closing the foreground console. Windows returned ERROR_FILE_NOT_FOUND
+(2) when opening the pipe. The relay exited 1 with zero stdout bytes.
+The second bridge-entered marker belongs to the local copied-locator
+replay. The fixture observed no surviving vendor process. Natural
+completion, cited retrieval and copied-locator transport revocation
+passed in this Windows turn.
+
+The native case passed in 58.66 s with 103 filtered. The console capture
+took 38.060 s, including teardown and the local replay. This was the only
+additional subscription turn. The configuration-free projection is
+temp/d80/agy-progress-projected.json. Exact launch details and image hashes
+are in temp/d80/agy-progress-live-agy-read-revoke.log. No raw ACP frame,
+vendor configuration or copied locator is retained in the projection.
+
+Formatting and warnings-denied Clippy passed. The focused native gates
+passed 20 tests with 399 filtered, and the Windows harness passed 14
+tests. The console and native test images built in 24.059 s and 40.673 s
+respectively. The C: Rust batch began with 1,334,036,856,832 free bytes,
+a 21,474,836,480-byte reservation and a 161,061,273,600-byte floor. The
+native output audit checked 1,273 files, 72 parents and the Cargo cache
+database. Per-entry cleanup after compiler settlement reclaimed
+1,473,181,320 bytes from 1,194 owned incremental entries. C: had
+1,333,195,907,072 free bytes afterward. The exact build and harness
+commands are retained in temp/d80/agy-progress-build-checked.log and
+temp/d80/agy-progress-harness.log.
+
+The final Help generation passed two tests with 207 filtered. Help drift
+and content checks passed 17 with 192 filtered. The I2 and I3 projection
+generators each passed their selected test, with 418 and 149 filtered
+respectively. The semantic projection matched its previous bytes. The
+shared Help manifest and Admin assets were regenerated and the sealed
+asset check passed. The repository check covered 5,183 public files and
+found zero Help map errors. Exact commands, disk observations and timings
+are in temp/d80/agy-progress-help.log and
+temp/d80/agy-progress-repo-check.log.
+
+The Help batch began with 1,331,415,973,888 free bytes on C: and a
+21,474,836,480-byte reservation. The largest decrease between logged
+checkpoints and admission was 1,866,752,000 bytes. The audit verified 2,638
+output files, 77 parents and the Cargo cache database. After the compiler
+settled, the verified per-entry cleanup reclaimed 1,608,763,686 bytes
+from 2,556 incremental entries. Free space afterward was
+1,331,137,662,976 bytes.

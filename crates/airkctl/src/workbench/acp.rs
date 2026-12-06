@@ -276,6 +276,7 @@ pub(super) enum Update {
     Send(Value),
     Ready(String),
     Text(String),
+    ToolProgress,
     Permission(Permission),
     Finished { failed: bool },
     SignInRequired(&'static str),
@@ -512,6 +513,16 @@ impl Session {
                             (Some("text"), Some(text)) => Update::Text(text.into()),
                             _ => Update::Ignore,
                         }
+                    }
+                    Some("tool_call" | "tool_call_update")
+                        if self.client == Client::Antigravity
+                            && self.stage == Stage::Prompt
+                            && frame.get("id").is_none()
+                            && update["toolCallId"].as_str().is_some_and(valid_id) =>
+                    {
+                        // Antigravity can report tool work before any answer text. This
+                        // acknowledges the prompt; its correlated reply still ends it.
+                        Update::ToolProgress
                     }
                     Some("current_mode_update") if !self.client.uses_full_access_bypass(mode) => {
                         if update["currentModeId"].as_str() != self.client.expected_mode(mode) {
