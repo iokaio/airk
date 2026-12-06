@@ -23,22 +23,13 @@ const FIXTURE: &str = include_str!("fixtures/workbench_packet/cases-v1.json");
 const DEADLINE: Duration = Duration::from_secs(10);
 
 #[test]
-fn the_packet_detector_recognizes_short_credential_assignments() {
+fn packet_screening_uses_its_established_credential_vocabulary() {
     use airk_core::workbench_packet::detect_secret_text;
     for input in [
-        "token: abc123",
-        "CREDENTIAL=x",
-        "CoOkIe: sid=z; locale=en",
-        "Set-Cookie: a=b",
-        "SessionId=b",
-        "session id = b",
-        "SESSION_ID: v",
-        r#"{"TOKEN":0,"outcome":"expired"}"#,
-        r#"{"CoOkIe":"z"}"#,
         r#"{"PaSsWoRd":"p"}"#,
         r#"{"SeCrEt":false}"#,
-        "KEY=5",
         "x-api-key: q",
+        "service_token=z",
     ] {
         assert_eq!(
             detect_secret_text(input),
@@ -46,7 +37,13 @@ fn the_packet_detector_recognizes_short_credential_assignments() {
             "{input}"
         );
     }
-    assert_eq!(detect_secret_text("tokenizer: normal"), None);
+    for input in [
+        "tokenizer: normal",
+        r#"{"budget_tokens":123,"approximate_tokens":27}"#,
+        r#"{"session_id":"session-7","token":"publication-3"}"#,
+    ] {
+        assert_eq!(detect_secret_text(input), None, "{input}");
+    }
 }
 
 #[test]

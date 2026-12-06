@@ -5,6 +5,24 @@ use super::{EvidenceOrigin, SecretRule};
 use std::{borrow::Cow, ops::Range, sync::LazyLock};
 
 const SENSITIVE_NAMES: &[&str] = &[".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519"];
+const KEYS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "api_key",
+    "api-key",
+    "apikey",
+    "access_key",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "client_secret",
+    "private_key",
+    "authorization",
+    "x-api-key",
+];
+
 const KEY_PARTS: &[&str] = &[
     "credential",
     "credentials",
@@ -451,8 +469,16 @@ fn identifier(byte: u8) -> bool {
 }
 
 fn credential_key(text: &str) -> bool {
-    text.match_indices(['=', ':'])
-        .any(|(at, _)| credential_assignment(&text[..at]).is_some())
+    const SUFFIXES: &[&str] = &["_api_key", "_token", "_secret", "_password", "_private_key"];
+    text.match_indices(['=', ':']).any(|(at, _)| {
+        let end = text[..at].trim_end_matches([' ', '\t']);
+        let end = end.strip_suffix(['"', '\'']).unwrap_or(end);
+        let name = end
+            .rsplit(|c: char| !c.is_ascii() || !identifier(c as u8))
+            .next()
+            .unwrap_or_default();
+        KEYS.contains(&name) || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+    })
 }
 
 fn assignment_words(before: &str) -> (&str, &str) {
@@ -463,7 +489,7 @@ fn assignment_words(before: &str) -> (&str, &str) {
     (previous, name)
 }
 
-fn credential_assignment(before: &str) -> Option<&str> {
+fn diagnostic_credential_assignment(before: &str) -> Option<&str> {
     let (previous, name) = assignment_words(before);
     (name
         .split(['_', '-'])
@@ -473,7 +499,7 @@ fn credential_assignment(before: &str) -> Option<&str> {
 }
 
 fn diagnostic_assignment(before: &str) -> Option<&str> {
-    credential_assignment(before).or_else(|| {
+    diagnostic_credential_assignment(before).or_else(|| {
         let (previous, name) = assignment_words(before);
         (matches!(
             name,

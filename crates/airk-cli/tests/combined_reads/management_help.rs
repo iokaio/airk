@@ -773,10 +773,9 @@ fn management_help_matches_the_project_free_i4_service() -> Result<()> {
                 );
             }
             if args["topic"] == "commands" && args["max_bytes"] == 4096 {
-                // Decision 74 retired five acquisition paths: scoring cancel,
-                // import, provision, recover and remove. The 166 remaining
-                // command paths and two heading lines still fit in one page.
-                assert_bounded_help_page(&body, 1, 168, 168, None)?;
+                // The 168 public parser paths include citation snapshot and
+                // scope resolve. The introduction and blank line make 170.
+                assert_bounded_help_page(&body, 1, 170, 170, None)?;
             } else if args["command"] == "airk" {
                 // The retained root parser guide still needs two pages at 4 KiB.
                 assert_bounded_help_page(&body, 1, 43, 90, Some(44))?;

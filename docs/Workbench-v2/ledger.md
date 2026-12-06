@@ -5661,3 +5661,33 @@ The target measured 11,264,320,483 logical bytes at batch admission and
 requested bounded removal of target/debug/incremental before the checked
 PowerShell could start. A read-only audit verified 1,394,543,146 logical
 bytes remaining under the human SID.
+
+### Decision 81 landing regressions
+
+Candidate 3e07b726e passed its native packet fixtures but widened the packet
+detector. The diagnostic alias for plural token names matched the public
+SessionMap fields budget_tokens and approximate_tokens. The packet detector
+now uses its original key list and suffixes. Agent diagnostics and prompt
+labels continue to use the Decision 81 value mask.
+
+The project-free I4 Help fixture had a stale commands page boundary. An
+independent count of the parser catalog found 166 public paths at 79089cc8b
+and 168 after citation snapshot and scope resolve were added in the catalog
+regeneration 3f9c47c7d. The introduction and blank line give 170 lines.
+
+The selected I4 Help case and eight packet vectors passed in Nextest
+aefacd45-7c6c-48b4-8b2c-8488504e818d with 102 filtered. The impact case
+stopped at fixture setup. Native Temp inherited foreign write grants, so the
+case ran in the verified owner-private checkout sibling. Nextest
+4543adc5-70b4-4e8c-87f8-13e84267a5dd passed the impact case with 111 filtered
+and recorded matching frozen packet bytes and digest in the console preview.
+Both runs used the audited AIRK_TEST_UI_PYTHON and the matching debug client.
+Scoped Clippy passed with warnings denied in 1m 40.249s and check-repo passed
+for 5,182 public files. Commands, Cargo timing files and the companion digest
+are recorded in target/receipts/decision81-packet-and-help-landing.log.
+
+The verified Windows seat reserved 32 GiB. At the first admission, C: had
+1,321,044,791,296 free bytes and the target held 10,474,811,326 logical bytes.
+The final audit observed 1,327,322,337,280 free bytes and 12,659,401,501
+logical target bytes. Incremental compilation was off and no fixture output
+remained in the checkout sibling.
