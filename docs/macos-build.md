@@ -11,9 +11,13 @@ Tools, Node 24.15.0, Python 3.11 or later and cargo-nextest 0.9.148. Run the
 following from the source root on Apple Silicon. For Intel, use an Intel host,
 `x86_64-apple-darwin` and its matching static ORT receipt.
 
-Set `lane` to an empty, human-owned directory on the audited volume outside the checkout, `ort_env`
-to the matching verified static ORT environment JSON, `minilm` to the retained
-model profile parent, and `gte` to the verified Workbench model cache. The
+Set `lane` to an empty, human-owned directory on the audited volume outside the
+checkout, `ort_env` to the matching verified static ORT environment JSON, `minilm`
+to the retained model profile parent, and `gte` to the verified Workbench model
+cache. For native tests, create `native_lane` in the logged-in user's Darwin
+per-user temporary directory from `getconf DARWIN_USER_TEMP_DIR`. Resolve it to
+its physical path and verify the ancestry has no extended ACLs or foreign write
+grants. Some tests create private fixtures beside their executables. The
 [CI build order](ci-and-builds.md#split-products-admin-bundle-service-pair-and-universal-vsix-unreleased) and
 [static ORT provisioning](../scripts/provision-static-onnx-runtime.py) describe
 how to prepare these inputs.
@@ -24,10 +28,10 @@ umask 077
 test "$(id -u)" = "$(stat -f %u /dev/console)"
 export MACOSX_DEPLOYMENT_TARGET=13.3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
 # Let Cargo create and tag its disposable target directory.
-export CARGO_TARGET_DIR="$lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_TARGET_DIR="$native_lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 export AIRK_BUNDLED_MODEL_DIR="$minilm" AIRK_TEST_MODEL_DIR="$minilm/minilm-l6-v2-fp16-v1"
 export AIRK_GTE_MODEL_CACHE="$gte" AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
-export TMPDIR="$lane/tmp" AIRK_PRIVATE_CENSUS_BASE="$lane/census"
+export TMPDIR="$native_lane/tmp" AIRK_PRIVATE_CENSUS_BASE="$native_lane/census"
 mkdir "$lane/evidence" "$lane/staging" "$TMPDIR" "$AIRK_PRIVATE_CENSUS_BASE"
 mkdir -p artifacts
 ulimit -Sn 4096
