@@ -58,6 +58,21 @@ if ($RecoverFixtureRun) {
         Assert-AirkOutputPathObservation $path $root $identity | Out-Null
         if (!(Test-Path -LiteralPath $path)) { throw "Recovery input missing: $name" }
     }
+    $creation = Get-Content -LiteralPath (Join-Path $RecoverFixtureRun "$recoverFixtureCase/create-result.json") -Raw | ConvertFrom-Json
+    $fixture = $creation.result.receipt
+    if (!$creation.ok -or $fixture.index_id -notmatch '^idx_[a-f0-9]{32}$' -or $fixture.request.name -notmatch '^browser-suite-[a-f0-9-]+$') {
+        throw 'Recovery requires a successful creation receipt for the suite-owned index.'
+    }
+    $recoverFixtureData = $fixture.request.registration.data_root -replace '^\\\\\?\\', ''
+    if ($recoverFixtureData -ne (Join-Path $RecoverFixtureRun 'tmp/fixture-data')) {
+        $inventory = & $Airk service inventory --output json | ConvertFrom-Json
+        $dataLocations = @($inventory.inventory.locations | Where-Object kind -eq 'data')
+        if ($LASTEXITCODE -ne 0 -or $dataLocations.Count -ne 1 -or
+            $recoverFixtureData -ne (Join-Path $dataLocations[0].path $fixture.request.name)) {
+            throw 'The saved fixture backing is outside the run and differs from the installed default for that fixture.'
+        }
+        Assert-AirkOutputPathObservation $recoverFixtureData $dataLocations[0].path $identity | Out-Null
+    }
 }
 $run = Join-Path $base ('browser-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
 $profile = Join-Path $run 'edge'
@@ -87,6 +102,7 @@ Assert-AirkOutputPathObservation $config $root $identity | Out-Null
     root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
     pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun; recoverFixtureCase = $recoverFixtureCase
+    recoverFixtureData = $recoverFixtureData
     version = $ExpectedServiceVersion; source = (git -C $root rev-parse HEAD)
     installedSha256 = (Get-FileHash -LiteralPath $Airk).Hash
     signInSha256 = $(if ($SignInAirk) { (Get-FileHash -LiteralPath $SignInAirk).Hash })
@@ -105,12 +121,17 @@ try {
     $result = $LASTEXITCODE
 } finally {
     foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
-    $entries = @(Get-ChildItem -LiteralPath $run -Recurse -Force)
-    foreach ($entry in $entries) { Assert-AirkOutputPathObservation $entry.FullName $root $identity | Out-Null }
     # A Playwright or Node disconnect cannot establish that a writer has stopped.
     $writers = @(Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe'" |
         Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profile, [StringComparison]::OrdinalIgnoreCase) })
     if ($writers.Count) { throw 'Private Edge still owns the suite profile. Scratch was retained.' }
+    $entryCount = 0
+    foreach ($entry in Get-ChildItem -LiteralPath $run -Recurse -Force) {
+        if (Test-Path -LiteralPath $entry.FullName) {
+            Assert-AirkOutputPathObservation $entry.FullName $root $identity | Out-Null
+            $entryCount++
+        }
+    }
     if (Test-Path -LiteralPath (Join-Path $run 'cleanup-complete')) {
         foreach ($path in @($profile,$tmp)) {
             $checked = Get-AirkCheckedPath $path $run
@@ -120,7 +141,7 @@ try {
     $audit = Join-Path $run 'output-audit.json'
     Assert-AirkOutputPathObservation $audit $root $identity | Out-Null
     [IO.File]::WriteAllText($audit, (ConvertTo-Json -InputObject @{
-        sid = $ExpectedSid; entries = $entries.Count
+        sid = $ExpectedSid; entries = $entryCount
         scratchRemoved = !(Test-Path -LiteralPath $tmp)
         endFreeBytes = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpace
     }))

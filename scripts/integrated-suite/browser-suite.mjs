@@ -150,7 +150,13 @@ async function runCase(id, fixture) {
         await navigateEntry(page,ticket.entry,c.origin);
         const noteCase = {...c,fixture:owned,page};
         noteCase.capture = (name,options) => c.captureOn(noteCase.page,name,options);
-        await journeys[id](noteCase);
+        try { await journeys[id](noteCase); }
+        catch (cause) {
+          await noteCase.capture('fixture-note-failure').catch(error => {
+            receipt.problems.push('Fixture note capture failed. ' + withoutEntry(error.message).slice(0,180));
+          });
+          throw cause;
+        }
       });
     } else {
       await journeys[id](c);

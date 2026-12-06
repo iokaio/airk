@@ -115,7 +115,7 @@ function dispositionResponse(page, action, interact) {
 
 async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.getByLabel('Record index',{exact:true}).selectOption(fixture.index);
+  await area.locator('label').filter({hasText:/^Record index\b/}).locator('select').selectOption(fixture.index);
   await area.getByLabel('Saved record ID',{exact:true}).fill(saved.id);
   const opened = await dispositionResponse(c.page,'reopen',() => button(area,'Reopen disposition').click());
   assert.equal(opened.status,'found');
@@ -159,8 +159,10 @@ async function persistFixtureNote(c) {
   const source = c.page.locator('.wk-source:visible').filter({hasText:fixture.query.path});
   await source.locator('[data-help-action=graphical-add]').click();
   await exact(c.page,'link','Local records').click();
+  await c.page.waitForURL(c.origin + base + 'records');
+  await c.capture('fixture-note-form');
   const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.getByLabel('Record index',{exact:true}).selectOption(fixture.index);
+  await area.locator('label').filter({hasText:/^Record index\b/}).locator('select').selectOption(fixture.index);
   await area.getByText(/1 selected citations? from this project/i).waitFor();
   await area.getByLabel('Reviewer',{exact:true}).fill(fixtureNotePrefix);
   await area.getByLabel('Review note',{exact:true}).fill(note);

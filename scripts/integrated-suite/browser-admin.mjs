@@ -35,19 +35,43 @@ async function verifyCatalog(c, expected, name) {
   await c.compare('same', await c.record(name + '-cli', cli), await c.record(name + '-i3', actual));
 }
 
-async function review(c, name, root, dataRoot) {
+async function review(c, name, root, dataRoot, receipt) {
   const { page } = c;
   await open(c, 'index-library');
   await button(page, 'Create an index').click();
   await page.getByLabel(/^Primary root\b/).fill(root);
   await field(page, 'Name').fill(name);
   await field(page, 'Collection').fill(name);
-  if (dataRoot) await field(page, 'Data root').fill(dataRoot);
+  if (dataRoot) {
+    const storage = field(page, 'Data root');
+    await page.getByText(/^The default is a folder named .* looked up when you review\.$/).waitFor({state:'hidden'});
+    await storage.fill(dataRoot);
+    await storage.press('Tab');
+    assert.equal(await storage.inputValue(),dataRoot,'The setup form changed the explicit fixture storage path');
+  }
   const [response] = await Promise.all([
     page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_draft')),
     button(page, 'Review setup').click(),
   ]);
-  return response.json();
+  const packet = await response.json();
+  const request = response.request().postDataJSON();
+  if (receipt) {
+    const {ok,result,error} = packet;
+    await c.record(receipt,{request,status:response.status(),ok,result,error});
+  }
+  if (dataRoot) {
+    const selection = request.catalog_index_setup_draft.selection;
+    assert.equal(normalFixturePath(selection.primary_root),normalFixturePath(root));
+    assert.equal(normalFixturePath(selection.data_root),normalFixturePath(dataRoot),'Setup reviewed a different storage path');
+    if (packet.ok) {
+      const reviewed = packet.result.draft.request;
+      assert.equal(reviewed.name,name);
+      assert.equal(reviewed.registration.collection,name);
+      assert.equal(normalFixturePath(reviewed.registration.root),normalFixturePath(root));
+      assert.equal(normalFixturePath(reviewed.registration.data_root),normalFixturePath(dataRoot),'Setup returned a draft for a different storage path');
+    }
+  }
+  return packet;
 }
 
 async function munariumProject(c) {
@@ -98,11 +122,13 @@ async function recoverOwnedFixture(c) {
   const prior = c.input.recoverFixtureRun;
   const receipt = JSON.parse(await readFile(join(prior,c.input.recoverFixtureCase,'create-result.json'),'utf8'));
   const catalogBefore = indexes(await catalog(c));
-  const root = join(prior,'tmp','fixture-root'), storage = join(prior,'tmp','fixture-data');
-  const own = catalogBefore.find(row => normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
+  const root = join(prior,'tmp','fixture-root'), storage = c.input.recoverFixtureData;
+  const creation = receipt.result?.receipt;
+  const own = catalogBefore.find(row => row.id === creation?.index_id && row.name === creation.request.name &&
+    row.backing?.collection === row.name && row.backing?.binding === creation.request.registration.binding &&
+    normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
     normalFixturePath(row.backing?.data_root) === normalFixturePath(storage));
-  assert.ok(receipt.ok === true && own && JSON.stringify(receipt.result).includes(own.id),
-    'The saved creation receipt does not identify the retained fixture');
+  assert.ok(receipt.ok === true && own, 'The saved creation receipt does not identify the retained fixture');
   await c.restore(() => retireOwnedFixture(c,own.name,root,storage));
   await c.capture('retired');
   await verifyCatalog(c,await catalog(c),'catalog-retired');
@@ -117,7 +143,7 @@ export async function withOwnedFixture(c, exercise) {
   const path = c.input.cases.includes('6.4') ? title + '.md' : 'fixture.md';
   const query = {id:'fixture',query:'airkbrowsersuitefixture',path};
   await writeFile(join(root,path),'# ' + title + '\n\n' + query.query + '\n',{flag:'wx'});
-  const draft = await review(c,name,root,storage);
+  const draft = await review(c,name,root,storage,'fixture-setup-review');
   assert.equal(draft.ok,true,draft.error?.code);
   await c.capture('fixture-reviewed');
   try {
