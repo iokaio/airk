@@ -947,6 +947,8 @@ Check the listed coverage and missing roots. Select Index this folder to open se
 
 The result opens at its cited location and the panel shows which selected roots answered. Search and indexing start zero agents.
 
+Run `{{client}} citation snapshot --root <project-folder> --path <indexed-path> --known-hash <hash>` to capture the saved local file and verify it against the citation's hash.
+
 ## workbench-context
 title: How do I select search evidence for work in progress?
 words: add to context, remove from context, pin to brief, unpin, search result

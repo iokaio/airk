@@ -217,6 +217,7 @@
     {"kind":"cli_command","id":"read-document","topic":"workbench-read-document","section":"read-one-indexed-document"},
     {"kind":"cli_command","id":"citation","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"cli_command","id":"citation open","topic":"workbench-search","section":"search-and-open-a-source"},
+    {"kind":"cli_command","id":"citation snapshot","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"cli_command","id":"citation verify","topic":"workbench-search","section":"search-and-open-a-source"},
     {"kind":"cli_command","id":"result","topic":"workbench-cli","section":"find-a-command-and-its-options"},
     {"kind":"cli_command","id":"result export","topic":"workbench-cli","section":"find-a-command-and-its-options"},

@@ -5067,3 +5067,46 @@ The I4 scratch directory was empty. Repository and whitespace checks
 passed. The receipts are temp/d80/agy-comparison-help.log,
 temp/d80/agy-comparison-profile-audit.txt and
 temp/d80/agy-comparison-repo-check.log.
+### 6 December 2026 — Decision 80 on the rebased turn-scoped MCP branch
+
+Decision 80 was first rebased onto provisional Decision 78 commit
+ab873894e88c6acc4d43bd470197d965b660bf8b, based on 146e67d97.
+It preserves the recording-generation revocation boundary and the
+protected historical ledger prefix. The subsequent Decision 78 tip
+bc8528fc1b18a892836d05f551fbe6b61e80a060 changes only the service and
+combined-read tests. The checked Decision 80 source and generated
+outputs matched byte-for-byte across that second rebase. The checkout
+remains local pending the coordinator's approval to land.
+
+The Windows run used the verified TYAI\tdotn account and owner SID
+S-1-5-21-3678370870-3858642417-826968105-1002, with Rust 1.100.1 and an
+isolated wb-agent-qual/target. Formatting, warnings-denied Clippy on the
+airkctl library and debug example (52.79 s), 12 harness controls, and
+2 receipt controls passed. The native adapter, endpoint, Help and
+I2/I3 pilot batch ran 47 cases and passed 45 with 728 filtered. Two CLI
+Help drift checks found that the parser emits citation snapshot and
+scope resolve ahead of their generated reference. The authoritative
+parser regenerated cli_commands.json and docs/cli-reference.md. The
+two exact checks passed with generation disabled, each with 415 filtered.
+
+The regenerated catalog exposed a missing Help mapping for citation
+snapshot. Workbench Search now covers its saved-file hash check.
+The final native Help generation and drift runs each passed four tests
+with 205 filtered. Shared Help and sealed Admin assets were regenerated.
+The Admin asset check passed. Workbench Help checked 368 mappings with
+four pending entries and zero errors. Repository checks passed over
+5,181 public files and whitespace passed. The logs are
+temp/d80/provisional-ab873-rebase-checks.log,
+temp/d80/provisional-ab873-cli-help-repair.log,
+temp/d80/provisional-final-help-coverage.log and
+temp/d80/provisional-final-coverage-repo-check.log.
+
+C: started with 1,350,407,127,040 bytes free and a 25,769,803,776-byte
+reservation above its 161,061,273,600-byte floor. The native checks
+observed a 10,375,524,352-byte decrease between logged steps. The two Help
+repair batches reserved 8,589,934,592 bytes each. The three owned
+incremental batches reclaimed 4,481,563,697, 397,343,823 and 397,344,858
+bytes after compiler settlement. C: had 1,351,060,324,352 bytes free
+after the last cleanup. The output audit verified 271 recent target
+files, 122 parents and the Cargo cache database. No new live agent
+prompts ran on the rebased branch.

@@ -25,6 +25,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk case show`](#airk-case-show)
 - [`airk citation`](#airk-citation)
 - [`airk citation open`](#airk-citation-open)
+- [`airk citation snapshot`](#airk-citation-snapshot)
 - [`airk citation verify`](#airk-citation-verify)
 - [`airk code-facts`](#airk-code-facts)
 - [`airk configure`](#airk-configure)
@@ -101,6 +102,7 @@ Every public `airk` command and subcommand, exactly as `airk <command> --help` p
 - [`airk scope`](#airk-scope)
 - [`airk scope default`](#airk-scope-default)
 - [`airk scope defaults`](#airk-scope-defaults)
+- [`airk scope resolve`](#airk-scope-resolve)
 - [`airk scope select`](#airk-scope-select)
 - [`airk scoring`](#airk-scoring)
 - [`airk scoring off`](#airk-scoring-off)
@@ -1058,8 +1060,9 @@ Open an exact indexed citation or inspect its dated saved-source witness
 Usage: airk citation [OPTIONS] <COMMAND>
 
 Commands:
-  open    Open retained lines at the cited pathname and publication, with saved-source verification
-  verify  Read the cited source location and its native saved-source observation
+  snapshot  Capture a local cited file through pinned directories and verify its saved hash
+  open      Open retained lines at the cited pathname and publication, with saved-source verification
+  verify    Read the cited source location and its native saved-source observation
 
 Options:
       --output <OUTPUT>
@@ -1133,6 +1136,50 @@ Options:
 
       --end-line <END_LINE>
           Last retained line, inclusive
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk citation snapshot
+
+```text
+Capture a local cited file through pinned directories and verify its saved hash
+
+Usage: airk citation snapshot [OPTIONS] --path <PATH> --known-hash <KNOWN_HASH>
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --path <PATH>
+          Source-relative indexed path under --root
+
+      --known-hash <KNOWN_HASH>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
 
       --root <ROOT>
           The project folder (default: the current folder)
@@ -5140,6 +5187,7 @@ Workspace default scopes agents read when a call names no index or index set (U1
 Usage: airk scope [OPTIONS] <COMMAND>
 
 Commands:
+  resolve   Resolve the covering index and memberships of --root (default: current directory)
   select    Apply an exact catalog selection for this invocation, optionally running one scoped read
   default   Set the default scope of each --workspace folder; with no --index and no --set, clear it
   defaults  Print every stored workspace default: {"schema":1,"entries":[...]}
@@ -5243,6 +5291,44 @@ Options:
 
       --runtime-dir <RUNTIME_DIR>
           The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --project <PROJECT>
+          Catalog project ID, including its prj_ prefix
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airk scope resolve
+
+```text
+Resolve the covering index and memberships of --root (default: current directory)
+
+Usage: airk scope resolve [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
