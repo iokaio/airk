@@ -2,7 +2,7 @@
 //! Retained hook evidence over the native owner pipe, CLI, I2, I3, and MCP.
 
 use super::super::*;
-use crate::surface_closure::{browser, browser_read};
+use crate::surface_closure::browser_read;
 use airk_core::{
     agent_assist::{
         hook::{HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, ToolKind},
@@ -245,18 +245,22 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
 
     let restricted = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
         "index_ids":[fixture.indexes[0]],"project_ids":[fixture.projects[0]]});
-    let refusal = browser(
-        &fixture, &endpoint, fixture.projects[0], "search.call",
-        json!({"selection":restricted,"method":{"tools_call":{
-            "tool":"trail_query","arguments":query,"selection":"admin","response_mode":"full","usage_client":"unknown"
-        }}}),
-    ).await.expect_err("partial root scope admitted an unlocated trail read");
-    assert!(
-        refusal
-            .to_string()
-            .contains(r#""code":"scoped_read_unavailable""#),
-        "{refusal}"
-    );
+    // A private prefix grant needs a retained MCP witness to disclose a session.
+    let withheld = browser_read(
+        &fixture,
+        &endpoint,
+        fixture.projects[0],
+        &restricted,
+        "trail_query",
+        &query,
+    )
+    .await?;
+    assert_eq!(withheld["schema"], "airk.workbench.trail-query/1");
+    let page = &withheld["result"];
+    assert_eq!(page["status"], "no_session");
+    assert_eq!(page["session_id"], Value::Null);
+    assert_eq!(page["events"], json!([]));
+    assert_eq!(page["next_cursor"], Value::Null);
     drop(editor);
     drop(mcp);
     // The registry retains the protected state directory handle on Windows.
