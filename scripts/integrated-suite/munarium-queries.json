@@ -64,7 +64,7 @@
     },
     "binary": {
       "path": "server/docs/history/images/06-collection-query.png",
-      "note": "Tracked PNG from the server history."
+      "note": "Tracked PNG from the server history. The index omits this image, so info should report its absence."
     }
   },
   "SPDX-License-Identifier": "Apache-2.0"

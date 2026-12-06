@@ -727,15 +727,22 @@ function Index-Munarium {
     if ($map.data.error.code -eq 'tool_disabled') {
         Skip-Step '3.4-map-evidence' $map.data.error.message
     }
-    foreach ($kind in 'source', 'markdown', 'binary') {
+    foreach ($kind in 'source', 'markdown') {
         $file = $cases.files[$kind]
         Air "3.4-info-$kind" @('info',$file.path) $repo {
             param($d)
             Require ($d.path -eq $file.path -and $d.parse_status -and $d.extraction_method -and $d.source_bytes -gt 0) "Incomplete file metadata for $($file.path)."
             if ($file.language) { Require ($d.language -ieq $file.language) "Unexpected language for $($file.path)." }
-            if ($kind -eq 'binary') { Require ($d.indexed_lines -eq 0) 'Binary was reported as source lines.' }
         } | Out-Null
     }
+    $imagePath = $cases.files.binary.path
+    Air '3.4-info-binary' @('info',$imagePath) $repo {
+        param($d)
+        Require ($d.read.requested_path -ceq $imagePath -and $d.read.status -eq 'unknown' -and
+            $d.read.reason -eq 'path is absent from the current index' -and
+            $null -eq $d.read.resolved_path -and $d.read.historical -eq $false -and
+            $d.publication.token -match '^airk-r1:') "Expected current index absence evidence for $imagePath."
+    } | Out-Null
     Observe '3.5-scratch' 'Write a copy of the selected source inside the isolated, unindexed watch-scratch directory' {
         Make-Directory $watchScratch $temp
         $original = Join-Path $repo $cases.files.source.path

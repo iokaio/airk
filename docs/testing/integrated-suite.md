@@ -56,7 +56,7 @@ Run these from a folder that is not indexed, such as `D:\`.
 | 3.1 | `airk library setup --name munarium --root D:\code\github\munarium`. Review the draft, then apply it with `--apply`. | The draft shows the root, data location and watch setting. Apply creates the index. |
 | 3.2 | Apply the same setup again. | A typed refusal that names the reason, such as an existing name or root. Not `outcome unknown`. |
 | 3.3 | Watch `airk index status` and `airk progress` until the index is ready. Record the time to first lexical readiness, the time to full semantic readiness, the file count, and the index size from `airk service inventory`. | Ready. File count consistent with the repository's indexable files. No failures. |
-| 3.4 | `airk files`, `airk map`, `airk info <file>` for a source file, a Markdown file and a binary file. | Correct roles, languages and parse status. |
+| 3.4 | `airk files`, `airk map`, `airk info <file>` for a source file, a Markdown file and an unindexed PNG. | Correct roles, languages and parse status for indexed files. The PNG returns `unknown` with reason `path is absent from the current index`. |
 | 3.5 | Edit a scratch copy under `%TEMP%`, never munarium itself. Confirm watching is on, and pause and resume it with `airk index pause` and `airk index resume`. | The state changes are reported. No writes to munarium. |
 
 ## 4. Reads and search on munarium
