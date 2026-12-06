@@ -871,7 +871,8 @@ fn window_arguments(
         airk_core::tool_names::operation(tool),
         READ_WORK_TOOL | TRAIL_QUERY_TOOL
     ) {
-        if airk_core::tool_names::operation(tool) == READ_WORK_TOOL && admitted.index_ids.len() != 1
+        if super::workbench::record_read_requires_single_index(tool, arguments)
+            && admitted.index_ids.len() != 1
         {
             return Err(super::workbench::single_index_required());
         }

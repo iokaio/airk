@@ -6,6 +6,149 @@ use crate::workbench_records::{ClassPolicy, RecordScope, WriteResult};
 use airk_core::workbench_records::{RecordClass, RetentionMode, TrailEvent};
 use anyhow::Context;
 use serde_json::json;
+use std::collections::BTreeMap;
+
+#[test]
+fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> Result<()> {
+    use airk_core::{
+        index_catalog::{CatalogRevision, PathScope, ScopeAtom},
+        workbench_records::{Authority, RecordBody, RecordDraft},
+    };
+
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let owner = Owner::new()?;
+    let repo = bind(&control)?;
+    let mut scope = admitted_scope();
+    let root = *scope.roots.first().context("first fixture root")?;
+    let second: IndexId = "idx_0000000000000000000000000000000b".parse()?;
+    let project_id = "prj_0000000000000000000000000000000d".parse()?;
+    let first_member = WorkListProject {
+        project_id,
+        catalog_revision: CatalogRevision::INITIAL,
+        atoms: vec![ScopeAtom {
+            source_root_id: root,
+            kind: PathScope::Subtree,
+            path: "api".into(),
+        }],
+        whole_index: false,
+    };
+    let second_member = WorkListProject {
+        atoms: vec![ScopeAtom {
+            source_root_id: root,
+            kind: PathScope::Subtree,
+            path: String::new(),
+        }],
+        whole_index: true,
+        ..first_member.clone()
+    };
+    scope.list_project = Some(BTreeMap::from([
+        (scope.index, first_member),
+        (second, second_member),
+    ]));
+    let omitted: WorkbenchId = "ab1234567890abcdefabcdefabcdefab".parse()?;
+    let through: WorkbenchId = "cd1234567890abcdefabcdefabcdefcd".parse()?;
+    let mut now = 0;
+    for (index, id) in [(scope.index, omitted), (second, through)] {
+        let WriteResult::Accepted(receipt) = repo.save_record(
+            &RecordScope::new(index, [root]),
+            RecordDraft {
+                id,
+                index_id: index,
+                body: RecordBody::Decision {
+                    text: "Fixture secret".into(),
+                    decided_by: "Fixture owner".into(),
+                    authority: Authority::Unverified,
+                    scope: "Fixture scope".into(),
+                    corrects: None,
+                    references: vec![],
+                },
+            },
+        )?
+        else {
+            anyhow::bail!("failed to save fixture")
+        };
+        now = now.max(receipt.saved_at_ms + 1);
+    }
+
+    let mut request: WorkList = serde_json::from_value::<ProjectWorkList>(json!({
+        "view":"project_list","project_id":project_id,"limit":1
+    }))?
+    .into();
+    let query = |scope: &Scope, request: &WorkList| {
+        repo.read_snapshot(|mut snapshot| {
+            snapshot.now_ms = now;
+            list::query(
+                &owner.cursors,
+                &snapshot,
+                scope,
+                WorkAccess::BrowserTitles,
+                request,
+                list::View::Project,
+                &|| Ok(()),
+            )
+        })
+    };
+    let first = query(&scope, &request)?;
+    assert_eq!(
+        first["result"]["records"],
+        json!([{"status":"omitted","reason":"scope_unverifiable"}])
+    );
+    let cursor = first["result"]["next_cursor"]
+        .as_str()
+        .context("sealed cursor")?
+        .to_owned();
+    let (_, ciphertext) = cursor.split_once('.').context("encrypted cursor")?;
+    let bytes = (0..ciphertext.len())
+        .step_by(2)
+        .map(|offset| u8::from_str_radix(&ciphertext[offset..offset + 2], 16))
+        .collect::<Result<Vec<_>, _>>()?;
+    for key in [
+        omitted.to_string(),
+        through.to_string(),
+        scope.index.to_string(),
+        second.to_string(),
+    ] {
+        assert!(
+            !bytes
+                .windows(key.len())
+                .any(|window| window == key.as_bytes())
+        );
+    }
+    request.cursor = Some(cursor.clone());
+    let next = query(&scope, &request)?;
+    assert_eq!(next["result"]["records"][0]["ref"]["id"], json!(through));
+    assert_eq!(next["result"]["next_cursor"], Value::Null);
+    let members = scope.list_project.as_mut().context("project members")?;
+    for member in members.values_mut() {
+        member.catalog_revision = CatalogRevision::INITIAL.next()?;
+    }
+    assert_eq!(
+        query(&scope, &request)?["result"],
+        json!({"reason":"cursor_expired"})
+    );
+    for member in scope
+        .list_project
+        .as_mut()
+        .context("project members")?
+        .values_mut()
+    {
+        member.catalog_revision = CatalogRevision::INITIAL;
+    }
+    let (nonce, ciphertext) = cursor.split_once('.').context("encrypted cursor")?;
+    let replacement = if ciphertext.starts_with('0') {
+        '1'
+    } else {
+        '0'
+    };
+    request.cursor = Some(format!("{nonce}.{replacement}{}", &ciphertext[1..]));
+    assert_eq!(
+        query(&scope, &request)?["result"],
+        json!({"reason":"cursor_expired"})
+    );
+    Ok(())
+}
 
 const ROWS: &str =
     include_str!("../../../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl");
@@ -345,20 +488,23 @@ fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
     let owner = Owner::new()?;
     let repo = bind(&control)?;
     let mut scope = admitted_scope();
-    scope.list_project = Some(WorkListProject {
-        project_id: request.project_id,
-        catalog_revision: CatalogRevision::INITIAL,
-        atoms: scope
-            .roots
-            .iter()
-            .map(|root| ScopeAtom {
-                source_root_id: *root,
-                kind: PathScope::Subtree,
-                path: String::new(),
-            })
-            .collect(),
-        whole_index: true,
-    });
+    scope.list_project = Some(BTreeMap::from([(
+        scope.index,
+        WorkListProject {
+            project_id: request.project_id,
+            catalog_revision: CatalogRevision::INITIAL,
+            atoms: scope
+                .roots
+                .iter()
+                .map(|root| ScopeAtom {
+                    source_root_id: *root,
+                    kind: PathScope::Subtree,
+                    path: String::new(),
+                })
+                .collect(),
+            whole_index: true,
+        },
+    )]));
     let record_scope = RecordScope::new(scope.index, scope.roots.iter().copied());
     let draft = |suffix: u8| -> Result<RecordDraft> {
         Ok(RecordDraft {
@@ -397,6 +543,7 @@ fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
                 scope,
                 access,
                 request,
+                list::View::Index,
                 &|| Ok(()),
             )?)
             .map_err(Into::into)
@@ -424,7 +571,12 @@ fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
     let expired = query(&scope, &request, WorkAccess::OwnerPrivate, later)?;
     assert_eq!(expired["result"], json!({"reason":"cursor_expired"}));
     let mut partial = scope;
-    let project = partial.list_project.as_mut().unwrap();
+    let project = partial
+        .list_project
+        .as_mut()
+        .unwrap()
+        .get_mut(&partial.index)
+        .unwrap();
     project.whole_index = false;
     project.atoms[0].path = "api".into();
     assert_eq!(

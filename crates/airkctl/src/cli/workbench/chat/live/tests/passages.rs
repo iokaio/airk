@@ -160,8 +160,10 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                         if window_id == Incarnation::from_bytes([2;16])));
                     if tool == "airk_query_scope" {
                         let state = *live.lock().unwrap();
-                        let result = if matches!(command, "/revoked" | "/outer-revoked")
-                            && matches!(state, Change::Scope)
+                        let result = if matches!(
+                            command,
+                            "/revoked" | "/outer-revoked" | "/outer-status-denied-revoked"
+                        ) && matches!(state, Change::Scope)
                         {
                             json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
                         } else {
@@ -183,11 +185,15 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
                         && tool == "airk_status"
                         && !matches!(*live.lock().unwrap(), Change::None)
                     {
-                        // Native refusal retained from board 09 at 80 columns.
-                        let result = json!({"isError":true,"structuredContent":{"error":{
-                            "code":"combined_status_timeout","fresh_brokerage_required":true,"query_replay_safe":false,
-                            "query_submitted":null,"retryable":true,"stage":if command=="/outer-prepare" {"prepare"} else {"observation"}
-                        },"member_observations":{"state":"unknown","members":null,"selection_confirmed":false}}});
+                        let result = if command.starts_with("/outer-status-denied") {
+                            json!({"isError":true,"structuredContent":{"error":{"code":"scoped_read_unavailable"}}})
+                        } else {
+                            // Native refusal retained from board 09 at 80 columns.
+                            json!({"isError":true,"structuredContent":{"error":{
+                                "code":"combined_status_timeout","fresh_brokerage_required":true,"query_replay_safe":false,
+                                "query_submitted":null,"retryable":true,"stage":if command=="/outer-prepare" {"prepare"} else {"observation"}
+                            },"member_observations":{"state":"unknown","members":null,"selection_confirmed":false}}})
+                        };
                         write_message(&mut stream, &ControlResponse::ToolResult { result }, wait)
                             .await?;
                         continue;
@@ -352,12 +358,12 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
         }
         if command.starts_with("/outer-") {
             let current = chat.scope.search_binding();
-            if command != "/outer-timeout" {
+            if !matches!(command, "/outer-timeout" | "/outer-status-denied") {
                 let Err(error) = current else {
                     panic!("Expected refusal after outer timeout")
                 };
                 let code = match command {
-                    "/outer-revoked" => "scoped_read_unavailable",
+                    "/outer-revoked" | "/outer-status-denied-revoked" => "scoped_read_unavailable",
                     "/outer-narrowed" => "workbench_scope_changed",
                     "/outer-prepare" => "combined_status_timeout",
                     _ => unreachable!(),
@@ -394,7 +400,10 @@ async fn exercise(change: Change, command: &'static str) -> anyhow::Result<()> {
             chat.observe_read_status(None);
         }
         if matches!(change, Change::None)
-            || matches!(command, "/retain" | "/timeout" | "/outer-timeout")
+            || matches!(
+                command,
+                "/retain" | "/timeout" | "/outer-timeout" | "/outer-status-denied"
+            )
         {
             chat.line(&mut cx, "/excerpt 1".into(), |_| unreachable!())
                 .unwrap();
@@ -529,6 +538,12 @@ async fn observation_timeout_readmits_only_the_original_live_catalog_grant() -> 
     exercise(Change::Scope, "/outer-revoked").await?;
     exercise(Change::Scope, "/outer-narrowed").await?;
     exercise(Change::Unobserved, "/outer-prepare").await
+}
+
+#[tokio::test]
+async fn partial_status_refusal_readmits_only_a_live_console_grant() -> anyhow::Result<()> {
+    exercise(Change::Unobserved, "/outer-status-denied").await?;
+    exercise(Change::Scope, "/outer-status-denied-revoked").await
 }
 
 #[tokio::test]

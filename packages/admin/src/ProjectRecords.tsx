@@ -8,8 +8,9 @@ import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
 import { ProjectDispositions } from './ProjectDispositions';
 import type { ContextItem } from '../../ui/src/workbench/composeDraft';
 import { ProjectRunActivity } from './ProjectRunActivity';
-import { RECORD_CLASSES, readRecordDetails, readRecordSummary, recordAddress,
-  type KnownSpace, type RecordAddress, type RecordSummary } from './recordBrowser';
+import type { ProjectWorkList, WorkReadClass } from '../../contracts-gen/workbench_reads';
+import { browseRecords, RECORD_CLASSES, readRecordDetails, readRecordSummary, recordAddress,
+  type KnownSpace, type RecordAddress, type RecordBrowsePage, type RecordDisplay, type RecordSummary } from './recordBrowser';
 
 const HISTORY_LIMIT = 16;
 const keyOf = ({ indexId, ref }: RecordAddress) => [indexId, ref.class, ref.id].join('/');
@@ -34,7 +35,7 @@ function remember(project: KnownSpace, address: RecordAddress) {
   } catch { /* The visible record still works with storage unavailable. */ }
 }
 
-function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmarked: boolean }): JSX.Element {
+function RecordRow(props: { record: RecordDisplay; project: KnownSpace; bookmarked: boolean }): JSX.Element {
   const { record, project, bookmarked } = props;
   const [expanded, setExpanded] = useState(false);
   const [detail, setDetail] = useState<{ text?: string; message?: string; pending?: boolean; pages?: WorkbenchExportPage[] }>({});
@@ -77,7 +78,9 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
 
   const href = browserPath({ space: project.id, area: 'workbench', view: 'records', record: record.ref.id });
   return <li class="wb-citation">
-    <h3>{bookmarked ? record.title : <a data-help-action="open-record" href={href}>{record.title}</a>}</h3>
+    <h3>{bookmarked ? record.title : <a data-help-action="open-record" href={href}
+      onClick={() => remember(project, record)}>{record.title}</a>}</h3>
+    <p>{project.members.find(member => member.id === record.indexId)?.name}</p>
     <p>{record.status === 'expired' ? 'Expired' : record.status === 'not_found' ? 'Record unavailable' : 'Saved record'}</p>
     {record.owner ? <p>Owner {record.owner}</p> : null}
     {record.location ? <p class="wb-locator">{record.location}</p> : null}
@@ -94,6 +97,72 @@ function RecordRow(props: { record: RecordSummary; project: KnownSpace; bookmark
       {expanded && detail.pages?.length ? <WorkbenchExportControls project={project.id} kind="records" pages={detail.pages} /> : null}
     </div>
   </li>;
+}
+
+function RecordBrowse({ project }: { project: KnownSpace }): JSX.Element {
+  const [kind, setKind] = useState<WorkReadClass | ''>('');
+  const [retention, setRetention] = useState<NonNullable<ProjectWorkList['retention']> | ''>('');
+  const [page, setPage] = useState<RecordBrowsePage>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const generation = useRef(0);
+  const pages = useMemo(() => page ? [page.retained] : [], [page]);
+  const hasIndexes = project.members.some(member => member.roots.length);
+
+  async function load(cursor?: string) {
+    const ticket = ++generation.current;
+    setBusy(true);
+    setProblem('');
+    try {
+      const next = await browseRecords(project, { classes: kind ? [kind] : undefined, retention: retention || undefined }, cursor);
+      if (ticket === generation.current) setPage(next);
+    } catch (error) {
+      if (ticket === generation.current) setProblem(error instanceof Error ? error.message : 'Saved records are unavailable.');
+    } finally {
+      if (ticket === generation.current) setBusy(false);
+    }
+  }
+
+  useLayoutEffect(() => {
+    setPage(undefined);
+    setProblem('');
+    setBusy(false);
+    if (hasIndexes) void load();
+    return () => { generation.current++; };
+  }, [project, kind, retention, hasIndexes]);
+
+  return <section aria-labelledby="browse-project-records">
+    <h2 id="browse-project-records">Browse project records</h2>
+    <div class="wb-lookup">
+      <label>Filter by record class<select value={kind} onChange={event =>
+        setKind(RECORD_CLASSES.find(([key]) => key === event.currentTarget.value)?.[0] ?? '')}>
+        <option value="">All classes</option>
+        {RECORD_CLASSES.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+      </select></label>
+      <label>Filter by retention<select value={retention} onChange={event => {
+        const selected = event.currentTarget.value;
+        setRetention(selected === 'days_90' || selected === 'until_removed' ? selected : '');
+      }}>
+        <option value="">All retention modes</option>
+        <option value="days_90">90 days</option>
+        <option value="until_removed">Until removed</option>
+      </select></label>
+    </div>
+    {!hasIndexes ? <p>No project indexes are available.</p> : null}
+    {busy ? <p role="status">Loading project records…</p> : null}
+    {problem ? <p role="alert">{problem}</p> : null}
+    {page?.rows.length ? <ul class="wb-citations" aria-label="Project record results">
+      {page.rows.map((row, position) => row.kind === 'record'
+        ? <RecordRow key={keyOf(row.record)} record={row.record} project={project} bookmarked={false} />
+        : <li class="wb-citation" key={'omission-' + position} data-reason={row.reason}>
+          {row.reason === 'outside_scope' ? 'A record is outside the current scope.'
+            : 'A record has no location that verifies its scope.'}
+        </li>)}
+    </ul> : !busy && page ? <p>No saved records on this page.</p> : null}
+    {page?.next ? <button type="button" disabled={busy} onClick={() => void load(page.next ?? undefined)}>Next page</button> : null}
+    {page || problem ? <button type="button" disabled={busy || !hasIndexes} onClick={() => void load()}>Reload first page</button> : null}
+    {pages.length ? <WorkbenchExportControls project={project.id} kind="records" pages={pages} /> : null}
+  </section>;
 }
 
 export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; items?: readonly ContextItem[] }): JSX.Element {
@@ -160,7 +229,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
       <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <ProjectDispositions key={JSON.stringify([project.id,project.namespace,project.revision,project.members])} project={project} items={props.items ?? []} />
       <WorkbenchRecordTransfer key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
-      <p>Record list not available yet.</p>
+      <RecordBrowse project={project} />
       <details>
         <summary>Look up a known record ID</summary>
         <form class="wb-lookup" onSubmit={event => { event.preventDefault(); void lookup(); }}>
@@ -178,7 +247,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
       <p>Up to {HISTORY_LIMIT} records opened in this browser.</p>
       <label>Filter recently opened records <input data-help-action="filter-records" type="search" value={filter}
         onInput={event => setFilter(event.currentTarget.value)} /></label>
-    </> : !busy && !problem && visible.length === 0 ? <p>Record list not available yet.</p> : null}
+    </> : !busy && !problem && visible.length === 0 ? <p>This bookmark has no record address in this browser. Open Saved records to find it.</p> : null}
     {busy ? <p role="status">Loading record summaries…</p> : null}
     {problem ? <p role="alert">{problem}</p> : null}
     {visible.length ? <ul class="wb-citations">

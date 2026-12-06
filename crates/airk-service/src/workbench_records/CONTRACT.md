@@ -18,6 +18,18 @@ exercise real private directory admission and the Store API together.
 
 ## Read admission
 
+Decision 82 authorizes the [project record browse wire contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing).
+The canonical `read_work` list scans one Store snapshot and applies the
+intersection of the live Project membership and the caller's grant per
+candidate. The service fences delivery against the live selection. A
+withheld row contributes an anonymous typed omission. The continuation
+encrypts potentially withheld storage keys. I2 and the CLI and console
+use owner disclosure. Project I3 list responses carry titles and
+provenance, and the existing single-record detail action admits text.
+MCP 1.9 retains single-index list /1 under the loopback disclosure
+policy. Cross-index listing is available through the private owner and
+project browser routes.
+
 The service runs trail_query and read_work in one Store snapshot against an
 admitted catalog index and enabled roots. The native scope and deadline stay
 with the request. Public loopback supplies structural trail capture and the

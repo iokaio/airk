@@ -384,12 +384,13 @@ impl Scope {
         if result["isError"] == true {
             let error = &body["error"];
             let code = error["code"].as_str();
-            if code == Some("combined_status_timeout")
+            let observation_timed_out = code == Some("combined_status_timeout")
                 && error["stage"] == "observation"
-                && error["fresh_brokerage_required"] == true
-            {
-                // This read did not confirm a selection. Admit again with the window
-                // lease and catalog owner before retaining any local result.
+                && error["fresh_brokerage_required"] == true;
+            if observation_timed_out || code == Some(airk_core::agent_scope::SCOPE_UNAVAILABLE) {
+                // Corpus Status refuses partial roots. Confirm the actual live
+                // window grant through the catalog before retaining a scope
+                // without a verified publication observation.
                 let grant = self.grant.as_ref().ok_or_else(return_changed)?;
                 let page = self.grant_page(grant, None, None)?;
                 return super::search::SearchBinding::unverified_catalog(&page)

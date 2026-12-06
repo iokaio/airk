@@ -7703,20 +7703,27 @@ async fn one_tree_cli_keeps_reads_and_controls_inside_the_catalog_scope() -> Res
             "{argv:?}: {refusal}"
         );
     }
-    for argv in [
-        ["index", "resume", "--project", &project],
-        ["records", "list", "--project", &project],
-    ] {
-        let (code, _, stderr) =
-            airkctl_full(&fixture, &[&["--output=json"][..], &argv].concat()).await?;
-        assert_ne!(code, 0, "{argv:?}");
-        let refusal: Value = serde_json::from_str(&stderr)?;
-        assert_eq!(
-            refusal["code"], "workbench_single_index_required",
-            "{refusal}"
-        );
-        assert!(refusal["message"].as_str().unwrap().contains("--index"));
-    }
+    let (code, _, stderr) = airkctl_full(
+        &fixture,
+        &["--output=json", "index", "resume", "--project", &project],
+    )
+    .await?;
+    assert_ne!(code, 0);
+    let refusal: Value = serde_json::from_str(&stderr)?;
+    assert_eq!(
+        refusal["code"], "workbench_single_index_required",
+        "{refusal}"
+    );
+    assert!(refusal["message"].as_str().unwrap().contains("--index"));
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &["--output=json", "records", "list", "--project", &project],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    let listed = body(&serde_json::from_str(&stdout)?)?;
+    assert_eq!(listed["schema"], "airk.workbench.read-work-list/2");
+    assert_eq!(listed["result"]["records"], json!([]));
     let response = airk_cli::service_runtime::request(
         &fixture.control,
         ControlMethod::Projects {
@@ -8924,14 +8931,18 @@ async fn assert_workbench_record_list_parity(
         with_scoped_record_cursor(&cli)?,
         with_scoped_record_cursor(&window)?
     );
-    assert_eq!(
-        with_scoped_record_cursor(&cli)?,
-        with_scoped_record_cursor(&loopback)?
-    );
     let first = &cli["structuredContent"]["result"];
     assert_eq!(
         cli["structuredContent"]["schema"],
+        "airk.workbench.read-work-list/2"
+    );
+    assert_eq!(
+        loopback["structuredContent"]["schema"],
         "airk.workbench.read-work-list/1"
+    );
+    assert_eq!(
+        first["records"][0]["record"],
+        loopback["structuredContent"]["result"]["records"][0]["record"]
     );
     assert_eq!(first["records"][0]["ref"]["class"], "change_report");
     let report = &first["records"][0]["record"]["full_text"]["body"];
@@ -8979,8 +8990,12 @@ async fn assert_workbench_record_list_parity(
     let cli = record_cli_envelope(owner(&cli_next)?, 0)?;
     let window = record_session_envelope(&record_session_invoke(i2, &window_next, 0)?)?;
     assert_eq!(cli, window);
-    assert_eq!(cli, record_mcp_envelope(mcp, 41, &mcp_next)?);
+    let legacy_next = record_mcp_envelope(mcp, 41, &mcp_next)?;
     let result = &cli["structuredContent"]["result"];
+    assert_eq!(
+        result["records"][0]["record"],
+        legacy_next["structuredContent"]["result"]["records"][0]["record"]
+    );
     assert_eq!(result["next_cursor"], Value::Null);
     let activity = &result["records"][0];
     assert_eq!(activity["ref"]["class"], "activity");
@@ -10182,6 +10197,316 @@ mod surface_closure {
         fixture.assert_sources_unchanged()
     }
 
+    #[tokio::test]
+    async fn project_record_browsing_preserves_pages_across_native_transports() -> Result<()> {
+        use airk_core::workbench_records::{ExcerptState, LineRange, SourceLocator};
+
+        let fixture = Fixture::without_gte_payload(true, false)?;
+        let _service = fixture.start().await?;
+        let [first, second, unrelated] = fixture.indexes.as_slice() else {
+            anyhow::bail!("expected two project indexes and a foreign index")
+        };
+        let project = fixture.projects[0];
+        let repo = bind(&fixture.control)?;
+        let id = |n| -> WorkbenchId { Incarnation::from_bytes([n; 16]).try_into().unwrap() };
+        let mut located = Vec::new();
+        // The fixture catalog admits api/ on the first two indexes.
+        // Reuse one ID across their storage keys to exercise the cursor tie-break.
+        for (slot, index, n, path) in [
+            (0, *first, 4, "private/policy.md"),
+            (0, *first, 7, "api/policy.md"),
+            (1, *second, 7, "api/policy.md"),
+            (2, *unrelated, 7, "api/policy.md"),
+        ] {
+            let root = SourceRootId::from_identity(Incarnation::from_bytes([50 + slot; 16]));
+            let locator = SourceLocator {
+                index_id: index,
+                source_root_id: root,
+                publication: "airk-r1:55555555555555555555555555555555:1:5555555555555555555555555555555555555555555555555555555555555555".parse()?,
+                source_relative_path: path.into(),
+                content_sha256: Some(Sha256Digest::from_bytes([slot + 1; 32])),
+                lines: Some(LineRange { first: 2, last: 2 }),
+            };
+            let saved = repo.save_record(
+                &RecordScope::new(index, [root]),
+                RecordDraft {
+                    id: id(n),
+                    index_id: index,
+                    body: RecordBody::SelectedEvidence {
+                        source: locator.clone(),
+                        excerpt: Some(format!("Private fixture excerpt from index {slot}")),
+                        excerpt_state: ExcerptState::SourceExcerpt,
+                        witnesses: Vec::new(),
+                    },
+                },
+            )?;
+            assert!(matches!(saved, WriteResult::Accepted(_)));
+            if path.starts_with("api/") && index != *unrelated {
+                located.push(locator);
+            }
+        }
+        let first_root = located[0].source_root_id;
+        assert!(matches!(
+            repo.save_record(
+                &RecordScope::new(*first, [first_root]),
+                RecordDraft {
+                    id: id(5),
+                    index_id: *first,
+                    body: RecordBody::Decision {
+                        text: "Withheld decision text".into(),
+                        decided_by: "Withheld decision owner".into(),
+                        authority: Authority::Unverified,
+                        scope: "Withheld decision scope".into(),
+                        corrects: None,
+                        references: Vec::new(),
+                    },
+                }
+            )?,
+            WriteResult::Accepted(_)
+        ));
+
+        let clock = pipe::clock(&fixture.control).await?;
+        let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[first,second],"project_ids":[project]});
+        let mut i2 = AgentParitySession::start(&fixture)?;
+        let selected = i2.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(selected["status"], "scope", "{selected}");
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([*first]))?;
+        let endpoint = mcp.transport.endpoint.clone();
+        let project_text = project.to_string();
+        let base = [
+            "records",
+            "list",
+            "--project",
+            &project_text,
+            "--output=json",
+        ];
+        let owner = |argv: &[&str], code| -> Result<Value> {
+            let output = Ctl::new()
+                .arg("--service-runtime-dir")
+                .arg(&fixture.control)
+                .args(argv)
+                .output()?;
+            record_cli_envelope(output, code)
+        };
+        let mut input = json!({"view":"project_list","project_id":project,"limit":3});
+        let argv = [&base[..], &["--limit", "3"]].concat();
+        let cli = owner(&argv, 0)?;
+        let window = record_session_envelope(&record_session_invoke(&mut i2, &argv, 0)?)?;
+        assert_eq!(
+            with_scoped_record_cursor(&cli)?,
+            with_scoped_record_cursor(&window)?
+        );
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        {
+            let console = capture_record_console(&fixture, project, &[*first, *second])?;
+            assert_eq!(
+                with_scoped_record_cursor(&cli)?,
+                with_scoped_record_cursor(&console)?
+            );
+        }
+        let browser = browser_read(
+            &fixture,
+            &endpoint,
+            project,
+            &selection,
+            "read_work",
+            &input,
+        )
+        .await?;
+        let expected = |index, locator, full_text| {
+            json!({
+                "status":"found","index_id":index,"ref":{"class":"selected_evidence","id":id(7)},
+                "owner":null,"record":{"title":"Selected evidence","decision_owner":null,
+                    "locator":locator,"citations":[],"full_text":full_text}
+            })
+        };
+        let denied = json!({"status":"omitted","reason":"outside_scope"});
+        let unverifiable = json!({"status":"omitted","reason":"scope_unverifiable"});
+        assert_eq!(browser["schema"], "airk.workbench.read-work-list/2");
+        assert_eq!(browser["result"]["disclosure"], "titles_only");
+        assert_eq!(
+            browser["result"]["records"],
+            json!([
+                denied,
+                unverifiable,
+                expected(first, &located[0], Value::Null)
+            ])
+        );
+        let cursor = |packet: &Value| -> Result<String> {
+            Ok(packet["result"]["next_cursor"]
+                .as_str()
+                .context("record continuation")?
+                .to_owned())
+        };
+        let cli_cursor = cursor(&cli["structuredContent"])?;
+        let i2_cursor = cursor(&window["structuredContent"])?;
+        let browser_cursor = cursor(&browser)?;
+        input["cursor"] = json!(browser_cursor);
+        assert_eq!(
+            browser_read(
+                &fixture,
+                &endpoint,
+                project,
+                &selection,
+                "read_work",
+                &input
+            )
+            .await?,
+            json!({"schema":"airk.workbench.read-work-list/2","result":{"project_id":project,
+                "disclosure":"titles_only","records":[expected(second, &located[1], Value::Null)],
+                "next_cursor":null}})
+        );
+        let cli_next = [&argv[..], &["--cursor", cli_cursor.as_str()]].concat();
+        let i2_next = [&argv[..], &["--cursor", i2_cursor.as_str()]].concat();
+        let cli = owner(&cli_next, 0)?;
+        assert_eq!(
+            cli,
+            record_session_envelope(&record_session_invoke(&mut i2, &i2_next, 0)?)?
+        );
+        let row = &cli["structuredContent"]["result"]["records"][0];
+        assert_eq!(row["index_id"], json!(second));
+        assert_eq!(
+            row["record"]["full_text"]["body"]["excerpt"],
+            "Private fixture excerpt from index 1"
+        );
+
+        let mut narrow = selection.clone();
+        narrow["index_ids"] = json!([first]);
+        let stale_scope =
+            browser_read(&fixture, &endpoint, project, &narrow, "read_work", &input).await?;
+        assert_eq!(stale_scope["result"], json!({"reason":"cursor_expired"}));
+        let mut changed_filter = input.clone();
+        changed_filter["classes"] = json!(["decision"]);
+        let stale_filter = browser_read(
+            &fixture,
+            &endpoint,
+            project,
+            &selection,
+            "read_work",
+            &changed_filter,
+        )
+        .await?;
+        assert_eq!(stale_filter["result"], json!({"reason":"cursor_expired"}));
+        for (class, retention) in [("decision", "days_90"), ("brief", "until_removed")] {
+            let filtered = json!({"view":"project_list","project_id":project,"classes":[class],"retention":retention});
+            let filtered = browser_read(
+                &fixture,
+                &endpoint,
+                project,
+                &selection,
+                "read_work",
+                &filtered,
+            )
+            .await?;
+            assert_eq!(filtered["result"]["records"], json!([denied, unverifiable]));
+            assert_eq!(filtered["result"]["next_cursor"], Value::Null);
+        }
+        let refused = mcp.request(
+            71,
+            "tools/call",
+            json!({"name":"read_work","arguments":{
+                "view":"project_list","project_id":project
+            }}),
+        )?;
+        assert!(
+            refused.get("error").is_some() || refused["result"]["isError"] == true,
+            "{refused}"
+        );
+
+        use airk_core::catalog_management::{CatalogOperation, CatalogRequest};
+        use airk_core::service::RequestKey;
+        let ControlResponse::RequestEpoch { namespace, epoch } =
+            airk_cli::service_runtime::request(&fixture.control, ControlMethod::RequestEpoch)
+                .await?
+        else {
+            anyhow::bail!("fixture request epoch unavailable")
+        };
+        let mutation = CatalogRequest {
+            caller: Incarnation::from_bytes([84; 16]),
+            key: RequestKey {
+                namespace,
+                epoch,
+                nonce: Incarnation::from_bytes([85; 16]),
+            },
+            expected_catalog_revision: clock.revision,
+            operation: CatalogOperation::CreateProject {
+                id: QueryProjectId::from_identity(Incarnation::from_bytes([86; 16])),
+                name: "Independent fixture revision".into(),
+            },
+        };
+        let ControlResponse::CatalogPreview { preview_digest, .. } =
+            airk_cli::service_runtime::request(
+                &fixture.control,
+                ControlMethod::CatalogPreview {
+                    request: mutation.clone(),
+                },
+            )
+            .await?
+        else {
+            anyhow::bail!("fixture revision did not preview")
+        };
+        assert!(matches!(
+            airk_cli::service_runtime::request(
+                &fixture.control,
+                ControlMethod::CatalogApply {
+                    request: mutation,
+                    preview_digest
+                }
+            )
+            .await?,
+            ControlResponse::CatalogApplied { .. }
+        ));
+        let mut revised = selection.clone();
+        revised["expected_catalog_revision"] = json!(pipe::clock(&fixture.control).await?.revision);
+        assert_ne!(revised, selection);
+        let replay =
+            browser_read(&fixture, &endpoint, project, &revised, "read_work", &input).await?;
+        assert_eq!(replay["result"], json!({"reason":"cursor_expired"}));
+        Ok(())
+    }
+
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+    fn capture_record_console(
+        fixture: &Fixture,
+        project: QueryProjectId,
+        indexes: &[IndexId],
+    ) -> Result<Value> {
+        use std::os::windows::process::CommandExt;
+        let python =
+            std::env::var_os("AIRK_TEST_UI_PYTHON").context("select Python with pywin32")?;
+        let installation = fixture
+            .isolated_i4
+            .as_ref()
+            .context("isolated record console fixture")?;
+        let lane = installation.root.join("record-list-console.jsonl");
+        let run = fixture_child_command(python)
+            .creation_flags(0x0800_0000)
+            .args(["-B", "scripts/ui-review/search_parity.py"])
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg(&installation.airkctl)
+            .arg(&fixture.control)
+            .arg(&fixture.registrations[0].root)
+            .arg("/records --limit 3")
+            .arg(&lane)
+            .arg(project.to_string())
+            .args(indexes.iter().map(ToString::to_string))
+            .output()?;
+        ensure!(
+            run.status.success(),
+            "Console Records driver failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let envelope = fs::read_to_string(lane)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .find(|row| row["structuredContent"]["schema"] == "airk.workbench.read-work-list/2")
+            .context("console Records response missing")?;
+        record_envelope(envelope)
+    }
+
     async fn cli_read(
         fixture: &Fixture,
         command: &[&str],
@@ -10548,7 +10873,9 @@ mod surface_closure {
         assert_eq!(listed["result"]["disclosure"], "titles_only");
         assert_eq!(listed["result"]["records"][0]["ref"], reference);
         assert!(listed["result"]["records"][0]["record"]["full_text"].is_null());
-        let owner_list = scoped_editor(&mut editor, "read_work", &list)?;
+        let mut project_list = list.clone();
+        project_list["view"] = json!("project_list");
+        let owner_list = scoped_editor(&mut editor, "read_work", &project_list)?;
         assert_eq!(owner_list["result"]["disclosure"], "full_text");
         assert_eq!(owner_list["result"]["records"][0]["ref"], reference);
         assert_eq!(

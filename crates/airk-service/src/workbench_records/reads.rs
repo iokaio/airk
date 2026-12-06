@@ -6,6 +6,8 @@ mod list;
 mod trail;
 mod work;
 
+pub(crate) use list::ListMembers;
+
 use super::{bind, policy};
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -64,7 +66,7 @@ pub(crate) struct Scope {
     pub trail_members: std::collections::BTreeMap<IndexId, TrailMember>,
     pub exact_mcp_session: bool,
     pub current: Option<LiveSession>,
-    pub list_project: Option<WorkListProject>,
+    pub list_project: Option<ListMembers>,
 }
 
 pub(crate) struct TrailMember {
@@ -205,7 +207,12 @@ impl Owner {
                 })?)?
             }
             READ_WORK_TOOL => {
-                let request: ReadWorkRequest = serde_json::from_value(Value::Object(args))?;
+                let request: NativeReadWorkRequest = serde_json::from_value(Value::Object(args))?;
+                if matches!(request, NativeReadWorkRequest::ProjectList(_))
+                    && !matches!(caller, Caller::Owner | Caller::Browser)
+                {
+                    bail!("Project record browsing requires an owner or project browser");
+                }
                 // Release and setting mutation are serialized in the service.
                 let (access, mut policy) = match caller {
                     Caller::Loopback => {
@@ -221,7 +228,7 @@ impl Owner {
                     }
                     Caller::Browser => (WorkAccess::BrowserTitles, None),
                     Caller::BrowserDetail(reference)
-                        if matches!(&request, ReadWorkRequest::Record(request)
+                        if matches!(&request, NativeReadWorkRequest::Legacy(ReadWorkRequest::Record(request))
                             if request.reference == reference
                                 && request.view == Some(WorkView::Detail)
                                 && request.cursor.is_none()) =>
@@ -233,22 +240,36 @@ impl Owner {
                 };
                 let project = |access| {
                     repo.read_snapshot(|snapshot| match &request {
-                        ReadWorkRequest::List(request) => Ok(serde_json::to_value(list::query(
+                        NativeReadWorkRequest::ProjectList(request) => list::query(
                             &self.cursors,
                             &snapshot,
                             scope,
                             access,
-                            request,
+                            &request.clone().into(),
+                            list::View::Project,
                             &live,
-                        )?)?),
-                        ReadWorkRequest::Record(request) => Ok(serde_json::to_value(work::query(
-                            &self.cursors,
-                            &snapshot,
-                            scope,
-                            access,
-                            request,
-                            &live,
-                        )?)?),
+                        ),
+                        NativeReadWorkRequest::Legacy(ReadWorkRequest::List(request)) => {
+                            list::query(
+                                &self.cursors,
+                                &snapshot,
+                                scope,
+                                access,
+                                request,
+                                list::View::Index,
+                                &live,
+                            )
+                        }
+                        NativeReadWorkRequest::Legacy(ReadWorkRequest::Record(request)) => {
+                            Ok(serde_json::to_value(work::query(
+                                &self.cursors,
+                                &snapshot,
+                                scope,
+                                access,
+                                request,
+                                &live,
+                            )?)?)
+                        }
                     })
                 };
                 let mut result = project(access)?;

@@ -174,6 +174,11 @@ expiry and response limits to the snapshot, including reference targets.
 
 ## Project dispositions
 
+The record list snapshot scans admitted storage indexes by the existing
+`(index_id, id)` primary key. It visits at most 256 rows across indexes
+per page. The service owns filtering, per-row scope, disclosure, omissions
+and keyset continuation. The scan uses the existing storage schema.
+
 A project disposition uses the existing save_disposition transaction. The service supplies the owning record scope and a citation check for each selected locator. A changed or unavailable live publication supplies snapshot status under decision 69. An authority or integrity failure rolls back the save. Each evidence row retains its index and captured locator. On reopening, allow the lookup of a retained evidence row only after admitting its locator in the current project. Its freshness status is returned alongside it. An inadmissible locator returns only the opaque citation ID and typed reason.
 
 Decision 63 retains one storage index per session and the explicit evidence index on each locator. The project append validates current root admission on both new rows and retry candidates. An individual portable conversion of an event citing another index returns `multi_index_export_unavailable`. Bulk selection counts each such row as an anonymous `outside_scope` omission and continues with eligible activity. [Portable transfer](transfer/CONTRACT.md)

@@ -760,6 +760,36 @@ fn workbench_read_i2_notice_uses_the_admitted_native_page() {
 }
 
 #[test]
+fn project_record_browse_semantic_vectors() {
+    use airk_core::workbench_records::reads::{
+        ProjectWorkList, ProjectWorkListResult, ReadWorkRequest, WorkList,
+    };
+    let request = json!({
+        "view":"project_list","project_id":"prj_0000000000000000000000000000000d",
+        "classes":["decision","activity"],"retention":"until_removed","limit":2,"max_bytes":4096,"cursor":null
+    });
+    let native: ProjectWorkList = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&native).unwrap(), request);
+    assert!(serde_json::from_value::<ReadWorkRequest>(request).is_err());
+    assert_eq!(WorkList::from(native).validate().unwrap().limit, 2);
+    let response = json!({"schema":"airk.workbench.read-work-list/2","result":{
+        "project_id":"prj_0000000000000000000000000000000d","disclosure":"titles_only",
+        "records":[{"status":"omitted","reason":"outside_scope"},{"status":"omitted","reason":"scope_unverifiable"}],
+        "next_cursor":null
+    }});
+    let parsed: ProjectWorkListResult = serde_json::from_value(response.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), response);
+    for field in ["index_id", "ref", "owner", "record"] {
+        let mut leak = response.clone();
+        leak["result"]["records"][0][field] = json!("identifying data");
+        assert!(
+            serde_json::from_value::<ProjectWorkListResult>(leak).is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
 fn workbench_record_list_semantic_vectors() {
     use airk_core::workbench_records::reads::{ReadWorkRequest, ReadWorkResponse};
     let fixture: Value =

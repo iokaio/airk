@@ -225,7 +225,8 @@ The canonical `read_work` operation accepts a second request shape with
 `view: "list"`, required `project_id`, and optional `classes`,
 `retention`, `limit`, `max_bytes` and `cursor`. It has no `ref`
 field. `classes` is a nonempty set of decision, brief, review_note,
-selected_evidence, change_report or activity. Omit it to admit all six.
+selected_evidence, change_report, activity, saved_query or
+reusable_read_plan. Omit it to admit all listed classes.
 `retention` is `days_90` or `until_removed`. Omit it to admit both.
 Use the existing read_work limits. An unsupported class, duplicate
 class, unknown argument or detail/list selector combination is invalid.
@@ -279,6 +280,55 @@ upper ID and last examined ID. A mismatch refuses with `cursor_expired`.
 As with other reads, return `byte_limit` with the required size when
 one eligible item cannot fit on an empty page. Preserve complete items
 and never skip an eligible item at a byte boundary.
+
+## Cross-index project browsing
+
+Decision 82 exposes `read_work` with `view: "project_list"` and the same
+`project_id`, `classes`, `retention`, `limit`, `max_bytes` and `cursor`
+selectors as `view: "list"`. The service scans only the intersection of
+the named Project's live membership and the caller's admitted indexes.
+Use an admitted subset to restrict the browse. The default page is 50
+rows and 32 KiB. Limits are 100 rows, 4–64 KiB and 256 candidate rows
+examined per page. Expired records and conversations are outside the
+browse policy.
+
+The service checks each candidate's owning index and every indexed
+locator against enabled roots and exact Project path predicates. A
+partially covered owning index requires a qualifying locator in that
+index. Admitted citations in other Project indexes retain their recorded
+root, path, revision and content hash. Before delivery the service
+checks the current catalog revision and grant again.
+
+The `airk.workbench.read-work-list/2` result carries `project_id`,
+`disclosure`, `records` and nullable `next_cursor`, or a typed refusal.
+A found row adds its owning `index_id` to the existing found record
+fields. An omitted row carries only `status: "omitted"` and its
+`reason`. `outside_scope` reports a locator outside the live grant.
+`scope_unverifiable` reports a row without a qualifying locator in a
+partially covered owning index. These rows count toward the same limits
+and retain their place in the order. Class and retention filters operate
+on admitted rows. Changing a filter cannot test a withheld row's
+identity, class, retention or contents.
+
+Pages advance in ascending `(index_id, record_id)` order, including
+across duplicate IDs in different indexes. The cursor keeps the first
+page's save-time cutoff, upper key and last examined key. It encrypts the
+keys and authenticates the service instance, catalog revision, grant
+identity, member root and path predicates, disclosure, filters and
+bounds. Changed bindings return `cursor_expired`. A page may contain
+only omissions, or be empty and still carry a continuation. A row that
+cannot fit on an empty page yields `byte_limit`.
+
+The framed I2 owner channel, the console and `airk records list` use
+owner disclosure. A console whose Corpus Status read refuses a partial
+scope confirms the live window grant through the catalog. Publication
+coverage stays unverified. Project I3 uses `search.call` with titles and
+provenance only. A user can explicitly request details for one record
+through the separately fenced I3 detail action. MCP in 1.9 keeps the
+single-index `view: "list"` and `airk.workbench.read-work-list/1` under
+its existing disclosure policy. MCP has no cross-index listing. The
+single-index recipe picker also keeps `view: "list"`. Both views share
+the canonical service owner and bounded Store enumeration.
 
 ## Native verification
 

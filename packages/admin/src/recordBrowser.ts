@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { RecordDetailsRequest, WorkbenchExportPage, WorkReadClass, WorkReadRef } from '../../contracts-gen/i3';
-import type { ReadWork } from '../../contracts-gen/workbench_reads';
+import type { ProjectWorkList, ProjectWorkOmission, ReadWork } from '../../contracts-gen/workbench_reads';
 import { callProject } from './api';
 import { body } from './operations';
 import { recordId } from './browserRoutes';
@@ -10,13 +10,18 @@ import { searchBody } from './SearchScreen';
 
 export const RECORD_CLASSES = [
   ['decision', 'Decision'], ['brief', 'Brief'], ['review_note', 'Review note'],
-  ['selected_evidence', 'Selected evidence'], ['saved_query', 'Saved query'],
+  ['selected_evidence', 'Selected evidence'], ['change_report', 'Change report'],
+  ['activity', 'Activity'], ['saved_query', 'Saved query'],
   ['reusable_read_plan', 'Reusable read plan'],
 ] as const satisfies readonly (readonly [WorkReadClass, string])[];
 export type KnownSpace = Exclude<ProjectSpace, { state: 'not_found' }>;
 export type RecordAddress = { indexId: string; ref: WorkReadRef };
-export type RecordSummary = RecordAddress & { title: string; owner?: string; status: 'found' | 'expired' | 'not_found';
-  location?: string; citations: string[]; retained: WorkbenchExportPage };
+export type RecordDisplay = RecordAddress & { title: string; owner?: string; status: 'found' | 'expired' | 'not_found';
+  location?: string; citations: string[] };
+export type RecordSummary = RecordDisplay & { retained: WorkbenchExportPage };
+type ListedRecord = { kind: 'record'; record: RecordDisplay } | { kind: 'omission'; reason: ProjectWorkOmission };
+type RecordFilters = Pick<ProjectWorkList, 'classes' | 'retention'>;
+export type RecordBrowsePage = { rows: ListedRecord[]; next: string | null; retained: WorkbenchExportPage };
 
 export function recordAddress(value: unknown, project: KnownSpace): RecordAddress | undefined {
   const address = fields(value), ref = fields(address.ref), indexId = string(address.indexId);
@@ -60,6 +65,14 @@ export async function readRecordSummary(project: KnownSpace, address: RecordAddr
   const record = fields(page.record), status = page.status;
   if (status !== 'found' && status !== 'expired' && status !== 'not_found') throw Error('The service returned an invalid record status.');
   if (record.full_text != null || (status !== 'found' && page.record !== null)) throw Error('The service returned unexpected record contents.');
+  return {
+    ...recordDisplay(address, record, project, status, string(record.decision_owner)),
+    retained: { request: { selection, method }, response: reply }
+  };
+}
+
+function recordDisplay(address: RecordAddress, record: Record<string, unknown>, project: KnownSpace,
+  status: RecordDisplay['status'], owner: string): RecordDisplay {
   const citationLocators = array(record.citations).flatMap(rawCitation => {
     const citation = fields(fields(rawCitation).reference);
     const where = locator(citation.locator, project);
@@ -67,9 +80,43 @@ export async function readRecordSummary(project: KnownSpace, address: RecordAddr
     return recordId(citation.id) && /^[a-z_]+$/.test(kind)
       ? [kind.replaceAll('_', ' ') + ' · ' + citation.id + (where ? ' · ' + where : '')] : [];
   });
-  return { ...address, status, title: string(record.title) || RECORD_CLASSES.find(([key]) => key === ref.class)![1],
-    owner: string(record.decision_owner) || undefined, location: locator(record.locator, project), citations: citationLocators,
-    retained: { request: { selection, method }, response: reply } };
+  return { ...address, status, title: string(record.title) || RECORD_CLASSES.find(([key]) => key === address.ref.class)![1],
+    owner: owner || undefined, location: locator(record.locator, project), citations: citationLocators };
+}
+
+export async function browseRecords(project: KnownSpace, filters: RecordFilters, cursor?: string): Promise<RecordBrowsePage> {
+  const indexes = project.members.filter(member => member.roots.length).map(member => member.id);
+  const selection = projectSelection(project, indexes);
+  const input: ProjectWorkList = { view: 'project_list', project_id: project.id, ...filters, cursor };
+  const method = body.searchCall('read_work', input, 'full');
+  const request = { selection, method };
+  const reply = browserResult(await callProject(project.id, 'search.call', request));
+  const packet = searchBody(reply), page = fields(packet.result);
+  if (fields(fields(reply).result).isError === true || packet.schema !== 'airk.workbench.read-work-list/2') {
+    throw Error('The service refused this saved-record list.');
+  }
+  if (page.reason === 'cursor_expired') throw Error('This continuation expired. Reload the first page.');
+  if (page.reason === 'byte_limit') throw Error('A saved record exceeds the response size limit.');
+  if (page.project_id !== project.id || page.disclosure !== 'titles_only' || !Array.isArray(page.records)
+      || page.records.length > 50 || (page.next_cursor !== null && (typeof page.next_cursor !== 'string'
+        || !page.next_cursor || page.next_cursor.length > 4096 || page.next_cursor === cursor))) {
+    throw Error('The service returned an invalid saved-record list.');
+  }
+
+  const rows = page.records.map((raw): ListedRecord => {
+    const item = fields(raw);
+    if (item.status === 'omitted' && Object.keys(item).length === 2
+        && (item.reason === 'outside_scope' || item.reason === 'scope_unverifiable')) {
+      return { kind: 'omission', reason: item.reason };
+    }
+    const address = recordAddress({ indexId: item.index_id, ref: item.ref }, project);
+    const record = fields(item.record);
+    if (item.status !== 'found' || !address || !string(record.title) || record.full_text !== null) {
+      throw Error('The service returned an invalid saved-record row.');
+    }
+    return { kind: 'record', record: recordDisplay(address, record, project, 'found', string(item.owner)) };
+  });
+  return { rows, next: page.next_cursor, retained: { request, response: reply } };
 }
 
 /** Only an explicit request for one selected record invokes this function. */
@@ -94,6 +141,7 @@ export async function readRecordDetails(project: KnownSpace, address: RecordAddr
   if (address.ref.class === 'saved_query' || address.ref.class === 'reusable_read_plan') {
     return JSON.stringify(saved.recipe, null, 2);
   }
+  if (address.ref.class === 'change_report' || address.ref.class === 'activity') return JSON.stringify(saved, null, 2);
   const prose = address.ref.class === 'selected_evidence' ? saved.excerpt : saved.text;
   if (prose === null || typeof prose === 'string') return prose;
   throw Error('The service returned invalid saved record text.');

@@ -4,20 +4,29 @@
 use airk_core::workbench_records::reads::ReadRefusal;
 use anyhow::{Result, anyhow};
 use ring::{
-    hmac,
+    aead, hmac,
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-pub(super) struct Codec(hmac::Key);
+pub(super) struct Codec {
+    signing: hmac::Key,
+    sealing: aead::LessSafeKey,
+}
 
 impl Codec {
     pub(super) fn new() -> Result<Self> {
-        let mut key = [0; 32];
+        let mut keys = [0; 64];
         SystemRandom::new()
-            .fill(&mut key)
+            .fill(&mut keys)
             .map_err(|_| anyhow!("Workbench cursor random source unavailable"))?;
-        Ok(Self(hmac::Key::new(hmac::HMAC_SHA256, &key)))
+        let (signing, sealing) = keys.split_at(32);
+        let sealing = aead::UnboundKey::new(&aead::AES_256_GCM, sealing)
+            .map_err(|_| anyhow!("Workbench cursor sealing key unavailable"))?;
+        Ok(Self {
+            signing: hmac::Key::new(hmac::HMAC_SHA256, signing),
+            sealing: aead::LessSafeKey::new(sealing),
+        })
     }
 
     pub(super) fn seal(
@@ -31,7 +40,7 @@ impl Codec {
         Ok(format!(
             "{}.{}",
             hex(&value),
-            hex(hmac::sign(&self.0, &mac).as_ref())
+            hex(hmac::sign(&self.signing, &mac).as_ref())
         ))
     }
 
@@ -47,8 +56,51 @@ impl Codec {
         let input = self
             .sign_input(domain, binding, &position)
             .map_err(|_| ReadRefusal::CursorExpired)?;
-        hmac::verify(&self.0, &input, &signature).map_err(|_| ReadRefusal::CursorExpired)?;
+        hmac::verify(&self.signing, &input, &signature).map_err(|_| ReadRefusal::CursorExpired)?;
         serde_json::from_slice(&position).map_err(|_| ReadRefusal::CursorExpired)
+    }
+
+    /// Project list positions can name withheld rows. Authenticate the live
+    /// binding as associated data and encrypt the position itself.
+    pub(super) fn seal_private(
+        &self,
+        domain: &[u8],
+        binding: &impl Serialize,
+        position: &impl Serialize,
+    ) -> Result<String> {
+        let mut value = serde_json::to_vec(position)?;
+        let mut nonce = [0; aead::NONCE_LEN];
+        SystemRandom::new()
+            .fill(&mut nonce)
+            .map_err(|_| anyhow!("Workbench cursor nonce unavailable"))?;
+        let context = self.sign_input(domain, binding, &[])?;
+        self.sealing
+            .seal_in_place_append_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(context),
+                &mut value,
+            )
+            .map_err(|_| anyhow!("Workbench cursor could not be sealed"))?;
+        Ok(format!("{}.{}", hex(&nonce), hex(&value)))
+    }
+
+    pub(super) fn open_private<P: DeserializeOwned>(
+        &self,
+        domain: &[u8],
+        binding: &impl Serialize,
+        token: &str,
+    ) -> Result<P, ReadRefusal> {
+        let expired = ReadRefusal::CursorExpired;
+        let (nonce, value) = token.split_once('.').ok_or(expired)?;
+        let nonce = unhex(nonce).ok_or(expired)?;
+        let nonce = aead::Nonce::try_assume_unique_for_key(&nonce).map_err(|_| expired)?;
+        let mut value = unhex(value).ok_or(expired)?;
+        let context = self.sign_input(domain, binding, &[]).map_err(|_| expired)?;
+        let position = self
+            .sealing
+            .open_in_place(nonce, aead::Aad::from(context), &mut value)
+            .map_err(|_| expired)?;
+        serde_json::from_slice(position).map_err(|_| expired)
     }
 
     fn sign_input(

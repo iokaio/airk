@@ -308,6 +308,14 @@ impl From<RecordReadClass> for WorkReadClass {
 
 #[derive(clap::Args)]
 pub(crate) struct RecordListInput {
+    #[command(flatten)]
+    pub options: RecordListOptions,
+    #[command(flatten)]
+    pub scope: ReadScope,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct RecordListOptions {
     /// Restrict results to these record classes (repeatable).
     #[arg(long = "class", value_enum)]
     pub classes: Vec<RecordReadClass>,
@@ -323,8 +331,25 @@ pub(crate) struct RecordListInput {
     /// Continue a list page with the same native selection and filters.
     #[arg(long)]
     pub cursor: Option<String>,
-    #[command(flatten)]
-    pub scope: ReadScope,
+}
+
+impl RecordListOptions {
+    pub(crate) fn request(
+        self,
+        project_id: airk_core::index_catalog::QueryProjectId,
+    ) -> airk_core::workbench_records::reads::ProjectWorkList {
+        use airk_core::workbench_records::reads::{ProjectWorkList, ProjectWorkListView};
+        ProjectWorkList {
+            view: ProjectWorkListView::ProjectList,
+            project_id,
+            classes: (!self.classes.is_empty())
+                .then(|| self.classes.into_iter().map(Into::into).collect()),
+            retention: self.retention.map(Into::into),
+            limit: self.limit,
+            max_bytes: self.max_bytes,
+            cursor: self.cursor,
+        }
+    }
 }
 
 #[derive(clap::ValueEnum, Clone, Copy)]

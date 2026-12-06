@@ -968,7 +968,7 @@ fn canonical_control(
             }
             ControlMethod::ToolsCatalog { detail } => {
                 let mut catalog = airk_mcp::unified::tools();
-                catalog.extend(airk_mcp::workbench_reads::tools());
+                catalog.extend(airk_mcp::workbench_reads::owner_tools());
                 airk_frontend::tool_catalog::response_from(&detail, catalog)?
             }
             ControlMethod::ClientRequestPrepare {

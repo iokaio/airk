@@ -5988,6 +5988,101 @@ The audit found no owned writers or I4 scratch residue and verified
 both batches. C: ended with 1,322,962,751,488 bytes free and D: with
 1,954,157,449,216. The coordinator owns the focused security recheck.
 
+### 6 December 2026 · Decision 82 cross-index record browsing contract
+
+The coordinator approved the browse design proposed in Orca
+`msg_f9c0bc41f795` and recorded its wire decision in
+`msg_b450a1a8ffcc`. The private CLI, console and I2 owner channel and the
+titles-only I3 project browser use the canonical `read_work`
+`project_list` view with `airk.workbench.read-work-list/2`. The service
+pages by index and record ID, rechecks live Project scope, and carries
+a typed anonymous marker for a withheld row. The cursor authenticates
+selection, selectors, disclosure and position. It encrypts the storage
+keys because a withheld row may be a page boundary. MCP 1.9 retains
+single-index list /1 under the existing disclosure policy. The
+[records read contract](../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+records the fields and bounds. Portable transfer has its own Decision
+82 work item.
+
+Orca created `prep/record-browse` from `tylerje/wb-integ` at
+`50cb6ef9e449afe0078085a91b7a3542482b810f`. The Windows shell, token
+owner and active desktop matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The checkout audit
+verified 5,998 entries. AIRK MCP navigation was unavailable. The
+installed AIRK and paid calls are outside this assignment.
+
+Windows validation uses Rust 1.100.1, Nextest 0.9.148, pinned Node
+24.15.0 and Edge 158.0.4370.61. The reviewed warnings-denied Clippy run
+passed in 136.825 seconds on `airk-core`, `airk-store`, `airk-service`,
+`airkctl` and `airk-cli`, with all targets, locked offline inputs and
+`airk-cli/test-i4-fixture`. The first compile identified redundant
+`Copy` clones and stopped. The native schema emitter passed its one
+selected case with 10 filtered. Native Help and its pilot emitter each
+passed one case with 208 filtered. The pilot fixture reproduced its
+existing bytes. The shared Help manifest, generated TypeScript and
+sealed Admin assets were rebuilt. Admin asset drift and extension
+compilation passed. The extension compiler reported the shared
+stylesheet's top-level `@import` warning.
+
+The full serialized Admin Edge suite passed 292 cases and skipped two
+opt-in native-capture cases in 81.893 seconds. The shared Workbench
+suite passed 252 cases and skipped one opt-in live Help case in 50.465
+seconds. Three focused browser runs identified fixture expectations for
+the member roster, DevTools declarations and the recent-list selector.
+The corrected focused case passed. The browser audit found zero active
+members and zero profiles in 39 job receipts. Python Help coverage
+passed six cases. Static Help passed 11 with two skips. Repository
+checks passed for 5,176 public files, including TypeScript drift,
+AGENTS/CLAUDE equality and 367 Workbench Help mappings.
+
+The isolated Cargo target is `record-browse/target`, with incremental
+on and three compiler jobs. Each validation batch reserved 35 GiB
+above the 150 GiB C: floor. Launch receipts record free bytes and
+visible compiler processes. Other seats' reservation amounts were
+unavailable in this shell. The target and approved scratch remained on
+C:. The first two Cargo cleanups removed 1,145,244,489 and 5,253,286,539
+logical bytes of incremental state. The initial Nextest batch
+(`ce8d7a8a-9c8b-4ed5-b2c6-b778b2c1aa08`) selected 99 cases, passed 93,
+and filtered 2,363. Six integration cases failed before the product
+read because Windows Temp granted foreign mutation. Its incremental
+cleanup removed 4,573,528,104 logical bytes. The six-case recovery uses
+the verified `record-browse-source-scratch/native` sibling under the
+same human. The parent has the fixture's permitted owner, SYSTEM and
+Administrators grants. The task made no access-policy changes. Exact
+commands, timings and ownership evidence remain in
+`temp/record-browse-receipts/` and `target/cargo-timings/`.
+
+The checked-sibling batch `ea994e33-3685-4806-8d4b-aa67e820f8f6`
+passed five of six and exposed the framed I2 single-index gate on the
+new view. The I2 correction limits cross-index admission to
+`project_list`. Its focused unit case passed with 406 filtered, and
+warnings-denied CLI Clippy passed. Batch
+`dd419f23-827f-419c-860b-8aca137575b6` passed the original record
+commands and found the partial-scope Corpus Status refusal when the
+physical console opened. The console now verifies its live grant
+through the catalog and leaves publication coverage unverified.
+The partial-status regression passed with 407 filtered, including
+the revoked-grant case. Warnings-denied CLI Clippy passed on that
+correction in 13.784 seconds.
+
+The final native test `4ad9c948-6c65-44f7-ae3e-d28a2cac86a7` passed
+its one selected case in 15.236 seconds with 2,463 filtered. It compares
+the complete owner result through the one-shot CLI, framed I2 and
+the Win32 console. It checks the complete titles-only I3 result
+against independent fixture values. The case covers duplicate record
+IDs on different indexes, filter-independent anonymous omissions,
+changed filter, scope and live revision cursor refusals, and the MCP
+boundary. Together the runs settled all 99 originally selected cases
+and the two added admission regressions. This evidence is from
+disposable Windows fixtures.
+
+The last two corrective builds removed 2,608,511,645 and 2,302,297,803
+logical bytes of incremental output. The final audit verified 13,778
+target entries, removed the empty fixture scratch and measured
+1,330,989,162,496 C: free bytes. The next action is Copilot security
+review of list admission, cursor privacy, browser disclosure and
+console grant revalidation.
+
 ## 6 December 2026 · Stale airk-core tests on the integration head
 
 Three `airk-core` unit tests failed on the landed integration head

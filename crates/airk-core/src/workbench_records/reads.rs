@@ -690,12 +690,14 @@ pub fn schema_document() -> serde_json::Value {
     generator.subschema_for::<ReadWorkResult>();
     generator.subschema_for::<ReadWorkRequest>();
     generator.subschema_for::<ReadWorkResponse>();
+    generator.subschema_for::<NativeReadWorkRequest>();
+    generator.subschema_for::<NativeReadWorkResponse>();
     generator.subschema_for::<super::RecipeMutation>();
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AIRK Workbench read contract draft",
         "workbench_reads_contract": 1,
-        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult", "ReadWorkRequest", "ReadWorkResponse", "WorkList", "WorkListResult", "RecipeMutation"],
+        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult", "ReadWorkRequest", "ReadWorkResponse", "WorkList", "WorkListResult", "ProjectWorkList", "ProjectWorkListResult", "NativeReadWorkRequest", "NativeReadWorkResponse", "RecipeMutation"],
         "$defs": generator.definitions(),
     })
 }

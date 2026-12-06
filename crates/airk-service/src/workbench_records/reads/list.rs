@@ -1,28 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Canonical scoped record list and authenticated keyset continuation.
+//! Canonical scoped record list and keyset continuation.
 
 use super::{Scope, cursor::Codec};
-use airk_core::workbench_records::{RecordBody, RecordReference, WorkbenchId, reads::*};
-use airk_store::service::workbench_records::{ReadSnapshot, RecordScope};
+use airk_core::{
+    index_catalog::IndexId,
+    workbench_records::{RecordBody, RecordReference, WorkRecord, WorkbenchId, reads::*},
+};
+use airk_store::service::workbench_records::ReadSnapshot;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
-const CURSOR: &[u8] = b"airk/read-work-list/1";
+const INDEX_CURSOR: &[u8] = b"airk/read-work-list/1";
+const PROJECT_CURSOR: &[u8] = b"airk/read-work-list/2";
+
+pub(crate) type ListMembers = BTreeMap<IndexId, WorkListProject>;
+
+#[derive(Clone, Copy)]
+pub(super) enum View {
+    Index,
+    Project,
+}
+
+impl View {
+    fn refusal(self, reason: ReadRefusal) -> Result<Value> {
+        Ok(match self {
+            Self::Index => serde_json::to_value(WorkListResult::refused(reason))?,
+            Self::Project => serde_json::to_value(ProjectWorkListResult::refused(reason))?,
+        })
+    }
+}
 
 #[derive(Serialize)]
 struct Binding<'a> {
     scope: CursorScope,
-    project: &'a WorkListProject,
+    members: &'a ListMembers,
     access: WorkAccess,
 }
+
+type RecordKey = (IndexId, WorkbenchId);
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Position {
     cutoff_ms: u64,
-    through: WorkbenchId,
-    examined: Option<WorkbenchId>,
+    through: RecordKey,
+    examined: Option<RecordKey>,
 }
 
 pub(super) fn query(
@@ -31,38 +55,62 @@ pub(super) fn query(
     scope: &Scope,
     access: WorkAccess,
     request: &WorkList,
+    view: View,
     live: &impl Fn() -> Result<()>,
-) -> Result<WorkListResult> {
+) -> Result<Value> {
     let bounds = request.validate()?;
-    let project = scope
+    let members = scope
         .list_project
         .as_ref()
         .context("Workbench Project was not admitted")?;
     ensure!(
-        project.project_id == request.project_id,
+        !members.is_empty()
+            && members
+                .values()
+                .all(|member| member.project_id == request.project_id),
         "Workbench Project changed"
+    );
+    ensure!(
+        matches!(view, View::Project) || members.len() == 1,
+        "Expected a single record index"
     );
     let binding = Binding {
         scope: scope.bind_cursor(request.selector_fingerprint()?),
-        project,
+        members,
         access,
     };
-    let admitted = RecordScope::new(scope.index, scope.roots.iter().copied());
-    let mut page = WorkListPage {
-        project_id: request.project_id,
-        index_id: scope.index,
-        disclosure: access.level(),
-        records: Vec::new(),
-        next_cursor: None,
+    let mut page = match view {
+        View::Index => Page::Index(WorkListPage {
+            project_id: request.project_id,
+            index_id: scope.index,
+            disclosure: access.level(),
+            records: Vec::new(),
+            next_cursor: None,
+        }),
+        View::Project => Page::Project(ProjectWorkListPage {
+            project_id: request.project_id,
+            disclosure: access.level(),
+            records: Vec::new(),
+            next_cursor: None,
+        }),
     };
+    let indexes: Vec<_> = members.keys().copied().collect();
     let mut position = match &request.cursor {
-        Some(token) => match codec.open::<Position>(CURSOR, &binding, token) {
-            Ok(position) if position.examined.is_some_and(|id| id < position.through) => position,
-            _ => return Ok(WorkListResult::refused(ReadRefusal::CursorExpired)),
-        },
+        Some(token) => {
+            let opened = match view {
+                View::Index => codec.open::<Position>(INDEX_CURSOR, &binding, token),
+                View::Project => codec.open_private::<Position>(PROJECT_CURSOR, &binding, token),
+            };
+            match opened {
+                Ok(position) if position.examined.is_some_and(|key| key < position.through) => {
+                    position
+                }
+                _ => return view.refusal(ReadRefusal::CursorExpired),
+            }
+        }
         None => {
-            let Some(through) = snapshot.record_list_head(&admitted)? else {
-                return Ok(WorkListResult::page(page));
+            let Some(through) = snapshot.record_list_head(&indexes)? else {
+                return page.finish();
             };
             Position {
                 cutoff_ms: snapshot.now_ms,
@@ -71,123 +119,198 @@ pub(super) fn query(
             }
         }
     };
-    let roots: Vec<_> = scope.roots.iter().copied().collect();
-    let disclosure = WorkDisclosure {
-        index: scope.index,
-        roots: &roots,
-        access: Some(access),
-    };
     let cursor_after = |position: &Position| {
         position
             .examined
-            .filter(|id| *id < position.through)
-            .map(|_| codec.seal(CURSOR, &binding, position))
+            .filter(|key| *key < position.through)
+            .map(|_| match view {
+                View::Index => codec.seal(INDEX_CURSOR, &binding, position),
+                View::Project => codec.seal_private(PROJECT_CURSOR, &binding, position),
+            })
             .transpose()
     };
     let mut stopped = false;
     let mut refusal = None;
     let count =
-        snapshot.scan_record_list(&admitted, position.examined, position.through, |row| {
+        snapshot.scan_record_list(&indexes, position.examined, position.through, |row| {
             live()?;
             let next = Position {
-                examined: Some(row.id),
+                examined: Some((row.index_id, row.id)),
                 ..position
             };
-            let project_record = WorkReadClass::of(row.body.class()).filter(|class| {
-                request
-                    .classes
-                    .as_ref()
-                    .is_none_or(|classes| classes.contains(class))
-                    && request
-                        .retention
-                        .is_none_or(|mode| mode == row.retention.mode)
-                    && row.saved_at_ms < position.cutoff_ms
-                    && !row.retention.expired_at(snapshot.now_ms)
-                    && project.includes(&row)
-            });
-            let Some(class) = project_record else {
+            let Some(class) = WorkReadClass::of(row.body.class()).filter(|_| {
+                row.saved_at_ms < position.cutoff_ms && !row.retention.expired_at(snapshot.now_ms)
+            }) else {
                 position = next;
                 return Ok(true);
             };
-            let reference = WorkReadRef { class, id: row.id };
-            let detail = ReadWork {
-                reference,
-                view: None,
-                limit: None,
-                max_bytes: None,
-                cursor: None,
+            let qualifies = |row: &WorkRecord| match view {
+                View::Index => members[&row.index_id]
+                    .includes(row)
+                    .then_some(())
+                    .ok_or(ProjectWorkOmission::OutsideScope),
+                View::Project => {
+                    check_project_list_row(row, members[&row.index_id].whole_index, |locator| {
+                        members
+                            .get(&locator.index_id)
+                            .is_some_and(|member| member.includes_locator(locator))
+                    })
+                }
             };
-            let (_, record) = project_saved_work(&detail, &disclosure, Some(&row), snapshot.now_ms);
-            let Some(mut record) = record else {
-                position = next;
-                return Ok(true);
+            let item = match qualifies(&row) {
+                Err(reason) if matches!(view, View::Project) => Err(reason),
+                Err(_) => {
+                    position = next;
+                    return Ok(true);
+                }
+                Ok(()) => {
+                    if !request
+                        .classes
+                        .as_ref()
+                        .is_none_or(|classes| classes.contains(&class))
+                        || !request
+                            .retention
+                            .is_none_or(|mode| mode == row.retention.mode)
+                    {
+                        position = next;
+                        return Ok(true);
+                    }
+                    let mut record = project_admitted_work(&row, access);
+                    if !members[&row.index_id].whole_index {
+                        filter_references(
+                            snapshot,
+                            row.index_id,
+                            &mut record,
+                            |target| qualifies(target).is_ok(),
+                            live,
+                        )?;
+                    }
+                    let owner = match &row.body {
+                        RecordBody::Decision { decided_by, .. } => Some(decided_by.clone()),
+                        RecordBody::ReviewNote { author, .. } => Some(author.clone()),
+                        _ => None,
+                    };
+                    Ok(WorkListItem {
+                        reference: WorkReadRef { class, id: row.id },
+                        status: ListedStatus::Found,
+                        owner,
+                        record,
+                    })
+                }
             };
-            if !project.whole_index {
-                filter_references(snapshot, &admitted, project, &mut record, live)?;
-            }
-            let owner = match &row.body {
-                RecordBody::Decision { decided_by, .. } => Some(decided_by.clone()),
-                RecordBody::ReviewNote { author, .. } => Some(author.clone()),
-                _ => None,
-            };
-            page.records.push(WorkListItem {
-                reference,
-                status: ListedStatus::Found,
-                owner,
-                record,
-            });
-            page.next_cursor = cursor_after(&next)?;
-            let bytes = page_size(&page)?;
+            page.push(row.index_id, item);
+            page.set_cursor(cursor_after(&next)?);
+            let bytes = page.size()?;
             if bytes > bounds.max_bytes {
-                if page.records.len() == 1 {
+                if page.len() == 1 {
                     refusal = Some(ReadRefusal::ByteLimit {
                         required_bytes: Some(bytes),
                     });
                 }
-                page.records.pop();
+                page.pop();
                 stopped = true;
                 return Ok(false);
             }
             position = next;
-            stopped = page.records.len() == usize::from(bounds.limit);
+            stopped = page.len() == usize::from(bounds.limit);
             Ok(!stopped)
         })?;
     if let Some(reason) = refusal {
-        return Ok(WorkListResult::refused(reason));
+        return view.refusal(reason);
     }
-    page.next_cursor = if stopped || count == ReadSnapshot::RECORD_SCAN_LIMIT {
+    let next_cursor = if stopped || count == ReadSnapshot::RECORD_SCAN_LIMIT {
         cursor_after(&position)?
     } else {
         None
     };
-    let required_bytes = page_size(&page)?;
+    page.set_cursor(next_cursor);
+    let required_bytes = page.size()?;
     if required_bytes > bounds.max_bytes {
-        return Ok(WorkListResult::refused(ReadRefusal::ByteLimit {
+        return view.refusal(ReadRefusal::ByteLimit {
             required_bytes: Some(required_bytes),
-        }));
+        });
     }
-    Ok(WorkListResult::page(page))
+    page.finish()
 }
 
-fn page_size(page: &WorkListPage) -> Result<u32> {
-    #[derive(Serialize)]
-    struct Envelope<'a> {
-        schema: &'static str,
-        result: &'a WorkListPage,
+enum Page {
+    Index(WorkListPage),
+    Project(ProjectWorkListPage),
+}
+
+impl Page {
+    fn push(&mut self, index_id: IndexId, item: Result<WorkListItem, ProjectWorkOmission>) {
+        match self {
+            Self::Index(page) => page.records.extend(item),
+            Self::Project(page) => page.records.push(match item {
+                Ok(found) => ProjectWorkListItem::Found {
+                    index_id,
+                    reference: found.reference,
+                    owner: found.owner,
+                    record: Box::new(found.record),
+                },
+                Err(reason) => ProjectWorkListItem::Omitted { reason },
+            }),
+        }
     }
-    Ok(serde_json::to_vec(&Envelope {
-        schema: READ_WORK_LIST_SCHEMA,
-        result: page,
-    })?
-    .len()
-    .try_into()?)
+
+    fn pop(&mut self) {
+        match self {
+            Self::Index(page) => {
+                page.records.pop();
+            }
+            Self::Project(page) => {
+                page.records.pop();
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Index(page) => page.records.len(),
+            Self::Project(page) => page.records.len(),
+        }
+    }
+
+    fn set_cursor(&mut self, next_cursor: Option<String>) {
+        match self {
+            Self::Index(page) => page.next_cursor = next_cursor,
+            Self::Project(page) => page.next_cursor = next_cursor,
+        }
+    }
+
+    fn finish(self) -> Result<Value> {
+        Ok(match self {
+            Self::Index(page) => serde_json::to_value(WorkListResult::page(page))?,
+            Self::Project(page) => serde_json::to_value(ProjectWorkListResult::page(page))?,
+        })
+    }
+
+    fn size(&self) -> Result<u32> {
+        #[derive(Serialize)]
+        struct Envelope<'a, T> {
+            schema: &'static str,
+            result: &'a T,
+        }
+        let bytes = match self {
+            Self::Index(page) => serde_json::to_vec(&Envelope {
+                schema: READ_WORK_LIST_SCHEMA,
+                result: page,
+            })?,
+            Self::Project(page) => serde_json::to_vec(&Envelope {
+                schema: PROJECT_WORK_LIST_SCHEMA,
+                result: page,
+            })?,
+        };
+        Ok(bytes.len().try_into()?)
+    }
 }
 
 fn filter_references(
     snapshot: &ReadSnapshot<'_>,
-    scope: &RecordScope,
-    project: &WorkListProject,
+    index: IndexId,
     record: &mut SavedWorkRecord,
+    qualifies: impl Fn(&WorkRecord) -> bool,
     live: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let mut admission = BTreeMap::new();
@@ -200,11 +323,11 @@ fn filter_references(
         {
             entry.insert(
                 snapshot
-                    .retained_record(scope, reference.id)?
+                    .retained_list_record(index, reference.id)?
                     .is_some_and(|target| {
                         target.body.class() == reference.class
                             && !target.retention.expired_at(snapshot.now_ms)
-                            && project.includes(&target)
+                            && qualifies(&target)
                     }),
             );
         }

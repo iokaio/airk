@@ -6,9 +6,10 @@ use airk_core::workbench_records::{
     ActivityState, Authority, Disposition, ExcerptState, RecordClass, RecordReference,
     ReportStatement, RetentionMode, SourceLocator, StatementBasis,
     reads::{
-        CitationRelation, ListedStatus, ReadRefusal, ReadWorkOutcome, ReadWorkResponse,
+        CitationRelation, ProjectWorkListItem, ProjectWorkListOutcome, ProjectWorkListPage,
+        ProjectWorkListResult, ProjectWorkOmission, ReadRefusal, ReadWorkOutcome, ReadWorkResponse,
         SavedWorkBody, SavedWorkRecord, SavedWorkText, WorkDisclosureLevel, WorkListOutcome,
-        WorkListPage, WorkPage, WorkStatus, WorkTraceStatus, WorkView,
+        WorkListPage, WorkPage, WorkReadRef, WorkStatus, WorkTraceStatus, WorkView,
     },
 };
 use std::{
@@ -29,6 +30,15 @@ pub(super) fn render(cx: &mut Context, result: &ReadWorkResponse) -> u8 {
         },
     };
     written(cx, result)
+}
+
+pub(super) fn render_project(cx: &mut Context, result: &ProjectWorkListResult) -> u8 {
+    let out = &mut cx.io.stdout;
+    let printed = match &result.result {
+        ProjectWorkListOutcome::Page(page) => render_project_list(out, page),
+        ProjectWorkListOutcome::Refused(refusal) => render_refusal(out, refusal),
+    };
+    written(cx, printed)
 }
 
 fn render_refusal(out: &mut dyn Write, refusal: &ReadRefusal) -> io::Result<()> {
@@ -58,19 +68,58 @@ fn render_list(out: &mut dyn Write, page: &WorkListPage) -> io::Result<()> {
         writeln!(out, "No saved records on this page.")?;
     }
     for item in &page.records {
-        let class = RecordClass::from(item.reference.class);
-        let status = match item.status {
-            ListedStatus::Found => "Found",
-        };
-        writeln!(out, "\n{}", safe(&item.record.title, false))?;
-        writeln!(out, "Record: {} {}", class.code(), item.reference.id)?;
-        writeln!(out, "Status: {status}")?;
-        if let Some(owner) = &item.owner {
-            writeln!(out, "Owner: {}", safe(owner, false))?;
-        }
-        render_saved_record(out, &item.record)?;
+        render_list_record(out, item.reference, item.owner.as_deref(), &item.record)?;
     }
     render_continuation(out, page.next_cursor.as_deref())
+}
+
+fn render_project_list(out: &mut dyn Write, page: &ProjectWorkListPage) -> io::Result<()> {
+    writeln!(out, "Saved records for Project {}", page.project_id)?;
+    writeln!(out, "Disclosure: {}", disclosure_label(page.disclosure))?;
+    if page.records.is_empty() {
+        writeln!(out, "No saved records on this page.")?;
+    }
+    for item in &page.records {
+        match item {
+            ProjectWorkListItem::Found {
+                index_id,
+                reference,
+                owner,
+                record,
+            } => {
+                render_list_record(out, *reference, owner.as_deref(), record)?;
+                writeln!(out, "Index: {index_id}")?;
+            }
+            ProjectWorkListItem::Omitted { reason } => {
+                let message = match reason {
+                    ProjectWorkOmission::OutsideScope => {
+                        "A record is outside the current scope (outside_scope)."
+                    }
+                    ProjectWorkOmission::ScopeUnverifiable => {
+                        "A record has no location that verifies its scope (scope_unverifiable)."
+                    }
+                };
+                writeln!(out, "\n{message}")?;
+            }
+        }
+    }
+    render_continuation(out, page.next_cursor.as_deref())
+}
+
+fn render_list_record(
+    out: &mut dyn Write,
+    reference: WorkReadRef,
+    owner: Option<&str>,
+    record: &SavedWorkRecord,
+) -> io::Result<()> {
+    let class = RecordClass::from(reference.class);
+    writeln!(out, "\n{}", safe(&record.title, false))?;
+    writeln!(out, "Record: {} {}", class.code(), reference.id)?;
+    writeln!(out, "Status: Found")?;
+    if let Some(owner) = owner {
+        writeln!(out, "Owner: {}", safe(owner, false))?;
+    }
+    render_saved_record(out, record)
 }
 
 fn render_page(out: &mut dyn Write, page: &WorkPage) -> io::Result<()> {

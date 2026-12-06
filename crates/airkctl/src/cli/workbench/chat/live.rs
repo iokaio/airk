@@ -45,7 +45,7 @@ use airk_core::{
     },
     workbench_records::{
         SnapshotStatus,
-        reads::{READ_WORK_TOOL, WorkList, WorkListView},
+        reads::READ_WORK_TOOL,
     },
     workbench_scoring::{
         ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
@@ -94,7 +94,7 @@ const COMMANDS: &str = concat!(
     "/subagents          Show current children and their status\n",
     "/subagents on|off   Set child admission on a draft\n",
     "/stop [child-id]    Stop an active turn or child\n",
-    "/records [cursor]   Browse saved Workbench records\n",
+    "/records [--class CLASS] [--retention MODE] [--cursor TOKEN]   Browse saved records\n",
     "/record <class> <id>  Reopen a saved record\n",
     "/turn-activity [cursor]   Read the current turn's recorded outline and agent reply\n",
     "/trail [session|current] [cursor]  Reopen recorded activity\n",
@@ -1338,19 +1338,26 @@ impl Chat {
         }
     }
 
-    fn read_records(&self, cx: &mut Context, cursor: &str) -> Result<(), ErrorLine> {
+    fn read_records(&self, cx: &mut Context, input: &str) -> Result<(), ErrorLine> {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        #[command(name = "/records", no_binary_name = true, disable_help_flag = true)]
+        struct List {
+            #[command(flatten)]
+            options: crate::workbench::RecordListOptions,
+        }
+
+        let arguments: Vec<_> = input.split_whitespace().collect();
+        let parsed = match arguments.as_slice() {
+            [cursor] if !cursor.starts_with('-') => List::try_parse_from(["--cursor", *cursor]),
+            _ => List::try_parse_from(arguments),
+        }
+        .map_err(|error| owner_error("usage", &error.to_string()))?;
         self.read_args(
             cx,
             READ_WORK_TOOL,
-            native_arguments(WorkList {
-                view: WorkListView::List,
-                project_id: self.project.id,
-                classes: None,
-                retention: None,
-                limit: None,
-                max_bytes: None,
-                cursor: (!cursor.is_empty()).then(|| cursor.to_owned()),
-            })?,
+            native_arguments(parsed.options.request(self.project.id))?,
         )
     }
 

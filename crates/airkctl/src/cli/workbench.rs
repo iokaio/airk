@@ -14,8 +14,8 @@ use crate::{
 use airk_core::{
     service::{ControlMethod, ControlResponse, ToolSelection},
     workbench_records::reads::{
-        READ_WORK_TOOL, ReadRefusal, ReadWork, ReadWorkOutcome, ReadWorkResponse, WorkList,
-        WorkListOutcome, WorkListView, WorkReadClass, WorkReadRef, WorkView,
+        ProjectWorkListOutcome, ProjectWorkListResult, READ_WORK_TOOL, ReadRefusal, ReadWork,
+        ReadWorkOutcome, ReadWorkResponse, WorkListOutcome, WorkReadClass, WorkReadRef, WorkView,
     },
 };
 use serde::Deserialize;
@@ -218,6 +218,14 @@ fn index_control(
         method(index.backing.binding),
         Some(resolved.instance),
     )
+}
+
+pub(super) fn record_read_requires_single_index(
+    tool: &str,
+    arguments: &Map<String, Value>,
+) -> bool {
+    airk_core::tool_names::operation(tool) == READ_WORK_TOOL
+        && arguments.get("view").and_then(Value::as_str) != Some("project_list")
 }
 
 pub(super) fn single_index_required() -> ErrorLine {
@@ -642,9 +650,6 @@ fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) 
             Ok(resolved) => resolved,
             Err(error) => return fail(cx, &error),
         };
-        if resolved.indexes.len() != 1 {
-            return fail(cx, &single_index_required());
-        }
         Some(resolved)
     } else {
         None
@@ -664,16 +669,7 @@ fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) 
         (None, Some([project])) => *project,
         _ => return fail(cx, &super::scope_selection::catalog_scope_error()),
     };
-    let request = WorkList {
-        view: WorkListView::List,
-        project_id: project,
-        classes: (!input.classes.is_empty())
-            .then(|| input.classes.into_iter().map(WorkReadClass::from).collect()),
-        retention: input.retention.map(Into::into),
-        limit: input.limit,
-        max_bytes: input.max_bytes,
-        cursor: input.cursor,
-    };
+    let request = input.options.request(project);
     let arguments = match serde_json::to_value(request) {
         Ok(Value::Object(arguments)) => arguments,
         _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
@@ -807,7 +803,7 @@ pub(super) fn scoped_read(
                 Ok(resolved) => resolved,
                 Err(error) => return projection.fail(cx, error),
             };
-        if tool == READ_WORK_TOOL && resolved.indexes.len() != 1 {
+        if record_read_requires_single_index(tool, &arguments) && resolved.indexes.len() != 1 {
             return fail(cx, &single_index_required());
         }
         return super::scope_selection::catalog_read(cx, resolved, tool, arguments, projection);
@@ -867,11 +863,13 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         let _ = writeln!(cx.io.stderr, "{}", scoring_order_text(&observation));
     }
     let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
+    let project = ProjectWorkListResult::deserialize(body.as_ref()).ok();
     let printed = match cx.output {
         Output::Json => json_line(cx, &result),
-        Output::Text => match &work {
-            Some(work) => record_text::render(cx, work),
-            None => print_json(cx, &body),
+        Output::Text => match (&work, &project) {
+            (Some(work), _) => record_text::render(cx, work),
+            (_, Some(project)) => record_text::render_project(cx, project),
+            _ => print_json(cx, &body),
         },
     };
     if printed != ExitClass::Success.code() {
@@ -889,7 +887,10 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
             WorkListOutcome::Page(_) => None,
             WorkListOutcome::Refused(refusal) => Some(refusal),
         },
-        None => None,
+        None => project.and_then(|project| match project.result {
+            ProjectWorkListOutcome::Page(_) => None,
+            ProjectWorkListOutcome::Refused(refusal) => Some(refusal),
+        }),
     };
     if let Some(refusal) = refusal {
         let (code, message) = match refusal {

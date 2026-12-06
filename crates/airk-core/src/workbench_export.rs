@@ -422,7 +422,8 @@ fn rows(body: &Value, kind: ExportKind, page: usize) -> Result<Vec<ExportRow>> {
         ExportKind::Records => {
             ensure!(
                 body["schema"] == crate::workbench_records::reads::READ_WORK_SCHEMA
-                    || body["schema"] == crate::workbench_records::reads::READ_WORK_LIST_SCHEMA,
+                    || body["schema"] == crate::workbench_records::reads::READ_WORK_LIST_SCHEMA
+                    || body["schema"] == crate::workbench_records::reads::PROJECT_WORK_LIST_SCHEMA,
                 "record exports require a native read_work observation"
             );
             if let Some(record) = body

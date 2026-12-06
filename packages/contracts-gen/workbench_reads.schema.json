@@ -513,6 +513,26 @@
       ],
       "type": "object"
     },
+    "NativeReadWorkRequest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectWorkList"
+        },
+        {
+          "$ref": "#/$defs/ReadWorkRequest"
+        }
+      ]
+    },
+    "NativeReadWorkResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectWorkListResult"
+        },
+        {
+          "$ref": "#/$defs/ReadWorkResponse"
+        }
+      ]
+    },
     "Observation": {
       "oneOf": [
         {
@@ -837,6 +857,193 @@
         }
       },
       "type": "object"
+    },
+    "ProjectWorkList": {
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "items": {
+            "$ref": "#/$defs/WorkReadClass"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetentionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "view": {
+          "$ref": "#/$defs/ProjectWorkListView"
+        }
+      },
+      "required": [
+        "view",
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "ProjectWorkListItem": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index_id": {
+              "$ref": "#/$defs/IndexId"
+            },
+            "owner": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "record": {
+              "$ref": "#/$defs/SavedWorkRecord"
+            },
+            "ref": {
+              "$ref": "#/$defs/WorkReadRef"
+            },
+            "status": {
+              "const": "found",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "index_id",
+            "ref",
+            "owner",
+            "record"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "$ref": "#/$defs/ProjectWorkOmission"
+            },
+            "status": {
+              "const": "omitted",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ProjectWorkListOutcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProjectWorkListPage"
+        },
+        {
+          "$ref": "#/$defs/ReadRefusal"
+        }
+      ]
+    },
+    "ProjectWorkListPage": {
+      "additionalProperties": false,
+      "properties": {
+        "disclosure": {
+          "$ref": "#/$defs/WorkDisclosureLevel"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/ProjectWorkListItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "disclosure",
+        "records",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "ProjectWorkListResult": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/ProjectWorkListOutcome"
+        },
+        "schema": {
+          "$ref": "#/$defs/ProjectWorkListVersion"
+        }
+      },
+      "required": [
+        "schema",
+        "result"
+      ],
+      "type": "object"
+    },
+    "ProjectWorkListVersion": {
+      "enum": [
+        "airk.workbench.read-work-list/2"
+      ],
+      "type": "string"
+    },
+    "ProjectWorkListView": {
+      "description": "The project-wide view uses the same selectors as the original one-index read.",
+      "enum": [
+        "project_list"
+      ],
+      "type": "string"
+    },
+    "ProjectWorkOmission": {
+      "enum": [
+        "outside_scope",
+        "scope_unverifiable"
+      ],
+      "type": "string"
     },
     "ProjectedEvent": {
       "additionalProperties": false,
@@ -3076,6 +3283,10 @@
     "ReadWorkResponse",
     "WorkList",
     "WorkListResult",
+    "ProjectWorkList",
+    "ProjectWorkListResult",
+    "NativeReadWorkRequest",
+    "NativeReadWorkResponse",
     "RecipeMutation"
   ],
   "title": "AIRK Workbench read contract draft",

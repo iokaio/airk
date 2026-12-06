@@ -6,7 +6,7 @@ Open a project from the Admin picker. Its Workbench URL identifies the project a
 
 **Open citation** reads the indexed revision in the browser viewer. Context and Brief keep selected citations in the page. Add or pin an opened excerpt to bring it into Agent chat. The composer lets you inspect and edit the excerpt, remove it, restore it, or turn off the attachment. The base instruction and selected activity skill are visible and can be omitted independently. Preview shows what the registered helper prepared. Send submits the reviewed turn. If the agent requests permission, review the action and target, then choose one of the options the helper offers. Closing or reloading the tab disconnects the live view. Use Stop to stop the original turn.
 
-**Records** rechecks titles for up to 16 recently opened records in this browser. Expand a record to read its saved text. The bookmark carries the record ID. Until the service offers the project record list, a bookmark opens records already known to this browser. You can also look up a known ID from the Records screen.
+**Records** lists saved records across the project's admitted indexes. Filter by class or retention and use **Next page** to continue. A notice gives the reason for each withheld record. Expand an individual record to request its saved text. You can also reopen a recently opened record or look up a known ID.
 
 **Saved searches and plans** uses one selected index. Save a search with its
 filters or save the portable inputs from a reviewed guide. Export one saved

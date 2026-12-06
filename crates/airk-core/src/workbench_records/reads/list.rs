@@ -6,6 +6,7 @@ use crate::index_catalog::{QueryProjectId, ScopeAtom};
 use std::collections::BTreeSet;
 
 pub const READ_WORK_LIST_SCHEMA: &str = "airk.workbench.read-work-list/1";
+pub const PROJECT_WORK_LIST_SCHEMA: &str = "airk.workbench.read-work-list/2";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -19,6 +20,20 @@ pub enum ReadWorkRequest {
 pub enum ReadWorkResponse {
     List(WorkListResult),
     Record(ReadWorkResult),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NativeReadWorkRequest {
+    ProjectList(ProjectWorkList),
+    Legacy(ReadWorkRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum NativeReadWorkResponse {
+    ProjectList(ProjectWorkListResult),
+    Legacy(ReadWorkResponse),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -135,6 +150,131 @@ pub enum ListedStatus {
     Found,
 }
 
+/// The project-wide view uses the same selectors as the original one-index read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectWorkListView {
+    ProjectList,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectWorkList {
+    pub view: ProjectWorkListView,
+    #[schemars(with = "String")]
+    pub project_id: QueryProjectId,
+    pub classes: Option<Vec<WorkReadClass>>,
+    pub retention: Option<super::super::RetentionMode>,
+    pub limit: Option<u16>,
+    pub max_bytes: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+impl From<ProjectWorkList> for WorkList {
+    fn from(request: ProjectWorkList) -> Self {
+        Self {
+            view: WorkListView::List,
+            project_id: request.project_id,
+            classes: request.classes,
+            retention: request.retention,
+            limit: request.limit,
+            max_bytes: request.max_bytes,
+            cursor: request.cursor,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectWorkListResult {
+    schema: ProjectWorkListVersion,
+    pub result: ProjectWorkListOutcome,
+}
+
+impl ProjectWorkListResult {
+    pub fn page(page: ProjectWorkListPage) -> Self {
+        Self {
+            schema: ProjectWorkListVersion::V2,
+            result: ProjectWorkListOutcome::Page(page),
+        }
+    }
+
+    pub fn refused(refusal: ReadRefusal) -> Self {
+        Self {
+            schema: ProjectWorkListVersion::V2,
+            result: ProjectWorkListOutcome::Refused(refusal),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+enum ProjectWorkListVersion {
+    #[serde(rename = "airk.workbench.read-work-list/2")]
+    V2,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ProjectWorkListOutcome {
+    Page(ProjectWorkListPage),
+    Refused(ReadRefusal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectWorkListPage {
+    #[schemars(with = "String")]
+    pub project_id: QueryProjectId,
+    pub disclosure: WorkDisclosureLevel,
+    pub records: Vec<ProjectWorkListItem>,
+    #[serde(deserialize_with = "nullable")]
+    #[schemars(required, schema_with = "nullable_schema::<String>")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProjectWorkListItem {
+    Found {
+        index_id: IndexId,
+        #[serde(rename = "ref")]
+        reference: WorkReadRef,
+        #[serde(deserialize_with = "nullable")]
+        #[schemars(required, schema_with = "nullable_schema::<String>")]
+        owner: Option<String>,
+        record: Box<SavedWorkRecord>,
+    },
+    Omitted {
+        reason: ProjectWorkOmission,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectWorkOmission {
+    OutsideScope,
+    ScopeUnverifiable,
+}
+
+pub fn check_project_list_row(
+    row: &super::super::WorkRecord,
+    whole_index: bool,
+    mut includes: impl FnMut(&SourceLocator) -> bool,
+) -> Result<(), ProjectWorkOmission> {
+    let mut located = false;
+    for locator in projection::record_locators(&row.body) {
+        if !includes(locator) {
+            return Err(ProjectWorkOmission::OutsideScope);
+        }
+        located |= locator.index_id == row.index_id;
+    }
+    if whole_index || located {
+        Ok(())
+    } else {
+        Err(ProjectWorkOmission::ScopeUnverifiable)
+    }
+}
+
 /// The service constructs this from one live catalog observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct WorkListProject {
@@ -146,17 +286,15 @@ pub struct WorkListProject {
 
 impl WorkListProject {
     pub fn includes(&self, row: &super::super::WorkRecord) -> bool {
-        let mut qualified = false;
-        for locator in projection::record_locators(&row.body) {
-            if locator.index_id != row.index_id
-                || !self.atoms.iter().any(|atom| {
-                    atom.matches_canonical(locator.source_root_id, &locator.source_relative_path)
-                })
-            {
-                return false;
-            }
-            qualified = true;
-        }
-        self.whole_index || qualified
+        check_project_list_row(row, self.whole_index, |locator| {
+            locator.index_id == row.index_id && self.includes_locator(locator)
+        })
+        .is_ok()
+    }
+
+    pub fn includes_locator(&self, locator: &SourceLocator) -> bool {
+        self.atoms.iter().any(|atom| {
+            atom.matches_canonical(locator.source_root_id, &locator.source_relative_path)
+        })
     }
 }

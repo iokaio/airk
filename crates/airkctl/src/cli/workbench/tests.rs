@@ -143,6 +143,25 @@ fn workbench_project_requires_the_direct_owner_for_bearer_reads() {
 }
 
 #[test]
+fn only_project_record_browsing_uses_the_multi_index_read_scope() {
+    for (tool, view, single_index) in [
+        ("read_work", None, true),
+        ("read_work", Some("detail"), true),
+        ("read_work", Some("trace"), true),
+        ("read_work", Some("list"), true),
+        ("read_work", Some("project_list"), false),
+        ("trail_query", None, false),
+    ] {
+        let arguments = serde_json::json!({ "view": view });
+        assert_eq!(
+            super::record_read_requires_single_index(tool, arguments.as_object().unwrap()),
+            single_index,
+            "{tool} {view:?}"
+        );
+    }
+}
+
+#[test]
 fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
     let (exit, _, stderr) = invoke(
         &["search", "query", "--index", "fixture", "--output", "json"],

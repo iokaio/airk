@@ -1,28 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-//! A bounded ordered scan of native saved records.
+//! Bounded ordered enumeration of saved records in admitted storage indexes.
 
 use super::*;
+use airk_core::index_catalog::IndexId;
 
 impl ReadSnapshot<'_> {
     pub const RECORD_SCAN_LIMIT: usize = 256;
 
-    pub fn record_list_head(&self, scope: &RecordScope) -> Result<Option<WorkbenchId>> {
+    pub fn record_list_head(&self, indexes: &[IndexId]) -> Result<Option<(IndexId, WorkbenchId)>> {
         let Some(db) = self.db else { return Ok(None) };
-        let key = db.query_row(
-            "SELECT max(id) FROM wb_record WHERE index_id=?1",
-            [scope.index.to_string()],
-            |row| row.get::<_, Option<String>>(0),
-        )?;
-        Ok(key.map(|id| id.parse()).transpose()?)
+        let mut statement = db.prepare_cached("SELECT max(id) FROM wb_record WHERE index_id=?1")?;
+        for &index in indexes.iter().rev() {
+            let key =
+                statement.query_row([index.to_string()], |row| row.get::<_, Option<String>>(0))?;
+            if let Some(id) = key {
+                return Ok(Some((index, id.parse()?)));
+            }
+        }
+        Ok(None)
     }
 
-    /// Visits at most RECORD_SCAN_LIMIT rows and returns the count examined.
+    pub fn retained_list_record(
+        &self,
+        index: IndexId,
+        id: WorkbenchId,
+    ) -> Result<Option<WorkRecord>> {
+        self.db
+            .map_or(Ok(None), |db| rows::enumerated_record(db, index, id))
+    }
+
+    /// Visits at most RECORD_SCAN_LIMIT rows across the ordered index set.
     /// The read owner applies live expiry and scope before exposing a row.
     pub fn scan_record_list(
         &self,
-        scope: &RecordScope,
-        after: Option<WorkbenchId>,
-        through: WorkbenchId,
+        indexes: &[IndexId],
+        after: Option<(IndexId, WorkbenchId)>,
+        through: (IndexId, WorkbenchId),
         mut visit: impl FnMut(WorkRecord) -> Result<bool>,
     ) -> Result<usize> {
         let Some(db) = self.db else { return Ok(0) };
@@ -31,20 +44,32 @@ impl ReadSnapshot<'_> {
              WHERE index_id=?1 AND id>?2 AND id<=?3
              ORDER BY id LIMIT ?4",
         )?;
-        let mut selected = statement.query(params![
-            scope.index.to_string(),
-            after.map(|id| id.to_string()).unwrap_or_default(),
-            through.to_string(),
-            i64::try_from(Self::RECORD_SCAN_LIMIT)?,
-        ])?;
         let mut examined = 0;
-        while let Some(sql) = selected.next()? {
-            let id: String = sql.get(0)?;
-            let row = rows::enumerated_record(db, scope.index, id.parse()?)?
-                .ok_or_else(|| anyhow::anyhow!("Workbench list snapshot row missing"))?;
-            examined += 1;
-            if !visit(row)? {
-                break;
+        for &index in indexes {
+            if after.is_some_and(|(previous, _)| index < previous) || index > through.0 {
+                continue;
+            }
+            let lower = after
+                .filter(|(previous, _)| index == *previous)
+                .map(|(_, id)| id.to_string())
+                .unwrap_or_default();
+            // Stored IDs contain only lowercase hex digits.
+            let upper = if index == through.0 {
+                through.1.to_string()
+            } else {
+                "g".into()
+            };
+            let remaining = i64::try_from(Self::RECORD_SCAN_LIMIT - examined)?;
+            let mut selected =
+                statement.query(params![index.to_string(), lower, upper, remaining])?;
+            while let Some(sql) = selected.next()? {
+                let id: String = sql.get(0)?;
+                let row = rows::enumerated_record(db, index, id.parse()?)?
+                    .ok_or_else(|| anyhow::anyhow!("Workbench list snapshot row missing"))?;
+                examined += 1;
+                if !visit(row)? || examined == Self::RECORD_SCAN_LIMIT {
+                    return Ok(examined);
+                }
             }
         }
         Ok(examined)

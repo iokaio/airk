@@ -769,7 +769,7 @@ const page = (disclosure, body = prose) => ({
   },
 });
 
-test('direct project bookmarks show approved metadata and fetch one record only on explicit expansion', {
+test('project records browse both indexes and bookmarks fetch one record only on explicit expansion', {
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {
   const calls = [];
@@ -778,6 +778,18 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   const releaseFirstDetail = Promise.withResolvers();
   const staleText = 'The collapsed expansion returned this obsolete fixture text.';
   let moved = false, expectBookmarkSummary = false;
+  const firstListed = { status: 'found', index_id: indexes[0].id, ref: record, owner: 'Maya',
+    record: page('titles_only').result.record };
+  const secondListed = { status: 'found', index_id: indexes[1].id, ref: { class: 'brief', id: '78'.repeat(16) },
+    owner: null, record: { title: 'Second index brief', decision_owner: null, citations: [], locator: null, full_text: null } };
+  const withheld = { status: 'omitted', reason: 'outside_scope' };
+  const list = args => ({
+    schema: 'airk.workbench.read-work-list/2', result: {
+      project_id: project, disclosure: 'titles_only',
+      records: args.cursor ? [secondListed] : args.classes ? [withheld, secondListed] : [firstListed, withheld],
+      next_cursor: args.cursor || args.classes ? null : 'opaque-record-continuation',
+    },
+  });
   const session = '81'.repeat(16);
   const trail = (cursor = null) => ({ schema: 'airk.workbench.trail-query/1', result: {
     status: 'found', client_coverage: 'supported', recording: 'on', disclosed_capture: 'outline',
@@ -817,11 +829,12 @@ test('direct project bookmarks show approved metadata and fetch one record only 
     }
     if (operation === 'search.call') {
       const call = request.method.tools_call;
-      if (expectBookmarkSummary && call.tool === 'read_work') {
+      if (expectBookmarkSummary && call.tool === 'read_work' && call.arguments.view === 'detail') {
         expectBookmarkSummary = false;
         summary.resolve(observed);
       }
-      const packet = call.tool === 'trail_query' ? trail(call.arguments.cursor) : page('titles_only');
+      const packet = call.tool === 'trail_query' ? trail(call.arguments.cursor)
+        : call.arguments.view === 'project_list' ? list(call.arguments) : page('titles_only');
       return ok({ status: 'tool_result', result: { content: [{ type: 'text', text: JSON.stringify(packet) }],
         structuredContent: packet, isError: false } });
     }
@@ -859,7 +872,9 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   const click = label => browser.evaluate('[...document.querySelectorAll("button")].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ').click()');
   const scopedCall = '/admin/api/v1/spaces/' + project + '/call/';
   const details = () => calls.filter(call => call.operation === 'workbench.record.details');
-  const titles = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.tool === 'read_work');
+  const titles = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.arguments.view === 'detail');
+  const listings = () => calls.filter(call => call.operation === 'search.call' && call.request.method.tools_call.arguments.view === 'project_list');
+  const projectRows = 'document.querySelector("[aria-label=\\"Project record results\\"]")';
   const disclosure = 'document.querySelector(".wb-disclosure input")';
   const bodyText = 'document.querySelector(".wb-record-text")?.textContent';
   const space = async () => {
@@ -871,7 +886,7 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
   const bookmark = records + '/' + record.id;
   await go(bookmark);
-  await browser.observed('document.body.textContent.includes("Record list not available yet.")');
+  await browser.observed('document.body.textContent.includes("This bookmark has no record address")');
   assert.equal(await browser.evaluate('location.pathname'), bookmark);
   assert.equal(await browser.evaluate('document.querySelector(".wb-lookup")'), null);
   assert.deepEqual(calls.map(call => call.operation), ['project.describe']);
@@ -880,13 +895,36 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   await browser.observed('document.querySelector("#project-records")');
   assert.match(await browser.evaluate('document.body.textContent'), /Recently opened/);
   assert.ok((await browser.evaluate('document.body.textContent')).includes(transferGuidance));
-  assert.deepEqual(calls.map(call => call.operation), ['project.describe', 'project.describe']);
+  await browser.observed(projectRows + '?.querySelector("[data-reason=outside_scope]")');
+  assert.deepEqual(listings()[0].request.selection.index_ids, [indexes[0].id, indexes[1].id]);
+  assert.deepEqual(listings()[0].request.method.tools_call.arguments, { view: 'project_list', project_id: project });
+  assert.equal(titles().length, 0);
+  assert.equal(details().length, 0);
+  await noProse();
+  await click('Next page');
+  await browser.observed(projectRows + '?.textContent.includes("Second index brief")');
+  assert.deepEqual(listings()[1].request.method.tools_call.arguments,
+    { view: 'project_list', project_id: project, cursor: 'opaque-record-continuation' });
+
+  const setFilter = (label, value) => browser.evaluate(`(() => {
+    const select = [...document.querySelectorAll("label")].find(node => node.textContent.startsWith(${JSON.stringify(label)})).querySelector("select");
+    select.value = ${JSON.stringify(value)};
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await setFilter('Filter by record class', 'brief');
+  await browser.observed(projectRows + '?.querySelector("[data-reason=outside_scope]")');
+  await setFilter('Filter by retention', 'until_removed');
+  await browser.observed('!document.body.textContent.includes("Loading project records")');
+  assert.deepEqual(listings().at(-1).request.method.tools_call.arguments,
+    { view: 'project_list', project_id: project, classes: ['brief'], retention: 'until_removed' });
+  assert.equal(details().length, 0);
   await browser.evaluate('[...document.querySelectorAll("summary")].find(node=>node.textContent==="Look up a known record ID").click()');
   await browser.evaluate('const id=document.querySelector(".wb-lookup input");id.value=' + JSON.stringify(record.id)
     + ';id.dispatchEvent(new Event("input",{bubbles:true}));');
   await browser.observed('!document.querySelector(".wb-lookup button").disabled');
   await click('Find record');
-  await browser.observed('document.querySelector(".wb-citation h3")?.textContent==="Decision"');
+  const recentRecords = 'document.querySelector("section[aria-labelledby=project-records] > .wb-citations")';
+  await browser.observed(recentRecords + '?.querySelector("h3")?.textContent==="Decision"');
   await noProse();
   assert.equal(details().length, 0);
   assert.deepEqual(calls.at(-1).request.method.tools_call.arguments, { ref: record, view: 'detail' });
@@ -894,7 +932,7 @@ test('direct project bookmarks show approved metadata and fetch one record only 
   assert.equal(titles().length, 1);
   expectBookmarkSummary = true;
   const linkedSummary = await bookmarkRequest(
-    browser.evaluate('document.querySelector(".wb-citation h3 a").click()'),
+    browser.evaluate(recentRecords + '.querySelector("h3 a").click()'),
     summary.promise, 'linked bookmark metadata request');
   assert.equal(linkedSummary.url, scopedCall + 'search.call');
   assert.deepEqual(linkedSummary.request.method.tools_call.arguments, { ref: record, view: 'detail' });

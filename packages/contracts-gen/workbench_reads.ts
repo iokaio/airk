@@ -122,6 +122,10 @@ export type MemberPublication = {
     state: PublicationObservation;
 };
 
+export type NativeReadWorkRequest = ProjectWorkList | ReadWorkRequest;
+
+export type NativeReadWorkResponse = ProjectWorkListResult | ReadWorkResponse;
+
 export type Observation = {
     command_text: string | null;
     execution_id: WorkbenchId;
@@ -183,6 +187,50 @@ export type Output = {
     max_bytes?: number;
     view?: string;
 };
+
+export type ProjectWorkList = {
+    classes?: Array<WorkReadClass> | null;
+    cursor?: string | null;
+    limit?: number | null;
+    max_bytes?: number | null;
+    project_id: string;
+    retention?: RetentionMode | null;
+    view: ProjectWorkListView;
+};
+
+export type ProjectWorkListItem = {
+    index_id: IndexId;
+    owner: string | null;
+    record: SavedWorkRecord;
+    ref: WorkReadRef;
+    status: "found";
+} | {
+    reason: ProjectWorkOmission;
+    status: "omitted";
+};
+
+export type ProjectWorkListOutcome = ProjectWorkListPage | ReadRefusal;
+
+export type ProjectWorkListPage = {
+    disclosure: WorkDisclosureLevel;
+    next_cursor: string | null;
+    project_id: string;
+    records: Array<ProjectWorkListItem>;
+};
+
+export type ProjectWorkListResult = {
+    result: ProjectWorkListOutcome;
+    schema: ProjectWorkListVersion;
+};
+
+export type ProjectWorkListVersion = "airk.workbench.read-work-list/2";
+
+/**
+ * The project-wide view uses the same selectors as the original one-index read.
+ */
+export type ProjectWorkListView = "project_list";
+
+export type ProjectWorkOmission = "outside_scope" | "scope_unverifiable";
 
 export type ProjectedEvent = {
     disclosed_capture: Capture;

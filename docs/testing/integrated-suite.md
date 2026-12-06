@@ -125,6 +125,20 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 | 6.10 | Open the Records page for a disposable two-index project in a fresh browser context. Filter by class, then request one-row pages and a narrowed scope through the same Admin route. | The page finds the seeded notes without known IDs. The continuation yields both notes once. A withheld row exposes only the typed omission. |
 | 6.11 | Review and download the mixed-index note from Records. Repeat the download through a narrowed Admin grant. | The full download preserves both source snapshots in v3. The narrower download contains the typed omission and withholds the note body and foreign snapshot. |
 
+### Records browsing regressions (isolated fixtures)
+
+`project_record_browsing_preserves_pages_across_native_transports` checks the
+owner listing through the CLI, framed I2 and the Windows console. It checks
+the browser's titles-only listing and verifies that a cursor returns
+`cursor_expired` after a filter, scope or catalog revision changes. Admitted
+rows retain their storage index, and class and retention filters keep
+withheld rows anonymous.
+
+The [Admin DOM test](../../packages/admin/test/workbenchSearch.dom.test.mjs)
+checks the two-index listing, pagination and class and retention controls.
+It verifies that exact record text is fetched only when a user expands a
+record.
+
 ### Portable record transfer (automated)
 
 Run `workbench_transfer_v3_on_project_admin_and_owner_routes` on the

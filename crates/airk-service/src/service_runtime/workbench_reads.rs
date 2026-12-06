@@ -20,8 +20,8 @@ use airk_core::{
     },
     service::ControlResponse,
     workbench_records::reads::{
-        READ_WORK_TOOL, ReadRefusal, TrailQuery, TrailQueryResult, WorkList, WorkListProject,
-        WorkListResult,
+        ProjectWorkList, ProjectWorkListResult, READ_WORK_TOOL, ReadRefusal, TrailQuery,
+        TrailQueryResult, WorkList, WorkListProject, WorkListResult,
     },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
@@ -182,37 +182,75 @@ pub(super) async fn call(
         .then(|| serde_json::from_value::<TrailQuery>(Value::Object(arguments.clone())))
         .transpose()
         .map_err(|error| SelectionRead::Failed(error.into()))?;
-    let index = select_recording_index(state, &admission, query.as_ref()).await?;
-    let index = &index;
-    let mut roots: BTreeSet<_> = enabled_sources(admission.listing, *index)
-        .map(|source| source.id)
-        .collect();
-    let list_project = if airk_core::tool_names::operation(&tool) == READ_WORK_TOOL
-        && arguments.get("view").and_then(Value::as_str) == Some("list")
-    {
-        let request: WorkList = serde_json::from_value(Value::Object(arguments.clone()))
-            .map_err(|error| SelectionRead::Failed(error.into()))?;
-        request.validate().map_err(SelectionRead::Failed)?;
-        let Some(project) = admit_project(&admission, *index, &roots, &request) else {
-            if request.cursor.is_some() {
-                let expired =
-                    serde_json::to_value(WorkListResult::refused(ReadRefusal::CursorExpired))
-                        .map_err(|error| SelectionRead::Failed(error.into()))?;
-                return gate
-                    .with_live_selection(issue, &selection, || airk_mcp::unified::success(expired))
-                    .map_err(SelectionRead::Failed);
+    let list_view = arguments
+        .get("view")
+        .and_then(Value::as_str)
+        .filter(|_| airk_core::tool_names::operation(&tool) == READ_WORK_TOOL);
+    let (index, list_project) = match list_view {
+        Some(view @ ("list" | "project_list")) => {
+            let is_project = view == "project_list";
+            if is_project && !matches!(admission.caller, Caller::Owner | Caller::Browser) {
+                return Err(SelectionRead::Refused("scoped_read_unavailable"));
             }
-            return Err(SelectionRead::Refused("scoped_read_unavailable"));
-        };
-        roots = project
-            .atoms
-            .iter()
-            .map(|atom| atom.source_root_id)
-            .collect();
-        Some(project)
-    } else {
-        None
+            if !is_project && admission.indexes.len() != 1 {
+                return Err(SelectionRead::Refused("workbench_single_index_required"));
+            }
+            let arguments = Value::Object(arguments.clone());
+            let request: WorkList = if is_project {
+                serde_json::from_value::<ProjectWorkList>(arguments).map(Into::into)
+            } else {
+                serde_json::from_value(arguments)
+            }
+            .map_err(|error| SelectionRead::Failed(error.into()))?;
+            request.validate().map_err(SelectionRead::Failed)?;
+            let members: crate::workbench_records::reads::ListMembers = admission
+                .indexes
+                .iter()
+                .filter_map(|&index| {
+                    admit_project(
+                        &admission,
+                        index,
+                        &enabled_roots(&admission, index),
+                        &request,
+                    )
+                    .map(|member| (index, member))
+                })
+                .collect();
+            let Some((&index, _)) = members.first_key_value() else {
+                if request.cursor.is_some() {
+                    let reason = ReadRefusal::CursorExpired;
+                    let expired = if is_project {
+                        serde_json::to_value(ProjectWorkListResult::refused(reason))
+                    } else {
+                        serde_json::to_value(WorkListResult::refused(reason))
+                    }
+                    .map_err(|error| SelectionRead::Failed(error.into()))?;
+                    return gate
+                        .with_live_selection(issue, &selection, || {
+                            airk_mcp::unified::success(expired)
+                        })
+                        .map_err(SelectionRead::Failed);
+                }
+                return Err(SelectionRead::Refused("scoped_read_unavailable"));
+            };
+            (index, Some(members))
+        }
+        _ => (
+            select_recording_index(state, &admission, query.as_ref()).await?,
+            None,
+        ),
     };
+    let index = &index;
+    let mut roots = list_project.as_ref().map_or_else(
+        || enabled_roots(&admission, *index),
+        |members| {
+            members[index]
+                .atoms
+                .iter()
+                .map(|atom| atom.source_root_id)
+                .collect()
+        },
+    );
     let exact_mcp_session =
         list_project.is_none() && restrict_roots(&admission, *index, is_trail, &mut roots)?;
     let scope = Scope {
@@ -325,6 +363,12 @@ async fn select_recording_index(
     .await
     .map_err(|error| SelectionRead::Failed(error.into()))?
     .map_err(SelectionRead::Failed)
+}
+
+fn enabled_roots(admission: &Admission<'_>, index: IndexId) -> BTreeSet<SourceRootId> {
+    enabled_sources(admission.listing, index)
+        .map(|source| source.id)
+        .collect()
 }
 
 fn admit_project(

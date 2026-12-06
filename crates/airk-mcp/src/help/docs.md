@@ -991,13 +991,15 @@ words: read_work, titles only, record disclosure, full text, local access, citat
 
 ### Check record access and provenance
 
-In browser Admin, open Records and choose a project to reach its saved records. Opening the chooser reads the names of the available projects. Expand an individual record in the project to inspect its details.
+Choose a project in Admin Records, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.
 
-Ask for detail to inspect a cited record or trace to follow its saved references. Check the record's locator and revision. An expired or out-of-scope record may be unavailable.
+Use `{{client}} records list --project <id>` or the console's `/records`. Both take `--class`, `--retention` and `--cursor`. Continue with the same project, scope and filters. Ask for detail to read one record or trace to follow its references. Check the locator and saved revision.
 
 Tokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.
 
 Private CLI and VS Code reads can return admitted full text independently of the loopback setting. The browser lists titles and provenance first. Expand one record's details to request that record's text or excerpts. The browser makes no details request before expansion and cannot change disclosure policy. Indexed Search can still show a short matched snippet, and opening its citation shows the passage.
+
+MCP in 1.9 supports the single-index `read_work` list. Cross-index browsing is available in the browser, console and private CLI.
 
 Every read_work surface excludes conversation prompts, replies, attachments and hashes.
 
@@ -1535,7 +1537,7 @@ words: mcp, discover the active Workbench MCP catalog
 
 ### Check the live MCP catalog
 
-Use tools/list for find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its schema and publication version. Project reads need an admitted scope. Guide search is release-only.
+Use tools/list for find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its schema and publication version. Project reads need an admitted scope. MCP read_work in 1.9 lists saved records for one index. The browser Records page, console and private CLI can browse across indexes. Guide search is release-only.
 
 The private connection is pinned to the approved projects and indexes. AIRK records attested calls, including refusals, before returning results. It refuses the call when Activity recording is off or the write fails. A copied locator fails at transport once the turn credential or recording service generation is gone. That attempt returns no data and leaves no trail row.
 

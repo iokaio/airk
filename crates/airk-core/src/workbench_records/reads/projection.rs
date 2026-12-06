@@ -264,11 +264,12 @@ pub fn project_saved_work(
     if row.retention.expired_at(now_ms) {
         return (WorkStatus::Expired, None);
     }
-    let full = access.level() == WorkDisclosureLevel::FullText;
-    (WorkStatus::Found, Some(project_record(row, full)))
+    (WorkStatus::Found, Some(project_admitted_work(row, access)))
 }
 
-fn project_record(row: &WorkRecord, full: bool) -> SavedWorkRecord {
+/// Projects a saved snapshot after the caller has checked every locator.
+pub fn project_admitted_work(row: &WorkRecord, access: WorkAccess) -> SavedWorkRecord {
+    let full = access.level() == WorkDisclosureLevel::FullText;
     let (title, decision_owner, locator, body) = match &row.body {
         RecordBody::Decision {
             text,
