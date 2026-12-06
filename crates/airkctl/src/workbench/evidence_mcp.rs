@@ -102,35 +102,29 @@ impl Endpoint {
 
 pub(super) fn bind(job: Arc<ChildJob>, relay: EvidenceRelay) -> anyhow::Result<Endpoint> {
     let relay = relay.leaf();
+    let authority = relay.clone();
     let endpoint_relay = relay.clone();
-    let native = bind_endpoint(job, move |request| {
-        let relay = endpoint_relay.clone();
-        async move {
-            match request {
-                ToolRequest::List => relay.tools().await,
-                ToolRequest::Call(input) => relay.call(input).await,
+    let native = ToolEndpoint::bind_until(
+        job,
+        async move { authority.generation_closed().await },
+        move |_, frame: Frame| {
+            let relay = endpoint_relay.clone();
+            async move {
+                if relay.generation_is_closed() {
+                    return None;
+                }
+                let result = match frame.request {
+                    ToolRequest::List => relay.tools().await,
+                    ToolRequest::Call(input) => relay.call(input).await,
+                };
+                (!relay.generation_is_closed()).then_some(Reply {
+                    id: frame.id,
+                    result,
+                })
             }
-        }
-    })?;
+        },
+    )?;
     Ok(Endpoint { native, relay })
-}
-
-fn bind_endpoint<F, Fut>(job: Arc<ChildJob>, mut forward: F) -> anyhow::Result<ToolEndpoint>
-where
-    F: FnMut(ToolRequest) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = Result<Value, airk_ipc::workbench_recording::Code>>
-        + Send
-        + 'static,
-{
-    ToolEndpoint::bind(job, move |_, frame: Frame| {
-        let result = forward(frame.request);
-        async move {
-            Some(Reply {
-                id: frame.id,
-                result: result.await,
-            })
-        }
-    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -164,9 +158,10 @@ pub(super) fn serve_on(locator: &str, input: &mut dyn Read, output: &mut dyn Wri
         return 8;
     };
     let relay = |request| {
-        let id = super::protocol::new_id().ok()?;
-        let reply: Reply = pipe::invoke_tool(&runtime, locator, &Frame { id, request }).ok()?;
-        (reply.id == id).then(|| reply.result.ok()).flatten()
+        let id = super::protocol::new_id().map_err(anyhow::Error::msg)?;
+        let reply: Reply = pipe::invoke_tool(&runtime, locator, &Frame { id, request })?;
+        anyhow::ensure!(reply.id == id, "Workbench evidence reply binding mismatch");
+        Ok(reply.result.ok())
     };
     let mut reader = BufReader::new(input);
     loop {
@@ -180,27 +175,35 @@ pub(super) fn serve_on(locator: &str, input: &mut dyn Read, output: &mut dyn Wri
             Ok(1..=FRAME_LIMIT) if line.last() == Some(&b'\n') => {}
             _ => return 1,
         }
-        if let Some(response) = response(&line, &relay)
-            && (serde_json::to_writer(&mut *output, &response).is_err()
-                || writeln!(output).is_err()
-                || output.flush().is_err())
-        {
-            return 8;
+        match response(&line, &relay) {
+            Ok(Some(response)) => {
+                if serde_json::to_writer(&mut *output, &response).is_err()
+                    || writeln!(output).is_err()
+                    || output.flush().is_err()
+                {
+                    return 8;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => return 1,
         }
     }
 }
 
-fn response(line: &[u8], relay: &impl Fn(ToolRequest) -> Option<Value>) -> Option<Value> {
+fn response(
+    line: &[u8],
+    relay: &impl Fn(ToolRequest) -> anyhow::Result<Option<Value>>,
+) -> anyhow::Result<Option<Value>> {
     let error = |id, code, message| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}});
     let malformed = || {
         let refusal = relay(ToolRequest::Call(TurnEvidenceInput::Malformed {
             frame_sha256: framed_digest(b"airk.workbench.mcp-frame/1", &[line]),
-        }));
+        }))?;
         let mut response = error(Value::Null, -32600, "Invalid MCP request");
         if let Some(refusal) = refusal {
             response["error"]["data"] = refusal;
         }
-        Some(response)
+        Ok(Some(response))
     };
     let Ok(frame) = serde_json::from_slice::<McpRequest>(line) else {
         return malformed();
@@ -217,20 +220,23 @@ fn response(line: &[u8], relay: &impl Fn(ToolRequest) -> Option<Value>) -> Optio
         let result = if frame.id.is_some() {
             relay(ToolRequest::Call(TurnEvidenceInput::Parameters {
                 json: frame.params.map(|raw| raw.get().to_owned()),
-            }))
+            }))?
             .unwrap_or_else(
                 || json!({"isError":true,"content":[{"type":"text","text":UNAVAILABLE}]}),
             )
         } else {
             return malformed();
         };
-        return frame
+        return Ok(frame
             .id
-            .map(|id| json!({"jsonrpc":"2.0","id":id,"result":result}));
+            .map(|id| json!({"jsonrpc":"2.0","id":id,"result":result})));
     }
-    let id = frame.id?;
+    let Some(id) = frame.id else {
+        return Ok(None);
+    };
     let result = match frame.method.as_str() {
         "initialize" => {
+            relay(ToolRequest::List)?;
             let params = frame
                 .params
                 .as_ref()
@@ -248,14 +254,17 @@ fn response(line: &[u8], relay: &impl Fn(ToolRequest) -> Option<Value>) -> Optio
                 .unwrap_or("2025-11-25");
             json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":SERVER,"version":"1"}})
         }
-        "ping" => json!({}),
-        "tools/list" => match relay(ToolRequest::List) {
+        "ping" => {
+            relay(ToolRequest::List)?;
+            json!({})
+        }
+        "tools/list" => match relay(ToolRequest::List)? {
             Some(list) => list,
-            None => return Some(error(id, -32000, UNAVAILABLE)),
+            None => return Ok(Some(error(id, -32000, UNAVAILABLE))),
         },
-        _ => return Some(error(id, -32601, "Unknown MCP method")),
+        _ => return Ok(Some(error(id, -32601, "Unknown MCP method"))),
     };
-    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+    Ok(Some(json!({"jsonrpc":"2.0","id":id,"result":result})))
 }
 
 #[cfg(test)]
@@ -278,8 +287,9 @@ mod tests {
                     panic!("the entire tool attempt must reach the service");
                 };
                 assert_eq!(raw, params);
-                Some(rejected.clone())
+                Ok(Some(rejected.clone()))
             })
+            .unwrap()
             .unwrap();
             assert_eq!(reply["result"], rejected);
         }
@@ -289,11 +299,28 @@ mod tests {
                 request,
                 ToolRequest::Call(TurnEvidenceInput::Malformed { .. })
             ));
-            Some(rejected.clone())
+            Ok(Some(rejected.clone()))
         })
+        .unwrap()
         .unwrap();
         assert_eq!(reply["error"]["code"], -32600);
         assert_eq!(reply["error"]["data"], rejected);
+    }
+
+    #[test]
+    fn a_lost_pipe_produces_no_mcp_response() {
+        for request in [
+            br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#.as_slice(),
+            br#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"airk_help"}}"#
+                .as_slice(),
+            br#"{"jsonrpc":"2.0","id":5,"method":"tools/call""#.as_slice(),
+        ] {
+            let error =
+                response(request, &|_| anyhow::bail!("fixture pipe disconnected")).unwrap_err();
+            assert_eq!(error.to_string(), "fixture pipe disconnected");
+        }
     }
 
     #[test]

@@ -298,8 +298,9 @@ sub-agent has its own containment proof and uses the parent's service
 registration and publication fence. Stop fences evidence release before the
 process drains. The still-attested connection can submit audit-only refusals
 during drain. The endpoint and recording registration close at settlement.
-Once the process or service generation has ended, the old locator fails at
-transport. Such attempts return no data and create no trail row.
+An endpoint also closes when its verified recording generation disconnects.
+A copied locator fails at transport after either closure. Such attempts return
+no data and create no trail row.
 
 Claude receives the explicit server in its strict MCP configuration. Codex
 gets a per-process replacement of the MCP server table. Copilot gets an ACP
@@ -363,9 +364,10 @@ message. Vendor diagnostics and local profile paths stay off the wire.
 During Copilot startup, an explicit ACP folder-trust diagnostic produces
 `workbench_copilot_folder_trust_required`. A bare ACP authentication refusal
 from the configured Workbench profile produces the neutral
-`workbench_copilot_folder_access_unverified` reason. Either message names the
-working folder and asks the user to run copilot there once and choose to trust
-it if prompted. The account meaning of a bare error remains unverified.
+`workbench_copilot_startup_access_unverified` reason. Both messages name the
+working folder. The explicit trust refusal asks the user to run copilot there
+once and choose to trust it. The neutral refusal also asks them to check that
+Copilot is signed in.
 Unexplained process exits and general diagnostic relay follow decision 81.
 Workbench leaves the trust decision with the user and Copilot.
 

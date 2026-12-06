@@ -981,7 +981,7 @@ The row shows its witness and gaps, or the reader explains a missing session, un
 
 ### Review calls to AIRK tools
 
-Use the turn's recording ID to reopen its trail after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Calls that fail at transport after the process or service ends return no data and leave no trail entry.
+Use the turn's recording ID to reopen its trail after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Once the turn credential or verified recording service generation is gone, a copied locator fails at transport. It returns no data and leaves no trail row.
 
 ## workbench-read-record
 title: What can read_work return when I reopen a saved record?
@@ -1502,9 +1502,9 @@ Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} 
 
 Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --output json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
-If Copilot asks for folder trust or cannot verify access, run copilot once in the working folder shown and choose to trust it if prompted. Workbench lets you make that choice.
+If Copilot asks for folder trust, run copilot once in the working folder shown and choose to trust it. If Copilot cannot verify startup access, also check that Copilot is signed in.
 
-One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor.
+One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
 
 Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
 
@@ -1516,7 +1516,7 @@ words: mcp, discover the active Workbench MCP catalog
 
 Use tools/list to see find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its current schema. Project reads need an admitted scope. Guide search is release-only.
 
-The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records calls it receives from the attested turn, including refusals, before returning the tool result. When Activity recording is off or the write fails, the call is refused.
+The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records calls it receives from the attested turn, including refusals, before returning the tool result. When Activity recording is off or the write fails, the call is refused. A copied locator fails at transport once the turn credential or recording service generation is gone. That attempt returns no data and leaves no trail row.
 
 ## workbench-case-witness
 title: How do I verify and accept a Manuscript DOCX case?

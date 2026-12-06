@@ -8,20 +8,20 @@ use std::{collections::BTreeSet, path::Path, thread};
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 pub(super) const STARTUP_UNAVAILABLE: &str = "workbench_acp_startup_unavailable";
 pub(super) const COPILOT_FOLDER_TRUST_REQUIRED: &str = "workbench_copilot_folder_trust_required";
-pub(super) const COPILOT_FOLDER_ACCESS_UNVERIFIED: &str =
-    "workbench_copilot_folder_access_unverified";
+pub(super) const COPILOT_STARTUP_ACCESS_UNVERIFIED: &str =
+    "workbench_copilot_startup_access_unverified";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CopilotStartupRefusal {
     FolderTrustRequired,
-    FolderAccessUnverified,
+    StartupAccessUnverified,
 }
 
 impl CopilotStartupRefusal {
     pub fn code(self) -> &'static str {
         match self {
             Self::FolderTrustRequired => COPILOT_FOLDER_TRUST_REQUIRED,
-            Self::FolderAccessUnverified => COPILOT_FOLDER_ACCESS_UNVERIFIED,
+            Self::StartupAccessUnverified => COPILOT_STARTUP_ACCESS_UNVERIFIED,
         }
     }
 
@@ -31,8 +31,8 @@ impl CopilotStartupRefusal {
             Self::FolderTrustRequired => format!(
                 "Copilot requires folder trust for {folder}. Run copilot there once and choose to trust the folder."
             ),
-            Self::FolderAccessUnverified => format!(
-                "Copilot could not verify startup access to {folder}. Run copilot there once and choose to trust the folder if prompted."
+            Self::StartupAccessUnverified => format!(
+                "Copilot could not verify startup access to {folder}. Run copilot once there and choose to trust the folder, or check that Copilot is signed in."
             ),
         }
     }
@@ -63,7 +63,7 @@ fn copilot_startup_error(error: &Value, configured_profile: bool) -> Option<Copi
     {
         Some(CopilotStartupRefusal::FolderTrustRequired)
     } else if configured_profile && authentication_required(error) {
-        Some(CopilotStartupRefusal::FolderAccessUnverified)
+        Some(CopilotStartupRefusal::StartupAccessUnverified)
     } else {
         None
     }
@@ -737,7 +737,7 @@ mod tests {
         let mut configured = Session::for_launch(Client::Copilot, true);
         assert!(matches!(
             configured.update(&auth, EditMode::ReadOnly, cwd),
-            Update::CopilotRefused(CopilotStartupRefusal::FolderAccessUnverified)
+            Update::CopilotRefused(CopilotStartupRefusal::StartupAccessUnverified)
         ));
         assert!(matches!(
             configured.update(&required, EditMode::ReadOnly, cwd),

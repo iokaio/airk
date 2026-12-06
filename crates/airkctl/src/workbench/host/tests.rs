@@ -1528,43 +1528,55 @@ fn start_fixture_descendant(role: &str) -> FixtureDescendant {
     FixtureDescendant(child)
 }
 
-#[test]
-fn copilot_startup_refusal_names_the_folder_without_requesting_login() {
+fn copilot_startup_refusal_text(detail: Value, expected: &str) -> String {
     let temp = tempfile::tempdir().unwrap();
-    for (detail, expected) in [
-        (json!(null), "workbench_copilot_folder_access_unverified"),
-        (
-            json!({"message":"Confirm folder trust"}),
-            "workbench_copilot_folder_trust_required",
-        ),
-    ] {
-        let mut prepared = prepare(temp.path(), "not-launched");
-        prepared.launch.acp = Some(acp::Client::Copilot);
-        prepared.launch.require_account = true;
-        let mut body = start_body(2);
-        body["send"]["adapter_id"] = json!("copilot");
-        let input = serde_json::from_value(body["send"].take()).unwrap();
-        let now = Instant::now();
-        let mut turn = Turn::admit(identity(1), input, prepared, now).unwrap();
-        let response = json!({"jsonrpc":"2.0","id":1,"error":{
-            "code":-32000,"message":"Authentication required","data":detail
-        }});
-        turn.vendor_acp(&response, now, &mut Vec::new());
-        assert_eq!(turn.startup_refusal, Some(expected));
-        assert!(matches!(
-            turn.snapshot.terminal_kind,
-            Some(Terminal::Refused)
-        ));
-        let text = turn
-            .events
-            .iter()
-            .find_map(|(_, row)| row["text"].as_str())
-            .unwrap();
-        assert!(text.contains(&turn.cwd.display().to_string()));
-        assert!(text.contains("Run copilot there once and choose to trust the folder"));
-        assert!(!text.contains("login"));
-        assert!(!turn.fenced);
-    }
+    let mut prepared = prepare(temp.path(), "not-launched");
+    prepared.launch.acp = Some(acp::Client::Copilot);
+    prepared.launch.require_account = true;
+    let mut body = start_body(2);
+    body["send"]["adapter_id"] = json!("copilot");
+    let input = serde_json::from_value(body["send"].take()).unwrap();
+    let now = Instant::now();
+    let mut turn = Turn::admit(identity(1), input, prepared, now).unwrap();
+    let response = json!({"jsonrpc":"2.0","id":1,"error":{
+        "code":-32000,"message":"Authentication required","data":detail
+    }});
+    turn.vendor_acp(&response, now, &mut Vec::new());
+    assert_eq!(turn.startup_refusal, Some(expected));
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Refused)
+    ));
+    let text = turn
+        .events
+        .iter()
+        .find_map(|(_, row)| row["text"].as_str())
+        .unwrap();
+    assert!(text.contains(&turn.cwd.display().to_string()));
+    assert!(text.contains("choose to trust the folder"), "{text}");
+    assert!(!turn.fenced);
+    text.to_owned()
+}
+
+#[test]
+fn copilot_startup_refusal_offers_both_checks_for_bare_authentication() {
+    let text =
+        copilot_startup_refusal_text(Value::Null, "workbench_copilot_startup_access_unverified");
+    assert!(text.contains("could not verify startup access"), "{text}");
+    assert!(
+        text.contains("or check that Copilot is signed in"),
+        "{text}"
+    );
+}
+
+#[test]
+fn copilot_startup_refusal_gives_trust_only_for_explicit_folder_trust() {
+    let text = copilot_startup_refusal_text(
+        json!({"message":"Confirm folder trust"}),
+        "workbench_copilot_folder_trust_required",
+    );
+    assert!(text.contains("requires folder trust"), "{text}");
+    assert!(!text.contains("signed in"), "{text}");
 }
 
 #[test]

@@ -73,6 +73,14 @@ pub(super) struct EvidenceRelay {
 }
 
 impl EvidenceRelay {
+    pub fn generation_is_closed(&self) -> bool {
+        self.sender.is_closed()
+    }
+
+    pub async fn generation_closed(&self) {
+        self.sender.closed().await;
+    }
+
     async fn request(&self, request: EvidenceRequest) -> Result<serde_json::Value, Code> {
         if self.life.revoked() && !matches!(request, EvidenceRequest::Call { .. }) {
             return Err(Code::RecordingScopeStale);
@@ -584,7 +592,7 @@ fn commitment(claim: &WorkbenchAdmissionClaim, commitment: Commitment) -> Option
 async fn run(
     owner_generation: Incarnation,
     opening: Open,
-    mut inbox: mpsc::Receiver<Command>,
+    inbox: mpsc::Receiver<Command>,
     discovery: crate::install::Discovery,
 ) -> anyhow::Result<()> {
     let crate::install::Discovery::Verified(installation) = discovery else {
@@ -640,26 +648,33 @@ async fn run(
         return Ok(());
     }
 
-    loop {
-        tokio::select! {
-            pushed = channel.next_with_witness() => match pushed? {
-                Some((Frame::Request(request), witness)) => {
-                    let reply = state.reply(request.request, witness);
-                    channel.write(&ReplyFrame::new(request.id, reply)).await?;
-                }
-                Some((Frame::Reply(_), _)) => anyhow::bail!("unexpected recording reply"),
-                None => break,
-            },
-            command = inbox.recv() => match command {
-                Some(command) => state.command(&mut channel, command).await?,
-                None => break,
-            },
-        }
-    }
-    Ok(())
+    state.serve(channel, inbox).await
 }
 
 impl State {
+    async fn serve(
+        mut self,
+        mut channel: Channel,
+        mut inbox: mpsc::Receiver<Command>,
+    ) -> anyhow::Result<()> {
+        loop {
+            tokio::select! {
+                pushed = channel.next_with_witness() => match pushed? {
+                    Some((Frame::Request(request), witness)) => {
+                        let reply = self.reply(request.request, witness);
+                        channel.write(&ReplyFrame::new(request.id, reply)).await?;
+                    }
+                    Some((Frame::Reply(_), _)) => anyhow::bail!("unexpected recording reply"),
+                    None => return Ok(()),
+                },
+                command = inbox.recv() => match command {
+                    Some(command) => self.command(&mut channel, command).await?,
+                    None => return Ok(()),
+                },
+            }
+        }
+    }
+
     async fn exchange(&mut self, channel: &mut Channel, request: Request) -> anyhow::Result<Reply> {
         self.exchange_with_witness(channel, request, Witness::default())
             .await
@@ -1131,16 +1146,24 @@ mod tests {
         let mut output = Vec::new();
         let locator = std::env::var("AIREVIDENCE_FIXTURE_LOCATOR")?;
         let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"one\"}}}\n";
-        assert_eq!(
-            super::super::evidence_mcp::serve_on(&locator, &mut request.as_slice(), &mut output),
-            0
-        );
-        std::io::stdout().write_all(b"\nevidence-fixture ")?;
-        std::io::stdout().write_all(&output)?;
+        let status =
+            super::super::evidence_mcp::serve_on(&locator, &mut request.as_slice(), &mut output);
+        let response: Option<serde_json::Value> = if output.is_empty() {
+            None
+        } else {
+            Some(serde_json::from_slice(&output)?)
+        };
+        writeln!(
+            std::io::stdout(),
+            "\nevidence-fixture {}",
+            serde_json::json!({
+                "status": status, "response": response
+            })
+        )?;
         Ok(())
     }
 
-    async fn call_from_leaf(
+    async fn probe_from_leaf(
         job: Arc<ChildJob>,
         locator: String,
     ) -> anyhow::Result<serde_json::Value> {
@@ -1188,8 +1211,24 @@ mod tests {
         .await?
     }
 
-    fn fixture_relay(mut channel: Channel, byte: u8) -> EvidenceRelay {
-        let (sender, mut inbox) = mpsc::channel(4);
+    async fn call_from_leaf(
+        job: Arc<ChildJob>,
+        locator: String,
+    ) -> anyhow::Result<serde_json::Value> {
+        let mut probe = probe_from_leaf(job, locator).await?;
+        assert_eq!(probe["status"], 0, "{probe}");
+        assert!(probe["response"].is_object(), "{probe}");
+        Ok(probe["response"].take())
+    }
+
+    async fn require_transport_failure(job: Arc<ChildJob>, locator: String) -> anyhow::Result<()> {
+        let probe = probe_from_leaf(job, locator).await?;
+        assert_eq!(probe, serde_json::json!({"status":1,"response":null}));
+        Ok(())
+    }
+
+    fn fixture_relay(channel: Channel, byte: u8) -> EvidenceRelay {
+        let (sender, inbox) = mpsc::channel(4);
         let id = |n| Incarnation::from_bytes([n; 16]);
         let binding = wire::HostActivityBinding {
             conversation_id: id(1).try_into().unwrap(),
@@ -1197,17 +1236,11 @@ mod tests {
             session_id: id(byte + 1).try_into().unwrap(),
             process_owner_id: id(byte + 2),
         };
-        tokio::spawn(async move {
-            let mut state = State {
-                notices: BTreeMap::new(),
-                jobs: BTreeMap::new(),
-            };
-            while let Some(command) = inbox.recv().await {
-                if state.command(&mut channel, command).await.is_err() {
-                    break;
-                }
-            }
-        });
+        let state = State {
+            notices: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+        };
+        tokio::spawn(state.serve(channel, inbox));
         EvidenceRelay {
             sender,
             binding,
@@ -1381,9 +1414,7 @@ mod tests {
             served?;
             assert_eq!(reply?["result"], allowed);
 
-            let crossed = call_from_leaf(other_job.clone(), locator.clone()).await?;
-            assert_eq!(crossed["result"]["isError"], true);
-            assert!(crossed["result"].get("structuredContent").is_none());
+            require_transport_failure(other_job.clone(), locator.clone()).await?;
 
             let revoked = json!({"isError":true,"structuredContent":{"error":{"code":"workbench_turn_mcp_revoked"}}});
             let (reply, served) = tokio::join!(
@@ -1402,18 +1433,17 @@ mod tests {
             // The stopped turn has settled, but the recording service has
             // not restarted. Even its own former leaf cannot use the pipe.
             drop(endpoint);
-            let ended = call_from_leaf(job, locator.clone()).await?;
-            assert_eq!(ended["result"]["isError"], true);
-            assert!(ended["result"].get("structuredContent").is_none());
+            require_transport_failure(job, locator.clone()).await?;
 
             // Restart the recording listener while the second leaf and
             // its host bridge are still active on the original generation.
             drop(restart_server);
             drop(server);
             drop(listener);
-            let stale = call_from_leaf(other_job.clone(), restart_locator.clone()).await?;
-            assert_eq!(stale["result"]["isError"], true);
-            assert!(stale["result"].get("structuredContent").is_none());
+            // Observe idle recorder shutdown before the first stale call.
+            // No request should be needed to detect the dead generation.
+            tokio::time::timeout(Duration::from_secs(5), restart_relay.generation_closed()).await?;
+            require_transport_failure(other_job.clone(), restart_locator.clone()).await?;
 
             let mut listener = Listener::bind(&address)?;
             let (client, service) = tokio::try_join!(connect(&address), listener.accept())?;
@@ -1421,9 +1451,7 @@ mod tests {
             let next = fixture_relay(Channel::new(client), 16);
             let next_endpoint = super::super::evidence_mcp::bind(other_job.clone(), next.clone())?;
             assert_ne!(next_endpoint.locator(), restart_locator);
-            let stale = call_from_leaf(other_job.clone(), restart_locator).await?;
-            assert_eq!(stale["result"]["isError"], true);
-            assert!(stale["result"].get("structuredContent").is_none());
+            require_transport_failure(other_job.clone(), restart_locator).await?;
             let (reply, served) = tokio::join!(
                 call_from_leaf(other_job, next_endpoint.locator().into()),
                 respond_to_call(&mut next_server, next.binding, None, false, allowed.clone()),

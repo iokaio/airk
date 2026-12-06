@@ -69,7 +69,21 @@ pub(in crate::workbench) struct ToolEndpoint {
 }
 
 impl ToolEndpoint {
-    pub fn bind<R, S, F, Task>(job: Arc<ChildJob>, mut handle: F) -> Result<Self>
+    pub fn bind<R, S, F, Task>(job: Arc<ChildJob>, handle: F) -> Result<Self>
+    where
+        R: DeserializeOwned + Send + 'static,
+        S: Serialize + Send + 'static,
+        F: FnMut(Arc<NativePeer>, R) -> Task + Send + 'static,
+        Task: Future<Output = Option<S>> + Send,
+    {
+        Self::bind_until(job, std::future::pending(), handle)
+    }
+
+    pub fn bind_until<R, S, F, Task>(
+        job: Arc<ChildJob>,
+        authority_closed: impl Future<Output = ()> + Send + 'static,
+        mut handle: F,
+    ) -> Result<Self>
     where
         R: DeserializeOwned + Send + 'static,
         S: Serialize + Send + 'static,
@@ -120,8 +134,10 @@ impl ToolEndpoint {
                 if let Ok(runtime) = runtime() {
                     runtime.block_on(async move {
                         tokio::select! {
-                            _ = run => {},
+                            biased;
                             _ = stopped.changed() => {},
+                            _ = authority_closed => {},
+                            _ = run => {},
                         }
                     });
                 }

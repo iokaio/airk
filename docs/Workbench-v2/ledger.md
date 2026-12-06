@@ -4668,3 +4668,49 @@ outputs under the human SID. The incremental tree measured 52,695,598,064
 logical bytes. C: had 1,267,950,346,240 bytes free at audit time. The shell
 approval policy blocked deletion of the verified incremental directory.
 The build target and receipts remain available.
+
+### 6 December 2026 — Decision 78 transport and recovery recheck
+
+The worker used `prep/turn-scoped-mcp` at `1709fdf5c`. The effective user,
+default owner and interactive Explorer matched TYAI\tdotn, SID
+S-1-5-21-3678370870-3858642417-826968105-1002. The Copilot recheck was
+read from the install seat's private receipt directory. The worker performed
+a self-review in this checkout.
+
+An evidence listener now closes when the receiver for its verified recording
+generation closes. The helper reports a failed native connection by ending
+stdio without an MCP response. During Stop and process drain, an attested
+call that reaches a live generation can still leave a refusal witness. The
+guarded Windows fixture exercises the ordinary recorder's idle disconnect
+path and requires a transport failure with an empty response both before
+and after reopening the service listener. Bundled Help spells out the
+copied-locator boundary.
+
+For a configured Copilot profile, a bare ACP authentication error now
+returns `workbench_copilot_startup_access_unverified`. Its text names the
+working folder and gives both recovery checks. Explicit folder-trust wording
+continues to produce a trust-only refusal. The tests assert each message
+separately using a deterministic startup reply. No vendor CLI or model
+request ran.
+
+The validation logs are under `temp/turn-scoped-mcp`. Cargo uses the warm
+C: target, three jobs, incremental compilation, and locked offline inputs.
+The C: floor is 161,061,273,600 bytes. Each build log records its exact
+command, launch free bytes, reserved bytes and elapsed time.
+
+| Batch | Launch C: free bytes | Reserved bytes | Elapsed | Result |
+| --- | ---: | ---: | ---: | --- |
+| airkctl Clippy with warnings denied | 1,353,392,128,000 | 4,294,967,296 | 15.714 s | Pass |
+| Native Help | 1,351,956,672,512 | 6,500,000,000 | 35.081 s | 17 passed, 191 filtered |
+| Console, adapters, and native recording transport | 1,351,872,217,088 | 6,500,000,000 | 42.149 s | 77 passed, 334 filtered |
+| Browser Help projection | 1,356,160,839,680 | 8,000,000,000 | 61.134 s | 1 passed, 147 filtered |
+
+No other writer used this target. The largest measured batch net volume
+draw was 1,662,234,624 bytes, during the browser projection. Free space
+stayed above the floor plus the full running reservation. Formatting,
+the Help manifest check, repository checks, and whitespace passed.
+After the receipts were written and the compiler descendants exited, the
+worker audited all 2,616 cache entries for the human SID and removed its
+`target/debug/incremental`. Observed C: free bytes went from
+1,353,870,725,120 to 1,355,501,400,064. The audit is retained at
+`temp/turn-scoped-mcp/recheck-incremental-audit.log`.

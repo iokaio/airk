@@ -74,8 +74,8 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         acp::COPILOT_FOLDER_TRUST_REQUIRED => {
             "Run copilot once in the working folder and choose to trust the folder."
         }
-        acp::COPILOT_FOLDER_ACCESS_UNVERIFIED => {
-            "Run copilot once in the working folder and choose to trust the folder if prompted."
+        acp::COPILOT_STARTUP_ACCESS_UNVERIFIED => {
+            "Run copilot once in the working folder and choose to trust it, or check that Copilot is signed in."
         }
         evidence_mcp::UNAVAILABLE => {
             "Could not establish the private AIRK tools connection for this turn."
