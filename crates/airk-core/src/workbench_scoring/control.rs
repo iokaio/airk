@@ -130,7 +130,55 @@ pub struct Status {
     pub verification: Verification,
     #[schemars(required, schema_with = "nullable_route")]
     pub active_route: Option<RouteStatus>,
+    /// Why scoring is not using a GPU route. Absent while a GPU route is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_reason: Option<FallbackReason>,
     pub ordinary_retrieval: bool,
+}
+
+/// The typed reason the built-in INT8 CPU route carries scoring instead of a
+/// GPU route. Contract decision under decisions 76 and 83.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchScoringFallbackReason")]
+#[serde(rename_all = "snake_case")]
+pub enum FallbackReason {
+    /// This build or architecture has no GPU route, so nothing can be installed to enable one.
+    NoGpuRoute,
+    /// The owner turned the GPU scoring route off in settings.
+    DisabledBySetting,
+    /// The operating system is older than the GPU route requires.
+    OsUnsupported,
+    /// A user-installed prerequisite, such as CUDA or cuDNN, is absent.
+    PrerequisiteMissing,
+    /// A user-installed prerequisite is present but not the pinned version or bytes.
+    PrerequisiteMismatch,
+    /// The execution provider could not be loaded or registered.
+    ProviderLoadFailed,
+    /// The GPU graph failed its pinned length and SHA-256 check.
+    ModelVerificationFailed,
+    /// No admissible GPU device was found.
+    DeviceUnavailable,
+    /// The host or device lacks the memory the GPU route needs.
+    InsufficientMemory,
+    /// The GPU session failed to open, or its inference failed.
+    SessionFailed,
+}
+
+impl FallbackReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoGpuRoute => "no_gpu_route",
+            Self::DisabledBySetting => "disabled_by_setting",
+            Self::OsUnsupported => "os_unsupported",
+            Self::PrerequisiteMissing => "prerequisite_missing",
+            Self::PrerequisiteMismatch => "prerequisite_mismatch",
+            Self::ProviderLoadFailed => "provider_load_failed",
+            Self::ModelVerificationFailed => "model_verification_failed",
+            Self::DeviceUnavailable => "device_unavailable",
+            Self::InsufficientMemory => "insufficient_memory",
+            Self::SessionFailed => "session_failed",
+        }
+    }
 }
 
 /// The optional ordering of a canonical frozen Search reply. Positions index

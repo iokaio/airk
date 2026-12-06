@@ -30,7 +30,7 @@ same-account peer and standard JSON admission checks. This
 installation-wide management read requires the browser cookie or a valid
 Bearer credential under decision 25. A successful I3 envelope retains the native
 `WorkbenchScoring` result with its `WorkbenchScoringStatus` payload.
-The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, active route and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+The operation row uses `admin_local_read` authorization. The response reports the built-in model, revision, file verification, active route, the optional typed `fallback_reason` and both effective settings. Changes to either setting use the authenticated private owner channel under decisions 21 and 74. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
 ## Local trust under decision 20
 

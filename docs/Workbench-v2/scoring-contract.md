@@ -10,6 +10,25 @@ Both operations share one resident instance and retain the original read deadlin
 
 All interfaces project the native settings, model name and revision, observed verification state and actual execution route. Status reads observe the existing state. The service may pre-warm at startup or when scoring is enabled, subject to resource limits. Settings changes use the authenticated owner channel and the reviewed configuration revision.
 
+## GPU fallback reason
+
+Coordinator contract decision of 6 December 2026, under decisions 76 and 83. The scoring status carries an optional `fallback_reason` beside `active_route`. It is absent while a GPU route is active. Otherwise it gives the typed reason that the built-in INT8 CPU route carries scoring. Rust owns the `WorkbenchScoringFallbackReason` enum in `airk-core`. The I3 schema and TypeScript types are generated from it. The status payload is not part of I2. The values are:
+
+| Value | Meaning |
+| --- | --- |
+| `no_gpu_route` | This build or architecture has no GPU route, so installing something cannot enable one. It keeps CPU-only builds and Intel Macs from being told to install prerequisites. |
+| `disabled_by_setting` | The owner turned the GPU scoring route off in settings. |
+| `os_unsupported` | The operating system is older than the route requires, for example Core ML below macOS 15. |
+| `prerequisite_missing` | A user-installed prerequisite, such as CUDA or cuDNN, is absent. |
+| `prerequisite_mismatch` | A prerequisite is present but is not the pinned version or bytes. |
+| `provider_load_failed` | The execution provider could not be loaded or registered. |
+| `model_verification_failed` | The FP16 graph failed its pinned length and SHA-256 check. |
+| `device_unavailable` | No admissible GPU device was found. |
+| `insufficient_memory` | The host or device lacks the memory the GPU route needs. It is separate from a device that is absent, because the user's remedy is different. |
+| `session_failed` | The GPU session failed to open, or its inference failed. |
+
+Apple silicon Core ML reports backend `metal` with vendor `apple`. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
+
 ## Service package and editor bootstrap
 
 The installer and portable archives include the scorer under `models/workbench-scoring/gte-reranker-modernbert-base/`. In the Windows installer, `models/` sits beside `service/`. In the Windows and Linux portable archives, it sits beside `runtime/` at the archive root. The macOS portable archive carries it in `runtime/AIRK.app/Contents/Resources/models/`. [Decision 75](decisions.md)

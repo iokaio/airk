@@ -5672,6 +5672,61 @@
       ],
       "type": "string"
     },
+    "WorkbenchScoringFallbackReason": {
+      "description": "The typed reason the built-in INT8 CPU route carries scoring instead of a\nGPU route. Contract decision under decisions 76 and 83.",
+      "oneOf": [
+        {
+          "const": "no_gpu_route",
+          "description": "This build or architecture has no GPU route, so nothing can be installed to enable one.",
+          "type": "string"
+        },
+        {
+          "const": "disabled_by_setting",
+          "description": "The owner turned the GPU scoring route off in settings.",
+          "type": "string"
+        },
+        {
+          "const": "os_unsupported",
+          "description": "The operating system is older than the GPU route requires.",
+          "type": "string"
+        },
+        {
+          "const": "prerequisite_missing",
+          "description": "A user-installed prerequisite, such as CUDA or cuDNN, is absent.",
+          "type": "string"
+        },
+        {
+          "const": "prerequisite_mismatch",
+          "description": "A user-installed prerequisite is present but not the pinned version or bytes.",
+          "type": "string"
+        },
+        {
+          "const": "provider_load_failed",
+          "description": "The execution provider could not be loaded or registered.",
+          "type": "string"
+        },
+        {
+          "const": "model_verification_failed",
+          "description": "The GPU graph failed its pinned length and SHA-256 check.",
+          "type": "string"
+        },
+        {
+          "const": "device_unavailable",
+          "description": "No admissible GPU device was found.",
+          "type": "string"
+        },
+        {
+          "const": "insufficient_memory",
+          "description": "The host or device lacks the memory the GPU route needs.",
+          "type": "string"
+        },
+        {
+          "const": "session_failed",
+          "description": "The GPU session failed to open, or its inference failed.",
+          "type": "string"
+        }
+      ]
+    },
     "WorkbenchScoringRouteStatus": {
       "additionalProperties": false,
       "properties": {
@@ -5710,6 +5765,17 @@
         },
         "configuration_revision": {
           "type": "string"
+        },
+        "fallback_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchScoringFallbackReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why scoring is not using a GPU route. Absent while a GPU route is active."
         },
         "model": {
           "type": "string"

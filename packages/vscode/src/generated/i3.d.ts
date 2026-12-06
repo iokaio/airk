@@ -1479,6 +1479,12 @@ export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verif
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
+/**
+ * The typed reason the built-in INT8 CPU route carries scoring instead of a
+ * GPU route. Contract decision under decisions 76 and 83.
+ */
+export type WorkbenchScoringFallbackReason = "no_gpu_route" | "disabled_by_setting" | "os_unsupported" | "prerequisite_missing" | "prerequisite_mismatch" | "provider_load_failed" | "model_verification_failed" | "device_unavailable" | "insufficient_memory" | "session_failed";
+
 export type WorkbenchScoringRouteStatus = {
     availability: WorkbenchScoringAvailability;
     backend: WorkbenchScoringBackend;
@@ -1489,6 +1495,10 @@ export type WorkbenchScoringStatus = {
     active_route: WorkbenchScoringRouteStatus | null;
     catalog_sha256: string;
     configuration_revision: string;
+    /**
+     * Why scoring is not using a GPU route. Absent while a GPU route is active.
+     */
+    fallback_reason?: WorkbenchScoringFallbackReason | null;
     model: string;
     model_revision: string;
     ordinary_retrieval: boolean;

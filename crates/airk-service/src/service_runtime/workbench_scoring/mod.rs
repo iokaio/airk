@@ -5,9 +5,9 @@ use airk_core::{
     agent_assist::settings::{SettingsDocument, store},
     service::ControlResponse,
     workbench_scoring::{
-        Availability, Backend, CONTEXT_KEY, ContextCandidate, ContextScoring, GTE_MODEL,
-        GTE_REVISION, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA, ScoringUse,
-        Status, Target, Vendor, Verification, raw_digest,
+        Availability, Backend, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason,
+        GTE_MODEL, GTE_REVISION, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA,
+        ScoringUse, Status, Target, Vendor, Verification, raw_digest,
     },
 };
 use std::sync::Arc;
@@ -84,6 +84,8 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
             backend: Backend::Cpu,
             availability: Availability::Verified,
         }),
+        // This build has no GPU scoring route; GPU builds report their own admission.
+        fallback_reason: Some(FallbackReason::NoGpuRoute),
         ordinary_retrieval: true,
     }
 }
