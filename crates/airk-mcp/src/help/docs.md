@@ -1527,12 +1527,17 @@ Workbench starts a private AIRK connection with the agent. Claude Code uses
 per-launch configuration and Codex uses a per-process server override.
 Workbench supplies the ACP stdio descriptor to Copilot, Grok and Antigravity.
 Grok and Antigravity require Windows Full access and the risk acknowledgement.
-Live AIRK reads for these two clients still need release qualification.
 
-The connection serves the scope and revisions approved at Send and closes when
-the turn ends or stops. Review a new turn to read changed publications. Trail
-records the tool, argument and result digests, scope, indexed revisions and
-citations. Open the turn's recording ID to inspect those calls after a reload.
+- Grok's first Stop ended uncertain and left listing and a cited read open.
+  The Windows follow-up listed tools, returned a cited read, cancelled an
+  active turn on Stop, and observed the bridge pipe close.
+- Antigravity's AIRK read turn failed. Bridge startup, tool listing, a cited
+  read and revocation remain unqualified.
+
+The connection serves the scope and revisions approved at Send. Review a new
+turn to read changed publications. Trail records the tool, outcome, scope,
+digests, revisions and any citations. Reopen the turn's recording ID to inspect
+those calls.
 Standalone Help chat serves release Help.
 
 ## workbench-case-witness

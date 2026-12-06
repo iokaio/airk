@@ -194,6 +194,14 @@ def mcp_discovery():
     from pathlib import Path
 
     Path("mcp-started").touch(exist_ok=True)
+    if len(sys.argv) == 3:
+        expected = Path(sys.argv[2]).resolve(strict=True)
+        if all(value and Path(value).resolve() == expected
+               for value in (os.environ.get("TEMP"), os.environ.get("TMP"))):
+            Path("mcp-fixture-temp").touch(exist_ok=True)
+    if os.environ.get("AIRK_WORKBENCH_EVIDENCE_PIPE") == (
+            r"123:456:\\.\pipe\airk-1.4-wb-child-00000000000000000000000000000001"):
+        Path("mcp-fixture-locator").touch(exist_ok=True)
     for line in sys.stdin.buffer:
         frame = json.loads(line)
         method = frame["method"]

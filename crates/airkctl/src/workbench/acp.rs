@@ -316,6 +316,10 @@ impl Session {
         if frame["id"] != id {
             return Update::Ignore;
         }
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if self.stage == Stage::Session {
+            super::claude::observe_i4_acp(super::claude::I4AcpObservation::SessionNewReply);
+        }
         if matches!(self.stage, Stage::Initialize | Stage::Session) && frame.get("result").is_none()
         {
             let error = &frame["error"];
@@ -347,10 +351,7 @@ impl Session {
                     "cwd":cwd,
                     "mcpServers":self.evidence_server.iter().collect::<Vec<_>>()
                 });
-                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-                if self.evidence_server.is_some() {
-                    super::claude::observe_i4_acp(super::claude::I4AcpObservation::DescriptorSent);
-                }
+
                 if self.client == Client::Grok && self.client.uses_full_access_bypass(mode) {
                     params["_meta"] = json!({"yoloMode":true});
                 }
@@ -381,6 +382,21 @@ impl Session {
             }
             Stage::Prompt => match result["stopReason"].as_str() {
                 Some("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests" | "refusal") => {
+                    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                    if let Some(reason) = [
+                        "end_turn",
+                        "cancelled",
+                        "max_tokens",
+                        "max_turn_requests",
+                        "refusal",
+                    ]
+                    .into_iter()
+                    .find(|reason| result["stopReason"] == *reason)
+                    {
+                        super::claude::observe_i4_acp(
+                            super::claude::I4AcpObservation::PromptStop { reason },
+                        );
+                    }
                     Update::Finished {
                         failed: result["stopReason"] != "end_turn",
                     }

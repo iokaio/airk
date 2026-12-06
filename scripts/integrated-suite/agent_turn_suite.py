@@ -191,8 +191,13 @@ def project_acp_observations(rows):
         if not isinstance(row, dict):
             continue
         kind = row.get("kind")
-        if kind in ("descriptor_sent", "bridge_served_list"):
+        if kind in ("discovery_enabled", "descriptor_sent", "session_new_reply",
+                    "startup_timed_out", "prompt_held", "bridge_entered", "bridge_served_list"):
             projected.append({"kind": kind})
+        elif kind == "prompt_stop":
+            reason = row.get("reason")
+            if reason in ("end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"):
+                projected.append({"kind": kind, "reason": reason})
         elif kind == "prompt_error":
             code = row.get("code")
             category = row.get("class")

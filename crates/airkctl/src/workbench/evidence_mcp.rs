@@ -150,6 +150,8 @@ pub(super) fn serve(input: &mut dyn Read, output: &mut dyn Write) -> u8 {
     else {
         return 1;
     };
+    #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+    super::claude::observe_i4_acp(super::claude::I4AcpObservation::BridgeEntered);
     serve_on(&locator, input, output)
 }
 

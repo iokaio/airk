@@ -4936,3 +4936,84 @@ available for a focused Stop witness if the combined check settles first.
 Antigravity's prior Stop result stands, so its new prompt checks the bridge
 and cited read. No API-billed route is authorized. The prompt sends only the
 synthetic fixture query and approved standard Workbench content.
+The signed diagnostic candidate is 56f34593ca451cd4c5a049ebeb5551daa8a6b0f1.
+The Windows test images for its one-Send-per-client follow-up had these
+SHA-256 values.
+
+| Image | SHA-256 |
+| --- | --- |
+| i4_console.exe | 6cad41be298aacd78268e65e9e546649b978734763f10f84dd94da4344190dcb |
+| airksvc.exe | 8a9910cbebb2bcd541c25f58f513c652cab237cf87dc4dd8ec83b0dafab0ab0d |
+| combined_reads-130b892f1201e05e.exe | b967f5263b827ab7f1c09313ce6ae9644527b6a521d7adec08fbba7f7de873a5 |
+
+The test invocation was
+`combined_reads-130b892f1201e05e.exe --ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp --nocapture`,
+with AIRK_TEST_D80_ADAPTER and AIRK_TEST_D80_SCENARIO set as below.
+A native find_code preflight returned the seeded api/probe.rs before either
+spot call. The service, runtime, source and consent settings were isolated
+from the installed AIRK and munarium.
+
+| CLI and scenario | Result |
+| --- | --- |
+| Grok 1.0.100, read-stop | Passed in 50.87 s with 100 filtered. The actual guarded bridge served tools/list and the native Trail witnessed the cited find_code read. The operator Stop was submitted after ACP acknowledgement. The turn ended cancelled with stop status stopped, a recorded command exit, and no surviving observed member. The exact bridge pipe was gone while the owner remained open. Reopening the same Trail returned the same rows. |
+| Antigravity 1.5.21, read | Failed in 44.90 s with 100 filtered. Workbench prepared the private descriptor for the confirmed turn, which ended failed. The projected ACP observations carried descriptor_sent without a prompt error code. The exact bridge, listing, a cited read and revocation were unobserved. The process tree drained and the retained Trail reopened. The previous active Stop pass stands. |
+
+The receipts are temp/d80/followup-live-grok-read-stop.log and
+temp/d80/followup-live-agy-read.log. Additional Antigravity probes used
+the same flags and a controlled server. The client listed tools with the
+verbatim working folder, passed the descriptor's fixture locator to the
+server, and preserved the approved TEMP and TMP in the child. These probes
+sent no model prompts. The exact Workbench launch still needs its own
+witnesses.
+
+Copilot's P1 cited eight lines in four locations in the e633d4762 ledger.
+They record the human account, SID or an Orca worktree path. The coordinator
+confirmed those belong in the ledger. The nine ACP receipts retain fixed
+observations and the reviews found no raw ACP blobs in branch history.
+P2 adds the exact per-client findings to bundled Help and Known Issues.
+It records Grok's initial uncertainty and the later passed check. It leaves
+Antigravity's claimed bridge lifetime unqualified.
+The first exact Antigravity discovery-only run settled failed in 43.22 s.
+The updated debug client for the final wire diagnosis has SHA-256
+d0fc9651d05b04040f945540fb6bdcdebb8117e52db42f5c602f2a31ced32b68. It ran the same combined_reads invocation with
+AIRK_TEST_D80_ADAPTER=agy and AIRK_TEST_D80_SCENARIO=discovery. The fixture
+preflight attested that prompt submission was disabled. The final run
+settled after 42.87 s with the ACP session/new descriptor flushed
+to vendor stdin and no correlated reply before Workbench's startup timeout.
+The projected receipt carried descriptor_sent and startup_timed_out, with
+no bridge entry or successful listing. The fixture and observed job members
+settled. The result locates the failure at actual ACP session creation.
+The vendor's reason for the missing reply is unavailable. The inert server
+controls establish that the installed CLI accepts the stdio entry, verbatim
+Windows paths, the environment entry, and the inherited temporary directory.
+No model prompt was sent in either discovery-only run. The final receipt
+is temp/d80/followup-live-wire-agy-discovery.log.
+
+The rebase and fixture checks passed warnings-denied Clippy in 59.02 s
+across the matched pair and its combined_reads test target. The final
+wire diagnostic passed warnings-denied Clippy on airkctl's library and
+i4_console example in 10.14 s. Native Help generation passed 2 tests with
+206 filtered and Help content and drift passed 17 with 191 filtered.
+The shared Help manifest and sealed Admin assets were regenerated. Admin
+build and asset drift passed, the native Help pilot bytes matched, and
+the 6A harness passed 12 focused controls. The exact commands and timing
+files are in temp/d80/followup-build-corrected.log,
+temp/d80/followup-p2-build.log and temp/d80/followup-wire-build.log.
+The current installed 6A release gate remains open for Antigravity.
+
+C: started the rebased native batch with 1,325,223,120,896 bytes free.
+Its largest observed decrease was 19,613,642,752 bytes, within the
+21,474,836,480-byte reservation. The P2 batch started with
+1,349,814,034,432 bytes free and showed a maximum observed decrease
+of 3,610,820,608 bytes. The wire batch started with 1,347,609,669,632
+bytes free and reserved 10,737,418,240 bytes. The floor is 161,061,273,600
+bytes. The three owned incremental directories were audited and cleared
+after each batch settled, reclaiming 5,996,522,150, 1,089,008,483 and
+385,082,693 bytes of files respectively. C: had 1,345,748,074,496 bytes
+free after the last cleanup. The identities and measured bytes are in
+the audited cleanup receipts under temp/d80.
+Final checked ownership covered 916 recent target files and 417 parents,
+61 Grok profile files and 50 Antigravity profile files, plus the Cargo cache
+database. The isolated source-scratch sibling was empty after teardown.
+The final repository check and whitespace check passed. The repository
+receipt is temp/d80/followup-final-repo-check.log.

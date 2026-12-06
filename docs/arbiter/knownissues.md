@@ -14,19 +14,20 @@ risk acknowledgement. Full access lets the vendor edit files and run commands
 without asking. The AIRK MCP grant remains limited to the approved turn scope.
 
 - **Grok.** ACP could not verify the effective restricted permission mode.
-  Workbench refuses Read-only, Auto and Ask. The launch requests
-  no vendor sub-agents with its native flag.
+  Workbench refuses Read-only, Auto and Ask. The launch requests no vendor
+  sub-agents with its native flag. Active Stop initially ended uncertain
+  and the listing and cited read were unqualified. The Windows follow-up
+  observed the exact guarded bridge list tools, return a cited read, and
+  close its pipe after active Stop cancelled the turn.
 - **Antigravity.** The native ACP editor completed a Default-mode edit
-  without approval. Workbench refuses Read-only, Auto and Ask.
-  Antigravity's native sub-agent policy remains vendor-controlled.
+  without approval. Workbench refuses Read-only, Auto and Ask. Vendor
+  sub-agent policy remains vendor-controlled. Active Stop passed with a
+  recorded exit. The AIRK read turn failed. A no-prompt replay wrote the ACP
+  session request and timed out waiting for its reply. Bridge startup, tool
+  listing, a cited read and revocation remain unqualified.
 - **Both.** Workbench-managed child start and limits, vendor resume and
   read-only Help chat are unavailable. Isolated Full-access sessions drained
-  and reopened the retained Trail. Live AIRK tool listing and a cited read
-  still need qualification on both clients.
-- **Stop and the private bridge.** Antigravity passed active Stop with a
-  recorded exit. Its AIRK read turn failed and the exact bridge was not
-  observed. Grok started the guarded bridge and its pipe closed at teardown.
-  Grok's Stop run ended uncertain. These gaps block release qualification.
+  and reopened the retained Trail.
 
 [Windows modes and limits](../Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
 · [Decision 80 receipt](../Workbench-v2/ledger.md#6-december-2026--decision-80-full-access-acp-adapters)

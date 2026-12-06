@@ -162,7 +162,22 @@ pub fn bind_i4_console_fixture_vendor(live_acp: Option<I4ConsoleLiveAcp>) -> any
             environment,
             live_acp,
         })
-        .map_err(|_| anyhow::anyhow!("fixture already bound"))
+        .map_err(|_| anyhow::anyhow!("fixture already bound"))?;
+    if i4_acp_discovery_only() {
+        observe_i4_acp(I4AcpObservation::DiscoveryEnabled);
+    }
+    Ok(())
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(super) fn i4_acp_discovery_only() -> bool {
+    CONSOLE_FIXTURE
+        .get()
+        .is_some_and(|fixture| fixture.live_acp.is_some())
+        && i4_console_root().is_some_and(|root| {
+            airk_ipc::endpoint::require_owner_private(&root.join("tmp/live-acp-discovery-only"))
+                .is_ok()
+        })
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -174,8 +189,16 @@ pub(super) fn i4_console_root() -> Option<&'static Path> {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum I4AcpObservation {
+    DiscoveryEnabled,
     DescriptorSent,
+    SessionNewReply,
+    StartupTimedOut,
+    PromptHeld,
+    BridgeEntered,
     BridgeServedList,
+    PromptStop {
+        reason: &'static str,
+    },
     PromptError {
         code: Option<i32>,
         class: &'static str,
@@ -912,6 +935,14 @@ fn write_loop(
             || stdin.flush().is_err()
         {
             break;
+        }
+        #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if pending.frame["method"] == "session/new"
+            && pending.frame["params"]["mcpServers"]
+                .as_array()
+                .is_some_and(|servers| !servers.is_empty())
+        {
+            observe_i4_acp(I4AcpObservation::DescriptorSent);
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(audit) = &audit

@@ -23,7 +23,16 @@ def qualify(args):
                                cwd=args.source, check=True, encoding="utf-8")
         return json.loads(reply.stdout)
 
+    scenario = os.environ.get("AIRK_TEST_D80_SCENARIO", "separate")
+    require(scenario in {"separate", "read", "stop", "read-stop", "discovery"},
+            "Unknown qualification scenario")
+    observations = args.control.parent / "tmp" / "live-acp-observations.jsonl"
+    with observations.open("xb"):
+        pass
     os.environ["AIRK_TEST_I4_REAL_ACP"] = args.adapter
+    if scenario == "discovery":
+        with observations.with_name("live-acp-discovery-only").open("xb"):
+            pass
     client = next(row for row in native("workbench", "clients")["clients"]
                   if row["adapter_id"] == args.adapter)
     require(client["available"] and client["edit_modes"] == ["full_access"]
@@ -35,9 +44,11 @@ def qualify(args):
                    "--expected-revision", revision, "--accept-risk")
     require(owned["policy"]["full_access_acknowledged"], "Native risk acknowledgement failed")
 
-    observations = args.control.parent / "tmp" / "live-acp-observations.jsonl"
-    with observations.open("xb"):
-        pass
+    if scenario == "discovery":
+        markers = project_acp_observations(json.loads(line)
+                                           for line in observations.read_bytes().splitlines())
+        require({"kind": "discovery_enabled"} in markers,
+                "The fixture did not attest that model submission is disabled")
 
     def turn(name, action, prompt, *, stop_after_text=None, stop_after_bridge=False):
         config = {
@@ -48,7 +59,7 @@ def qualify(args):
             "action": action, "prompt": prompt, "attach": False, "width": 120, "theme": "dark",
             "mode": "full-access", "bridge": str(args.client),
             "stop_after_text": stop_after_text, "stop_after_bridge": stop_after_bridge,
-            "stop_after_acknowledgement": action == "stop",
+            "stop_after_acknowledgement": action == "stop" and scenario != "discovery",
         }
         offset = observations.stat().st_size
         before = file_tree(args.source)
@@ -100,8 +111,18 @@ def qualify(args):
                           for row in processes["during"])
         return exact_image and processes["bridge_observed"], processes["bridge_closed"]
 
-    scenario = os.environ.get("AIRK_TEST_D80_SCENARIO", "separate")
-    require(scenario in {"separate", "read", "stop", "read-stop"}, "Unknown qualification scenario")
+    if scenario == "discovery":
+        opened = turn("discovery", "discovery", "Fictional qualification setup.")
+        kinds = {row["kind"] for row in opened["acp_observations"]}
+        require("descriptor_sent" in kinds and "prompt_held" in kinds,
+                "No authenticated no-prompt ACP session was observed")
+        print(json.dumps({"adapter": args.adapter, "fixture_prompt_held": True,
+                          "bridge_entered": "bridge_entered" in kinds,
+                          "bridge_served_list": "bridge_served_list" in kinds,
+                          "processes_settled": True}), flush=True)
+        require("bridge_served_list" in kinds, "The exact bridge did not serve a catalog")
+        return
+
     query = {"query": "wb_probe", "kind": "definition", "path": "api/probe.rs"}
     read, stopped = None, None
     if scenario != "stop":

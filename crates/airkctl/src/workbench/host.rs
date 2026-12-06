@@ -1873,6 +1873,10 @@ impl Turn {
                     .is_some_and(|deadline| now >= deadline)
                     || (!self.acknowledged && now >= self.ack_deadline && self.link.is_some()))
             {
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                if self.acp.is_some() && !self.fenced {
+                    super::claude::observe_i4_acp(super::claude::I4AcpObservation::StartupTimedOut);
+                }
                 self.lost(now, outcomes);
             }
         }
@@ -2114,6 +2118,12 @@ impl Turn {
                     return;
                 };
                 self.snapshot.vendor_session_id = Some(session.clone());
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                if super::claude::i4_acp_discovery_only() {
+                    super::claude::observe_i4_acp(super::claude::I4AcpObservation::PromptHeld);
+                    self.changed();
+                    return;
+                }
                 self.fenced = true;
                 if let Some(frame) = self
                     .acp

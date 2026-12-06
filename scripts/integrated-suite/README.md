@@ -246,9 +246,11 @@ Retain screenshots and the receipts for the original operation on a failure. Rep
 Build the debug i4_console example via airkctl test-support and select it with
 AIRK_TEST_I4_CONSOLE. Run the ignored decision_80_real_full_access_acp case
 from airk-cli combined_reads with test-i4-fixture. Set AIRK_TEST_D80_ADAPTER
-to grok or agy. AIRK_TEST_D80_SCENARIO selects separate, read, stop or
-read-stop. The separate scenario submits up to two subscription prompts.
-Each other scenario submits at most one. Record the batch ceiling beforehand.
+to grok or agy. AIRK_TEST_D80_SCENARIO selects separate, read, stop,
+read-stop or discovery. The separate scenario submits up to two subscription
+prompts. Read, stop and read-stop submit at most one. Discovery holds the
+prompt in the verified debug fixture and exercises only the real ACP setup.
+Record the batch ceiling beforehand.
 The case uses the existing I4 private install
 and fictional index. It acknowledges Full access only in that private
 installation and uses the selected vendor's existing Windows sign-in.

@@ -162,10 +162,13 @@ class AgentTurnSuiteTests(unittest.TestCase):
              "message": "private vendor text"},
             {"kind": "prompt_error", "code": "profile", "class": {"profile": "private"}},
             {"kind": "unrecognized", "config": "private"},
+            {"kind": "prompt_stop", "reason": "refusal", "config": "private"},
+            {"kind": "prompt_stop", "reason": "vendor message"},
         ]), [
             {"kind": "bridge_served_list"},
             {"kind": "prompt_error", "code": -32603, "class": "quota"},
             {"kind": "prompt_error", "code": None, "class": "unknown"},
+            {"kind": "prompt_stop", "reason": "refusal"},
         ])
 
     def test_live_airk_requires_a_typed_cited_read(self):

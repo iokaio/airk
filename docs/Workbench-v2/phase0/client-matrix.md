@@ -53,12 +53,17 @@ observed Windows evidence. The Phase 0 rows retain their original observations.
 | Antigravity 1.5.21 | Windows Full access after risk acknowledgement | Signed-in ACP started with `--dangerously-skip-permissions`. Read-only, Auto and Ask refuse because the native file tool wrote without requesting approval in the tested Default mode. Workbench-managed children and logical limits are unavailable. |
 
 Both signed-in clients started Full-access Workbench turns in the private Windows
-fixture. The process trees drained and the retained Trail reopened. Antigravity
-passed active Stop with a recorded command exit. Grok's Stop run ended uncertain.
-Grok started the exact guarded AIRK bridge and its pipe closed at teardown.
-Antigravity did not show that bridge. Neither CLI returned a cited AIRK read in
-the observed runs. Real tool listing, reads and the remaining teardown checks
-are release gates. [Decision 80 qualification receipt](../ledger.md#6-december-2026--decision-80-full-access-acp-adapters)
+fixture. Their process trees drained and the retained Trail reopened. On the
+first base, Antigravity passed active Stop and Grok's Stop ended uncertain.
+After rebasing to the Decision 78 follow-up, Grok listed tools and returned a
+cited read through the exact AIRK bridge. An active Stop cancelled the turn,
+recorded a command exit and removed access to the bridge pipe. Antigravity's
+read turn still failed. The no-prompt replay wrote ACP session/new with
+the exact descriptor and timed out before a correlated reply. The same
+installed CLI listed an inert server's tools in the diagnostic control.
+Exact bridge startup, listing, a cited read and revocation remain release
+gates for Antigravity.
+[Decision 80 follow-up](../ledger.md#6-december-2026--decision-80-private-bridge-follow-up)
 
 The picker runs an account-only command for Claude Code and Codex. It reports
 the other clients' version and effective Workbench capability. A vendor login
