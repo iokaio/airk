@@ -72,6 +72,31 @@ pub fn on_mcp(name: &str) -> bool {
         || public_name_of_native(name).is_some_and(|public| MCP_TOOLS.contains(&public))
 }
 
+/// Native tools whose CLI evidence shorthands may infer a catalog grant.
+pub fn allows_implicit_cli_catalog(name: &str) -> bool {
+    matches!(
+        name,
+        "airk_code_facts"
+            | "airk_context"
+            | "airk_covering_tests"
+            | "airk_document_facts"
+            | "airk_file_info"
+            | "airk_find_code"
+            | "airk_imports"
+            | "airk_list_files"
+            | "airk_outline"
+            | "airk_parse"
+            | "airk_read_document"
+            | "airk_read_file"
+            | "airk_references"
+            | "airk_related_code"
+            | "airk_relationships"
+            | "airk_search"
+            | "airk_session_map"
+            | "airk_symbols"
+    )
+}
+
 /// The operation a native, public or operation spelling names. A renamed
 /// public name maps to its operation; a native name loses one `airk_`
 /// prefix; anything else is returned unchanged. Routing uses this to treat

@@ -93,14 +93,17 @@ fn observe(root: &Path) -> Result<()> {
         "private installation missing"
     );
     let discovery = std::sync::Arc::new(I4Fixture::discovery_at(root.to_path_buf()));
-    for case in CASES {
-        let output = Ctl::new()
+    let client = || {
+        let mut client = Ctl::new();
+        client
             .with_fixture_discovery(discovery.clone())
             .arg("--service-runtime-dir")
             .arg(root.join("state"))
-            .args(case.command)
-            .arg("--output=json")
-            .output()?;
+            .arg("--output=json");
+        client
+    };
+    for case in CASES {
+        let output = client().args(case.command).output()?;
         let error = serde_json::from_slice::<Value>(&output.stderr).unwrap_or(Value::Null);
         let outcome = if output.status.success() {
             OK
@@ -134,6 +137,13 @@ fn observe(root: &Path) -> Result<()> {
             "exit":output.status.code(),"proof":proof,"error":error,"native_failure":native_failure})
         );
     }
+
+    // An inferred catalog project must not authorize an unrelated tool.
+    let projects = client().args(["tools", "call", "projects"]).output()?;
+    assert_eq!(projects.status.code(), Some(1), "{projects:?}");
+    assert!(projects.stdout.is_empty(), "{projects:?}");
+    let error: Value = serde_json::from_slice(&projects.stderr)?;
+    assert_eq!(error["code"], "project_not_registered", "{error}");
     Ok(())
 }
 

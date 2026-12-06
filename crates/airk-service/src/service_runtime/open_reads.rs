@@ -246,8 +246,9 @@ async fn response_inner(
         return tools_call::failed(&error);
     }
     let help = airk_frontend::tool_call::is_local_help(&call.tool);
-    // Loopback Help is always a guide lookup, independent of connection defaults.
-    if help && matches!(caller, Caller::Loopback) {
+    let named = !call.index_names.is_empty() || !call.set_names.is_empty();
+    // Loopback Help only needs admission when the call itself names a scope.
+    if help && matches!(caller, Caller::Loopback) && !named && call.workspace.is_none() {
         return help_response(call.arguments, caller);
     }
     if call.tool == airk_mcp::open::LIST_SCOPES {
@@ -257,13 +258,15 @@ async fn response_inner(
         Ok(listing) => listing,
         Err(code) => return refused(code),
     };
-    let named = !call.index_names.is_empty() || !call.set_names.is_empty();
     // U110: the local caller names its scope, or names a workspace whose
     // stored default applies; nothing else is ambient.
     let stored_default;
     let configured: [String; 1];
     let mut scope = json!({"source": "named"});
-    let requested = if !named && let Some(name) = call.configured_scope.as_deref() {
+    let requested = if !help
+        && !named
+        && let Some(name) = call.configured_scope.as_deref()
+    {
         // The connection's configured scope: an index set by that id or
         // name, else an index (an `idx_` id names an index).
         configured = [name.to_owned()];
@@ -324,9 +327,6 @@ async fn response_inner(
     let Some(revision) = listing.revision else {
         return refused(agent_scope::SCOPE_UNAVAILABLE);
     };
-    if help {
-        return help_response(call.arguments, caller);
-    }
     let index_ids_text: Vec<String> = index_ids.iter().map(ToString::to_string).collect();
     let identity = match agent_plane::open_scope_identity(listing.namespace, revision, &index_ids) {
         Ok(identity) => identity,
@@ -345,6 +345,9 @@ async fn response_inner(
             return refused(agent_scope::SCOPE_UNAVAILABLE);
         }
     };
+    if help {
+        return help_response(call.arguments, caller);
+    }
     if reads::is_read(&call.tool) {
         let admitted = workbench_reads::Admission {
             listing: &listing,

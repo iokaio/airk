@@ -16,6 +16,71 @@ const HELP_ROUTE: &str = "/admin/spaces/service/manage/help";
 const NO_PROJECT_GUIDE: &str = "workbench-open-help";
 const UNKNOWN_INDEX: &str = "idx_01010101010101010101010101010101";
 
+#[tokio::test]
+async fn loopback_help_admits_explicit_scope_and_ignores_connection_defaults() -> Result<()> {
+    let fixture = Fixture::without_gte_payload(true, false)?;
+    let _service = fixture.start().await?;
+    let mut mcp = McpSession::start_configured(&fixture, "missing-configured-help-scope")?;
+    let call = |mcp: &mut McpSession, id, name, arguments| {
+        mcp.request(id, "tools/call", json!({"name":name,"arguments":arguments}))
+    };
+
+    let evidence = call(&mut mcp, 2, "find_code", json!({"query":"boundaryneedle"}))?;
+    assert_eq!(
+        evidence["result"]["structuredContent"]["error"]["code"], "scope_name_unknown",
+        "{evidence}"
+    );
+    let guide_args = json!({"topic":NO_PROJECT_GUIDE});
+    let unselected = call(&mut mcp, 3, TOOL, guide_args.clone())?;
+    assert_ne!(unselected["result"]["isError"], true, "{unselected}");
+    let expected = contents(&unselected["result"])?;
+    assert_eq!(expected["topic"], NO_PROJECT_GUIDE);
+    assert!(expected.get("read_scope").is_none(), "{expected}");
+
+    let index = fixture.indexes[0].to_string();
+    let folder = &fixture.registrations[0].root;
+    let (code, _, stderr) = airkctl_full(
+        &fixture,
+        &["scope", "default", "--workspace", folder, "--index", &index],
+    )
+    .await?;
+    ensure!(code == 0, "scope default failed: {stderr}");
+    let installation = fixture
+        .isolated_i4
+        .as_ref()
+        .context("private I4 installation")?;
+    let unselected_folder = installation.root.join("tmp");
+
+    for (offset, (field, admitted, unknown)) in [
+        ("index_ids", json!([index]), json!([UNKNOWN_INDEX])),
+        (
+            "index_set_ids",
+            json!([fixture.projects[0]]),
+            json!(["missing-help-index-set"]),
+        ),
+        ("workspace", json!(folder), json!(unselected_folder)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = 4 + 2 * offset as u64;
+        let mut scoped = guide_args.clone();
+        scoped[field] = admitted;
+        let admitted = call(&mut mcp, id, TOOL, scoped.clone())?;
+        assert_ne!(admitted["result"]["isError"], true, "{field}: {admitted}");
+        assert_eq!(contents(&admitted["result"])?, expected, "{field}");
+
+        scoped[field] = unknown;
+        let refused = call(&mut mcp, id + 1, TOOL, scoped)?;
+        assert_eq!(refused["result"]["isError"], true, "{field}: {refused}");
+        assert_eq!(
+            refused["result"]["structuredContent"]["error"]["code"], "scoped_read_unavailable",
+            "{field}: {refused}"
+        );
+    }
+    Ok(())
+}
+
 fn guide_cli(client: &Path, control: &Path, cwd: &Path) -> Command {
     let mut cli = fixture_child_command(client);
     cli.creation_flags(0x0800_0000)

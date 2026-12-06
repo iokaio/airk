@@ -5,6 +5,13 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Open Help reads
+
+Loopback Help with no explicit index, index-set or workspace selector reads
+the release catalog without resolving connection defaults. Explicit Help scopes
+use the same catalog resolution and revision-bound admission as CLI open reads.
+The reply remains release guidance after admission.
+
 ## Scoped watch discovery
 
 The scoped index discovery owner handles opt-in watch reads for a single index

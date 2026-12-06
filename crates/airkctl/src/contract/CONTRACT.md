@@ -100,6 +100,9 @@ explicit runtime-directory rules.
 A one-shot evidence read with no explicit legacy registration uses the catalog
 project covering the selected folder when the service has a catalog clock.
 The CLI uses the same catalog grant and native handler as Search and Find.
+The implicit grant applies only to the native evidence tools listed in
+`airk_core::tool_names::allows_implicit_cli_catalog`. Other tools keep their
+existing selection rules.
 A missing or ambiguous catalog project returns `scoped_read_unavailable` and
 details the folder selection problem. Explicit legacy selectors and services
 without a catalog retain registration resolution. Registration-specific reads

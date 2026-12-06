@@ -18,8 +18,11 @@ current folder grants no scope, even inside an indexed project or an I2 window.
 An explicit selector requires admission before the guide lookup. A selector
 that cannot be admitted returns a typed refusal. The CLI names the selection
 and explains how to retry without it. Browser Admin, Workbench Management and
-loopback MCP can read the same release guides with no project. A selected index
-never adds project content to a release guide.
+loopback MCP can read the same release guides with no project. Loopback MCP
+ignores connection scope and MCP roots for Help. Explicit index, index-set and
+workspace selectors use the same catalog admission and typed scope refusals
+as the CLI open-read path. A selected index never adds project content to a
+release guide.
 
 ## Shared content contract
 

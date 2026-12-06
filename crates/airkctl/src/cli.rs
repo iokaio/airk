@@ -2709,7 +2709,7 @@ fn call(
             projection,
         );
     }
-    if !matches!(tool.as_str(), "airk_help" | "help") {
+    if airk_core::tool_names::allows_implicit_cli_catalog(&tool) {
         match scope_selection::implicit_catalog(cx, selection) {
             Ok(Some(scope)) => {
                 return scope_selection::catalog_read(cx, scope, &tool, arguments, projection);
