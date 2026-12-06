@@ -1,5 +1,83 @@
 # AIRK candidate known issues
 
+## Windows native tests during the 1.8.219 scope-parity landing
+
+Recorded 6 December 2026. The provisioned landing batch at `aca8db4dc`
+failed all four cases below. The filtered run on `f434dff57` ran one
+test process at a time and passed three of them.
+[Run dispositions](../Workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)
+
+Landing receipt paths below are relative to `wb-integ/temp/`. The
+landing batch is `UI-gte-1819-scope-parity-landing/native-parity-provisioned.log`.
+The filtered console log, JUnit and invocation are under
+`wb-gte-scorer/temp/scope-parity/four-case-rerun.*`.
+
+### One Tree CLI status — pre-existing
+
+**Owner** Native combined read observation in
+[airk-frontend](../../crates/airk-frontend/src/unified_mcp.rs).
+
+The inferred `index status` call exhausted its deadline during observation
+and returned `combined_status_timeout`. The same assertion failed with
+the same code at `b6f6e9178`. The filtered run passed.
+
+**Next action** Record the observation phase, remaining budget and selected
+member readiness at refusal to find what consumed the deadline.
+
+**Receipts** Landing line 109, filtered line 88 and
+`UI-gte-final-combined-check/full-native.log:1716`.
+
+### Semantic split destination — pre-existing
+
+**Owner** Native split destination Configure execution in
+[airk-supervisor](../../crates/airk-supervisor/src/project_worker_split.rs).
+
+The destination Configure job returned `configuration_failed_reinspect`
+during `building`, leaving the split at `split_child_needs_attention`.
+The filtered run and five pre-scope runs show that same signature.
+The underlying Configure error is absent from those receipts.
+
+**Next action** Capture the original Configure error alongside the
+destination job receipt and trace the failing configuration step.
+
+**Receipts** Landing line 342, filtered line 90 and
+`UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log:255` at
+`d67b746d4`.
+
+### Management evidence public search — intermittent
+
+**Owner** The [management evidence fixture](../../crates/airk-cli/tests/combined_reads/management_evidence.rs).
+
+The public search in the landing batch
+returned `window_unknown` after the fixture left its 30-second lease idle
+while exercising a second window. The timing is consistent with lease
+expiry. The case passed alone and on earlier integration revisions.
+
+**Next action** Use the fixture's existing lease renewal while exercising
+the comparison window and record lease age at the public search.
+
+**Receipts** Landing line 65, filtered line 87,
+`UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log:65` at
+`d67b746d4` and `UI-gte-1.8.215-native-qualification/workspace-native.log:333`
+at `ae107333c`.
+
+### Interrupted split funding acknowledgment — intermittent
+
+**Owner** Native Job status in
+[airk-service](../../crates/airk-service/src/service_management.rs).
+
+The existing Job status read returned `registry_busy` in the landing
+batch before the funding acknowledgment checks. The case passed alone.
+A pre-scope run failed at the ordinary-credit verification step.
+
+**Next action** Capture registry contention and management queue timing
+for the original job ID to distinguish a busy registry from an unavailable
+Job reply.
+
+**Receipts** Landing line 165, filtered line 89,
+`UI-native-failures-b-qualified-landing/combined-parallel.log:64` at
+`030593388` and `UI-native-failures-b-landing/combined-parallel.log:180`.
+
 ## Agent hooks in the 1.9 candidate
 
 The 28 November 2026 Windows probes exercised Codex 0.171.0 and GitHub Copilot CLI 1.0.117. [Probe evidence and observations](back-to-rust.md#510-phase-6-results-from-28-november-2026)
