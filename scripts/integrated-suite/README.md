@@ -5,6 +5,45 @@ Use this suite to qualify signed Windows AIRK 1.8.217 against the actual install
 
 The CLI sections create indexes and fixtures, change and restore Search scoring, and stop and start the service when selected. Sections 9 and 15 use the separate [keep-data runner](#keep-data-removal-reinstall-and-copy-only-setup) with a disposable install for each fixture journey. Removal requires explicit consent. The separate section 6A runner sends subscription-backed Workbench turns and tests one reversible working-tree edit when the Windows execution guard permits it.
 
+## Gate runbook for 1.8.220
+
+This is the command order for the [1.9.0 release gate](../../docs/testing/integrated-suite.md#11-release-gate-for-190) on the Windows 1.8.220 candidate. The working installation is 1.8.219 with a ready munarium index. Run every step as **TYAI\tdotn** in PowerShell 7 from a checkout of the reviewed 1.8.220 source commit, which must include `-Version` and `-UpgradeInstalled` on `Invoke-IntegratedSuite.ps1`. Durations are estimates unless a receipt is named; record the measured times in the ledger.
+
+**Parallel or serial.** Steps P1–P6 can run in parallel with each other and while the build finishes. Gate steps G1–G9 share one installed service, its settings and its restarts, so run them one at a time in the order given. G9 removes and restores the working installation, so it runs last.
+
+### Preparation (parallel)
+
+| Step | Command or check | Pass condition |
+| --- | --- | --- |
+| P1 | `Get-PSDrive C,D` | C: at least 150 GiB free (161,061,273,600 bytes), D: at least 200 GiB. Record the free bytes and the G9 reservation in the ledger. |
+| P2 | `npm ci --prefix scripts/integrated-suite --ignore-scripts` | `node_modules/@vscode/test-electron` and `playwright-core` exist. Required by G3, G4 and G5. |
+| P3 | Create a console Python environment under the checkout's ignored `temp/`, install `pywin32 psutil Pillow pywinpty==3.0.2 pyte==0.8.2`, then set `$env:AIRK_TEST_UI_PYTHON` to its `Scripts\python.exe`. | `& $env:AIRK_TEST_UI_PYTHON -I -c "import win32api, psutil, PIL, winpty, pyte"` exits 0. Required by 6.1 and 6A. |
+| P4 | `cargo build --locked --timings -p airkctl --features test-support --bin airk` at the candidate commit, with its own Cargo target and a C: reservation. | The debug client reports 1.8.220. It is the `-SignInAirk` client for G4 and stays outside the installation. |
+| P5 | Harness checks: `node --test scripts/integrated-suite/browser-suite.test.mjs`, `node --test scripts/integrated-suite/extension-suite.test.cjs`, `python -B -m unittest discover -s scripts/integrated-suite -p test_agent_turn_suite.py`, `pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1`. | 6, 8, 9 and 29 checks pass. |
+| P6 | Source and agent state, read only. In munarium: `git branch --show-current`, `git status --porcelain=v1`. Then `airk library list --all --output json` and `airk workbench clients --output json`. | munarium is on `main` with only the pre-existing untracked `matrix/`. munarium belongs to an index set (13.10). No leftover `editor-fixture-*` or other test index is listed. Each signed-out agent is either signed in by the user or accepted as SKIPPED. Copilot's trusted folders include `D:\code\Github\munarium` if Copilot turns there must not stop at a trust prompt; only the user changes that setting. |
+
+Set the candidate inputs from the build receipt before G1: `$installer`, `$sha256`, `$vsix`, `$vsixSha256`, the 1.8.219 `$previousVsix` and `$previousVsixSha256`, `$portableZip` and `$portableSha256`, and for G9 the working 1.8.219 installer, its digest and the registered uninstall DAT digest.
+
+### Gate sections (serial)
+
+| Step | Sections | Command | Notes | Estimate |
+| --- | --- | --- | --- | --- |
+| G1 | 10 | `./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 10 -UpgradeInstalled -Version 1.8.219 -UpgradeVersion 1.8.220 -InstallerPath $installer -InstallerSha256 $sha256` | In-place upgrade of the working installation, headless and without reset. It captures the library, munarium readiness and the `pin_matrix_root` search, upgrades, and requires the same install ID, locations, file count, library and ordered results. A failure stops the gate. | 10 min |
+| G2 | 1 | `./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 1 -VerifyInstalledOnly -Version 1.8.220 -InstallerPath $installer -InstallerSha256 $sha256` | Signature, digest, setup receipt, PATH, health, scoring and process checks on the upgraded install. | 5 min |
+| G3 | 2, 3, 4 | `./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 2,3,4 -Version 1.8.220 -Interactive` | Section 3 resumes the existing munarium entry. Section 2 expects a clean catalog, so retire leftover test indexes first or record its failure. 4.7 creates the `airk-smoke` index; keep `smoke_root`. | 30 min |
+| G4 | 12, 13 | `pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $vsix -VsixSha256 $vsixSha256 -PreviousVsix $previousVsix -PreviousVsixSha256 $previousVsixSha256 -ExpectedServiceVersion 1.8.220` | Needs P2. 12.3 and 13.9 stop and start the service; 13.8 toggles scoring and restores it. 12.4 is skipped here: it needs `-AllowServiceRemoval` and an empty installation slot (see G9). | 45 min |
+| G5 | 5, 6 | `./scripts/integrated-suite/Invoke-BrowserSuite.ps1 -SignInAirk $debugClient -Python $env:AIRK_TEST_UI_PYTHON -ExpectedServiceVersion 1.8.220` | Needs P2, P3 and P4. 5.8 and 6.8 restart the service. 5.3 and 6.4 create and retire a fixture index. | 45 min |
+| G6 | 6A | `./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -Version 1.8.220 -Python $env:AIRK_TEST_UI_PYTHON -IncludeWeb`, then `-Case 6A.3-edit` | Needs P3. Subscription turns only, no paid API calls. Unavailable agents are SKIPPED with their exact status. 6A.7 reports PENDING until the Edge sign-in helper is integrated, so it cannot pass yet. Check munarium's status and diff afterward against P6. | 1–2 h |
+| G7 | 8 | `./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 8 -Version 1.8.220 -Interactive` | Restarts the service. 8.3 needs the operator to sign out and back in; do it last in this step. | 15 min plus sign-in |
+| G8 | 7 | [VS Code runbook](vscode-extension.md) | Manual extension checks not covered by 12 and 13. | 20 min |
+| G9 | 9, 15 | `./scripts/integrated-suite/Invoke-KeepDataSuite.ps1 @inputs` with `Section = @(9, 15)`, `DisplaceWorkingInstall = $true`, the candidate and working inputs above, `CandidateVersion = '1.8.220'`, `ReserveGiB` from P1 and `FreeFloorGiB = 150` | Destructive. Every case runs on a disposable install root; the runner copies the stopped working data, removes the working install with keep-data, then reinstalls and verifies munarium adoption. The GUI rows (15.1, 15.4 GUI) need the operator. If 12.4 is required, run it while the slot is empty only through a separately reviewed procedure; otherwise record it as open. | 2–3 h |
+
+Preview any step first with its `-WhatIf` form: `-WhatIf` on the integrated runner (with the same `-Section`, `-Version` and `-UpgradeInstalled` options), the extension, browser and agent runners, and `-DisplaceWorkingInstall -WhatIf` on the keep-data runner. None of these launch processes or write receipts.
+
+### Reporting (section 16)
+
+Each runner writes `summary.md`, `summary.json` and its case receipts under `temp/integrated-suite/` (`<time>/`, `editor-<time>/`, `browser-<time>/`, `agents/`, `keep-data-<id>/`). Keep them private. Add one Workbench ledger entry with the candidate version and installer digest, the verified identity, C: and D: free space at start and end, and a table of every test with its result, elapsed time and receipt path. Give each new failure an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason. The gate passes only when sections 5, 6 (with 6A), 12, 13 and 15 pass and every other section passes or has an accepted known issue.
+
 ## Before running
 
 - Use PowerShell 7 on the interactive workstation as **TYAI\tdotn** with SID **S-1-5-21-3678370870-3858642417-826968105-1002**. The receipt and scratch writers check the active account, output owner and parent policy.
@@ -175,6 +214,12 @@ The runner captures the installed pair, locations, library and munarium
 readiness before setup. It installs headless using those same locations and
 compares the full library and ordered search result afterward. The receipt
 keeps the raw outputs and setup log. See [section 10](../../docs/testing/integrated-suite.md#10-in-place-upgrade).
+
+To upgrade the working default installation instead of a fixture, replace
+`-UpgradeFixtureRoot` with `-UpgradeInstalled` and set `-Version` to the
+installed baseline, as in step G1 of the [gate runbook](#gate-runbook-for-18220).
+`-Version` also selects the installed version that sections 1–4 and 8 expect;
+it defaults to 1.8.217.
 
 ## Receipts
 
