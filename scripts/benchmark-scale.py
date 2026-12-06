@@ -28,11 +28,13 @@ spec.loader.exec_module(clients)
 
 def native_corpus(operation):
     @wraps(operation)
-    def invoke(binary, directory, *args, **kwargs):
+    def invoke(binary, directory, *args, cli=None, **kwargs):
+        # `binary` is the runtime's service image (airksvc on a split pair);
+        # the fixture derives the pair's airk CLI and verifies an explicit one.
         owner = directory / (operation.__name__ + "-native")
         owner.mkdir()
         timeout = signature(operation).bind_partial(binary, directory, *args, **kwargs).arguments.get("command_timeout", 1800)
-        with clients.Fixture(binary.parent, owner, command_timeout=timeout, job_timeout=timeout) as fixture:
+        with clients.Fixture(binary.parent, owner, command_timeout=timeout, job_timeout=timeout, cli=cli) as fixture:
             assert fixture.binary == binary
             return operation(binary, directory, *args, fixture=fixture, **kwargs)
     return invoke
@@ -67,7 +69,8 @@ def native_runner(fixture, root, state, directory, prefix, measurements, timeout
         # Only these source/evidence reads may repeat a complete typed rejection.
         # Never put index/configuration or other mutations through this path.
         measure = measured_read if args[0] in ("status", "search", "files", "read") else measured
-        value, metrics = measure([str(fixture.binary), *measurement_arguments(fixture, prefix, args), *args], directory,
+        # User commands run on the pair's airk CLI; airksvc is service-only.
+        value, metrics = measure(fixture.user_command(*measurement_arguments(fixture, prefix, args), *args), directory,
                                  prefix + "-" + label, timeout=timeout, environment=fixture.environment)
         if "content" in value:
             assert not value.get("isError"), value
@@ -443,7 +446,8 @@ def public_corpus(binary, directory, measurements, command_timeout=1800, *, fixt
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, required=True, help="The runtime's service image (airksvc on a split pair)")
+    parser.add_argument("--airkctl", type=Path, help="A split pair's own airk CLI (verified; derived from the pair when omitted)")
     parser.add_argument("--output", type=Path, required=True, help="new directory for fixtures/state/results; retained for review")
     parser.add_argument("--files", type=int, default=16_384)
     parser.add_argument("--bytes-per-file", type=int, default=8192)
@@ -468,9 +472,11 @@ def main():
               "command_timeout_seconds": args.command_timeout_seconds,
               "measurements": measurements, "corpora": []}
     try:
-        result["corpora"].append(synthetic(binary, directory, args.files, args.bytes_per_file, measurements, args.command_timeout_seconds))
+        result["corpora"].append(synthetic(binary, directory, args.files, args.bytes_per_file, measurements,
+                                           args.command_timeout_seconds, cli=args.airkctl))
         if args.cpython:
-            result["corpora"].append(public_corpus(binary, directory, measurements, args.command_timeout_seconds))
+            result["corpora"].append(public_corpus(binary, directory, measurements, args.command_timeout_seconds,
+                                                   cli=args.airkctl))
         result["passed"] = True
     except Exception as error:
         result.update(passed=False, error=str(error))

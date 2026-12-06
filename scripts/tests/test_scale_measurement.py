@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise benchmark process accounting and child failure handling."""
+import functools
 import importlib.util
 import json
 from pathlib import Path
@@ -184,6 +185,8 @@ class ScaleMeasurementTests(unittest.TestCase):
             owner = Path(directory)
             fixture = mock.Mock()
             fixture.binary = Path("native.exe")
+            fixture.cli = None  # Pre-split image: user commands run on the one executable.
+            fixture.user_command = functools.partial(BENCHMARK.clients.Fixture.user_command, fixture)
             fixture.arguments.return_value = ["--catalog-session", "exact-grant"]
             fixture.management_arguments.return_value = ["--service-project", "exact-owned-binding"]
             fixture.projects = {"probe": {"binding": "owned"}}
@@ -206,6 +209,56 @@ class ScaleMeasurementTests(unittest.TestCase):
                     runner("configure", "configure", "--file", str(configuration))
                 self.assertEqual(fixture.configure.call_count, 1)
                 retried.assert_not_called()
+
+    def test_split_pair_user_commands_run_on_the_cli_never_the_service_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            owner = Path(directory)
+            fixture = mock.Mock()
+            fixture.binary = Path("airksvc.exe")
+            fixture.cli = Path("airk.exe")
+            fixture.user_command = functools.partial(BENCHMARK.clients.Fixture.user_command, fixture)
+            fixture.arguments.return_value = ["--catalog-session", "exact-grant"]
+            fixture.management_arguments.return_value = ["--service-project", "exact-owned-binding"]
+            fixture.projects = {"probe": {"binding": "owned"}}
+            runner = BENCHMARK.native_runner(fixture, owner, owner / "state", owner, "probe", [], 1)
+            with mock.patch.object(BENCHMARK, "measured", side_effect=RuntimeError("stop after command")) as measured:
+                with self.assertRaisesRegex(RuntimeError, "stop after command"):
+                    runner("index", "index")
+            self.assertEqual(measured.call_args.args[0],
+                             ["airk.exe", "--service-project", "exact-owned-binding", "index"])
+            with mock.patch.object(BENCHMARK, "measured_read", side_effect=RuntimeError("stop after read")) as read:
+                with self.assertRaisesRegex(RuntimeError, "stop after read"):
+                    runner("search", "search", "--mode", "lexical", "probe")
+            self.assertEqual(read.call_args.args[0],
+                             ["airk.exe", "--catalog-session", "exact-grant", "search", "--mode", "lexical", "probe"])
+
+    def test_native_corpus_passes_the_explicit_cli_and_requires_the_service_image(self):
+        observed = {}
+
+        class Fixture:
+            def __init__(self, runtime, owner, command_timeout, job_timeout, cli=None):
+                observed.update(runtime=runtime, cli=cli, timeout=command_timeout)
+                self.binary = runtime / "airksvc"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        @BENCHMARK.native_corpus
+        def corpus(binary, directory, command_timeout=1800, *, fixture):
+            return fixture.binary
+
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(BENCHMARK.clients, "Fixture", Fixture):
+            runtime = Path(directory) / "runtime"
+            self.assertEqual(corpus(runtime / "airksvc", Path(directory), 7, cli=runtime / "airk"), runtime / "airksvc")
+            self.assertEqual(observed, {"runtime": runtime, "cli": runtime / "airk", "timeout": 7})
+            other = Path(directory) / "other"
+            other.mkdir()
+            with self.assertRaises(AssertionError):  # The CLI is not the service image.
+                corpus(runtime / "airk", other, cli=None)
 
 
 if __name__ == "__main__":

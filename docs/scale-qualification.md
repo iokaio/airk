@@ -11,11 +11,12 @@ It crosses 1/4/10 registered projects with 1/10/50 persistent MCP clients, measu
 `scripts/benchmark-scale.py` measures an explicitly bounded workload using the public CLI. Its default original fixture has 16,384 files of 8,192 bytes each: 128 MiB of source, exceeding the bootstrap's former 10,000-file and 64 MiB defaults. The harness explicitly configures collection scan limits and a 16 GiB collection/32 GiB root quota. This qualification profile is recorded in its report; the historical measurements below use that explicit profile, independently of the [automatic ingestion defaults introduced in 1.1.0](ingestion-limits.md).
 
 ~~~console
+python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
 python scripts/build-service-runtime.py --profile release --destination target/scale-runtime
-python scripts/benchmark-scale.py --binary target/scale-runtime/airk --output target/scale-qualification --cpython
+python scripts/benchmark-scale.py --binary target/scale-runtime/airksvc --airkctl target/scale-runtime/airk --output target/scale-qualification --cpython
 ~~~
 
-On Windows use `target/scale-runtime/airk.exe`; on Mac use `target/scale-runtime/AIRK.app/Contents/MacOS/airk`. The main must belong to the verified separate runtime pair. The output directory must be new. It retains original fixtures, local index state, command JSON, stderr and `report.json` for inspection. These files are ignored development artifacts; do not package or publish retained index/source contents. Omit `--cpython` for a completely offline run.
+`--binary` names the split pair's `airksvc` service image and `--airkctl` its `airk` CLI, which runs every measured user command; the CLI is derived from the pair when omitted and must be the pair's own image when given. On Windows use `airksvc.exe` and `airk.exe`; on Mac use `AIRK.app/Contents/MacOS/airksvc` and `AIRK.app/Contents/MacOS/airk`. Both images must belong to the verified runtime pair. The output directory must be new. It retains original fixtures, local index state, command JSON, stderr and `report.json` for inspection. These files are ignored development artifacts; do not package or publish retained index/source contents. Omit `--cpython` for a completely offline run.
 
 `--command-timeout-seconds` sets a per-command deadline from 1 to 5,400 seconds; the default is 1,800 seconds. Timeout or any failed acceptance check leaves `passed: false`. Increasing a deadline does not qualify a workload that has not completed.
 

@@ -34,6 +34,27 @@ class PlanTests(unittest.TestCase):
         self.assertIn("target: x86_64-pc-windows-msvc",extended)
         self.assertIn("--target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env",extended)
         self.assertIn("--destination artifacts/qualification/runtime --profile release",extended)
+        # Reviewed literals: the same admin check, node pin and model input acquisition as
+        # ci.yml, all before native compilation; the split pair's service and CLI images.
+        admin = extended.index("run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json")
+        acquire = extended.index('python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model')
+        model = extended.index("python scripts/provision-local-model.py --destination target/local-vector-model\n")
+        static = extended.index("python scripts/provision-static-onnx-runtime.py")
+        build = extended.index("python scripts/build-service-runtime.py")
+        self.assertLess(extended.index("actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38"), admin)
+        self.assertIn("node-version: '24.15.0'", extended)
+        self.assertTrue(admin < acquire < model < static < build)
+        self.assertNotIn("provision-local-model.py --destination target/local-vector-model --download", extended)
+        self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", extended)
+        for os_name, service, cli in (("ubuntu-24.04", "airksvc", "airk"), ("windows-2025", "airksvc.exe", "airk.exe")):
+            self.assertIn(f"- os: {os_name}\n", extended)
+            self.assertIn(f"executable: {service}\n            airkctl: {cli}\n", extended)
+        self.assertNotIn("executable: airk\n", extended)
+        self.assertNotIn("executable: airk.exe\n", extended)
+        self.assertIn("'--binary', $env:AIRK_BINARY, '--airkctl', $env:AIRK_CLI", extended)
+        for script in ("check-publication-faults.py", "check-transformer-model.py"):
+            self.assertIn(f"python scripts/{script} --binary artifacts/qualification/runtime/${{{{ matrix.executable }}}} "
+                          "--airkctl artifacts/qualification/runtime/${{ matrix.airkctl }}", extended)
 
     def test_split_build_order_universal_vsix_and_airkctl_checks(self):
         workflow = (Path(__file__).parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")

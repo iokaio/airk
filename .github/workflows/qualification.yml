@@ -19,6 +19,10 @@ on:
         description: Qualify the bundled Apache-2.0 INT8 MiniLM model
         type: boolean
         default: false
+      model_inputs_asset_id:
+        description: Official authenticated build-only model asset ID (native catalog pins remain authoritative)
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -32,13 +36,17 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
+        # The split pair: `executable` is the airksvc service image, `airkctl` the airk CLI
+        # (scripts/split_receipts.py IMAGES; the same names as scripts/ci-plan.py NATIVE_ROWS).
         include:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            executable: airk
+            executable: airksvc
+            airkctl: airk
           - os: windows-2025
             target: x86_64-pc-windows-msvc
-            executable: airk.exe
+            executable: airksvc.exe
+            airkctl: airk.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -48,11 +56,26 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.11'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      # Build order (split §10.5.3), as in ci.yml: admin bundle check/seal before any native
+      # compilation; `airk` embeds crates/airk-cli/admin-assets and a stale bundle must stop the build.
+      - name: Check the locked admin bundle before the native build
+        run: python scripts/build-admin-assets.py --output artifacts/admin/admin-assets.json
       - name: Prepare pinned bundled model build inputs
-        run: python scripts/provision-local-model.py --destination target/local-vector-model --download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}
+        shell: bash
+        run: |
+          python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
+          python scripts/provision-local-model.py --destination target/local-vector-model
       - name: Prepare pinned static CPU inference inputs
         run: python scripts/provision-static-onnx-runtime.py --destination target/static-onnx-runtime/${{ matrix.target }} --target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env
-      - name: Build the verified single-executable native runtime
+      # Also provisions the embedded gte scorer cache on GitHub runners (package-workbench-model.py).
+      - name: Build the verified split native runtime pair
         run: python scripts/build-service-runtime.py --destination artifacts/qualification/runtime --profile release
       - name: Fixed corpus scale and optional pinned public repository
         shell: pwsh
@@ -61,16 +84,17 @@ jobs:
           AIRK_COMMAND_TIMEOUT: ${{ inputs.command_timeout_seconds }}
           AIRK_PUBLIC_CORPUS: ${{ inputs.public_corpus }}
           AIRK_BINARY: artifacts/qualification/runtime/${{ matrix.executable }}
+          AIRK_CLI: artifacts/qualification/runtime/${{ matrix.airkctl }}
         run: |
-          $airkArguments = @('scripts/benchmark-scale.py', '--binary', $env:AIRK_BINARY, '--files', $env:AIRK_FILES, '--command-timeout-seconds', $env:AIRK_COMMAND_TIMEOUT, '--output', 'artifacts/qualification/scale')
+          $airkArguments = @('scripts/benchmark-scale.py', '--binary', $env:AIRK_BINARY, '--airkctl', $env:AIRK_CLI, '--files', $env:AIRK_FILES, '--command-timeout-seconds', $env:AIRK_COMMAND_TIMEOUT, '--output', 'artifacts/qualification/scale')
           if ($env:AIRK_PUBLIC_CORPUS -eq 'true') { $airkArguments += '--cpython' }
           python @airkArguments
           if ($LASTEXITCODE -ne 0) { throw 'Scale qualification failed' }
       - name: Abrupt process termination and atomic recovery
-        run: python scripts/check-publication-faults.py --binary artifacts/qualification/runtime/${{ matrix.executable }} --output artifacts/qualification/process-faults.json
+        run: python scripts/check-publication-faults.py --binary artifacts/qualification/runtime/${{ matrix.executable }} --airkctl artifacts/qualification/runtime/${{ matrix.airkctl }} --output artifacts/qualification/process-faults.json
       - name: Qualify real transformer publication and retrieval
         if: ${{ inputs.transformer }}
-        run: python scripts/check-transformer-model.py --binary artifacts/qualification/runtime/${{ matrix.executable }} --report artifacts/qualification/transformer.json
+        run: python scripts/check-transformer-model.py --binary artifacts/qualification/runtime/${{ matrix.executable }} --airkctl artifacts/qualification/runtime/${{ matrix.airkctl }} --report artifacts/qualification/transformer.json
       - name: Retain numeric qualification reports only
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

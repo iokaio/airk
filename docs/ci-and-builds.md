@@ -190,9 +190,17 @@ contract checks the independent reviewed exclusion set and live source owners.
 The separate [Extended qualification workflow](../.github/workflows/qualification.yml)
 is an explicit Linux x64/Windows x64 scale and abrupt-publication-recovery
 campaign, with optional pinned public corpus and transformer checks. Its matrix
-records the exact native target, provisions pinned model assets and static ORT
-with `--download --download-tools --build --parallel 2 --github-env`, and builds
-the verified single-executable runtime before the campaign. It does not use the
+records the exact native target and the split pair's images (`executable` is the
+`airksvc` service, `airkctl` the `airk` CLI). Before any native compilation it
+sets up Node 24.15.0 and runs the same Admin bundle check as CI
+(`build-admin-assets.py`), then acquires the model build inputs
+(`model-build-inputs.py acquire`, from the `model_inputs_asset_id` input or the
+`AIRK_MODEL_BUILD_INPUT_ASSET_ID` variable) before `provision-local-model.py`,
+provisions static ORT with `--download --download-tools --build --parallel 2
+--github-env`, and builds the verified split runtime pair; on GitHub runners
+that build also provisions the embedded gte scorer cache. The scale, fault and
+transformer harnesses take `--binary` (the service) and `--airkctl` (the CLI).
+It does not use the
 historical dynamic ORT provisioner and does not replace four-host or installed
 client qualification.
 
@@ -418,7 +426,7 @@ Under repository **Settings → Actions → General**, require approval for work
 
 The separate [Signed macOS candidates workflow](../.github/workflows/macos-signing.yml) consumes only the four documented macOS environment secrets, on an explicit dispatch from main. The [GitHub release workflow](../.github/workflows/github-release.yml) promotes authenticated main CI artifacts, signs Windows through Azure OIDC and both Mac architectures through the Apple environment, then optionally publishes the complete verified download set under a clean package-version tag. [Native signing instructions](native-signing.md) describe provisioning, cleanup and artifact verification. Ordinary CI and Extension release do not consume native-signing secrets. Marketplace publication remains separate. See [release workflow](release-workflow.md), [extension deployment](extension-deployment.md) and [macOS build instructions](macos-build.md).
 
-The separate [Extended qualification workflow](../.github/workflows/qualification.yml) is manual only. It measures a configurable original corpus on Windows/Linux and runs abrupt-publication recovery; optional inputs add the pinned public CPython corpus and transformer qualification. Its modern runtime always requires the pinned embedded model and static ORT build inputs. It uploads numeric reports only, never source trees, model assets or index state. This longer workflow is separate from required PR checks and is not automatically started by a code change. GUI/agent-host qualification remains separate from signing. Both hosted Mac
+The separate [Extended qualification workflow](../.github/workflows/qualification.yml) is manual only. It measures a configurable original corpus on Windows/Linux and runs abrupt-publication recovery; optional inputs add the pinned public CPython corpus and transformer qualification. Its split runtime pair always requires the checked Admin bundle, the pinned embedded model and static ORT build inputs. It uploads numeric reports only, never source trees, model assets or index state. This longer workflow is separate from required PR checks and is not automatically started by a code change. GUI/agent-host qualification remains separate from signing. Both hosted Mac
 signing workflows now share a schema-2 post-sign gate: after removing temporary
 signing credentials, execute the actual signed app's embedded-model smoke and
 the canonical private service-install fixture, then check that its full runtime
