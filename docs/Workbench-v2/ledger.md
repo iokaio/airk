@@ -2890,3 +2890,21 @@ After Cargo and linker exit, the owner audit covered 6,656 touched target
 entries, 403 output parents, nine receipt entries and one Cargo cache entry.
 Fixture scratch was empty. The warm target and small receipts were retained.
 C: had 458,066,931,712 free bytes at the audit.
+
+### Schema-1 reset Clippy follow-up
+
+A single Windows Clippy run passed on signed commit `b0e8376d7` for
+`airk-core`, `airk-service` and `airk-cli` with all targets, no default
+features and warnings denied. The run used Rust 1.100.1, incremental
+compilation and `temp/cargo-gte-decision76`. It took 29.996 s including the
+driver. The exact command and output are in
+`temp/predecessor-reset-receipts/clippy-b0e8376d7.txt` and the Cargo timing
+file is `cargo-timing-20261206T042503280Z-b7647e9b03e637ee.html`.
+The existing Windows test evidence still applies to the unchanged source.
+
+The effective Windows user, default owner and desktop matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The
+compiler and linker exited. The owner audit covered 667 touched target
+entries and 224 output parents. Fixture scratch and the global Cargo
+cache had zero touched entries. C: had 457,477,722,112 free bytes after
+audit. Security review and signed predecessor replay remain pending.
