@@ -572,6 +572,21 @@ Windows and Linux CUDA target under Authority and deadline.
   then."). Only its cargo-timings reports remain, because dated documents
   cite them. Earlier documents that name it as the persistent target are
   history.
+- **C: disk rule, 6 December 2026 (user: "You need to start watching C drive
+  space like you do D drive space and preserving space properly").** The Orca
+  worktrees and their Cargo targets live on C:. Keep at least 150 GiB
+  (161,061,273,600 bytes) free there. The coordinator warns below 250 GiB and
+  watches C: continuously while seats are active.
+  - Before every Cargo batch, record the free bytes, the outstanding
+    reservations and the batch's measured peak.
+  - After each landing batch, once its receipts are written, the lander deletes
+    `target/debug/incremental`.
+  - When a seat's branch has landed, or the seat has retired, delete its
+    target. Keep `cargo-timings` and receipts.
+  - Delete only after checking that the human SID owns the target and that no
+    cargo, rustc or link process uses it.
+  - Before this rule, C: fell to 169 GB free. The lander's warm target alone
+    held 961 GB, of which 508 GB was `debug/incremental`.
 - Mac Neo: existing SSH setup, POSIX sh batches, checkout ~/code/airk;
   connection details in ignored artifacts/v190/neo-connection.local.json.
   Verify the host's logged-in user before any batch. Preserve evidence outside
