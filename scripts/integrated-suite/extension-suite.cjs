@@ -121,6 +121,7 @@ async function runCase(input, id, preflightIssue) {
             'telemetry.telemetryLevel': 'off',
             'update.mode': 'none',
             'window.restoreWindows': 'none',
+            'window.dialogStyle': 'custom',
             'workbench.startupEditor': 'none',
             'workbench.enableExperiments': false,
             'security.workspace.trust.startupPrompt': 'never',

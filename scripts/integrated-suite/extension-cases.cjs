@@ -123,10 +123,13 @@ async function searchParity(c, query, label) {
     await c.record(label + '-view', view);
     expect(view.result && !view.error, 'Editor search refused: ' + JSON.stringify(view.error));
     const form = view.form;
-    const args = ['search', query, '--limit', String(form.limit), '--max-bytes', String(form.maxBytes)];
-    if (form.mode !== 'policy') args.push('--mode', form.mode);
-    if (form.pathPrefix) args.push('--path-prefix', form.pathPrefix);
-    // Running from munarium selects the same index and covering memberships as the editor window.
+    const args = ['search', '--args', JSON.stringify({
+        query, limit: form.limit, max_bytes: form.maxBytes, full_chunks: form.fullChunks,
+        ...(form.mode === 'policy' ? {} : { mode: form.mode }),
+        ...(form.pathPrefix ? { path_prefix: form.pathPrefix } : {}),
+        ...(form.limitPerIndex === undefined ? {} : { limit_per_index: form.limitPerIndex }),
+    })];
+    // Exercise the implicit CLI read from the same folder that owns the editor's native grant.
     const cli = await c.cli(args, { cwd: c.input.munarium, timeout: 120_000 });
     const actual = await c.record(label + '-editor', view.result.nativeResult ?? null);
     const control = await c.record(label + '-cli', cli);
@@ -229,19 +232,28 @@ async function saveNote(c) {
     const view = await workbenchSearch(c, query);
     await c.record('workbench-search', { query, results: view.results, searchRead: view.searchRead, error: view.error });
     expect(view.results?.length > 0 && !view.error, view.error || 'Workbench did not return a citable search result');
-    const hit = view.results[0];
-    const selector = '.wb-results .wk-result-add';
+    const selector = '.wb-results .wk-result-add:not(:disabled)[aria-pressed="false"]';
     const first = 'document.querySelector(' + JSON.stringify(selector) + ')';
     await readView(c, WORKBENCH, '!!' + first, 'add cited result to context');
     await c.ui.dispatch(WORKBENCH, '!!' + first, '(()=>{' + first + '.click();return true;})()');
+    const attached = await readView(c, WORKBENCH, observations('__airkSuiteWorkbench') +
+        '?.at(-1)?.state.composer.items.find(item=>!item.removed)', 'attached citation from the native read');
+    const hit = view.results.find(result => result.id === attached.id);
+    expect(hit, 'The cited composer item did not come from the settled search');
     await openRecords(c);
     const note = 'AIRK integrated suite review note ' + path.basename(c.input.run) + '/' + c.id;
     await setInput(c, WORKBENCH, RECORDS + ' form input[required]', 'AIRK integrated test');
     await setInput(c, WORKBENCH, RECORDS + ' form textarea', note);
     await listen(c, WORKBENCH, 'review.result', '__airkSuiteRecords');
-    const save = click(c, WORKBENCH, RECORDS + ' form button', 'Save recommendation');
-    await save;
-    await c.ui.confirm('Confirm save', ['Save this review']);
+    await click(c, WORKBENCH, RECORDS + ' form button', 'Save recommendation');
+    const dialog = '(()=>{const dialogs=[...document.querySelectorAll(".monaco-dialog-box")].filter(n=>n.getBoundingClientRect().height);' +
+        'return dialogs.some(dialog=>dialog.innerText.includes(' + JSON.stringify(note) + '));})()';
+    await c.ui.until(async () => {
+        const failure = (await c.ui.document(WORKBENCH, observations('__airkSuiteRecords') + '?.at(-1)?.error'))?.value;
+        expect(!failure, 'Workbench rejected the review before confirmation: ' + failure);
+        return (await c.ui.workbench(dialog))?.value;
+    }, 'review confirmation for the exact note', 12_000);
+    await c.ui.confirm('Confirm save', ['Save this review', note, hit.origin.source_relative_path]);
     const saved = await readView(c, WORKBENCH, observations('__airkSuiteRecords') + '?.at(-1)', 'native note saved');
     await c.record('saved-review', saved);
     expect(saved.result?.status === 'saved' && saved.result.evidence?.length === 1 && !saved.result.evidence_omitted,
@@ -517,8 +529,9 @@ const cases = {
         await c.record('selection-view', { query, results: view.results, searchRead: view.searchRead, error: view.error });
         expect(view.searchRead?.response && !view.error, view.error || 'Selection search did not return its complete native result');
         const editor = await c.record('selection-editor', view.searchRead.response);
-        const cli = await c.cli(['find', query, '--limit', '32', '--detail',
-            '--args', JSON.stringify({ max_bytes: 65536 })], { cwd: c.input.munarium });
+        const cli = await c.cli(['find', '--args', JSON.stringify({
+            query, limit: 32, max_bytes: 65536, detail: true,
+        })], { cwd: c.input.munarium });
         const native = await c.record('selection-cli', cli);
         const compared = await c.process('python', ['-B', path.join(__dirname, 'compare-reads.py'), 'text', editor, native], { allowFailure: true });
         expect(compared.code === 0, compared.stderr.trim() || 'Selection find parity failed');
@@ -557,10 +570,10 @@ const cases = {
     async '13.7'(c) {
         const before = await boot(c, { workspace: c.input.munarium });
         const query = c.input.queries.search[0].query;
-        let saved;
+        let saved, historySaved = false;
         const failures = [];
+        try { await createHistory(c, query); historySaved = true; } catch (error) { failures.push(error); }
         try { saved = await saveNote(c); } catch (error) { failures.push(error); }
-        try { await createHistory(c, query); } catch (error) { failures.push(error); }
         const first = await boundService(c);
         await c.close();
         const beforeReload = await boot(c, { workspace: c.input.munarium, persistent: true });
@@ -581,10 +594,12 @@ const cases = {
             first.service.installation.install_id === last.service.installation.install_id, 'Reopen did not retain the installation identity');
         if (reloaded) expect(beforeReload.pid !== reloaded.pid && reloaded.pid !== reopened.pid,
             'Reload did not replace the extension host');
-        try {
-            await reopenHistory(c, query);
-            await c.takeScreenshot('reopened-history');
-        } catch (error) { failures.push(error); }
+        if (historySaved) {
+            try {
+                await reopenHistory(c, query);
+                await c.takeScreenshot('reopened-history');
+            } catch (error) { failures.push(error); }
+        }
         if (saved) {
             try {
                 await reopenNote(c, saved);
@@ -674,8 +689,12 @@ const cases = {
         await boot(c, { workspace: c.input.munarium });
         await watchSearch(c);
         const { cli, view } = await searchParity(c, c.input.queries.search[0].query, 'covering-index');
-        expect(body(cli).members?.length === 1 && body(cli).members[0].index_id === c.input.index.id &&
-            view.result.nativeResult.members?.[0].index_id === c.input.index.id, 'Search did not select the same covering index as implicit CLI search');
+        for (const result of [body(cli), view.result.nativeResult]) {
+            expect(result.schema === 'airk.combined-read/1' && result.selection?.selection?.owner === 'window' &&
+                isDeepStrictEqual(result.selection.index_ids, [c.input.index.id]) &&
+                result.members?.length === 1 && result.members[0].index_id === c.input.index.id,
+                'Search did not return a combined window body limited to the covering index');
+        }
         await c.takeScreenshot('covering-index');
     },
 };
