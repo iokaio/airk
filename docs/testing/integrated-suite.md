@@ -149,6 +149,7 @@ User decision, 6 December 2026. No 1.9.0 build or publication until three things
 
 - The current fix work has landed.
 - Sections 12 and 13 pass as automated runs on a real installed service on this workstation.
+- Section 15 passes: keep-data uninstall and copy-only setup, with and without existing index data (decision 77).
 - The remaining sections of this suite pass, or their failures are recorded as accepted known issues.
 
 Until then, every candidate is a 1.8.x build, with one patch bump per installer build.
@@ -185,7 +186,26 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 | 13.9 | Complete a baseline search. Stop AIRK Service, run a different search, then Start and choose **Retry search** when it becomes available. | The editor marks the failure retryable and retains the complete baseline result while it waits. The receipt preserves the original native diagnostic. A fresh search completes after Start, replaces the baseline result and clears the failure. |
 | 13.10 | Scope inside an index set: munarium belongs to a set. | Extension searches from munarium use its covering index, the same as the CLI rule landed in `06e04abef`. |
 
-## 14. Reporting
+## 15. Keep-data uninstall and copy-only setup (decision 77)
+
+User decision, 6 December 2026. Installer-managed uninstall can keep index data. Both installer and copy-only (portable) setups adopt kept current-format data. Run these cases on a disposable location with its own fixture index, plus a copy of an index taken from munarium. The workstation's working installation and its munarium index stay untouched. Each case records the catalog revision, the file count, generation and vectors, and the search results before and after.
+
+| # | Starting state | Steps | Pass condition |
+| --- | --- | --- | --- |
+| 15.1 | Installer install with an indexed fixture | GUI uninstall, choosing "Keep my indexes and settings". | The program, login registration and PATH entry are removed. Data, state and settings remain. |
+| 15.2 | Installer install with an indexed fixture | Silent uninstall with no flags. | Same as 15.1: silent removal keeps data by default. |
+| 15.3 | Installer install with an indexed fixture | Silent uninstall with `/PURGE=1` only, then with `/ACKNOWLEDGE-RESET=1` only, then with both. | The first two refuse and delete nothing. Both together remove AIRK data and leave sources untouched. |
+| 15.4 | Data kept by 15.1 or 15.2 | Reinstall with the installer, GUI and silent. | The kept index is adopted: same catalog revision, files, generation and search results, with no reindex. |
+| 15.5 | No AIRK and no data | Copy-only setup: extract the portable archive, run its setup, index the fixture and search. | Setup completes, health is verified, and the index is ready and searchable. |
+| 15.6 | Data kept by an installer keep-data uninstall | Copy-only setup. | The kept index is adopted with identical results and no reindex. |
+| 15.7 | Data kept by a portable keep-data uninstall | Copy-only setup. | The kept index is adopted with identical results. |
+| 15.8 | Data kept by a portable keep-data uninstall | Installer setup. | The kept index is adopted with identical results. |
+| 15.9 | A live installer installation is present | Copy-only setup in another folder. | A clear refusal asking you to uninstall first. Nothing changes. |
+| 15.10 | Kept data in a format this build cannot read (fixture) | Installer setup and copy-only setup. | A clear refusal naming the format. Nothing is deleted or reset without reset consent. |
+
+Section 9 changes to match: the installer keep-data uninstall and reinstall cases now apply, and silent uninstall's default is keep.
+
+## 16. Reporting
 
 - Ledger entry: version and installer digest, the verified identity, start and end free space, a table of every test with its result and elapsed time, and links to the receipts and screenshots.
 - Each new failure gets an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason.
