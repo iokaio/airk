@@ -177,7 +177,19 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     if let Some(root) = std::env::var_os(CHILD_INSTALL) {
         return observe(Path::new(&root));
     }
-    let fixture = Fixture::without_gte_payload(true, true)?;
+    let fixture = Fixture::prepare_topology_with_gte(
+        RuntimeTopology {
+            dedicated_is_indexed: true,
+            count: 3,
+            helper: false,
+            removed_last_parent: None,
+            shared: false,
+            same_source_aliases: true,
+            agent_code: true,
+        },
+        None,
+        GtePayload::Absent,
+    )?;
     let _service = fixture.start().await?;
     for setting in [
         "tools.related.enabled",
@@ -215,6 +227,17 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
         "{}",
         serde_json::to_string(&response)?
     );
+    let parent_api = Path::new(&fixture.registrations[0].root).join("api");
+    assert_scoped_passages(&fixture, &parent_api, 0).await?;
+    let parent_private = Path::new(&fixture.registrations[0].root).join("private");
+    assert_scope_refusal(&fixture, &parent_private, &[0], "no project membership").await?;
+    assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
+
+    // The stored choice can name an index outside both covering indexes.
+    apply_default(&fixture, indexed, fixture.indexes[1]).await?;
+    assert_scoped_passages(&fixture, indexed, 1).await?;
+    apply_default(&fixture, indexed, fixture.indexes[2]).await?;
+
     let observed = [
         run_from(indexed, installation)?,
         run_from(&unindexed, installation)?,
@@ -234,9 +257,13 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
                 || row["outcome"] != expected
                 || (expected == OK && row["proof"] != true)
                 || (expected == SCOPE_UNAVAILABLE
-                    && !row["error"]["message"]
-                        .as_str()
-                        .is_some_and(|message| message.contains("outside the catalog projects")))
+                    && !row["error"]["message"].as_str().is_some_and(|message| {
+                        let entity = match case.command {
+                            ["index", "watch", ..] | ["records", ..] => "projects",
+                            _ => "indexes",
+                        };
+                        message.contains(&format!("outside the catalog {entity}"))
+                    }))
                 || (expected == "project_not_registered"
                     && !row["error"]["message"]
                         .as_str()
@@ -254,6 +281,99 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
         "default-root expectations:\n{}",
         failures.join("\n")
     );
+    Ok(())
+}
+
+async fn apply_default(fixture: &Fixture, workspace: &Path, index: IndexId) -> Result<()> {
+    let (code, _, stderr) = airkctl_full(
+        fixture,
+        &[
+            "--output=json",
+            "scope",
+            "default",
+            "--workspace",
+            workspace.to_str().context("workspace path")?,
+            "--index",
+            &index.to_string(),
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    Ok(())
+}
+
+const PROBE_READS: &[&[&str]] = &[
+    &[
+        "search",
+        "--mode",
+        "lexical",
+        "--verification",
+        "off",
+        "boundaryneedle",
+    ],
+    &[
+        "read",
+        "--start-line",
+        "1",
+        "--end-line",
+        "2",
+        "api/policy.md",
+    ],
+];
+
+async fn assert_scoped_passages(fixture: &Fixture, folder: &Path, expected: usize) -> Result<()> {
+    for command in PROBE_READS {
+        let root = folder.to_str().context("scope probe root")?;
+        let args = [&["--root", root, "--output=json"][..], command].concat();
+        let (code, stdout, stderr) = airkctl_full(fixture, &args).await?;
+        assert_eq!(code, 0, "{command:?}: {stdout}\n{stderr}");
+        assert!(
+            stdout.contains(&format!("boundaryneedle {expected} api")),
+            "{stdout}"
+        );
+        for index in [0, 1, 2] {
+            if index != expected {
+                assert!(
+                    !stdout.contains(&format!("boundaryneedle {index} ")),
+                    "{stdout}"
+                );
+            }
+        }
+        if expected == 0 {
+            // Both memberships for index 0 cover only its api subtree.
+            assert!(!stdout.contains("boundaryneedle 0 impl"), "{stdout}");
+            assert!(!stdout.contains("boundaryneedle 0 private"), "{stdout}");
+            assert!(!stdout.contains("boundaryneedle 0 api-other"), "{stdout}");
+        }
+    }
+    Ok(())
+}
+
+async fn assert_scope_refusal(
+    fixture: &Fixture,
+    folder: &Path,
+    covering: &[usize],
+    reason: &str,
+) -> Result<()> {
+    for command in PROBE_READS {
+        let root = folder.to_str().context("scope probe root")?;
+        let args = [&["--root", root, "--output=json"][..], command].concat();
+        let (code, stdout, stderr) = airkctl_full(fixture, &args).await?;
+        assert_eq!(code, 1, "{command:?}: {stdout}\n{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
+        let error: Value = serde_json::from_str(&stderr)?;
+        assert_eq!(error["class"], "refused");
+        assert_eq!(error["code"], SCOPE_UNAVAILABLE);
+        let message = error["message"]
+            .as_str()
+            .context("missing refusal message")?;
+        assert!(message.contains(reason), "{message}");
+        for &index in covering {
+            // The fixture's public catalog names are combined0, combined1 and combined2.
+            let label = format!("\"combined{index}\" ({})", fixture.indexes[index]);
+            assert!(message.contains(&label), "{message}");
+        }
+    }
     Ok(())
 }
 

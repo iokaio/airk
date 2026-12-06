@@ -8,15 +8,21 @@ use crate::{
     workbench::ReadScope,
 };
 use airk_core::{
+    agent_workspace::WorkspaceDefaults,
     catalog_management::{
         CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
     },
     identity::Incarnation,
-    index_catalog::{CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProjectId},
+    index_catalog::{
+        CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, QueryProjectId, SourceRootId,
+    },
     service::{ControlMethod, ControlResponse, ToolSelection, WindowScopeSelection},
 };
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 #[derive(clap::Args)]
 pub(super) struct SelectionArgs {
@@ -265,12 +271,12 @@ impl Catalog<'_> {
         Ok(project)
     }
 
-    fn infer_project(&self, selection: &Selection) -> Result<QueryProjectId, ErrorLine> {
-        let folder = selection
-            .root
-            .canonicalize()
-            .map_err(|_| catalog_scope_error())?;
-        let mut projects = std::collections::BTreeSet::new();
+    fn covering_indexes(
+        &self,
+        selection: &Selection,
+        folder: &Path,
+    ) -> Result<Vec<CoveringIndex>, ErrorLine> {
+        let mut indexes = Vec::new();
         for item in self.list(CatalogKind::Indexes)? {
             let CatalogItem::Index(index) = item else {
                 return Err(catalog_scope_error());
@@ -282,11 +288,14 @@ impl Catalog<'_> {
             {
                 continue;
             }
-            let mut candidates = Vec::new();
+            let mut roots = Vec::new();
             for item in self.list_filtered(CatalogKind::Sources, Some(index.id), None)? {
                 let CatalogItem::Source(source) = item else {
                     return Err(catalog_scope_error());
                 };
+                if source.index_id != index.id {
+                    return Err(catalog_scope_error());
+                }
                 if !source.enabled {
                     continue;
                 }
@@ -298,25 +307,47 @@ impl Catalog<'_> {
                         .to_str()
                         .ok_or_else(catalog_scope_error)?
                         .replace('\\', "/");
-                    candidates.push((source.id, relative));
+                    roots.push((source.id, relative));
                 }
             }
-            if candidates.is_empty() {
-                continue;
+            if !roots.is_empty() {
+                indexes.push(CoveringIndex { index, roots });
             }
-            for item in self.list_filtered(CatalogKind::Memberships, Some(index.id), None)? {
-                let CatalogItem::Membership(member) = item else {
-                    return Err(catalog_scope_error());
-                };
-                if candidates.iter().any(|(root, relative)| {
-                    member
-                        .scope
-                        .iter()
-                        .any(|atom| atom.matches_canonical(*root, relative))
-                }) {
-                    projects.insert(member.project_id);
-                }
+        }
+        Ok(indexes)
+    }
+
+    fn covering_projects(
+        &self,
+        covering: &CoveringIndex,
+    ) -> Result<Vec<QueryProjectId>, ErrorLine> {
+        let mut projects = BTreeSet::new();
+        for item in self.list_filtered(CatalogKind::Memberships, Some(covering.index.id), None)? {
+            let CatalogItem::Membership(member) = item else {
+                return Err(catalog_scope_error());
+            };
+            if member.index_id != covering.index.id {
+                return Err(catalog_scope_error());
             }
+            if covering.roots.iter().any(|(root, relative)| {
+                member
+                    .scope
+                    .iter()
+                    .any(|atom| atom.matches_canonical(*root, relative))
+            }) {
+                projects.insert(member.project_id);
+            }
+        }
+        Ok(projects.into_iter().collect())
+    }
+
+    // Explicit rooted Help and project-specific controls still require
+    // a project selection. Ordinary evidence reads use implicit_catalog.
+    fn infer_project(&self, selection: &Selection) -> Result<QueryProjectId, ErrorLine> {
+        let folder = canonical_folder(selection)?;
+        let mut projects = BTreeSet::new();
+        for covering in self.covering_indexes(selection, &folder)? {
+            projects.extend(self.covering_projects(&covering)?);
         }
         let ids: Vec<_> = projects.into_iter().collect();
         let mut error = catalog_scope_error();
@@ -327,6 +358,37 @@ impl Catalog<'_> {
         }
         .into();
         Err(error)
+    }
+
+    fn workspace_defaults(&self) -> Result<WorkspaceDefaults, ErrorLine> {
+        let response = self.request(ControlMethod::WorkspaceScopeDefaults {})?;
+        let ControlResponse::WorkspaceScopeDefaults(defaults) = response else {
+            return Err(crate::service::refusal(&response));
+        };
+        Ok(WorkspaceDefaults {
+            schema: WorkspaceDefaults::SCHEMA,
+            namespace: self.namespace,
+            entries: defaults.entries,
+        })
+    }
+
+    fn grant(
+        &self,
+        indexes: Vec<IndexDefinition>,
+        project_ids: Vec<QueryProjectId>,
+    ) -> CatalogScope {
+        CatalogScope {
+            control: self.control.to_owned(),
+            grant: WindowScopeSelection {
+                namespace: self.namespace,
+                expected_catalog_revision: self.revision,
+                index_ids: indexes.iter().map(|index| index.id).collect(),
+                project_ids,
+            },
+            indexes,
+            instance: self.instance,
+            project_defaults: true,
+        }
     }
 
     fn index(&self, selector: &str) -> Result<IndexDefinition, ErrorLine> {
@@ -374,12 +436,69 @@ pub(super) fn catalog_with_root(
     catalog_at(control, selection, scope, require_root)?.ok_or_else(catalog_scope_error)
 }
 
-/// Default evidence reads use the same catalog grant as Search and Find.
-/// A legacy service or an explicit legacy selector keeps its registration route.
+fn canonical_folder(selection: &Selection) -> Result<PathBuf, ErrorLine> {
+    selection
+        .root
+        .canonicalize()
+        .map_err(|_| catalog_scope_error())
+}
+
+struct CoveringIndex {
+    index: IndexDefinition,
+    roots: Vec<(SourceRootId, String)>,
+}
+
+pub(super) enum ImplicitScope {
+    Window(CatalogScope),
+    Workspace {
+        control: PathBuf,
+        instance: Incarnation,
+        workspace: String,
+    },
+}
+
+impl ImplicitScope {
+    pub(super) fn read(
+        self,
+        cx: &mut Context,
+        tool: String,
+        arguments: Map<String, Value>,
+        projection: ReadProjection<'_>,
+        project_defaults: bool,
+    ) -> u8 {
+        match self {
+            Self::Window(mut scope) => {
+                scope.project_defaults = project_defaults;
+                catalog_read(cx, scope, &tool, arguments, projection)
+            }
+            Self::Workspace {
+                control,
+                instance,
+                workspace,
+            } => super::call_resolved_at(
+                cx,
+                control,
+                ToolSelection::Open {
+                    index_ids: vec![],
+                    index_set_ids: vec![],
+                    workspace: Some(workspace),
+                },
+                tool,
+                arguments,
+                projection,
+                Some(instance),
+            ),
+        }
+    }
+}
+
+/// CLI evidence and standalone Workbench reads share this folder selection.
+/// A stored default uses native workspace admission. Folder inference grants
+/// a window at one catalog revision and only for the unique covering index.
 pub(super) fn implicit_catalog(
     cx: &mut Context,
     selection: &Selection,
-) -> Result<Option<CatalogScope>, u8> {
+) -> Result<Option<ImplicitScope>, u8> {
     if cx.io.window.is_some()
         || selection.catalog_project.is_some()
         || selection.explicit_registration()
@@ -387,14 +506,82 @@ pub(super) fn implicit_catalog(
         return Ok(None);
     }
     let control = super::control(cx, selection)?;
-    catalog_at(control, selection, &ReadScope::default(), false)
-        .map(|scope| {
-            scope.map(|scope| CatalogScope {
-                project_defaults: false,
-                ..scope
-            })
-        })
-        .map_err(|error| fail(cx, &error))
+    implicit_at(&control, selection).map_err(|error| fail(cx, &error))
+}
+
+fn implicit_at(control: &Path, selection: &Selection) -> Result<Option<ImplicitScope>, ErrorLine> {
+    let Some(catalog) = catalog_clock(control)? else {
+        return Ok(None);
+    };
+    let folder = canonical_folder(selection)?;
+    let defaults = catalog.workspace_defaults()?;
+    let plain = super::plain(folder.clone());
+    let workspace = [folder.as_path(), plain.as_path()]
+        .into_iter()
+        .filter_map(Path::to_str)
+        .filter_map(|path| defaults.matching(path).map(|entry| (path, entry)))
+        .max_by_key(|(_, entry)| super::plain(PathBuf::from(&entry.folder)).as_os_str().len());
+    if let Some((workspace, _)) = workspace {
+        return Ok(Some(ImplicitScope::Workspace {
+            control: control.to_owned(),
+            instance: catalog.instance,
+            workspace: workspace.to_owned(),
+        }));
+    }
+
+    let mut covering = catalog.covering_indexes(selection, &folder)?;
+    let mut error = catalog_scope_error();
+    match covering.len() {
+        0 => {
+            error.message = "This folder is outside the catalog indexes. Choose an indexed folder or pass --index.".into();
+            return Err(error);
+        }
+        1 => {}
+        _ => {
+            let mut message = "This folder is covered by several indexes. Pass --index or set an airk scope default.".to_owned();
+            let mut chars = message.chars().count();
+            for (position, covering_index) in covering.iter().enumerate() {
+                let index = &covering_index.index;
+                let item = format!(" \"{}\" ({})", index.name, index.id);
+                chars += item.chars().count();
+                if chars > crate::contract::MAX_ERROR_MESSAGE_CHARS - 64 {
+                    message.push_str(&format!(
+                        " [{} more covering indexes]",
+                        covering.len() - position
+                    ));
+                    break;
+                }
+                message.push_str(&item);
+            }
+            error.message = message;
+            return Err(error);
+        }
+    }
+    let covering = covering.pop().expect("one covering index");
+    let projects = catalog.covering_projects(&covering)?;
+    if projects.is_empty() {
+        error.message = format!(
+            "Index \"{}\" ({}) covers this folder, but no project membership covers it. Pass --index or set an airk scope default.",
+            covering.index.name, covering.index.id
+        );
+        return Err(error);
+    }
+    Ok(Some(ImplicitScope::Window(
+        catalog.grant(vec![covering.index], projects),
+    )))
+}
+
+fn catalog_clock(control: &Path) -> Result<Option<Catalog<'_>>, ErrorLine> {
+    let health = crate::service::request(control, ControlMethod::Health, VERSION)?;
+    let ControlResponse::Health { observation } = health else {
+        return Err(crate::service::refusal(&health));
+    };
+    Ok(observation.catalog_clock.map(|clock| Catalog {
+        control,
+        instance: observation.instance,
+        revision: clock.revision,
+        namespace: clock.namespace,
+    }))
 }
 
 fn catalog_at(
@@ -403,18 +590,8 @@ fn catalog_at(
     scope: &ReadScope,
     require_root: bool,
 ) -> Result<Option<CatalogScope>, ErrorLine> {
-    let health = crate::service::request(&control, ControlMethod::Health, VERSION)?;
-    let ControlResponse::Health { observation } = health else {
-        return Err(crate::service::refusal(&health));
-    };
-    let Some(clock) = observation.catalog_clock else {
+    let Some(catalog) = catalog_clock(&control)? else {
         return Ok(None);
-    };
-    let catalog = Catalog {
-        control: &control,
-        instance: observation.instance,
-        revision: clock.revision,
-        namespace: clock.namespace,
     };
     let project_id = match selection.catalog_project {
         selected if require_root => {
@@ -473,18 +650,9 @@ fn catalog_at(
     if indexes.is_empty() {
         return Err(catalog_scope_error());
     }
-    Ok(Some(CatalogScope {
-        control,
-        grant: WindowScopeSelection {
-            namespace: clock.namespace,
-            expected_catalog_revision: clock.revision,
-            index_ids: indexes.iter().map(|index| index.id).collect(),
-            project_ids: project_id.into_iter().collect(),
-        },
-        indexes,
-        instance: observation.instance,
-        project_defaults: true,
-    }))
+    Ok(Some(
+        catalog.grant(indexes, project_id.into_iter().collect()),
+    ))
 }
 
 pub(super) fn catalog_read(
@@ -597,15 +765,7 @@ fn window_arguments(
         if !indexes.is_empty() || !projects.is_empty() {
             return Err(catalog_scope_error());
         }
-        let response = catalog.request(ControlMethod::WorkspaceScopeDefaults {})?;
-        let ControlResponse::WorkspaceScopeDefaults(defaults) = response else {
-            return Err(crate::service::refusal(&response));
-        };
-        let defaults = airk_core::agent_workspace::WorkspaceDefaults {
-            schema: airk_core::agent_workspace::WorkspaceDefaults::SCHEMA,
-            namespace: admitted.namespace,
-            entries: defaults.entries,
-        };
+        let defaults = catalog.workspace_defaults()?;
         let entry = defaults
             .matching(workspace)
             .ok_or_else(catalog_scope_error)?;

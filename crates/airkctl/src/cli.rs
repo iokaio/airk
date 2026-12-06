@@ -2717,7 +2717,7 @@ fn call(
     if airk_core::tool_names::allows_implicit_cli_catalog(&tool) {
         match scope_selection::implicit_catalog(cx, selection) {
             Ok(Some(scope)) => {
-                return scope_selection::catalog_read(cx, scope, &tool, arguments, projection);
+                return scope.read(cx, tool, arguments, projection, false);
             }
             Ok(None) => {}
             Err(code) => return code,
@@ -2792,6 +2792,32 @@ fn call_resolved(
     arguments: Map<String, Value>,
     projection: ReadProjection<'_>,
 ) -> u8 {
+    let expected_instance = cx
+        .io
+        .window
+        .as_deref()
+        .filter(|_| matches!(selection, ToolSelection::Window { .. }))
+        .map(|route| route.instance);
+    call_resolved_at(
+        cx,
+        control,
+        selection,
+        tool,
+        arguments,
+        projection,
+        expected_instance,
+    )
+}
+
+fn call_resolved_at(
+    cx: &mut Context,
+    control: PathBuf,
+    selection: ToolSelection,
+    tool: String,
+    arguments: Map<String, Value>,
+    projection: ReadProjection<'_>,
+    expected_instance: Option<airk_core::identity::Incarnation>,
+) -> u8 {
     let read_attempt = match read_budget(cx) {
         Ok(budget) => budget,
         Err(error) => return fail(cx, &error),
@@ -2805,14 +2831,7 @@ fn call_resolved(
     } else {
         ToolResponseMode::Terse
     };
-    // A session-routed read is fenced to the session's service instance.
     let routed = matches!(selection, ToolSelection::Window { .. });
-    let expected_instance = cx
-        .io
-        .window
-        .as_deref()
-        .filter(|_| routed)
-        .map(|route| route.instance);
     let response = match crate::service::request_fenced(
         &control,
         ControlMethod::ToolsCall {

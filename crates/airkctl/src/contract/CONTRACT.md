@@ -126,17 +126,32 @@ Restart keeps its existing intentional lifecycle owner. Root selected-index
 by nonstarting observations; online helpers never replace its ownership or
 explicit runtime-directory rules.
 
-A one-shot evidence read with no explicit legacy registration uses the catalog
-project covering the selected folder when the service has a catalog clock.
-The CLI uses the same catalog grant and native handler as Search and Find.
-The implicit grant applies only to the native evidence tools listed in
-`airk_core::tool_names::allows_implicit_cli_catalog`. Other tools keep their
-existing selection rules.
-A missing or ambiguous catalog project returns `scoped_read_unavailable` and
-details the folder selection problem. Explicit legacy selectors and services
-without a catalog retain registration resolution. Registration-specific reads
-such as Usage identify a missing registration and name the explicit selector.
-Release Help and the service's browser bookmark are available without a project.
+One-shot CLI and standalone Workbench evidence reads without a scope selector
+first use the most specific stored workspace default containing the canonical
+folder. Native workspace admission resolves the chosen indexes or index sets,
+including selections outside the folder. A stale stored default returns the
+native refusal.
+
+Without a stored default, the CLI counts live indexes with an enabled source
+root containing the folder. A unique index gets a revision-fenced window with
+only that index and its memberships that cover the folder. The grant preserves
+the native membership scopes. Zero or several covering indexes, or a unique
+index without a covering membership, returns `scoped_read_unavailable`.
+Ambiguity identifies the competing indexes by name and ID within the error
+message budget and reports any omitted count.
+
+MCP workspace reads require a stored default or another explicit scope under
+the native open-read contract. Requiring that selection prevents a client's
+current folder from automatically authorizing agent reads.
+
+The implicit route applies to the native evidence tools listed in
+`airk_core::tool_names::allows_implicit_cli_catalog` and standalone Workbench
+evidence commands. Project-specific controls and record lists require a
+project. Explicit selectors and existing window grants retain their own
+admission rules. Services without a catalog retain legacy registration
+resolution for the evidence shorthands. Registration-specific reads such as
+Usage identify a missing registration and name the explicit selector. Release
+Help and the service's browser bookmark are available without a project.
 
 The `test-support` feature exposes only a Rust-scoped installation-discovery
 fixture. Its factory is thread-local and restored by RAII, including nested

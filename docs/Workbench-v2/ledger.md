@@ -3143,3 +3143,58 @@ adapter result. The isolated TypeScript build and all 39 VS Code scope tests
 passed in 11.75 seconds including compilation. The verified human audited
 261 generated outputs. The `refusal-vscode.log` and `refusal-repository.log`
 receipts are under `temp/json-one-document/`.
+
+## 5 December 2026 — Implicit CLI scope after joining an index set
+
+On `prep/implicit-scope-sets` from `a063b3e4c`, the CLI and standalone
+Workbench now resolve an unselected evidence read through the same folder
+resolver. A stored workspace default takes precedence through native workspace
+admission. Otherwise the resolver counts live indexes with an enabled source
+that contains the folder. It admits the unique index and only its covering
+memberships in a revision-fenced window. The typed refusal identifies
+competing indexes or a missing covering membership. MCP requires a configured,
+explicit or stored scope because automatic inference would authorize an agent
+read from its folder alone. [CLI contract](../../crates/airkctl/src/contract/CONTRACT.md)
+
+The Windows fixture verified Search and Read in one index belonging to two
+sets, a refusal for an uncovered subtree and a refusal naming both covering
+indexes for a nested folder. A stored default selected an index outside the
+covered pair, then drove the 60 command observations from the two actual
+working directories. Legacy selection, existing window admission, explicit
+set expansion and project-free Help each had a passing fixture.
+
+```console
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli --features test-i4-fixture --test combined_reads -E 'test(catalog_cli_) | test(=one_tree_cli_keeps_reads_and_controls_inside_the_catalog_scope) | test(=top_level_help_stays_project_free_inside_an_indexed_folder) | test(=open_reads_keep_cli_and_pipe_results_and_expand_sets)'
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli --features test-i4-fixture --test combined_reads -E 'test(=combined_reads::catalog_cli_scope::catalog_cli_reads_use_the_same_default_root) | test(=combined_reads::management_help::top_level_help_stays_project_free_inside_an_indexed_folder)'
+```
+
+The first invocation selected four cases, passed three and skipped 95. The
+new case stopped after its shared-index reads and the intended typed refusal
+for the uncovered subtree. Its assertion used the backing binding in place
+of the public catalog name. The correction used the fixture's independent
+`combined0` and `combined2` names with their IDs. The initial filter omitted
+the module-qualified Help case. With both inputs corrected, the targeted
+invocation passed two cases and skipped 97. The first and second run IDs were
+`b261ded2-1985-4351-a0eb-1885b284ac1a` and
+`23237349-cf73-4560-83ed-4b317f413d0c`. Elapsed times including builds were
+172.902 s and 43.263 s. Both used Nextest 0.9.148 with the CI profile.
+
+Scoped Clippy with warnings denied passed in 49.317 s after correcting an
+unqualified `Incarnation` type that stopped the first compile. The standalone
+debug I4 companion built in 79.925 s. The rustfmt, repository, whitespace and
+1.8.217 version agreement checks passed. Windows validation used Rust 1.100.1,
+`temp/cargo-gte-decision76`, `CARGO_INCREMENTAL=1` and six build jobs. Exact
+Clippy, build and Nextest commands, Cargo timings, source hashes and service
+and client SHA-256 digests are in `temp/implicit-scope-sets-validation`.
+The AIRK MCP connector was unavailable in this worker. Source tracing used
+local reads and validation used a disposable service.
+
+Windows execution verified the shell, token default owner and interactive
+desktop as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+C: had 422,926,741,504 free bytes before a 45 GiB reservation above a 175 GiB
+floor. After the compiler and service exited, 5,197 changed target entries,
+one Cargo cache entry and the seven validation receipts matched the human
+owner. C: had 416,897,601,536 bytes free. The fixture removed its transient
+payloads and the execution tool blocked removal of the empty scratch parent.
+The warm target and validation receipts were retained. Independent security
+review is the next step.
