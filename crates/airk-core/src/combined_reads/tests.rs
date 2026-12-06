@@ -628,10 +628,21 @@ fn selection_resolution_keeps_the_membership_rules_and_names_its_source() -> Res
     let mut encoded = serde_json::to_value(&selected)?;
     encoded["grant_id"] = json!(format!("grt_{}", "01".repeat(16)));
     assert!(serde_json::from_value::<ResolvedSelection>(encoded).is_err());
+    // An agent selection may carry membership-backed members and their
+    // Projects (open set membership, 6f59f78d9). Its identity stays its own,
+    // and a membership still needs its Project in the selection.
     admin.selection.owner = SelectionOwnerKind::Agent;
+    admin.validate()?;
+    assert_ne!(admin.identity()?, selected.identity()?);
+    admin.project_ids.pop();
     assert!(
         admin.validate().is_err(),
-        "an agent selection has no Project"
+        "an agent membership outside the selected Projects is foreign"
+    );
+    admin.project_ids.clear();
+    assert!(
+        admin.validate().is_err(),
+        "an agent selection without Projects keeps no memberships"
     );
     Ok(())
 }
@@ -741,9 +752,25 @@ fn open_resolution_refuses_projects_owners_and_member_mismatches() -> Result<()>
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
     resolved.members[0].memberships.push(member(1, 1, ""));
     assert!(resolved.validate().is_err());
+    // An agent selection may name Projects for its membership-backed members
+    // (open set membership, 6f59f78d9). A direct member still reads whole and
+    // only an agent selection admits a member without a membership.
     let mut resolved = query.resolve_open(&whole, agent_observation())?;
     resolved.project_ids.push(project(1));
+    resolved.validate()?;
+    resolved.members[0].scope[0].path = "src".into();
     assert!(resolved.validate().is_err());
+    for (granting, valid) in [(1, true), (2, false)] {
+        let mut resolved = query.resolve_open(&whole, agent_observation())?;
+        resolved.project_ids.push(project(1));
+        resolved.members[0].memberships.push(member(granting, 1, ""));
+        resolved.members[0].scope = resolved.members[0].memberships[0].membership.scope.clone();
+        assert_eq!(resolved.validate().is_ok(), valid, "membership from {granting}");
+    }
+    let mut resolved = query.resolve_open(&whole, agent_observation())?;
+    resolved.project_ids.push(project(1));
+    resolved.selection.owner = crate::scoped_reads::SelectionOwnerKind::Window;
+    assert!(resolved.validate().is_err(), "a window member needs a membership");
     Ok(())
 }
 
