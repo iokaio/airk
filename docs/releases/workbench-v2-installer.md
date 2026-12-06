@@ -14,7 +14,9 @@ ownership. [Windows installation guide](../service-installation.md#keep-indexes-
 
 ## Known issue
 
-Portable v2 transfer cannot export a note that cites several indexes or a trail row that cites a different index from the one owning the turn. Single-index bulk export counts each omitted note or affected row as `outside_scope` and exports the eligible items. The single-index picker lists eligible records. A single-record download request for the exact snapshot of a multi-index note reports `multi_index_export_unavailable`. Individual transfer of a foreign-index trail row returns the same reason. Reopen the note or trail in its project on the same workstation. [Workbench known issues](../Workbench-v2/known-issues.md)
+Portable v3 transfers individual records or selected classes that cite several indexes. Each admitted citation keeps its source index and saved revision. If any citation falls outside the export scope, the bundle reports a typed omission and withholds the affected record body. Earlier bundle files stay importable.
+
+The first successful import of a multi-index item upgrades the private import archive to `airk.workbench.import-store/3`. This is a one-way upgrade. An older AIRK build refuses the upgraded archive and v3 bundle files. There is no installed Workbench archive to migrate for this release. [Recorded transfer contract](../Workbench-v2/record-transfer-v3-proposal.md) · [Workbench known issues](../Workbench-v2/known-issues.md)
 
 Workbench case acceptance covers one witnessed build, indexed fixture and
 format. Version 1 supports only a direct native executable that reads the

@@ -164,6 +164,7 @@
     {"kind":"record_read","id":"trail-query","topic":"workbench-run-activity","section":"read-and-continue-a-trail"},
     {"kind":"record_read","id":"read-work","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
     {"kind":"record_read","id":"read-work-list","topic":"workbench-read-record","section":"check-record-access-and-provenance"},
+    {"kind":"record_owner","id":"project_transfer","topic":"workbench-transfer-records","section":"transfer-selected-records"},
     {"kind":"record_owner","id":"export","topic":"workbench-transfer-records","section":"transfer-selected-records"},
     {"kind":"record_owner","id":"preview_import","topic":"workbench-transfer-records","section":"transfer-selected-records"},
     {"kind":"record_owner","id":"apply_import","topic":"workbench-transfer-records","section":"transfer-selected-records"},

@@ -16,6 +16,15 @@ It uses synthetic build, fixture and output digests and the UTF-8 literals
 `b98f1e23cec7da7394b0314fca6769923623facf1b5f7dee2113951d064a79dc`.
 The vector pins encoding and digest inputs before a writer is implemented.
 
+The Decision 82 transfer fixtures use fixed portable identity inputs from
+`transfer-cases-v1.json`. The v2 bundle retains a Saved Query using the
+legacy `/1` envelope. The complete v3 bundle pins a mixed-index
+disposition and trail event, a legacy item, and a colliding evidence ID
+and path. The partial v3 bundle pins the omitted bodies and one retained
+locator. The byte counts and SHA-256 values were computed from the
+hand-specified compact objects with .NET SHA-256 and the published
+big-endian framing, independently of the Rust encoder.
+
 From the repository root, run the Rust contract vectors with
 
 ```console

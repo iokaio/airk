@@ -59,6 +59,16 @@ pub(super) fn open_format(
     create: bool,
     format: StoreFormat,
 ) -> Result<Option<(Connection, SetupDirectory)>> {
+    open_format_with_compatible_version(control, admission, create, format, None)
+}
+
+pub(super) fn open_format_with_compatible_version(
+    control: &Path,
+    admission: &impl RepositoryAdmission,
+    create: bool,
+    format: StoreFormat,
+    compatible_version: Option<&str>,
+) -> Result<Option<(Connection, SetupDirectory)>> {
     let Some(pin) = admission.open_directory(OsStr::new(STORE_DIR), create)? else {
         return Ok(None);
     };
@@ -87,7 +97,7 @@ pub(super) fn open_format(
         "unexpected Workbench journal mode"
     );
     let connection = connection(&path)?;
-    verify(&connection, format)?;
+    verify(&connection, format, compatible_version)?;
     Ok(Some((connection, directory)))
 }
 
@@ -178,7 +188,7 @@ fn initialize(
     published
 }
 
-fn verify(db: &Connection, format: StoreFormat) -> Result<()> {
+fn verify(db: &Connection, format: StoreFormat, compatible_version: Option<&str>) -> Result<()> {
     let version_table = db
         .query_row(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1",
@@ -192,7 +202,10 @@ fn verify(db: &Connection, format: StoreFormat) -> Result<()> {
     let version = db
         .query_row(format.marker_query, [], |r| r.get::<_, String>(0))
         .optional()?;
-    if version.as_deref() != Some(format.version) {
+    if !version
+        .as_deref()
+        .is_some_and(|version| version == format.version || Some(version) == compatible_version)
+    {
         return Err(UnsupportedStoreVersion.into());
     }
     let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;

@@ -6,7 +6,10 @@ mod export;
 mod rows;
 
 pub use browser::RecordSummary;
-pub use export::{Export, Omission, OmissionReason, UnbundledReference, native_origin};
+pub use export::{
+    Export, ExportMember, ExportRecord, ExportScope, Omission, OmissionReason, UnbundledReference,
+    native_origin,
+};
 
 use super::{
     ClassPolicy, LinkStatus, Lookup, RecordRepository, ReportLink, RepositoryAdmission, database,
@@ -34,6 +37,8 @@ const FORMAT: database::StoreFormat = database::StoreFormat {
     marker_query: "SELECT version FROM wb_import_format WHERE singleton=1",
     schema: include_str!("recipes-schema.sql"),
 };
+
+const MULTI_INDEX_ARCHIVE: &str = "airk.workbench.import-store/3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +70,8 @@ pub struct ImportReview {
     pub incoming_origins: Vec<Origin>,
     pub retained_origins: Vec<Origin>,
     pub items: Vec<ItemOutcome>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub citation_omissions: Vec<transfer::OmittedItem>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -134,6 +141,8 @@ impl ReviewBinding {
 pub struct ReopenedItem {
     pub item: Item,
     pub origin: Origin,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cited_origins: Vec<Origin>,
     pub locators: Vec<LocatorRead>,
     pub witness_verification: Option<WitnessVerification>,
     pub references: Vec<ReportLink>,
@@ -163,6 +172,7 @@ pub enum LocatorResolution {
 #[serde(rename_all = "snake_case")]
 pub enum UnresolvedReason {
     IndexAbsent,
+    IndexUnavailableInScope,
     IndexedReadUnavailable,
     RootMissing,
     AmbiguousMapping,
@@ -213,7 +223,13 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         &self,
         create: bool,
     ) -> Result<Option<(Connection, crate::store_fs::SetupDirectory)>> {
-        database::open_format(&self.control_path, &self.admission, create, FORMAT)
+        database::open_format_with_compatible_version(
+            &self.control_path,
+            &self.admission,
+            create,
+            FORMAT,
+            Some(MULTI_INDEX_ARCHIVE),
+        )
     }
 
     pub fn preview_import(
@@ -286,7 +302,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 .collect();
             for ((item, facts), entry) in bundle.items().zip(&plan.items) {
                 if entry.outcome == Outcome::Imported {
-                    rows::insert(&tx, origins[&entry.key.origin_scope], item, facts)?;
+                    rows::insert(&tx, &origins, item, facts)?;
                     after_insert()?;
                 }
             }
@@ -311,11 +327,12 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             if !policies.admits(facts.class, facts.capture) {
                 return Ok(Lookup::Missing);
             }
-            let references = if facts.class == RecordClass::ChangeReport {
+            let references = if facts.class == RecordClass::ChangeReport || item.is_multi_index() {
                 imported_links(&tx, key, &facts, policies, snapshot.now_ms)?
             } else {
                 Vec::new()
             };
+            let cited_origins = rows::cited_origins(&tx, key.origin_scope, &facts)?;
             let locators = facts
                 .locators
                 .into_iter()
@@ -327,6 +344,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 })
                 .collect();
             Ok(Lookup::Found(ReopenedItem {
+                cited_origins,
                 item,
                 origin,
                 locators,
@@ -362,7 +380,10 @@ fn imported_links(
             let target = Key {
                 id: reference.id,
                 kind: Kind::Record,
-                ..key
+                origin_scope: reference
+                    .locator
+                    .as_ref()
+                    .map_or(key.origin_scope, |locator| locator.origin(key.origin_scope)),
             };
             let empty = |status| ReportLink {
                 status,
@@ -375,10 +396,11 @@ fn imported_links(
                 return Ok(empty(LinkStatus::Missing));
             };
             if facts.class != reference.class
-                || reference
-                    .locator
-                    .as_ref()
-                    .is_some_and(|locator| facts.locators.first() != Some(locator))
+                || reference.locator.as_ref().is_some_and(|locator| {
+                    let mut expected = locator.clone();
+                    expected.origin_scope = None;
+                    facts.locators.first() != Some(&expected)
+                })
                 || !policies.admits(facts.class, facts.capture)
             {
                 return Ok(empty(LinkStatus::Missing));
@@ -391,7 +413,7 @@ fn imported_links(
                 let witness = Key {
                     id,
                     kind: Kind::TrailEvent,
-                    ..key
+                    ..target
                 };
                 if let Some((_, _, event)) = rows::item(db, witness)?
                     && !event.retention.expired_at(now)
@@ -476,8 +498,16 @@ fn classify(
         incoming_origins,
         retained_origins,
         items,
+        citation_omissions: bundle
+            .omissions()
+            .iter()
+            .filter(|entry| review.classes.contains(&entry.class))
+            .cloned()
+            .collect(),
     })
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_v3;

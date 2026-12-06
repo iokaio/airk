@@ -3,6 +3,9 @@
 
 pub mod owner;
 mod payload;
+mod v3;
+
+pub use v3::{CitationOmission, OmittedCitation, OmittedItem};
 
 use super::{
     Capture, MAX_EVENT_BYTES, MAX_JSON_INTEGER, MAX_RECORD_BYTES, RecordClass, Retention,
@@ -18,6 +21,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const SCHEMA: &str = "airk.workbench.transfer/1";
+pub const SCHEMA_V3: &str = "airk.workbench.transfer/3";
+const MAX_CITATIONS: usize = 64;
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_ITEMS: usize = 512;
 const MAX_ROOTS: usize = 2048;
@@ -34,6 +39,7 @@ pub enum Refusal {
     ManifestMismatch,
     DuplicateIdentity,
     PreviewChanged,
+    DestinationProjectRequired,
     MultiIndexExportUnavailable,
 }
 
@@ -48,6 +54,7 @@ impl Refusal {
             Self::ManifestMismatch => "manifest_mismatch",
             Self::DuplicateIdentity => "duplicate_identity",
             Self::PreviewChanged => "preview_changed",
+            Self::DestinationProjectRequired => "destination_project_required",
             Self::MultiIndexExportUnavailable => "multi_index_export_unavailable",
         }
     }
@@ -180,6 +187,14 @@ pub struct Manifest {
     pub classes: Vec<RecordClass>,
     pub origins: Vec<Origin>,
     pub entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    omissions: Option<Vec<OmittedItem>>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Encoding {
+    MultiIndex,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -189,6 +204,8 @@ pub struct Item {
     kind: Kind,
     id: WorkbenchId,
     source_schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encoding: Option<Encoding>,
     payload: Box<RawValue>,
 }
 
@@ -222,6 +239,8 @@ pub struct ItemFacts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PortableLocator {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_scope: Option<Sha256Digest>,
     pub root_scope: Sha256Digest,
     pub publication: crate::identity::RevisionToken,
     pub source_relative_path: String,
@@ -232,14 +251,32 @@ pub struct PortableLocator {
 }
 
 impl PortableLocator {
-    fn from_native(root_scope: Sha256Digest, native: SourceLocator) -> Self {
+    fn from_native(
+        origin_scope: Option<Sha256Digest>,
+        root_scope: Sha256Digest,
+        native: &SourceLocator,
+    ) -> Self {
         Self {
+            origin_scope,
             root_scope,
             publication: native.publication,
-            source_relative_path: native.source_relative_path,
+            source_relative_path: native.source_relative_path.clone(),
             content_sha256: native.content_sha256,
             lines: native.lines,
         }
+    }
+
+    pub fn project(namespace: Incarnation, native: &SourceLocator) -> Self {
+        let origin = origin_scope(namespace, native.index_id);
+        Self::from_native(
+            Some(origin),
+            root_scope(origin, native.source_root_id),
+            native,
+        )
+    }
+
+    pub fn origin(&self, owner: Sha256Digest) -> Sha256Digest {
+        self.origin_scope.unwrap_or(owner)
     }
 }
 
@@ -291,39 +328,98 @@ impl Item {
         schema: &str,
         row: &impl Serialize,
     ) -> Checked<Self> {
-        let payload = payload::from_native(&serde_json::to_string(row)?, kind, |root| {
-            Ok(root_scope(origin, root))
+        Self::encode_native(origin, kind, id, schema, row, None)
+    }
+
+    pub fn from_project_record(namespace: Incarnation, row: &WorkRecord) -> Checked<Self> {
+        let owner = origin_scope(namespace, row.index_id);
+        if !row.is_multi_index_disposition() {
+            return Self::from_record(owner, row);
+        }
+        Self::encode_native(
+            owner,
+            Kind::Record,
+            row.id,
+            super::RECORD_SCHEMA,
+            row,
+            Some(namespace),
+        )
+    }
+
+    pub fn from_project_event(namespace: Incarnation, row: &TrailEvent) -> Checked<Self> {
+        let owner = origin_scope(namespace, row.index_id);
+        if !row.has_foreign_evidence() {
+            return Self::from_event(owner, row);
+        }
+        require(
+            row.schema() == super::TRAIL_SCHEMA,
+            Refusal::UnsupportedPayloadVersion,
+        )?;
+        Self::encode_native(
+            owner,
+            Kind::TrailEvent,
+            row.id,
+            super::TRAIL_SCHEMA,
+            row,
+            Some(namespace),
+        )
+    }
+
+    fn encode_native(
+        origin: Sha256Digest,
+        kind: Kind,
+        id: WorkbenchId,
+        schema: &str,
+        row: &impl Serialize,
+        namespace: Option<Incarnation>,
+    ) -> Checked<Self> {
+        let payload = payload::from_native(&serde_json::to_string(row)?, kind, |locator| {
+            Ok(namespace.map_or_else(
+                || {
+                    PortableLocator::from_native(
+                        None,
+                        root_scope(origin, locator.source_root_id),
+                        locator,
+                    )
+                },
+                |namespace| PortableLocator::project(namespace, locator),
+            ))
         })?;
         Ok(Self {
             origin_scope: origin,
             kind,
             id,
             source_schema: schema.into(),
+            encoding: namespace.map(|_| Encoding::MultiIndex),
             payload,
         })
     }
 
-    fn inspect(&self, roots: &BTreeSet<Sha256Digest>) -> Checked<ItemFacts> {
-        payload::inspect(self, roots)
+    pub fn is_multi_index(&self) -> bool {
+        self.encoding.is_some()
     }
 
-    pub fn decode_stored(bytes: &[u8], origin: &Origin) -> Checked<(Self, ItemFacts)> {
+    fn inspect(&self) -> Checked<ItemFacts> {
+        payload::inspect(self)
+    }
+
+    pub fn decode_stored(bytes: &[u8]) -> Checked<(Self, ItemFacts)> {
         require(bytes.len() <= MAX_RECORD_BYTES, Refusal::BundleLimit)?;
         check_depth(bytes)?;
         strict_json::require_unique_keys(bytes)?;
         let item: Self = serde_json::from_slice(bytes)?;
-        require(
-            item.origin_scope == origin.origin_scope,
-            Refusal::ManifestMismatch,
-        )?;
         require(item.bytes()? == bytes, Refusal::BundleMalformed)?;
-        let facts = item.inspect(&origin.roots.iter().map(|root| root.root_scope).collect())?;
+        let facts = item.inspect()?;
         Ok((item, facts))
     }
 }
 
 impl Bundle {
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
+        Self::decode_versions(bytes, &[SCHEMA, SCHEMA_V3])
+    }
+
+    fn decode_versions(bytes: &[u8], supported: &[&str]) -> Checked<Self> {
         require(bytes.len() <= MAX_BYTES, Refusal::BundleLimit)?;
         check_depth(bytes)?;
         #[derive(Deserialize)]
@@ -335,7 +431,7 @@ impl Bundle {
         }
         let header: Header =
             serde_json::from_slice(bytes).map_err(|_| Refusal::BundleUnrecognized)?;
-        if header.schema != SCHEMA {
+        if !supported.contains(&header.schema.as_str()) {
             return Err(if header.schema.starts_with("airk.workbench.transfer/") {
                 Refusal::UnsupportedBundleVersion
             } else {
@@ -355,16 +451,32 @@ impl Bundle {
 
     pub fn build(
         exported_at_ms: u64,
+        classes: Vec<RecordClass>,
+        origins: Vec<Origin>,
+        items: Vec<Item>,
+    ) -> Checked<Self> {
+        Self::build_with_omissions(exported_at_ms, classes, origins, items, Vec::new())
+    }
+
+    pub fn build_with_omissions(
+        exported_at_ms: u64,
         mut classes: Vec<RecordClass>,
         origins: Vec<Origin>,
         mut items: Vec<Item>,
+        mut omissions: Vec<OmittedItem>,
     ) -> Checked<Self> {
         require(
-            items.len() <= MAX_ITEMS && origins.len() <= MAX_ITEMS,
+            items.len().saturating_add(omissions.len()) <= MAX_ITEMS && origins.len() <= MAX_ITEMS,
             Refusal::BundleLimit,
         )?;
         classes.sort_by_key(|class| class.code());
         items.sort_by_key(Item::key);
+        omissions.sort_by_key(OmittedItem::key);
+        let schema = if omissions.is_empty() && !items.iter().any(Item::is_multi_index) {
+            SCHEMA
+        } else {
+            SCHEMA_V3
+        };
         let mut origins: BTreeMap<_, _> = origins
             .into_iter()
             .map(|origin| (origin.origin_scope, origin))
@@ -372,13 +484,8 @@ impl Bundle {
         let mut used = BTreeMap::<_, BTreeSet<_>>::new();
         let mut entries = Vec::with_capacity(items.len());
         for item in &items {
-            let origin = origins
-                .get(&item.origin_scope)
-                .ok_or(Refusal::ManifestMismatch)?;
-            let facts = item.inspect(&origin.roots.iter().map(|root| root.root_scope).collect())?;
-            used.entry(item.origin_scope)
-                .or_default()
-                .extend(facts.locators.iter().map(|locator| locator.root_scope));
+            let facts = item.inspect()?;
+            v3::mark_used(&mut used, item.origin_scope, &facts.locators);
             let bytes = item.bytes()?;
             entries.push(Entry {
                 origin_scope: item.origin_scope,
@@ -388,6 +495,9 @@ impl Bundle {
                 bytes: bytes.len(),
                 sha256: raw_digest(&bytes),
             });
+        }
+        for omission in &omissions {
+            omission.mark_used(&mut used)?;
         }
         origins.retain(|key, origin| {
             let Some(roots) = used.get(key) else {
@@ -402,10 +512,11 @@ impl Bundle {
             classes,
             origins: origins.into_values().collect(),
             entries,
+            omissions: (schema == SCHEMA_V3).then_some(omissions),
         };
-        let manifest_sha256 = payload_digest(SCHEMA, &serde_json::to_vec(&manifest)?);
+        let manifest_sha256 = payload_digest(schema, &serde_json::to_vec(&manifest)?);
         let wire = WireBundle {
-            schema: SCHEMA.into(),
+            schema: schema.into(),
             manifest,
             manifest_sha256,
             items,
@@ -418,8 +529,14 @@ impl Bundle {
 
     fn validate(wire: &WireBundle) -> Checked<()> {
         let manifest = &wire.manifest;
+        let omissions = manifest.omissions.as_deref().unwrap_or_default();
         require(
-            wire.items.len() <= MAX_ITEMS
+            manifest.omissions.is_some() == (wire.schema == SCHEMA_V3)
+                && (wire.schema == SCHEMA_V3 || !wire.items.iter().any(Item::is_multi_index)),
+            Refusal::BundleMalformed,
+        )?;
+        require(
+            wire.items.len().saturating_add(omissions.len()) <= MAX_ITEMS
                 && manifest.entries.len() <= MAX_ITEMS
                 && manifest.origins.len() <= MAX_ITEMS
                 && manifest
@@ -450,14 +567,27 @@ impl Bundle {
         }
         let mut distinct = BTreeSet::new();
         require(
-            wire.items.iter().all(|item| distinct.insert(item.key())),
+            wire.items
+                .iter()
+                .map(Item::key)
+                .chain(omissions.iter().map(OmittedItem::key))
+                .all(|key| distinct.insert(key)),
             Refusal::DuplicateIdentity,
         )?;
         for pair in wire.items.windows(2) {
             require(pair[0].key() < pair[1].key(), Refusal::BundleMalformed)?;
         }
         require(
-            wire.manifest_sha256 == payload_digest(SCHEMA, &serde_json::to_vec(manifest)?),
+            omissions
+                .windows(2)
+                .all(|pair| pair[0].key() < pair[1].key())
+                && omissions
+                    .iter()
+                    .all(|entry| manifest.classes.contains(&entry.class)),
+            Refusal::BundleMalformed,
+        )?;
+        require(
+            wire.manifest_sha256 == payload_digest(&wire.schema, &serde_json::to_vec(manifest)?),
             Refusal::ManifestMismatch,
         )
     }
@@ -492,27 +622,31 @@ impl Bundle {
             .iter()
             .zip(&wire.manifest.entries)
             .map(|(item, entry)| {
-                let admitted = roots
-                    .get(&item.origin_scope)
-                    .ok_or(Refusal::ManifestMismatch)?;
-                let facts = item.inspect(admitted)?;
+                let facts = item.inspect()?;
                 require(facts.class == entry.class, Refusal::ManifestMismatch)?;
                 require(
                     facts.saved_at_ms <= wire.manifest.exported_at_ms,
                     Refusal::BundleMalformed,
                 )?;
-                used.entry(item.origin_scope)
-                    .or_default()
-                    .extend(facts.locators.iter().map(|locator| locator.root_scope));
+                v3::mark_used(&mut used, item.origin_scope, &facts.locators);
                 Ok(facts)
             })
             .collect::<Checked<Vec<_>>>()?;
+        for omission in wire.manifest.omissions.as_deref().unwrap_or_default() {
+            omission.mark_used(&mut used)?;
+        }
         require(used == roots, Refusal::ManifestMismatch)?;
         Ok(facts)
     }
 
     pub fn manifest(&self) -> &Manifest {
         &self.wire.manifest
+    }
+    pub fn is_v3(&self) -> bool {
+        self.wire.schema == SCHEMA_V3
+    }
+    pub fn omissions(&self) -> &[OmittedItem] {
+        self.wire.manifest.omissions.as_deref().unwrap_or_default()
     }
     pub fn digest(&self) -> Sha256Digest {
         self.wire.manifest_sha256

@@ -1,4 +1,11 @@
-# Workbench workstation transfer · airk.workbench.transfer/1
+# Workbench workstation transfer
+
+Decision 82 authorizes `airk.workbench.transfer/3` for multi-index items
+and scoped citation omissions. The coordinator approved the [recorded
+transfer contract](../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+in `04ca3377d` on 6 December 2026. That contract defines v3 bytes,
+digests, limits, selection and compatibility. The legacy format below
+uses the literal `airk.workbench.transfer/1` and is still readable.
 
 A person exports selected Workbench v2 classes and reviews the bundle
 before importing it on another workstation. Core owns portable encoding
@@ -193,7 +200,7 @@ digests, unknown root scopes and duplicate full keys.
 | `duplicate_identity` | A complete portable key repeats. |
 | `preview_changed` | Apply no longer names the reviewed manifest, selected classes or installation. |
 
-Only an explicit valid `airk.workbench.transfer/1` bundle is accepted.
+Accept an explicit valid `airk.workbench.transfer/1` or `airk.workbench.transfer/3` bundle.
 Setup and discovery never search for bundles. Transfer makes no index or
 source changes. [Import storage and replay](../../../../airk-store/src/service/workbench_records/transfer/CONTRACT.md)
 
@@ -217,8 +224,16 @@ removal, policy precedence and per-record browser selection. Emit
 equivalent Rust results during implementation.
 [Bundle](../../../tests/fixtures/workbench_records/transfer-v1.json) · [Expected cases](../../../tests/fixtures/workbench_records/transfer-cases-v1.json)
 
-## Multi-index disposition notes (decision 58)
 
-A portable v2 bundle represents one source index. Bulk export counts a disposition with a foreign-index citation as an anonymous `outside_scope` omission and continues with the eligible records. Single-record download refuses the matching reviewed snapshot with `multi_index_export_unavailable`. The bundle, digest and import formats are unchanged. Saved notes remain available through project-scoped reopen. [Known issue](../../../../../docs/Workbench-v2/known-issues.md)
+## Multi-index records and trail (decision 82)
 
-Decision 63 keeps portable v2’s single-origin locator encoding. An individual native event citing an index other than its session’s owning index refuses conversion with `multi_index_export_unavailable`. Bulk transfer counts it as one anonymous `outside_scope` omission. [Workbench known issues](../../../../../docs/Workbench-v2/known-issues.md)
+A bulk selection and an explicit per-item download use the same live
+project admission. A v3 item retains its owning origin. Its locators
+carry the origin and root of the cited source, saved publication,
+relative path, content hash and line range. Native case witnesses and
+MCP read witnesses remain local in both transfer paths. When any cited path is
+outside scope, the manifest carries the admitted locators and an
+ordinal and `outside_scope` reason for each withheld citation. The
+entire item body stays with the sender. A legacy reader signals
+`unsupported_bundle_version` before applying a v3 bundle.
+[Recorded contract](../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)

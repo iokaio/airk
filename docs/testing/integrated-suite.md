@@ -123,6 +123,19 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 | 6.8 | Service restart while a web search runs. | A typed retryable state appears, and the page recovers after the restart without stale results. |
 | 6.9 | Phone-width layout (390 × 844), and light and dark themes, for the search, note and role views. | No horizontal page scroll and no clipped controls. Text is readable. |
 
+### Portable record transfer (automated)
+
+Run `workbench_transfer_v3_on_project_admin_and_owner_routes` on the
+disposable Windows I4 project and the Core and Store tests selected by
+`test(workbench_transfer_v3)`. Use the identified service and client from
+the same checkout. The route test saves a mixed-index note, downloads the
+narrowed view through the real Admin project route, then transfers the
+complete item through the owner CLI. It checks an unchanged review,
+changed-scope refusal, partial destination resolution and retry. The
+retained byte vectors cover the mixed-index trail, the legacy reader
+format, omission payloads and the one-way archive marker. These cases
+use local fixtures and no agent model calls.
+
 ### 6A. Real agent turns from the Workbench console and web (automated)
 
 User decision, 6 December 2026: the Workbench console tests are automated and part of the 1.9.0 gate. They use every AI agent CLI that is installed and signed in on this workstation: Claude Code (`claude`), Codex (`codex`), GitHub Copilot (`copilot`), Grok (`grok`) and Antigravity (`agy`). These are the same agents available in this Orca environment.

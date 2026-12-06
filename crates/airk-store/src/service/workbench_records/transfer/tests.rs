@@ -145,7 +145,12 @@ fn archive_refuses_retired_and_unknown_versions_without_changing_bytes() -> Resu
         "../../../../tests/fixtures/workbench_records/import-store-v1.sql"
     ))?;
     let tx = db.transaction()?;
-    rows::insert(&tx, origin, item, facts)?;
+    rows::insert(
+        &tx,
+        &BTreeMap::from([(origin.origin_scope, origin)]),
+        item,
+        facts,
+    )?;
     tx.commit()?;
     drop(db);
 

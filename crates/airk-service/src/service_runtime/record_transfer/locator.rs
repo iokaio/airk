@@ -7,7 +7,10 @@ use airk_core::{
     identity::RevisionToken,
     service::ToolResponseMode,
     usage::ClientFamily,
-    workbench_records::transfer::{PortableLocator, owner::DestinationMapping},
+    workbench_records::transfer::{
+        self, Key, PortableLocator,
+        owner::{DestinationMapping, ProjectRootMapping},
+    },
 };
 use airk_store::service::workbench_records::transfer::{LocatorResolution, UnresolvedReason};
 use std::collections::BTreeMap;
@@ -96,6 +99,15 @@ async fn resolve_one(
     let ControlResponse::ToolResult { result } = response else {
         return unresolved(UnresolvedReason::FileMissing);
     };
+    interpret(&result, root, locator, expected)
+}
+
+fn interpret(
+    result: &Value,
+    root: &CatalogSource,
+    locator: &PortableLocator,
+    expected: airk_core::identity::Sha256Digest,
+) -> LocatorResolution {
     let body = result
         .get("structuredContent")
         .cloned()
@@ -136,6 +148,122 @@ async fn resolve_one(
     } else {
         LocatorResolution::MatchingBytes {
             destination_revision,
+        }
+    }
+}
+
+pub(super) struct ProjectResolver<'a> {
+    pub state: &'a Arc<State>,
+    pub grant: &'a super::super::tools_call::SelectionGrant,
+    pub listing: &'a CatalogListing,
+    pub admitted: &'a airk_core::combined_reads::ResolvedSelection,
+    pub mappings: &'a [ProjectRootMapping],
+    pub deadline: tokio::time::Instant,
+}
+
+impl ProjectResolver<'_> {
+    pub async fn resolve(&self, key: Key, locator: &PortableLocator) -> LocatorResolution {
+        let root = match self.root(key, locator) {
+            Ok(root) => root,
+            Err(reason) => return unresolved(reason),
+        };
+        tokio::time::timeout_at(self.deadline, self.read(root, locator))
+            .await
+            .unwrap_or_else(|_| unresolved(UnresolvedReason::IndexedReadUnavailable))
+    }
+
+    fn root(
+        &self,
+        key: Key,
+        locator: &PortableLocator,
+    ) -> std::result::Result<&CatalogSource, UnresolvedReason> {
+        use UnresolvedReason::*;
+        let scope = locator.origin(key.origin_scope);
+        let mut mappings = self
+            .mappings
+            .iter()
+            .filter(|mapping| mapping.origin_scope == scope);
+        let explicit = mappings.next();
+        let member = match explicit {
+            Some(mapping) => {
+                if mappings.any(|other| other.index_id != mapping.index_id) {
+                    return Err(AmbiguousMapping);
+                }
+                self.admitted.member(mapping.index_id)
+            }
+            None => self.admitted.members.iter().find(|member| {
+                transfer::origin_scope(self.listing.namespace, member.index_id) == scope
+            }),
+        }
+        .ok_or(IndexUnavailableInScope)?;
+        let root_id = if explicit.is_some() {
+            let mut roots = self.mappings.iter().filter(|mapping| {
+                mapping.origin_scope == scope && mapping.root_scope == locator.root_scope
+            });
+            let root = roots.next().ok_or(RootMissing)?.source_root_id;
+            if roots.next().is_some() {
+                return Err(AmbiguousMapping);
+            }
+            root
+        } else {
+            member
+                .scope
+                .iter()
+                .map(|atom| atom.source_root_id)
+                .find(|root| transfer::root_scope(scope, *root) == locator.root_scope)
+                .ok_or(RootMissing)?
+        };
+        if !member
+            .scope
+            .iter()
+            .any(|atom| atom.matches_canonical(root_id, &locator.source_relative_path))
+        {
+            return Err(RootMissing);
+        }
+        self.listing
+            .sources
+            .iter()
+            .find(|root| root.enabled && root.index_id == member.index_id && root.id == root_id)
+            .ok_or(RootMissing)
+    }
+
+    async fn read(&self, root: &CatalogSource, locator: &PortableLocator) -> LocatorResolution {
+        use super::super::tools_call;
+        let Some(expected) = locator.content_sha256 else {
+            return unresolved(UnresolvedReason::MissingHash);
+        };
+        let path = if root.owner {
+            locator.source_relative_path.clone()
+        } else if let Some(alias) = root.aliases.first() {
+            format!("{alias}/{}", locator.source_relative_path)
+        } else {
+            return unresolved(UnresolvedReason::RootMissing);
+        };
+        let tool = "airk_file_info";
+        let Ok(context) = tools_call::read_context(tool, None) else {
+            return unresolved(UnresolvedReason::IndexedReadUnavailable);
+        };
+        let Ok(backend) = tools_call::single_selection_backend(
+            self.state,
+            self.grant,
+            root.index_id,
+            ClientFamily::Workbench,
+        )
+        .await
+        else {
+            return unresolved(UnresolvedReason::IndexedReadUnavailable);
+        };
+        let response = tools_call::read_through(
+            backend,
+            tool.into(),
+            serde_json::Map::from_iter([("path".into(), path.into())]),
+            ToolResponseMode::Full,
+            context,
+        )
+        .await;
+        match response {
+            Ok(result) => interpret(&result, root, locator, expected),
+            Err(_) => unresolved(UnresolvedReason::IndexedReadUnavailable),
         }
     }
 }

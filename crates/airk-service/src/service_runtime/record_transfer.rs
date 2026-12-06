@@ -4,6 +4,7 @@
 mod browser;
 mod disposition;
 mod locator;
+mod project;
 mod recipe;
 
 pub(super) use browser::{BROWSER_DETAIL, BROWSER_PREVIEW, browser_read};
@@ -94,6 +95,9 @@ impl Reviews {
 }
 
 pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlResponse {
+    if let Request::ProjectTransfer { scope, request } = request {
+        return owner_response(project::respond(&state, scope, *request).await);
+    }
     if let Request::ProjectDisposition {
         project,
         request,
@@ -114,7 +118,11 @@ pub(super) async fn respond(state: Arc<State>, request: Request) -> ControlRespo
     } else {
         None
     };
-    match run_with_resolution(state, listing, request).await {
+    owner_response(run_with_resolution(state, listing, request).await)
+}
+
+fn owner_response(outcome: Result<Value>) -> ControlResponse {
+    match outcome {
         Ok(result) => ControlResponse::WorkbenchRecords { result },
         Err(error) => ControlResponse::Failure {
             code: if let Some(refusal) = error.downcast_ref::<TrailRemovalRefusal>() {
@@ -206,10 +214,14 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
     };
     let result = match request {
         Request::PreviewImport { input, classes } => {
-            preview_bundle(state, &repo, &read_bundle(&input)?, classes, destination)?
+            let bundle = read_bundle(&input)?;
+            ensure!(!bundle.is_v3(), Refusal::DestinationProjectRequired);
+            preview_bundle(state, &repo, &bundle, classes, destination)?
         }
         Request::ApplyImport { input, review } => {
-            apply_bundle(state, &repo, &read_bundle(&input)?, review, destination)?
+            let bundle = read_bundle(&input)?;
+            ensure!(!bundle.is_v3(), Refusal::DestinationProjectRequired);
+            apply_bundle(state, &repo, &bundle, review, destination)?
         }
         Request::Export {
             source,
@@ -223,15 +235,8 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 }
                 ExportSource::Native { scope, workspace } => {
                     let listing = listing.context("Workbench catalog unavailable")?;
-                    let (scope, definition, roots) = admit_scope(listing, scope)?;
-                    let origin = native_origin(
-                        listing.namespace,
-                        definition.id,
-                        workspace,
-                        definition.name.clone(),
-                        roots,
-                    )?;
-                    repo.export_native(&scope, origin, classes)?
+                    let scope = project::whole_index(listing, scope, &workspace)?;
+                    repo.export_scoped(&scope, classes, None)?
                 }
             };
             let bytes = export.bundle.encode()?;
@@ -253,8 +258,14 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
             })?;
             return Ok(result);
         }
-        Request::ReopenImport { key, .. } => match repo.reopen_import(key)? {
-            Lookup::Found(item) => json!({"status":"found","result":item}),
+        Request::ReopenImport { key, mapping } => match repo.reopen_import(key)? {
+            Lookup::Found(item) => {
+                ensure!(
+                    mapping.is_none() || !item.item.is_multi_index(),
+                    Refusal::DestinationProjectRequired
+                );
+                json!({"status":"found","result":item})
+            }
             Lookup::Expired => json!({"status":"expired"}),
             Lookup::Missing => json!({"status":"missing"}),
         },
@@ -381,7 +392,7 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
                 "review":review,"session_id":plan.session_id,"removed":removed}),
             );
         }
-        Request::ProjectDisposition { .. } => {
+        Request::ProjectDisposition { .. } | Request::ProjectTransfer { .. } => {
             anyhow::bail!("project disposition requires live admission")
         }
         Request::ReopenReport { scope, id } => {
@@ -402,8 +413,8 @@ fn run(state: &State, listing: Option<&CatalogListing>, request: Request) -> Res
 fn export_receipt(export: &airk_store::service::workbench_records::transfer::Export) -> Value {
     json!({"status":"exported","manifest":export.bundle.manifest(),
         "manifest_sha256":export.bundle.digest(),"capture":export.capture,"capture_counts":export.capture_counts,
-        "omissions":export.omissions,"omitted_count":export.omissions.len(),
-        "outside_scope_count":export.outside_scope_count(),
+        "omissions":export.omissions,"omitted_count":export.omissions.len() + export.bundle.omissions().len(),
+        "outside_scope_count":export.outside_scope_count() + export.bundle.omissions().len(),
         "unbundled_references":export.unbundled_references})
 }
 

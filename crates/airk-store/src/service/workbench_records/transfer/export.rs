@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer selection over native and archived record snapshots.
 
+mod scoped;
+
+pub use scoped::{ExportMember, ExportRecord, ExportScope};
+
 use super::*;
 use crate::service::workbench_records::{RecordScope, rows as native};
 use airk_core::{
     index_catalog::IndexId,
-    workbench_records::transfer::{MAX_BYTES, MAX_ITEMS},
+    workbench_records::{
+        Observation,
+        transfer::{MAX_BYTES, MAX_ITEMS},
+    },
 };
 use rusqlite::params;
 
@@ -31,6 +38,11 @@ pub struct Export {
     pub capture: CapturePolicy,
     pub capture_counts: CaptureCounts,
     pub unbundled_references: Vec<UnbundledReference>,
+    retained_omissions: Vec<(
+        RecordClass,
+        Option<Capture>,
+        airk_core::workbench_records::Retention,
+    )>,
 }
 
 impl Export {
@@ -102,7 +114,11 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
             rows::visit_keys(&tx, origin_scope, |key| {
                 let (_, item, facts) = rows::item(&tx, key)?.context("missing archive item")?;
                 if classes.contains(&facts.class) {
-                    selection.offer(item, facts.class, facts.capture, facts.retention, true)?;
+                    if item.is_multi_index() {
+                        selection.omit_outside_scope()?;
+                    } else {
+                        selection.offer(item, facts.class, facts.capture, facts.retention, true)?;
+                    }
                 }
                 Ok(())
             })?;
@@ -124,6 +140,16 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                         && policies.admits(facts.class, facts.capture)),
                 Refusal::PreviewChanged
             );
+            ensure!(
+                export
+                    .retained_omissions
+                    .iter()
+                    .all(
+                        |(class, capture, retention)| !retention.expired_at(snapshot.now_ms)
+                            && policies.admits(*class, *capture)
+                    ),
+                Refusal::PreviewChanged
+            );
             Ok(())
         })
     }
@@ -135,6 +161,12 @@ struct Selection {
     bytes: usize,
     items: Vec<Item>,
     omissions: Vec<Omission>,
+    citation_omissions: Vec<transfer::OmittedItem>,
+    retained_omissions: Vec<(
+        RecordClass,
+        Option<Capture>,
+        airk_core::workbench_records::Retention,
+    )>,
 }
 
 impl Selection {
@@ -146,6 +178,8 @@ impl Selection {
             bytes: 0,
             items: Vec::new(),
             omissions: Vec::new(),
+            citation_omissions: Vec::new(),
+            retained_omissions: Vec::new(),
         })
     }
 
@@ -157,10 +191,7 @@ impl Selection {
         retention: airk_core::workbench_records::Retention,
         in_scope: bool,
     ) -> Result<()> {
-        ensure!(
-            self.items.len() + self.omissions.len() < MAX_ITEMS,
-            Refusal::BundleLimit
-        );
+        ensure!(self.count() < MAX_ITEMS, Refusal::BundleLimit);
         let reason = if !in_scope {
             Some(OmissionReason::OutsideScope)
         } else if retention.expired_at(self.now) {
@@ -184,14 +215,12 @@ impl Selection {
     }
 
     fn omit_outside_scope(&mut self) -> Result<()> {
-        ensure!(
-            self.items.len() + self.omissions.len() < MAX_ITEMS,
-            Refusal::BundleLimit
-        );
-        self.omissions.push(Omission {
-            key: None,
-            reason: OmissionReason::OutsideScope,
-        });
+        self.omit_without_key(OmissionReason::OutsideScope)
+    }
+
+    fn omit_without_key(&mut self, reason: OmissionReason) -> Result<()> {
+        ensure!(self.count() < MAX_ITEMS, Refusal::BundleLimit);
+        self.omissions.push(Omission { key: None, reason });
         Ok(())
     }
 
@@ -218,21 +247,8 @@ impl Selection {
                 self.omit_outside_scope()?;
                 continue;
             }
-            let local = match &row.event {
-                airk_core::workbench_records::Observation::CaseWitness(_) => {
-                    Some(OmissionReason::LocalCaseWitness)
-                }
-                airk_core::workbench_records::Observation::McpRead(_) => {
-                    Some(OmissionReason::LocalMcpRead)
-                }
-                _ => None,
-            };
-            if let Some(reason) = local {
-                ensure!(
-                    self.items.len() + self.omissions.len() < MAX_ITEMS,
-                    Refusal::BundleLimit
-                );
-                self.omissions.push(Omission { key: None, reason });
+            if let Some(reason) = local_omission(&row.event) {
+                self.omit_without_key(reason)?;
                 continue;
             }
             let in_scope = row
@@ -251,9 +267,23 @@ impl Selection {
         Ok(())
     }
 
-    fn finish(mut self, classes: Vec<RecordClass>, origin: Origin) -> Result<Export> {
+    fn count(&self) -> usize {
+        self.items.len() + self.omissions.len() + self.citation_omissions.len()
+    }
+
+    fn finish(self, classes: Vec<RecordClass>, origin: Origin) -> Result<Export> {
+        self.finish_scoped(classes, vec![origin])
+    }
+
+    fn finish_scoped(mut self, classes: Vec<RecordClass>, origins: Vec<Origin>) -> Result<Export> {
         self.omissions.sort_by_key(|omission| omission.key);
-        let bundle = Bundle::build(self.now, classes, vec![origin], self.items)?;
+        let bundle = Bundle::build_with_omissions(
+            self.now,
+            classes,
+            origins,
+            self.items,
+            self.citation_omissions,
+        )?;
         let included: std::collections::BTreeSet<_> =
             bundle.items().map(|(item, _)| item.key()).collect();
         let mut unbundled_references = Vec::new();
@@ -265,7 +295,12 @@ impl Selection {
                 .map(|record| Key {
                     kind: Kind::Record,
                     id: record.id,
-                    ..from
+                    origin_scope: record
+                        .locator
+                        .as_ref()
+                        .map_or(from.origin_scope, |locator| {
+                            locator.origin(from.origin_scope)
+                        }),
                 })
                 .chain(facts.witnesses.iter().map(|id| Key {
                     kind: Kind::TrailEvent,
@@ -293,7 +328,16 @@ impl Selection {
             capture: self.policies.capture,
             capture_counts,
             unbundled_references,
+            retained_omissions: self.retained_omissions,
         })
+    }
+}
+
+fn local_omission(event: &Observation) -> Option<OmissionReason> {
+    match event {
+        Observation::CaseWitness(_) => Some(OmissionReason::LocalCaseWitness),
+        Observation::McpRead(_) => Some(OmissionReason::LocalMcpRead),
+        _ => None,
     }
 }
 

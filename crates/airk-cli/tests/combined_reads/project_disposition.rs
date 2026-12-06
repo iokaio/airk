@@ -13,6 +13,245 @@ fn multi_index_recording_preserves_scoped_witnesses_on_three_transports() -> Res
     with_project(|fixture| common::block_on(compare_trail(fixture)))
 }
 
+#[test]
+fn workbench_transfer_v3_on_project_admin_and_owner_routes() -> Result<()> {
+    with_project(|fixture| common::block_on(transfer_records(fixture)))
+}
+
+async fn transfer_records(fixture: &Fixture) -> Result<()> {
+    let project = fixture.projects[0];
+    let selected = [fixture.indexes[0], fixture.indexes[1], fixture.indexes[3]];
+    let clock = pipe::clock(&fixture.control).await?;
+    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "project_ids":[project],"index_ids":selected});
+    let mut narrow = selection.clone();
+    narrow["index_ids"] = json!([selected[0]]);
+    let session = McpSession::start_scope(fixture, http::Scope::indexes([selected[0]]))?;
+    let endpoint = &session.transport.endpoint;
+    let note = Incarnation::from_bytes([76; 16]);
+    let evidence = published_evidence(fixture, [0, 1, 3]).await?;
+    let saved = surface_closure::browser(
+        fixture,
+        endpoint,
+        project,
+        "workbench.record.disposition",
+        json!({"id":note,"index_id":selected[0],"selection":selection,"request":{
+            "action":"save","disposition":"hold_sign_off","author":"Fixture reviewer",
+            "text":"The foreign evidence must not cross the narrowed export.",
+            "evidence":evidence}}),
+    )
+    .await?;
+    assert_eq!(saved["status"], "saved");
+
+    let raw_owner = |selection: &Value, request: Value| -> Result<std::process::Output> {
+        Ok(Ctl::new().without_installation()
+            .arg("--service-runtime-dir").arg(&fixture.control)
+            .args(["records", "owner", "--output", "json"])
+            .input(json!({"action":"project_transfer","scope":{"project":project,"selection":selection},
+                "request":request}).to_string()).output()?)
+    };
+    let owner = |selection: &Value, request: Value| -> Result<Value> {
+        let raw = raw_owner(selection, request)?;
+        ensure!(
+            raw.status.success(),
+            "owner: {}",
+            String::from_utf8_lossy(&raw.stderr)
+        );
+        Ok(serde_json::from_slice(&raw.stdout)?)
+    };
+
+    let grant = surface_closure::browser(
+        fixture,
+        endpoint,
+        project,
+        "workbench.scope",
+        narrow.clone(),
+    )
+    .await?;
+    let scope_identity = &grant["selection"]["scope_identity"];
+    ensure!(scope_identity.is_string(), "missing Admin scope identity");
+    let browser_preview = surface_closure::browser_read(
+        fixture,
+        endpoint,
+        project,
+        &narrow,
+        "workbench_records_preview",
+        &json!({"class":"review_note","scope_identity":scope_identity}),
+    )
+    .await?;
+    let preview = &browser_preview["items"][0];
+    assert_eq!(preview["id"], json!(note));
+    let browser_export = surface_closure::browser_read(
+        fixture, endpoint, project, &narrow, "workbench_record_export",
+        &json!({"class":"review_note","scope_identity":scope_identity,"id":note,"index_id":selected[0],
+            "kind":"record","snapshot":preview["snapshot"]}),
+    ).await?;
+    let bytes = browser_export["bundle"]
+        .as_str()
+        .context("Admin portable record")?;
+    let partial = airk_core::workbench_records::transfer::Bundle::decode(bytes.as_bytes())?;
+    assert_eq!(partial.omissions().len(), 1);
+    assert!(partial.items().next().is_none());
+    let omissions = serde_json::to_value(partial.omissions())?;
+    assert_eq!(
+        omissions[0]["citations"][1],
+        json!({"ordinal":1,"reason":"outside_scope"})
+    );
+    assert_eq!(
+        omissions[0]["citations"][2],
+        json!({"ordinal":2,"reason":"outside_scope"})
+    );
+    for projection in [browser_preview.to_string(), browser_export.to_string()] {
+        assert!(!projection.contains("The foreign evidence must not cross the narrowed export."));
+        for foreign in &evidence[1..] {
+            assert!(!projection.contains(foreign["locator"]["source_root_id"].as_str().unwrap()));
+            assert!(!projection.contains(foreign["locator"]["publication"].as_str().unwrap()));
+        }
+    }
+
+    let scoped_path = fixture.owner.path().join("record-transfer-partial.json");
+    let scoped_receipt = owner(
+        &narrow,
+        json!({"operation":"export","classes":["review_note"],"output":scoped_path}),
+    )?;
+    let scoped_file = std::fs::read_to_string(&scoped_path)?;
+    let scoped_bundle =
+        airk_core::workbench_records::transfer::Bundle::decode(scoped_file.as_bytes())?;
+    assert_eq!(serde_json::to_value(scoped_bundle.omissions())?, omissions);
+    assert_eq!(scoped_receipt["manifest"]["omissions"], omissions);
+    assert_eq!(scoped_receipt["outside_scope_count"], 1);
+
+    fixture_pause(fixture, 1, false).await?;
+    let path = Path::new(&fixture.registrations[1].root).join("api/policy.md");
+    let mut changed = std::fs::read(&path)?;
+    changed.extend_from_slice(b"\nThis fixture changed after the citation was saved.\n");
+    std::fs::write(&path, changed)?;
+    super::management_evidence::publish_job(
+        fixture,
+        1,
+        airk_core::service::JobKind::Index,
+        [93; 16],
+    )
+    .await?;
+    fixture_pause(fixture, 1, true).await?;
+    let current = published_evidence(fixture, [0, 1, 3]).await?;
+    assert_ne!(
+        current[1]["locator"]["publication"],
+        evidence[1]["locator"]["publication"]
+    );
+
+    let full_preview = owner(
+        &selection,
+        json!({"operation":"preview_export","class":"review_note"}),
+    )?;
+    let snapshot = &full_preview["items"][0]["snapshot"];
+    let single_request = |output: &Path| {
+        json!({
+            "operation":"export","classes":["review_note"],"output":output,
+            "record":{"id":note,"index_id":selected[0],"class":"review_note","kind":"record","snapshot":snapshot},
+        })
+    };
+    let refused_path = fixture.owner.path().join("record-transfer-refused.json");
+    let refused = raw_owner(&narrow, single_request(&refused_path))?;
+    assert!(!refused.status.success());
+    assert!(!refused_path.exists());
+    let error = String::from_utf8(refused.stderr)?;
+    assert!(error.contains("preview_changed"), "{error}");
+    for projection in [&scoped_file, &scoped_receipt.to_string(), &error] {
+        assert!(!projection.contains("The foreign evidence must not cross the narrowed export."));
+        for foreign in &evidence[1..] {
+            assert!(!projection.contains(foreign["locator"]["source_root_id"].as_str().unwrap()));
+            assert!(!projection.contains(foreign["locator"]["publication"].as_str().unwrap()));
+        }
+    }
+    let single_path = fixture.owner.path().join("record-transfer-single.json");
+    owner(&selection, single_request(&single_path))?;
+    let single =
+        airk_core::workbench_records::transfer::Bundle::decode(&std::fs::read(&single_path)?)?;
+
+    let export_path = fixture.owner.path().join("record-transfer-v3.json");
+    let export = owner(
+        &selection,
+        json!({"operation":"export","classes":["review_note"],"output":export_path}),
+    )?;
+    assert_eq!(export["status"], "exported");
+    let bundle =
+        airk_core::workbench_records::transfer::Bundle::decode(&std::fs::read(&export_path)?)?;
+    assert_eq!(bundle.items().count(), 1);
+    let (exported, facts) = bundle.items().next().unwrap();
+    assert_eq!(facts.locators.len(), 3);
+    assert_eq!(
+        json!(facts.locators[1].publication),
+        evidence[1]["locator"]["publication"]
+    );
+    assert_eq!(
+        json!(facts.locators[1].content_sha256),
+        evidence[1]["locator"]["content_sha256"]
+    );
+    assert_eq!(single.items().next().unwrap().0.bytes()?, exported.bytes()?);
+    let review_request =
+        json!({"operation":"preview_import","input":export_path,"classes":["review_note"]});
+    let review = owner(&selection, review_request.clone())?;
+    assert_eq!(
+        review["plan"]["citation_resolutions"][0]["citations"][1]["resolution"],
+        json!({"status":"unresolved","source_reason":"hash_mismatch"})
+    );
+    let rejected = raw_owner(
+        &narrow,
+        json!({"operation":"apply_import","input":export_path,"review":review["review"]}),
+    )?;
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("preview_changed"));
+    let partial_review = owner(&narrow, review_request)?;
+    let citations = partial_review
+        .pointer("/plan/citation_resolutions/0/citations")
+        .and_then(Value::as_array)
+        .context("target citations")?;
+    assert_eq!(citations.len(), 3);
+    assert_eq!(citations[0]["resolution"]["status"], "exact_revision");
+    for citation in &citations[1..] {
+        assert_eq!(
+            citation["resolution"],
+            json!({"status":"unresolved","source_reason":"index_unavailable_in_scope"})
+        );
+    }
+    let apply =
+        json!({"operation":"apply_import","input":export_path,"review":partial_review["review"]});
+    assert_eq!(
+        owner(&narrow, apply.clone())?["result"]["items"][0]["outcome"],
+        "imported"
+    );
+    assert_eq!(
+        owner(&narrow, apply)?["result"]["items"][0]["outcome"],
+        "already_imported"
+    );
+
+    let key = exported.key();
+    let reopened = owner(&narrow, json!({"operation":"reopen_import","key":key}))?;
+    assert_eq!(reopened["status"], "found");
+    assert_eq!(reopened["result"]["locators"], json!(citations));
+    let legacy_mapping = Ctl::new()
+        .without_installation()
+        .arg("--service-runtime-dir")
+        .arg(&fixture.control)
+        .args(["records", "owner", "--output", "json"])
+        .input(
+            json!({"action":"reopen_import","key":key,"mapping":{
+                "scope":{"index_id":selected[0],"roots":[]},"roots":[]
+            }})
+            .to_string(),
+        )
+        .output()?;
+    assert!(!legacy_mapping.status.success());
+    let refusal = String::from_utf8(legacy_mapping.stderr)?;
+    assert!(
+        refusal.contains("destination_project_required"),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("The foreign evidence must not cross the narrowed export."));
+    Ok(())
+}
+
 fn with_project(run: fn(&Fixture) -> Result<()>) -> Result<()> {
     with_project_setup(|_| Ok(()), run)
 }

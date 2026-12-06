@@ -1,6 +1,8 @@
 # Decision 82 proposal · multi-index record transfer
 
-**Status** — Proposed for coordinator approval. The campaign calls the
+**Status** — Approved on 6 December 2026 as the recorded Decision 82
+transfer contract. The coordinator approved the proposal in `04ca3377d`.
+The campaign calls the
 existing format portable v2, but its actual schema is
 `airk.workbench.transfer/1`. Use the literal `airk.workbench.transfer/3`
 for portable v3. The legacy parser binds every locator to the owning

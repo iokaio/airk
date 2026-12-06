@@ -478,7 +478,7 @@ export function WorkbenchSearchScreen(props: {
         <pre>{JSON.stringify(result.native, null, 2)}</pre>
       </details> : null}
     </section> : null}
-    {activity === 'Records' && visible ? <WorkbenchRecordTransfer /> : null}
+    {activity === 'Records' && visible ? <WorkbenchRecordTransfer key={impactScope} project={props.project} /> : null}
     {activity === 'Brief' || activity === 'Context' ? <section aria-label={activity}>
       <h2>{activity === 'Brief' ? 'Pinned to brief' : 'Selected context'}</h2>
       {kept[activity].length ? <ul class="wb-citations">{kept[activity].map(card)}</ul>

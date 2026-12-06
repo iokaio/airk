@@ -1,4 +1,12 @@
-# Imported Workbench records · airk.workbench.import-store/2
+# Imported Workbench records
+
+The coordinator approved the [Decision 82 recorded transfer contract](../../../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
+in `04ca3377d` on 6 December 2026. `airk.workbench.import-store/3`
+retains the exact /2 table layout and accepts both encodings. The first
+committed multi-index item upgrades the marker atomically with the item
+and its origin and root labels. An older build refuses the resulting
+archive. The upgrade preserves the exact bytes, digests, lifetimes and
+removal markers of previous imports.
 
 The resident service admits explicit transfer requests. Store owns the
 archive, transactions, duplicate check and reopen. The archive is a
@@ -31,8 +39,8 @@ key is `origin_scope`. A root key is `(origin_scope, root_scope)`.
 Store the exact compact portable item object without trailing LF,
 its raw 32-byte manifest item digest and original expiry. On read,
 verify the digest and agreement of identity, class and expiry with the
-decoded item. Validate label forms and require all referenced roots
-to be present in that origin. Enforce foreign keys. Search indexes can
+decoded item. Validate label forms and require each referenced root to exist under
+its citation origin. For a legacy locator, use the owning origin. Enforce foreign keys. Search indexes can
 be rebuilt from these rows. [Retained version 2 SQL layout](../../../../tests/fixtures/workbench_records/import-store-v2.sql)
 
 Store display labels for the first accepted use of each origin or root.
@@ -47,9 +55,9 @@ opaque key without label, digest or payload.
 
 Imported keys and labels identify admitted archive items. They create
 no catalog entries or grants. An identically numbered local row and
-imported row can coexist. Archive links inherit the importing item's
-origin scope and never look for a target in another origin or in the
-native record store.
+imported row can coexist. Archive links inherit the owning origin unless an explicit citation
+locator carries another origin. Resolve that reference within the
+locator's archived origin and verify the target's locator and class.
 
 ## Review and apply
 
@@ -60,7 +68,9 @@ capture and counts by planned outcome. Show these fields without
 opening an item's refused body. Duplicate and locator checks disclose
 information within the admitted archive and local source scope.
 Bind review to the manifest digest, selected classes and destination
-installation. Require a new preview if any changes.
+installation. For v3, bind the admitted destination project and current
+scope as well. Report a sender-side omission without creating archive
+rows for it. Require a new preview if any changes.
 [Capture and detail policy](../../../../../airk-core/src/workbench_records/transfer/CONTRACT.md#selection-and-capture)
 
 Apply revalidates all bytes and admission. Sample expiry and both

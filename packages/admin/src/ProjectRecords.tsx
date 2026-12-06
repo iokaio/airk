@@ -159,7 +159,7 @@ export function ProjectRecords(props: { project: KnownSpace; bookmark?: string; 
     {!bookmark ? <>
       <ProjectRunActivity key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <ProjectDispositions key={JSON.stringify([project.id,project.namespace,project.revision,project.members])} project={project} items={props.items ?? []} />
-      <WorkbenchRecordTransfer />
+      <WorkbenchRecordTransfer key={project.namespace + '/' + project.id + '/' + project.revision} project={project} />
       <p>Record list not available yet.</p>
       <details>
         <summary>Look up a known record ID</summary>

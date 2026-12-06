@@ -42,6 +42,16 @@ fn retained_transfer_manifest_and_origin_digests() -> anyhow::Result<()> {
 }
 
 #[test]
+fn workbench_transfer_v3_legacy_gate_refuses_before_decoding_items() {
+    let v3 = include_str!("../../../tests/fixtures/workbench_records/transfer-v3.json");
+    assert!(matches!(
+        Bundle::decode_versions(v3.as_bytes(), &[SCHEMA]),
+        Err(Refusal::UnsupportedBundleVersion)
+    ));
+    assert!(Bundle::decode_versions(INPUT.as_bytes(), &[SCHEMA]).is_ok());
+}
+
+#[test]
 fn retained_transfer_refusals() {
     let changed = INPUT.replacen("Release QA", "Release QB", 1);
     assert!(matches!(

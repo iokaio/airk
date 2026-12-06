@@ -61,7 +61,7 @@ fn map_objects(
 pub(super) fn from_native(
     input: &str,
     kind: Kind,
-    root: impl Fn(SourceRootId) -> Checked<Sha256Digest>,
+    convert: impl Fn(&SourceLocator) -> Checked<PortableLocator>,
 ) -> Checked<Box<RawValue>> {
     let fields = object(input)?;
     let first = match kind {
@@ -77,13 +77,13 @@ pub(super) fn from_native(
             return Ok(None);
         }
         let native: SourceLocator = serde_json::from_str(part)?;
-        let portable = PortableLocator::from_native(root(native.source_root_id)?, native);
+        let portable = convert(&native)?;
         Ok(Some(serde_json::to_string(&portable)?))
     })?;
     Ok(RawValue::from_string(portable)?)
 }
 
-pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<ItemFacts> {
+pub(super) fn inspect(item: &Item) -> Checked<ItemFacts> {
     let schema = match item.kind {
         Kind::Record => super::super::RECORD_SCHEMA,
         Kind::TrailEvent => super::super::TRAIL_SCHEMA,
@@ -102,7 +102,9 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
     // Surrogate local identities serve only the native validators. They never
     // leave this decoding step or grant lookup rights on the receiver.
     let index_id = IndexId::from_identity(Incarnation::from_bytes([1; 16]));
+    let mut indexes = BTreeMap::from([(item.origin_scope, index_id)]);
     let mut mapping = BTreeMap::new();
+    let mut reverse = BTreeMap::new();
     let mut locators = Vec::new();
     let payload = map_objects(item.payload.get(), &mut |part| {
         let fields = object(part)?;
@@ -115,15 +117,23 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
         }
         let locator: PortableLocator = serde_json::from_str(part)?;
         require(
-            roots.contains(&locator.root_scope),
-            Refusal::ManifestMismatch,
+            locator.origin_scope.is_some() == item.is_multi_index(),
+            Refusal::BundleMalformed,
         )?;
-        let next = SourceRootId::from_identity(Incarnation::from_bytes(
+        let origin = locator.origin(item.origin_scope);
+        let next_index = IndexId::from_identity(Incarnation::from_bytes(
+            (indexes.len() as u128 + 2).to_be_bytes(),
+        ));
+        let citation_index = *indexes.entry(origin).or_insert(next_index);
+        let next_root = SourceRootId::from_identity(Incarnation::from_bytes(
             (mapping.len() as u128 + 1).to_be_bytes(),
         ));
-        let source_root_id = *mapping.entry(locator.root_scope).or_insert(next);
+        let source_root_id = *mapping
+            .entry((origin, locator.root_scope))
+            .or_insert(next_root);
+        reverse.insert(source_root_id, (locator.origin_scope, locator.root_scope));
         let native = SourceLocator {
-            index_id,
+            index_id: citation_index,
             source_root_id,
             publication: locator.publication,
             source_relative_path: locator.source_relative_path.clone(),
@@ -138,12 +148,20 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
         item.id,
         payload.strip_prefix('{').ok_or(Refusal::BundleMalformed)?,
     );
-    let reverse: BTreeMap<_, _> = mapping.into_iter().map(|(key, id)| (id, key)).collect();
+    require(
+        !item.is_multi_index() || (indexes.len() > 1 && locators.len() <= MAX_CITATIONS),
+        Refusal::BundleMalformed,
+    )?;
     let (canonical, class, capture, saved_at_ms, retention, references, witnesses, witness) =
         match item.kind {
             Kind::Record => {
-                let row: WorkRecord = serde_json::from_str(&native)?;
-                row.validate()?;
+                let row = if item.is_multi_index() {
+                    WorkRecord::decode_project_disposition(native.as_bytes())?
+                } else {
+                    let row: WorkRecord = serde_json::from_str(&native)?;
+                    row.validate()?;
+                    row
+                };
                 let references = row
                     .body
                     .references()
@@ -151,8 +169,9 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
                     .map(|reference| PortableReference {
                         class: reference.class,
                         id: reference.id,
-                        locator: reference.locator.clone().map(|locator| {
-                            PortableLocator::from_native(reverse[&locator.source_root_id], locator)
+                        locator: reference.locator.as_ref().map(|locator| {
+                            let (origin, root) = reverse[&locator.source_root_id];
+                            PortableLocator::from_native(origin, root, locator)
                         }),
                     })
                     .collect();
@@ -174,8 +193,13 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
                 )
             }
             Kind::TrailEvent => {
-                let row: TrailEvent = serde_json::from_str(&native)?;
-                row.validate()?;
+                let row = if item.is_multi_index() {
+                    TrailEvent::decode_project(native.as_bytes())?
+                } else {
+                    let row: TrailEvent = serde_json::from_str(&native)?;
+                    row.validate()?;
+                    row
+                };
                 (
                     serde_json::to_string(&row)?,
                     RecordClass::Activity,
@@ -188,8 +212,12 @@ pub(super) fn inspect(item: &Item, roots: &BTreeSet<Sha256Digest>) -> Checked<It
                 )
             }
         };
-    let canonical = from_native(&canonical, item.kind, |id| {
-        reverse.get(&id).copied().ok_or(Refusal::BundleMalformed)
+    let canonical = from_native(&canonical, item.kind, |locator| {
+        let (origin, root) = reverse
+            .get(&locator.source_root_id)
+            .copied()
+            .ok_or(Refusal::BundleMalformed)?;
+        Ok(PortableLocator::from_native(origin, root, locator))
     })?;
     require(
         canonical.get() == item.payload.get(),

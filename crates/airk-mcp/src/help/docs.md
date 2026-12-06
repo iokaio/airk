@@ -1338,9 +1338,9 @@ words: transfer records, export or import selected Workbench records
 
 ### Transfer selected records
 
-In VS Code, open the record request JSON and run Run Workbench Record Request. Review the modal before sending the request. The equivalent private command is `{{client}} records owner`, which reads the request on standard input. Use preview import before apply import and check the v2 receipt for duplicates or unresolved links.
+In Admin, open Records in the project and choose a class to preview portable downloads. An explicit download retrieves one reviewed record. For bulk transfer, use `{{client}} records owner` with a `project_transfer` request on standard input, `/record-action` in the console, or open the request JSON and run Run Workbench Record Request in VS Code.
 
-The transfer receipt counts the eligible records and omissions. A note that cites several indexes is counted as outside_scope in a single-index bulk export. A single-record download reports multi_index_export_unavailable. Reopen the note in its project on this workstation to inspect it.
+Portable v3 keeps each admitted citation's source index and saved revision. If a citation falls outside the export scope, the receipt shows a typed omission and withholds the record body. Review an import against the target project before applying it. The receipt reports unavailable citations and duplicates. Earlier bundles stay importable. An older AIRK build refuses v3 bundles and a private archive upgraded by a multi-index import.
 
 ### Activity instruction
 

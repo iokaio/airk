@@ -1,6 +1,6 @@
 # Release records
 
-The upcoming Workbench v2 installer has a portable record transfer limitation. [Workbench v2 installer release notes](workbench-v2-installer.md)
+The Workbench v2 installer release notes cover multi-index record transfer and the one-way private archive upgrade. [Workbench v2 installer release notes](workbench-v2-installer.md)
 
 **Current source version: 1.8.219.** Version 1.9.0 is reserved for final delivery after its gates pass.
 

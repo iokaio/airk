@@ -27,7 +27,7 @@ const envelope = (operation, result) => JSON.stringify({ schema: 'airk-admin/1',
 
 const projectBase = '/admin/spaces/' + project;
 const records = projectBase + '/workbench/records';
-const transferGuidance = 'Export and import records using airk records owner in the client or Run Workbench Record Request in VS Code.';
+const transferGuidance = 'For bulk transfer, use airk records owner, /record-action in the console, or Run Workbench Record Request in VS Code.';
 const missing = 'prj_' + 'bb'.repeat(16);
 const unindexed = 'prj_' + 'cc'.repeat(16);
 const record = { class: 'decision', id: '77'.repeat(16) };
@@ -207,6 +207,22 @@ test('browser Workbench retains search through explicit indexing, opens the inde
     }
     const ok = result => res.writeHead(200, Object.fromEntries(cspFixture.kinds.api)).end(envelope(operation, result));
     const ownerGeneration = 'af'.repeat(16);
+    const transferTool = request.method?.tools_call;
+    if (operation === 'search.call' && transferTool?.tool === 'workbench_records_preview') return ok({
+      status: 'tool_result', result: { isError: false, structuredContent: {
+        scope_identity: scopeIdentity, items: [{
+          id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', class: 'review_note',
+          snapshot: 'a3'.repeat(32), title: 'Fixture review note',
+          citation_omission: { citations: [{ ordinal: 1, reason: 'outside_scope' }] },
+        }],
+      } },
+    });
+    if (operation === 'search.call' && transferTool?.tool === 'workbench_record_export') return ok({
+      status: 'tool_result', result: { isError: false, structuredContent: {
+        scope_identity: scopeIdentity, class: 'review_note', id: '31'.repeat(16), snapshot: 'a3'.repeat(32),
+        bundle: '{"schema":"airk.workbench.transfer/3"}',
+      } },
+    });
     if (operation === 'workbench.capabilities') return ok({
       status: 'capabilities', owner_generation: ownerGeneration,
       clients: [{ adapter_id: 'fixture-client', adapter_version: '1.1', available: true,
@@ -370,8 +386,22 @@ test('browser Workbench retains search through explicit indexing, opens the inde
   assert.equal(calls.length, beforeCuration);
   await browser.evaluate(buttons('Records', 'document.querySelector(".wb-activities")') + '[0].click()');
   await browser.observed('document.querySelector(\'[aria-label="Record transfer"]\')?.textContent.includes(' + JSON.stringify(transferGuidance) + ')');
-  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Record transfer"]\').querySelector("button, form, input, a[download]")'), null);
+  assert.equal(await browser.evaluate('document.querySelector(\'[aria-label="Record transfer"]\').querySelector("button")?.textContent'), 'Review portable downloads');
   assert.equal(calls.length, beforeCuration);
+  await click('Review portable downloads');
+  await browser.observed('document.querySelector(\'[aria-label="Record transfer"]\')?.textContent.includes("1 citation outside scope")');
+  assert.equal(calls.filter(call => call.request.method?.tools_call?.tool === 'workbench_record_export').length, 0);
+  await browser.evaluate(`window.downloadedRecord = null; URL.createObjectURL = blob => {
+    window.downloadedRecord = blob.text(); return 'blob:transfer-fixture';
+  }; const clickAnchor = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function() {
+    if (!this.download.startsWith('airk-record-')) clickAnchor.call(this);
+  };`);
+  await click('Download record');
+  await browser.observed('document.querySelector(\'[aria-label="Record transfer"]\')?.textContent.includes("Downloaded with citation omissions.")');
+  assert.equal(await browser.evaluate('window.downloadedRecord'), '{"schema":"airk.workbench.transfer/3"}');
+  assert.deepEqual(calls.filter(call => call.request.method?.tools_call?.tool === 'workbench_record_export').map(call => call.request.method.tools_call.arguments),
+    [{ id: '31'.repeat(16), index_id: indexes[0].id, kind: 'record', snapshot: 'a3'.repeat(32), class: 'review_note', scope_identity: scopeIdentity }]);
   assert.equal(await browser.evaluate('innerWidth === 320 && document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
   assert.equal(await browser.evaluate('getComputedStyle(document.body).backgroundColor'), 'rgb(22, 24, 29)');
   await browser.call('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });

@@ -51,6 +51,10 @@ pub enum Request {
         scope: NativeScope,
         request: super::super::RecipeMutation,
     },
+    ProjectTransfer {
+        scope: ProjectTransferScope,
+        request: Box<ProjectTransfer>,
+    },
     ProjectDisposition {
         project: crate::index_catalog::QueryProjectId,
         request: Box<crate::workbench_records::ProjectDispositionRequest>,
@@ -106,6 +110,67 @@ pub struct RootMapping {
 pub struct DispositionWindow {
     pub id: Incarnation,
     pub lease: crate::service::WindowLease,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectTransferScope {
+    pub project: crate::index_catalog::QueryProjectId,
+    pub selection: crate::service::WindowScopeSelection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<DispositionWindow>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProjectTransfer {
+    PreviewExport {
+        class: RecordClass,
+    },
+    Export {
+        classes: Vec<RecordClass>,
+        output: PathBuf,
+        #[serde(default)]
+        record: Option<TransferRecord>,
+        #[serde(default)]
+        archive_origin: Option<Sha256Digest>,
+    },
+    PreviewImport {
+        input: PathBuf,
+        classes: Vec<RecordClass>,
+        #[serde(default)]
+        mappings: Vec<ProjectRootMapping>,
+    },
+    ApplyImport {
+        input: PathBuf,
+        review: Incarnation,
+        #[serde(default)]
+        mappings: Vec<ProjectRootMapping>,
+    },
+    ReopenImport {
+        key: Key,
+        #[serde(default)]
+        mappings: Vec<ProjectRootMapping>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransferRecord {
+    pub index_id: IndexId,
+    pub class: RecordClass,
+    pub id: WorkbenchId,
+    pub snapshot: Sha256Digest,
+    pub kind: super::Kind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRootMapping {
+    pub origin_scope: Sha256Digest,
+    pub root_scope: Sha256Digest,
+    pub index_id: IndexId,
+    pub source_root_id: SourceRootId,
 }
 
 impl Request {

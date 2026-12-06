@@ -5776,3 +5776,141 @@ created no Cargo target, made no paid calls and used no installed AIRK.
 AIRK MCP was unavailable. The proposal-only repository check
 (`pwsh -NoProfile -File scripts/check-repo.ps1`, 54.60 seconds) passed
 for 5,176 public files. It supplies no runtime evidence.
+
+The coordinator approved `04ca3377d` as the recorded Decision 82 transfer
+contract for portable `/3` and private import-store `/3`. The approved scope
+withholds the whole body when a citation falls outside the source scope. The
+first committed multi-index import upgrades the archive marker one way. An
+older build refuses the upgraded archive. No installed archive migration is
+needed for this release.
+
+Windows validation used Rust 1.100.1 and Nextest 0.9.148 on the isolated
+`temp/record-transfer-build/target`. Cargo used `--timings`, four jobs and
+`CARGO_INCREMENTAL=0`. The worker allowed up to 60 GiB on C:. Before the
+first batch C: had 1,342,237,433,856 bytes free and D: had
+1,954,180,935,680. The client, service and browser ran only in disposable
+fixtures. No paid calls ran.
+
+- Core, Store and native Help passed all 16 selected tests, with 1,484
+  filtered in 124.74 seconds. Nextest run
+  `ad04ddcd-c22f-4500-b244-4ffbf3958bcc`. The retained log is
+  `core-store-help-fixed.log` and the timing report is
+  `cargo-timing-20261206T183108683Z-1884465a081790d0.html`. The literal
+  fixture passed the legacy version gate refusal, complete and
+  narrowed export, marker rollback and preservation of earlier bytes.
+- Warnings-denied Clippy passed for Core, Store, Service, Client and
+  CLI libraries/tests with the I4 fixture feature in 116.30 seconds.
+  Receipt `clippy-final.log` and timing report
+  `cargo-timing-20261206T183539853Z-1884465a081790d0.html`. The live route
+  assertions were extended afterward to check the actual narrowed file,
+  receipt and stale-scope refusal.
+- Two selected Edge cases passed in 12.15 seconds. Both browser jobs
+  drained and both profiles were removed. Receipt `edge-transfer.log`.
+  Admin and VS Code TypeScript checks passed. Generated I2, I3,
+  Workbench packet and Workbench reads types matched. Native and shared
+  Help were regenerated, and the coverage checker passed 368 mappings
+  with four previously tracked pending items. The regenerated embedded
+  Admin assets passed the byte comparison. Repository checks and
+  whitespace passed with 5,185 public files.
+- The Windows I4 route and selected service and console checks passed
+  all 29 tests, with 1,627 filtered in 160.84 seconds. Nextest run
+  `7bc49fbe-b802-4a74-a85a-2abe56788fc8`. The client fixture built in
+  67.05 seconds. The route exercised an individual Admin download, owner
+  CLI individual and bulk file transfer, denied metadata across the
+  preview, file, receipt and error paths, review scope changes, partial
+  destination resolution and retry. Receipt `transport-console.log`.
+- The final review closed legacy single-index mapping for v3 items and
+  rechecked archive retention after scoped resolution. Targeted Clippy
+  passed in 22.37 seconds. All three selected service and I4 cases passed
+  with 1,247 filtered in 70.67 seconds. Nextest run
+  `ef0f9313-edce-4bd4-a15a-db1857a89ceb`. Receipt `reopen-scope.log`.
+- The evidence follow-up added live republication of one admitted source
+  and changed bytes under an identical portable key. Targeted Clippy
+  passed in 10.19 seconds. Both selected cases passed with 983 filtered
+  in 65.97 seconds. Nextest run `66576746-2987-4d23-8d75-fd8f7aba453e`.
+  The live route retained the previous publication and hash after
+  republication and reported `hash_mismatch` at the destination.
+  The archive rejected the changed bytes with `identity_conflict`.
+  Receipt `stale-conflict.log`.
+
+The commands used the checkout-local target above and the `ci` profile.
+All Cargo runs used `--locked --offline --timings --no-default-features`.
+Clippy used `-- -D warnings`. The I4 and console batch selected
+`-p airk-cli -p airk-service -p airkctl --features airk-cli/test-i4-fixture --lib --test combined_reads --test-threads 1`
+and the filter
+`test(workbench_transfer_v3_on_project_admin_and_owner_routes) | test(service_runtime::record_transfer::tests) | test(cli::workbench::chat::live::tests)`.
+The final two-case batch selected
+`-p airk-cli -p airk-store --features airk-cli/test-i4-fixture --lib --test combined_reads --test-threads 1`
+and the filter
+`test(workbench_transfer_v3_on_project_admin_and_owner_routes) | test(workbench_transfer_v3_archive_rolls_back_marker_and_replays_exact_bytes)`.
+
+The SHA-256 of the retained I4 service image is
+`d381098af76122931c863f0dbba9f4ff2d469c10a0cf3f2a1618d52c72216f3d`.
+The matching client is
+`b25f6fd484358b78d339e8139e56b3d061f09153fbed83406171d5acbfa3e37d`.
+Receipts are under `temp/record-transfer-build/receipts`, with Cargo
+timings in the target's `cargo-timings` directory. The final ownership
+audit checked 22,930 outputs and 7,519,924,468 logical file bytes. It
+observed no owned writers, incremental cache data or I4 fixture residue.
+C: ended at 1,330,330,669,056 bytes free and D: at 1,954,173,259,776.
+Copilot security review is the next action. The checks qualify these
+Windows fixtures and do not establish installed or cross-platform behavior.
+
+## 6 December 2026 · Rebase Decision 82 onto Decision 81
+
+Rebased the reviewed `589c20b6aa62d81802c03253c42c9ab5e054c350` onto
+`cbf22fcebaa81fc58632f07c1ab98d4e36a3f86c`, which includes Antigravity and
+Decision 81. The export resolution shares Decision 81's anonymous
+local case and MCP witness omissions across the legacy and scoped
+paths. It keeps the legacy foreign-scope precedence, the all-locator
+scope check and Decision 82's combined item and citation-omission cap.
+Scoped preview and individual download use the same local-witness rule.
+A Store regression covers an MCP witness in both bulk paths and the
+scoped preview.
+
+The checked Windows account and default owner were
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+Before rebase C: had 1,329,883,824,128 bytes free and D: had
+1,954,162,806,784. The rebase and generated-output audit checked 154
+worktree paths. Builds reused the isolated target with four jobs and
+`CARGO_INCREMENTAL=0` within a 60 GiB C: allowance. Native and Edge
+tests set `AIRK_TEST_UI_PYTHON` to the provisioned Workbench interpreter.
+
+Native Help generation passed one test with 208 filtered in 106.23 s.
+TypeScript and the regenerated Admin asset comparison passed. The
+repository check passed for 5,194 public files. Edge 158.0.4370.61 under
+Node 24.21.0 passed three of four selected cases in 14.59 s. The explicit
+portable download, composer and Records entry cases passed. The direct
+bookmark case hit `Bookmark request deadline: linked bookmark metadata
+request`. Earlier bookmark deadline failures are recorded in the
+[known issues](known-issues.md). The browser jobs drained and profiles
+were removed. The single Edge run's receipt is `rebase-edge.log`.
+
+The warnings-denied Clippy pass took 101.65 s. Nextest run
+`25620559-3d2b-4702-84fd-af71b5e94697` passed all 101 selected tests,
+with 2,883 filtered, in 207.72 s including compilation. The batch
+covered v2/v3 transfer, archive rollback and replay, canonical
+record reads, four real I4 project routes, and console recording
+and scope behavior. The new local MCP omission regression passed.
+
+Both commands used the isolated target, `--locked --offline --timings
+--no-default-features`, and
+`-p airk-core -p airk-store -p airk-service -p airkctl -p airk-cli
+--features airk-cli/test-i4-fixture --lib --test combined_reads
+--test workbench_transfer_v3 --test workbench_record_contract_vectors`.
+Clippy denied warnings. Nextest used the `ci` profile, one test thread
+and the filter `test(workbench_records::) | binary(workbench_record_contract_vectors) | test(workbench_transfer_v3) | test(service_runtime::record_transfer::tests) | test(project_disposition::) | test(cli::workbench::chat::live::tests)`.
+The receipts are under `temp/record-transfer-build/receipts`. Clippy
+and Nextest timings are `cargo-timing-20261206T201838729Z-1884465a081790d0.html`
+and `cargo-timing-20261206T202020597Z-1884465a081790d0.html`.
+
+The rebased service SHA-256 is
+`e463e3a6c861c612eadac53a4d08bd9219eab46bca09f419ff48adfd214025cc`.
+The client SHA-256 is
+`9870c8c71a197d7273dd044d3145311ef0a3637ce581e8148f19992eb75a77b2`.
+The final audit checked 12,468 entries and observed no owned writers,
+I4 fixture residue or incremental cache data. Automatic execution
+review blocked deletion of the empty `target/debug/incremental`
+directory. C: ended at 1,324,599,463,936 bytes free and D: at
+1,954,161,315,840. The coordinator will decide whether the Edge
+deadline or merged export boundary needs a focused recheck.

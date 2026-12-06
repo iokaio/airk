@@ -78,7 +78,33 @@ pub(super) fn item(db: &Connection, key: Key) -> Result<Option<(Origin, Item, It
         "archive payload digest mismatch"
     );
     let origin = origin(db, key.origin_scope)?.context("missing archive origin")?;
-    let (item, facts) = Item::decode_stored(&bytes, &origin)?;
+    let (item, facts) = Item::decode_stored(&bytes)?;
+    if item.is_multi_index() {
+        let version = db.query_row(FORMAT.marker_query, [], |row| row.get::<_, String>(0))?;
+        ensure!(
+            version == MULTI_INDEX_ARCHIVE,
+            database::UnsupportedStoreVersion
+        );
+    }
+    let cited = cited_origins(db, key.origin_scope, &facts)?;
+    for locator in &facts.locators {
+        let citation = locator.origin(key.origin_scope);
+        let origin = if citation == key.origin_scope {
+            &origin
+        } else {
+            cited
+                .iter()
+                .find(|entry| entry.origin_scope == citation)
+                .context("missing archive citation origin")?
+        };
+        ensure!(
+            origin
+                .roots
+                .iter()
+                .any(|root| root.root_scope == locator.root_scope),
+            "missing archive citation root"
+        );
+    }
     let expiry = expiry.map(u64::try_from).transpose()?;
     ensure!(
         item.key() == key && facts.class.code() == class && facts.retention.expires_at_ms == expiry,
@@ -87,10 +113,26 @@ pub(super) fn item(db: &Connection, key: Key) -> Result<Option<(Origin, Item, It
     Ok(Some((origin, item, facts)))
 }
 
-pub(super) fn insert(
+pub(super) fn cited_origins(
+    db: &Connection,
+    owner: Sha256Digest,
+    facts: &ItemFacts,
+) -> Result<Vec<Origin>> {
+    facts
+        .locators
+        .iter()
+        .filter_map(|locator| locator.origin_scope)
+        .filter(|origin| *origin != owner)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(|scope| origin(db, scope)?.context("missing archive citation origin"))
+        .collect()
+}
+
+fn insert_origin(
     db: &Connection,
     origin: &Origin,
-    item: &Item,
+    owner: Sha256Digest,
     facts: &ItemFacts,
 ) -> Result<()> {
     let scope = origin.origin_scope.to_string();
@@ -100,10 +142,9 @@ pub(super) fn insert(
         params![scope, origin.workspace, origin.index],
     )?;
     for root in origin.roots.iter().filter(|root| {
-        facts
-            .locators
-            .iter()
-            .any(|locator| locator.root_scope == root.root_scope)
+        facts.locators.iter().any(|locator| {
+            locator.origin(owner) == origin.origin_scope && locator.root_scope == root.root_scope
+        })
     }) {
         db.execute(
             "INSERT INTO wb_import_root(origin_scope,root_scope,root_name) VALUES(?1,?2,?3)
@@ -111,7 +152,34 @@ pub(super) fn insert(
             params![scope, root.root_scope.to_string(), root.name],
         )?;
     }
+    Ok(())
+}
+
+pub(super) fn insert(
+    db: &Connection,
+    origins: &BTreeMap<Sha256Digest, &Origin>,
+    item: &Item,
+    facts: &ItemFacts,
+) -> Result<()> {
     let key = item.key();
+    let scope = key.origin_scope.to_string();
+    if item.is_multi_index() {
+        db.execute(
+            "UPDATE wb_import_format SET version=?1 WHERE singleton=1 AND version=?2",
+            [MULTI_INDEX_ARCHIVE, FORMAT.version],
+        )?;
+    }
+    let used = std::iter::once(key.origin_scope)
+        .chain(
+            facts
+                .locators
+                .iter()
+                .map(|locator| locator.origin(key.origin_scope)),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    for origin in used {
+        insert_origin(db, origins[&origin], key.origin_scope, facts)?;
+    }
     let bytes = item.bytes()?;
     let digest = transfer::raw_digest(&bytes);
     db.execute(
@@ -150,6 +218,9 @@ pub(super) fn visit_keys(
 }
 
 pub(super) fn remove(db: &Connection, key: Key) -> Result<bool> {
+    let Some((_, _, facts)) = item(db, key)? else {
+        return Ok(false);
+    };
     let scope = key.origin_scope.to_string();
     let id = key.id.to_string();
     let changed = db.execute(
@@ -163,27 +234,32 @@ pub(super) fn remove(db: &Connection, key: Key) -> Result<bool> {
         "INSERT INTO wb_import_removed(origin_scope,kind,id) VALUES(?1,?2,?3)",
         params![scope, key.kind.code(), id],
     )?;
-    let origin = origin(db, key.origin_scope)?.context("missing archive origin")?;
-    let mut roots = std::collections::BTreeSet::new();
-    let mut retained = false;
-    visit_keys(db, key.origin_scope, |candidate| {
-        let (_, _, facts) = item(db, candidate)?.context("missing archive item")?;
-        retained = true;
-        roots.extend(facts.locators.into_iter().map(|locator| locator.root_scope));
-        Ok(())
-    })?;
-    for root in &origin.roots {
-        if !roots.contains(&root.root_scope) {
-            db.execute(
-                "DELETE FROM wb_import_root WHERE origin_scope=?1 AND root_scope=?2",
-                params![scope, root.root_scope.to_string()],
-            )?;
-        }
-    }
-    if !retained {
+    let mut origins = std::collections::BTreeSet::from([key.origin_scope]);
+    let roots = facts
+        .locators
+        .iter()
+        .map(|locator| (locator.origin(key.origin_scope), locator.root_scope))
+        .collect::<std::collections::BTreeSet<_>>();
+    for (origin, root) in roots {
+        origins.insert(origin);
         db.execute(
-            "DELETE FROM wb_import_origin WHERE origin_scope=?1",
-            [scope],
+            "DELETE FROM wb_import_root WHERE origin_scope=?1 AND root_scope=?2
+             AND NOT EXISTS (
+                 SELECT 1 FROM wb_import_item AS i, json_tree(CAST(i.payload_json AS TEXT)) AS part
+                 WHERE CASE WHEN part.type='object' THEN
+                     json_extract(part.value,'$.root_scope')=?2
+                     AND coalesce(json_extract(part.value,'$.origin_scope'),i.origin_scope)=?1
+                 ELSE false END
+             )",
+            params![origin.to_string(), root.to_string()],
+        )?;
+    }
+    for origin in origins {
+        db.execute(
+            "DELETE FROM wb_import_origin WHERE origin_scope=?1
+             AND NOT EXISTS (SELECT 1 FROM wb_import_item WHERE origin_scope=?1)
+             AND NOT EXISTS (SELECT 1 FROM wb_import_root WHERE origin_scope=?1)",
+            [origin.to_string()],
         )?;
     }
     Ok(true)

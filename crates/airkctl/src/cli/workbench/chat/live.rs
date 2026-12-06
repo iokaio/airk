@@ -1371,6 +1371,21 @@ impl Chat {
                 },
             );
         }
+        if let Request::ProjectTransfer { scope, .. } = &mut request {
+            let authority = self.scope.authority();
+            if authority.scope.map(|grant| &grant.selection) != Some(&scope.selection) {
+                return Err(owner_error(
+                    "preview_changed",
+                    "Review the record transfer in the current project scope.",
+                ));
+            }
+            scope.window = Some(
+                airk_core::workbench_records::transfer::owner::DispositionWindow {
+                    id: authority.window_id,
+                    lease: authority.lease.clone(),
+                },
+            );
+        }
         if request
             .native_scope()
             .is_some_and(|scope| !self.indexes.contains(&scope.index_id))

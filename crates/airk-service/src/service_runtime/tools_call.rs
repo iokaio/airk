@@ -485,7 +485,7 @@ fn selection_connect(
     )
 }
 
-async fn single_selection_backend(
+pub(super) async fn single_selection_backend(
     state: &Arc<super::State>,
     grant: &SelectionGrant,
     index_id: airk_core::index_catalog::IndexId,

@@ -16,6 +16,28 @@ pub struct RecordSummary {
     pub citations: Vec<RecordReference>,
     pub source: Option<SourceLocator>,
     pub snapshot: Sha256Digest,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_id: Option<airk_core::index_catalog::IndexId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citation_omission: Option<transfer::OmittedItem>,
+}
+
+pub(super) fn summary_fields(body: &RecordBody) -> (&str, Option<String>, Option<SourceLocator>) {
+    match body {
+        RecordBody::Brief { .. } => ("Brief", None, None),
+        RecordBody::Decision { decided_by, .. } => ("Decision", Some(decided_by.clone()), None),
+        RecordBody::ReviewNote { .. } => ("Review note", None, None),
+        RecordBody::SavedQuery { recipe } => (recipe.title.as_str(), None, None),
+        RecordBody::ReusableReadPlan { recipe } => (recipe.title.as_str(), None, None),
+        RecordBody::ChangeReport { .. } => ("Change report", None, None),
+        RecordBody::SelectedEvidence { source, .. } => {
+            ("Selected evidence", None, Some(source.clone()))
+        }
+        RecordBody::Activity { .. } => ("Activity", None, None),
+        RecordBody::Conversation { .. } => ("Conversation", None, None),
+    }
 }
 
 fn detail_available(class: RecordClass) -> bool {
@@ -63,20 +85,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     continue;
                 }
                 ensure!(result.len() < transfer::MAX_ITEMS, Refusal::BundleLimit);
-                let (title, owner, source) = match &row.body {
-                    RecordBody::Brief { .. } => ("Brief", None, None),
-                    RecordBody::Decision { decided_by, .. } => {
-                        ("Decision", Some(decided_by.clone()), None)
-                    }
-                    RecordBody::ReviewNote { .. } => ("Review note", None, None),
-                    RecordBody::SavedQuery { recipe } => (recipe.title.as_str(), None, None),
-                    RecordBody::ReusableReadPlan { recipe } => (recipe.title.as_str(), None, None),
-                    RecordBody::ChangeReport { .. } => ("Change report", None, None),
-                    RecordBody::SelectedEvidence { source, .. } => {
-                        ("Selected evidence", None, Some(source.clone()))
-                    }
-                    _ => unreachable!("detail class already admitted"),
-                };
+                let (title, owner, source) = summary_fields(&row.body);
                 result.push(RecordSummary {
                     id: row.id,
                     class,
@@ -85,6 +94,9 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     decision_owner: owner,
                     citations: row.body.references().into_iter().cloned().collect(),
                     source,
+                    index_id: None,
+                    kind: None,
+                    citation_omission: None,
                     snapshot: airk_core::workbench_records::payload_digest(
                         airk_core::workbench_records::RECORD_SCHEMA,
                         &bytes,

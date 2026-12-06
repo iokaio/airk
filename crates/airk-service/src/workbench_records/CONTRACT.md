@@ -92,7 +92,8 @@ and refuses an existing destination.
 | `export` | `source`, `classes`, `output` |
 | `preview_import` | `input`, `classes` |
 | `apply_import` | `input`, `review` from preview |
-| `reopen_import` | Portable `key`, optional `mapping` |
+| `reopen_import` | Portable `key`, optional legacy `mapping` |
+| `project_transfer` | `scope` and `request`, defined below |
 | `remove_import` | Portable `key` |
 | `trail_sessions` | Native `scope`, bounded roster `query` |
 | `preview_trail_removal` | Native `scope`, exact `session_id` |
@@ -112,9 +113,9 @@ uses the same manifest and duplicate validators as owner transfer and binds
 the token to the local installation, Project and index. Browser callers have
 no file-path control. A mixed bundle can be reviewed for its selected
 recipe classes. Browser recipes have a 60 KiB bundle limit within the
-Admin request bounds. The native owner requires the current /2 import archive
-layout. It refuses older or unknown archive versions and preserves the file's
-bytes.
+Admin request bounds. The native owner validates the exact retained /2 archive layout and admits
+its /3 marker after a multi-index import commits. An older build refuses a
+/3 archive. The browser recipe paths keep their selected recipe classes.
 
 A native scope names `index_id` and lists enabled root IDs in `roots`.
 An empty list selects the index's enabled roots. An export source names
@@ -138,17 +139,40 @@ the exact snapshot in an immediate transaction and keeps the sequence head.
 New appends retain normal Activity recording policy. The browser directs
 removal to the verified CLI or editor owner.
 
-The browser adapter takes a whole-index Admin selection. It accepts
-`workbench_records_preview` with `class` and `scope_identity` through
-the existing selected-read operation. The request returns summaries.
-The user's download action calls `workbench_record_export` with exactly
-one `id`, `class`, `scope_identity` and the preview's `snapshot`.
-The service admits that snapshot again. It returns the compact standard
-bundle with exactly one item. Linked references keep their locators and
-their target bodies stay in their own detail requests. Conversation and
-Activity are excluded from this browser detail surface. Browser and
-agent routes cannot read files, apply imports or change capture policy.
-[Transfer format](../../../airk-core/src/workbench_records/transfer/CONTRACT.md)
+Decision 82 uses the owner request `project_transfer`. Its `scope` names
+the catalog `project`, the existing Workbench `selection`, and optionally
+its live `window` identity and lease. CLI and the editor's owner command
+accept the same input. The console binds the supplied selection to its
+current window. The request's `operation` selects the following fields.
+
+| Operation | Fields |
+| --- | --- |
+| `preview_export` | `class` |
+| `export` | `classes`, `output`, optional `record` or `archive_origin` |
+| `preview_import` | `input`, `classes`, optional `mappings` |
+| `apply_import` | `input`, `review`, optional `mappings` |
+| `reopen_import` | Portable `key`, optional `mappings` |
+
+An individual `record` takes the reviewed `index_id`, `kind`, `class`,
+`id` and `snapshot`. A root mapping names the portable `origin_scope`
+and `root_scope` and the local `index_id` and `source_root_id`. The
+service binds the import review to the current project grant. It
+returns a scoped resolution for each retained citation. The unscoped
+owner import returns `destination_project_required` for a v3 file. The
+legacy single-index mapping also refuses to resolve a multi-index item.
+
+The browser accepts a live Admin index or project selection. It accepts
+`workbench_records_preview` with `class` and `scope_identity` and
+returns titles-first summaries. When a citation is withheld, the preview
+snapshot is the framed digest of the compact omission object under
+`airk.workbench.transfer-omission-preview/3`. The native digest of the
+hidden body stays within the repository. The user's per-record download action
+calls `workbench_record_export` with the same scope and the reviewed
+record fields. The service returns the compact bundle containing the
+record or its typed citation omissions. Linked targets keep their own
+detail requests. Conversation remains reserved to the owner. Browser
+bulk export and upload retain their recipe-only scope.
+[Recorded transfer contract](../../../../docs/Workbench-v2/record-transfer-v3-proposal.md)
 
 ## Project disposition admission (decisions 57 and 58)
 
@@ -156,7 +180,7 @@ The project browser route and the private record owner call the same service ope
 
 The service checks each citation's index, root and path against the live project grant. Decision 69 saves the supplied locator, recorded publication and selected excerpt in one transaction. The current publication supplies a freshness observation. An out-of-scope citation or a mismatch within an identified publication refuses the whole save. The receipt includes the recording and retention outcome.
 
-Reopen checks each reference against the current project. Admitted citations report `current`, `changed` or `could_not_verify` with the recorded locator. Withheld or expired entries retain an opaque record ID and a typed reason. The summary omits saved text. Reading details takes one explicitly selected record ID and returns the saved excerpt when retained. Single-index portable export counts each mixed-index note as an anonymous `outside_scope` omission. Single-record download checks the reviewed snapshot and returns `multi_index_export_unavailable` for such a note.
+Reopen checks each reference against the current project. Admitted citations report `current`, `changed` or `could_not_verify` with the recorded locator. Withheld or expired entries retain an opaque record ID and a typed reason. The summary omits saved text. Reading details takes one explicitly selected record ID and returns the saved excerpt when retained. Decision 82 uses the same scope predicates for portable export. When an admitted note cites an out-of-scope source, the bundle carries a typed omission and withholds the note body.
 
 ### Decision 69 refusal inventory
 
