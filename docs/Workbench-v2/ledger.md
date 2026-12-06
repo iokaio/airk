@@ -6114,6 +6114,59 @@ target entries, removed the empty fixture scratch and measured
 review of list admission, cursor privacy, browser disclosure and
 console grant revalidation.
 
+### 6 December 2026 · Decision 82 browsing rebase
+
+Orca handoff `msg_c83e9931bd32` named the landed transfer base
+`f323410b3f264a2ebb792471853a3dd946526c2b`. The signed browsing
+commit rebased to `8f9065fcb140e91c9eab874e81a8d59dae099e88`, and
+the cursor correction rebased to
+`de1158be3d19a55323f6bf23b0fd6c70331bf930`. The Records page mounts
+the keyed Project transfer controls and the browsing panel together.
+The service preserves exact MCP trail admission and uses the enabled
+source owner for cross-index listing. The console keeps the transfer
+and retained-trail routes alongside the new listing options. The
+Help source retains the landed agent setup and session guidance with
+the browse disclosure. The Rust schema, generated TypeScript, native
+and shared Help and sealed Admin assets were regenerated from the
+merged sources. The portable v3 transfer contract and its retained
+bytes still pass.
+
+On Windows, generation run `8b8de367-3344-4ea7-b33e-72203f2794f9`
+passed three cases, with 653 filtered. Warnings-denied Clippy passed
+across nine affected crates in 135.294 seconds. The verified CLI and
+console fixtures built in 92.311 seconds. Nextest run
+`871bc2ea-c3b5-4fa3-83a5-d3010bb1c368` passed all 208 selected cases,
+with 3,171 filtered. It included the browser, framed I2, console and
+standalone CLI Records parity, cursor replay and revocation, portable
+v3 transfer and the 32-member count-budget case.
+`AIRK_TEST_UI_PYTHON` named the verified Python with pywin32. The
+checked JUnit receipt has SHA-256
+`b5680a1376f1ec9d372f4198836ab505bb26a9b6ba578ca369f2494f09ba9cc6`.
+
+Admin Edge passed 292 tests in 66.961 seconds with two opt-in skips.
+The first shared Workbench run passed 252, skipped one opt-in case
+and failed the bundled VS Code Help precondition because its ignored
+editor output still held the old manifest. The normal editor compile
+rebuilt the bundle and matched the shared manifest's SHA-256
+`2ca424352f7d8cf6a190dc0b4da64985edd28e08ccd63c9a40cca082fbce5baf`.
+Both tests that consume the compiled editor output passed in the
+focused recovery. That accounts for all 253 runnable Workbench cases.
+The editor compile reported the existing scoped stylesheet
+`@import` warning. No approved batch-only exception was used.
+The Edge audit found zero active members and profiles across 37 jobs.
+Admin asset drift, TypeScript drift, Help coverage, repository and
+whitespace checks passed.
+
+The verified human ran the isolated `record-browse/target` with
+three Cargo jobs and incremental enabled. The generation and native
+batches reserved 35 and 60 GiB on C:. Their cleanups removed 1,950
+and 8,476 incremental outputs, or 2,311,371,284 and 8,995,180,717
+logical bytes. The native audit verified 1,563 changed target outputs.
+The scratch and incremental cache were removed with 1,303,187,054,592
+bytes free on C:. The exact commands, timings, test output and
+cleanup receipts remain in `temp/record-browse-receipts/`.
+The rebased branch is ready for the coordinator's security recheck.
+
 ## 6 December 2026 · Stale airk-core tests on the integration head
 
 Three `airk-core` unit tests failed on the landed integration head
