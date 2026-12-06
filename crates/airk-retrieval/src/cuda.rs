@@ -50,7 +50,7 @@ mod security;
     target_env = "gnu"
 ))]
 pub use manifest::linux::{
-    encode_build_provenance, encode_empty_product, linux_cuda_payload_names,
+    encode_build_provenance, encode_empty_product, encode_product, linux_cuda_payload_names,
 };
 
 /// Maximum sealed private ELF backing retained outside the scorer address space.

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 #[cfg(feature = "test-support")]
 mod assembly;
 #[cfg(feature = "test-support")]
-pub use assembly::{encode_build_provenance, encode_empty_product};
+pub use assembly::{encode_build_provenance, encode_empty_product, encode_product};
 
 fn asset_name(value: &str) -> bool {
     !value.is_empty()
@@ -43,7 +43,9 @@ pub struct Closure {
     provenance: Asset,
     files: Vec<ElfFile>,
     load_order: Vec<String>,
-    system_imports: Vec<ElfFile>,
+    /// Host library SONAMEs the closure may map. They are admitted by trusted
+    /// root-owned location and SONAME, not bytes, so driver and OS updates keep working.
+    system_imports: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -135,24 +137,27 @@ pub(in super::super) fn payload_name(s: &str) -> bool {
     REQUIRED_PAYLOAD.contains(&s)
 }
 
+/// Host SONAMEs a Linux CUDA closure may map from trusted system roots.
+const HOST_LIBRARIES: &[&str] = &[
+    DRIVER,
+    "ld-linux-x86-64.so.2",
+    "libc.so.6",
+    "libdl.so.2",
+    "libm.so.6",
+    "librt.so.1",
+    "libpthread.so.0",
+    "libgcc_s.so.1",
+    "libstdc++.so.6",
+    "libnuma.so.1",
+    "libz.so.1",
+    "libdxcore.so",
+    "libd3d12.so",
+    "libd3d12core.so",
+    "libnvidia-ptxjitcompiler.so.1",
+];
+
 pub(in super::super) fn system_name(s: &str) -> bool {
-    matches!(
-        s,
-        DRIVER
-            | "ld-linux-x86-64.so.2"
-            | "libc.so.6"
-            | "libdl.so.2"
-            | "libm.so.6"
-            | "librt.so.1"
-            | "libpthread.so.0"
-            | "libgcc_s.so.1"
-            | "libstdc++.so.6"
-            | "libnuma.so.1"
-            | "libz.so.1"
-            | "libdxcore.so"
-            | "libd3d12.so"
-            | "libd3d12core.so"
-    )
+    HOST_LIBRARIES.contains(&s)
 }
 
 impl Closure {
@@ -173,53 +178,43 @@ impl Closure {
             (2..=64).contains(&self.files.len()) && (1..=64).contains(&self.system_imports.len()),
             "Linux CUDA closure capacity"
         );
+        ensure!(
+            self.system_imports
+                .iter()
+                .all(|name| elf_name(name) && system_name(name)),
+            "invalid Linux CUDA system import"
+        );
         let mut known = BTreeSet::new();
         let mut total = 0u64;
-        for (rows, system) in [(&self.files, false), (&self.system_imports, true)] {
-            for file in rows {
-                let soname = file.soname.as_deref();
-                ensure!(
-                    elf_name(&file.name)
-                        && known.insert(&file.name)
-                        && if system {
-                            system_name(&file.name)
-                        } else {
-                            payload_name(&file.name)
-                        },
-                    "invalid or duplicate Linux CUDA ELF image"
-                );
-                ensure!(
-                    (soname == Some(file.name.as_str())
-                        || (system && file.name == "libdxcore.so" && soname.is_none()))
-                        && (1..=2u64 << 30).contains(&file.bytes)
-                        && file.sha256 != ZERO
-                        && file.needed.len() <= 128
-                        && file.needed.iter().collect::<BTreeSet<_>>().len() == file.needed.len(),
-                    "invalid Linux CUDA ELF metadata"
-                );
-                total = total
-                    .checked_add(file.bytes)
-                    .context("CUDA ELF byte overflow")?;
-            }
+        for file in &self.files {
+            ensure!(
+                elf_name(&file.name)
+                    && known.insert(&file.name)
+                    && payload_name(&file.name)
+                    && !self.system_imports.contains(&file.name),
+                "invalid or duplicate Linux CUDA ELF image"
+            );
+            ensure!(
+                file.soname.as_deref() == Some(file.name.as_str())
+                    && (1..=2u64 << 30).contains(&file.bytes)
+                    && file.sha256 != ZERO
+                    && file.needed.len() <= 128
+                    && file.needed.iter().collect::<BTreeSet<_>>().len() == file.needed.len(),
+                "invalid Linux CUDA ELF metadata"
+            );
+            total = total
+                .checked_add(file.bytes)
+                .context("CUDA ELF byte overflow")?;
         }
         ensure!(
             total <= 8u64 << 30
                 && self.files.len() == REQUIRED_PAYLOAD.len()
-                && self.system_imports.iter().any(|row| row.name == DRIVER)
+                && self.system_imports.contains(DRIVER)
                 && self.load_order.last().is_some_and(|name| name == PROVIDER),
             "missing required Linux CUDA images"
         );
-        let mut available: BTreeSet<&str> = self
-            .system_imports
-            .iter()
-            .map(|f| f.name.as_str())
-            .collect();
-        for file in &self.system_imports {
-            ensure!(
-                file.needed.iter().all(|n| available.contains(n.as_str())),
-                "unresolved Linux system dependency"
-            );
-        }
+        let mut available: BTreeSet<&str> =
+            self.system_imports.iter().map(String::as_str).collect();
         ensure!(
             self.files.len() == self.load_order.len(),
             "invalid Linux CUDA load order length"
@@ -284,7 +279,7 @@ impl Descriptor {
     pub fn load_order(&self) -> &[String] {
         &self.closure().load_order
     }
-    pub fn system_imports(&self) -> &[ElfFile] {
+    pub fn system_imports(&self) -> &BTreeSet<String> {
         &self.closure().system_imports
     }
     pub fn provenance(&self) -> &Asset {

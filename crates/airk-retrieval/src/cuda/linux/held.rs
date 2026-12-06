@@ -171,6 +171,24 @@ impl Held {
         Ok(held)
     }
 
+    /// Hold a root-owned host library from a trusted system root and return its
+    /// observed ELF row. Bytes are hashed for this process but not compared with
+    /// a build-time pin; the SONAME must equal the requested name.
+    pub(super) fn host(
+        path: &Path,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<(Self, manifest::linux::ElfFile)> {
+        let mut held = Self::open(path, true, 2 << 30)?;
+        let observed = held.inspect(name, true, deadline)?;
+        ensure!(
+            observed.soname.as_deref() == Some(name)
+                || (name == "libdxcore.so" && observed.soname.is_none()),
+            anyhow::Error::new(super::super::PrerequisiteMismatch)
+                .context("Linux host library SONAME differs from its admitted name")
+        );
+        Ok((held, observed))
+    }
     pub(super) fn inspect(
         &mut self,
         name: &str,
@@ -245,17 +263,21 @@ impl Held {
         row: &manifest::linux::ElfFile,
         deadline: Instant,
     ) -> Result<Self> {
-        let mut held = Self::open(path, true, row.bytes)?;
+        // Read the real size first so a different CUDA or cuDNN release reports a
+        // prerequisite mismatch rather than an ownership refusal.
+        let mut held = Self::open(path, true, 2 << 30)?;
         ensure!(
             held.stamp.size == row.bytes,
-            "Linux vendor ELF extent differs"
+            anyhow::Error::new(super::super::PrerequisiteMismatch)
+                .context("Linux vendor ELF extent differs")
         );
         // Retain protected source custody and reuse the sealed-image loader so a
         // vendor ELF with the permitted $ORIGIN can only search its sealed image location.
         held.image = Some(private_image()?);
         ensure!(
             held.inspect(&row.name, false, deadline)? == *row,
-            "protected vendor does not match the compiled descriptor"
+            anyhow::Error::new(super::super::PrerequisiteMismatch)
+                .context("protected vendor does not match the compiled descriptor")
         );
         Ok(held)
     }
@@ -280,10 +302,12 @@ impl Held {
                 Err(e) => return Err(e.into()),
             }
         }
-        ensure!(
-            paths.len() == 1,
-            "missing or ambiguous pinned Linux system dependency {name}"
-        );
-        Ok(paths.pop_first().expect("checked unique system path"))
+        match paths.len() {
+            0 => Err(anyhow::Error::new(super::super::PrerequisiteMissing)
+                .context(format!("pinned Linux dependency {name} is not installed"))),
+            1 => Ok(paths.pop_first().expect("checked unique system path")),
+            _ => Err(anyhow::Error::new(super::super::UntrustedLibraryLocation)
+                .context(format!("pinned Linux dependency {name} is ambiguous"))),
+        }
     }
 }

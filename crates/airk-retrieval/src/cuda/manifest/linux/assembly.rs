@@ -203,3 +203,250 @@ pub fn encode_build_provenance(receipts: [&[u8]; 7]) -> Result<Vec<u8>> {
     ensure!(raw.len() <= 1 << 20, "Linux public provenance capacity");
     Ok(raw)
 }
+
+/// Producer request for the decision 76 Linux product descriptor. Python
+/// assembles it from verified receipts; this owner inspects the actual ELF
+/// images and emits the only descriptor and provenance bytes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProductInput {
+    schema: String,
+    static_core_receipt_sha256: Sha256Digest,
+    aggregate_static_sha256: Sha256Digest,
+    architectures: String,
+    source_archive_sha256: Sha256Digest,
+    source_projection: BTreeMap<String, Sha256Digest>,
+    components: BTreeMap<String, Sha256Digest>,
+    notices: Vec<NoticeFile>,
+    payload: BTreeMap<String, std::path::PathBuf>,
+}
+
+/// Emitted descriptor (`airk-cuda-runtime.json`) and public provenance bytes.
+pub struct ProductOutput {
+    pub descriptor: Vec<u8>,
+    pub provenance: Vec<u8>,
+}
+
+fn inspect_payload(name: &str, path: &std::path::Path, deadline: Instant) -> Result<ElfFile> {
+    use std::io::{Read, Seek, SeekFrom};
+    ensure!(payload_name(name), "unexpected Linux CUDA payload name");
+    let mut file = std::fs::File::open(path).with_context(|| format!("open {path:?}"))?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && (1..=2u64 << 30).contains(&meta.len()),
+        "Linux CUDA payload type or size"
+    );
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        crate::cuda::in_time(deadline)?;
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    ensure!(
+        file.metadata()?.len() == meta.len(),
+        "Linux CUDA payload changed"
+    );
+    file.seek(SeekFrom::Start(0))?;
+    let image = crate::cuda::elf::inspect(&mut file, meta.len(), deadline)?;
+    ensure!(
+        image.soname.as_deref() == Some(name),
+        "Linux CUDA payload SONAME differs from its name"
+    );
+    Ok(ElfFile {
+        name: name.to_owned(),
+        soname: image.soname,
+        bytes: meta.len(),
+        sha256: Sha256Digest::from_bytes(hasher.finalize().into()),
+        needed: image.needed,
+    })
+}
+
+/// Order payload images so every payload dependency maps first and the CUDA
+/// provider maps last, after the shared provider bridge.
+fn payload_order(files: &[ElfFile]) -> Result<Vec<String>> {
+    let names: BTreeSet<&str> = files.iter().map(|f| f.name.as_str()).collect();
+    let mut placed: Vec<String> = Vec::with_capacity(files.len());
+    while placed.len() < files.len() {
+        let next = files
+            .iter()
+            .filter(|f| !placed.contains(&f.name))
+            .filter(|f| f.name != PROVIDER || placed.len() + 1 == files.len())
+            .find(|f| {
+                f.needed
+                    .iter()
+                    .filter(|n| names.contains(n.as_str()))
+                    .all(|n| placed.contains(n))
+            })
+            .context("circular Linux CUDA payload dependency")?;
+        placed.push(next.name.clone());
+    }
+    Ok(placed)
+}
+
+/// Encode the Linux product descriptor and provenance from a producer request.
+pub fn encode_product(raw: &[u8]) -> Result<ProductOutput> {
+    ensure!(raw.len() <= 4 << 20, "Linux product input capacity");
+    let input: ProductInput = serde_json::from_slice(raw)?;
+    ensure!(
+        input.schema == "airk.native.linux-cuda-product-input/1"
+            && input.architectures == "86-real;86-virtual"
+            && input.static_core_receipt_sha256 != ZERO
+            && input.aggregate_static_sha256 != ZERO
+            && input.components.get("onnxruntime") == Some(&input.source_archive_sha256)
+            && !input.source_projection.is_empty()
+            && input.source_projection.values().all(|v| *v != ZERO),
+        "invalid Linux CUDA product request"
+    );
+    ensure!(
+        input.payload.len() == REQUIRED_PAYLOAD.len()
+            && REQUIRED_PAYLOAD.iter().all(|n| input.payload.contains_key(*n)),
+        "Linux CUDA product payload roster differs"
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(600);
+    let mut files = Vec::with_capacity(input.payload.len());
+    for (name, path) in &input.payload {
+        files.push(inspect_payload(name, path, deadline)?);
+    }
+    let load_order = payload_order(&files)?;
+    let mut original_legal = Vec::with_capacity(input.notices.len());
+    for row in input.notices {
+        ensure!(
+            input.components.get(&row.component) == Some(&row.archive_sha256)
+                && !row.original_path.is_empty()
+                && row.original_path.len() <= 1024
+                && !row.original_path.starts_with('/')
+                && !row.original_path.contains('\\')
+                && row
+                    .original_path
+                    .split('/')
+                    .all(|c| !c.is_empty() && c != "." && c != ".."),
+            "original legal source does not belong to a frozen dependency"
+        );
+        original_legal.push(OriginalNotice {
+            component: row.component,
+            source_sha256: row.archive_sha256,
+            asset: Asset {
+                name: row.staged_name,
+                role: AssetRole::Notice,
+                bytes: row.bytes,
+                sha256: row.sha256,
+            },
+        });
+    }
+    let provider = |name: &str| -> Result<Sha256Digest> {
+        Ok(files
+            .iter()
+            .find(|f| f.name == name)
+            .context("missing provider")?
+            .sha256)
+    };
+    let provenance = Provenance {
+        schema: "airk.native.linux-cuda-build-provenance/1".into(),
+        target: TARGET.into(),
+        static_core_build: input.static_core_receipt_sha256,
+        ort_commit: "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7".into(),
+        source_archive_sha256: input.source_archive_sha256,
+        source_projection_sha256: airk_core::identity::framed_digest(
+            b"airk.native.linux-cuda-source-projection/1",
+            &[&serde_json::to_vec(&input.source_projection)?],
+        ),
+        cuda_version: "12.8.1".into(),
+        cudnn_version: "9.10.2.21".into(),
+        architectures: vec![[8, 6]],
+        provider_shared_sha256: provider(SHARED)?,
+        provider_cuda_sha256: provider(PROVIDER)?,
+        aggregate_static_sha256: input.aggregate_static_sha256,
+        components: input.components,
+        legal: original_legal,
+    };
+    let provenance = serde_json::to_vec(&provenance)?;
+    ensure!(provenance.len() <= 1 << 20, "Linux public provenance capacity");
+    let closure = Closure {
+        target: TARGET.into(),
+        ort_version: "1.30.0".into(),
+        static_core_build: input.static_core_receipt_sha256,
+        provenance: Asset {
+            name: "airk-linux-cuda-build-provenance.json".into(),
+            role: AssetRole::Notice,
+            bytes: provenance.len() as u64,
+            sha256: digest(&provenance),
+        },
+        files,
+        load_order,
+        system_imports: HOST_LIBRARIES.iter().map(|n| (*n).to_owned()).collect(),
+    };
+    let descriptor = serde_json::to_vec(&Descriptor::Product {
+        closure,
+        requirements: [],
+    })?;
+    let parsed = Descriptor::parse(&descriptor)?;
+    ensure!(parsed.is_product(), "invalid Linux product descriptor");
+    parsed.verify_provenance(&provenance)?;
+    Ok(ProductOutput {
+        descriptor,
+        provenance,
+    })
+}
+#[cfg(test)]
+mod product_tests {
+    use super::*;
+
+    fn row(name: &str, needed: &[&str]) -> ElfFile {
+        ElfFile {
+            name: name.into(),
+            soname: Some(name.into()),
+            bytes: 1,
+            sha256: Sha256Digest::from_bytes([1; 32]),
+            needed: needed.iter().map(|n| (*n).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn payload_order_maps_dependencies_first_and_the_cuda_provider_last() -> Result<()> {
+        let files = [
+            row(PROVIDER, &["libcublas.so.12", "libcudart.so.12", "libc.so.6"]),
+            row("libcublas.so.12", &["libcublasLt.so.12", "libc.so.6"]),
+            row(SHARED, &[]),
+            row("libcublasLt.so.12", &[]),
+            row("libcudart.so.12", &[]),
+        ];
+        let order = payload_order(&files)?;
+        let position = |n: &str| order.iter().position(|v| v == n).unwrap();
+        assert_eq!(order.last().map(String::as_str), Some(PROVIDER));
+        assert!(position("libcublasLt.so.12") < position("libcublas.so.12"));
+        assert_eq!(order.len(), files.len());
+        let cycle = [row("libcublas.so.12", &["libcublasLt.so.12"]), row("libcublasLt.so.12", &["libcublas.so.12"])];
+        assert!(payload_order(&cycle).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn product_request_refuses_other_architectures_and_unknown_fields() {
+        let base = serde_json::json!({
+            "schema": "airk.native.linux-cuda-product-input/1",
+            "static_core_receipt_sha256": "1".repeat(64),
+            "aggregate_static_sha256": "1".repeat(64),
+            "architectures": "86",
+            "source_archive_sha256": "1".repeat(64),
+            "source_projection": {"a": "1".repeat(64)},
+            "components": {"onnxruntime": "1".repeat(64)},
+            "notices": [],
+            "payload": {}
+        });
+        assert!(encode_product(&serde_json::to_vec(&base).unwrap()).is_err());
+        let mut extra = base.clone();
+        extra["architectures"] = "86-real;86-virtual".into();
+        extra["unexpected"] = true.into();
+        assert!(encode_product(&serde_json::to_vec(&extra).unwrap()).is_err());
+        let mut empty = base;
+        empty["architectures"] = "86-real;86-virtual".into();
+        let Err(error) = encode_product(&serde_json::to_vec(&empty).unwrap()) else {
+            panic!("accepted an empty payload roster");
+        };
+        assert!(error.to_string().contains("payload roster"), "{error}");
+    }
+}

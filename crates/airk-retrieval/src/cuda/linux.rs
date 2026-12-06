@@ -28,6 +28,8 @@ type Bootstrap = unsafe extern "C" fn(*const ort::sys::OrtApiBase, i32) -> i32;
 
 struct Assets {
     files: BTreeMap<String, Held>,
+    /// Host rows observed at admission; their bytes are not pinned.
+    system: Vec<manifest::linux::ElfFile>,
     handles: BTreeMap<String, Handle>,
     permitted: BTreeSet<ImageId>,
     sidecars: Vec<Held>,
@@ -108,7 +110,8 @@ impl Assets {
     ) -> Result<()> {
         // glibc and its loader may form a resident host cycle. For other host
         // imports the resident exact dependencies determine the loading order.
-        let mut pending: Vec<_> = descriptor.system_imports().iter().collect();
+        let system = std::mem::take(&mut self.system);
+        let mut pending: Vec<_> = system.iter().collect();
         while !pending.is_empty() {
             let mut next = Vec::new();
             let count = pending.len();
@@ -127,6 +130,7 @@ impl Assets {
             );
             pending = next;
         }
+        self.system = system;
         for name in descriptor.load_order() {
             let row = descriptor
                 .files()
@@ -190,7 +194,13 @@ fn hold_workbench_asset(
     ensure!(is_vendor(&row.name), UntrustedLibraryLocation);
     Held::vendor_path(&row.name)
         .and_then(|path| Held::protected_vendor(&path, row, deadline))
-        .context(UntrustedLibraryLocation)
+        .map_err(|error| {
+            if error.is::<PrerequisiteMissing>() || error.is::<PrerequisiteMismatch>() {
+                error
+            } else {
+                error.context(UntrustedLibraryLocation)
+            }
+        })
 }
 
 fn is_vendor(name: &str) -> bool {
@@ -235,6 +245,78 @@ fn fixture_vendor_files(
         "I4 CUDA vendor directory has no admitted images"
     );
     Ok(files)
+}
+
+const WSL_DRIVER_ROOT: &str = "/usr/lib/wsl/lib";
+const PTX_JIT: &str = "libnvidia-ptxjitcompiler.so.1";
+
+/// Host libraries the descriptor's payload and the driver need, followed transitively.
+fn host_roots(descriptor: &manifest::linux::Descriptor) -> BTreeSet<String> {
+    let allowed = descriptor.system_imports();
+    let mut roots: BTreeSet<String> = descriptor
+        .files()
+        .iter()
+        .flat_map(|row| row.needed.iter())
+        .filter(|name| allowed.contains(*name))
+        .cloned()
+        .collect();
+    roots.insert("libcuda.so.1".to_owned());
+    roots
+}
+
+/// Admit glibc, libstdc++ and the NVIDIA driver by trusted root-owned location
+/// and SONAME. A driver or distribution update changes their bytes, so the
+/// observed SHA-256 identifies them for this process only.
+fn admit_host_libraries(
+    assets: &mut Assets,
+    descriptor: &manifest::linux::Descriptor,
+    deadline: Instant,
+) -> Result<()> {
+    let allowed = descriptor.system_imports();
+    let mut queue: Vec<String> = host_roots(descriptor).into_iter().collect();
+    while let Some(name) = queue.pop() {
+        if assets.files.contains_key(&name) {
+            continue;
+        }
+        let path = Held::system_path(&name)?;
+        let (held, row) = Held::host(&path, &name, deadline)?;
+        if name == "libcuda.so.1" {
+            let directory = path.parent().context("Linux driver directory")?;
+            let wsl = directory == Path::new(WSL_DRIVER_ROOT);
+            // The WSL proxy opens libdxcore at initialization. A newer GPU JITs
+            // compute_86 PTX through the driver's compiler companion.
+            let companions: &[(&str, bool)] = if wsl {
+                &[("libdxcore.so", true), ("libd3d12.so", false), ("libd3d12core.so", false), (PTX_JIT, false)]
+            } else {
+                &[(PTX_JIT, false)]
+            };
+            for (companion, required) in companions {
+                if !allowed.contains(*companion) {
+                    continue;
+                }
+                let present = directory.join(companion).symlink_metadata().is_ok();
+                ensure!(
+                    present || !required,
+                    anyhow::Error::new(PrerequisiteMissing)
+                        .context("WSL CUDA proxy requires its libdxcore companion")
+                );
+                if present {
+                    queue.push((*companion).to_owned());
+                }
+            }
+        }
+        for dependency in &row.needed {
+            ensure!(
+                allowed.contains(dependency),
+                "Linux host library imports an unlisted dependency"
+            );
+            queue.push(dependency.clone());
+        }
+        assets.permitted.insert(ImageId::file(held.image_file())?);
+        assets.files.insert(name, held);
+        assets.system.push(row);
+    }
+    Ok(())
 }
 
 pub(super) fn admit(
@@ -318,25 +400,12 @@ pub(super) fn admit(
         ))?;
     let mut assets = Assets {
         files: BTreeMap::new(),
+        system: Vec::new(),
         handles: BTreeMap::new(),
         permitted: BTreeSet::from([main_id]),
         sidecars,
     };
-    for row in descriptor.system_imports() {
-        let path = Held::system_path(&row.name)?;
-        if row.name == "libcuda.so.1" && path.parent() == Some(Path::new("/usr/lib/wsl/lib")) {
-            ensure!(
-                descriptor
-                    .system_imports()
-                    .iter()
-                    .any(|r| r.name == "libdxcore.so"),
-                "WSL CUDA proxy requires an authenticated libdxcore companion"
-            );
-        }
-        let held = Held::elf(&path, true, row, deadline)?;
-        assets.permitted.insert(ImageId::file(held.image_file())?);
-        assets.files.insert(row.name.clone(), held);
-    }
+    admit_host_libraries(&mut assets, &descriptor, deadline)?;
     // The preexisting process may only contain the main executable and the
     // exact host file images declared by this descriptor.
     assets.reconcile()?;
@@ -353,7 +422,7 @@ pub(super) fn admit(
                 let protected = hold_workbench_asset(root, row, deadline);
                 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
                 let protected = protected.or_else(|error| {
-                    if error.is::<UntrustedLibraryLocation>() {
+                    if error.is::<UntrustedLibraryLocation>() || error.is::<PrerequisiteMissing>() {
                         return fixture_files.remove(&row.name).ok_or(error);
                     }
                     Err(error)
@@ -421,8 +490,7 @@ impl LoadedRuntime {
             && id.uuid != [0; 16]
             && id.driver_image_sha256 != Sha256Digest::from_bytes([0; 32])
             && id.dedicated_memory
-            && id.compute_major == 8
-            && id.compute_minor == 6
+            && (id.compute_major, id.compute_minor) >= (8, 6)
             && id.driver_api_version >= 12080
     }
 

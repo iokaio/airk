@@ -35,7 +35,7 @@ pub(super) fn descriptor(product: bool) -> serde_json::Value {
        "target":"x86_64-unknown-linux-gnu","ort_version":"1.30.0","static_core_build":pin(),
        "provenance":{"name":"airk-linux-cuda-build-provenance.json","role":"notice","bytes":200,"sha256":pin()},
        "files":files,
-       "system_imports":[file(DRIVER,&["libc.so.6"]),file("libc.so.6",&[])],
+       "system_imports":["libc.so.6",DRIVER],
        "load_order":order
     });
     if product {
@@ -97,7 +97,7 @@ fn validates_elf_pins_names_and_dependency_order() {
         ("/closure/files/1/soname", serde_json::Value::Null),
         ("/closure/files/0/name", serde_json::json!(DRIVER)),
         (
-            "/closure/system_imports/0/name",
+            "/closure/system_imports/0",
             serde_json::json!("../../libcuda.so.1"),
         ),
         (
@@ -124,8 +124,8 @@ fn rejects_wrong_provenance() -> Result<()> {
 fn accepts_authenticated_system_cxx_and_compression_dependencies() -> Result<()> {
     let mut v = descriptor(false);
     let system = v["closure"]["system_imports"].as_array_mut().unwrap();
-    system.push(file("libstdc++.so.6", &["libc.so.6"]));
-    system.push(file("libz.so.1", &["libc.so.6"]));
+    system.push("libstdc++.so.6".into());
+    system.push("libz.so.1".into());
     v["closure"]["files"][1]["needed"] =
         serde_json::json!([SHARED, DRIVER, "libstdc++.so.6", "libz.so.1"]);
     parse(&v)?;
@@ -142,4 +142,31 @@ fn missing_delayed_cuda_library_refuses_before_driver_initialization() {
         .unwrap()
         .retain(|name| name != "libnvrtc-builtins.so.12.8");
     assert!(parse(&v).is_err());
+}
+
+#[test]
+fn host_imports_are_trusted_sonames_not_byte_pins() -> Result<()> {
+    // A driver or glibc update changes bytes; the descriptor names hosts only.
+    let mut v = descriptor(true);
+    v["closure"]["system_imports"] = serde_json::json!([file(DRIVER, &[])]);
+    assert!(parse(&v).is_err(), "accepted a byte-pinned host row");
+    for bad in [
+        serde_json::json!(["libc.so.6"]),
+        serde_json::json!(["libc.so.6", DRIVER, "libmystery.so.1"]),
+        serde_json::json!(["libc.so.6", DRIVER, "libcudart.so.12"]),
+    ] {
+        let mut v = descriptor(true);
+        v["closure"]["system_imports"] = bad.clone();
+        assert!(parse(&v).is_err(), "accepted {bad}");
+    }
+    let mut v = descriptor(true);
+    v["closure"]["system_imports"] = serde_json::json!([
+        "libc.so.6",
+        DRIVER,
+        "libdxcore.so",
+        "libnvidia-ptxjitcompiler.so.1"
+    ]);
+    let parsed = parse(&v)?;
+    assert!(parsed.system_imports().contains("libnvidia-ptxjitcompiler.so.1"));
+    Ok(())
 }

@@ -18,6 +18,41 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    if arguments.len() == 3 && arguments[0] == "--product" {
+        // Decision 76 Linux producer: inspect the actual ELF payload named by a
+        // verified request and write the descriptor and provenance once.
+        let request = std::fs::File::open(&arguments[1])?;
+        ensure!(request.metadata()?.is_file(), "expected a product request file");
+        let mut raw = Vec::new();
+        request.take((4 << 20) + 1).read_to_end(&mut raw)?;
+        let output = airk_retrieval::cuda::encode_product(&raw)?;
+        let directory = std::path::Path::new(&arguments[2]);
+        ensure!(directory.is_dir(), "expected an existing output directory");
+        let mut summary = serde_json::Map::new();
+        for (name, bytes) in [
+            ("airk-cuda-runtime.json", &output.descriptor),
+            ("airk-linux-cuda-build-provenance.json", &output.provenance),
+        ] {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(directory.join(name))?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            let digest = <sha2::Sha256 as sha2::Digest>::digest(bytes);
+            let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+            summary.insert(
+                name.to_owned(),
+                serde_json::json!({"bytes": bytes.len(), "sha256": hex}),
+            );
+        }
+        writeln!(
+            std::io::stdout().lock(),
+            "{}",
+            serde_json::Value::Object(summary)
+        )?;
+        return Ok(());
+    }
     if arguments.len() == 3 && arguments[0] == "--empty-product" {
         let file = std::fs::File::open(&arguments[1])?;
         ensure!(

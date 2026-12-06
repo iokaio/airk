@@ -115,3 +115,47 @@ fn workbench_cuda_refuses_an_absent_linux_provider_before_loading() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn host_libraries_are_admitted_by_trusted_root_and_soname() -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let path = Held::system_path("libc.so.6")?;
+    let (held, row) = Held::host(&path, "libc.so.6", deadline)?;
+    assert_eq!(row.soname.as_deref(), Some("libc.so.6"));
+    assert!(row.needed.contains(&"ld-linux-x86-64.so.2".to_owned()));
+    assert_ne!(held.sha, Sha256Digest::from_bytes([0; 32]));
+    // The same root-owned image under another admitted name is a mismatch.
+    let Err(error) = Held::host(&path, "libm.so.6", deadline) else {
+        anyhow::bail!("libc admitted as libm");
+    };
+    assert!(error.is::<PrerequisiteMismatch>());
+    Ok(())
+}
+
+#[test]
+fn host_roots_follow_payload_imports_and_always_include_the_driver() -> Result<()> {
+    let mut value = manifest::linux::scientific_test_manifest();
+    value["closure"]["system_imports"] =
+        serde_json::json!(["libc.so.6", "libcuda.so.1", "libstdc++.so.6", "libz.so.1"]);
+    value["closure"]["files"][1]["needed"] = serde_json::json!([
+        "libonnxruntime_providers_shared.so",
+        "libstdc++.so.6"
+    ]);
+    let descriptor = manifest::linux::Descriptor::parse(&serde_json::to_vec(&value)?)?;
+    let roots = host_roots(&descriptor);
+    assert_eq!(
+        roots,
+        BTreeSet::from(["libcuda.so.1".to_owned(), "libstdc++.so.6".to_owned()])
+    );
+    Ok(())
+}
+#[test]
+fn absent_cuda_prerequisite_is_typed_missing_not_untrusted() {
+    // Decision 76: CUDA and cuDNN are user-installed. An absent library must
+    // report prerequisite_missing so status can tell the user what to install.
+    let error = Held::vendor_path("libcudnn_airk_absent_control.so.9").unwrap_err();
+    assert!(error.is::<PrerequisiteMissing>(), "{error:#}");
+    assert!(!error.is::<UntrustedLibraryLocation>());
+    let error = Held::system_path("libairk-absent-host-control.so.1").unwrap_err();
+    assert!(error.is::<PrerequisiteMissing>(), "{error:#}");
+}

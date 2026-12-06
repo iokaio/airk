@@ -223,6 +223,8 @@ fn package_projection_refuses_unpinned_nonabsolute_and_aliased_descriptor_reques
     );
 }
 
+// On Linux, run this test with no LD_* variables (for example nv -u LD_LIBRARY_PATH`n// on the built test binary). `cargo test` exports LD_LIBRARY_PATH, which the
+// loader's interposition check refuses before it reaches the approval check.
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 #[test]
 fn unavailable_platform_or_unapproved_linux_refuses_before_manifest_access() -> Result<()> {
