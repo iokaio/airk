@@ -6210,6 +6210,27 @@ free. Commands, timing reports and receipts are under
 `temp/record-browse-receipts/` and `target/cargo-timings/`. The
 candidate is ready for the coordinator's security recheck.
 
+### 6 December 2026 · Decision 82 MCP witness regression
+
+Copilot's second recheck found a test gap. The same before-and-after
+fixture now captures real MCP `read_work` list and exact-detail
+responses for both records. It checks the default titles-only
+disclosure and opts into full text through the owner CLI. Full text
+must retain exactly the ordinary readable witness. Titles-only
+responses must omit full text. Both modes retain the same rows and
+page boundaries when the private case and MCP witnesses are added.
+The fixture restores the default policy after each capture.
+
+On `076aa9475`, the verified Windows human ran warnings-denied
+Clippy and the single focused Nextest case with no retries. Nextest
+run `8f64e36a-b7eb-4b52-9b35-58f01d764421` passed in 38.239 seconds
+with 106 cases filtered. Repository and whitespace checks passed.
+The isolated `record-browse/target` used three jobs and incremental
+compilation with a 35 GiB reservation. The audit verified 851 changed
+target outputs and removed 740 incremental outputs and the fixture
+scratch. C: ended at 1,252,303,360,000 bytes free. The commands,
+JUnit result and cleanup receipts are in `temp/record-browse-receipts/`.
+
 ## 6 December 2026 · Stale airk-core tests on the integration head
 
 Three `airk-core` unit tests failed on the landed integration head

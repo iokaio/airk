@@ -3,8 +3,9 @@
 
 use super::super::{
     AgentParitySession, Ctl, Fixture, McpSession, http, pipe, record_cli_envelope,
-    record_session_envelope, record_session_invoke,
+    record_mcp_envelope, record_session_envelope, record_session_invoke,
     surface_closure::{browser, browser_read, capture_record_console},
+    workbench_policy,
 };
 use airk_core::{
     combined_reads::{MemberPublication, PublicationVector},
@@ -375,6 +376,76 @@ impl Reads<'_> {
         }
         Ok(packets)
     }
+
+    async fn capture_mcp(&self, mcp: &mut McpSession, mut request_id: u64) -> Result<Vec<Value>> {
+        assert_eq!(
+            workbench_policy(self.fixture, None).await?["full_text"],
+            false
+        );
+        let mut read = |args: &Value| {
+            let result = record_mcp_envelope(mcp, request_id, args);
+            request_id += 1;
+            result
+        };
+        let mut packets = Vec::new();
+        for (disclosure, full_text) in [("titles_only", false), ("full_text", true)] {
+            if full_text {
+                assert_eq!(
+                    workbench_policy(self.fixture, Some(true)).await?["full_text"],
+                    true
+                );
+            }
+            let envelope = read(&json!({
+                "view":"list","project_id":self.project,"limit":3,"max_bytes":4096
+            }))?;
+            let result = &envelope["structuredContent"];
+            assert_eq!(result["schema"], "airk.workbench.read-work-list/1");
+            let page = &result["result"];
+            assert_eq!(page["project_id"], json!(self.project));
+            assert_eq!(page["index_id"], json!(self.indexes[0]));
+            assert_eq!(page["disclosure"], disclosure);
+            assert_eq!(page["next_cursor"], Value::Null);
+            let records = page["records"].as_array().context("MCP record list")?;
+            assert_eq!(records.len(), 2);
+
+            for (row, (key, class, title)) in records.iter().zip([
+                (10, "activity", "Activity"),
+                (11, "selected_evidence", "Selected evidence"),
+            ]) {
+                let reference = json!({"class":class,"id":id(key)});
+                assert_eq!(row["status"], "found");
+                assert_eq!(row["ref"], reference);
+                let detail = read(&json!({"view":"detail","ref":reference,"max_bytes":4096}))?;
+                let result = &detail["structuredContent"];
+                assert_eq!(result["schema"], "airk.workbench.read-work/1");
+                let page = &result["result"];
+                assert_eq!(page["status"], "found");
+                assert_eq!(page["ref"], reference);
+                assert_eq!(page["view"], "detail");
+                assert_eq!(page["disclosure"], disclosure);
+                assert_eq!(page["references"], json!([]));
+                assert_eq!(page["next_cursor"], Value::Null);
+
+                for record in [&row["record"], &page["record"]] {
+                    assert_eq!(record["title"], title);
+                    if full_text {
+                        let body = &record["full_text"]["body"];
+                        assert_eq!(body["class"], class);
+                        assert_eq!(body["witnesses"], json!([{"event_id":id(30)}]));
+                    } else {
+                        assert_eq!(record["full_text"], Value::Null);
+                    }
+                }
+                packets.push(detail);
+            }
+            packets.push(envelope);
+        }
+        assert_eq!(
+            workbench_policy(self.fixture, Some(false)).await?["full_text"],
+            false
+        );
+        Ok(packets)
+    }
 }
 
 #[tokio::test]
@@ -407,18 +478,23 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
     detail_scope["index_ids"] = json!([indexes[0]]);
     let granted_detail = detail_i2.call(json!({"scope_select":{"selection":detail_scope}}))?;
     assert_eq!(granted_detail["status"], "scope", "{granted_detail}");
-    let listener = McpSession::start_scope(&fixture, http::Scope::indexes([indexes[0]]))?;
+    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([indexes[0]]))?;
+    let endpoint = mcp.transport.endpoint.clone();
     let reads = Reads {
         fixture: &fixture,
         project,
         indexes,
-        endpoint: &listener.transport.endpoint,
+        endpoint: &endpoint,
         selection,
     };
     let before = reads
         .capture(&mut i2, &mut detail_i2, "witness-records-before.jsonl")
         .await
         .context("read before inserting private witnesses")?;
+    let before_mcp = reads
+        .capture_mcp(&mut mcp, 100)
+        .await
+        .context("read MCP before inserting private witnesses")?;
     insert_private_witnesses(
         &fixture,
         project,
@@ -432,5 +508,10 @@ async fn record_witnesses_cannot_change_list_or_exact_detail_across_transports()
         .await
         .context("read after inserting private witnesses")?;
     assert_eq!(before, after);
+    let after_mcp = reads
+        .capture_mcp(&mut mcp, 200)
+        .await
+        .context("read MCP after inserting private witnesses")?;
+    assert_eq!(before_mcp, after_mcp);
     Ok(())
 }
