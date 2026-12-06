@@ -2456,3 +2456,89 @@ and the retained receipts. All four fixture bases were empty and no owned
 test or compiler process remained. Automatic review blocked removal of the
 empty bases. C: ended the audit with 644,634,251,264 free bytes, above the
 175 GiB floor.
+
+### 5 December 2026 — Mac Neo arm64 1.8.216 candidate
+
+The arm64 CPU pair, unsigned DMG and unsigned portable ZIP passed their
+package and private runtime checks on the Mac Neo. Source commit
+`28b1a37a2b253504ead6ebfd46b028b7620ee4c1` and tree
+`c729a33ad0d29ad1cb12d14899eefe2e828e03ae` matched the clean detached
+checkout and the stable universal VSIX. No paid calls ran. Developer ID
+signing, notarization and signed I4 installation remain open.
+
+Paths are relative to `~/airk-builds/gte-mac-20261205/phase2`.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `release-runtime-1.8.216/AIRK.app/Contents/MacOS/airk` | 17,373,008 | `905001de14e14a713a7685ef0a9979723adf8a10e67e9e9841eb0e15149efc03` |
+| `release-runtime-1.8.216/AIRK.app/Contents/MacOS/airksvc` | 291,829,584 | `37d4f7bff2f7490f56ac458116dfda9d898de1e6c97e3387fe06a23c75b0421b` |
+| `source/artifacts/gte-mac-native-1.8.216/publish/airk-1.8.216-aarch64-apple-darwin.zip` | 489,972,391 | `434c36a7b522e3c382408fb3d79d6dc071310afa6ca692622f5b5e973f9830f6` |
+| `source/artifacts/gte-mac-dmg-1.8.216/airk-1.8.216-aarch64-apple-darwin-UNSIGNED-installer.dmg` | 501,205,820 | `d07208060b9c6097073ad3bee3c533e329477d94462c46ddd2939bbb2fcac4bb` |
+| `source/artifacts/gte-mac-portable-1.8.216/airk-1.8.216-aarch64-apple-darwin-UNSIGNED-portable.zip` | 492,350,518 | `1f76c16fcce21ef399e163d96f11e264b6704c9dab2fab4867852496d2e0b70d` |
+| `source/artifacts/gte-mac-vsix-1.8.216/publish/airk-1.8.216.vsix` | 2,312,542 | `5d07425fe356009109bb69a07e1d839409027c62de43f5da99ce84df7c4d993f` |
+
+SSH and the Neo console matched `tylerjensen`, UID 501, before each batch.
+macOS 26.5.1 (25F80), SDK 26.5 and Rust 1.100.1 produced two arm64 Mach-O
+images with a macOS 13.3 minimum. The build reused the verified arm64 static
+ORT 1.30.0 CPU inputs and the retained model cache. The previous batch had
+already reclaimed `cargo-arm64`, so Cargo reused its input cache and rebuilt
+the target. The static environment receipt SHA-256 was
+`e811e5facb90d2f919dd18ae78326ca05e1497e59e004c562a6e36616897d9fa`.
+
+`build-service-runtime.py --profile release` ran through
+`static-runtime-environment.py --target aarch64-apple-darwin` with two Cargo
+jobs, incremental off, timings, and the freshly checked Admin inventory.
+The release pair took 1,279.29 s. Native packaging, DMG assembly and
+portable assembly took 26.678 s, 40.633 s and 24.879 s respectively. The
+stable VSIX passed the I2 generated contract check, extension compilation
+and its archive and manifest checksums. Its build used the pinned Node
+24.15.0 toolchain and fetched missing lockfile dependencies from the npm
+registry.
+
+The mounted DMG and extracted ZIP passed inventory and strict ad hoc app
+seal checks. Both held all six pinned model files, including both graphs.
+Every probe reported CPU and exactly matched the Darwin arm64 logit
+`3.306544065475464` at `1e-4` tolerance. Peak resident bytes were
+427,343,872 for the unarchived pair, 426,934,272 for the mounted DMG,
+426,852,352 for the extracted ZIP and 430,276,608 for its installer-layout
+check.
+
+The private ZIP journey staged and started the exact packaged pair. It
+indexed three files, returned three verified CPU reranks in 1.09 s, stopped
+the service and retired the runtime in 58.03 s. The native receipt confirmed
+project data and service metadata preservation. The soft descriptor limit
+stayed at 256 and the normal install pointer stayed absent. The harness
+paused at its temporary-directory cleanup line after native retirement to
+retain the original 996 KiB fixture and its paths under
+`evidence/arm64-1.8.216/managed-journey/airk-service-clients-0c6bg657`.
+
+`cargo test -p airkctl --release --locked --timings uninstall -- --test-threads 1`
+ran on the same target at incremental off. Commit `3afeb6263` is an
+ancestor and both custody source files match that fix. Nine tests passed, zero failed and 299 were filtered
+across the Cargo targets, including 273 filtered in the library. The
+custody regression passed with 1,200 recovery files and lowered the soft
+limit to 128 in its child. The parent stayed at 256. Cargo compiled for
+6m 30s, the selected library tests took 19.82 s, and the command took
+412.52 s.
+
+The initial staging path was rejected before compilation. A later attempt
+was stopped after the macOS external timer stripped the LLVM library path
+needed by `rust-objcopy`. The corrected shell timer passed the pinned
+tool's loader check, and the stopped batch's 2,127,076 KiB target was
+reclaimed before the corrected build. The successful build emitted no
+strip warnings. Commands, probe JSON, package identities, journey and test
+logs, and cleanup receipts are under `evidence/arm64-1.8.216`.
+The batch reserved 24 GiB on the Neo with a 32 GiB free-space floor.
+It retained three Cargo timing reports, removed the 3,597,456 KiB target
+and the disposable stage and extraction copies, and verified that no
+compiler or test process remained. Free space increased from 137,260,872
+to 144,336,748 KiB during final cleanup.
+
+The checked Windows account was `TYAI\tdotn`, SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The guard refused
+`D:/airkinstallers/Mac` because its inherited policy lacked a direct human
+grant. The coordinator redirected the copy to
+`C:/Users/tdotn/orca/workspaces/airk/wb-gte-mac/temp/mac-1816-packages/`.
+SCP copied only the DMG and portable ZIP. Both Windows files matched
+the byte counts and SHA-256 values above. C: had 591,189,819,392 free
+bytes before copying and 589,351,456,768 afterward.
