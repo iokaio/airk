@@ -114,7 +114,7 @@ test('U105 descriptions: library describe argv, bounds, and the catalog descript
     const args = ['library', 'describe', '--index', idx(1), '--text=Text', '--yes', '--output', 'json'];
     assert.deepEqual(await commands.describe!('index', idx(1), 'Text'), { status: 'catalog_change', argv: args, class: 'success', exitCode: 0, steps });
     await assert.rejects(commands.describe!('set', prj(1), undefined), (error: any) =>
-        error.code === 'catalog_revision_changed' && /not cleared/.test(error.message) && error.nativeResponse.steps.length === 0);
+        error.code === 'catalog_revision_changed' && /not cleared/.test(error.message) && error.nativeResponse.native === undefined);
     assert.deepEqual(invoked, [
         [args, { deadlineMs: 60_000 }],
         [['library', 'describe', '--set', prj(1), '--clear', '--yes', '--output', 'json'], { deadlineMs: 60_000 }],

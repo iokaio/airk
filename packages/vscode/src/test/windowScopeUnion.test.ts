@@ -112,7 +112,7 @@ test('U104 Save as index set creates one set from the checked indexes and the me
     await assert.rejects(without.saveIndexSet('X', { index_ids: [idx(1)] }), (error: any) => error.code === 'index_set_create_unavailable');
 });
 
-test('U104 library set-create requests one JSON document and preserves its ordered steps', async () => {
+test('U104 library set-create requests one JSON document and retains the complete native refusal document', async () => {
     const calls: unknown[][] = [];
     const preview = { status: 'catalog_preview', preview: { catalog_revision: 7 }, preview_digest: 'a1'.repeat(32) };
     const applied = { status: 'catalog_applied', receipt: { catalog_revision: 8 }, fenced_receipt: { proof: { bound: true } } };
@@ -125,15 +125,16 @@ test('U104 library set-create requests one JSON document and preserves its order
     assert.deepEqual(outcome.steps, steps);
 
     const refusal = { status: 'failure', code: 'catalog_name_conflict' };
-    const partial = [preview, refusal];
-    answer = { exitCode: 1, class: 'refused', stdout: JSON.stringify({ status: 'catalog_change', steps: partial }), stderr: '',
+    const native = { status: 'catalog_change', steps: [preview, refusal], code: 'native_summary', details: { future_field: true } };
+    answer = { exitCode: 1, class: 'refused', stdout: JSON.stringify(native), stderr: '',
         error: { airkctl_error: 1, class: 'refused', code: 'catalog_name_conflict', message: 'The name is used.', retryable: false, native: refusal } };
     await assert.rejects(library.createSet('Index 6', [idx(6)]), (error: any) => {
         assert.equal(error.code, 'catalog_name_conflict');
         assert.match(error.message, /was not created: The name is used/);
-        assert.equal(error.nativeResponse.class, 'refused');
-        assert.deepEqual(error.nativeResponse.steps, partial);
-        assert.deepEqual(error.nativeResponse.error, answer.error);
+        assert.deepEqual(error.nativeResponse, {
+            argv: ['library', 'set-create', '--name', 'Index 6', '--index', idx(6), '--yes', '--output', 'json'],
+            status: 'refused', class: 'refused', exitCode: 1, code: 'catalog_name_conflict', error: answer.error, native,
+        });
         return true;
     });
 

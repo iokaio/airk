@@ -88,20 +88,20 @@ function catalogChangeDocument(stdout: string) {
         if (document.status !== 'catalog_change' || !Array.isArray(document.steps) || !document.steps.length) { return undefined; }
         const steps = document.steps.map(catalogObject);
         if (steps.some(step => typeof step.status !== 'string' || !step.status)) { return undefined; }
-        return { ...document, status: document.status, steps };
+        return document;
     } catch {
         return undefined;
     }
 }
 
-/** Keep the native catalog steps in order, including steps observed before a refusal. */
+/** Keep the native catalog steps in order. Refusals retain the complete document under `native`. */
 export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
     const run = async (args: string[], fallback: string, failed: (reason: string) => string) => {
         const argv = [...args, '--output', 'json'];
         const result = await session.invoke(argv, { deadlineMs: 60_000 });
         const document = catalogChangeDocument(result.stdout);
-        const outcome = {
-            ...document, argv, class: result.class, exitCode: result.exitCode, steps: document?.steps ?? [],
+        const transport = {
+            argv, class: result.class, exitCode: result.exitCode,
             ...(!document && result.stdout ? { stdout: result.stdout } : {}),
             ...(result.stderr ? { stderr: result.stderr } : {}),
             ...(result.error ? { error: result.error } : {}),
@@ -109,9 +109,11 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
         if (result.class !== 'success' || !document) {
             const code = result.error?.code && /^[a-z0-9_]{1,128}$/.test(result.error.code) ? result.error.code : fallback;
             const reason = result.error?.message ?? (result.class === 'success' ? 'AIRK returned an invalid catalog change document.' : result.class);
-            throw new WindowScopeError(code, failed(reason), { ...outcome, status: 'refused', code });
+            throw new WindowScopeError(code, failed(reason), {
+                ...transport, status: 'refused', code, ...(document ? { native: document } : {}),
+            });
         }
-        return outcome;
+        return { ...document, ...transport };
     };
     return {
         createSet: (name, index_ids) => run(setCreateArgv(name, index_ids), 'index_set_create_failed', reason => `The index set "${name}" was not created: ${reason}`),

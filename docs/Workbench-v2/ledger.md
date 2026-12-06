@@ -3134,3 +3134,12 @@ and six jobs under a 32 GiB reservation above a 175 GiB floor. The output
 audits covered 1,114 Clippy entries, 672 companion build entries and 4,894
 Nextest entries, along with one touched Cargo cache entry. The private
 scratch was removed after its writers exited. C had 422,909,054,976 bytes free.
+
+The final review follow-up preserves the complete catalog refusal document
+under `nativeResponse.native`, alongside the adapter's class, exit code and
+error code. The regression compares the entire native envelope, including
+its original status, ordered steps and a field that also appears in the
+adapter result. The isolated TypeScript build and all 39 VS Code scope tests
+passed in 11.75 seconds including compilation. The verified human audited
+261 generated outputs. The `refusal-vscode.log` and `refusal-repository.log`
+receipts are under `temp/json-one-document/`.
