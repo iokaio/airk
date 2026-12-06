@@ -99,7 +99,13 @@ The service installer and the portable archives include `Alibaba-NLP/gte-reranke
 - `airk scoring status` shows the model, its verification and the active route.
 - `airk scoring off` turns off Search reranking. `airk scoring off --screen-context` turns off Screen context selection.
 
-Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). The INT8 graph runs on CPU on every platform. Release builds do not enable the optional NVIDIA CUDA route, so scoring runs on CPU on every system, including NVIDIA ones (see Known issues). If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
+Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). Scoring uses the GPU where the machine supports it, and the built-in INT8 graph on CPU everywhere else:
+
+- **Windows and Linux with an NVIDIA GPU (decision 76).** The installers and portable archives ship AIRK's own signed ONNX Runtime CUDA provider images and a sealed closure descriptor. You install NVIDIA CUDA and cuDNN yourself, at the exact versions Help names (versions: **TBD**). AIRK ships no NVIDIA libraries. Before loading, AIRK checks the provider and prerequisite bytes and loads them only from validated locations.
+- **Apple silicon on macOS 15 or later (decision 83).** Scoring uses Core ML, which is part of macOS and uses the GPU and Neural Engine. Nothing extra is installed. Earlier macOS versions score on CPU.
+- **Everything else, or when a check fails.** When the prerequisites are missing or do not match, or Core ML or the model fails its checks, scoring uses the INT8 CPU route. `airk scoring status` reports the actual route and the typed reason, and Help says exactly what to install.
+
+GPU qualification and timings: **TBD**. If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernBERT) ship with the model. The old Arbiter and Focus models, `airk arbiter` commands, Answer and Gather Context are removed (decision 72).
 
@@ -135,7 +141,8 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 - **Portable installations.** An earlier flat portable install record is refused with `install_file_malformed`. Set up from the new archive (decision 75).
 - **VS Code extension.** The extension needs AIRK Service installed separately and VS Code 1.140 or later. It checks compatibility by contract range rather than by equal versions (decision 13).
 - **Agent entries and hooks.** Regenerate an agent's MCP entry if the service port changes. Existing hook entries only record activity now.
-- **macOS.** Packages are for Apple silicon. The minimum is macOS 13.3. Scoring runs on CPU.
+- **GPU prerequisites.** For NVIDIA GPU scoring on Windows and Linux, install the exact NVIDIA CUDA and cuDNN versions that Help names (**TBD**). Without them AIRK scores on CPU and says why.
+- **macOS.** Packages are for Apple silicon. The minimum is macOS 13.3. Core ML scoring needs macOS 15 or later; earlier versions score on CPU.
 
 ## Platforms and packages
 
@@ -158,7 +165,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
-- **GPU scoring.** NVIDIA CUDA scoring is held for a later candidate. The FP16 graph ships but is unused, and scoring runs on CPU (about 99 ms p50 for four pairs on the reference workstation). macOS GPU scoring is deferred. Intel Macs are not qualified.
+- **GPU scoring.** GPU qualification and timings are **TBD**: CUDA on a host with the approved prerequisites, CPU fallback on a host without them, and Core ML on the Mac Neo. On CPU, four pairs took about 99 ms p50 on the reference workstation. AMD Radeon and Intel GPUs score on CPU. Intel Macs are not qualified.
 - **macOS packages.** Packages without a Developer ID signature and notarization are blocked by Gatekeeper until you allow them. Final signing status: **TBD**.
 - **One-way import archive.** The first multi-index import upgrades the private import archive to `airk.workbench.import-store/3`, which an older AIRK build refuses.
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
@@ -178,6 +185,7 @@ The [Workbench ledger](../Workbench-v2/ledger.md) records every build, test run 
 - Section 6A gate results by agent: TBD.
 - Section 15 keep-data and copy-only results: TBD.
 - Sections 12 and 13 VSIX and extension results: TBD.
+- GPU scoring qualification and timings (decision 76 CUDA host and CPU fallback host, decision 83 Mac Neo): TBD.
 
 ## Development history
 

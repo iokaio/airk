@@ -7,7 +7,7 @@ AIRK 1.9 is the first release of AIRK Workbench v2. It is ready for daily use. W
 ## What's new
 
 - **Workbench v2.** Search, chat and verification are now organized around four roles: architect, developer, QA and writer. The Workbench is available in the browser, in VS Code and in the terminal console. When you start a turn, AIRK launches the agent CLI you chose. AIRK never starts an agent on its own.
-- **Built-in reranking.** AIRK now ships the gte reranker (`Alibaba-NLP/gte-reranker-modernbert-base`) inside the installer and the portable archives. Nothing is downloaded when it runs. Search reranking and screen-context selection are on by default, and each can be turned off on its own. Scoring runs on your CPU, at about 0.1 to 0.2 seconds for a few passages. If scoring can't finish, AIRK returns ordinary search order and tells you why.
+- **Built-in reranking.** AIRK now ships the gte reranker (`Alibaba-NLP/gte-reranker-modernbert-base`) inside the installer and the portable archives. Nothing is downloaded when it runs. Search reranking and screen-context selection are on by default, and each can be turned off on its own. Scoring uses your GPU where it can: NVIDIA GPUs on Windows and Linux once you install CUDA and cuDNN, and Apple silicon through Core ML on macOS 15 or later. Everywhere else it runs on your CPU, at about 0.1 to 0.2 seconds for a few passages. (GPU timings: TBD.) If scoring can't finish, AIRK returns ordinary search order and tells you why.
 - **Upgrades keep your indexes.** On Windows, installing a newer AIRK over a 1.9-format installation upgrades it in place. If an upgrade is interrupted, it recovers.
 - **Portable deployment.** On Windows, macOS and Linux, you can unpack AIRK and run it without an installer.
 - **Uninstalling keeps your data.** The Windows uninstaller asks whether to keep your indexes and settings, and keeping them is the recommended choice. A silent uninstall keeps them too. A later installer or portable setup under the same account picks up the kept indexes without reindexing. Your source folders are never touched.
@@ -19,7 +19,7 @@ AIRK 1.9 is the first release of AIRK Workbench v2. It is ready for daily use. W
 
 ## Known limitations
 
-- **GPU scoring.** Scoring on NVIDIA GPUs is ready in code but not in this release. On macOS, scoring uses the CPU.
+- **GPU scoring.** NVIDIA GPU scoring needs the exact CUDA and cuDNN versions listed in Help (TBD). Without them, and on macOS before 15, AIRK scores on the CPU and tells you why.
 - **Intel Macs.** Intel Macs have not been qualified.
 - **Agent scope.** Agents connected through MCP need a configured scope or folder default. Commands you run yourself use the index that covers your current folder.
 - **Removing your data.** To delete AIRK's data when uninstalling, choose **Remove everything**, or pass both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to a silent uninstall.
@@ -31,7 +31,6 @@ The full list is in the [known issues](../Workbench-v2/known-issues.md).
 Toward 2.0 we plan:
 
 - human-readable default output for search, find and status, with JSON on request;
-- GPU scoring on Windows and Linux;
 - signed and notarized macOS packages;
 - performance work on indexing and reads;
 - the fixes tracked in the known issues.

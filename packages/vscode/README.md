@@ -70,7 +70,7 @@ The **AIRK Management (v2)** view and its commands cover indexes and sources, jo
 
 ![AIRK Admin in the browser showing a fictional fixture index](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
-AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default; **AIRK: Local Scoring Status (v2)** shows the model and route and turns either setting off. Release builds run scoring on the CPU on every platform.
+AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default; **AIRK: Local Scoring Status (v2)** shows the model and route and turns either setting off. The status shows where scoring runs and why.
 
 ## Code and documents in one index
 
@@ -82,7 +82,7 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 - An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
-- GPU scoring is not in this release. Scoring runs on the CPU.
+- GPU scoring support and prerequisites: TBD.
 - macOS packages are for Apple silicon and Intel; Intel Macs have not been qualified.
 
 The complete list is in the [known issues](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/known-issues.md).
