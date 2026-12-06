@@ -7,12 +7,15 @@ retains the actual native ownership and completion witnesses.
 ## Fixed resident reference accounting
 
 ProviderStatus and CompletionObservation bound model_references_outstanding by
-actual running_outstanding plus MAX_CACHED_MODEL_RESIDENT_SLOTS, exactly three
-named caches: bundled MiniLM, one Arbiter Focus and one Arbiter Context session.
+actual running_outstanding plus MAX_CACHED_MODEL_RESIDENT_SLOTS, which is three.
+The only cached resident the inference pool reports is the bundled MiniLM
+session (`airk-inference` pool accounting adds at most one). The other two slots
+held the Arbiter Focus and Context sessions, which decision 72 removed; they have
+no producer, and narrowing the constant is a separate behavior change.
 The addition saturates safely at the representable u64 bound. Queued plus running
 still uses checked addition and must fit admitted_high_water. Callback and delivery
 counts retain their original admitted-high-water bounds. Cached sessions are not
-admitted queued/running jobs, so two idle optional residents remain truthful even
+admitted queued/running jobs, so an idle cached resident remains truthful even
 with no admitted work. The fixed slots grant no other model/session cache,
 queue admission, resource allowance, deadline, memory or source authority.
 
@@ -22,8 +25,8 @@ NativeFactoryNeverAllocated retains every original zero-provider requirement.
 No observation can invent native completion, suppress live references or transfer
 ownership. No field, wire version or persisted format changes.
 
-Independent regressions cover two idle optional residents, all three cache slots,
+Independent unit regressions cover two and three cached references, all three slots,
 two running owners plus three caches, excessive references, live references under
 Complete/zero-provider, saturation and queued/count overflow. Existing admission
-and identity/refusal tests remain applicable. Actual service tests must retain the
-two-resident reference assertion and settle both stages and the execution lane.
+and identity/refusal tests remain applicable. Actual service tests must settle
+the execution lane and observe zero model references at completion.
