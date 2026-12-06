@@ -145,6 +145,32 @@ def usage_from(value):
     return observations
 
 
+def connection_timing(result, trail):
+    """Measure from the confirmed Send to the first recorded AIRK tool call."""
+    start = result.get("send_submitted_at_ms")
+    turn = result.get("turn") or {}
+    address = turn.get("recording_address") or {}
+    click = turn.get("receipt", {}).get("click_id")
+    body = (trail or {}).get("structuredContent") or {}
+    page = body.get("result") or {}
+    if (type(start) is not int or start < 0 or not click or not address or
+            (trail or {}).get("isError") is not False or
+            body.get("schema") != "airk.workbench.trail-query/1" or page.get("status") != "found" or
+            page.get("index_id") != address.get("index_id") or page.get("session_id") != address.get("session_id")):
+        return {}
+
+    for item in page["events"]:
+        row = item["row"]
+        if (row["session_id"] == address["session_id"] and row["index_id"] == address["index_id"] and
+                row["turn_id"] == click and row["event"]["kind"] == "mcp_read" and
+                row["status"] == "observed" and row["witness"]["kind"] == "workbench_host"):
+            observed = row["observed_at_ms"]
+            if type(observed) is int and observed >= start:
+                return {"connection_setup_upper_bound_ms": observed - start}
+            break
+    return {}
+
+
 def output_text(result):
     return "".join(row.get("text", "") for row in event_rows(result) if row.get("kind") == "output")
 
@@ -439,6 +465,7 @@ class Suite:
                 status = "PRODUCT_FAIL"
         trail = self.trail(result, index)
         dump(folder / "trail.json", trail)
+        dump(folder / "timing.json", connection_timing(result, trail))
         observations = usage_from([result.get("stream"), result.get("activity"), trail])
         dump(folder / "usage.json", {"reported": observations, "availability": "reported" if observations else "unavailable",
                                      "requested_model": HAIKU_MODEL if client["adapter_id"] == "claude" else None})

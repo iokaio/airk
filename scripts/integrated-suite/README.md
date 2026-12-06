@@ -136,6 +136,8 @@ Use `-Case 6A.3-edit` for the edit-permitting variant alone. It asks for one com
 
 Keep `summary.md`, `summary.json`, `output-audit.json` and case receipts private under `temp/integrated-suite/agents/`. The receipts retain the exact client statuses, fixture hashes, console frames and PNGs, trail, observed process identities, and any model and usage fields exposed by the installed client. Check the case verdicts before using the summary for the release gate.
 
+Each live turn writes `timing.json`. When the same turn's trail exposes an AIRK tool-call witness, `connection_setup_upper_bound_ms` measures from the console's confirmed Send submission to the first such witness. It includes client startup, agent work and tool processing. Without that witness there is no sample. The trail has no connection-close timestamp, so the receipt omits revocation timing.
+
 Run the focused harness controls from the checkout with `python -B -m unittest discover -s scripts/integrated-suite -p test_agent_turn_suite.py -v`.
 
 ## Automated VSIX bootstrap and extension tests

@@ -128,7 +128,9 @@ class Console:
         for character in command:
             key(0, character)
         wait_for(self.child, self.width, command[-min(32, len(command)):])
+        submitted_at_ms = time.time_ns() // 1_000_000
         key(win32con.VK_F2)
+        return submitted_at_ms
 
     def capture(self, name, frame=None):
         save(frame if frame is not None else cells(self.width, HEIGHT),
@@ -238,7 +240,7 @@ def run_turn(console, config, witness, result):
 
     # A physical F2 submits the exact challenge once. A timeout never resends it.
     start = len(read_events(console.lane))
-    console.command("SEND " + challenge[1])
+    result["send_submitted_at_ms"] = console.command("SEND " + challenge[1])
     result["confirmed"] = True
     try:
         events, frame = console.wait(

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from agent_turn_suite import (
     EDIT_LINE, FIXTURE, Suite, auth_refusal, case_plan, check_live, check_trail_view, client_skip,
-    file_tree, fixture_permission, usage_from,
+    connection_timing, file_tree, fixture_permission, usage_from,
 )
 
 
@@ -113,6 +113,40 @@ class AgentTurnSuiteTests(unittest.TestCase):
         self.assertEqual(check_trail_view(result, "recorded-session"),
                          ("PRODUCT_FAIL", "Trail rendered status no_session with 0 events"))
         self.assertEqual(check_trail_view({"harness_error": "TimeoutError"}, "recorded-session")[0], "HARNESS_FAIL")
+
+    def test_connection_upper_bound_uses_the_first_witness_for_this_turn(self):
+        result = {"send_submitted_at_ms": 1000, "turn": {
+            "receipt": {"click_id": "click-a"},
+            "recording_address": {"index_id": "index-a", "session_id": "session-a"},
+        }}
+
+        def event(at, *, kind="mcp_read", outcome="completed", click="click-a", witness="workbench_host"):
+            return {"row": {"observed_at_ms": at, "index_id": "index-a", "session_id": "session-a",
+                            "turn_id": click, "status": "observed", "witness": {"kind": witness},
+                            "event": {"kind": kind, "outcome": {"kind": outcome}}}}
+
+        events = [
+            event(1010, kind="command_launch"),
+            event(1015, click="click-b"),
+            event(1020, witness="agent"),
+            event(1053, outcome="refused"),
+            event(1090),
+            event(1130, kind="command_exit"),
+        ]
+        page = {"status": "found", "index_id": "index-a", "session_id": "session-a", "events": events}
+        trail = {"isError": False, "structuredContent": {"schema": "airk.workbench.trail-query/1", "result": page}}
+        self.assertEqual(connection_timing(result, trail), {"connection_setup_upper_bound_ms": 53})
+        with self.subTest("mismatched session"):
+            self.assertEqual(connection_timing(result, {**trail, "structuredContent": {
+                **trail["structuredContent"], "result": {**page, "session_id": "session-b"},
+            }}), {})
+        with self.subTest("no witness"):
+            page["events"] = [events[0], events[-1]]
+            self.assertEqual(connection_timing(result, trail), {})
+        with self.subTest("clock went backward before first witness"):
+            page["events"] = [event(999), events[4]]
+            self.assertEqual(connection_timing(result, trail), {})
+        self.assertEqual(connection_timing(result, None), {})
 
     def test_usage_never_infers_model_from_text(self):
         self.assertEqual(usage_from([
