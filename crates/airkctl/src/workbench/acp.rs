@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Agent Client Protocol v1 over the Workbench owner's private stdio link.
-use super::{antigravity, auth, claude, codex, grok, protocol::EditMode};
+use super::{agent_feedback, antigravity, auth, claude, codex, grok, protocol::EditMode};
 use crate::contract::workbench_owner::{WorkbenchBilling, WorkbenchClientCapability};
+use airk_core::service_events::workbench_lifecycle::{
+    WorkbenchAgentFailure, WorkbenchAgentFailureReason,
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path, thread, time::Duration};
 
@@ -25,7 +28,28 @@ impl CopilotStartupRefusal {
         }
     }
 
-    pub fn message(self, cwd: &Path) -> String {
+    pub fn feedback(self, frame: &Value, cwd: &Path) -> WorkbenchAgentFailure {
+        let recovery = agent_feedback::display(&self.message(cwd), 1024);
+        let error = &frame["error"];
+        let (reason, diagnostic) = match self {
+            Self::FolderTrustRequired => (
+                WorkbenchAgentFailureReason::FolderTrust,
+                folder_trust_diagnostic(error),
+            ),
+            Self::StartupAccessUnverified => (
+                WorkbenchAgentFailureReason::AgentError,
+                error["message"].as_str(),
+            ),
+        };
+        WorkbenchAgentFailure {
+            reason,
+            message: agent_feedback::display(diagnostic.unwrap_or(&recovery), 1024),
+            recovery,
+            code: Some(self.code().into()),
+        }
+    }
+
+    fn message(self, cwd: &Path) -> String {
         let folder = cwd.display();
         match self {
             Self::FolderTrustRequired => format!(
@@ -50,17 +74,20 @@ fn folder_trust_signal(text: &str) -> bool {
     .any(|signal| text.contains(signal))
 }
 
-fn copilot_startup_error(error: &Value, configured_profile: bool) -> Option<CopilotStartupRefusal> {
+fn folder_trust_diagnostic(error: &Value) -> Option<&str> {
     let data = &error["data"];
-    if [
+    [
         error["message"].as_str(),
         data.as_str(),
         data["message"].as_str(),
     ]
     .into_iter()
     .flatten()
-    .any(folder_trust_signal)
-    {
+    .find(|text| folder_trust_signal(text))
+}
+
+fn copilot_startup_error(error: &Value, configured_profile: bool) -> Option<CopilotStartupRefusal> {
+    if folder_trust_diagnostic(error).is_some() {
         Some(CopilotStartupRefusal::FolderTrustRequired)
     } else if configured_profile && authentication_required(error) {
         Some(CopilotStartupRefusal::StartupAccessUnverified)
@@ -281,6 +308,7 @@ pub(super) enum Update {
     Finished { failed: bool },
     SignInRequired(&'static str),
     CopilotRefused(CopilotStartupRefusal),
+    Failure(agent_feedback::Diagnostic, bool),
     Lost,
 }
 
@@ -348,14 +376,19 @@ impl Session {
                 return Update::SignInRequired(hint);
             }
         }
-        if frame.get("error").is_some() || !frame["result"].is_object() {
-            return if self.stage == Stage::Prompt && frame["error"].is_object() {
-                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+        if frame.get("error").is_some() {
+            #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+            if self.stage == Stage::Prompt && frame["error"].is_object() {
                 observe_i4_prompt_error(&frame["error"]);
-                Update::Finished { failed: true }
-            } else {
-                Update::Lost
+            }
+            return match agent_feedback::rpc_error(frame) {
+                Some(diagnostic) => Update::Failure(diagnostic, self.stage == Stage::Prompt),
+                None if self.stage == Stage::Prompt => Update::Finished { failed: true },
+                None => Update::Lost,
             };
+        }
+        if !frame["result"].is_object() {
+            return Update::Lost;
         }
         let result = &frame["result"];
         match self.stage {
@@ -400,7 +433,7 @@ impl Session {
                 }
             }
             Stage::Prompt => match result["stopReason"].as_str() {
-                Some("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests" | "refusal") => {
+                Some(reason @ ("end_turn" | "cancelled" | "max_tokens" | "max_turn_requests" | "refusal")) => {
                     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
                     if let Some(reason) = [
                         "end_turn",
@@ -416,8 +449,19 @@ impl Session {
                             super::claude::I4AcpObservation::PromptStop { reason },
                         );
                     }
-                    Update::Finished {
-                        failed: result["stopReason"] != "end_turn",
+                    if matches!(reason, "max_tokens" | "max_turn_requests") {
+                        Update::Failure(
+                            agent_feedback::Diagnostic::read(
+                                reason,
+                                Some(WorkbenchAgentFailureReason::UsageLimit),
+                            )
+                            .expect("nonempty ACP stop reason"),
+                            true,
+                        )
+                    } else {
+                        Update::Finished {
+                            failed: reason != "end_turn",
+                        }
                     }
                 }
                 _ => Update::Lost,
@@ -610,8 +654,14 @@ pub(super) struct Permission {
     pub rpc_id: Value,
     pub path: Option<String>,
     pub edit: bool,
-    pub approve_once: Option<String>,
-    pub reject_once: Option<String>,
+    pub title: Option<String>,
+    approve_once: Option<PermissionChoice>,
+    reject_once: Option<PermissionChoice>,
+}
+
+struct PermissionChoice {
+    id: String,
+    label: String,
 }
 
 impl Permission {
@@ -642,8 +692,20 @@ impl Permission {
             options
                 .iter()
                 .find(|option| option["kind"] == kind)
-                .and_then(|option| option["optionId"].as_str())
-                .map(str::to_owned)
+                .map(|option| PermissionChoice {
+                    id: option["optionId"]
+                        .as_str()
+                        .expect("validated option ID")
+                        .into(),
+                    label: option["name"]
+                        .as_str()
+                        .map(|text| agent_feedback::display(text, 128))
+                        .filter(|label| !label.trim().is_empty())
+                        .unwrap_or_else(|| match kind {
+                            "allow_once" => "Allow once".into(),
+                            _ => "Deny".into(),
+                        }),
+                })
         };
         let location = call["locations"]
             .as_array()
@@ -656,9 +718,22 @@ impl Permission {
             rpc_id: id.clone(),
             path,
             edit: call["kind"] == "edit",
+            title: call["title"]
+                .as_str()
+                .map(|title| agent_feedback::display(title, 512))
+                .filter(|title| !title.trim().is_empty()),
             approve_once: select("allow_once"),
             reject_once: select("reject_once"),
         })
+    }
+
+    pub fn label(&self, allow: bool) -> Option<&str> {
+        let choice = if allow {
+            &self.approve_once
+        } else {
+            &self.reject_once
+        };
+        choice.as_ref().map(|choice| choice.label.as_str())
     }
 
     pub fn reply(&self, allow: bool) -> Value {
@@ -669,7 +744,7 @@ impl Permission {
         };
         let outcome = selected.as_ref().map_or_else(
             || json!({"outcome":"cancelled"}),
-            |id| json!({"outcome":"selected","optionId":id}),
+            |choice| json!({"outcome":"selected","optionId":choice.id}),
         );
         json!({"jsonrpc":"2.0","id":self.rpc_id,"result":{"outcome":outcome}})
     }

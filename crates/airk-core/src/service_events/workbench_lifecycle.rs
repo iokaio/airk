@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared wire types for the approved 1C owner events and snapshots.
 use crate::identity::{Incarnation, Sha256Digest};
+pub use crate::workbench_records::{WorkbenchAgentFailureReason, WorkbenchPermissionResolution};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -67,6 +68,8 @@ pub enum WorkbenchOwnerEvent {
         #[schemars(with = "String")]
         permission_id: Incarnation,
         resolution: WorkbenchPermissionResolution,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice_id: Option<String>,
     },
     Child {
         cursor: WorkbenchTurnCursor,
@@ -93,17 +96,21 @@ pub struct WorkbenchPermissionOption {
     pub label: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkbenchPermissionResolution {
-    Answered,
-    Expired,
-    Unresolved,
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkbenchAgentFailure {
+    pub reason: WorkbenchAgentFailureReason,
+    pub message: String,
+    pub recovery: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkbenchTurnSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_failure: Option<WorkbenchAgentFailure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snapshot_warnings: Vec<crate::workbench_admission::WorkbenchSnapshotWarning>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

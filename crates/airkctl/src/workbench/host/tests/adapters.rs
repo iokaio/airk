@@ -227,7 +227,7 @@ fn candidate(host: &mut Host<'_>, root: &Path, client: acp::Client, scenario: &s
     let identity_id = match client {
         acp::Client::Grok => "grok",
         acp::Client::Antigravity => "agy",
-        acp::Client::Copilot => unreachable!(),
+        acp::Client::Copilot => "copilot",
     };
     body["send"]["adapter_id"] = json!(identity_id);
     let input = serde_json::from_value(body["send"].take()).unwrap();
@@ -265,6 +265,28 @@ fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
             Some("fixture-vendor-session")
         );
         let permission = approved.approval.as_ref().unwrap().id;
+        let request_event = approved
+            .events
+            .iter()
+            .find(|(_, event)| event["kind"] == "permission_request")
+            .unwrap();
+        assert_eq!(request_event.1["action"], "May I update the fixture?");
+        assert_eq!(
+            request_event.1["options"],
+            json!([
+                {"choice_id":"deny","label":"Keep the file as it is"},
+                {"choice_id":"allow","label":"Approve this change"},
+            ])
+        );
+        let row = recording::permission_decision(&request_event.1).unwrap();
+        assert_eq!(
+            serde_json::to_value(row.decision).unwrap(),
+            json!({
+                "stage":"prompt", "text":"May I update the fixture?",
+                "choices":["deny","allow"],
+                "labels":["Keep the file as it is","Approve this change"],
+            })
+        );
         assert!(
             request(
                 &mut host,
@@ -300,6 +322,18 @@ fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
             host.outcomes.last().unwrap()["outcome"]["status"],
             "permission_relayed"
         );
+        let resolution = observed
+            .events
+            .iter()
+            .find(|(_, event)| event["kind"] == "permission_resolved")
+            .unwrap();
+        let row = recording::permission_decision(&resolution.1).unwrap();
+        assert_eq!(
+            serde_json::to_value(row.decision).unwrap(),
+            json!({
+                "stage":"resolved","answer":"deny","outcome":"answered",
+            })
+        );
     }
 }
 
@@ -332,6 +366,66 @@ fn vendor_shutdown_drains_the_acp_tree_with_permission_pending() {
     assert!(stopped.events.iter().any(
         |(_, event)| event["kind"] == "permission_resolved" && event["resolution"] == "expired"
     ));
+}
+
+#[test]
+#[ignore = "requires an audited local Python path for the deterministic client"]
+fn vendor_feedback_captures_bounded_startup_diagnostics_and_silent_exit() {
+    for (scenario, reason, message, recovery) in [
+        (
+            "feedback-trust",
+            FailureReason::FolderTrust,
+            "Confirm folder trust",
+            "folder trust prompt",
+        ),
+        (
+            "feedback-configuration",
+            FailureReason::Configuration,
+            "Invalid configuration in settings.json",
+            "copilot config",
+        ),
+        (
+            "feedback-usage",
+            FailureReason::UsageLimit,
+            "Usage limit reached",
+            "copilot, then /usage",
+        ),
+        (
+            "feedback-credential",
+            FailureReason::SignIn,
+            "[Sensitive diagnostic withheld]",
+            "copilot login",
+        ),
+        (
+            "feedback-empty",
+            FailureReason::ExitWithoutDiagnostic,
+            "The agent stopped responding without a diagnostic.",
+            "Review any startup prompt",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let policy = |_: TurnKey| Err(BINDING_MISMATCH);
+        let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+        hello(&mut host, "vscode_panel");
+        candidate(&mut host, root.path(), acp::Client::Copilot, scenario);
+        wait_for_event(&mut host, |host| host.settled());
+        let observed = turn(&host, 2);
+        assert!(!observed.fenced && !observed.acknowledged, "{scenario}");
+        let feedback = observed.snapshot.agent_failure.as_ref().unwrap();
+        assert_eq!(feedback.reason, reason, "{scenario}");
+        assert_eq!(feedback.message, message, "{scenario}");
+        assert!(
+            feedback.recovery.contains(recovery),
+            "{scenario}: {feedback:?}"
+        );
+        assert!(
+            !observed
+                .read(None)
+                .unwrap()
+                .to_string()
+                .contains("ABCD-EFGH")
+        );
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Convert facts from the attested parent process into existing trail observations.
 use super::*;
-use airk_core::workbench_records::Capture;
+use airk_core::workbench_records::{AgentDecisionStage, Capture};
 use airk_ipc::workbench_recording::{HostActivity, MAX_HOST_STATEMENT_BYTES, TimedHostActivity};
 
 impl Registry {
@@ -27,7 +27,7 @@ impl Registry {
         let mut gaps = Vec::new();
         let (key, origin, event, invocation) = match observed.activity {
             HostActivity::Launch => (
-                b"launch".as_slice(),
+                b"launch".to_vec(),
                 Origin::Host,
                 Observation::CommandLaunch {
                     execution_id: handle.session(),
@@ -36,7 +36,7 @@ impl Registry {
                 Some(execution),
             ),
             HostActivity::Exit { termination } => (
-                b"exit".as_slice(),
+                b"exit".to_vec(),
                 Origin::Host,
                 Observation::CommandExit {
                     execution_id: handle.session(),
@@ -44,6 +44,36 @@ impl Registry {
                 },
                 Some(execution),
             ),
+            HostActivity::AgentDecision(mut row) => {
+                let stage = match row.decision {
+                    AgentDecisionStage::Prompt { .. } => b"prompt".as_slice(),
+                    AgentDecisionStage::Resolved { .. } => b"resolved".as_slice(),
+                    AgentDecisionStage::Feedback { .. } => b"feedback".as_slice(),
+                };
+                let safe_text = row.decision.text_matches(|text| {
+                    !text.is_empty()
+                        && text.len() <= 4096
+                        && !text.contains(['/', '\\'])
+                        && !text.chars().any(char::is_control)
+                        && airk_core::workbench_packet::detect_secret_text(text).is_none()
+                });
+                if (outside || !safe_text) && row.decision.clear_text() {
+                    gaps.push(Gap {
+                        kind: if outside {
+                            GapKind::OutOfRoot
+                        } else {
+                            GapKind::CaptureTruncated
+                        },
+                        count: Some(1),
+                    });
+                }
+                (
+                    [stage, Incarnation::from(row.decision_id).as_bytes()].concat(),
+                    Origin::Host,
+                    Observation::AgentDecision(row),
+                    None,
+                )
+            }
             HostActivity::ClientOutput {
                 mut statement,
                 truncated,
@@ -73,7 +103,7 @@ impl Registry {
                     });
                 }
                 (
-                    b"client-output".as_slice(),
+                    b"client-output".to_vec(),
                     Origin::ClientStream,
                     Observation::AgentStatement {
                         statement_text: statement,
@@ -82,7 +112,7 @@ impl Registry {
                 )
             }
         };
-        let id = correlate(handle.session(), b"host-process-observation", key)?;
+        let id = correlate(handle.session(), b"host-process-observation", &key)?;
         let result = self.append_host_at_capture(
             handle,
             HostObservation {
@@ -95,10 +125,14 @@ impl Registry {
                 execution: invocation,
             },
             |mut draft, capture| {
-                if capture == Capture::Outline
-                    && let Observation::AgentStatement { statement_text } = &mut draft.event
-                {
-                    *statement_text = None;
+                if capture == Capture::Outline {
+                    match &mut draft.event {
+                        Observation::AgentStatement { statement_text } => *statement_text = None,
+                        Observation::AgentDecision(row) => {
+                            row.decision.clear_text();
+                        }
+                        _ => {}
+                    }
                 }
                 draft
             },

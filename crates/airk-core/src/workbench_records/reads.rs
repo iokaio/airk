@@ -68,6 +68,7 @@ pub enum EventKind {
     TestReceipt,
     CaseWitness,
     McpRead,
+    AgentDecision,
     Gap,
 }
 
@@ -82,6 +83,7 @@ impl From<&Observation> for EventKind {
             Observation::TestReceipt { .. } => Self::TestReceipt,
             Observation::CaseWitness(_) => Self::CaseWitness,
             Observation::McpRead(_) => Self::McpRead,
+            Observation::AgentDecision(_) => Self::AgentDecision,
             Observation::Gap => Self::Gap,
         }
     }

@@ -80,6 +80,9 @@ pub(super) enum StopStatus {
 
 #[derive(Clone, Serialize)]
 pub(super) struct TurnSnapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_failure:
+        Option<airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailure>,
     pub receipt: Receipt,
     pub phase: Phase,
     pub vendor_session_id: Option<String>,

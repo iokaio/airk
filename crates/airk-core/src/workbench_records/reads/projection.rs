@@ -148,6 +148,7 @@ pub fn project_event_with_source(
         Observation::AgentStatement { statement_text } if capture == Capture::Outline => {
             statement_text.take().is_some()
         }
+        Observation::AgentDecision(row) if capture == Capture::Outline => row.decision.clear_text(),
         Observation::CommandLaunch { command_text, .. } if capture == Capture::Outline => {
             command_text.take().is_some()
         }

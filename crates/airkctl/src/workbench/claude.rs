@@ -4,7 +4,7 @@
 use super::client_folders;
 use super::native::{AtomicJobChild, ChildJob};
 use super::{
-    acp, auth, codex,
+    acp, agent_feedback, auth, codex,
     protocol::{EditMode, History},
 };
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
@@ -15,6 +15,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     sync::{
+        Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
@@ -668,7 +669,9 @@ fn attach_evidence(
 pub(super) enum Event {
     Frame(Value),
     Written { response_id: String },
-    Closed,
+    Diagnostic(agent_feedback::Diagnostic),
+    StdoutClosed,
+    WriterClosed,
 }
 
 struct PendingWrite {
@@ -685,6 +688,7 @@ pub(super) struct Link {
     diagnostics_closed: std::sync::Arc<AtomicBool>,
     evidence_endpoint: Option<super::evidence_mcp::Endpoint>,
     acp_evidence: Option<Value>,
+    diagnostic: std::sync::Arc<Mutex<Option<agent_feedback::Diagnostic>>>,
 }
 
 impl Link {
@@ -806,15 +810,13 @@ impl Link {
         let diagnostics_closed = std::sync::Arc::new(AtomicBool::new(false));
         let import_observer = import_wait.clone();
         let diagnostics_observer = diagnostics_closed.clone();
+        let diagnostic = std::sync::Arc::new(Mutex::new(None));
+        let diagnostic_observer = diagnostic.clone();
         let is_codex = launch.codex;
         thread::Builder::new()
             .name("workbench-agent-stderr".into())
             .spawn(move || {
-                if is_codex {
-                    observe_codex_stderr(stderr, &import_observer);
-                } else {
-                    let _ = io::copy(&mut &stderr, &mut io::sink());
-                }
+                observe_stderr(stderr, is_codex, &import_observer, &diagnostic_observer);
                 diagnostics_observer.store(true, Ordering::Release);
             })?;
         Ok(Self {
@@ -826,6 +828,7 @@ impl Link {
             diagnostics_closed,
             evidence_endpoint,
             acp_evidence,
+            diagnostic,
         })
     }
 
@@ -835,6 +838,10 @@ impl Link {
 
     pub fn diagnostics_closed(&self) -> bool {
         self.diagnostics_closed.load(Ordering::Acquire)
+    }
+
+    pub fn take_diagnostic(&self) -> Option<agent_feedback::Diagnostic> {
+        self.diagnostic.lock().ok()?.take()
     }
 
     pub fn job_observer(&self) -> std::sync::Weak<ChildJob> {
@@ -894,7 +901,12 @@ impl Link {
     }
 }
 
-fn observe_codex_stderr(stderr: impl Read, import_wait: &AtomicBool) {
+fn observe_stderr(
+    stderr: impl Read,
+    is_codex: bool,
+    import_wait: &AtomicBool,
+    latest: &Mutex<Option<agent_feedback::Diagnostic>>,
+) {
     let mut reader = BufReader::new(stderr);
     loop {
         let mut bytes = Vec::new();
@@ -909,8 +921,15 @@ fn observe_codex_stderr(stderr: impl Read, import_wait: &AtomicBool) {
                 break;
             }
             Ok(_) => {
-                if codex::state_import_wait(&String::from_utf8_lossy(&bytes)) {
+                let line = String::from_utf8_lossy(&bytes);
+                if is_codex && codex::state_import_wait(&line) {
                     import_wait.store(true, Ordering::Release);
+                }
+                if let Some(next) = agent_feedback::Diagnostic::read(&line, None)
+                    && let Ok(mut prior) = latest.lock()
+                    && (next.actionable() || prior.as_ref().is_none_or(|old| !old.actionable()))
+                {
+                    *prior = Some(next);
                 }
             }
         }
@@ -930,10 +949,19 @@ fn read_loop(
             .take((MAX_LINE + 1) as u64)
             .read_until(b'\n', &mut bytes);
         match count {
-            Ok(1..=MAX_LINE) if bytes.last() == Some(&b'\n') => {
+            Ok(1..=MAX_LINE) => {
                 let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
+                    let line = String::from_utf8_lossy(&bytes);
+                    if !line.trim_start().starts_with(['{', '['])
+                        && let Some(note) = agent_feedback::Diagnostic::read(&line, None)
+                    {
+                        let _ = events.send(Event::Diagnostic(note));
+                    }
                     break;
                 };
+                if bytes.last() != Some(&b'\n') {
+                    break;
+                }
                 #[cfg(any(test, feature = "test-support"))]
                 if let Some(audit) = &audit
                     && frame["type"] == "result"
@@ -951,7 +979,7 @@ fn read_loop(
             _ => break,
         }
     }
-    let _ = events.send(Event::Closed);
+    let _ = events.send(Event::StdoutClosed);
 }
 
 fn write_loop(
@@ -1002,7 +1030,7 @@ fn write_loop(
             return;
         }
     }
-    let _ = events.send(Event::Closed);
+    let _ = events.send(Event::WriterClosed);
 }
 
 /// Claude reports manual mode as "default" in control and system frames.

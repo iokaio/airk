@@ -27,6 +27,19 @@ def run_acp(scenario):
     def reply(request, result):
         emit({"id": request["id"], "result": result})
 
+    startup_diagnostics = {
+        "feedback-trust": "Confirm folder trust",
+        "feedback-configuration": "Invalid configuration in settings.json",
+        "feedback-usage": "Usage limit reached",
+        "feedback-credential": "Authentication failed: device code ABCD-EFGH",
+        "feedback-empty": None,
+    }
+    if scenario in startup_diagnostics:
+        diagnostic = startup_diagnostics[scenario]
+        if diagnostic is not None:
+            print(diagnostic, file=sys.stderr, flush=True)
+        sys.exit(1)
+
     initialize = receive("initialize")
     assert initialize["params"]["clientCapabilities"] == {}
     reply(initialize, {"protocolVersion": 1})
@@ -59,10 +72,11 @@ def run_acp(scenario):
 
     chunk(blocks[1]["text"])
     request = {"method": "session/request_permission", "id": 37, "params": {
-        "sessionId": session, "toolCall": {"kind": "edit", "locations": [
+        "sessionId": session, "toolCall": {"kind": "edit", "title": "May I update the fixture?", "locations": [
             {"path": os.path.join(root, "fixture.txt")}]},
-        "options": [{"kind": "allow_once", "optionId": "fixtureAllow"},
-                    {"kind": "reject_once", "optionId": "fixtureDeny"}]}}
+        "options": [{"kind": "allow_once", "optionId": "fixtureAllow", "name": "Approve this change"},
+                    {"kind": "reject_once", "optionId": "fixtureDeny", "name": "Keep the file as it is"},
+                    {"kind": "allow_always", "optionId": "fixtureAlways", "name": "Remember this choice"}]}}
     emit(request)
     if scenario == "agy-stop":
         child = launch("--parent", subprocess.PIPE)

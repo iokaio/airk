@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Publish bounded provider diagnostics without forwarding credentials or terminal controls.
+use airk_core::{
+    service_events::workbench_lifecycle::{WorkbenchAgentFailure, WorkbenchAgentFailureReason},
+    workbench_packet::detect_secret_text,
+};
+use std::path::Path;
+
+type Reason = WorkbenchAgentFailureReason;
+
+pub(super) struct Diagnostic {
+    reason: Reason,
+    message: String,
+}
+
+impl Diagnostic {
+    pub fn read(raw: &str, reason: Option<Reason>) -> Option<Self> {
+        let text = raw.trim();
+        if text.is_empty() {
+            return None;
+        }
+        Some(Self {
+            reason: reason.unwrap_or_else(|| classify(text)),
+            message: display(text, 1024),
+        })
+    }
+
+    pub fn actionable(&self) -> bool {
+        self.reason != Reason::AgentError
+    }
+
+    pub fn feedback(self, adapter: &str, cwd: &Path) -> WorkbenchAgentFailure {
+        let folder = display(&cwd.display().to_string(), 1024);
+        let terminal = format!("Run {adapter:?} in {folder}.");
+        let recovery = match self.reason {
+            Reason::FolderTrust => format!(
+                "{terminal} Review the CLI's folder trust prompt and choose whether to trust this folder. Complete the choice in the CLI, then return to Workbench."
+            ),
+            Reason::Permission => format!(
+                "{terminal} Read the permission request and decide in the CLI. For a new Workbench turn, review the selected edit mode and working folder."
+            ),
+            Reason::SignIn => {
+                let command = super::auth::login_command(adapter);
+                format!(
+                    "Run {command:?} in a terminal and complete the agent's sign-in, then return to Workbench."
+                )
+            }
+            Reason::UsageLimit => {
+                let command = match adapter {
+                    "codex" => "codex, then /status",
+                    "grok" => "grok usage",
+                    "copilot" => "copilot, then /usage",
+                    "agy" => "agy, then /usage",
+                    _ => "claude, then /usage",
+                };
+                format!(
+                    "Run {command} in a terminal and check when the limit resets before retrying."
+                )
+            }
+            Reason::Configuration => {
+                let command = match adapter {
+                    "claude" => "claude doctor",
+                    "codex" => "codex doctor",
+                    "copilot" => "copilot config",
+                    "grok" => "grok inspect",
+                    _ => "agy, then /config",
+                };
+                format!(
+                    "In {folder}, run {command} and address the reported setting before retrying."
+                )
+            }
+            Reason::AgentError | Reason::ExitWithoutDiagnostic => format!(
+                "{terminal} Review any startup prompt or error in that terminal before retrying."
+            ),
+        };
+        WorkbenchAgentFailure {
+            reason: self.reason,
+            message: self.message,
+            recovery,
+            code: None,
+        }
+    }
+}
+
+fn classify(text: &str) -> Reason {
+    let text = text.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| text.contains(word));
+    if has(&[
+        "folder trust",
+        "trust this folder",
+        "trust the files",
+        "workspace trust",
+        "untrusted folder",
+        "not a trusted directory",
+        "not trusted",
+    ]) {
+        Reason::FolderTrust
+    } else if has(&[
+        "authentication",
+        "unauthorized",
+        "not signed in",
+        "not logged in",
+        "sign in",
+        "login required",
+        "credentials",
+        "oauth",
+        "account access",
+        "account required",
+    ]) {
+        Reason::SignIn
+    } else if has(&[
+        "rate limit",
+        "usage limit",
+        "limit reached",
+        "quota",
+        "max_tokens",
+        "max_turn_requests",
+        "too many requests",
+        "http 429",
+        "capacity limit",
+        "out of credits",
+        "subscription limit",
+    ]) {
+        Reason::UsageLimit
+    } else if has(&[
+        "config",
+        "settings",
+        "unknown option",
+        "unexpected argument",
+        "invalid model",
+        "unsupported model",
+        "unknown model",
+    ]) {
+        Reason::Configuration
+    } else if has(&["permission", "approval", "access denied"]) {
+        Reason::Permission
+    } else {
+        Reason::AgentError
+    }
+}
+
+pub(super) fn without_diagnostic() -> Diagnostic {
+    Diagnostic {
+        reason: Reason::ExitWithoutDiagnostic,
+        message: "The agent stopped responding without a diagnostic.".into(),
+    }
+}
+
+pub(super) fn display(raw: &str, max_chars: usize) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if detect_secret_text(raw).is_some()
+        || lower.contains("://")
+        || [
+            "bearer ",
+            "device code",
+            "verification code",
+            "one-time code",
+            "authorization code",
+            "api key",
+            "access token",
+            "refresh token",
+            "session token",
+            "password",
+            "device_code",
+            "verification_code",
+            "authorization_code",
+            "eyj",
+            "aiza",
+            "xai-",
+            "ya29.",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || raw
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+            .any(|part| part.len() >= 40 && part.bytes().any(|byte| byte.is_ascii_digit()))
+    {
+        return "[Sensitive diagnostic withheld]".into();
+    }
+    // Escape terminal formatting, bidi overrides and control bytes on both surfaces.
+    raw.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'))
+        .take(max_chars)
+        .collect()
+}
+
+pub(super) fn rpc_error(frame: &serde_json::Value) -> Option<Diagnostic> {
+    let error = frame.get("error")?.as_object()?;
+    Diagnostic::read(error.get("message")?.as_str()?, None)
+}

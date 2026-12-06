@@ -8,6 +8,7 @@ pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
 pub const CASE_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/2";
 pub const MCP_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/3";
 pub const MCP_OUTCOME_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/4";
+pub const AGENT_DECISION_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/5";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum TrailVersion {
@@ -19,6 +20,8 @@ enum TrailVersion {
     V3,
     #[serde(rename = "airk.workbench.trail-event/4")]
     V4,
+    #[serde(rename = "airk.workbench.trail-event/5")]
+    AgentDecision,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -173,6 +176,143 @@ impl McpReadWitness {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchPermissionResolution {
+    Answered,
+    Expired,
+    Unresolved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchAgentFailureReason {
+    FolderTrust,
+    Permission,
+    SignIn,
+    UsageLimit,
+    Configuration,
+    AgentError,
+    ExitWithoutDiagnostic,
+}
+
+impl std::fmt::Display for WorkbenchAgentFailureReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::FolderTrust => "Folder trust",
+            Self::Permission => "Permission",
+            Self::SignIn => "Sign-in or account",
+            Self::UsageLimit => "Usage limit",
+            Self::Configuration => "Configuration",
+            Self::AgentError => "Agent error",
+            Self::ExitWithoutDiagnostic => "Agent stopped without a diagnostic",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentDecisionChoice {
+    Allow,
+    Deny,
+}
+
+impl AgentDecisionChoice {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Allow => "Allow",
+            Self::Deny => "Deny",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "stage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentDecisionStage {
+    Prompt {
+        text: Option<String>,
+        choices: Vec<AgentDecisionChoice>,
+        labels: Option<Vec<String>>,
+    },
+    Resolved {
+        answer: Option<AgentDecisionChoice>,
+        outcome: WorkbenchPermissionResolution,
+    },
+    Feedback {
+        reason: WorkbenchAgentFailureReason,
+        message: Option<String>,
+    },
+}
+
+impl AgentDecisionStage {
+    fn has_text(&self) -> bool {
+        match self {
+            Self::Prompt { text, labels, .. } => text.is_some() || labels.is_some(),
+            Self::Feedback { message, .. } => message.is_some(),
+            Self::Resolved { .. } => false,
+        }
+    }
+
+    pub fn clear_text(&mut self) -> bool {
+        let had_text = self.has_text();
+        match self {
+            Self::Prompt { text, labels, .. } => {
+                *text = None;
+                *labels = None;
+            }
+            Self::Feedback { message, .. } => *message = None,
+            Self::Resolved { .. } => {}
+        }
+        had_text
+    }
+
+    pub fn text_matches(&self, predicate: impl Fn(&str) -> bool) -> bool {
+        match self {
+            Self::Prompt { text, labels, .. } => {
+                text.as_deref().is_none_or(&predicate)
+                    && labels
+                        .as_ref()
+                        .is_none_or(|labels| labels.iter().all(|label| predicate(label)))
+            }
+            Self::Feedback { message, .. } => message.as_deref().is_none_or(&predicate),
+            Self::Resolved { .. } => true,
+        }
+    }
+
+    fn validate(&self) -> Checked<()> {
+        require(self.text_matches(|text| {
+            !text.is_empty()
+                && text.len() <= 4096
+                && !text.contains(['/', '\\'])
+                && !text.chars().any(char::is_control)
+        }))?;
+        match self {
+            Self::Prompt {
+                choices, labels, ..
+            } => require(
+                (1..=2).contains(&choices.len())
+                    && (choices.len() == 1 || choices[0] != choices[1])
+                    && labels
+                        .as_ref()
+                        .is_none_or(|labels| labels.len() == choices.len()),
+            ),
+            Self::Resolved { answer, outcome } => require(match outcome {
+                WorkbenchPermissionResolution::Answered => answer.is_some(),
+                WorkbenchPermissionResolution::Expired => answer.is_none(),
+                WorkbenchPermissionResolution::Unresolved => true,
+            }),
+            Self::Feedback { .. } => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDecision {
+    pub decision_id: WorkbenchId,
+    pub decision: AgentDecisionStage,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Observation {
@@ -213,6 +353,7 @@ pub enum Observation {
     },
     CaseWitness(Box<CaseWitness>),
     McpRead(Box<McpReadWitness>),
+    AgentDecision(AgentDecision),
     Gap,
 }
 
@@ -222,6 +363,7 @@ impl Observation {
             Self::CaseWitness(_) => TrailVersion::V2,
             Self::McpRead(read) if read.outcome.is_some() => TrailVersion::V4,
             Self::McpRead(_) => TrailVersion::V3,
+            Self::AgentDecision(_) => TrailVersion::AgentDecision,
             _ => TrailVersion::V1,
         }
     }
@@ -241,10 +383,17 @@ impl Observation {
         }
     }
 
+    fn captures_private_text(&self) -> bool {
+        self.text().is_some() || matches!(self, Self::AgentDecision(row) if row.decision.has_text())
+    }
+
     fn clear_text(&mut self) {
         match self {
             Self::CommandLaunch { command_text, .. } => *command_text = None,
             Self::AgentStatement { statement_text } => *statement_text = None,
+            Self::AgentDecision(decision) => {
+                decision.decision.clear_text();
+            }
             _ => {}
         }
     }
@@ -281,7 +430,7 @@ impl TrailDraft {
 
     /// Validate against the evidence index admitted by the project scope.
     pub fn validate_evidence(&self, capture: Capture, evidence_index: IndexId) -> Checked<()> {
-        if capture == Capture::Outline && self.event.text().is_some() {
+        if capture == Capture::Outline && self.event.captures_private_text() {
             return Err(FormatRefusal::OutlineContainsTrailText);
         }
         let witness_ok = match self.event {
@@ -341,6 +490,16 @@ impl TrailDraft {
             )?;
             read.validate()?;
         }
+        if let Observation::AgentDecision(row) = &self.event {
+            require(
+                self.witness.kind == WitnessKind::WorkbenchHost
+                    && self.witness.client.is_some()
+                    && self.witness.observation_id.is_some()
+                    && self.turn_id.is_some()
+                    && self.publication.is_none(),
+            )?;
+            row.decision.validate()?;
+        }
         let has_gap = |kind| self.gaps.iter().any(|g| g.kind == kind);
         require(
             self.observed_at_ms <= MAX_JSON_INTEGER
@@ -348,7 +507,7 @@ impl TrailDraft {
                     || self.witness.kind == WitnessKind::WorkbenchHost)
                 && self.gaps.iter().all(|g| g.count != Some(0))
                 && (self.publication.is_some() || has_gap(GapKind::RevisionUnavailable))
-                && (!has_gap(GapKind::OutOfRoot) || self.event.text().is_none()),
+                && (!has_gap(GapKind::OutOfRoot) || !self.event.captures_private_text()),
         )?;
         if let Some(locator) = self.event.locator() {
             locator.validate(evidence_index)?;
@@ -473,7 +632,7 @@ impl TrailEvent {
         let schema = encoded_schema(bytes, MAX_EVENT_BYTES)?;
         if !matches!(
             schema.as_str(),
-            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA | MCP_OUTCOME_TRAIL_SCHEMA
+            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA | MCP_OUTCOME_TRAIL_SCHEMA | AGENT_DECISION_TRAIL_SCHEMA
         ) {
             return Err(FormatRefusal::UnknownVersion);
         }
@@ -486,6 +645,7 @@ impl TrailEvent {
             TrailVersion::V2 => CASE_TRAIL_SCHEMA,
             TrailVersion::V3 => MCP_TRAIL_SCHEMA,
             TrailVersion::V4 => MCP_OUTCOME_TRAIL_SCHEMA,
+            TrailVersion::AgentDecision => AGENT_DECISION_TRAIL_SCHEMA,
         }
     }
 

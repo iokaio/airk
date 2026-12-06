@@ -494,10 +494,18 @@ Each located row keeps its evidence index. Registration, write scope, activity p
 
 The authenticated parent host can submit a `report_host_activity` on the recording connection that registered a click. The service matches the connection and the registered conversation, click, process owner and session before converting the report to a native observation. Closing or losing the binding prevents further writes. The tool, hook, renderer and generic control transports have no such operation.
 
-An observed process launch and its OS exit share one execution identity and carry the Workbench host witness. The client stream can contribute one asserted statement for the parsed assistant output of that process. Host-generated status text, prompts, permission answers and input echoes contribute no statement. The service derives the three event identities per recording session, so an identical retry reads the original receipt. Each write rechecks recording and capture. A turn admitted with recording off produces zero rows. A change to outline before a write discards statement text inside the storage transaction.
+An observed process launch and its OS exit share one execution identity and carry the Workbench host witness. The client stream can contribute one asserted statement for the parsed assistant output of that process. Host-generated status text, prompts, permission answers and input echoes contribute no statement. The service derives stable event identities per recording session, so an identical retry reads the original receipt. Each write rechecks recording and capture. A turn admitted with recording off produces zero rows. A change to outline before a write discards statement text inside the storage transaction.
 
 Full-text capture can retain a bounded statement after native secret checks. The collector omits text when its capture permission has not arrived, the complete statement exceeds 8 KiB, or the service cannot establish path or secret safety. An outside-folder turn omits the text and records the existing outside-root gap. Outline always retains the observation with a null statement. Trail reads continue to apply their own live grant, capture and disclosure checks.
 
+Decision 81 adds a distinct observed decision row for the request and for
+the relay outcome. A reported failure that needs action in the vendor CLI
+also contributes a decision row. The host sends each stage using the same
+attested parent connection. The service correlates request and outcome
+using the decision ID and derives one event identity per stage. Outline
+keeps typed choices, answers and outcomes. The service withholds text
+under outline and screens paths and credential patterns before retaining
+any text under full capture.
 
 ### Turn-scoped MCP witnesses (decision 78)
 

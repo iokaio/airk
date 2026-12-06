@@ -411,6 +411,57 @@ fn terminal_and_explicit_cli_full_send_refuse_before_owner_exchange() {
     }
 }
 
+#[test]
+fn workbench_console_shows_agent_failure_and_retry_after_settlement() {
+    let turn: WorkbenchTurnSnapshot = serde_json::from_value(serde_json::json!({
+        "phase":"terminal","terminal_kind":"failed","stop_status":"stopped",
+        "uncertain_reason":null,"vendor_session_id":null,"vendor_turn_id":null,
+        "receipt":{
+            "owner_id":"11".repeat(16),"conversation_id":"12".repeat(16),
+            "click_id":"13".repeat(16),"process_owner_id":"14".repeat(16),
+            "adapter_id":"copilot","packet_id":"15".repeat(16),"packet_sha256":"16".repeat(32),
+            "intended_write_folder":"D:/Fixture/Project","read_scope_id":"17".repeat(32),
+            "executable":"copilot","adapter_version":"fixture","destination":"test",
+            "effective_edit_mode":"ask_before_editing","history":{"kind":"fresh"},
+            "turn_kind":"work","allow_subagents":false,"child_limit":0
+        },
+        "agent_failure":{
+            "reason":"folder_trust","message":"Confirm folder trust",
+            "recovery":"Run copilot in D:/Fixture/Project and review its trust request."
+        }
+    }))
+    .unwrap();
+    let mut input = Cursor::new(Vec::new());
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut io = Io {
+        read_attempt: None,
+        stdin: &mut input,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    render_turn_status(
+        &mut Context {
+            output: Output::Json,
+            io: &mut io,
+        },
+        &turn,
+    )
+    .unwrap();
+    assert!(stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(stderr).unwrap(),
+        concat!(
+            "\nTurn settled · process stopped.\n",
+            "Folder trust\nConfirm folder trust\n",
+            "Run copilot in D:/Fixture/Project and review its trust request.\n",
+            "Retry: type /retry to review a fresh preview.\n",
+        )
+    );
+}
+
 mod passages;
 
 #[test]

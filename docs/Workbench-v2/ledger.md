@@ -5457,3 +5457,85 @@ output files, 77 parents and the Cargo cache database. After the compiler
 settled, the verified per-entry cleanup reclaimed 1,608,763,686 bytes
 from 2,556 incremental entries. Free space afterward was
 1,331,137,662,976 bytes.
+## 6 December 2026 · Decision 81 adapter inventory and validation reservation
+
+This branch started at `e5291f222` on `tylerje/wb-integ` in Orca child
+`wb-agent-prompts`. The interactive Explorer, shell and default file owner in
+session 1 were `TYAI\tdotn` (`S-1-5-21-3678370870-3858642417-826968105-1002`).
+The checkout and Git worktree metadata audit verified 6,001 child paths.
+A binding could not be discovered through AIRK MCP in this dispatch.
+
+| Agent | Decisions, failures and relay |
+| --- | --- |
+| Claude Code | Terminal workspace trust and account sign-in. Stream JSON relays supported tool approvals, including a plan exit request when offered. Authentication, usage and invalid settings are CLI or control-stream diagnostics. [Headless](https://code.claude.com/docs/en/headless) · [Troubleshooting](https://code.claude.com/docs/en/troubleshooting) |
+| Codex | Terminal workspace and hook trust. App Server exposes command and file approvals, dedicated account and usage services, settings warnings and failed turn diagnostics. Workbench relays a scoped offered approval and directs the user to the CLI for account and configuration recovery. [App Server](https://learn.chatgpt.com/docs/app-server) |
+| Copilot | The interactive CLI offers one-session trust, remembered trust or refusal. Sign-in, entitlement, usage and configuration can fail. ACP exposes tool permission requests and no documented folder trust reply. Decision 78 owns explicit trust and ambiguous folder-access startup classifications. Decision 81 gathers the diagnostic from silent protocol exits. [CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/overview) · [ACP](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) |
+| Grok | The terminal handles project plugin trust, sign-in, usage, configuration and plan review. Vendor ACP can relay a tool prompt when one is emitted. Decision 80 limits Workbench to Full access. [Agent mode](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/15-agent-mode.md) · [Permissions](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/22-permissions-and-safety.md) |
+| Antigravity | The terminal handles account, settings, and plan review. ACP can relay an emitted permission request and report required authentication and other failures. Decision 80 limits Workbench to Full access. [ACP](https://antigravity.google/docs/ide/extensions/acp/) · [Settings](https://antigravity.google/docs/settings) |
+
+The free help probes used redirected pipes and no model prompt. All exited 0.
+The token for each child was observed by PID with SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`.
+
+| Command | PID | Elapsed |
+| --- | ---: | ---: |
+| `claude --help` | 137956 | 244 ms |
+| `codex --help` | 107512 | 316 ms |
+| `copilot --help` | 140536 | 159 ms |
+| `grok --help` | 26928 | 48 ms |
+| `agy acp --help` | 35196 | 215 ms |
+| `grok acp --help` | 144136 | 43 ms |
+| `codex app-server --help` | 146872 | 51 ms |
+
+The child uses its own C: `target`. Initial C: free space was
+1,315,935,522,816 bytes. This seat reserves 32 GiB against the 150 GiB
+operating floor for a representative cold batch, including the target,
+temporary children and the Cargo cache database. Other seats' separately
+managed reservations are outside this allocation. The prior focused Windows
+batch reached about 3.0 GB of target output. The cold batch measures growth
+before scheduling wider work.
+
+
+### Decision 81 validation
+
+The workbench host now projects screened agent feedback into the live turn,
+retains the vendor's eligible approval text and labels, and records the
+decision stages through the attested recording connection. Retry prepares a
+new preview. A separate Send starts the agent. The Windows fixtures cover
+folder trust, permission, sign-in, usage limits, configuration failure and
+silent exit. The service fixture reopened request and resolution rows with
+the same decision ID under outline capture.
+
+| Check | Observed result |
+| --- | --- |
+| Warnings-denied Clippy | Passed for airkctl, airk-core, airk-ipc, airk-service and airk-mcp with all targets, no default features, locked and offline. Elapsed 2m 47.485s. Report `cargo-timing-20261206T163218092Z-8d0957227dcff5cf.html`. |
+| Native adapters and console | 9 adapter tests passed, 394 skipped. 27 console tests passed, 376 skipped. |
+| Native contracts and service | 12 retained contract tests passed. 12 service recording and browser-route tests passed, 1,104 skipped. |
+| Help and projections | 26 Help tests passed, 182 skipped. Native Help, I2/I3 pilot and contract schema emitters passed. The shared Help manifest SHA-256 is `de168dcdfdc43ae754a6b0dfa9be405cd02355a213f3d140f54de18259121126`. |
+| Browser and editor | 12 Workbench Edge tests passed. The composer also passed its earlier focused run. Admin typecheck and sealed assets passed. The editor compiled with a CSS `@import` warning from its shared Admin stylesheet. |
+| Boundary follow-up | Kept the decision enums with the Core trail owner and the secret check in the recording service. Four focused tests passed on the final Rust sources (I2, I3 and Workbench read schema drift plus recorded decision delivery), 2,000 skipped. The full boundary checker reports four base orphans and base module-cycle findings. The live module-cycle components matched the dispatch base in all 19 library crates. |
+
+Cargo used the child worktree's `target`, with incremental enabled for
+Clippy and disabled for generation and test batches. The exact workspace
+commands, Cargo timing paths, elapsed times, test counts and free-space
+observations are in the private `target/receipts` logs. The observed C:
+free space stayed above the 150 GiB floor. Before cleanup, verified
+`target/debug/incremental` held 507 entries and 1,394,543,146 logical
+bytes. The command policy rejected recursive removal and the subsequent
+checked removal of individual entries. That directory remains in the
+seat's target. The subsequent batches created no incremental output.
+
+The security review includes the I1 decision-reporting payload, the
+versioned trail rows, the credential screen and the owner-bound permission
+choices. Decision 78's Copilot refusal commit `1709fdf5c` and its trail
+versions overlap this work in the ACP startup path, the trail discriminator
+and the generated projections. The combined source needs to retain both
+Copilot codes and the trail schemas for both decisions, then regenerate the
+Help and contract projections before integration qualification.
+
+
+The repository check passed for 5,174 public files, including the identical
+AGENTS and CLAUDE instructions. The settlement audit found 13,323
+human-owned target entries (9,733,728,500 logical bytes), no live seat
+compiler or Edge writer, and zero retained Edge profiles. C: had
+1,346,190,057,472 bytes free at that audit.

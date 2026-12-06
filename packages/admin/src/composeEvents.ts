@@ -12,6 +12,12 @@ const identifies = (cursor: Record<string, unknown>, address: BrowserTurnAddress
 const incarnation = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value) && /[1-9a-f]/.test(value);
 const statuses = ['admitted', 'acknowledged', 'streaming', 'waiting_for_approval', 'terminal', 'uncertain'];
 const stopStatuses = ['not_started', 'running', 'stopping', 'stopped', 'stop_unconfirmed'];
+const failureReasons = ['folder_trust', 'permission', 'sign_in', 'usage_limit', 'configuration', 'agent_error', 'exit_without_diagnostic'];
+
+export function turnSettled(turn?: WorkbenchTurnSnapshot): boolean {
+  return !!turn && (turn.phase === 'terminal' || turn.phase === 'uncertain')
+    && (turn.stop_status === 'stopped' || turn.stop_status === 'not_started');
+}
 
 export function snapshotOf(value: unknown, address: BrowserTurnAddress, expectedOwner?: string): WorkbenchTurnSnapshot | undefined {
   const row = fields(value), receipt = fields(row.receipt);
@@ -20,6 +26,12 @@ export function snapshotOf(value: unknown, address: BrowserTurnAddress, expected
   if(row.recording_address != null) {
     const recording=fields(row.recording_address);
     if(typeof recording.index_id!=='string' || !/^idx_[0-9a-f]{32}$/.test(recording.index_id) || !incarnation(recording.session_id))return undefined;
+  }
+  if (row.agent_failure != null) {
+    const failure = fields(row.agent_failure);
+    if (!failureReasons.some(reason => reason === failure.reason)
+      || typeof failure.message !== 'string' || typeof failure.recovery !== 'string'
+      || (failure.code !== undefined && typeof failure.code !== 'string')) return undefined;
   }
   return value as WorkbenchTurnSnapshot;
 }

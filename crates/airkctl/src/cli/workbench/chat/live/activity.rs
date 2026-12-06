@@ -195,6 +195,27 @@ impl TurnActivity {
                     Termination::Exit { code } => format!("Command exited with code {code}"),
                 },
                 Observation::AgentStatement { .. } => "Agent statement recorded".into(),
+                Observation::AgentDecision(row) => {
+                    use airk_core::workbench_records::AgentDecisionStage;
+                    let label = match &row.decision {
+                        AgentDecisionStage::Prompt { choices, .. } => {
+                            format!(
+                                "Permission requested ({})",
+                                choices
+                                    .iter()
+                                    .map(|choice| choice.label())
+                                    .collect::<Vec<_>>()
+                                    .join(" / ")
+                            )
+                        }
+                        AgentDecisionStage::Resolved { answer, outcome } => match answer {
+                            Some(choice) => format!("{} · {}", choice.label(), readable(outcome)),
+                            None => format!("No answer · {}", readable(outcome)),
+                        },
+                        AgentDecisionStage::Feedback { reason, .. } => reason.to_string(),
+                    };
+                    format!("Agent decision {} · {label}", row.decision_id)
+                }
                 Observation::FileAction { action, source } => {
                     format!("{action:?} · {}", source.source_relative_path)
                 }

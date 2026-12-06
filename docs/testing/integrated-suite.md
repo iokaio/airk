@@ -147,6 +147,7 @@ User decision, 6 December 2026: the Workbench console tests are automated and pa
 | 6A.5 | Sub-agents with "Allow sub-agents" on, for agents that support them. | Sub-agents appear in the console roster. The configured limit holds. Stopping the parent stops them. |
 | 6A.6 | Each agent in the console at 120 and 80 columns, light and dark. | The console renders the conversation, citations and status without clipping. |
 | 6A.7 | The same question in the web Workbench. | The answer, citations and trail are equivalent to the console's. Normalization covers model wording only; the AIRK evidence and tool calls must match. |
+| 6A.8 | In the web Workbench and console fixture suites, start a fake client that offers a named file-edit choice. Refuse the edit, then run a startup fixture with a folder trust instruction. | Both surfaces show the request and eligible options. The agent receives the chosen response. The trail links the request, refusal and relay outcome. The startup fixture shows its reason, screened diagnostic and terminal recovery step. Retry previews a fresh turn. Send still requires confirmation. |
 
 ## 7. VS Code extension
 

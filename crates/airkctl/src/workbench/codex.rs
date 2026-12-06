@@ -182,7 +182,12 @@ pub(super) enum Update {
     Text(String),
     Permission(Permission),
     PermissionCleared(String),
-    Finished(super::protocol::Terminal),
+    Finished(
+        super::protocol::Terminal,
+        Option<super::agent_feedback::Diagnostic>,
+    ),
+    Failure(super::agent_feedback::Diagnostic),
+    Diagnostic(super::agent_feedback::Diagnostic),
     Refused(super::claims::Refusal),
     Lost,
 }
@@ -242,7 +247,10 @@ impl Session {
             return Update::Ignore;
         }
         let result = &frame["result"];
-        if frame.get("error").is_some() || !result.is_object() {
+        if frame.get("error").is_some() {
+            return super::agent_feedback::rpc_error(frame).map_or(Update::Lost, Update::Failure);
+        }
+        if !result.is_object() {
             return Update::Lost;
         }
         match self.stage {
@@ -306,6 +314,14 @@ impl Session {
     }
 
     fn notification(&mut self, method: &str, params: &Value) -> Update {
+        if method == "configWarning" {
+            return params["summary"].as_str()
+                .and_then(|message| super::agent_feedback::Diagnostic::read(
+                    message,
+                    Some(airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailureReason::Configuration),
+                ))
+                .map_or(Update::Ignore, Update::Diagnostic);
+        }
         if self.stage != Stage::Turn || self.thread.as_deref() != checked_id(&params["threadId"]) {
             return Update::Ignore;
         }
@@ -373,7 +389,10 @@ impl Session {
                     Some("interrupted") => Terminal::Cancelled,
                     _ => return Update::Lost,
                 };
-                Update::Finished(terminal)
+                let diagnostic = params["turn"]["error"]["message"]
+                    .as_str()
+                    .and_then(|message| super::agent_feedback::Diagnostic::read(message, None));
+                Update::Finished(terminal, diagnostic)
             }
             _ => Update::Ignore,
         }
@@ -418,6 +437,18 @@ impl Session {
             path,
             action,
             edit,
+            reason: params["reason"]
+                .as_str()
+                .map(|text| super::agent_feedback::display(text, 512))
+                .filter(|text| !text.trim().is_empty()),
+            allow_offered: params["availableDecisions"].is_null()
+                || params["availableDecisions"]
+                    .as_array()
+                    .is_some_and(|choices| choices.iter().any(|choice| choice == "accept")),
+            decline_offered: params["availableDecisions"].is_null()
+                || params["availableDecisions"]
+                    .as_array()
+                    .is_some_and(|choices| choices.iter().any(|choice| choice == "decline")),
         })
     }
 }
@@ -444,6 +475,9 @@ pub(super) struct Permission {
     pub path: Option<String>,
     pub action: &'static str,
     pub edit: bool,
+    pub reason: Option<String>,
+    pub allow_offered: bool,
+    pub decline_offered: bool,
 }
 
 impl Permission {

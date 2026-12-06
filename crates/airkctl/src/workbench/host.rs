@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    acp,
+    acp, agent_feedback,
     claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
     codex, evidence_mcp,
@@ -34,8 +34,10 @@ use airk_core::{
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
     identity::Incarnation,
     scoped_reads::SelectionOwnerKind,
+    service_events::workbench_lifecycle::WorkbenchAgentFailureReason as FailureReason,
     workbench::ConversationScope,
     workbench_packet::{MAX_TURN_REQUEST_JSON_BYTES, TurnRequest},
+    workbench_records::{AgentDecision, AgentDecisionStage},
 };
 use airk_ipc::frame::{read_frame_limited, write_frame_limited};
 use airk_ipc::workbench_recording::Code as RecordingRefusal;
@@ -65,6 +67,7 @@ const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
 const ACK_LIMIT: Duration = Duration::from_secs(15);
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
+const DIAGNOSTIC_DRAIN_LIMIT: Duration = Duration::from_millis(250);
 
 /// The native owner supplies the confirmed preview, live 1A observation and
 /// admitted origins independently of the Send frame.
@@ -1469,6 +1472,7 @@ struct PendingAnswer {
     permission: Incarnation,
     vendor_id: String,
     request_id: Incarnation,
+    choice: &'static str,
 }
 
 struct Turn {
@@ -1490,6 +1494,8 @@ struct Turn {
     acp: Option<acp::Session>,
     codex: Option<codex::Session>,
     codex_stdout_closed: bool,
+    stdout_closed: Option<Instant>,
+    diagnostic: Option<agent_feedback::Diagnostic>,
     startup_refusal: Option<Refusal>,
     interrupt_deadline: Option<Instant>,
     cwd: PathBuf,
@@ -1545,6 +1551,7 @@ impl Turn {
             waiting_for_replay: false,
             input,
             snapshot: TurnSnapshot {
+                agent_failure: None,
                 receipt,
                 phase: Phase::Admitted,
                 vendor_session_id: None,
@@ -1560,6 +1567,8 @@ impl Turn {
                 .map(|client| acp::Session::for_launch(client, prepared.launch.require_account)),
             codex,
             codex_stdout_closed: false,
+            stdout_closed: None,
+            diagnostic: None,
             startup_refusal: None,
             interrupt_deadline: None,
             prepared: Some(prepared.launch),
@@ -1623,7 +1632,10 @@ impl Turn {
         } else {
             0
         };
-        if is_status_read && let Some(code) = self.startup_refusal {
+        if is_status_read
+            && self.snapshot.agent_failure.is_none()
+            && let Some(code) = self.startup_refusal
+        {
             return Err(code);
         }
         let gap = self.sequence > after
@@ -1649,6 +1661,11 @@ impl Turn {
             return;
         };
         self.sequence = sequence;
+        if let Ok(Some(recorded)) = &mut self.recorded
+            && let Some(decision) = recording::permission_decision(&event)
+        {
+            recorded.decision(decision);
+        }
         event["cursor"] = json!(self.cursor());
         let size = event.to_string().len();
         while self.events.len() >= MAX_BUFFERED_EVENTS
@@ -1841,20 +1858,20 @@ impl Turn {
                             let pending = self.answer.take().expect("matched pending answer");
                             self.snapshot.phase = Phase::Streaming;
                             self.changed();
-                            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"answered"}));
+                            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"answered","choice_id":pending.choice}));
                             outcomes.push(reply(pending.request_id, json!({
                                 "status":"permission_relayed","permission_id":pending.permission,
                             })));
                         }
                     }
-                    Event::Closed if self.help.is_some() && !self.fenced => {
+                    Event::StdoutClosed if self.help.is_some() && !self.fenced => {
                         self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
                     }
-                    Event::Closed if self.codex_starting() => self.codex_stdout_closed = true,
-                    Event::Closed if self.acp.is_some() && !self.fenced => {
-                        self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes);
-                    }
-                    Event::Closed => self.lost(now, outcomes),
+                    Event::Diagnostic(diagnostic) => self.remember_diagnostic(diagnostic),
+                    Event::StdoutClosed if self.codex_starting() => self.codex_stdout_closed = true,
+                    Event::StdoutClosed => self.stdout_closed = Some(now + DIAGNOSTIC_DRAIN_LIMIT),
+                    Event::WriterClosed if self.stdout_closed.is_some() => {}
+                    Event::WriterClosed => self.lost(now, outcomes),
                 }
                 if self.drain_deadline.is_some() {
                     break;
@@ -1883,6 +1900,16 @@ impl Turn {
                     "workbench_codex_startup_unavailable"
                 };
                 self.refuse_startup(code, now, outcomes);
+            } else if self.drain_deadline.is_none()
+                && self.stdout_closed.is_some_and(|deadline| {
+                    now >= deadline || self.link.as_ref().is_none_or(Link::diagnostics_closed)
+                })
+            {
+                if self.help.is_some() && !self.fenced {
+                    self.refuse_startup(help_chat::UNAVAILABLE, now, outcomes);
+                } else {
+                    self.lost(now, outcomes);
+                }
             } else if self.drain_deadline.is_none()
                 && self.help.is_some()
                 && !self.fenced
@@ -1982,6 +2009,17 @@ impl Turn {
                     || response["response"]["current_permission_mode"].as_str()
                         != Some(expected_mode)
                 {
+                    let message = response["error"]
+                        .as_str()
+                        .unwrap_or("The agent did not confirm its requested permission mode.");
+                    if let Some(issue) = agent_feedback::Diagnostic::read(
+                        message,
+                        response["error"]
+                            .is_null()
+                            .then_some(FailureReason::Configuration),
+                    ) {
+                        self.remember_diagnostic(issue);
+                    }
                     self.lost(now, outcomes);
                     return;
                 }
@@ -2041,6 +2079,15 @@ impl Turn {
                     return;
                 };
                 self.acknowledge();
+                if error
+                    && let Some(issue) = frame["errors"]
+                        .as_array()
+                        .and_then(|errors| errors.iter().rev().find_map(Value::as_str))
+                        .or_else(|| frame["result"].as_str())
+                        .and_then(|message| agent_feedback::Diagnostic::read(message, None))
+                {
+                    self.remember_diagnostic(issue);
+                }
                 self.complete(error, now, outcomes);
             }
             _ => {}
@@ -2177,16 +2224,19 @@ impl Turn {
             acp::Update::Permission(permission) if self.fenced => {
                 let vendor_id = permission.rpc_id.to_string();
                 let path = permission.path.clone();
-                let action = if permission.edit {
-                    "Edit"
-                } else {
-                    "Other tool"
-                };
-                let allow = permission.approve_once.is_some() && permission.edit;
+                let action = permission.title.clone().unwrap_or_else(|| {
+                    if permission.edit {
+                        "Edit"
+                    } else {
+                        "Other tool"
+                    }
+                    .into()
+                });
+                let allow = permission.label(true).is_some() && permission.edit;
                 self.present_permission(
                     vendor_id,
                     path,
-                    action,
+                    &action,
                     allow,
                     PermissionReply::Acp(permission),
                     now,
@@ -2198,11 +2248,22 @@ impl Turn {
                 self.refuse_startup(super::auth::NOT_SIGNED_IN, now, outcomes);
             }
             acp::Update::CopilotRefused(refusal) if !self.fenced => {
-                let message = refusal.message(&self.cwd);
-                self.refuse_startup_with_message(refusal.code(), &message, now, outcomes);
+                let failure = refusal.feedback(frame, &self.cwd);
+                let recovery = failure.recovery.clone();
+                self.record_failure(failure);
+                self.refuse_startup_with_message(refusal.code(), &recovery, now, outcomes);
             }
             acp::Update::Lost if !self.fenced => {
                 self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes);
+            }
+            acp::Update::Failure(issue, prompt_replied) => {
+                self.remember_diagnostic(issue);
+                if prompt_replied && self.fenced {
+                    self.acknowledge();
+                    self.complete(true, now, outcomes);
+                } else {
+                    self.lost(now, outcomes);
+                }
             }
             acp::Update::Finished { failed } if self.fenced => {
                 self.acknowledge();
@@ -2228,6 +2289,9 @@ impl Turn {
                 return;
             }
             children.stop_all(now, false, outcomes);
+        }
+        if failed {
+            self.publish_failure();
         }
         self.snapshot.phase = Phase::Terminal;
         self.snapshot.terminal_kind = Some(if failed {
@@ -2298,6 +2362,23 @@ impl Turn {
         outcomes: &mut Vec<Value>,
     ) {
         self.startup_refusal = Some(code);
+        if self.help.is_none() && self.snapshot.agent_failure.is_none() {
+            let reason = match code {
+                super::auth::NOT_SIGNED_IN | super::auth::AUTH_UNAVAILABLE => FailureReason::SignIn,
+                codex::IMPORT_TIMEOUT => FailureReason::Configuration,
+                _ => FailureReason::AgentError,
+            };
+            if self.diagnostic.is_none() {
+                self.diagnostic = agent_feedback::Diagnostic::read(
+                    crate::workbench::owner_refusal_message(code),
+                    Some(reason),
+                );
+            }
+            self.publish_failure();
+            if let Some(failure) = &mut self.snapshot.agent_failure {
+                failure.code = Some(code.into());
+            }
+        }
         self.snapshot.phase = Phase::Terminal;
         self.snapshot.terminal_kind = Some(Terminal::Refused);
         self.event(json!({"kind":"output","text":format!("{message}\n")}));
@@ -2311,7 +2392,7 @@ impl Turn {
             &self.cwd,
         );
         if self.interrupt_deadline.is_some()
-            && !matches!(update, codex::Update::Finished(_) | codex::Update::Lost)
+            && !matches!(update, codex::Update::Finished(..) | codex::Update::Lost)
         {
             return;
         }
@@ -2356,8 +2437,12 @@ impl Turn {
                 self.present_permission(
                     permission.id.to_string(),
                     path,
-                    permission.action,
-                    permission.edit,
+                    permission
+                        .reason
+                        .clone()
+                        .as_deref()
+                        .unwrap_or(permission.action),
+                    permission.edit && permission.allow_offered,
                     PermissionReply::Codex(permission),
                     now,
                     outcomes,
@@ -2375,10 +2460,21 @@ impl Turn {
                     self.event(json!({"kind":"permission_resolved","permission_id":expired.id,"resolution":"expired"}));
                 }
             }
-            codex::Update::Finished(terminal) if self.fenced && self.acknowledged => {
+            codex::Update::Finished(terminal, diagnostic) if self.fenced && self.acknowledged => {
+                if matches!(terminal, Terminal::Failed) {
+                    if let Some(issue) = diagnostic {
+                        self.remember_diagnostic(issue);
+                    }
+                    self.publish_failure();
+                }
                 self.snapshot.phase = Phase::Terminal;
                 self.snapshot.terminal_kind = Some(terminal);
                 self.begin_drain(now, outcomes);
+            }
+            codex::Update::Diagnostic(issue) => self.remember_diagnostic(issue),
+            codex::Update::Failure(issue) => {
+                self.remember_diagnostic(issue);
+                self.lost(now, outcomes);
             }
             codex::Update::Refused(code) if !self.fenced => {
                 self.refuse_startup(code, now, outcomes)
@@ -2458,9 +2554,29 @@ impl Turn {
             .as_deref()
             .and_then(|value| outside_root(Path::new(value), &self.cwd));
         let can_allow = outside == Some(false) && offers_allow;
-        let mut options = vec![json!({"choice_id":"deny","label":"Deny"})];
+        let deny = match &reply {
+            PermissionReply::Acp(permission) => {
+                Some(permission.label(false).unwrap_or("Cancel request"))
+            }
+            PermissionReply::Codex(permission) => permission.decline_offered.then_some("Deny"),
+            PermissionReply::Claude(_) => Some("Deny"),
+        };
+        let mut options: Vec<_> = deny
+            .into_iter()
+            .map(|label| json!({"choice_id":"deny","label":label}))
+            .collect();
         if can_allow {
-            options.push(json!({"choice_id":"allow","label":"Allow once"}));
+            let label = match &reply {
+                PermissionReply::Acp(permission) => permission.label(true).unwrap_or("Allow once"),
+                _ => "Allow once",
+            };
+            options.push(json!({"choice_id":"allow","label":label}));
+        }
+        if options.is_empty() {
+            self.diagnostic =
+                agent_feedback::Diagnostic::read(action, Some(FailureReason::Permission));
+            self.lost(now, outcomes);
+            return;
         }
         self.approval = Some(Approval {
             id,
@@ -2510,7 +2626,9 @@ impl Turn {
             .filter(|value| value.id == permission)
             .ok_or("workbench_permission_stale")?;
         let allow = match choice {
-            "deny" => false,
+            "deny" if !matches!(&current.reply, PermissionReply::Codex(permission) if !permission.decline_offered) => {
+                false
+            }
             "allow"
                 if current.can_allow
                     && current
@@ -2524,6 +2642,7 @@ impl Turn {
             _ => return Err("workbench_permission_choice_refused"),
         };
         let current = self.approval.take().ok_or("workbench_permission_stale")?;
+        let choice = if allow { "allow" } else { "deny" };
         let answer = match &current.reply {
             PermissionReply::Claude(input) => {
                 claude::permission_reply(&current.vendor_id, input, allow)
@@ -2536,7 +2655,7 @@ impl Turn {
             .as_ref()
             .is_some_and(|link| link.enqueue(answer, Some(current.vendor_id.clone())))
         {
-            self.event(json!({"kind":"permission_resolved","permission_id":permission,"resolution":"unresolved"}));
+            self.event(json!({"kind":"permission_resolved","permission_id":permission,"resolution":"unresolved","choice_id":choice}));
             self.lost(now, outcomes);
             return Err("workbench_permission_relay_unavailable");
         }
@@ -2544,8 +2663,46 @@ impl Turn {
             permission,
             vendor_id: current.vendor_id,
             request_id,
+            choice,
         });
         Ok(())
+    }
+
+    fn remember_diagnostic(&mut self, next: agent_feedback::Diagnostic) {
+        if next.actionable() || self.diagnostic.as_ref().is_none_or(|old| !old.actionable()) {
+            self.diagnostic = Some(next);
+        }
+    }
+
+    fn publish_failure(&mut self) {
+        if self.snapshot.agent_failure.is_some() {
+            return;
+        }
+        let observed = self.link.as_ref().and_then(Link::take_diagnostic);
+        let diagnostic = match (self.diagnostic.take(), observed) {
+            (Some(message), Some(terminal)) if !message.actionable() && terminal.actionable() => {
+                terminal
+            }
+            (Some(message), _) | (None, Some(message)) => message,
+            (None, None) => agent_feedback::without_diagnostic(),
+        };
+        let failure = diagnostic.feedback(&self.input.adapter_id, &self.cwd);
+        self.record_failure(failure);
+    }
+
+    fn record_failure(&mut self, failure: airk_core::service_events::workbench_lifecycle::WorkbenchAgentFailure) {
+        if let Ok(Some(recorded)) = &mut self.recorded
+            && let Ok(decision_id) = self.snapshot.receipt.process_owner_id.try_into()
+        {
+            recorded.decision(AgentDecision {
+                decision_id,
+                decision: AgentDecisionStage::Feedback {
+                    reason: failure.reason,
+                    message: Some(failure.message.clone()),
+                },
+            });
+        }
+        self.snapshot.agent_failure = Some(failure);
     }
 
     fn lost(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
@@ -2553,6 +2710,7 @@ impl Turn {
             children.stop_all(now, true, outcomes);
         }
         if self.snapshot.phase != Phase::Terminal && self.snapshot.phase != Phase::Uncertain {
+            self.publish_failure();
             if self.fenced {
                 self.snapshot.phase = Phase::Uncertain;
                 self.snapshot.uncertain_reason = Some(if self.acknowledged {
@@ -2626,7 +2784,7 @@ impl Turn {
 
     fn retire_permissions(&mut self, outcomes: &mut Vec<Value>) {
         if let Some(pending) = self.answer.take() {
-            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"unresolved"}));
+            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"unresolved","choice_id":pending.choice}));
             outcomes.push(reply(
                 pending.request_id,
                 refusal("workbench_permission_relay_unavailable"),

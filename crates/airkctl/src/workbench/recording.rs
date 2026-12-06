@@ -9,7 +9,7 @@ use crate::contract::workbench_admission::WorkbenchAdmissionClaim;
 use airk_core::{
     agent_assist::settings::WorkbenchChildPolicy,
     identity::{Incarnation, Sha256Digest},
-    workbench_records::{Client, WorkbenchId},
+    workbench_records::{AgentDecision, AgentDecisionStage, Client, WorkbenchId},
 };
 use airk_ipc::workbench_recording::{
     self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
@@ -161,6 +161,35 @@ pub(super) struct RecordedTurn {
     pub child_policy: Option<WorkbenchChildPolicy>,
 }
 
+pub(super) fn permission_decision(event: &serde_json::Value) -> Option<AgentDecision> {
+    let decision_id = serde_json::from_value(event["permission_id"].clone()).ok()?;
+    let decision = match event["kind"].as_str()? {
+        "permission_request" => {
+            let options = event["options"].as_array()?;
+            AgentDecisionStage::Prompt {
+                text: event["action"].as_str().map(str::to_owned),
+                choices: options
+                    .iter()
+                    .map(|option| serde_json::from_value(option["choice_id"].clone()).ok())
+                    .collect::<Option<Vec<_>>>()?,
+                labels: options
+                    .iter()
+                    .map(|option| option["label"].as_str().map(str::to_owned))
+                    .collect(),
+            }
+        }
+        "permission_resolved" => AgentDecisionStage::Resolved {
+            answer: serde_json::from_value(event["choice_id"].clone()).ok()?,
+            outcome: serde_json::from_value(event["resolution"].clone()).ok()?,
+        },
+        _ => return None,
+    };
+    Some(AgentDecision {
+        decision_id,
+        decision,
+    })
+}
+
 impl RecordedTurn {
     pub fn process_launched(&mut self) {
         if let Some(activity) = &mut self.activity {
@@ -171,6 +200,12 @@ impl RecordedTurn {
     pub fn client_output(&mut self, text: &str) {
         if let Some(activity) = &mut self.activity {
             activity.output(text);
+        }
+    }
+
+    pub fn decision(&mut self, decision: airk_core::workbench_records::AgentDecision) {
+        if let Some(activity) = &mut self.activity {
+            activity.decision(decision);
         }
     }
 

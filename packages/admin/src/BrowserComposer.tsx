@@ -2,7 +2,7 @@
 import { contextScoringLines } from '../../vscode/src/scoringPresentation';
 import type { JSX } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning } from '../../contracts-gen/i3';
+import type { BrowserPreview, BrowserTurnAddress, EditMode, HistoryDraft, PermissionChange, PermissionLevel, PermissionReview, Omission, VisibleSkill, WorkbenchSnapshotWarning, WorkbenchTurnSnapshot } from '../../contracts-gen/i3';
 import { browserId, evidenceText, textBytes, type ContextItem } from '../../ui/src/workbench/composeDraft';
 import type { KnownSpace } from './recordBrowser';
 import { activityInstructions, baseInstruction, visibleInstruction } from '../../ui/src/workbench/instructions';
@@ -16,7 +16,7 @@ import { agentDisplayName, conversationRoots } from '../../ui/src/workbench/role
 import type { WriteAccess } from '../../ui/src/workbench/search';
 import type { WorkbenchTab } from '../../ui/src/workbench/shell';
 import { composerApi, type ComposerClient } from './composerApi';
-import { appendEvent, emptyTranscript, streamTurn, WorkbenchStreamGap } from './composeEvents';
+import { appendEvent, emptyTranscript, streamTurn, turnSettled, WorkbenchStreamGap } from './composeEvents';
 import { composerIndexes, projectSelection } from './projectSpace';
 import { snapshotNotice, snapshotWarningText } from '../../ui/src/workbench/disposition';
 
@@ -170,7 +170,8 @@ export function BrowserComposer(props: {
   const api = useMemo(() => composerApi(project.id, callProject), [project.id]);
   const client = helper?.clients.find(candidate => candidate.id === clientId);
   const phase = transcript.turn?.phase;
-  const inFlight = Boolean(address && phase !== 'terminal');
+  const failure = transcript.turn?.agent_failure;
+  const inFlight = Boolean(address && (failure ? !turnSettled(transcript.turn) : phase !== 'terminal'));
   const keptHistory = helpChat ? [] : history.filter(row=>row.choice==='keep');
   const historyBytes = keptHistory.reduce((size,row)=>size+textBytes(row.entry.text),0);
   const ready = Boolean(historyBytes <= 16_384 && prompt.trim() && textBytes(prompt) <= 8192 && client && (helpChat || client.modes.includes(effectiveEdit)) && folders.includes(folder));
@@ -292,13 +293,16 @@ export function BrowserComposer(props: {
         return { ...next, turn: result.turn, gap: next.gap || result.gap,
           permissions: result.turn.phase === 'terminal' ? [] : next.permissions };
       });
-      if (result.turn.phase === 'terminal' || result.turn.phase === 'uncertain') return;
+      const shouldContinue = (turn: WorkbenchTurnSnapshot) => turn.agent_failure
+        ? !turnSettled(turn) && turn.stop_status !== 'stop_unconfirmed'
+        : turn.phase !== 'terminal' && turn.phase !== 'uncertain';
+      if (!shouldContinue(result.turn)) return;
       await streamTurn(project.id, address, result.turn.receipt.owner_id, stop.signal, event => {
         setTranscript(previous => appendEvent(previous, event));
-        return event.kind !== 'turn' || event.turn.phase !== 'terminal';
+        return event.kind !== 'turn' || shouldContinue(event.turn);
       }, turn => {
         setTranscript(previous => ({ ...previous, turn, permissions: turn.phase === 'terminal' ? [] : previous.permissions }));
-        return turn.phase !== 'terminal';
+        return shouldContinue(turn);
       });
     })().catch(error => {
       if (stop.signal.aborted) return;
@@ -485,6 +489,15 @@ export function BrowserComposer(props: {
       <h2 class={tab==='Conversation'?'wk-sr':''}>Current turn</h2>
       <p role="status">{transcript.turn ? turnState(transcript.turn) : historyScope.current !== selectedScope ? 'Turn started in a previous scope. Stop is available.' : 'Checking turn status…'}</p>
       {hint ? <p role="status">{hint}</p> : null}
+      {failure && historyScope.current === selectedScope ? <section aria-label="Agent feedback">
+        <h3>{{folder_trust:'Folder trust',permission:'Permission',sign_in:'Sign-in or account',
+          usage_limit:'Usage limit',configuration:'Configuration',agent_error:'Agent error',
+          exit_without_diagnostic:'Agent stopped without a diagnostic'}[failure.reason]}</h3>
+        <p>{failure.message}</p>
+        <p>{failure.recovery}</p>
+        {phase === 'uncertain' ? <p>The previous turn may have run. Check its activity before approving another Send.</p> : null}
+        <button type="button" disabled={busy || !ready || inFlight} onClick={prepare}>Retry</button>
+      </section> : null}
       {transcript.gap ? <p role="status">Some earlier reply output is unavailable.</p> : null}
       {historyScope.current === selectedScope && workbench.ConversationMessage('assistant',transcript.text,sentAgent.current)}
       {showActivity ? <TurnActivity key={JSON.stringify([selectedScope,address.owner_generation,address.conversation_id,address.click_id,observe,phase])}

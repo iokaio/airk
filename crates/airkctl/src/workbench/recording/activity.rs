@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Three ordered private observations at most for one attested parent process.
+//! Ordered observations on the attested parent process route.
 use super::{Code, Command, Recorder, sync, wire};
-use airk_core::workbench_records::Capture;
+use airk_core::workbench_records::{AgentDecision, Capture};
+use std::collections::VecDeque;
 use wire::{HostActivity, HostActivityBinding, TimedHostActivity};
 
 pub(super) struct ProcessActivity {
     binding: HostActivityBinding,
-    launch: Option<TimedHostActivity>,
+    pending: VecDeque<TimedHostActivity>,
     output: Option<TimedHostActivity>,
     exit: Option<TimedHostActivity>,
     acknowledgement: Option<sync::Receiver<Result<Option<Capture>, Code>>>,
@@ -28,7 +29,7 @@ impl ProcessActivity {
     pub(super) fn new(binding: HostActivityBinding) -> Self {
         Self {
             binding,
-            launch: None,
+            pending: VecDeque::new(),
             output: None,
             exit: None,
             acknowledgement: None,
@@ -38,7 +39,14 @@ impl ProcessActivity {
     }
 
     pub(super) fn launched(&mut self) {
-        self.launch = Some(timed(HostActivity::Launch));
+        self.pending.push_back(timed(HostActivity::Launch));
+    }
+
+    pub(super) fn decision(&mut self, decision: AgentDecision) {
+        if !self.disabled {
+            self.pending
+                .push_back(timed(HostActivity::AgentDecision(decision)));
+        }
     }
 
     pub(super) fn output(&mut self, text: &str) {
@@ -86,32 +94,32 @@ impl ProcessActivity {
             self.acknowledgement = None;
         }
         if self.disabled {
+            self.pending.clear();
             self.output = None;
             return true;
         }
-        let slot = if self.launch.is_some() {
-            &mut self.launch
-        } else if finished && self.output.is_some() {
+        if finished && let Some(mut output) = self.output.take() {
             if self.capture != Some(Capture::FullText)
-                && let Some(TimedHostActivity {
+                && let TimedHostActivity {
                     activity:
                         HostActivity::ClientOutput {
                             statement,
                             truncated,
                         },
                     ..
-                }) = &mut self.output
+                } = &mut output
             {
                 *statement = None;
                 *truncated = false;
             }
-            &mut self.output
-        } else if finished && self.exit.is_some() {
-            &mut self.exit
-        } else {
+            self.pending.push_back(output);
+        }
+        if finished && let Some(exit) = self.exit.take() {
+            self.pending.push_back(exit);
+        }
+        let Some(observation) = self.pending.pop_front() else {
             return true;
         };
-        let observation = slot.take().expect("selected pending observation");
         let (send, receive) = sync::sync_channel(1);
         match recorder
             .0
@@ -122,7 +130,7 @@ impl ProcessActivity {
                 _,
                 observation,
                 _,
-            ))) => *slot = Some(observation),
+            ))) => self.pending.push_front(observation),
             Err(_) => self.disabled = true,
         }
         false

@@ -528,6 +528,89 @@ fn host_activity_checks_process_capture_and_recording_at_write_time() -> Result<
     Ok(())
 }
 
+#[test]
+fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result<()> {
+    use crate::workbench_records::ClassPolicy;
+    use airk_core::{
+        service_events::workbench_lifecycle::WorkbenchPermissionResolution,
+        workbench_records::{
+            AgentDecision, AgentDecisionChoice, AgentDecisionStage, Capture, RecordClass,
+        },
+    };
+    use airk_ipc::workbench_recording::{HostActivity, TimedHostActivity};
+
+    let scratch = airk_ipc::test_support::PrivateTempDir::new()?;
+    let bound = binding(scratch.path().canonicalize()?);
+    let registry = Registry::new(bound.service_instance, scratch.path())?;
+    registry.repo.set_policy(
+        RecordClass::Activity,
+        ClassPolicy {
+            enabled: true,
+            capture: Some(Capture::Outline),
+            ..ClassPolicy::default_for(RecordClass::Activity)
+        },
+    )?;
+    let handle = registry.register_fixture(bound.clone(), || true)?;
+    let decision_id = id(75);
+    for stage in [
+        AgentDecisionStage::Prompt {
+            text: Some("May I update the fixture?".into()),
+            choices: vec![AgentDecisionChoice::Deny, AgentDecisionChoice::Allow],
+            labels: Some(vec!["Keep the file".into(), "Approve this change".into()]),
+        },
+        AgentDecisionStage::Resolved {
+            answer: Some(AgentDecisionChoice::Deny),
+            outcome: WorkbenchPermissionResolution::Answered,
+        },
+    ] {
+        let observation = TimedHostActivity {
+            observed_at_ms: 1,
+            activity: HostActivity::AgentDecision(AgentDecision {
+                decision_id,
+                decision: stage,
+            }),
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                registry.append_process_activity(
+                    handle,
+                    bound.process_owner,
+                    observation.clone()
+                )?,
+                Some(Capture::Outline)
+            );
+        }
+    }
+    registry.close(handle)?;
+    let scope = RecordScope::new(bound.index, bound.roots.iter().copied());
+    let rows = registry.repo.read_snapshot(|snapshot| {
+        let mut rows = Vec::new();
+        let head = snapshot.sequence_head(&scope, handle.session())?.unwrap();
+        snapshot.scan_trail(&scope, handle.session(), 0, head, |row| {
+            rows.push(serde_json::to_value(row)?);
+            Ok(true)
+        })?;
+        Ok(rows)
+    })?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["schema"], "airk.workbench.trail-event/5");
+    assert_eq!(
+        rows[0]["event"],
+        serde_json::json!({
+            "kind":"agent_decision","decision_id":decision_id,
+            "decision":{"stage":"prompt","text":null,"choices":["deny","allow"],"labels":null},
+        })
+    );
+    assert_eq!(
+        rows[1]["event"],
+        serde_json::json!({
+            "kind":"agent_decision","decision_id":decision_id,
+            "decision":{"stage":"resolved","answer":"deny","outcome":"answered"},
+        })
+    );
+    Ok(())
+}
+
 fn scope_observation(binding: &TurnBinding, located: bool) -> HostObservation {
     use airk_core::workbench_records::{Action, SourceLocator};
     let publication = RevisionToken {

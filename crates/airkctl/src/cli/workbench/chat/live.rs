@@ -87,6 +87,7 @@ const COMMANDS: &str = concat!(
     "/evidence pin|unpin|remove|restore|forget <id>\n",
     "/evidence trim <id> <start> <end>  Trim by UTF-8 byte offsets\n",
     "/preview             Review the exact outgoing packet\n",
+    "/retry               Prepare a fresh preview after agent feedback\n",
     "/send                Request a fresh Send confirmation\n",
     "/permission          Inspect pending requests and offered choices\n",
     "/permission <id> <choice>  Relay the selected answer\n",
@@ -804,8 +805,8 @@ impl Chat {
                             next = match command.split_whitespace().next() {
                                 Some("/send") => "Confirm Send",
                                 Some(
-                                    "/preview" | "/draft" | "/context" | "/history" | "/skill"
-                                    | "/help-chat",
+                                    "/preview" | "/retry" | "/draft" | "/context" | "/history"
+                                    | "/skill" | "/help-chat",
                                 ) => "Outgoing preview",
                                 Some("/clients") => "Clients",
                                 Some("/evidence") if command.trim() == "/evidence" => {
@@ -963,7 +964,7 @@ impl Chat {
         }
         let (verb, arg) = line.split_once(' ').unwrap_or((&line, ""));
         match verb {
-            "/preview" if arg.is_empty() => self.prepare(cx),
+            "/preview" | "/retry" if arg.is_empty() => self.prepare(cx),
             "/send" if self.review.is_some() && self.active.is_none() => {
                 let challenge = id()?;
                 console_write(writeln!(
@@ -2287,6 +2288,24 @@ fn render_turn_status(cx: &mut Context, turn: &WorkbenchTurnSnapshot) -> Result<
         WorkbenchStopStatus::StopUnconfirmed => "process cleanup unconfirmed",
     };
     console_write(writeln!(cx.io.stderr, "\n{phase} · {settlement}."))?;
+    if let Some(failure) = &turn.agent_failure {
+        console_write(writeln!(
+            cx.io.stderr,
+            "{}\n{}\n{}",
+            failure.reason,
+            safe(&failure.message, false),
+            safe(&failure.recovery, false),
+        ))?;
+        if matches!(
+            turn.stop_status,
+            WorkbenchStopStatus::Stopped | WorkbenchStopStatus::NotStarted
+        ) {
+            console_write(writeln!(
+                cx.io.stderr,
+                "Retry: type /retry to review a fresh preview."
+            ))?;
+        }
+    }
     if let Some(address) = &turn.recording_address {
         if address.write_folder_outside_project {
             console_write(writeln!(

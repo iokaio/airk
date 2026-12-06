@@ -65,6 +65,22 @@ has **mode, expires_at_ms**. Mode **days_90** expires 7,776,000,000 ms after
 each class. References carry no copied payload and grant no retention
 extension. The byte limits are 64 KiB per event and 1 MiB per record.
 
+## Agent decision trail rows
+
+Decision 81 adds schema `airk.workbench.trail-event/5` for an observed
+`agent_decision` from the registered Workbench host. The event holds
+`decision_id` and `decision`. Its stages are `prompt` with the offered
+bounded choices, `resolved` with the nullable answer and the relay outcome,
+and `feedback` with a typed agent failure reason. Prompt and resolution use
+the same decision ID. A recorded answer establishes what the human chose.
+An answered resolution establishes delivery to the CLI's input, while an
+unresolved resolution leaves delivery unknown.
+
+Outline retains the stages and choices. Full text can also retain screened
+prompt text, option labels and vendor diagnostics. Known paths, secrets and
+text from an outside working folder are withheld by the recording owner.
+The normal trail retention and scope rules apply.
+
 ## Trail event · airk.workbench.trail-event/1
 
 | Field | Meaning |
@@ -109,8 +125,9 @@ The service refuses the append before allocation or hashing. Outline
 payloads therefore carry null in those fields. Full text is an explicit setting that
 permits those fields after admission and existing secret handling. A known
 out-of-root path is omitted from both captures, including free text, and
-represented as a counted gap. Private conversation text, permission answers
-and vendor transcripts are outside the public trail surface. Missing client
+represented as a counted gap. Conversation text and vendor transcripts
+remain private. The decision 81 rows carry the selected presentation choice
+and relay outcome for the admitted activity scope. Missing client
 coverage is recorded with a gap. In particular, Phase 0 established no
 Codex turn result in that launch context, partial tool coverage from several
 streams, and a Claude permission request and denial. None of those observations

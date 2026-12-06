@@ -216,8 +216,8 @@ pub struct TimedHostActivity {
     pub activity: HostActivity,
 }
 
-/// Each registered parent process has at most one of each fact. The native
-/// output fact covers only parsed assistant text received from that process.
+/// Observations from an attested Workbench parent process. The output fact
+/// covers parsed assistant text. Each decision stage is a separate observation.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostActivity {
@@ -226,6 +226,7 @@ pub enum HostActivity {
         statement: Option<String>,
         truncated: bool,
     },
+    AgentDecision(airk_core::workbench_records::AgentDecision),
     Exit {
         termination: airk_core::agent_assist::receipt::Termination,
     },

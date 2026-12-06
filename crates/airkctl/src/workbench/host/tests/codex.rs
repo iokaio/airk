@@ -290,7 +290,7 @@ fn workbench_codex_startup_refuses_stuck_import_and_missing_login_before_the_fen
                     "conversation_id":identity(1),"click_id":identity(2),"cursor":null
                 }})
             )
-            .unwrap()["code"],
+            .unwrap()["turn"]["agent_failure"]["code"],
             code
         );
         let replay = turn(&host, 2).read(Some(cursor)).unwrap();

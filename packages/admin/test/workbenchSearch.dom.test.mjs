@@ -1076,14 +1076,17 @@ test('browser composer starts on Send, answers a permission on click and stops i
   const source = await readFile(new URL('../../../fixtures/workbench-v2/workspace/exporter/src/csv.rs', import.meta.url), 'utf8');
   const originalExcerpt = source.split(/\r?\n/).slice(exporterLine - 1, 89).join('\n');
   const calls = [];
-  let prepared, starts = 0, streams = 0, stopped = false, corruptDigest = false;
+  let prepared, starts = 0, streams = 0, stopped = false, corruptDigest = false, agentFailure;
+  let clickId = 'a6'.repeat(16);
   const permissionId = '10'.repeat(16);
   const permissionReply = Promise.withResolvers();
-  const generation = 'a5'.repeat(16), owner = '90'.repeat(16), clickId = 'a6'.repeat(16);
+  const generation = 'a5'.repeat(16), owner = '90'.repeat(16);
   let advertisedGeneration = generation;
   const searchPath = projectBase + '/workbench/search', composePath = projectBase + '/workbench/compose';
   const cursor = sequence => ({ owner_id: owner, click_id: clickId, conversation_id: prepared.conversation_id, sequence });
-  const turn = () => ({ phase: stopped ? 'terminal' : 'streaming', terminal_kind:stopped?'cancelled':null, stop_status: stopped ? 'stopped' : 'running',
+  const turn = () => ({ phase: stopped ? 'terminal' : 'streaming',
+    terminal_kind: agentFailure ? 'failed' : stopped ? 'cancelled' : null, stop_status: stopped ? 'stopped' : 'running',
+    agent_failure: agentFailure,
     receipt: { owner_id: owner, click_id: clickId, conversation_id: prepared.conversation_id } });
   const sentText = 'Fake client reply <img src=x onerror="window.composeInjection=true">';
   const server = createServer(async (req, res) => {
@@ -1363,6 +1366,20 @@ test('browser composer starts on Send, answers a permission on click and stops i
     assert.match(await browser.evaluate('document.querySelector(".wk-history-count").innerText'),/2 messages/);
     assert.equal(await browser.evaluate(button('Send')+'.disabled'),false);
   }
+  agentFailure = { reason: 'folder_trust', message: 'Confirm folder trust <img src=x onerror="window.composeInjection=true">',
+    recovery: 'Run copilot in C:/Fixture/Project and review its folder trust choice.' };
+  await press('Check turn status');
+  const feedback = 'document.querySelector(\'[aria-label="Agent feedback"]\')';
+  await browser.observed(feedback + ' && !' + button('Retry') + '.disabled');
+  assert.match(await browser.evaluate(feedback + '.textContent'), /Folder trust.*Confirm folder trust.*Run copilot in C:\/Fixture\/Project/);
+  assert.equal(await browser.evaluate(feedback + '.querySelector("img")'), null);
+  const previews = calls.filter(call => call.operation === 'workbench.prepare_turn').length;
+  clickId = 'a7'.repeat(16);
+  await press('Retry');
+  await browser.observed(button('Send') + ' && !' + button('Send') + '.disabled');
+  assert.equal(calls.filter(call => call.operation === 'workbench.prepare_turn').length, previews + 1);
+  assert.equal(starts, 1);
+  assert.equal(decisions().length, 1);
   assert.deepEqual(await browser.evaluate('window.violations'), []);
 });
 

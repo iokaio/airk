@@ -63,6 +63,12 @@ function describe(row:TrailEvent):string {
       const files = event.citations.map(source => source.source_relative_path);
       const outcome = event.outcome?.kind === 'refused' ? ' · Refused' : '';
       return 'AIRK · ' + event.tool + outcome + (files.length ? ' · ' + files.join(', ') : '');
+    case 'agent_decision': {
+      const decision = event.decision;
+      const label = decision.stage === 'prompt' ? 'Permission requested (' + decision.choices.join(' / ') + ')'
+        : decision.stage === 'resolved' ? (decision.answer ?? 'No answer') + ' · ' + decision.outcome
+        : decision.reason.replaceAll('_', ' ');
+      return 'Agent decision ' + event.decision_id + ' · ' + label;
     }
     case 'output_assertion':return 'Output check '+event.outcome+' · '+event.output.source_relative_path;
     case 'test_receipt':return event.runner+' · '+(event.counts?event.counts.passed+' passed, '+event.counts.failed+' failed, '+event.counts.ignored+' ignored':event.completion);

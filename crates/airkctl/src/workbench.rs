@@ -12,6 +12,8 @@ pub(crate) const HELP_CHAT_SKILL: &str = "Help chat";
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod acp;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod agent_feedback;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod antigravity;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod auth;

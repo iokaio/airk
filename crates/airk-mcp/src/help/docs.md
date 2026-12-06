@@ -1382,6 +1382,8 @@ words: manage agents, check which agent clients are available, Claude Code, Code
 
 Select **Choose or refresh clients** in the Workbench composer, or run `{{client}} workbench clients`. Check the adapter, version and edit mode. Sign in using the agent CLI's normal profile when its status requires it.
 
+The selected version and verified capability or refusal are visible. If a launched agent needs a decision, the web and console show its request and the choices allowed for that turn. Only the person who started the turn can answer. The agent handles any offered choice that saves a setting.
+
 Windows versions checked.
 
 - Claude Code 2.1.330 offers Full, Auto, Ask and Read-only. Ask uses the Workbench approval prompt.
@@ -1402,6 +1404,20 @@ Run `airk agents skills list --agent codex` to inspect the same inventory locall
 ### Activity instruction
 
 Report the observed adapter version and capability before recommending a mode.
+
+## workbench-agent-feedback
+title: What do I do when a Workbench agent asks for a decision or cannot start?
+words: agent feedback, folder trust, copilot exit, permission prompts, sign in, usage limit, configuration, retry
+
+### Answer the agent or follow its recovery step
+
+When a launched agent offers an approval through its protocol, read the request, check its target and choose an available answer. Workbench sends that choice to the agent. When the agent requires an interactive terminal action, Workbench shows the reason, a credential-screened diagnostic when available and what to do in the CLI.
+
+For Copilot folder trust, open a terminal in the folder shown, run copilot and review its trust choices. The CLI can accept trust for that session, remember it for future launches, or stop. Return to Workbench when you are ready. Follow the corresponding instruction for sign-in, a usage limit or configuration.
+
+Select Retry in the web Workbench or use /retry in the console to prepare a fresh preview. Review and confirm Send as a separate step. If delivery was unconfirmed, check the earlier turn's activity first.
+
+When activity recording is on, the trail keeps the request, selected answer and relay outcome. Its text follows the activity capture setting.
 
 ## workbench-manage-service
 title: How do I inspect the local Workbench service?
@@ -1509,7 +1525,9 @@ Review the actual client and frozen packet before confirming. The console keeps 
 
 If Copilot asks for folder trust, run copilot once in the working folder shown and choose to trust it. If Copilot cannot verify startup access, also check that Copilot is signed in.
 
-One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
+One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. If the agent stops, follow the recovery step in the console. Enter /retry to prepare a fresh preview, then review and confirm Send separately.
+
+Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
 
 Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
 

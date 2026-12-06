@@ -201,6 +201,41 @@ acknowledgments to the live request. Treat unexpected and late frames as diagnos
 to the active binding. A bare print result or EOF is insufficient confirmation
 of teardown.
 
+### Agent feedback and retry (decision 81)
+
+The temporary host owns the diagnostics for Claude, Codex, Copilot, Grok and
+Antigravity. An attributable protocol failure supplies its error message.
+When the protocol closes without a result, the host can use the last bounded
+diagnostic from the process pipes. It screens credential values, authorization
+links and control characters before exposing text. The turn projection carries
+a reason, message and recovery step. A silent process exit includes advice
+for reproducing the startup interaction in the intended working folder.
+Conclusive failure and uncertain delivery remain separate observations.
+
+Only a matching vendor request and an eligible offered choice enter the
+existing permission relay. ACP uses the vendor's tool title, option labels and
+opaque IDs when supplied. Codex uses an offered decision and reports the
+vendor's reason when present. Claude uses the headless permission-control
+exchange. The host enforces the effective edit mode and the bound write
+target before offering or forwarding an allow choice. Options that extend
+permission beyond the approved request stay unavailable. The vendor owns
+any supported choice that persists a setting. Interactive startup trust,
+account management and configuration open in the vendor CLI when the turn
+protocol cannot carry them.
+
+Retry in the browser and /retry in the console prepare a fresh preview.
+Only a separately confirmed Send starts a new turn. The browser exposes
+Retry after the previous process has settled. After uncertain delivery,
+review activity from the earlier turn before confirming again.
+
+Activity recording links the request, selected answer and relay outcome by
+the AIRK permission ID. A successful pipe write records delivery to the
+vendor's input. Execution needs its own observation. If the choice could
+not be delivered, the trail retains the answer and an unresolved
+outcome. Feedback that requires action in the vendor CLI records its reason.
+Outline capture retains the decision stages and choice IDs. Full text capture
+can retain screened text and labels whose locations are safe to disclose.
+
 ### Client account and profile
 
 Browser Admin and the Workbench client picker share executable discovery and
