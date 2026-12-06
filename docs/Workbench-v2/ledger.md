@@ -6041,3 +6041,84 @@ The timing reports are
 `cargo-timing-20261206T231533750Z-d6d2489b093daa49.html`. C: had
 1,264,047,902,720 bytes free after the runs. The 1.84 GB
 `target/debug/incremental` was then deleted.
+
+### 6 December 2026 — Mac Neo pre-1.9 readiness
+
+The Apple Silicon Neo built the 1.8.219 source at `f8ed0a236db0fbfee422a02abfb185696c853c66`,
+tree `fdfb673ed61d9ea4484d8810fe2aacb0b8c5f92d`. The Git bundle SHA-256 was
+`fb1f7076561735e06288e9deb9108e8ea58d41e5d3de9d04e33ec975dbbca8b2`.
+The isolated checkout preserved the detached `~/code/airk` checkout at
+`7ca445f8c56194243a99f314d693df22f5923197` with 214 tracked changes and
+603 untracked files. The integration branch advanced during the build.
+
+Windows execution matched session 1 Explorer, effective identity and default
+owner `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. C: had 1,301,569,028,096 free bytes at preflight
+and 1,299,153,661,952 at handoff. This lane ran Cargo only on the Neo.
+SSH and the Neo console matched `tylerjensen`, UID 501. The Neo ran arm64
+macOS 26.5.1 (25F80), CLT SDK 26.5 and Apple Clang 21.0.0. The build used
+Rust 1.100.1, retained Node 24.15.0, Python 3.13.18 and Nextest 0.9.148.
+The ambient Node 26.3.1 and Python 3.9.6 needed explicit PATH selection.
+The retained Python met the local 3.11+ floor. The hosted workflow selects 3.11.
+
+The Neo had 147,209,125,888 free bytes at discovery and 146,946,273,280 at
+admission. The batch reserved 45 GiB above a 25 GiB floor, with no other
+observed Cargo owners. The lowest sampled free space was 138,673,639,424
+bytes. Cleanup verified the owned targets and retained timing reports before
+reclaiming the release target and both test targets. The first target was
+precreated without `CACHEDIR.TAG`, so Cargo refused cleanup. After checking
+its resolved path, owner, descendants and idle writers, the worker removed
+that exact disposable directory. Cargo created and cleaned the later targets,
+removing 835.3 MiB in the final batch. Final free space was 139,738,394,624
+bytes, with no Cargo, compiler, packager or AIRK writer observed. Failed
+private smoke fixtures remain available for diagnosis. The coordinator
+received the Neo handoff for the Metal lane and directed no further Neo batch.
+
+The release profile used two Cargo jobs, incremental off, deployment target
+13.3 and the separate `cargo-arm64` target. Admin assets, MiniLM and the six
+Workbench scoring inputs verified. The static arm64 CPU ORT 1.30.0 handoff
+was `~/airk-builds/arbiter-final-20261116-r1/evidence/static-environment-r1.json`,
+SHA-256 `e811e5facb90d2f919dd18ae78326ca05e1497e59e004c562a6e36616897d9fa`.
+The release builder passed in 1,326.21 s. Native ZIP packaging passed in
+29.04 s, and unsigned DMG creation, mounting and payload verification passed
+in 40.30 s. The 501,936,824-byte DMG SHA-256 was
+`0e11e2ab0687472573a11729bb1ff9b038a90ff808f28c14ffc79901201da8fd`.
+The runtime install manifest SHA-256 was
+`9e8dd76e7a9c62f67bfbc3baf66ebc130eae329bf77a520f5c314db26db996c7`.
+
+Both native smoke entry points projected a split pair into a legacy
+single-image receipt. On macOS that legacy service path names the current
+CLI, so native staging rejected the service digest comparison. Fix
+`b727271a04ea3c4dccfe7792f740dba1d47f4e29` routes both Mac smoke fixtures
+through the verified original pair. The explicit original-pair control
+passed both cold scenarios in 93.43 s and preserved the manifest hash.
+The script regression suites passed 94 tests. The corrected full client
+smoke completed cold setup and indexing, then failed at the first lexical
+read. A retained-fixture read captured `scoped_connection_unavailable`, and
+the native log recorded `scoped_connect_project_capacity_busy_os_none`.
+The cause of the resource admission refusal remains open. The corrected
+install smoke reached staged image verification and service election, then
+its lifecycle fixture called the retired `catalog_grant_draft` operation.
+That obsolete request is platform-independent and remains open.
+
+Warnings-denied `airkctl` Clippy passed twice. The first Nextest run selected
+354 cases across 12 binaries, with 314 passing, 40 failing and three skipped.
+Thirty-eight failures reported extended ACL refusal from the scratch ancestry.
+The second run moved the target and private fixtures to an audited Darwin
+per-user temporary directory and exercised the POSIX Python lookup in
+`ebbf84e637d1cad3f91022c300e6b7a0e64b8fa1`. It selected the same 354 cases,
+with 350 passing, four failing and three skipped. The Python lookup got past
+interpreter discovery, but `capture` returned no result. The other failures
+were two agent-entry fixture cases and a platform-independent catalog test
+whose fake peer does not handle the retirement draft request. The batch
+stopped there, so the lightweight CLI Clippy and service/component Nextest
+selections remain unrun. The two test targets used incremental off and two
+Cargo jobs. The second Clippy took 26.99 s, and its Nextest batch took 79.82 s.
+
+Runbook commit `0558db36d8ce33ab55026d5aa9f8994b5e9317aa` introduced the
+[Mac build procedure](../macos-build.md#19-mac-neo-readiness-build). Exact
+commands, scope, source and artifact identities, logs, diagnostics, and
+Cargo timing reports remain at `~/airk-builds/macos-readiness-f8ed0a236/evidence`.
+The result covers the unsigned arm64 rehearsal of the frozen 1.8.219 source.
+The outstanding native smokes and regressions, the bumped source, Intel,
+Developer ID signing, notarization and installed acceptance remain release work.
