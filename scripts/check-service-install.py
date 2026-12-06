@@ -268,7 +268,10 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         if response.get("status") in ("failure", "incompatible"):
             raise RuntimeError("Owned installation metadata request refused: " + json.dumps(response))
         return response
-    project, selected = reviewed.reviewed_fixture(rpc, source, data, collection="install-lifetime")
+    # The current split client opens a tokenless session by index ID. Only
+    # the predecessor fixture needs to create a persistent catalog grant.
+    project, selected = reviewed.reviewed_fixture(
+        rpc, source, data, collection="install-lifetime", persistent_grant=cli is None)
     job = user("--service-runtime-dir", control, "--service-project", project["binding"],
                  "--root", project["root"], "--data-dir", project["data_root"], "--collection", project["collection"], "index")["job"]
     deadline = time.monotonic() + 180

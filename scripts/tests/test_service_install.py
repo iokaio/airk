@@ -287,7 +287,13 @@ class ServiceInstallCheckTests(unittest.TestCase):
                     if action == "ensure": self.assertTrue(rejected); return None
                     if action == "start": return {**health,"instance":"f" * 32}
                     raise AssertionError(arguments)
-                reviewed = SimpleNamespace(reviewed_fixture=lambda rpc, *_args, **_kwargs:(project, selected))
+                def fixture_setup(_rpc, setup_source, setup_data, *, collection, persistent_grant):
+                    self.assertEqual((setup_source, setup_data, collection),
+                                     (source, root / "data", "install-lifetime"))
+                    self.assertIs(persistent_grant, not split)
+                    return project, selected
+
+                reviewed = SimpleNamespace(reviewed_fixture=fixture_setup)
                 endpoint = {"url": "http://127.0.0.1:57421/mcp", "service_instance": health["instance"]}
                 def validate_endpoint(value, native):
                     if fault == "authority":
