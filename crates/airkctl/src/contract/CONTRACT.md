@@ -15,10 +15,12 @@ extension, scripts and users (split plan §4.2; draft in
 
 The Windows integration client built with both debug assertions and
 `test-support` accepts `--test-browser-entry` before `open --page overview` or
-`workbench --web` (optionally with a catalog `--project`), with stdout attached to a pipe. It delivers the
-existing one-time browser launch there after normal native admission.
-The Workbench helper retains its normal lifetime. Consumers keep the
-launch URL in memory and exclude it from diagnostics and receipts.
+`workbench --web`, with stdout attached to a pipe. A Workbench fixture may
+pass `--project <id>` followed by `--service-runtime-dir <absolute-state-path>`.
+The explicit directory selects the target through the normal native control
+path when the test client runs outside the installed pair. The helper retains
+its normal registration and lifetime. Consumers keep the one-time launch URL
+in memory and exclude it from diagnostics and receipts.
 
 ### Compound catalog CLI JSON
 

@@ -67,9 +67,14 @@ fn fixture_arguments(
         return Ok(arguments);
     }
     let command = &arguments[2..];
-    let workbench_project = matches!(command, [command, web, project, id]
-        if command == "workbench" && web == "--web" && project == "--project"
-            && id.to_str().is_some_and(|value| value.parse::<airk_core::index_catalog::QueryProjectId>().is_ok()));
+    let workbench_project = matches!(command, [command, web, project, id, runtime @ ..]
+    if command == "workbench" && web == "--web" && project == "--project"
+        && id.to_str().is_some_and(|value| value.parse::<airk_core::index_catalog::QueryProjectId>().is_ok())
+        && match runtime {
+            [] => true,
+            [flag, path] => flag == "--service-runtime-dir" && std::path::Path::new(path).is_absolute(),
+            _ => false,
+        });
     let allowed = command == ["open", "--page", "overview"]
         || command == ["workbench", "--web"]
         || workbench_project;
