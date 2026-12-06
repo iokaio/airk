@@ -35,4 +35,4 @@ pub(crate) mod workbench;
 pub use workbench::broker::TerminalWorkbenchOwner;
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-pub use workbench::bind_i4_console_fixture_vendor;
+pub use workbench::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};

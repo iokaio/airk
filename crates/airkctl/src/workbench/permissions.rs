@@ -99,7 +99,7 @@ pub(super) fn resolve(
         .review(draft, &supported))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use airk_core::agent_assist::settings::{
@@ -107,6 +107,24 @@ mod tests {
         workbench_permissions::{PermissionChange, PermissionSource},
     };
     use serde_json::{Value, json};
+
+    #[test]
+    fn vendors_never_elevate_lower_modes_and_full_requires_acknowledgement() {
+        use AgentCli::{Agy, Grok};
+        use PermissionLevel::{AskBeforeEditing, Automatic, FullAccess};
+        let temp = tempfile::tempdir().unwrap();
+        let document = Store::new(temp.path().join("agent-assist.settings")).document("");
+        for agent in [Grok, Agy] {
+            for level in [Automatic, AskBeforeEditing] {
+                let policy = resolve(&document, agent, Some(level)).unwrap();
+                assert_eq!(policy.effective, None);
+                assert!(!policy.acknowledgement_required);
+            }
+            let policy = resolve(&document, agent, Some(FullAccess)).unwrap();
+            assert_eq!(policy.effective, Some(FullAccess));
+            assert!(policy.acknowledgement_required);
+        }
+    }
 
     #[test]
     fn agent_profile_permission_semantic_cases() {
@@ -120,15 +138,15 @@ mod tests {
             (Claude, Some(FullAccess)),
             (Codex, Some(FullAccess)),
             (Copilot, Some(FullAccess)),
-            (Grok, None),
-            (Agy, None),
+            (Grok, cfg!(windows).then_some(FullAccess)),
+            (Agy, cfg!(windows).then_some(FullAccess)),
             (Gemini, None),
         ] {
             let review = resolve(&document, agent, None).unwrap();
             assert_eq!(review.effective, expected);
             assert_eq!(
                 review.acknowledgement_required,
-                matches!(agent, Claude | Codex | Copilot)
+                expected == Some(FullAccess)
             );
             assert_eq!(review.requested.source, PermissionSource::Factory);
             cases.push(json!({"query":PermissionQuery{agent,draft:None}, "review":review}));

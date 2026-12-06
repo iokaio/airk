@@ -14,6 +14,8 @@ import psutil
 import win32api
 import win32con
 import win32job
+import win32pipe
+import winerror
 
 from agent_turn_suite import fixture_permission
 
@@ -49,10 +51,12 @@ def process_identity(process):
 class ProcessWitness:
     """Retain transient descendants by PID and creation time, including before Stop."""
 
-    def __init__(self, root, child, executable):
+    def __init__(self, root, child, executable, bridge=None):
         self.root = psutil.Process(root)
         self.client = child
         self.expected = normalized(executable)
+        self.bridge = normalized(bridge) if bridge else None
+        self.bridge_pipes = set()
         self.seen = {}
         self.match = threading.Event()
         self.done = threading.Event()
@@ -81,9 +85,38 @@ class ProcessWitness:
         rows = self.snapshot()
         for row in rows:
             self.seen[(row["pid"], row.get("created"))] = row
-            if normalized(row.get("image", "")) == self.expected:
+            image = normalized(row.get("image", ""))
+            if image == self.expected:
                 self.match.set()
+            if self.bridge and image == self.bridge:
+                self.observe_bridge(row)
         return rows
+
+    def observe_bridge(self, row):
+        try:
+            process = psutil.Process(row["pid"])
+            if process_identity(process) != (row["pid"], row["created"]):
+                return
+            if process.cmdline()[1:] != ["workbench", "evidence-mcp"]:
+                return
+            locator = process.environ().get("AIRK_WORKBENCH_EVIDENCE_PIPE", "")
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return
+        path = locator.split(":", 2)[-1]
+        if re.fullmatch(r"\\\\\.\\pipe\\airk-1\.4-wb-child-[0-9a-f]{32}", path):
+            self.bridge_pipes.add(path)
+
+    def bridge_closed(self):
+        if not self.bridge_pipes:
+            return False
+        for path in self.bridge_pipes:
+            try:
+                win32pipe.WaitNamedPipe(path, 0)
+            except win32pipe.error as error:
+                if error.winerror == winerror.ERROR_FILE_NOT_FOUND:
+                    continue
+            return False
+        return True
 
     def evidence(self, after):
         observed = list(self.seen.values())
@@ -94,7 +127,8 @@ class ProcessWitness:
                    for parent in owned) and row not in owned:
                 owned.append(row)
         return {"console_pid": self.client, "before": self.before, "during": observed, "after": after,
-                "turn_roots": roots, "survivors": [row for row in owned if self.alive(row)]}
+                "turn_roots": roots, "survivors": [row for row in owned if self.alive(row)],
+                "bridge_observed": bool(self.bridge_pipes), "bridge_closed": self.bridge_closed()}
 
     def alive(self, row):
         if row["pid"] == self.client:
@@ -179,6 +213,8 @@ def stop_active(console, result, start):
             console.wait(lambda rows, _: terminal(latest_turn(rows)), timeout=12, start=start)
         except TimeoutError:
             keep_failure(result, "Workbench did not report turn and process settlement within 12 seconds of Stop")
+        return True
+    return False
 
 
 def run_turn(console, config, witness, result):
@@ -260,7 +296,12 @@ def run_turn(console, config, witness, result):
         if config["action"] in {"stop", "children"}:
             observed, frame = console.wait(
                 lambda rows, frame: terminal(latest_turn(rows)) or (
-                    witness.match.is_set() and (config["action"] == "stop" or
+                    witness.match.is_set()
+                    and (not config.get("stop_after_acknowledgement")
+                         or (latest_turn(rows) or {}).get("phase") in {"acknowledged", "streaming"})
+                    and (not config.get("stop_after_text") or config["stop_after_text"] in frame)
+                    and (not config.get("stop_after_bridge") or witness.bridge_pipes)
+                    and (config["action"] == "stop" or
                     (any(event.get("kind") == "child" for row in rows for event in row.get("events", []))
                      and child_limit_observed(rows)))
                 ), start=start, timeout=35,
@@ -274,8 +315,7 @@ def run_turn(console, config, witness, result):
                                                    lambda _, f: "observed sub-agents" in f)
                     result["roster"] = roster
                     result["roster_events"] = children
-                result["requested_stop"] = True
-                stop_active(console, result, start)
+                result["requested_stop"] = stop_active(console, result, start)
 
         events, frame = console.wait(
             lambda rows, _: terminal(latest_turn(rows)) or
@@ -355,7 +395,7 @@ def inner(job_file):
         finally:
             handle.Close()
         console = Console(child, lane, config["width"], directory)
-        witness = ProcessWitness(os.getpid(), child.pid, config["executable"])
+        witness = ProcessWitness(os.getpid(), child.pid, config["executable"], config.get("bridge"))
         witness.thread.start()
         try:
             intro = wait_for(child, config["width"], start_marker(config["mode"]))

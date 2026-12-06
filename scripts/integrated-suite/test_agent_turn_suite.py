@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 from agent_turn_suite import (
     EDIT_LINE, FIXTURE, Suite, auth_refusal, case_plan, check_live, check_trail_view, client_skip,
-    connection_timing, file_tree, fixture_permission, usage_from,
+    cited_mcp_tools, connection_timing, file_tree, fixture_permission,
+    project_acp_observations, turn_mode, usage_from,
 )
 
 
@@ -18,9 +19,15 @@ class AgentTurnSuiteTests(unittest.TestCase):
         label = "Sign-in unverified. Ask before editing"
         self.assertIsNone(client_skip({"available": True, "status_label": label}))
         self.assertEqual(client_skip({"available": False, "status_label": label}), label)
-        grok = {"adapter_id": "grok", "available": False, "edit_modes": [], "executable": "grok.exe",
-                "status_label": "Sign-in unverified. Grok has no verified ACP edit mode."}
-        self.assertEqual(client_skip(grok), "Unqualified adapter. " + grok["status_label"])
+
+    def test_decision_80_uses_full_access_for_observation_and_edit(self):
+        for adapter in ("grok", "agy"):
+            with self.subTest(adapter=adapter):
+                row = {"adapter_id": adapter, "available": True, "edit_modes": ["full_access"],
+                       "executable": f"{adapter}.exe", "status_label": "Full access only"}
+                self.assertIsNone(client_skip(row))
+                self.assertEqual(turn_mode(row), "full-access")
+        self.assertEqual(turn_mode({"adapter_id": "copilot"}), "read-only")
 
     def test_authentication_skip_requires_a_native_refusal(self):
         self.assertIsNone(auth_refusal({"refusal": {"code": "workbench_start_failed", "message": "Sign-in unverified"}}))
@@ -147,6 +154,42 @@ class AgentTurnSuiteTests(unittest.TestCase):
             page["events"] = [event(999), events[4]]
             self.assertEqual(connection_timing(result, trail), {})
         self.assertEqual(connection_timing(result, None), {})
+
+    def test_acp_observations_retain_only_fixed_metadata(self):
+        self.assertEqual(project_acp_observations([
+            {"kind": "bridge_served_list", "env": {"vendor": "private"}},
+            {"kind": "prompt_error", "code": -32603, "class": "quota",
+             "message": "private vendor text"},
+            {"kind": "prompt_error", "code": "profile", "class": {"profile": "private"}},
+            {"kind": "unrecognized", "config": "private"},
+        ]), [
+            {"kind": "bridge_served_list"},
+            {"kind": "prompt_error", "code": -32603, "class": "quota"},
+            {"kind": "prompt_error", "code": None, "class": "unknown"},
+        ])
+
+    def test_live_airk_requires_a_typed_cited_read(self):
+        observation = {
+            "kind": "mcp_read", "tool": "find_code",
+            "arguments_sha256": "a" * 64, "scope_identity": "b" * 64,
+            "result_sha256": "c" * 64, "catalog_revision": 2,
+            "publications": {"members": [{"index_id": "fixture-index"}]},
+            "citations": [{"source_relative_path": "payout_export.py"}],
+        }
+        trail = {"structuredContent": {"result": {"events": [
+            {"row": {"event": {"kind": "assistant_message", "text": "read_document"}}},
+            {"row": {"event": observation}},
+        ]}}}
+        self.assertEqual(cited_mcp_tools(trail), {"find_code"})
+        observation["outcome"] = {"kind": "refused", "reason": "read_refused"}
+        self.assertEqual(cited_mcp_tools(trail), set())
+        observation["outcome"] = {"kind": "completed"}
+        self.assertEqual(cited_mcp_tools(trail), {"find_code"})
+        observation["citations"] = []
+        self.assertEqual(cited_mcp_tools(trail), set())
+        observation["citations"] = [{"source_relative_path": "payout_export.py"}]
+        observation["scope_identity"] = ""
+        self.assertEqual(cited_mcp_tools(trail), set())
 
     def test_usage_never_infers_model_from_text(self):
         self.assertEqual(usage_from([

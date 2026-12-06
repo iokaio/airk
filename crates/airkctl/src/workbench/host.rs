@@ -1259,6 +1259,9 @@ impl<'a> Host<'a> {
             input.turn_kind,
             input.edit_mode,
         )?;
+        if input.allow_subagents && matches!(input.adapter_id.as_str(), "grok" | "agy") {
+            return Err("workbench_subagents_off");
+        }
         let recording_claim = self.recording_claims.remove(&key);
         if input.allow_subagents
             && matches!(

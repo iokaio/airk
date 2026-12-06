@@ -170,6 +170,10 @@ impl Client {
         }
     }
 
+    fn uses_full_access_bypass(self, mode: EditMode) -> bool {
+        mode == EditMode::FullAccess && matches!(self, Self::Grok | Self::Antigravity)
+    }
+
     fn expected_mode(self, mode: EditMode) -> Option<&'static str> {
         match (self, mode) {
             (
@@ -187,7 +191,7 @@ impl Client {
                 session["models"]["currentModelId"] == COPILOT_MODEL
                     && config_value(session, "allow_all") == Some(copilot_allow_all(mode))
             }
-            Self::Grok => false,
+            Self::Grok => mode == EditMode::FullAccess,
             Self::Antigravity => antigravity::signed_in_session(session),
         }
     }
@@ -198,6 +202,34 @@ const NEW_SESSION: u64 = 2;
 const SET_MODE: u64 = 3;
 const PROMPT: u64 = 4;
 const MAX_PERMISSION_REQUESTS: usize = 128;
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+fn observe_i4_prompt_error(error: &Value) {
+    let code = error["code"]
+        .as_i64()
+        .and_then(|code| i32::try_from(code).ok());
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let class = if message.contains("resource_exhausted")
+        || message.contains("quota")
+        || message.contains("rate limit")
+    {
+        "quota"
+    } else if message.contains("unavailable") || message.contains("overloaded") {
+        "unavailable"
+    } else if message.contains("mcp") {
+        "mcp"
+    } else if message.contains("session not found") || message.contains("invalid session") {
+        "session"
+    } else if message.contains("permission denied") || message.contains("permission_denied") {
+        "permission"
+    } else {
+        "unknown"
+    };
+    super::claude::observe_i4_acp(super::claude::I4AcpObservation::PromptError { code, class });
+}
 
 fn request(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
@@ -300,6 +332,8 @@ impl Session {
         }
         if frame.get("error").is_some() || !frame["result"].is_object() {
             return if self.stage == Stage::Prompt && frame["error"].is_object() {
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                observe_i4_prompt_error(&frame["error"]);
                 Update::Finished { failed: true }
             } else {
                 Update::Lost
@@ -309,11 +343,18 @@ impl Session {
         match self.stage {
             Stage::Initialize if result["protocolVersion"] == 1 => {
                 self.stage = Stage::Session;
-                Update::Send(request(
-                    NEW_SESSION,
-                    "session/new",
-                    json!({"cwd":cwd,"mcpServers":self.evidence_server.iter().collect::<Vec<_>>()}),
-                ))
+                let mut params = json!({
+                    "cwd":cwd,
+                    "mcpServers":self.evidence_server.iter().collect::<Vec<_>>()
+                });
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                if self.evidence_server.is_some() {
+                    super::claude::observe_i4_acp(super::claude::I4AcpObservation::DescriptorSent);
+                }
+                if self.client == Client::Grok && self.client.uses_full_access_bypass(mode) {
+                    params["_meta"] = json!({"yoloMode":true});
+                }
+                Update::Send(request(NEW_SESSION, "session/new", params))
             }
             Stage::Session => self.new_session(result, mode),
             Stage::Mode { observed, .. } => {
@@ -359,12 +400,17 @@ impl Session {
         let Some(id) = result["sessionId"].as_str().filter(|id| valid_id(id)) else {
             return Update::Lost;
         };
-        let Some(expected) = self.client.expected_mode(mode) else {
-            return Update::Lost;
-        };
         if !self.client.approved_session(result, mode) {
             return Update::Lost;
         }
+        if self.client.uses_full_access_bypass(mode) {
+            self.vendor_id = Some(id.into());
+            self.stage = Stage::Prompt;
+            return Update::Ready(id.into());
+        }
+        let Some(expected) = self.client.expected_mode(mode) else {
+            return Update::Lost;
+        };
         self.vendor_id = Some(id.into());
         if result["modes"]["currentModeId"] == expected {
             self.stage = Stage::Prompt;
@@ -433,7 +479,7 @@ impl Session {
                             _ => Update::Ignore,
                         }
                     }
-                    Some("current_mode_update") => {
+                    Some("current_mode_update") if !self.client.uses_full_access_bypass(mode) => {
                         if update["currentModeId"].as_str() != self.client.expected_mode(mode) {
                             return Update::Lost;
                         }
@@ -446,7 +492,7 @@ impl Session {
                         }
                         Update::Ignore
                     }
-                    Some("config_option_update") => {
+                    Some("config_option_update") if !self.client.uses_full_access_bypass(mode) => {
                         if update["configOptions"].as_array().is_some_and(|options| {
                             options.iter().any(|option| {
                                 (self.client == Client::Copilot
@@ -594,6 +640,10 @@ pub(super) fn admitted_modes(id: &str) -> &'static [EditMode] {
     }
 }
 
+pub(super) fn children_available(id: &str) -> bool {
+    matches!(id, "claude" | "copilot")
+}
+
 pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
     thread::scope(|scope| {
         let probes: Vec<_> = airk_core::workbench_owner::inventory::ADAPTERS
@@ -648,12 +698,12 @@ fn picker_client(
         "grok" => (
             ADAPTER_VERSION,
             Client::Grok.destination(),
-            Some(grok::UNAVAILABLE),
+            Some(grok::LIMITS),
         ),
         "agy" => (
             ADAPTER_VERSION,
             Client::Antigravity.destination(),
-            Some(antigravity::UNAVAILABLE),
+            Some(antigravity::LIMITS),
         ),
         "codex" => (codex::ADAPTER_VERSION, codex::DESTINATION, None),
         _ => unreachable!("picker identity has a fixed owner"),
@@ -690,7 +740,7 @@ fn picker_client(
         },
         status_label,
         write_root_enforced: false,
-        children_available: available && matches!(id, "claude" | "copilot"),
+        children_available: available && children_available(id),
         billing: WorkbenchBilling::Unknown,
     }
 }
@@ -791,32 +841,48 @@ mod tests {
         assert!(matches!(copilot.billing, WorkbenchBilling::Unknown));
         for id in ["grok", "agy"] {
             let entry = picker_client(id, executable.clone(), Some(auth::Status::Unavailable));
-            assert!(!entry.available);
-            assert!(entry.edit_modes.is_empty());
+            assert_eq!(entry.available, cfg!(windows));
+            if cfg!(windows) {
+                assert_eq!(entry.edit_modes, [EditMode::FullAccess]);
+            } else {
+                assert!(entry.edit_modes.is_empty());
+            }
             assert!(!entry.children_available && !entry.write_root_enforced);
         }
     }
 
     #[test]
     fn workbench_picker_explains_unsupported_modes_without_a_login_instruction() {
-        let antigravity = if cfg!(windows) {
-            "Sign-in unverified. Antigravity's Windows tool and child limits are unverified."
+        let rows = if cfg!(windows) {
+            [
+                (
+                    "grok",
+                    "Sign-in unverified. Full access only. Grok ACP cannot verify a restricted permission mode. Workbench child controls are unavailable.",
+                ),
+                (
+                    "agy",
+                    "Sign-in unverified. Full access only. Antigravity ACP can edit without approval. Workbench child controls are unavailable.",
+                ),
+            ]
         } else {
-            "Sign-in unverified. Antigravity tool and child limits are unverified."
+            [
+                (
+                    "grok",
+                    "Sign-in unverified. Grok Workbench turns are supported on Windows only.",
+                ),
+                (
+                    "agy",
+                    "Sign-in unverified. Antigravity Workbench turns are supported on Windows only.",
+                ),
+            ]
         };
-        for (id, label) in [
-            (
-                "grok",
-                "Sign-in unverified. Grok has no verified ACP edit mode.",
-            ),
-            ("agy", antigravity),
-        ] {
+        for (id, label) in rows {
             let entry = picker_client(
                 id,
                 Some("C:/fixture/client.exe".to_owned()),
                 Some(auth::Status::Unavailable),
             );
-            assert!(!entry.available);
+            assert_eq!(entry.available, cfg!(windows));
             assert_eq!(entry.status_label.as_deref(), Some(label));
         }
     }
@@ -871,13 +937,14 @@ mod tests {
             ]
         );
         assert!(!entry.write_root_enforced && !entry.children_available);
-        assert!(
-            !picker_client(
+        assert_eq!(
+            picker_client(
                 "agy",
                 executable,
-                Some(auth::Status::SignedIn("OpenAI API key"))
+                Some(auth::Status::SignedIn("Subscription"))
             )
-            .available
+            .available,
+            cfg!(windows)
         );
     }
 
@@ -893,8 +960,12 @@ mod tests {
             );
             match id {
                 "grok" | "agy" => {
-                    assert!(!entry.available);
-                    assert!(entry.edit_modes.is_empty());
+                    assert_eq!(entry.available, cfg!(windows));
+                    if cfg!(windows) {
+                        assert_eq!(entry.edit_modes, [EditMode::FullAccess]);
+                    } else {
+                        assert!(entry.edit_modes.is_empty());
+                    }
                 }
                 "copilot" => {
                     assert_eq!(
@@ -912,6 +983,50 @@ mod tests {
     }
 
     #[test]
+    fn full_access_acp_uses_vendor_bypass_and_preserves_the_private_server() {
+        let cwd = Path::new("C:/fixture");
+        let mode = EditMode::FullAccess;
+        let server = json!({"name":"airk-workbench","command":"C:/fixture/airk.exe","args":["workbench","evidence-mcp"],"env":[]});
+        for client in [Client::Grok, Client::Antigravity] {
+            let mut session = Session::new(client);
+            session.configure_evidence(Some(server.clone()));
+            let Update::Send(request) = session.update(
+                &json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}),
+                mode,
+                cwd,
+            ) else {
+                panic!("expected session admission request")
+            };
+            assert_eq!(request["params"]["mcpServers"], json!([server]));
+            assert_eq!(
+                request["params"]["_meta"]["yoloMode"].as_bool(),
+                (client == Client::Grok).then_some(true)
+            );
+            assert_eq!(
+                client
+                    .arguments(mode)
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions"),
+                client == Client::Antigravity
+            );
+            let result = json!({"jsonrpc":"2.0","id":2,"result":{
+                "sessionId":"fixture-vendor-session",
+                "_meta":{"antigravity":{"tier":{"id":"fixture-subscription"}}}
+            }});
+            assert!(
+                matches!(session.update(&result, mode, cwd), Update::Ready(id) if id == "fixture-vendor-session")
+            );
+            let mode_update = json!({"jsonrpc":"2.0","method":"session/update","params":{
+                "sessionId":"fixture-vendor-session","update":{"sessionUpdate":"current_mode_update","currentModeId":"default"}
+            }});
+            assert!(matches!(
+                session.update(&mode_update, mode, cwd),
+                Update::Ignore
+            ));
+        }
+    }
+
+    #[test]
     fn grok_does_not_release_prompt_without_an_effective_mode() {
         let mut session = Session::new(Client::Grok);
         let cwd = Path::new("C:/fixture");
@@ -921,7 +1036,14 @@ mod tests {
             session.update(&initialize, mode, cwd),
             Update::Send(_)
         ));
-        let created = json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"grok-test"}});
+        let created = json!({"jsonrpc":"2.0","id":2,"result":{
+            "sessionId":"grok-test",
+            "configOptions":[
+                {"id":"model","category":"model","currentValue":"grok-4.7"},
+                {"id":"reasoning_effort","category":"thought_level","currentValue":"high"}
+            ],
+            "_meta":{"x.ai/sessionConfig":{"options":[{"id":"high","category":"mode"}]}}
+        }});
         assert!(matches!(session.update(&created, mode, cwd), Update::Lost));
     }
 

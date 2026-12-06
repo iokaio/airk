@@ -30,7 +30,7 @@ mod evidence_mcp;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 mod i4_observation;
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-pub use claude::bind_i4_console_fixture_vendor;
+pub use claude::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod codex;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

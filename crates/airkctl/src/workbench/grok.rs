@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Grok's private ACP launch. The installed Windows client has not witnessed an effective edit mode.
+//! The Windows Full-access Grok ACP launch.
 use super::protocol::EditMode;
 
 pub(super) const DESTINATION: &str = "Grok subscription";
 pub(super) const SIGN_IN: &str = "Sign in with grok login in a terminal.";
-pub(super) const UNAVAILABLE: &str = "Grok has no verified ACP edit mode.";
+#[cfg(windows)]
+pub(super) const LIMITS: &str = "Full access only. Grok ACP cannot verify a restricted permission mode. Workbench child controls are unavailable.";
+#[cfg(not(windows))]
+pub(super) const LIMITS: &str = "Grok Workbench turns are supported on Windows only.";
+#[cfg(windows)]
+pub(super) const EDIT_MODES: &[EditMode] = &[EditMode::FullAccess];
+#[cfg(not(windows))]
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 pub(super) fn arguments() -> Vec<String> {

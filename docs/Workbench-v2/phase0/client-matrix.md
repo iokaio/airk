@@ -40,16 +40,31 @@ credentials. [ACP authentication](https://agentclientprotocol.com/protocol/v1/au
 
 ## Current Workbench adapter status
 
-These rows describe the Workbench implementation. The later Phase 0 rows
-retain their original observations.
+The adapter inventory was checked on Windows x64 on 6 December 2026.
+The following rows give the offered Workbench modes and the limits of the
+observed Windows evidence. The Phase 0 rows retain their original observations.
 
-| Client | Explicit picker sign-in check | Workbench Send |
+| CLI version | Workbench permission modes | Limits |
 | --- | --- | --- |
-| Claude Code | `claude --safe-mode auth status --json`. Shows Claude subscription, API key, Console or another reported route when identifiable. [CLI reference](https://code.claude.com/docs/en/cli-reference) | Existing stream-JSON initialization verifies the configured account before the prompt. |
-| Codex | `codex login status`. Shows ChatGPT or OpenAI API key when reported. [CLI reference](https://learn.chatgpt.com/docs/cli-reference) | App-server `account/read` is part of the actual guarded Send handshake. Fresh threads, streamed items, approvals and interrupt have deterministic fixtures. Live turns need separate qualification. |
-| Copilot | No standalone Copilot status command found. GitHub documents `gh auth status` for GitHub CLI credentials, one of several providers of Copilot credentials. [Authentication troubleshooting](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/troubleshoot-copilot-cli-auth) | Existing MAI Code 2 Ask and read-only modes use the normal Copilot profile. |
-| Grok | No standalone sign-in status command found. `grok models` lists models. [CLI reference](https://docs.grok.com/build/cli/reference) | Send still requires effective edit-mode qualification. |
-| Antigravity | No standalone sign-in status command found. `agy acp --login` initiates login. [CLI reference](https://antigravity.google/docs/cli-reference) | Send still requires effective edit-mode and Windows tool-limit qualification. |
+| Claude Code 2.1.330 | Full, Auto, Ask, Read-only | Ask uses the Workbench stdio approval relay. Auto uses restricted file tools. Native Agent and Task tools are excluded. Workbench-managed children need separate owner permission. |
+| Codex 0.171.0 | Full, Auto, Ask, Read-only | Auto uses workspace-write with networking off. Ask starts read-only with a one-edit approval relay. Workbench children are unavailable. |
+| GitHub Copilot CLI 1.0.121 | Full, Ask, Read-only | MAI Code 2 and a fixed tool list. Auto resolves to Ask. Read-only uses the read subset. Workbench-managed children need separate owner permission. |
+| Grok 1.0.100 (`a43f92cc35ed`) | Windows Full access after risk acknowledgement | The guarded, signed-in ACP launch accepted `yoloMode`. Read-only, Auto and Ask refuse because the effective restricted mode is unavailable. Workbench-managed children are refused. The CLI starts with `--no-subagents`. |
+| Antigravity 1.5.21 | Windows Full access after risk acknowledgement | Signed-in ACP started with `--dangerously-skip-permissions`. Read-only, Auto and Ask refuse because the native file tool wrote without requesting approval in the tested Default mode. Workbench-managed children and logical limits are unavailable. |
+
+Both signed-in clients started Full-access Workbench turns in the private Windows
+fixture. The process trees drained and the retained Trail reopened. Antigravity
+passed active Stop with a recorded command exit. Grok's Stop run ended uncertain.
+Grok started the exact guarded AIRK bridge and its pipe closed at teardown.
+Antigravity did not show that bridge. Neither CLI returned a cited AIRK read in
+the observed runs. Real tool listing, reads and the remaining teardown checks
+are release gates. [Decision 80 qualification receipt](../ledger.md#6-december-2026--decision-80-full-access-acp-adapters)
+
+The picker runs an account-only command for Claude Code and Codex. It reports
+the other clients' version and effective Workbench capability. A vendor login
+instruction follows a correlated authentication refusal. See the
+[qualification receipt](../ledger.md#6-december-2026--decision-79-windows-agent-qualification)
+and the [Workbench host contract](../../../crates/airkctl/src/workbench/CONTRACT.md).
 
 The picker keeps its last observation until an explicit refresh. Status checks
 send no model prompt. See the [Workbench host contract](../../../crates/airkctl/src/workbench/CONTRACT.md)

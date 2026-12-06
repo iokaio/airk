@@ -3,9 +3,20 @@
 use super::*;
 
 #[test]
-fn vendor_unqualified_modes_refuse_before_launch() {
+fn vendor_modes_admit_only_fresh_full_access_work() {
     for adapter in ["grok", "agy"] {
+        assert_eq!(
+            check_route(
+                adapter,
+                &History::Fresh,
+                TurnKind::Work,
+                EditMode::FullAccess
+            ),
+            Ok(())
+        );
+        assert!(!acp::children_available(adapter));
         for (turn, mode) in [
+            (TurnKind::ReadOnly, EditMode::FullAccess),
             (TurnKind::Work, EditMode::Automatic),
             (TurnKind::Work, EditMode::AskBeforeEditing),
             (TurnKind::ReadOnly, EditMode::ReadOnly),
@@ -184,12 +195,12 @@ fn vendor_signed_out_and_unverified_grok_never_release_the_packet() {
         if let Some(hint) = hint {
             assert!(text_seen(&host, 2, hint));
         }
-        assert!(
-            !observed
-                .read(None)
-                .unwrap()
-                .to_string()
-                .contains("private-vendor-error-sentinel")
-        );
+        let refusal = if hint.is_some() {
+            "workbench_client_not_signed_in"
+        } else {
+            "workbench_acp_startup_unavailable"
+        };
+        assert_eq!(observed.read(None), Err(refusal));
+        assert!(!text_seen(&host, 2, "private-vendor-error-sentinel"));
     }
 }

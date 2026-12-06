@@ -49,12 +49,23 @@ protocol exchange, pass `-ProtocolArguments` with `--input <line>`,
 optional `--keep-stdin`, and repeated `--send <selector> <line>`. Selectors
 match a literal fragment or the JSON top-level `id=`, `method=`, or `type=`
 field. Payload templates resolve `{probeDir}` to the escaped working directory
-and can take `{sessionId}`, `{threadId}`, or `{requestId}` from the matching
-reply. `--stop-on <selector>` closes the job when that line is seen and
+and reuse the ACP `{sessionId}` from an earlier matched reply. Use the unquoted
+`{rpcId}` placeholder to answer an ACP request with its original numeric or
+string ID. `{threadId}` and `{requestId}` come from the matching frame.
+`--stop-on <selector>` closes the job when that line is seen and
 retains the member exit observations. A transport stop is separate from the
-provider's terminal result. Use small frames and inert fixtures. Receipts can
-contain exact arguments, model output and provider session identifiers. Keep
-them under ignored `temp/`.
+provider's terminal result. Use small frames and inert fixtures. ACP receipts
+keep mode, action counts, usage, terminal and process outcomes. They drop raw
+frames, profile data, paths, session IDs and model messages. Other diagnostic
+receipts stay private under ignored `temp/`. To replace old raw receipts,
+preflight each input and its .projected sibling, then run
+`python -B scripts/dev/workbench-probes/acp_receipt.py RECEIPT...`. Audit the replaced files and record their new digests.
+
+The `fake_client.py --mcp-discovery` mode serves one inert MCP tool. Use it
+with a synthetic ACP session/new stdio descriptor to verify that the installed
+vendor connects and requests tools/list before a model prompt. The probe
+directory contains only readiness markers and the projected ACP receipt.
+The installed Workbench test independently observes the exact AIRK bridge.
 
 The `fake_client.py --codex-fixture` mode covers the Codex app-server
 handshake, account check, thread and turn exchange, approval, interruption and

@@ -52,11 +52,45 @@ pub(super) struct Launch {
 pub(super) const NATIVE_DESTINATION: &str = "Claude Code configured account";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
 
-// The debug I4 example installs itself as the local vendor stand-in. There is
-// no command-line or environment selector for this library-only test hook.
+// The debug I4 companion normally installs itself as the local vendor stand-in.
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-static CONSOLE_FIXTURE: std::sync::OnceLock<(PathBuf, BTreeMap<String, String>)> =
-    std::sync::OnceLock::new();
+struct ConsoleFixture {
+    executable: PathBuf,
+    environment: BTreeMap<String, String>,
+    live_acp: Option<I4ConsoleLiveAcp>,
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub struct I4ConsoleLiveAcp {
+    adapter: String,
+    executable: PathBuf,
+    environment: BTreeMap<String, String>,
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+static CONSOLE_FIXTURE: std::sync::OnceLock<ConsoleFixture> = std::sync::OnceLock::new();
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub fn capture_i4_console_live_acp() -> anyhow::Result<Option<I4ConsoleLiveAcp>> {
+    let Some(adapter) = std::env::var_os("AIRK_TEST_I4_REAL_ACP") else {
+        return Ok(None);
+    };
+    let adapter = adapter
+        .into_string()
+        .map_err(|_| anyhow::anyhow!("invalid live ACP adapter"))?;
+    anyhow::ensure!(
+        matches!(adapter.as_str(), "grok" | "agy"),
+        "unsupported live ACP fixture adapter"
+    );
+    let executable = configured_executable(&adapter)
+        .ok_or_else(|| anyhow::anyhow!("the installed ACP executable is unavailable"))?;
+    let environment = client_environment(&adapter).map_err(|reason| anyhow::anyhow!(reason))?;
+    Ok(Some(I4ConsoleLiveAcp {
+        adapter,
+        executable,
+        environment,
+    }))
+}
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 fn console_fixture_environment(
@@ -104,7 +138,7 @@ fn console_fixture_environment(
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
+pub fn bind_i4_console_fixture_vendor(live_acp: Option<I4ConsoleLiveAcp>) -> anyhow::Result<()> {
     let crate::install::Discovery::Verified(install) = crate::install::discover() else {
         anyhow::bail!("expected the verified disposable pair")
     };
@@ -123,20 +157,65 @@ pub fn bind_i4_console_fixture_vendor() -> anyhow::Result<()> {
     anyhow::ensure!(profile.parent() == Some(root), "private profile escaped I4");
     let environment = console_fixture_environment(&profile, std::env::vars_os())?;
     CONSOLE_FIXTURE
-        .set((exe, environment))
+        .set(ConsoleFixture {
+            executable: exe,
+            environment,
+            live_acp,
+        })
         .map_err(|_| anyhow::anyhow!("fixture already bound"))
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub(super) fn i4_console_root() -> Option<&'static Path> {
-    crate::install::i4_console_fixture_root(&CONSOLE_FIXTURE.get()?.0)
+    crate::install::i4_console_fixture_root(&CONSOLE_FIXTURE.get()?.executable)
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum I4AcpObservation {
+    DescriptorSent,
+    BridgeServedList,
+    PromptError {
+        code: Option<i32>,
+        class: &'static str,
+    },
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(super) fn observe_i4_acp(observation: I4AcpObservation) {
+    let Some(root) = i4_console_root() else {
+        return;
+    };
+    let path = root.join("tmp/live-acp-observations.jsonl");
+    if airk_ipc::endpoint::require_owner_private(&path).is_err() {
+        return;
+    }
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options
+        .append(true)
+        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    if let (Ok(mut file), Ok(mut row)) = (options.open(path), serde_json::to_vec(&observation))
+        && file.metadata().is_ok_and(|meta| meta.len() < 16_000)
+    {
+        row.push(b'\n');
+        let _ = file.write_all(&row);
+    }
 }
 
 #[cfg(windows)]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     #[cfg(all(debug_assertions, feature = "test-support"))]
-    if let Some((exe, _)) = CONSOLE_FIXTURE.get() {
-        return matches!(id, "claude" | "codex").then(|| exe.clone());
+    if let Some(fixture) = CONSOLE_FIXTURE.get() {
+        if let Some(vendor) = fixture
+            .live_acp
+            .as_ref()
+            .filter(|vendor| vendor.adapter == id)
+        {
+            return Some(vendor.executable.clone());
+        }
+        return matches!(id, "claude" | "codex").then(|| fixture.executable.clone());
     }
     inventory::windows_executable(id, |folder, relative| {
         use airk_process::user_folders::KnownFolder;
@@ -217,7 +296,12 @@ pub(super) fn client_environment(
     adapter: &str,
 ) -> Result<BTreeMap<String, String>, super::claims::Refusal> {
     #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-    if let Some((_, environment)) = CONSOLE_FIXTURE.get() {
+    if let Some(fixture) = CONSOLE_FIXTURE.get() {
+        let environment = fixture
+            .live_acp
+            .as_ref()
+            .filter(|vendor| vendor.adapter == adapter)
+            .map_or(&fixture.environment, |vendor| &vendor.environment);
         return Ok(environment.clone());
     }
     let mut environment: BTreeMap<String, String> = std::env::vars_os()

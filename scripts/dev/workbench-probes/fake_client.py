@@ -189,9 +189,40 @@ def fake_codex(scenario):
     notify("turn/completed", turn={"id": turn, "status": "completed"})
 
 
+def mcp_discovery():
+    """Witness startup and tools/list without a prompt or a user profile."""
+    from pathlib import Path
+
+    Path("mcp-started").touch(exist_ok=True)
+    for line in sys.stdin.buffer:
+        frame = json.loads(line)
+        method = frame["method"]
+        if "id" not in frame:
+            continue
+        reply = {"jsonrpc": "2.0", "id": frame["id"]}
+        if method == "initialize":
+            Path("mcp-initialized").touch(exist_ok=True)
+            reply["result"] = {
+                "protocolVersion": frame["params"]["protocolVersion"],
+                "serverInfo": {"name": "airk-workbench", "version": "1"},
+                "capabilities": {"tools": {}},
+            }
+        elif method == "tools/list":
+            Path("mcp-listed").touch(exist_ok=True)
+            reply["result"] = {"tools": [{
+                "name": "qualification_probe", "description": "Inert fixture",
+                "inputSchema": {"type": "object", "properties": {}},
+            }]}
+        else:
+            reply["error"] = {"code": -32601, "message": "Unknown fixture method"}
+        print(json.dumps(reply), flush=True)
+
+
 def main():
     mode = sys.argv[1:2]
-    if mode == ["--fixture-acp"]:
+    if mode == ["--mcp-discovery"]:
+        mcp_discovery()
+    elif mode == ["--fixture-acp"]:
         run_acp(sys.argv[2])
     elif mode == ["--codex-fixture"]:
         fake_codex(sys.argv[2])

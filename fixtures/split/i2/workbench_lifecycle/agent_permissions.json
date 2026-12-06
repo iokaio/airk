@@ -65,8 +65,8 @@
         "agent": "grok"
       },
       "review": {
-        "acknowledgement_required": false,
-        "effective": null,
+        "acknowledgement_required": true,
+        "effective": "full_access",
         "policy": {
           "agent": "grok",
           "full_access_acknowledged": false,
@@ -85,8 +85,8 @@
         "agent": "agy"
       },
       "review": {
-        "acknowledgement_required": false,
-        "effective": null,
+        "acknowledgement_required": true,
+        "effective": "full_access",
         "policy": {
           "agent": "agy",
           "full_access_acknowledged": false,

@@ -26,6 +26,7 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
         (root.starts_with(&temporary) || temporary == root.join("tmp")) && root.ends_with("i4"),
         "the console fixture requires a disposable I4 installation under the test TEMP"
     );
+    let live_acp = airkctl::capture_i4_console_live_acp()?;
     let root = airk_process::user_folders::select_i4_fixture_root(root, |root| {
         let pointer = root.join("install-pointer/current.json");
         let Discovery::Verified(pair) = read(&pointer, |signing, images| {
@@ -75,7 +76,7 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
             )
         },
         || -> anyhow::Result<std::process::ExitCode> {
-            airkctl::bind_i4_console_fixture_vendor()?;
+            airkctl::bind_i4_console_fixture_vendor(live_acp)?;
             let mut io = airkctl::cli::Io {
                 stdin: &mut std::io::stdin(),
                 stdout: &mut std::io::stdout().lock(),

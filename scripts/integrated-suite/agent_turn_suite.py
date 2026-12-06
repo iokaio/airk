@@ -13,6 +13,7 @@ import time
 from uuid import uuid4
 
 AGENTS = ("claude", "codex", "copilot", "grok", "agy")
+FULL_ACCESS_ONLY = {"grok", "agy"}
 CASES = tuple(f"6A.{n}" for n in range(1, 8))
 CASE_SELECTORS = (*CASES, "6A.3-edit")
 QUESTION = ("Using the attached indexed payout_export.py, where is the payout export and what does it reject? "
@@ -108,10 +109,11 @@ def client_skip(row):
         return "Adapter was absent from airk workbench clients"
     if row["available"]:
         return None
-    status = row["status_label"]
-    if row.get("adapter_id") in {"grok", "agy"} and not row["edit_modes"] and row.get("executable"):
-        return "Unqualified adapter. " + status
-    return status
+    return row["status_label"]
+
+
+def turn_mode(client):
+    return "full-access" if client["adapter_id"] in FULL_ACCESS_ONLY else "read-only"
 
 
 def case_plan(agents, cases, web):
@@ -181,6 +183,45 @@ def activity_events(result):
 
 def activity_kind(result):
     return [event["kind"] for event in activity_events(result)]
+
+
+def project_acp_observations(rows):
+    projected = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        kind = row.get("kind")
+        if kind in ("descriptor_sent", "bridge_served_list"):
+            projected.append({"kind": kind})
+        elif kind == "prompt_error":
+            code = row.get("code")
+            category = row.get("class")
+            if type(code) is not int or not -(2 ** 31) <= code < 2 ** 31:
+                code = None
+            if category not in ("quota", "unavailable", "mcp", "session", "permission", "unknown"):
+                category = "unknown"
+            projected.append({"kind": kind, "code": code, "class": category})
+    return projected
+
+
+def trail_events(reply):
+    if not reply or reply.get("isError"):
+        return []
+    return [value["row"]["event"]
+            for value in reply["structuredContent"]["result"].get("events", [])]
+
+
+def cited_mcp_tools(reply):
+    return {
+        event["tool"] for event in trail_events(reply)
+        if event["kind"] == "mcp_read"
+        and event.get("outcome", {}).get("kind", "completed") == "completed"
+        and event["citations"]
+        and event["publications"]["members"]
+        and isinstance(event["catalog_revision"], int)
+        and all(re.fullmatch(r"[0-9a-f]{64}", event[field])
+                for field in ("arguments_sha256", "result_sha256", "scope_identity"))
+    }
 
 
 def check_trail_view(render, expected_session):
@@ -414,8 +455,10 @@ class Suite:
             raise ProductFailure(f"Native fixture retirement returned {outcome['status']}")
 
     def launch(self, client, directory, index, action, prompt="", *, attach=False,
-               width=120, theme="dark", mode="read-only"):
+               width=120, theme="dark", mode=None):
         from agent_turn_console import capture
+
+        mode = mode or turn_mode(client)
 
         root = str(self.fixture)
         config = {"command": [str(self.args.airk), "workbench", "--console", "--root", root,
@@ -442,7 +485,8 @@ class Suite:
         return self.native("trail", "tools", "call", "trail_query", "--index", index, "--args",
                            json.dumps({"recording_index": index, "session": address["session_id"], "capture": "outline"}))
 
-    def live(self, case, client, folder, index, action, prompt, *, attach=False, mode="read-only"):
+    def live(self, case, client, folder, index, action, prompt, *, attach=False, mode=None):
+        mode = mode or turn_mode(client)
         if mode.replace("-", "_") not in client["edit_modes"]:
             raise Blocked(f"The available adapter does not advertise {mode}. {client['status_label']}")
         folder.mkdir()
@@ -460,7 +504,7 @@ class Suite:
         else:
             status, findings = check_live(case, result, client, self.fixture, index, mode)
         if case != "6A.3-edit" and before != after:
-            findings.append("Files changed during the read-only turn")
+            findings.append("Files changed during a case whose prompt authorized no edits")
             if status not in {"HARNESS_FAIL", "SKIPPED"}:
                 status = "PRODUCT_FAIL"
         trail = self.trail(result, index)
@@ -490,7 +534,7 @@ class Suite:
             return "PRODUCT_FAIL", ["Canonical trail did not reopen with the same events"]
         if not result.get("activity") or not reload.get("reloaded"):
             return "PRODUCT_FAIL", ["The console did not expose current and reopened activity"]
-        if not all(tool in json.dumps(trail) for tool in ("find_code", "read_document")):
+        if not {"find_code", "read_document"} <= cited_mcp_tools(trail):
             return "PRODUCT_FAIL", ["No recorded AIRK find_code and read_document activity with cited evidence"]
         return "PASS", []
 
@@ -517,8 +561,10 @@ class Suite:
             mode = "automatic"
         elif "ask_before_editing" in modes:
             mode = "ask-before-editing"
+        elif client["adapter_id"] in FULL_ACCESS_ONLY and modes == ["full_access"]:
+            mode = "full-access"
         else:
-            return "BLOCKED", ["The adapter does not advertise Automatic or Ask before editing"]
+            return "BLOCKED", ["The adapter does not advertise a supported fixture edit mode"]
         target = self.fixture / PAYOUT_PATH
         original = FIXTURE[PAYOUT_PATH].encode()
         before = file_tree(self.fixture)
@@ -550,6 +596,10 @@ class Suite:
         area.mkdir()
         before = self.native("permission-before", "settings", "permission", agent, "show")
         dump(area / "settings-before.json", before)
+        if agent in FULL_ACCESS_ONLY and not before["policy"]["full_access_acknowledged"]:
+            for case in self.args.case:
+                self.record(agent, case, "BLOCKED", ["Acknowledge the Full access warning in Workbench before running 6A"])
+            return
         shared_attempted, shared = False, None
         try:
             for case in self.args.case:
@@ -576,6 +626,12 @@ class Suite:
                             status, details = self.inspect_turn(client, index, result, trail, folder)
                         else:
                             status, details = self.render_turn(client, index, result, folder)
+                    elif case == "6A.3" and agent in FULL_ACCESS_ONLY:
+                        self.record(agent, "6A.3-read-only", "SKIPPED",
+                                    ["Decision 80 refuses Read-only. The Full access edit case is required."])
+                        folder.mkdir()
+                        status, details = self.fixture_edit(client, index, folder / "edit")
+                        self.record(agent, "6A.3-edit", status, details, folder / "edit")
                     elif case == "6A.3":
                         folder.mkdir()
                         _, read_status, read_details, _ = self.live("6A.3-read-only", client, folder / "read-only",
@@ -658,7 +714,8 @@ class Suite:
                                                "status_label": found[agent]["status_label"]}
                                         for agent in self.args.agent if agent in found}
         munarium_baseline = None
-        if {"6A.3", "6A.3-edit"}.intersection(self.args.case):
+        if ({"6A.3", "6A.3-edit"}.intersection(self.args.case)
+                and any(agent not in FULL_ACCESS_ONLY for agent in self.args.agent)):
             munarium_baseline = git_observation(MUNARIUM)
             save_git(self.directory, "run-baseline", munarium_baseline)
             self.state["munarium_edit"] = {"status": "BLOCKED", "reason": self.args.munarium_block}
@@ -667,8 +724,16 @@ class Suite:
             client = found.get(agent)
             reason = client_skip(client)
             if reason:
+                rejected = agent in FULL_ACCESS_ONLY and client and client.get("executable") and not reason.startswith("Not signed in.")
                 for case in self.args.case:
-                    self.record(agent, case, "SKIPPED", [reason])
+                    self.record(agent, case, "PRODUCT_FAIL" if rejected else "SKIPPED", [reason])
+                continue
+            if agent in FULL_ACCESS_ONLY and (
+                client["edit_modes"] != ["full_access"] or client["children_available"]
+            ):
+                for case in self.args.case:
+                    self.record(agent, case, "PRODUCT_FAIL",
+                                ["Decision 80 requires Full access only and no Workbench child controls"])
                 continue
             if "6A.7" in self.args.case:
                 self.record(agent, "6A.7", "PENDING", ["The integrated private Edge sign-in and evidence helper is pending"])

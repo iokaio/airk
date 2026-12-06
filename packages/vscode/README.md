@@ -58,6 +58,8 @@ Workbench is a compact evidence workspace in VS Code’s secondary sidebar. Ask 
 
 A small toolbar holds history, settings and new-session controls. The **+** menu offers scope, recipes and tool forms when you need them, keeping the transcript available for results. Proposed plans remain editable and require an explicit run action. Ordinary supported intent parsing uses a fixed local classifier, and semantic retrieval uses local embeddings.
 
+On the checked Windows versions, Workbench offers agent turns with Claude Code 2.1.330, Codex 0.171.0 and GitHub Copilot CLI 1.0.121. Grok 1.0.100 and Antigravity 1.5.21 offer Windows Full access only after the risk acknowledgement. Read-only, Auto, Ask and Workbench child controls are unavailable for both. Use **Choose or refresh clients** to see available levels. [Windows modes and limits](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+
 ![AIRK Workbench 1.8.7 showing cited code and document evidence](https://raw.githubusercontent.com/iokaio/airk/main/docs/workbench/images/workbench-1.8.7-results.png)
 
 *Compiled Workbench 1.8.7 UI with fictional project data. Linked selection controls, source/context actions, Complete response and export are visible. This preview is not installed-editor qualification or a retrieval-quality measurement.*

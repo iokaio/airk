@@ -22,6 +22,15 @@ put its extension between a standalone client and AIRK. Headless reads still
 require the native service to be running; a saved configuration alone does not
 start it.
 
+## Workbench agent turns
+
+Check **Choose or refresh clients** in the composer or run
+`airk workbench clients` before sending. On the checked Windows versions,
+Workbench offers Claude Code 2.1.330, Codex 0.171.0 and GitHub Copilot CLI
+1.0.121 within their listed modes. Grok 1.0.100 and Antigravity 1.5.21 offer
+Windows Full access only after the risk acknowledgement. Read-only, Auto,
+Ask and Workbench child controls are unavailable for both. [Windows modes and limits](Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+
 ## Retrieval, ranking and contextual questions
 
 MiniLM remains the bundled embedding encoder for native candidate retrieval.

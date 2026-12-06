@@ -254,8 +254,8 @@ Allow sub-agents remains a separate admission decision.
 | Claude Code | `--dangerously-skip-permissions` without `--restricted`. The handshake must report `bypassPermissions`. File tools and Bash are available. Native Agent and Task tools stay outside the tool list. | `--permission-mode acceptEdits`, restricted file tools | `--permission-mode manual`, host prompts over stdio |
 | Codex | App-server thread `danger-full-access`, turn `dangerFullAccess`, approvals `never`. The equivalent CLI flag is `--dangerously-bypass-approvals-and-sandbox`. | Workspace-write, no network, approval policy `never` | Read-only sandbox, `on-request`, user reviewer and the host's single-edit relay |
 | Copilot | `--allow-all` grants tools, paths and URLs. ACP must report Agent mode, model `mai-code-2` and `allow_all=on`. The explicit tool list admits file tools, Bash and PowerShell. | Resolves to Ask. | ACP Agent mode with `allow_all=off`, admitted file tools, explicit human permission reply |
-| Grok | No qualified Workbench route. Vendor advertises `--permission-mode bypassPermissions`. | Vendor advertises `acceptEdits` and `auto`. | Vendor advertises `default`. AIRK has no verified edit relay. |
-| Antigravity | No qualified Workbench route. The CLI advertises `--dangerously-skip-permissions`. | Vendor advertises `--mode accept-edits` and `auto`. | ACP effective mode and tool restrictions still need qualification. |
+| Grok | Windows Full access after risk acknowledgement. Private ACP sets `session/new._meta.yoloMode=true`. | Refused. ACP cannot verify a restricted mode. | Refused for the same reason. |
+| Antigravity | Windows Full access after risk acknowledgement. ACP uses `--dangerously-skip-permissions`. | Refused. Native ACP tools can edit without an approval request. | Refused for the same reason. |
 | Gemini | Discovery and skills only. Vendor `--approval-mode=yolo`. | Vendor `--approval-mode=auto_edit`. | Vendor `--approval-mode=default`. No Workbench chat adapter. |
 
 The helper's `review_permission` takes a closed agent ID and optional draft
@@ -380,28 +380,35 @@ model and edit mode before dispatch. A new mode needs both the method reply
 and an attributable effective-mode observation. Refuse resume until the
 adapter verifies its vendor session and history binding.
 
-Copilot uses MAI Code 2, the normal user profile, and a fixed file-tool allowlist.
+Copilot uses MAI Code 2, the normal user profile and a fixed tool allowlist.
 Ask before editing requires Agent mode and manual permissions. Read-only
-uses the read tool subset. Automatic, assisted and allow-all policies are
-unavailable.
+uses the read tool subset. Full access sets `allow_all=on` with the admitted
+tool list. An Auto request resolves to Ask.
 
 The Grok and Antigravity ACP adapters resolve the user's installed executable
 and pass the normal Windows profile environment through the bounded launch
 allowlist. They supply no alternate vendor home, account key or endpoint,
 and never start authentication. Grok starts private stdio with leader sharing
 and automatic updates disabled. Antigravity starts its ACP session worker
-inside the same native job, with terminal sandboxing requested. The job
-covers local process lifetime. File tools, vendor permissions and logical
-sub-agents need their own effective-policy witnesses.
+inside the same native job. Full access requests each vendor's native bypass.
+The job covers local process lifetime. File writes and terminal commands can
+reach beyond the intended folder. The AIRK tool grant stays scoped to the turn.
 
-Grok has no witnessed ACP edit mode. Antigravity can confirm the effective
-`accept-edits`, `default` or `plan` mode, but its normal-profile Windows tool
-and sub-agent limits still need qualification. Neither picker advertises an
-edit mode or children. Unsupported Send and Preview return
-`workbench_edit_mode_unavailable` before a vendor launch. The ordinary
-automatic mode and an interactive Ask relay each need their own qualification.
+The [Windows client inventory](../../../../docs/Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+records the checked versions, offered permission levels and enforcement limits
+for Claude Code, Codex, GitHub Copilot CLI, Grok and Antigravity. Grok 1.0.100
+returned model and reasoning options without an effective ACP permission
+mode. Antigravity 1.5.21 allowed a Default-mode file edit without an approval
+request. Decision 80 admits only fresh Windows Full access turns for both,
+using the existing risk acknowledgement at Send. Read-only, Auto and Ask
+refuse before launch. Workbench-managed child commands and child limits are
+unavailable for these adapters. Grok starts with `--no-subagents`.
+Antigravity's own native actions and descendants remain under the vendor's
+Full access policy.
 Vendor resume is withheld until the approved history and vendor identity can
-be verified. No mode is substituted for a refused mode.
+be verified. No mode is substituted for a refused mode. Release qualification
+requires each client to complete a live Stop and the private AIRK listing,
+read and revocation journey. The Windows inventory records observed results.
 
 A correlated ACP authentication-required response from initialization or
 session creation ends the attempted transport before prompt submission. The

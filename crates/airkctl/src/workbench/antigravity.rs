@@ -6,9 +6,12 @@ use serde_json::Value;
 pub(super) const DESTINATION: &str = "Google Antigravity subscription";
 pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
 #[cfg(windows)]
-pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limits are unverified.";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) const UNAVAILABLE: &str = "Antigravity tool and child limits are unverified.";
+pub(super) const LIMITS: &str = "Full access only. Antigravity ACP can edit without approval. Workbench child controls are unavailable.";
+#[cfg(not(windows))]
+pub(super) const LIMITS: &str = "Antigravity Workbench turns are supported on Windows only.";
+#[cfg(windows)]
+pub(super) const EDIT_MODES: &[EditMode] = &[EditMode::FullAccess];
+#[cfg(not(windows))]
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 pub(super) fn arguments() -> Vec<String> {
@@ -16,7 +19,7 @@ pub(super) fn arguments() -> Vec<String> {
         "acp",
         "--stdio",
         "--process-per-session",
-        "--sandbox",
+        "--dangerously-skip-permissions",
         "--disable-telemetry",
         "--include-default-customizations=false",
     ]

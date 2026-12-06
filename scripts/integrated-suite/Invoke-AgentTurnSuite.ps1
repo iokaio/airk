@@ -60,7 +60,7 @@ foreach ($entry in (Get-ChildItem -LiteralPath $serviceDirectory -File -Force)) 
 }
 
 $munariumBlock = ''
-if ('6A.3' -in $Case -or '6A.3-edit' -in $Case) {
+if (('6A.3' -in $Case -or '6A.3-edit' -in $Case) -and @($Agent | Where-Object { $_ -notin @('grok', 'agy') }).Count) {
     $munariumBlock = 'The current assignment permits edit turns only in the fictional fixture.'
     try {
         $null = Assert-AirkOutputPathObservation (Join-Path $munarium 'airk-payout-edit-policy.witness') $munarium $identity

@@ -240,3 +240,20 @@ it defaults to 1.8.217.
 `-ReceiptDir` defaults to a new timestamped folder below `temp/integrated-suite/`. The optional override must also name a fresh directory below that root. Each executed CLI check writes its argv, working directory, exit code, elapsed milliseconds, verdict and reason, plus separate UTF-8 stdout and stderr. The summaries are `summary.json` and `summary.md`. A failed assertion exits nonzero. The two-hour index observation budget and 15-second interval can be selected with `-ReadinessSeconds` and `-PollSeconds`. The readiness receipt measures elapsed time from before the setup draft on a fresh index. A resumed run records how long it took to observe readiness, with the original build timings left unset. The runner polls `airk index status` and stops after a failed sample. Section 3.3 separately verifies the typed `airk progress` refusal for the catalog index.
 
 Retain screenshots and the receipts for the original operation on a failure. Report completion, qualified checks, failures and skips in the existing [Workbench ledger](../../docs/Workbench-v2/ledger.md). Keep evidence and fixture files private. This suite's source-only validation does not establish installed results.
+
+### Decision 80 private Windows ACP qualification
+
+Build the debug i4_console example via airkctl test-support and select it with
+AIRK_TEST_I4_CONSOLE. Run the ignored decision_80_real_full_access_acp case
+from airk-cli combined_reads with test-i4-fixture. Set AIRK_TEST_D80_ADAPTER
+to grok or agy. AIRK_TEST_D80_SCENARIO selects separate, read, stop or
+read-stop. The separate scenario submits up to two subscription prompts.
+Each other scenario submits at most one. Record the batch ceiling beforehand.
+The case uses the existing I4 private install
+and fictional index. It acknowledges Full access only in that private
+installation and uses the selected vendor's existing Windows sign-in.
+The retained native test log reports the guarded bridge, catalog listing,
+read, Trail and typed Stop outcome. The debug fixture records a fixed
+observation when the actual bridge relays tools/list. For a correlated ACP
+prompt error, it reports the numeric code and a fixed error class.
+The console exchange and observation file live inside the disposable fixture.

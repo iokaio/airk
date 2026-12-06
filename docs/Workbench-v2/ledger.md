@@ -4714,3 +4714,225 @@ worker audited all 2,616 cache entries for the human SID and removed its
 `target/debug/incremental`. Observed C: free bytes went from
 1,353,870,725,120 to 1,355,501,400,064. The audit is retained at
 `temp/turn-scoped-mcp/recheck-incremental-audit.log`.
+
+### 6 December 2026 — Decision 79 Windows agent qualification
+
+The qualification worktree is `prep/agent-qualification` from `4a2025839`,
+which includes the picker sign-in and 6A harness changes. The Windows
+interactive user, effective token and default owner matched `TYAI\tdotn`
+and SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was
+unavailable for repository navigation.
+
+The authorized spot batch is capped at three one-turn Antigravity subscription
+prompts on the existing account, with $0 authorized API-billed spend. Each prompt
+uses a fresh throwaway folder and a synthetic text canary. The batch checks
+Plan and Default approval. Grok stops at the effective-mode gate without a
+model turn.
+
+**Disposition.** Both adapters still refuse Workbench Preview and Send on
+Windows x64. Grok did not witness an Agent Client Protocol permission
+mode. In Antigravity Default mode the native file editor completed an edit
+without asking the ACP client. The isolated CLI probes establish vendor
+behavior and process teardown. They leave the native Workbench Stop, trail
+and logical child limit acceptance checks open. The decision 78 shared
+bridge was unavailable on `prep/turn-scoped-mcp` at `9882fbe6c` and neither
+adapter can currently reach the native Workbench connection. 6A remains open.
+
+| Command or guarded Windows exchange | Observation |
+| --- | --- |
+| `claude --version`, `codex --version`, `copilot --version`, `grok --version`, `agy --version` | Exits 0. Claude Code 2.1.330, Codex 0.171.0, GitHub Copilot CLI 1.0.121, Grok 1.0.100 (`a43f92cc35ed`, SHA-256 `c80574bea568901229ebb7f4a48e9b9f2e0cf1ac20b4b1d0175a63fa8e8a5692`), Antigravity 1.5.21 (SHA-256 `937cb9ae141b4ff2e0488bbdfe348e534728f5a16fff3241b162b6d23a4c74e4`). |
+| `grok --no-auto-update models --leader-socket {probeDir}/grok-leader.sock` | Exit 0 in 1.639 s, `grok-4.7` listed. The later guarded ACP process's own log recorded a current OIDC credential. The models command may refresh vendor auth and cache state, so it remains excluded from the read-only picker. |
+| `agy models` | Exit 0 in 1.757 s. A signed-in tier was confirmed by the guarded ACP session, with `gemini-4-neon-high` selected. No alternate key, account or login command was used. |
+| `grok --no-auto-update --no-subagents --no-memory --disable-web-search agent --no-leader stdio` | `initialize` and `session/new`, no prompt. Config options were `model` and `reasoning_effort`. Four observed job members signaled. 7.919 s. |
+| Same Grok invocation with `--permission-mode plan` before `agent` | `session/set_config_option` with `configId=mode`, `value=plan` still returned only model and reasoning options. Five observed members signaled. 0.883 s. No Grok prompt. |
+| `agy acp --stdio --process-per-session --sandbox --disable-telemetry --include-default-customizations=false` | `initialize` and `session/new`, Default reported. Six observed members signaled in 6.839 s. Selecting `mode=plan` returned Plan in 3.522 s, with all six observed members signaled after job teardown. |
+| Same Antigravity invocation, Plan, request synthetic file creation | Model thought updates arrived. The guard timed out at 55.100 s. Four observed members signaled. No file, tool call, turn result or final usage witness. |
+| Same Antigravity invocation, Default, set `thought_level=low`, request synthetic file creation inside the checked checkout | Model declined under the checkout's instructions without a tool or permission frame. No file. End turn, four observed members signaled, 17.994 s. Vendor reported 15,324 input and 1,678 output tokens. |
+| Same Antigravity invocation and Default-mode prompt in the standalone throwaway fixture | Native edit went from in progress to completed with no `session/request_permission`. The requested canary appeared (SHA-256 `eccfa242d7e5c9ede1d91e56072fe7e72c866d93d79e24a0870f972a7a47c334`). End turn, four observed members signaled, 11.525 s. Vendor reported 13,675 input, 9,177 cache read and 404 output tokens. This fails the Ask qualification. |
+
+Every session startup used the existing vendor profile and an empty
+`mcpServers` list. No installed AIRK, munarium source or ACL was changed.
+Three Antigravity subscription prompts were submitted. The Plan timeout has
+no final usage and the two completed turns report no billed amount. The
+existing Workbench product gate was left closed. Vendor profile logs and
+caches were audited for same-user ownership.
+
+The nine configuration-free receipts in `temp/wb-host-probe/d79-*` retain
+mode, tool, usage and process observations. The Decision 80 privacy correction
+replaced the raw receipts and audited their fields and Windows ownership.
+Both independent projection controls passed. The standalone fixture used
+byte-verified copies of the maintained
+`scripts/dev/workbench-probes` runner and guard. After all job members
+signaled, 56,013 bytes of disposable files were removed from the isolated
+Windows temp root. Its retained `d79-agy-ask-isolated.json` has SHA-256
+`e297c3b1a4d489a364e3a797be0f3873a5ad5099fda8c550c54d902d43af5bf1`.
+
+**Source checks.** Windows Rust 1.100.1, the dedicated
+`wb-agent-qual/target` and `CARGO_INCREMENTAL=1` were used for Cargo.
+`cargo clippy --locked --offline --all-targets --timings -p airkctl -p airk-mcp -p airk-https --no-default-features -- -D warnings`
+passed in 168.518 s. Timing report
+`cargo-timing-20261206T140039927Z-0140ad273f69a658.html`. The scoped audit
+checked 6,683 target and temporary entries and one changed Cargo cache file.
+The build began with 232,267,046,912 bytes free on C:. It reserved 12 GiB
+above a 179 GiB floor with 24 GiB for other writers. C: had 226,070,568,960
+bytes free after the build. `python -B -m unittest discover -s scripts/integrated-suite -p test_agent_turn_suite.py -v`
+passed 10 tests in 0.437 s. That suite confirms 6A records unavailable
+adapters as SKIPPED and admits their cases as soon as the native capability
+reports them available.
+
+| Validation command | Result |
+| --- | --- |
+| `cargo nextest run --profile ci -p airk-mcp --lib --no-default-features --locked --offline --timings -E 'test(help_content_manifest_matches_native_owners) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_HELP_CONTENT=1` and `AIRK_WRITE_UI_PILOT_HELP=1` | 2 passed, 206 filtered, 135.495 s. Run `987926f5-30e4-4783-88e1-0d6c6d349d78`. Timing `cargo-timing-20261206T140454256Z-0140ad273f69a658.html`. |
+| `cargo nextest run --profile ci -p airkctl --lib --no-default-features --locked --offline --timings --run-ignored all -E 'test(workbench::acp::tests::) \| test(workbench::host::tests::adapters::) \| test(workbench_picker) \| test(ui_pilot_cli_semantic_cases) \| test(help_catalog) \| test(cli_reference)'` with `AIRK_WRITE_UI_PILOT_CLI=1` and the checked Python executable | 19 passed, 382 filtered, 101.409 s. Run `dbcc4475-e869-4646-81fa-1cccddabe716`. Timing `cargo-timing-20261206T140834350Z-0140ad273f69a658.html`. |
+| `cargo nextest run --profile ci -p airk-https -p airk-mcp --lib --no-default-features --locked --offline --timings -E 'test(ui_pilot_i3_semantic_cases) \| test(help::) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_UI_PILOT_I3=1` only | 18 passed, 338 filtered, 148.089 s. Run `386e2ddc-5d80-432d-9ee9-63d9a7a549b5`. Timing `cargo-timing-20261206T141053264Z-0140ad273f69a658.html`. |
+| `node packages/vscode/scripts/build-explorer.cjs --write-help-manifest`, `npm run build --prefix packages/admin`, `npm run check --prefix packages/admin`, `npm run compile --prefix packages/vscode` | All exited 0 after compiling the Explorer route prerequisite with `packages/vscode/node_modules/.bin/tsc.cmd -p packages/vscode`. The extension emitted the CSS `@import` warning in the shared Admin stylesheet. The Admin bundle contains the new Help topic. |
+| `cargo fmt --all --check` | Exit 0. |
+
+The Help topic changed in the native catalog, shared manifest and sealed Admin
+assets. The parser catalog and regenerated native, I2 and I3 pilot fixture
+bytes matched their baseline. Input and output logs remain under
+`temp/d79-cargo` and `temp/d79-node`. The vendor profile audit covered 21
+recent Grok files and 53 Antigravity profile files. Each was owned by the
+verified human and had a checked output parent.
+
+
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed in 42.700 s covering
+5,161 public files, including AGENTS and CLAUDE equality, and 367 Workbench
+Help mappings with four existing pending entries and zero errors.
+`git diff --check HEAD` passed. Final ownership review verified 17,662 Cargo
+target and temporary entries (10,602,860,163 bytes) and one recently
+written Cargo cache file. The dedicated target is retained for follow-up.
+No qualification compiler descendants remained. C: had 197,221,449,728 bytes
+free after the audit. The next executable step is security review of the
+refusal-only adapter and Help changes. Release qualification needs an
+effective Grok permission policy, an enforced Antigravity approval and
+child policy, and the decision 78 and 6A evidence on admitted launches.
+
+### 6 December 2026 — Decision 80 Full-access ACP adapters
+
+The implementation uses the exact Decision 78 source at b06d6b372.
+The Decision 79 diagnostics were projected and re-audited before stacking
+this change. The Windows shell, owner and desktop matched TYAI\tdotn and
+SID S-1-5-21-3678370870-3858642417-826968105-1002. Only the two named
+normal vendor profiles may be used in the isolated I4 spot batch.
+
+The batch authorizes at most two subscription prompts per CLI and zero
+API-billed spend. The first prompt requests a scoped AIRK read and the
+second runs the Stop check. The private fixture is separated from
+munarium and uses its own risk acknowledgement and published index.
+
+Full-access startup without a prompt passed for Grok 1.0.100 (2.455 s,
+five observed exits) and Antigravity 1.5.21 (2.215 s, six observed exits).
+Grok used the ACP session yoloMode option and private stdio. Antigravity
+used the ACP permission-bypass flag and per-session worker. Its startup
+reported Default. These observations establish launch and job drain only.
+The isolated live run used Windows x64 26H2 build 26300.9974 and the signed-in
+profiles. The test executable was
+combined_reads-130b892f1201e05e.exe (SHA-256
+0397642b63780f648f1086e094a3b4e106c6f4fbb89607883b67c00f8e296f76), with
+i4_console.exe (8eef605b52eb975b512dc8656ffe9e939f500aa611757180e6ffc7260b1ef2b0)
+and airksvc.exe (322daf860db64da2eda4440a4b45b4465bb2dea164969e5caf01fddb57021b55).
+The build used Rust 1.100.1, locked offline inputs and the dedicated
+wb-agent-qual/target with incremental on. It ran
+`cargo build --offline --locked --timings -p airkctl --no-default-features --features test-support --example i4_console`
+and
+`cargo test --offline --locked --timings -p airkctl -p airk-cli --no-default-features --features airkctl/test-support,airk-cli/test-i4-fixture --test combined_reads --no-run`.
+The example built in 3.08 s. The integration image built in 49.66 s. Its
+timing report is cargo-timing-20261206T160242537Z-0140ad273f69a658.html.
+
+The exact test arguments were
+`--ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp --nocapture`.
+AIRK_TEST_I4_CONSOLE selected that example. AIRK_TEST_D80_ADAPTER was
+grok or agy. The Windows Temp attempt refused its inherited foreign mutation
+grant in 4.46 s before any vendor prompt. The checkout's approved
+-source-scratch sibling passed the same check. The Grok follow-up set
+AIRK_TEST_D80_READ_THEN_STOP=1 to stay within the batch ceiling. The private
+fixture shutdown removed its temporary installation and fictional source.
+Each CLI recorded two Send confirmations across the batch. No API-billed
+route was selected.
+
+| Installed Windows CLI | Actual Workbench evidence | Release gaps |
+| --- | --- | --- |
+| Grok 1.0.100 | The first signed-in Full-access turn completed and its vendor tree drained. The test stopped at a Trail projection error before it could check for a cited read (43.99 s). After correcting the projection, the remaining read-and-Stop run reopened the retained Trail with the recorded command exit and drained the vendor tree. The exact AIRK bridge ran under a vendor descendant and its pipe no longer existed while the console was still open (48.25 s). | The second turn settled as uncertain. The run did not establish active Stop or a cited AIRK read. No independent vendor tool-list observation was retained. |
+| Antigravity 1.5.21 | Both signed-in Full-access turns admitted with the risk acknowledgement and Workbench children off. Stop produced terminal cancellation and a recorded command exit. The vendor tree drained and the exact retained Trail reopened (61.59 s). | The AIRK read turn returned failed. The exact bridge and its pipe were unobserved on both turns. The vendor tool list, a cited AIRK read and bridge revocation remain unqualified. |
+
+The retained live logs under temp/d80 are live-grok-sibling.log,
+live-grok-read-stop.log and live-agy-sibling.log. They contain fixed outcome
+fields and harness errors. The Grok follow-up log recorded pipe disappearance
+at settlement. Its Stop test failed, so that closure is not evidence of
+revocation after a confirmed Stop. Workbench-managed child admission for these
+adapters was refused by the native route test. Neither run verified an
+enforced vendor-internal child limit. Grok requests --no-subagents.
+Antigravity's own Native Full-access behavior remains vendor-controlled.
+
+The native permission and adapter selection passed 36 tests, 579 filtered.
+Exact commands, test counts and timing filenames are in
+temp/d80/final-native.log. I2 and I3 Help projections each passed one
+generation test, with 406 and 147 filtered respectively. Their retained
+bytes matched the baseline after both projections were regenerated.
+The warnings-denied Clippy command was
+`cargo clippy --offline --locked --timings -p airkctl -p airk-cli --no-default-features --features airkctl/test-support,airk-cli/test-i4-fixture --lib --example i4_console --test combined_reads -- -D warnings`.
+It passed in 48.85 s. The timing report is
+cargo-timing-20261206T160146327Z-0140ad273f69a658.html. The initial selected
+I4 Help integration tests refused their scratch/companion preconditions.
+The final native Help checks cover generation and content independently of
+those installed journeys.
+
+The source is a candidate for security review. Decision 80 release
+qualification remains open on the listed live gaps and integrated 6A.
+Final Help generation passed 2 tests with 206 filtered in 75.416 s.
+Help drift and deterministic adapter transports passed 23 tests with 592
+filtered in 19.275 s, including the three required Python-backed ACP fake
+client cases. Commands, Nextest run IDs and timings are in
+temp/d80/final-help.log. The native Help pilot bytes matched their baseline.
+The native catalog, shared Help manifest and sealed Admin assets carry
+workbench-manage-agents and workbench-mcp. The generated CLI parser Help
+reference matched its baseline. Node generation, Admin build and drift,
+VS Code compile and 13 browser composer cases passed. The 6A harness passed
+11 unit tests and the ACP receipt projection passed 2 unit tests. The full
+installed 6A and private Edge 6A.7 journeys remain unrun on this candidate.
+
+`cargo fmt --all -- --check` passed.
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed in 26.889 s over 5,166
+public files, including AGENTS and CLAUDE equality. Workbench Help checked
+367 mappings with four existing pending entries and no errors.
+`git diff --check HEAD` passed before signing.
+
+C: stayed above its 161,061,273,600-byte floor. The final native batch began
+with 1,297,384,615,936 bytes free and a 15,032,385,536-byte reservation against
+a measured prior rebuild peak of 9,393,754,939 bytes. The last Help batch began
+with 1,281,519,652,864 bytes free and a 17,179,869,184-byte reservation against
+an observed native-batch decrease of 13,971,480,576 bytes. Other seats'
+reservations were unavailable to this worker. After compiler settlement
+and receipt retention, this worker verified 8,447 incremental entries and
+removed 6,478,179,082 bytes from its own incremental directory. It measured
+1,280,099,991,552 bytes free after cleanup. The audit checked 1,689 recent
+build and dependency files, 467 output parents, one Cargo cache database,
+45 recently written Grok profile files and 22 Antigravity profile files.
+The source-scratch sibling was empty after fixture shutdown.
+### 6 December 2026 — Decision 80 private bridge follow-up
+
+This round rebases Decision 80 onto 1709fdf5c1af72e7702dd24252f8cef9f96c892f,
+including fc10edc94's recorded MCP refusals and custody checks. Windows
+still reports TYAI\tdotn, the interactive and default owner with SID
+S-1-5-21-3678370870-3858642417-826968105-1002.
+
+Before any model calls, Invoke-Probe.ps1 started the installed Grok 1.0.100
+and Antigravity 1.5.21 with their existing Workbench flags. Each received
+ACP initialize v1 followed by session/new with one disposable stdio server.
+The inert child was the verified Python executable at a verbatim Windows
+path, running fake_client.py --mcp-discovery. Both clients opened a session,
+started the server, initialized MCP, and requested tools/list. The owner
+closed each job at its nine-second observation deadline and all observed
+processes exited. No session/prompt was sent. The projected results and
+marker files are in temp/wb-host-probe/d80-followup-grok-discovery and
+temp/wb-host-probe/d80-followup-agy-discovery. This confirms vendor ACP
+discovery with a controlled server.
+
+The additional isolated I4 batch reserves at most two Grok prompts and one
+Antigravity prompt through their existing subscriptions. One Grok prompt can
+check the work and Stop after its acknowledged answer starts. The second is
+available for a focused Stop witness if the combined check settles first.
+Antigravity's prior Stop result stands, so its new prompt checks the bridge
+and cited read. No API-billed route is authorized. The prompt sends only the
+synthetic fixture query and approved standard Workbench content.

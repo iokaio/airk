@@ -115,6 +115,43 @@ async fn browser_code_search_preserves_the_review_fixture_citation() -> Result<(
     outcome
 }
 
+#[test]
+#[ignore = "runs at most two subscription prompts against one real signed-in Windows ACP client"]
+fn decision_80_real_full_access_acp() -> Result<()> {
+    let adapter = std::env::var("AIRK_TEST_D80_ADAPTER").context("select grok or agy")?;
+    ensure!(
+        matches!(adapter.as_str(), "grok" | "agy"),
+        "unsupported ACP qualification adapter"
+    );
+    let (install, fixture) = review_fixture(std::env::var_os("AIRK_TEST_I4_CONSOLE"))?;
+    let service = install.start()?;
+    let outcome = (|| -> Result<()> {
+        let installed = service.installation();
+        let exchange = installed.root.join("full-access-acp");
+        fs::create_dir(&exchange)?;
+        let mut command = fixture_child_command("python");
+        command
+            .creation_flags(0x0800_0000)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .args(["-B", "scripts/integrated-suite/qualify_full_access.py"])
+            .arg(&installed.airkctl)
+            .arg(&installed.control)
+            .arg(&fixture.registrations[2].root)
+            .arg(&exchange)
+            .arg(fixture.projects[2].to_string())
+            .arg(fixture.indexes[2].to_string())
+            .arg(adapter);
+        let status = command.status()?;
+        ensure!(
+            status.success(),
+            "isolated live ACP qualification exited with {status}"
+        );
+        Ok(())
+    })();
+    service.shutdown()?;
+    outcome
+}
+
 fn review_fixture(client: Option<std::ffi::OsString>) -> Result<(I4Fixture, Fixture)> {
     let client = client
         .or_else(|| std::env::var_os("AIRK_TEST_I4_AIRKCTL"))

@@ -127,13 +127,14 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 
 User decision, 6 December 2026: the Workbench console tests are automated and part of the 1.9.0 gate. They use every AI agent CLI that is installed and signed in on this workstation: Claude Code (`claude`), Codex (`codex`), GitHub Copilot (`copilot`), Grok (`grok`) and Antigravity (`agy`). These are the same agents available in this Orca environment.
 
-- **A missing or signed-out agent** is recorded as SKIPPED, with the exact sign-in status from `airk workbench clients`. It is never counted as a pass.
+- The [Windows adapter inventory](../Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status) lists checked versions and capabilities. Decision 80 requires all applicable 6A cases for signed-in Grok 1.0.100 and Antigravity 1.5.21 in Full access after the operator acknowledges the risk. Read-only, Auto and Ask are refused. The read-only edit attempt and managed-child cases are inapplicable for these two adapters. Their Full access edit runs only against the disposable payout fixture. Both must also pass the exact guarded AIRK tool listing, a cited read, and revocation at teardown. See the Windows inventory for the outstanding live checks.
+- **A missing or signed-out agent** is recorded as SKIPPED with the native status or authentication refusal. The release record counts only completed cases as passes.
 - **Where agent turns run.** User decision, 6 December 2026: agent turns may run against munarium, and they may change its working tree, but nothing may be committed.
   - Never commit, push, stash, reset, or change branches, history or the git configuration.
   - Before the run, record `git status` and the full working-tree diff.
   - After each case, restore exactly the files the test changed to their recorded pre-run content. Keep any pre-existing uncommitted changes, and verify that `git status` and the diff match the recording.
   - The disposable fixture repository under `temp/integrated-suite/agents/` stays available for cases that need a fixed, known answer.
-  - Cases run at the most restrictive read-only level each adapter supports, unless a case states otherwise (decisions 53–55).
+  - Cases run at Read-only when supported. Decision 80 requires Full access for Grok and Antigravity. Prompts for observation cases authorize no edits, and the runner compares the fixture tree before and after.
 - **Cost.** Turns use each CLI's own signed-in subscription. Prompts are short, fictional questions with one turn per case. Any metered spend counts against the Workbench paid-call cap in the current assignment, and the runner records each agent's reported usage.
 - **Evidence.** The runner records the console text frames and PNGs, the web screenshots, the recorded trail, and the process tree before, during and after each turn.
 

@@ -259,7 +259,11 @@ fn response(
             json!({})
         }
         "tools/list" => match relay(ToolRequest::List)? {
-            Some(list) => list,
+            Some(list) => {
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                super::claude::observe_i4_acp(super::claude::I4AcpObservation::BridgeServedList);
+                list
+            }
             None => return Ok(Some(error(id, -32000, UNAVAILABLE))),
         },
         _ => return Ok(Some(error(id, -32601, "Unknown MCP method"))),

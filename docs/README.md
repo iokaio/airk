@@ -374,7 +374,7 @@ The [Windows build/editor guide](windows-local-build.md) describes pair builds, 
 
 ## Documentation catalog
 
-Workbench v2 tracks limitations and workarounds for its browser, editor and console surfaces. [Known issues](Workbench-v2/known-issues.md)
+[Workbench agent CLI support](Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status) lists checked Windows versions and modes for all five adapters. Grok and Antigravity offer Full access only after the risk acknowledgement. [Workbench known issues](Workbench-v2/known-issues.md) covers the browser, editor and console.
 
 The [Store test removal audit](Workbench-v2/store-test-removals.md) traces predecessor fixture assertions to plain-index coverage and records the retired formats.
 

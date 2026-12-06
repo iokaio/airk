@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 
+from acp_receipt import is_acp_initialize, project
 from job import Job
 
 
@@ -79,6 +80,7 @@ def run(args):
         child.stdin.write(b"G")
         pending = iter(args.send)
         next_send = next(pending, None)
+        session_id = None
         if args.input is not None:
             child.stdin.write((args.input + "\n").encode("utf-8"))
         if not args.keep_stdin and next_send is None:
@@ -104,9 +106,16 @@ def run(args):
                 if stream == "stdout" and next_send and matches(value, next_send[0]):
                     try:
                         envelope = json.loads(value)
+                        result = envelope.get("result")
+                        if isinstance(result, dict) and isinstance(result.get("sessionId"), str):
+                            session_id = result["sessionId"]
                         payload = next_send[1]
                         if "{sessionId}" in payload:
-                            payload = payload.replace("{sessionId}", envelope["result"]["sessionId"])
+                            if session_id is None:
+                                raise ValueError("The exchange has no ACP session ID")
+                            payload = payload.replace("{sessionId}", json.dumps(session_id)[1:-1])
+                        if "{rpcId}" in payload:
+                            payload = payload.replace("{rpcId}", json.dumps(envelope["id"]))
                         if "{threadId}" in payload:
                             payload = payload.replace("{threadId}", envelope["result"]["thread"]["id"])
                         if "{requestId}" in payload:
@@ -197,7 +206,8 @@ def main():
         self_test(args.cwd)
         return 0
     receipt = run(args)
-    print(json.dumps(receipt, ensure_ascii=True))
+    retained = project(receipt) if is_acp_initialize(args.input) else receipt
+    print(json.dumps(retained, ensure_ascii=True))
     members = receipt["job_member_exits"]
     stopped = receipt["reason"] == "stop_marker" and members and all(members.values())
     return 0 if stopped or (receipt["reason"] == "exited" and receipt["exit_code"] == 0) else 1

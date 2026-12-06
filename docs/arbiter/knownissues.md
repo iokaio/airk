@@ -7,6 +7,29 @@ Recorded 6 December 2026 and agreed by the user. Decision 81 redacts secrets in 
 ## Agent-decision trail drops URL guidance (deferred after 1.9)
 
 Recorded 6 December 2026. The console and web show a redacted agent prompt or diagnostic that still contains an ordinary URL, such as `Visit https://provider.example/login, then retry`. The retained agent-decision trail rejects any text containing a path separator (`safe_text` in `crates/airk-core/src/workbench_records/trail.rs`), so for that prompt it keeps no text and no labels. Text is lost, not disclosed. Owner: Workbench records. Next action, after 1.9: let the trail store the shared redactor's output for ordinary URLs, while still refusing local path disclosure.
+## Workbench agent CLI limits in the 1.9 candidate
+
+Grok 1.0.100 and Antigravity 1.5.21 offer Windows Full access after the
+risk acknowledgement. Full access lets the vendor edit files and run commands
+without asking. The AIRK MCP grant remains limited to the approved turn scope.
+
+- **Grok.** ACP could not verify the effective restricted permission mode.
+  Workbench refuses Read-only, Auto and Ask. The launch requests
+  no vendor sub-agents with its native flag.
+- **Antigravity.** The native ACP editor completed a Default-mode edit
+  without approval. Workbench refuses Read-only, Auto and Ask.
+  Antigravity's native sub-agent policy remains vendor-controlled.
+- **Both.** Workbench-managed child start and limits, vendor resume and
+  read-only Help chat are unavailable. Isolated Full-access sessions drained
+  and reopened the retained Trail. Live AIRK tool listing and a cited read
+  still need qualification on both clients.
+- **Stop and the private bridge.** Antigravity passed active Stop with a
+  recorded exit. Its AIRK read turn failed and the exact bridge was not
+  observed. Grok started the guarded bridge and its pipe closed at teardown.
+  Grok's Stop run ended uncertain. These gaps block release qualification.
+
+[Windows modes and limits](../Workbench-v2/phase0/client-matrix.md#current-workbench-adapter-status)
+· [Decision 80 receipt](../Workbench-v2/ledger.md#6-december-2026--decision-80-full-access-acp-adapters)
 
 ## Windows native tests during the 1.8.219 scope-parity landing
 
