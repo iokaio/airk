@@ -183,6 +183,41 @@ def prepare_cuda_inputs(environment_path, environment_sha256, projection_path, p
             "projection": native, "static_ort": static, "environment": child}
 
 
+def decision76_owner():
+    spec = importlib.util.spec_from_file_location(
+        "airk_windows_cuda_package", ROOT / "scripts/workbench-scoring/windows_cuda_package.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def prepare_decision76_inputs(receipt_path, receipt_sha256):
+    """Consume the Decision 76 Windows producer receipt: static core, descriptor and roster."""
+    if cuda_host_target() != CUDA_TARGET:
+        raise RuntimeError("The Decision 76 Windows CUDA route requires a native Windows x86_64 host")
+    if not isinstance(receipt_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", receipt_sha256):
+        raise RuntimeError("An explicit Decision 76 receipt SHA-256 is required")
+    receipt = decision76_owner().verify_receipt(receipt_path, receipt_sha256)
+    child = dict(os.environ)
+    for name in ("AIRK_APPROVED_CUDA_MANIFEST_SHA256", "AIRK_STATIC_CUDA_BUILD_SHA256",
+                 "AIRK_APPROVED_LINUX_CUDA_MANIFEST_SHA256", "AIRK_STATIC_LINUX_CUDA_BUILD_SHA256"):
+        child.pop(name, None)
+    child.update(receipt["environment"])
+    # Compile input identities only: the loader still authenticates every image at run time.
+    child["AIRK_APPROVED_CUDA_MANIFEST_SHA256"] = receipt["descriptor"]["sha256"]
+    child["AIRK_STATIC_CUDA_BUILD_SHA256"] = receipt["static_core_build"]
+    static = {"build_receipt_sha256": receipt["static_core_build"], "target": CUDA_TARGET,
+              "static_link_closure_sha256": hashlib.sha256(json.dumps(
+                  receipt["static_archive"], sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest(),
+              "static_link_supplement_sha256": None, "static_link_recovery_sha256": None,
+              "verified_inputs_sha256": cuda_witness_digest(json.dumps(
+                  {"decision76_receipt_sha256": receipt_sha256, "files": receipt["files"]},
+                  sort_keys=True, separators=(",", ":")).encode("utf-8"))}
+    return {"decision76": True, "request": (receipt_path, receipt_sha256),
+            "handoff": {"static_ort": {"target": CUDA_TARGET}},
+            "projection": receipt, "static_ort": static, "environment": child}
+
+
 def cuda_build_witness(static_inputs, native):
     """Original public projection commitment bytes, reproducible from verified native inputs."""
     return json.dumps({"gpu_static_inputs": static_inputs,
@@ -199,6 +234,11 @@ def cuda_witness_digest(witness):
 
 
 def reverify_cuda_inputs(cuda):
+    if cuda.get("decision76"):
+        observed = decision76_owner().verify_receipt(*cuda["request"])
+        if observed != cuda["projection"]:
+            raise RuntimeError("Decision 76 inputs changed during runtime build")
+        return cuda["static_ort"]
     verified, _ = cuda_handoff(*cuda["request"])
     if verified != cuda["handoff"]:
         raise RuntimeError("Genuine CUDA build/aggregate inputs changed during runtime build")
@@ -220,6 +260,11 @@ def verify_cuda_staged(cuda, staging):
 
 
 def stage_cuda_projection(cuda, staging):
+    if cuda.get("decision76"):
+        if decision76_owner().stage(cuda["projection"], staging) != cuda["projection"]["files"]:
+            raise RuntimeError("Decision 76 staging roster differs")
+        verify_cuda_staged(cuda, staging)
+        return
     files = cuda_projection_owner(cuda["handoff"]).stage_native_projection(
         cuda["projection"], staging, cuda["handoff"])
     if files != cuda["projection"]["files"]:
@@ -520,7 +565,8 @@ CUDA_SOURCE_INPUTS = ("scripts/cuda-runtime-environment.py", "scripts/cuda-packa
                       "scripts/cuda-static-continuation.py", "scripts/cuda-static-continuation-r12.py",
                       "scripts/cuda-static-checkpointed.py", "scripts/cuda-linux-package.py",
                       "scripts/cuda-native-execution/linux_package_projection.py",
-                      "scripts/cuda-native-execution/fp16_process.py")
+                      "scripts/cuda-native-execution/fp16_process.py",
+                      "scripts/workbench-scoring/windows_cuda_package.py")
 
 
 FRONTEND_INPUTS = ("packages/admin", "packages/ui", "packages/contracts-gen",
@@ -1024,14 +1070,22 @@ def main():
     parser.add_argument("--cuda-native-execution-receipt", type=Path,
                         help="Genuine source/image/input/output/settlement owner receipt for that native emission")
     parser.add_argument("--cuda-native-execution-receipt-sha256")
+    parser.add_argument("--cuda-decision76", type=Path,
+                        help="Decision 76 Windows producer receipt (scripts/workbench-scoring/windows_cuda_package.py)")
+    parser.add_argument("--cuda-decision76-sha256")
     args = parser.parse_args()
     cuda_values = (args.cuda_environment, args.cuda_environment_sha256, args.cuda_projection,
                    args.cuda_projection_sha256, args.cuda_native_execution_receipt,
                    args.cuda_native_execution_receipt_sha256)
-    cuda_requested = any(value is not None for value in cuda_values)
+    decision76 = (args.cuda_decision76, args.cuda_decision76_sha256)
+    decision76_requested = any(value is not None for value in decision76)
+    if decision76_requested and (not all(value is not None for value in decision76)
+                                 or any(value is not None for value in cuda_values)):
+        raise SystemExit("--cuda-decision76 needs its SHA-256 and excludes the other CUDA inputs")
+    cuda_requested = any(value is not None for value in cuda_values) or decision76_requested
     if args.cuda_verification_seconds is not None and not cuda_requested:
         raise SystemExit("--cuda-verification-seconds requires explicit CUDA inputs")
-    if cuda_requested and not all(value is not None for value in cuda_values):
+    if cuda_requested and not decision76_requested and not all(value is not None for value in cuda_values):
         raise SystemExit("All six explicit CUDA environment/projection/native-execution path+SHA inputs are required")
     if cuda_requested and cuda_host_target() is None:
         raise SystemExit("CUDA shipping requires a supported native Windows or GNU/Linux x86_64 host")
@@ -1071,7 +1125,10 @@ def main():
     verification = {}
     if args.cuda_verification_seconds is not None:
         verification["verification_seconds"] = args.cuda_verification_seconds
-    cuda = prepare_cuda_inputs(*cuda_values, **verification) if cuda_requested else None
+    if decision76_requested:
+        cuda = prepare_decision76_inputs(*decision76)
+    else:
+        cuda = prepare_cuda_inputs(*cuda_values, **verification) if cuda_requested else None
     if cuda is not None:
         static_inputs = cuda["static_ort"]
         check_lightweight_dependencies(unified=True, features=CUDA_PAIR_FEATURES,
