@@ -5914,3 +5914,24 @@ review blocked deletion of the empty `target/debug/incremental`
 directory. C: ended at 1,324,599,463,936 bytes free and D: at
 1,954,161,315,840. The coordinator will decide whether the Edge
 deadline or merged export boundary needs a focused recheck.
+
+
+### Focused direct-project bookmark comparison
+
+The coordinator asked for one isolated Edge run per revision after the
+batched timeout. The checked-in test
+`direct project bookmarks show approved metadata and fetch one record only on explicit expansion`
+passed on `cbf22fcebaa81fc58632f07c1ab98d4e36a3f86c` in 7.61 s and on
+`d6450c695d854c5067da6e4a7b370ca65e81f111` in 6.17 s. Both runs used
+Node 24.21.0, Edge 158.0.4370.61, the same provisioned
+`AIRK_TEST_UI_PYTHON`, and fresh profiles. Both jobs drained and removed
+their profiles. The earlier batched deadline remains unexplained.
+
+The checkout was detached at the baseline for its run and restored to
+`prep/record-transfer` for the candidate run. The receipts in
+`temp/record-transfer-build/bookmark-compare` retain the test file hashes
+and both job observations. SHA-256
+`c28fd5dc21bd098bb13d938513cfea5ad6f8ccba61cfaae77c65ed38c5ca9ef`
+identifies `base.log` and
+`d8c6954425371940026826275a494ac95eba25fb88e4f508ae1aa1d78396ff91`
+identifies `candidate.log`.
