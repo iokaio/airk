@@ -4,6 +4,10 @@
 
 Recorded 6 December 2026 and agreed by the user. Decision 81 redacts secrets in agent diagnostics and prompt labels. A launched agent's ordinary streamed answer is shown to the user unchanged, as it was before decision 81, because it is the user's own agent answering the same user, and redacting it would corrupt legitimate content such as code. The full-text trail capture of that stream keeps its existing partial secret filter (`crates/airk-service/src/workbench_records/binding/host_activity.rs`), not the shared diagnostic redactor. Owner: Workbench records. Next action, after 1.9: apply stream-aware shared redaction to the retained full-text trail capture only, without changing what is displayed.
 
+## Agent-decision trail drops URL guidance (deferred after 1.9)
+
+Recorded 6 December 2026. The console and web show a redacted agent prompt or diagnostic that still contains an ordinary URL, such as `Visit https://provider.example/login, then retry`. The retained agent-decision trail rejects any text containing a path separator (`safe_text` in `crates/airk-core/src/workbench_records/trail.rs`), so for that prompt it keeps no text and no labels. Text is lost, not disclosed. Owner: Workbench records. Next action, after 1.9: let the trail store the shared redactor's output for ordinary URLs, while still refusing local path disclosure.
+
 ## Windows native tests during the 1.8.219 scope-parity landing
 
 Recorded 6 December 2026. The provisioned landing batch at `aca8db4dc`
