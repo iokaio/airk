@@ -9,8 +9,10 @@ fn portable_contract_has_explicit_ownership_and_no_implicit_os_integration() {
     let cases: Value = serde_json::from_str(CASES).unwrap();
     let rows = cases["operations"].as_array().unwrap();
     // Local trust plan C removed the trust option and its refused row; the
-    // setup role refuses to run an operation naming it.
-    assert_eq!(rows.len(), 5);
+    // setup role refuses to run an operation naming it. Decision 77 lets a
+    // portable install request start so it can adopt kept data; start on any
+    // other portable operation stays refused.
+    assert_eq!(rows.len(), 6);
     for row in rows {
         let text = row["text"].as_str().unwrap();
         let parsed: SetupOperation = serde_json::from_str(text).unwrap();
@@ -23,6 +25,12 @@ fn portable_contract_has_explicit_ownership_and_no_implicit_os_integration() {
             Err(error) => error.code(),
         };
         assert_eq!(outcome, row["expect"].as_str().unwrap(), "{}", row["name"]);
+        // The refused upgrade row differs from an accepted one only by start.
+        if row["name"] == "portable refuses start outside install" {
+            let accepted = text.replace("\"start\":true", "\"start\":false");
+            assert_ne!(accepted, text);
+            assert!(SetupOperation::decode(accepted.as_bytes(), parsed.created_unix_ms).is_ok());
+        }
     }
     let current: Value = serde_json::from_str(include_str!(
         "../../../../fixtures/split/i4/portable_records_2.json"
