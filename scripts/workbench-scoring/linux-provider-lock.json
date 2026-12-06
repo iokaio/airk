@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "target": "x86_64-unknown-linux-gnu",
+  "ort": {
+    "version": "1.30.0",
+    "commit": "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7",
+    "archive": "1b4ec55fa26ee8fe622ea256894dfe9381bdfa99d41489994a1961720f556c48",
+    "static_lock_sha256": "d9deff076321020cb15f1cadee6b2270d8098e4518aece7b4ef48b03fd998947"
+  },
+  "cuda": {
+    "toolkit_version": "12.8.1",
+    "nvcc_version": "12.8.93",
+    "cudnn_version": "9.10.2.21",
+    "publisher_index_sha256": {
+      "cuda": "249e28a83008d711d5f72880541c8be6253f6d61608461de4fcb715554a6cf17",
+      "cudnn": "73a33a12bbb8eb12b105a515b5921db2e328b3ca679f92b6184c7f32fe94a8b0"
+    },
+    "archives": [
+      {
+        "file": "cuda_cccl-linux-x86_64-12.8.90-archive.tar.xz",
+        "bytes": 928524,
+        "sha256": "0740e9e01e4f15e17c5ab8d68bba4f8ec0eb6b84edccba4ac45112d2d2174e4b",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cccl/linux-x86_64/cuda_cccl-linux-x86_64-12.8.90-archive.tar.xz"
+      },
+      {
+        "file": "cuda_cudart-linux-x86_64-12.8.90-archive.tar.xz",
+        "bytes": 1354240,
+        "sha256": "8d566b5fe745c46842dc16945cf36686227536decd2302c372be86da37faca68",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/linux-x86_64/cuda_cudart-linux-x86_64-12.8.90-archive.tar.xz"
+      },
+      {
+        "file": "cuda_nvcc-linux-x86_64-12.8.93-archive.tar.xz",
+        "bytes": 79015464,
+        "sha256": "9961b3484b6b71314063709a4f9529654f96782ad39e72bf1e00f070db8210d3",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-12.8.93-archive.tar.xz"
+      },
+      {
+        "file": "cuda_nvrtc-linux-x86_64-12.8.93-archive.tar.xz",
+        "bytes": 114287212,
+        "sha256": "992f5e4d95cb499f41e442245efa877dbd60c711451afe680a26700d61eb3843",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/linux-x86_64/cuda_nvrtc-linux-x86_64-12.8.93-archive.tar.xz"
+      },
+      {
+        "file": "cuda_nvtx-linux-x86_64-12.8.90-archive.tar.xz",
+        "bytes": 49052,
+        "sha256": "7755524026d30e2c211d793392166517e379724d19eb9e8e352693f7d5fa0c95",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvtx/linux-x86_64/cuda_nvtx-linux-x86_64-12.8.90-archive.tar.xz"
+      },
+      {
+        "file": "cuda_cupti-linux-x86_64-12.8.90-archive.tar.xz",
+        "bytes": 15383056,
+        "sha256": "7bf5db86cb82f26a6a3cb9e2fa4dc2a131d25885f59fdbc647938929924405db",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cupti/linux-x86_64/cuda_cupti-linux-x86_64-12.8.90-archive.tar.xz"
+      },
+      {
+        "file": "cuda_profiler_api-linux-x86_64-12.8.90-archive.tar.xz",
+        "bytes": 16180,
+        "sha256": "f97b3779e909caa5edf56606432ec1dd3173a5d3d503ef39f367467dbdb006b7",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_profiler_api/linux-x86_64/cuda_profiler_api-linux-x86_64-12.8.90-archive.tar.xz"
+      },
+      {
+        "file": "libcublas-linux-x86_64-12.8.4.1-archive.tar.xz",
+        "bytes": 938651324,
+        "sha256": "21718957c2cf000bacd69d36c95708a2319199e39e056f8b4f0f68e3b9f323bb",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/linux-x86_64/libcublas-linux-x86_64-12.8.4.1-archive.tar.xz"
+      },
+      {
+        "file": "libcurand-linux-x86_64-10.3.9.90-archive.tar.xz",
+        "bytes": 88606668,
+        "sha256": "32a5ec30be446c1b7228d1bc502b2f029cc8b59a5e362c70d960754fa646778b",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcurand/linux-x86_64/libcurand-linux-x86_64-10.3.9.90-archive.tar.xz"
+      },
+      {
+        "file": "libcufft-linux-x86_64-11.3.3.83-archive.tar.xz",
+        "bytes": 448695100,
+        "sha256": "126fe08fc0df07a7420c2da05a2ae72ea19660fff79bf06de16520d1f915cb83",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcufft/linux-x86_64/libcufft-linux-x86_64-11.3.3.83-archive.tar.xz"
+      },
+      {
+        "file": "libnvjitlink-linux-x86_64-12.8.93-archive.tar.xz",
+        "bytes": 53997360,
+        "sha256": "29220664ad272c513d3213133ace6d6590303e46b42a17b05bc2bee90e54a888",
+        "url": "https://developer.download.nvidia.com/compute/cuda/redist/libnvjitlink/linux-x86_64/libnvjitlink-linux-x86_64-12.8.93-archive.tar.xz"
+      },
+      {
+        "file": "cudnn-linux-x86_64-9.10.2.21_cuda12-archive.tar.xz",
+        "bytes": 1003149584,
+        "sha256": "d0defcbc4c6dad711ff4cb66d254036a300c9071b07c7b64199aacab534313c1",
+        "url": "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/linux-x86_64/cudnn-linux-x86_64-9.10.2.21_cuda12-archive.tar.xz"
+      }
+    ]
+  },
+  "dependencies": [
+    {
+      "name": "cutlass",
+      "file": "cutlass.zip",
+      "bytes": 52581352,
+      "sha256": "e88f72932f830ee40cb46d398319336e4e9f6dfc235de4b7844be712cf4e6ab4",
+      "url": "https://github.com/NVIDIA/cutlass/archive/refs/tags/v4.7.0.zip"
+    },
+    {
+      "name": "cudnn_frontend",
+      "file": "cudnn_frontend.zip",
+      "bytes": 9842175,
+      "sha256": "0190120bfc8b1f8288c19beffa5a21af643650d6f65e8bad89ab5d7ed74f4273",
+      "url": "https://github.com/NVIDIA/cudnn-frontend/archive/refs/tags/v1.27.0.zip"
+    }
+  ],
+  "toolchain": {
+    "cmake": {
+      "version": "3.31.6",
+      "sha256": "c4b3b237dc7a013590db9e90f70fca2dfdedde09521e920d3339569ea364230a"
+    },
+    "ninja": {
+      "version": "1.12.1",
+      "sha256": "1873a0c26b7688cd860b2d3f376acdb1b754ff0190ed365b6da2563ad92b0da4"
+    },
+    "gcc": {
+      "version": "13.3.0-6ubuntu2~24.04.1",
+      "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26"
+    },
+    "gxx": {
+      "version": "13.3.0-6ubuntu2~24.04.1",
+      "sha256": "1353e9bdd29a7295c7226bf6c63abccce056d8cac31f112e5cdbecc3f28c2769"
+    },
+    "wrapper": {
+      "sha256": "2ca681171dd711279c7818bfa5b182b71afb1562de4993169e3b36d5e4a65ce8"
+    },
+    "nvcc": {
+      "version": "12.8.93",
+      "sha256": "59e4e55f9a38b78c590df1e28a69dad91052958f18a03868ca4a547c043fbba7"
+    }
+  },
+  "cmake_flags": {
+    "onnxruntime_USE_CUDA": "ON",
+    "onnxruntime_USE_EP_API_ADAPTERS": "OFF",
+    "onnxruntime_BUILD_CUDA_EP_AS_PLUGIN": "OFF",
+    "onnxruntime_USE_WEBGPU": "OFF",
+    "CMAKE_CUDA_ARCHITECTURES": "86",
+    "CMAKE_CUDA_RUNTIME_LIBRARY": "Shared",
+    "CMAKE_CXX_STANDARD": "20",
+    "CMAKE_POSITION_INDEPENDENT_CODE": "ON",
+    "CMAKE_MODULE_LINKER_FLAGS": "-Wl,-soname,libonnxruntime_providers_cuda.so",
+    "CMAKE_SKIP_RPATH": "ON",
+    "FETCHCONTENT_UPDATES_DISCONNECTED": "ON",
+    "onnxruntime_NVCC_THREADS": "1",
+    "onnxruntime_USE_FLASH_ATTENTION": "OFF",
+    "onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION": "ON",
+    "onnxruntime_USE_TRT_FUSED_ATTENTION": "OFF",
+    "onnxruntime_USE_LEAN_ATTENTION": "OFF",
+    "onnxruntime_USE_FP4_QMOE": "OFF",
+    "onnxruntime_USE_FP8_QMOE": "OFF",
+    "onnxruntime_USE_FPA_INTB_GEMM": "OFF",
+    "onnxruntime_USE_CUDA_NHWC_OPS": "OFF"
+  },
+  "outputs": [
+    {
+      "bytes": 15384,
+      "export": "Provider_SetHost",
+      "file": "libonnxruntime_providers_shared.so",
+      "needed": [],
+      "sha256": "17f7cf47ad0d7b5ac895ae588fd62c7f85a13842588161b6a24c7d480f062be4",
+      "soname": "libonnxruntime_providers_shared.so"
+    },
+    {
+      "bytes": 116375840,
+      "export": "GetProvider",
+      "file": "libonnxruntime_providers_cuda.so",
+      "needed": [
+        "ld-linux-x86-64.so.2",
+        "libc.so.6",
+        "libcublas.so.12",
+        "libcublasLt.so.12",
+        "libcudart.so.12",
+        "libgcc_s.so.1",
+        "libm.so.6",
+        "libstdc++.so.6"
+      ],
+      "sha256": "d214d8a4ab7b103415955dc5079b1f761c1a1e5770db8cd7c4538abc2519ed91",
+      "soname": "libonnxruntime_providers_cuda.so"
+    }
+  ],
+  "excluded_vendor_static_libraries": [
+    "libculibos.a",
+    "libcudadevrt.a"
+  ],
+  "security_review": "pending",
+  "producer_sha256": "961d71d324337d09118c512981491b7fe74d6756e82f80ddacad6c21bab26b6e"
+}
