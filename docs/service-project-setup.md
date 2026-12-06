@@ -14,7 +14,14 @@ source, additional source locations, storage parent and new index leaf,
 collection and watching choice. Creation uses the existing native
 prepare/reserve/storage/register owner. It does not silently adopt occupied or
 unowned storage. Missing parents, aliases and source/private-state overlap remain
-explicit failures. Uncertain outcomes retain the original request for recovery.
+explicit failures. Refresh and review again if the catalog revision changed.
+If the selected storage is already registered, refresh the library and open the
+existing index.
+
+If Apply reports an unknown outcome, use **Read receipt** in Index Library.
+For a CLI request, send `catalog_index_setup_receipt` through
+`airk service rpc --stdin` with the original caller and key printed in the draft.
+`airk library list --all` shows whether the index is present.
 
 Opening a trusted folder does not create or start an index. Compatible native
 runtime upgrades and capability discovery happen independently and show actual

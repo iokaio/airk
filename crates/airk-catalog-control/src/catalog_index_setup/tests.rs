@@ -259,3 +259,214 @@ fn explicit_setup_never_accepts_a_forged_registration_binding() -> Result<()> {
     assert!(!Path::new(&request.registration.data_root).exists());
     Ok(())
 }
+
+fn control_setup_draft(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    nonce: u8,
+) -> Result<airk_core::catalog_setup::IndexSetupDraft> {
+    use airk_core::{
+        catalog_setup::IndexSetupSelection,
+        service::{ControlMethod, ControlResponse},
+    };
+
+    let base = control.parent().unwrap();
+    let (namespace, epoch) = registry.request_epoch()?;
+    let selection = IndexSetupSelection {
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([nonce; 16]),
+        },
+        expected_catalog_revision: registry.catalog_state()?.context("no catalog")?.revision,
+        name: "Explicit index".into(),
+        primary_root: base.join("source").to_str().unwrap().into(),
+        data_root: base.join("data").to_str().unwrap().into(),
+        collection: "fixture".into(),
+        additional_roots: vec![],
+        setup_watch: false,
+    };
+    let Some(ControlResponse::CatalogIndexSetupDraft { draft, .. }) =
+        crate::catalog_index_setup_control::execute(
+            registry,
+            control,
+            &ControlMethod::CatalogIndexSetupDraft { selection },
+        )?
+    else {
+        anyhow::bail!("expected a setup draft");
+    };
+    Ok(draft)
+}
+
+fn control_setup_fixture() -> Result<(tempfile::TempDir, PathBuf, ServiceRegistry)> {
+    let temp = tempfile::tempdir()?;
+    let base = temp.path().canonicalize()?;
+    let control = base.join("control");
+    crate::local_ipc::prepare_root(&control)?;
+    fs::create_dir(base.join("source"))?;
+    let registry =
+        airk_host::catalog_test_fixture::authority_one(&control, Incarnation::from_bytes([1; 16]))?;
+    Ok((temp, control, registry))
+}
+
+fn assert_apply_refusal(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    draft: airk_core::catalog_setup::IndexSetupDraft,
+    code: &'static str,
+) -> Result<()> {
+    use crate::catalog_index_setup_control::{IndexSetupRefused, execute};
+    use airk_core::service::ControlMethod;
+
+    let request = draft.request.clone();
+    let before = registry.catalog_state()?.context("no catalog")?.revision;
+    let error = match execute(
+        registry,
+        control,
+        &ControlMethod::CatalogIndexSetupApply { draft },
+    ) {
+        Err(error) => error,
+        Ok(response) => anyhow::bail!("expected {code}, got {}", serde_json::to_string(&response)?),
+    };
+    assert_eq!(
+        error.downcast_ref::<IndexSetupRefused>(),
+        Some(&IndexSetupRefused(code)),
+        "{error:#}"
+    );
+    assert!(
+        registry
+            .index_setup_receipt(request.caller, &request.key)?
+            .is_none()
+    );
+    assert_eq!(
+        registry.catalog_state()?.context("no catalog")?.revision,
+        before
+    );
+    Ok(())
+}
+
+#[test]
+fn setup_apply_refusals_at_the_native_boundary() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::service::{ControlMethod, ControlResponse};
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let fresh = control_setup_draft(&mut registry, &control, 12)?;
+    let stale = control_setup_draft(&mut registry, &control, 13)?;
+    let occupied = control_setup_draft(&mut registry, &control, 14)?;
+
+    let data = control.parent().unwrap().join("data");
+    fs::create_dir(&data)?;
+    let occupant = data.join("foreign.txt");
+    fs::write(&occupant, b"keep")?;
+    assert_apply_refusal(
+        &mut registry,
+        &control,
+        occupied,
+        "index_setup_storage_occupied",
+    )?;
+    assert_eq!(fs::read(&occupant)?, b"keep");
+    fs::remove_file(occupant)?;
+    fs::remove_dir(data)?;
+
+    let apply = ControlMethod::CatalogIndexSetupApply { draft: fresh };
+    let Some(ControlResponse::CatalogIndexSetupApplied { receipt }) =
+        execute(&mut registry, &control, &apply)?
+    else {
+        anyhow::bail!("first setup did not succeed");
+    };
+    assert!(matches!(
+        execute(&mut registry, &control, &apply)?,
+        Some(ControlResponse::CatalogIndexSetupApplied { receipt: replay }) if replay == receipt
+    ));
+
+    let duplicate = control_setup_draft(&mut registry, &control, 15)?;
+    assert_eq!(
+        duplicate.storage_action,
+        SetupStorageAction::ReuseOwnedStorage
+    );
+    assert_apply_refusal(
+        &mut registry,
+        &control,
+        duplicate,
+        "index_setup_already_registered",
+    )?;
+    assert_apply_refusal(&mut registry, &control, stale, "catalog_revision_changed")?;
+    Ok(())
+}
+
+#[test]
+fn setup_apply_commit_failure_keeps_outcome_unknown() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::service::{ControlMethod, ControlResponse};
+    use rusqlite::Connection;
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let draft = control_setup_draft(&mut registry, &control, 21)?;
+    let request = draft.request.clone();
+    let reader = Connection::open_with_flags(
+        control.join("service-1.4.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    // A rollback-journal reader can coexist with review and BEGIN IMMEDIATE.
+    // Its shared lock prevents the reservation's COMMIT from getting EXCLUSIVE.
+    let journal: String = reader.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+    assert_eq!(journal, "delete");
+    reader.execute_batch("BEGIN")?;
+    let revision: i64 = reader.query_row(
+        "SELECT revision FROM index_catalog_meta WHERE id=1",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        u64::try_from(revision)?,
+        u64::from(request.expected_catalog_revision)
+    );
+
+    let response = execute(
+        &mut registry,
+        &control,
+        &ControlMethod::CatalogIndexSetupApply { draft },
+    )?;
+    assert!(matches!(
+        response,
+        Some(ControlResponse::CatalogOutcomeUnknown { code, caller, key, request_digest, observation: None })
+            if code == "catalog_index_setup_outcome_unknown" && caller == request.caller
+                && key == request.key && request_digest == request.identity()?
+    ));
+    reader.execute_batch("ROLLBACK")?;
+    assert!(
+        registry
+            .index_setup_receipt(request.caller, &request.key)?
+            .is_none()
+    );
+    assert!(!Path::new(&request.registration.data_root).exists());
+    Ok(())
+}
+
+#[test]
+fn setup_apply_accepted_request_keeps_matching_receipt_when_review_fails() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::service::{CatalogOutcomeObservation, ControlMethod, ControlResponse};
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let draft = control_setup_draft(&mut registry, &control, 22)?;
+    let reserved = registry.reserve_index_setup(&draft.request)?;
+    let data = PathBuf::from(&draft.request.registration.data_root);
+    fs::create_dir(&data)?;
+    fs::write(data.join("foreign.txt"), b"keep")?;
+
+    let response = execute(
+        &mut registry,
+        &control,
+        &ControlMethod::CatalogIndexSetupApply { draft },
+    )?;
+    assert!(matches!(
+        response,
+        Some(ControlResponse::CatalogOutcomeUnknown {
+            code, observation: Some(CatalogOutcomeObservation::IndexSetup { receipt }), ..
+        }) if code == "catalog_index_setup_outcome_unknown" && *receipt == reserved
+    ));
+    assert_eq!(fs::read(data.join("foreign.txt"))?, b"keep");
+    Ok(())
+}

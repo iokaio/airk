@@ -282,6 +282,26 @@ for (const [name, component, props, operation, label] of [
   });
 }
 
+test('setup Apply displays definitive refusal reasons', async () => {
+  for (const [code, reason] of [
+    ['index_setup_already_registered', /storage is already registered/],
+    ['catalog_revision_changed', /library changed after review/],
+    ['index_setup_storage_occupied', /already holds files/],
+  ]) {
+    const f = host();
+    try {
+      const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
+      f.queue('catalog.index_setup_apply', failed(code, { status: 409 }));
+      click(f.render(actual.ApplySetup, props), 'Create index');
+      await f.idle();
+      const tree = f.render(actual.ApplySetup, props);
+      assert.match(text(tree), reason);
+      assert.doesNotMatch(text(tree), /Read receipt|was accepted/);
+      assert.equal(f.calls.length, 1);
+    } finally { f.close(); }
+  }
+});
+
 for (const row of recoveryCases.applicability.filter(row => row.receipt !== null)) {
   test(`actual ${row.operation} unknown offers only ${row.receipt} using its recovery handle`, async () => {
     const f = host();

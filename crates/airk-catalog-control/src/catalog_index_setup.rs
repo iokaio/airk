@@ -5,7 +5,11 @@ use airk_core::{
     catalog_setup::{IndexSetupReceipt, IndexSetupRequest, SetupStage, SetupStorageAction},
     identity::{Incarnation, Sha256Digest, framed_digest},
 };
-use airk_store::service::{collection::Collection, data_scope, registry::ServiceRegistry};
+use airk_store::service::{
+    collection::Collection,
+    data_scope,
+    registry::{ServiceRegistry, catalog::setup::IndexSetupConflict},
+};
 #[cfg(test)]
 use airk_store::{WriterLock, roots::RootConfig, service::collection::Selection};
 use anyhow::{Context, Result, ensure};
@@ -16,6 +20,16 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
 };
+
+/// A read-only validation failure after the review verified receipt absence.
+#[derive(Debug)]
+pub(crate) struct IndexSetupReviewRejected;
+
+impl std::fmt::Display for IndexSetupReviewRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("native index setup review rejected")
+    }
+}
 
 pub struct NativeSetupReview {
     control: PathBuf,
@@ -95,7 +109,6 @@ fn review_inner(
 ) -> Result<NativeSetupReview> {
     airk_host::install_layout::validate_control_root(control)?;
     let control = control.canonicalize()?;
-    validate_request(&control, request)?;
     let registry = ServiceRegistry::open_saved(&control)?;
     let state = registry
         .catalog_state()?
@@ -115,10 +128,10 @@ fn review_inner(
             "index setup is already ready; read its saved receipt"
         );
     } else {
-        ensure!(
-            state.revision == request.expected_catalog_revision,
-            "native setup review is stale"
-        );
+        if state.revision != request.expected_catalog_revision {
+            return Err(anyhow::Error::new(IndexSetupConflict::StaleRevision)
+                .context(IndexSetupReviewRejected));
+        }
         if legacy_adoption.is_none() {
             // Refuse a source or data root inside AIRK-private locations at
             // review time. The reservation repeats this in its transaction.
@@ -128,10 +141,16 @@ fn review_inner(
                 .filter(|source| !source.owner)
                 .map(|source| source.canonical_path.clone())
                 .collect::<Vec<_>>();
-            registry.preflight_source_isolation(&request.registration, &additional)?;
+            registry
+                .preflight_source_isolation(&request.registration, &additional)
+                .context(IndexSetupReviewRejected)?;
         }
     }
-    let mut review = review_filesystem(control, request, previous.is_some())?;
+    let mut review = if previous.is_some() {
+        review_filesystem(control, request, true)?
+    } else {
+        review_filesystem(control, request, false).context(IndexSetupReviewRejected)?
+    };
     review.legacy_adoption = legacy_adoption;
     Ok(review)
 }

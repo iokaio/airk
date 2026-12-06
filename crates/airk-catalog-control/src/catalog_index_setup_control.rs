@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit native setup on the existing accepted metadata actor. The saved
 //! operation survives waiter cancellation; source files are never modified.
+use crate::catalog_index_setup::{IndexSetupReviewRejected, NativeSetupReview};
+use airk_core::identity::Sha256Digest;
 use airk_core::{
     catalog_setup::{IndexSetupDraft, IndexSetupRequest, SetupCompletion, SetupSource, SetupStage},
     service::{ControlMethod, ControlResponse},
 };
-use airk_store::service::registry::ServiceRegistry;
+use airk_store::service::registry::{
+    ServiceRegistry, SourceBoundary,
+    catalog::setup::{IndexSetupConflict, IndexSetupReservationRejected},
+};
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
@@ -25,6 +30,17 @@ impl std::fmt::Display for IndexSetupRefused {
 /// can act on (a missing folder, overlapping folders, occupied or redirected
 /// storage); `None` keeps the generic code.
 pub fn setup_refusal(error: &anyhow::Error) -> Option<&'static str> {
+    if let Some(conflict) = error.downcast_ref::<IndexSetupConflict>() {
+        return Some(match conflict {
+            IndexSetupConflict::StaleRevision => "catalog_revision_changed",
+            IndexSetupConflict::ExistingIndex | IndexSetupConflict::ExistingRegistration => {
+                "index_setup_already_registered"
+            }
+        });
+    }
+    if error.is::<SourceBoundary>() {
+        return Some("index_setup_paths_overlap");
+    }
     if error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
@@ -41,6 +57,14 @@ pub fn setup_refusal(error: &anyhow::Error) -> Option<&'static str> {
         ("must be disjoint", "index_setup_paths_overlap"),
         ("roots overlap", "index_setup_paths_overlap"),
         ("occupied", "index_setup_storage_occupied"),
+        (
+            "foreign service collection binding",
+            "index_setup_storage_occupied",
+        ),
+        (
+            "collection storage is already registered",
+            "index_setup_storage_occupied",
+        ),
         ("redirected", "index_setup_path_redirected"),
         ("linked", "index_setup_path_redirected"),
         ("must be a directory", "index_setup_path_not_a_folder"),
@@ -76,14 +100,16 @@ pub fn execute(
         "foreign setup caller"
     );
     let request_digest = draft.request.identity()?;
-    match execute_inner(registry, control, method) {
-        Ok(response) => Ok(response),
-        Err(_) => {
-            // A failed lookup/commit can hide an already accepted operation.
-            // Never report generic known-no-write after an Apply attempt. The
-            // original key survives so an explicit receipt read can reconcile.
-            let observation = registry
-                .index_setup_receipt(draft.request.caller, &draft.request.key)
+    match apply(registry, control, draft, request_digest) {
+        Ok(response) => Ok(Some(response)),
+        Err(failure) => {
+            let saved = registry.index_setup_receipt(draft.request.caller, &draft.request.key);
+            // A failed lookup or commit can hide an accepted operation. A
+            // refusal needs both a pre-commit failure and confirmed absence.
+            if let (ApplyFailure::BeforeReservation(error), Ok(None)) = (failure, &saved) {
+                return Err(refused(error));
+            }
+            let observation = saved
                 .ok()
                 .flatten()
                 .filter(|receipt| {
@@ -105,6 +131,98 @@ pub fn execute(
     }
 }
 
+enum ApplyFailure {
+    BeforeReservation(anyhow::Error),
+    Uncertain,
+}
+
+impl From<anyhow::Error> for ApplyFailure {
+    fn from(_: anyhow::Error) -> Self {
+        Self::Uncertain
+    }
+}
+
+fn apply(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    draft: &IndexSetupDraft,
+    request_digest: Sha256Digest,
+) -> std::result::Result<ControlResponse, ApplyFailure> {
+    let request = &draft.request;
+    let caller = request.caller;
+    let review = match registry.index_setup_receipt(caller, &request.key)? {
+        Some(saved) => {
+            if saved.request != *request || saved.request_digest != request_digest {
+                return Err(ApplyFailure::Uncertain);
+            }
+            if saved.stage == SetupStage::Ready {
+                return Ok(ControlResponse::CatalogIndexSetupApplied { receipt: saved });
+            }
+            // Exact accepted retries revalidate owned partial state. The
+            // operation may already have changed the reviewed storage.
+            crate::catalog_index_setup::review(control, request)?
+        }
+        None => review_and_reserve(registry, control, draft)?,
+    };
+
+    let prepared =
+        crate::catalog_index_setup::prepare(registry, control, review)?.record(registry)?;
+    let state = registry
+        .catalog_state()?
+        .context("setup catalog disappeared")?;
+    let completion = SetupCompletion {
+        legacy_adoption: None,
+        prepared_digest: prepared
+            .preparation
+            .as_ref()
+            .context("native preparation missing")?
+            .digest,
+        expected_catalog_revision: state.revision,
+        expected_source_revision: prepared.source_revision,
+    };
+    Ok(ControlResponse::CatalogIndexSetupApplied {
+        // U103: the new index is readable through its own index set.
+        receipt: registry.complete_index_setup_with_index_set(
+            caller,
+            &request.key,
+            request_digest,
+            &completion,
+        )?,
+    })
+}
+
+fn review_and_reserve(
+    registry: &mut ServiceRegistry,
+    control: &Path,
+    draft: &IndexSetupDraft,
+) -> std::result::Result<NativeSetupReview, ApplyFailure> {
+    let review = crate::catalog_index_setup::review(control, &draft.request).map_err(|error| {
+        if error.is::<IndexSetupReviewRejected>() {
+            ApplyFailure::BeforeReservation(error)
+        } else {
+            ApplyFailure::Uncertain
+        }
+    })?;
+    let review_digest = review
+        .review_digest()
+        .map_err(ApplyFailure::BeforeReservation)?;
+    if review_digest != draft.review_digest || review.storage_action() != draft.storage_action {
+        return Err(ApplyFailure::BeforeReservation(anyhow::anyhow!(
+            "setup filesystem review changed; review again before applying"
+        )));
+    }
+    registry
+        .reserve_index_setup(&draft.request)
+        .map_err(|error| {
+            if error.is::<IndexSetupReservationRejected>() {
+                ApplyFailure::BeforeReservation(error)
+            } else {
+                ApplyFailure::Uncertain
+            }
+        })?;
+    Ok(review)
+}
+
 fn execute_inner(
     registry: &mut ServiceRegistry,
     control: &Path,
@@ -112,7 +230,6 @@ fn execute_inner(
 ) -> Result<Option<ControlResponse>> {
     let caller = match method {
         ControlMethod::CatalogIndexSetupDraft { .. }
-        | ControlMethod::CatalogIndexSetupApply { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. } => crate::local_ipc::caller_identity()?,
         _ => return Ok(None),
     };
@@ -172,59 +289,6 @@ fn execute_inner(
                     request,
                     review.storage_action(),
                     review.review_digest()?,
-                )?,
-            }
-        }
-        ControlMethod::CatalogIndexSetupApply { draft } => {
-            draft.validate()?;
-            ensure!(draft.request.caller == caller, "foreign setup caller");
-            let request = &draft.request;
-            let saved = registry.index_setup_receipt(caller, &request.key)?;
-            if let Some(saved) = &saved {
-                ensure!(
-                    saved.request == *request && saved.request_digest == request.identity()?,
-                    "setup request key conflict"
-                );
-                if saved.stage == SetupStage::Ready {
-                    return Ok(Some(ControlResponse::CatalogIndexSetupApplied {
-                        receipt: saved.clone(),
-                    }));
-                }
-            }
-            let review = crate::catalog_index_setup::review(control, request)?;
-            if saved.is_none() {
-                ensure!(
-                    review.review_digest()? == draft.review_digest
-                        && review.storage_action() == draft.storage_action,
-                    "setup filesystem review changed; review again before applying"
-                );
-                registry.reserve_index_setup(request)?;
-            }
-            // Exact accepted retries revalidate owned partial state. Their old
-            // create-leaf preview need not describe the directory now created
-            // by that same operation; a different saved request never resumes.
-            let prepared =
-                crate::catalog_index_setup::prepare(registry, control, review)?.record(registry)?;
-            let state = registry
-                .catalog_state()?
-                .context("setup catalog disappeared")?;
-            let completion = SetupCompletion {
-                legacy_adoption: None,
-                prepared_digest: prepared
-                    .preparation
-                    .as_ref()
-                    .context("native preparation missing")?
-                    .digest,
-                expected_catalog_revision: state.revision,
-                expected_source_revision: prepared.source_revision,
-            };
-            ControlResponse::CatalogIndexSetupApplied {
-                // U103: the new index is readable through its own index set.
-                receipt: registry.complete_index_setup_with_index_set(
-                    caller,
-                    &request.key,
-                    request.identity()?,
-                    &completion,
                 )?,
             }
         }

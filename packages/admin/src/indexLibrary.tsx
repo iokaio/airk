@@ -618,6 +618,8 @@ const DATA_ROOT_HINT =
 
 /** Readable reasons for the setup review's refusal codes (service `IndexSetupRefused`). */
 const SETUP_FAILURES: Record<string, string> = {
+  catalog_revision_changed: 'The index library changed after review. Refresh the library and review the setup again.',
+  index_setup_already_registered: 'This storage is already registered. Refresh the library to find the existing index.',
   index_setup_path_missing:
     "A folder does not exist: the folder to index, or the data root's parent folder. Check the paths, or use Browse….",
   index_setup_paths_overlap:
@@ -703,6 +705,7 @@ function ApplySetup(props: {
   const [apply, runApply] = useCall();
   const [receipt, runReceipt] = useCall();
   const applied = okResult(apply);
+  const refusal = SETUP_FAILURES[failedCode(apply) ?? ''];
   const indexId = applied !== null ? findString(applied, 'index_id', (v) => isCatalogId('idx_', v)) : null;
   return (
     <div class="apply">
@@ -715,6 +718,7 @@ function ApplySetup(props: {
       >
         Create index
       </button>
+      {refusal !== undefined ? <p class="error">{refusal}</p> : null}
       <Outcome state={apply} />
       <ReviewHint state={apply} confirm={null} onReviewAgain={props.onReviewAgain} />
       {applied !== null || unknownIn(apply) ? (

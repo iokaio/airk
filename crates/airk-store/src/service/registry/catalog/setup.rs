@@ -21,6 +21,39 @@ use std::path::Path;
 
 const KIND: &str = "catalog_index_setup";
 
+/// The reservation found no saved request and stopped before attempting commit.
+#[derive(Debug)]
+pub struct IndexSetupReservationRejected(String);
+
+impl std::fmt::Display for IndexSetupReservationRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexSetupConflict {
+    StaleRevision,
+    ExistingIndex,
+    ExistingRegistration,
+}
+
+impl std::fmt::Display for IndexSetupConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::StaleRevision => "index setup review is stale",
+            Self::ExistingIndex => {
+                "index setup already has a library identity; review the existing index"
+            }
+            Self::ExistingRegistration => {
+                "existing native registration requires reviewed metadata completion"
+            }
+        })
+    }
+}
+
+impl std::error::Error for IndexSetupConflict {}
+
 mod checkpoint;
 #[cfg(test)]
 mod legacy_adoption;
@@ -342,10 +375,26 @@ impl ServiceRegistry {
             return Ok(previous);
         }
         current_key(&tx, &request.key)?;
-        no_pending_fence(&tx)?;
+        let receipt = Self::reserve_new_setup(&tx, &self.root, request, legacy_adoption, state)
+            .map_err(|error| {
+                let message = error.to_string();
+                error.context(IndexSetupReservationRejected(message))
+            })?;
+        tx.commit()?;
+        Ok(receipt)
+    }
+
+    fn reserve_new_setup(
+        tx: &rusqlite::Transaction<'_>,
+        root: &Path,
+        request: &IndexSetupRequest,
+        legacy_adoption: Option<Sha256Digest>,
+        state: super::CatalogState,
+    ) -> Result<IndexSetupReceipt> {
+        no_pending_fence(tx)?;
         ensure!(
             state.revision == request.expected_catalog_revision,
-            "index setup review is stale"
+            IndexSetupConflict::StaleRevision
         );
         let occupied: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM index_definitions WHERE legacy_binding=?1 OR id=?2)",
@@ -355,27 +404,21 @@ impl ServiceRegistry {
             ],
             |row| row.get(0),
         )?;
-        ensure!(
-            !occupied,
-            "index setup already has a library identity; review the existing index"
-        );
+        ensure!(!occupied, IndexSetupConflict::ExistingIndex);
         let existing: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE binding=?1)",
             [request.registration.binding.to_string()],
             |row| row.get(0),
         )?;
-        ensure!(
-            !existing,
-            "existing native registration requires reviewed metadata completion"
-        );
+        ensure!(!existing, IndexSetupConflict::ExistingRegistration);
         super::super::super::data_scope::check(
             Path::new(&request.registration.data_root),
-            &self.root,
+            root,
             state.namespace,
         )?;
         super::super::source_isolation::validate(
-            &tx,
-            &self.root,
+            tx,
+            root,
             &request.registration,
             &additional(request),
         )?;
@@ -447,7 +490,7 @@ impl ServiceRegistry {
         if legacy_adoption.is_some() {
             // New durable receipt semantics fence older managed readers before
             // any destination metadata or Current evidence can be written.
-            super::super::runtime_contract::arm_in_transaction(&tx)?;
+            super::super::runtime_contract::arm_in_transaction(tx)?;
         }
         tx.execute(
             "INSERT INTO index_operation_receipts VALUES(?1,?2,'reserved',?3,?4)",
@@ -459,8 +502,8 @@ impl ServiceRegistry {
             ],
         )?;
         super::super::register_project_in(
-            &tx,
-            &self.root,
+            tx,
+            root,
             &request.registration,
             None,
             false,
@@ -491,7 +534,6 @@ impl ServiceRegistry {
             )? == 1,
             "index setup catalog revision changed"
         );
-        tx.commit()?;
         Ok(receipt)
     }
 

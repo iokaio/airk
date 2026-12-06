@@ -2640,3 +2640,68 @@ policy blocked recursive cleanup, so the idle target remains in the
 worktree with 9,218,959,699 bytes of audited outputs. C: had 547,718,180,864
 free bytes after the audit. Security review and the rebuilt candidate's
 installed Windows, macOS and Linux journeys remain pending.
+
+
+## 5 December 2026 · Index setup Apply refusals
+
+The Windows reproduction on base `2bd9bdebdebf95f9d7772554a3e38f97e1742fda`
+returned `catalog_index_setup_outcome_unknown` with no observation for all three
+cases. It applied the first setup, drafted the same name and root with a fresh
+key and `reuse_owned_storage`, then applied that draft. A separate stale draft
+and a draft whose storage became occupied returned the same unknown response.
+The repeat registration is the likely cause of the reported 1.8.216 smoke
+failure. The second machine's catalog and receipts were unavailable.
+
+The catalog owner now requires receipt absence plus a failure before the first
+commit attempt to return a known refusal. The repeat binding returns
+`index_setup_already_registered`, a stale revision returns
+`catalog_revision_changed`, and occupied storage returns
+`index_setup_storage_occupied`. A blocked commit remained unknown and a failure
+after a saved reservation retained its matching observation. Exact replay
+returned the original ready receipt. Admin preserves these refusals as HTTP 409
+and displays the reasons. The CLI retains its JSON and names the receipt lookup
+and index list. The public MCP tool catalog has no index setup mutation.
+
+Validation on `prep/index-setup-refusal` used the Windows target
+`temp/cargo-gte-decision76` with `CARGO_INCREMENTAL=1` and offline Cargo. The
+baseline selector was
+`test(=catalog_index_setup::tests::setup_apply_refusals_at_the_native_boundary)`
+with `cargo nextest run --profile ci -p airk-catalog-control --lib --no-default-features --locked --timings --no-capture -E`.
+It ran 1 test with 70 filtered in 4.386 s and took 23.192 s including build
+and output audit. Run ID `0747d599-1e42-422d-8c47-5a1e994edf27`.
+The first build attempt stopped at a test formatting diagnostic before any test ran.
+
+The final native selection ran each test once with retries disabled.
+
+```console
+cargo nextest run --profile ci --no-default-features -p airk-catalog-control -p airk-store -p airkctl -p airk-https --lib --bins --locked --timings -E 'test(catalog_index_setup::tests::) | test(catalog_index_setup_control::refusal_tests::) | test(service::registry::catalog::setup::tests::) | test(=cli::library::tests::setup_unknown_prints_reconciliation_guidance_and_keeps_json) | test(=admin_plane::tests::r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identity)'
+```
+
+Nextest passed 29 of 29 across five binaries with 1,439 filtered in 16.665 s.
+The run took 90.363 s with build and output audit. Run ID
+`011d8eb0-8c22-4f03-8a68-f8c0586e2394`. The preceding build stopped at two
+fixture compile errors before selecting any tests. Cargo timing reports are in
+the target's `cargo-timings` directory under timestamps
+`20261206T015314107Z`, `20261206T015615567Z`, `20261206T020143658Z`,
+`20261206T020355706Z` and `20261206T020620356Z`.
+
+The single Clippy invocation was
+`cargo clippy --locked --offline --no-default-features --all-targets --timings -p airk-catalog-control -p airk-store -p airkctl -p airk-https -- -D warnings`.
+It stopped on missing imports in the new CLI test after 103.136 s. The imports
+were corrected and the CLI test passed in Nextest. Clippy has no passing receipt.
+Admin `npm run build --prefix packages/admin` and `npm run check --prefix packages/admin`
+passed. `node --test packages/admin/test/r04Outcomes.test.mjs` passed 38 tests in
+404 ms. The sealed JavaScript SHA-256 is
+`7f60c87c667851b3f3e127978ddf801008845633b62f57964ea064ff35c44938`.
+Repository, formatting and whitespace checks passed.
+
+The effective Windows user, interactive Explorer user and default owner were
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+C: had 580,164,034,560 free bytes at the initial sample and 555,897,729,024
+after the final native batch. The 50 GiB Cargo reservation left the 175 GiB
+floor intact. The warm target and timing receipts were retained. The shell
+policy rejected recursive cleanup of the task's generated Admin dependencies
+and npm cache. The ignored directories remain at `packages/admin/node_modules`
+and `temp/index-setup-refusal-npm`. AIRK MCP status tools were unavailable.
+No installed AIRK or paid calls were used. The commit awaits coordinator
+security review.

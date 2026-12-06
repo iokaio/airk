@@ -2351,6 +2351,58 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
     let apply = json!({"method": {"catalog_index_setup_apply": {"draft": {
         "schema": 1, "request": public_request, "storage_action": "create_missing_leaf", "review_digest": "3d".repeat(32)
     }}}, "review": "06".repeat(16)});
+    let selection = json!({"catalog_index_setup_draft": {"selection": {
+        "expected_catalog_revision": 3, "name": "Docs", "primary_root": "/fiction/docs", "data_root": "/fiction/index",
+        "collection": "docs", "additional_roots": [], "setup_watch": false
+    }}});
+
+    for code in [
+        "index_setup_already_registered",
+        "catalog_revision_changed",
+        "index_setup_storage_occupied",
+    ] {
+        let (plane, sent, _) = r04_recovery_plane(vec![
+            Some(epoch(7)),
+            Some(ControlResponse::CatalogIndexSetupDraft {
+                draft: draft.clone(),
+                request_digest,
+            }),
+            Some(ControlResponse::Failure { code: code.into() }),
+        ]);
+        let (cookie, csrf) = private_slot(&plane);
+        let (status, reviewed) = envelope(
+            &plane,
+            api_call(
+                &cookie,
+                &csrf,
+                "catalog.index_setup_draft",
+                &selection.to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, 200, "{reviewed}");
+        let (status, refused) = envelope(
+            &plane,
+            api_call(
+                &cookie,
+                &csrf,
+                "catalog.index_setup_apply",
+                &apply.to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, 409, "{refused}");
+        assert_eq!(
+            refused,
+            json!({
+                "schema": "airk-admin/1", "ok": false,
+                "error": {"code": code, "class": "refused", "retryable": false,
+                    "native": {"status": "failure", "code": code}}
+            })
+        );
+        assert_eq!(sent.lock().unwrap().len(), 3);
+    }
+
     let (plane, sent, _) = r04_recovery_plane(vec![
         Some(epoch(7)),
         Some(ControlResponse::CatalogIndexSetupDraft {
@@ -2371,10 +2423,6 @@ async fn r04_actual_setup_apply_and_receipt_preserve_data_but_not_session_identi
         }),
     ]);
     let (cookie, csrf) = private_slot(&plane);
-    let selection = json!({"catalog_index_setup_draft": {"selection": {
-        "expected_catalog_revision": 3, "name": "Docs", "primary_root": "/fiction/docs", "data_root": "/fiction/index",
-        "collection": "docs", "additional_roots": [], "setup_watch": false
-    }}});
     let (status, reviewed) = envelope(
         &plane,
         api_call(

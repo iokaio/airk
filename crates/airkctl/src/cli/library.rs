@@ -483,6 +483,8 @@ fn plain(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+const SETUP_OUTCOME_GUIDANCE: &str = "Index setup outcome unknown. Read `catalog_index_setup_receipt` with `airk service rpc --stdin` using the original caller and key. Run `airk library list --all` to check whether the index is present.";
+
 fn setup(
     cx: &mut Context,
     selection: &Selection,
@@ -544,12 +546,7 @@ fn setup(
     let ControlResponse::CatalogIndexSetupDraft { draft, .. } = response else {
         return Ok(code);
     };
-    let applied = request(
-        cx,
-        &control,
-        ControlMethod::CatalogIndexSetupApply { draft },
-    )?;
-    Ok(print_control(cx, &applied))
+    apply_setup(cx, &control, draft)
 }
 
 /// The catalog revision a draft is reviewed against: the first index page's.
@@ -587,12 +584,27 @@ fn setup_apply(
     let draft = value.get("draft").cloned().unwrap_or(value);
     let draft: IndexSetupDraft = serde_json::from_value(draft)
         .map_err(|_| usage(cx, "--draft-file holds no index setup draft"))?;
-    let response = request(
-        cx,
-        &control,
-        ControlMethod::CatalogIndexSetupApply { draft },
-    )?;
-    Ok(print_control(cx, &response))
+    apply_setup(cx, &control, draft)
+}
+
+fn apply_setup(cx: &mut Context, control: &Path, draft: IndexSetupDraft) -> Result<u8, u8> {
+    let response = request(cx, control, ControlMethod::CatalogIndexSetupApply { draft })?;
+    Ok(print_setup_apply(cx, &response))
+}
+
+fn print_setup_apply(cx: &mut Context, response: &ControlResponse) -> u8 {
+    let ControlResponse::CatalogOutcomeUnknown { code, .. } = response else {
+        return print_control(cx, response);
+    };
+    super::print_compact(cx, response);
+    let mut line = ErrorLine::new(
+        ExitClass::OutcomeUnknown,
+        code,
+        false,
+        SETUP_OUTCOME_GUIDANCE,
+    );
+    line.native = serde_json::to_value(response).ok();
+    fail(cx, &line)
 }
 
 /// The current detail of `entity` (at any revision).
@@ -993,6 +1005,69 @@ mod tests {
         };
         assert_eq!(whole_scope(index, &sources), vec![whole(3), whole(6)]);
         assert_eq!(whole_scope(index, &sources[1..3]), Vec::<ScopeAtom>::new());
+    }
+
+    #[test]
+    fn setup_unknown_prints_reconciliation_guidance_and_keeps_json() -> anyhow::Result<()> {
+        use super::super::{Context, Io, Output};
+        use super::print_setup_apply;
+        use airk_core::{
+            identity::Sha256Digest,
+            service::{ControlResponse, RequestKey},
+        };
+
+        let response = ControlResponse::CatalogOutcomeUnknown {
+            code: "catalog_index_setup_outcome_unknown".into(),
+            caller: Incarnation::from_bytes([1; 16]),
+            key: RequestKey {
+                namespace: Incarnation::from_bytes([2; 16]),
+                epoch: 3,
+                nonce: Incarnation::from_bytes([4; 16]),
+            },
+            request_digest: Sha256Digest::from_bytes([5; 32]),
+            observation: None,
+        };
+        for output in [Output::Text, Output::Json] {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut io = Io {
+                read_attempt: None,
+                stdin: &mut std::io::empty(),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+                full_responses: false,
+                window: None,
+            };
+            let mut cx = Context {
+                output,
+                io: &mut io,
+            };
+            assert_eq!(print_setup_apply(&mut cx, &response), 6);
+
+            let native: serde_json::Value = serde_json::from_slice(&stdout)?;
+            assert_eq!(
+                native,
+                serde_json::json!({
+                    "status": "catalog_outcome_unknown",
+                    "code": "catalog_index_setup_outcome_unknown",
+                    "caller": "01".repeat(16),
+                    "key": {"namespace": "02".repeat(16), "epoch": 3, "nonce": "04".repeat(16)},
+                    "request_digest": "05".repeat(32)
+                })
+            );
+            let message = match output {
+                Output::Text => String::from_utf8(stderr)?,
+                Output::Json => {
+                    let error: serde_json::Value = serde_json::from_slice(&stderr)?;
+                    assert_eq!(error["class"], "outcome_unknown");
+                    assert_eq!(error["native"], native);
+                    error["message"].as_str().unwrap().to_owned()
+                }
+            };
+            assert!(message.contains("airk service rpc"), "{message}");
+            assert!(message.contains("airk library list --all"), "{message}");
+        }
+        Ok(())
     }
 
     #[test]
