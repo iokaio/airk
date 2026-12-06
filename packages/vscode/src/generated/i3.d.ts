@@ -1279,6 +1279,15 @@ export type WorkbenchChildSnapshot = {
     vendor_turn_id: string | null;
 };
 
+export type WorkbenchClientInstallation = {
+    adapter_id: string;
+    executable: string;
+};
+
+export type WorkbenchClientInventory = {
+    clients: Array<WorkbenchClientInstallation>;
+};
+
 export type WorkbenchContextScoring = {
     state: "disabled";
 } | {

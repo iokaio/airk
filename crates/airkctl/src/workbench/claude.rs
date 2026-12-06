@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Claude Code's bounded, private NDJSON stream and its native job.
+#[cfg(windows)]
+use super::client_folders;
 use super::native::{AtomicJobChild, ChildJob};
 use super::{
     acp, auth, codex,
     protocol::{EditMode, History},
 };
-#[cfg(windows)]
-use super::{antigravity, client_folders, grok};
 use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
+use airk_core::workbench_owner::inventory;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -137,59 +138,23 @@ pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
     if let Some((exe, _)) = CONSOLE_FIXTURE.get() {
         return matches!(id, "claude" | "codex").then(|| exe.clone());
     }
-    use KnownFolder::{LocalAppData, Profile, RoamingAppData};
-    use airk_process::user_folders::KnownFolder;
-    let candidates: &[(KnownFolder, &str)] = match id {
-        "claude" => &[
-            (
-                RoamingAppData,
-                "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
-            ),
-            (Profile, ".local/bin/claude.exe"),
-        ],
-        "copilot" => &[(
-            RoamingAppData,
-            "npm/node_modules/@github/copilot/node_modules/@github/copilot-win32-x64/copilot.exe",
-        )],
-        "codex" => &[
-            (LocalAppData, "Programs/OpenAI/Codex/bin/codex.exe"),
-            (
-                RoamingAppData,
-                "npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-            ),
-            (
-                RoamingAppData,
-                "npm/node_modules/@openai/codex/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-            ),
-        ],
-        "gemini" => &[(
-            RoamingAppData,
-            "npm/node_modules/@google/gemini-cli/dist/index.js",
-        )],
-        "grok" => return grok::executable(),
-        "agy" => return antigravity::executable(),
-        _ => return None,
-    };
-    candidates
-        .iter()
-        .find_map(|&(folder, relative)| client_folders::executable(folder, relative))
+    inventory::windows_executable(id, |folder, relative| {
+        use airk_process::user_folders::KnownFolder;
+        let folder = match folder {
+            inventory::ClientFolder::Profile => KnownFolder::Profile,
+            inventory::ClientFolder::Local => KnownFolder::LocalAppData,
+            inventory::ClientFolder::Roaming => KnownFolder::RoamingAppData,
+        };
+        client_folders::executable(folder, relative)
+    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn configured_executable(id: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let name = match id {
-        "claude" | "copilot" | "codex" | "grok" | "agy" | "gemini" => id,
-        _ => return None,
-    };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|directory| directory.is_absolute())
-        .find_map(|directory| {
-            let program = directory.join(name).canonicalize().ok()?;
-            let info = program.metadata().ok()?;
-            (info.is_file() && info.permissions().mode() & 0o111 != 0).then_some(program)
-        })
+    if !inventory::ADAPTERS.contains(&id) && id != "gemini" {
+        return None;
+    }
+    airk_process::user_folders::path_executable(id)
 }
 
 pub(super) fn configured_route(adapter: &str) -> Option<(&'static str, &'static str)> {

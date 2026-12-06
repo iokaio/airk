@@ -75,11 +75,16 @@ export type CallState<Name extends string = Operation> =
   | { phase: 'done'; operation: Name; result: CallResult; at: number };
 
 export function useCall(invoke: typeof call = call): [CallState, (operation: Operation, body: unknown) => Promise<CallResult>] {
-  const [state, setState] = useState<CallState>({ phase: 'idle' });
+  return useNamedCall(invoke);
+}
+
+export function useNamedCall<Name extends string>(invoke: (operation: Name, body: unknown) => Promise<CallResult>):
+  [CallState<Name>, (operation: Name, body: unknown) => Promise<CallResult>] {
+  const [state, setState] = useState<CallState<Name>>({ phase: 'idle' });
   // Only the newest call shows: an older answer that arrives late is returned
   // to its caller but never replaces the newer one on screen.
   const latest = useRef(0);
-  const run = async (operation: Operation, body: unknown): Promise<CallResult> => {
+  const run = async (operation: Name, body: unknown): Promise<CallResult> => {
     const ticket = ++latest.current;
     setState({ phase: 'pending', operation });
     const result = await invoke(operation, body);

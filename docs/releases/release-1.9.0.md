@@ -1,5 +1,12 @@
 # AIRK 1.9.0 source candidate and historical development checkpoints
 
+## Browser Admin source, 6 December 2026
+
+The Agents page shows the installed Workbench CLI roster. After Stop, the
+Service page reports missing confirmation and checks for recovery at the saved
+address. It reconnects when the replacement service accepts the existing
+browser sign-in.
+
 ## Workbench source, 3 December 2026
 
 Workbench decision 64 adds `read_document` to the six-tool agent MCP catalog. The tool returns indexed document text with original page, section, cell or paragraph locators and the checked revision. The terminal command is `airk read-document`. [Workbench decisions](../Workbench-v2/decisions.md)

@@ -19,6 +19,7 @@ pub mod workbench;
 pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
 pub const RESULT_EXPORT_OPERATION: &str = "workbench.result.export";
+pub const CLIENT_INVENTORY_OPERATION: &str = "workbench.client_inventory";
 pub const SCORING_STATUS_OPERATION: &str = "workbench.scoring_status";
 
 /// The service management scoring read takes an empty object.
@@ -133,7 +134,7 @@ pub fn route(target: &str) -> Option<LocalRoute<'_>> {
         return (is_operation_id(operation)
             && (matches!(
                 operation,
-                SCORING_STATUS_OPERATION | RESULT_EXPORT_OPERATION
+                CLIENT_INVENTORY_OPERATION | SCORING_STATUS_OPERATION | RESULT_EXPORT_OPERATION
             ) || !operation.starts_with("workbench.")))
         .then_some(LocalRoute::Call {
             space: Space::Service,

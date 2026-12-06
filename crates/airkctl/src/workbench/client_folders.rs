@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Windows folders used for Workbench client discovery and account probes.
-use airk_process::user_folders::{KnownFolder, known_folder};
+use airk_process::user_folders::{KnownFolder, known_folder, resolve_executable};
 use std::path::{Path, PathBuf};
 
 #[cfg(all(debug_assertions, feature = "test-support"))]
@@ -72,8 +72,7 @@ pub(super) fn executable(folder: KnownFolder, relative: &str) -> Option<PathBuf>
     } else {
         None
     };
-    let path = candidate.canonicalize().ok()?;
-    path.is_file().then_some(path)
+    resolve_executable(&candidate)
 }
 
 #[cfg(all(test, debug_assertions, feature = "test-support"))]

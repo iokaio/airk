@@ -8,6 +8,7 @@ use super::*;
 use airk_core::{
     agent_scope::CatalogListing,
     index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, SourceImportState},
+    workbench_owner::inventory::{self, WorkbenchClientInventory},
     workbench_records::reads::{ReadWorkOutcome, ReadWorkResult, WorkView},
 };
 use contract::local::{self, LocalRequest, LocalRoute, Space};
@@ -95,6 +96,26 @@ pub(super) fn transport_facts<'a>(
     }
 }
 
+pub(super) fn installed_clients() -> WorkbenchClientInventory {
+    #[cfg(windows)]
+    let locate = |adapter: &str| {
+        use airk_process::user_folders::{KnownFolder, known_folder, resolve_executable};
+        inventory::windows_executable(adapter, |folder, relative| {
+            let folder = match folder {
+                inventory::ClientFolder::Profile => KnownFolder::Profile,
+                inventory::ClientFolder::Local => KnownFolder::LocalAppData,
+                inventory::ClientFolder::Roaming => KnownFolder::RoamingAppData,
+            };
+            resolve_executable(&known_folder(folder).ok()?.join(relative))
+        })
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let locate = airk_process::user_folders::path_executable;
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    let locate = |_: &str| None;
+    inventory::installed(locate)
+}
+
 impl AdminPlane {
     pub fn with_browser_catalog(mut self, reader: BrowserCatalog) -> Self {
         self.browser_catalog = Some(reader);
@@ -177,6 +198,34 @@ impl AdminPlane {
             _ => Err(AdminCode::AdminNotFound),
         };
         result.unwrap_or_else(refusal)
+    }
+
+    pub(super) async fn client_inventory(
+        &self,
+        body: &[u8],
+        observe: fn() -> WorkbenchClientInventory,
+    ) -> Result<HttpResponse, AdminCode> {
+        use airk_endpoint::admin_contract::Authorization;
+
+        if serde_json::from_slice::<Value>(body).ok() != Some(json!({})) {
+            return Err(AdminCode::AdminMalformedRequest);
+        }
+        self.require_native_admission()?;
+        let operation = local::CLIENT_INVENTORY_OPERATION;
+        let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
+        let row = table
+            .admin_row(operation)
+            .ok_or(AdminCode::AdminOperationUnknown)?;
+        if row.method != "WorkbenchClientInventory"
+            || !row.authorization.contains(&Authorization::AdminLocalRead)
+        {
+            return Err(AdminCode::AdminInternal);
+        }
+        let observed = tokio::task::spawn_blocking(observe)
+            .await
+            .map_err(|_| AdminCode::AdminInternal)?;
+        let result = serde_json::to_value(observed).map_err(|_| AdminCode::AdminInternal)?;
+        Ok(success_review(operation, result, None, None))
     }
 
     pub(super) async fn scoring_status(&self, body: &[u8]) -> Result<HttpResponse, AdminCode> {

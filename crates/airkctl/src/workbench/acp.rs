@@ -510,7 +510,7 @@ pub(super) fn admitted_modes(id: &str) -> &'static [EditMode] {
 
 pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
     thread::scope(|scope| {
-        let probes: Vec<_> = ["claude", "copilot", "grok", "agy", "codex"]
+        let probes: Vec<_> = airk_core::workbench_owner::inventory::ADAPTERS
             .into_iter()
             .map(|id| {
                 (

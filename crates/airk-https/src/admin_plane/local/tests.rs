@@ -52,6 +52,90 @@ fn post(path: String, origin: &str, body: Value) -> Request<Full<Bytes>> {
 }
 
 #[tokio::test]
+async fn admin_client_inventory_retains_passive_installations_and_requires_local_admission() {
+    const PATH: &str = "/admin/api/v1/call/workbench.client_inventory";
+    const ORIGIN: &str = "http://localhost:9332";
+    let plane = plane();
+    let response = plane
+        .client_inventory(b"{}", || {
+            inventory::installed(|id| {
+                (id == "grok" || id == "agy")
+                    .then(|| std::path::PathBuf::from(format!("/fixture/{id}")))
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "schema": "airk-admin/1",
+            "ok": true,
+            "operation": "workbench.client_inventory",
+            "result": { "clients": [
+                {"adapter_id": "grok", "executable": "/fixture/grok"},
+                {"adapter_id": "agy", "executable": "/fixture/agy"}
+            ]}
+        })
+    );
+
+    assert_eq!(
+        plane
+            .handle(
+                post(PATH.into(), ORIGIN, json!({"start":true})),
+                Some(ConnectionPeer::proven(PeerProof::SameUser)),
+                PORT,
+                false
+            )
+            .await
+            .status(),
+        400,
+    );
+    let response = plane
+        .handle(
+            post(PATH.into(), ORIGIN, json!({})),
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    let observed: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(observed["operation"], "workbench.client_inventory");
+    assert!(observed["result"]["clients"].is_array());
+
+    let mut unsigned = post(PATH.into(), ORIGIN, json!({}));
+    unsigned.headers_mut().remove(http::header::AUTHORIZATION);
+    assert_eq!(
+        plane
+            .handle(
+                unsigned,
+                Some(ConnectionPeer::proven(PeerProof::SameUser)),
+                PORT,
+                false
+            )
+            .await
+            .status(),
+        401,
+    );
+    assert_eq!(
+        plane
+            .handle(
+                post(PATH.into(), ORIGIN, json!({})),
+                Some(ConnectionPeer::proven(PeerProof::Unavailable)),
+                PORT,
+                false
+            )
+            .await
+            .status(),
+        403,
+    );
+}
+
+#[tokio::test]
 async fn bearer_scoring_status_is_read_only_and_matches_native() {
     use airk_core::workbench_scoring::Request as ScoringRequest;
     use airk_endpoint::admin_contract::{Authorization, Effect};

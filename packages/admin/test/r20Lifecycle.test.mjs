@@ -25,6 +25,7 @@ const bundle = await build({ stdin: { contents: `export {Service} from './pages'
     ` }));
     plugin.onResolve({ filter: /(?:^|\/)session$/ }, () => ({ path: 'session', namespace: 'lifecycle' }));
     plugin.onLoad({ filter: /^session$/, namespace: 'lifecycle' }, () => ({ contents: `export function currentSession(){return globalThis.__lifecycleSession;}export function dropSession(){globalThis.__lifecycleSession=null;}
+      export function adoptBrowserSpace(){throw Error('unexpected browser adoption in a native fixture');}
       export function onSessionChange(){return()=>{};}export async function logout(){dropSession();}export function takeInitialRoute(){return null;}` }));
   } }],
 });

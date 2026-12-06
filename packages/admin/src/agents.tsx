@@ -11,8 +11,9 @@
 import { Fragment, type ComponentChildren, type JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { body, OPS } from './operations';
-import type { AgentManualEntry } from '../../contracts-gen/i3';
-import { Outcome, Panel, Text, visible, type CallState, useCall } from './render';
+import type { AgentManualEntry, WorkbenchClientInstallation } from '../../contracts-gen/i3';
+import { CLIENT_INVENTORY_OPERATION, observeBrowserClientInventory } from './api';
+import { Outcome, Panel, Text, visible, type CallState, useCall, useNamedCall } from './render';
 
 // ---------------------------------------------------------------------------
 // Small readers over untyped native JSON.
@@ -417,7 +418,41 @@ export function ManualCard(props: { entries: readonly AgentManualEntry[]; url: s
 
 // ---------------------------------------------------------------------------
 
-export function Agents(): JSX.Element {
+const CLIENT_NAMES: Readonly<Record<string, string>> = {
+  claude: 'Claude Code', copilot: 'GitHub Copilot', grok: 'Grok',
+  agy: 'Google Antigravity', codex: 'OpenAI Codex',
+};
+
+function installationsOf(state: CallState<string>): WorkbenchClientInstallation[] | undefined {
+  if (state.phase !== 'done' || state.result.kind !== 'ok'
+      || state.result.envelope.operation !== CLIENT_INVENTORY_OPERATION) return undefined;
+  const clients: unknown = obj(state.result.envelope.result)?.clients;
+  if (!Array.isArray(clients) || !clients.every(candidate => {
+    const row = obj(candidate);
+    return typeof row?.adapter_id === 'string' && typeof row.executable === 'string';
+  })) return undefined;
+  return clients;
+}
+
+function ClientInventory(): JSX.Element {
+  const [state, run] = useNamedCall<typeof CLIENT_INVENTORY_OPERATION>(observeBrowserClientInventory);
+  const refresh = () => void run(CLIENT_INVENTORY_OPERATION, {});
+  useEffect(refresh, []);
+  const installations = installationsOf(state);
+  return <Panel title="Installed agent CLIs">
+    <p>Check sign-in and edit modes with <code>airk workbench clients</code>.</p>
+    <button type="button" disabled={state.phase === 'pending'} onClick={refresh}>Refresh installed agents</button>
+    {installations?.length ? <ul>{installations.map(row => <li key={row.adapter_id}>
+      <strong>{Object.hasOwn(CLIENT_NAMES, row.adapter_id) ? CLIENT_NAMES[row.adapter_id] : row.adapter_id}</strong>
+      {' '}<code>{row.adapter_id}</code><br /><code><Text value={row.executable} /></code>
+    </li>)}</ul> : installations ? <p role="status">No supported agent CLIs were found.</p>
+      : state.phase === 'done' ? <p role="alert">The installed agent inventory is unavailable.</p>
+      : <p role="status">Checking installed agent CLIs…</p>}
+    {state.phase === 'done' && <details><summary>Complete agent inventory result</summary><Outcome state={state} /></details>}
+  </Panel>;
+}
+
+export function Agents({ showInventory = false }: { showInventory?: boolean }): JSX.Element {
   const [endpoint, runEndpoint] = useCall();
   const reload = (): void => {
     void runEndpoint(OPS.agentsEndpoint, body.agentsEndpoint());
@@ -426,6 +461,7 @@ export function Agents(): JSX.Element {
   const e = endpointOf(endpoint);
   return (
     <>
+      {showInventory ? <ClientInventory /> : null}
       <ConnectCard />
       <EndpointCard endpoint={endpoint} onReload={reload} />
       <ManualCard entries={manualEntriesOf(endpoint)} url={e?.url} />

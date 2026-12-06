@@ -336,7 +336,15 @@ function ResourceSummary(props: { state: CallState }): JSX.Element {
     <p class="muted">Reservations are service policy limits. They do not establish a model's measured memory use or qualification.</p></>;
 }
 
-export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => void; editor?: boolean }): JSX.Element {
+type LifecycleAction = 'stop' | 'restart';
+type LifecycleProps = {
+  onLifecycle(action: LifecycleAction): void;
+  onBrowserLifecycle?: (action: LifecycleAction, result: CallResult, unknown: boolean) => void;
+  lifecyclePending?: boolean;
+  editor?: boolean;
+};
+
+export function Service(props: LifecycleProps): JSX.Element {
   const visible = useContext(PageVisible);
   const [resources, runResources] = useCall();
   const [gpuOutcome, runGpu] = useCall();
@@ -416,16 +424,20 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
     ? retained.pending ? { phase: 'pending' as const, operation: retained.intent.operation }
       : { phase: 'done' as const, operation: retained.intent.operation, result: retained.result!, at: retained.at }
     : lifecycle;
-  const blocked = retained?.pending === true || retained?.unknown === true || retained?.capacity === true;
+  const blocked = props.lifecyclePending || retained?.pending === true || retained?.unknown === true || retained?.capacity === true;
   const lifecycleCall = async (action: 'stop' | 'restart'): Promise<void> => {
-    if (session === null || session !== currentSession() || !owner || lifetime.current?.owner !== owner) return;
+    if (blocked || session === null || session !== currentSession() || !owner || lifetime.current?.owner !== owner) return;
     const intent = owner.begin(action === 'stop' ? OPS.serviceStop : OPS.serviceRestart, action === 'stop' ? body.serviceStop() : body.serviceRestart());
     if (!intent) return;
     let result: CallResult;
     try { result = await runLifecycle(intent.operation, intent.method); }
     catch { result = { kind: 'transport', status: null, message: 'The original lifecycle request did not return a usable outcome. Inspect the service status before another lifecycle action.' }; }
     owner.settle(intent, result, Date.now());
-    if (session === currentSession() && result.kind === 'ok' && !isUnknownOutcome(result) && result.envelope.request?.state !== 'refused') props.onLifecycle(action);
+    if (session !== currentSession()) return;
+    const unknown = isUnknownOutcome(result);
+    const accepted = result.kind === 'ok' && !unknown && result.envelope.request?.state !== 'refused';
+    if (props.onBrowserLifecycle && (unknown || accepted)) props.onBrowserLifecycle(action, result, unknown);
+    else if (accepted) props.onLifecycle(action);
   };
   return (
     <>
@@ -478,13 +490,15 @@ export function Service(props: { onLifecycle: (action: 'stop' | 'restart') => vo
           Both actions stop the service and end this management session. Stop for restart records the restart
           request. This page does not start a replacement service. After the service stops, {props.editor
             ? <>use <strong>Start AIRK Service</strong> in Explorer and reconnect to management.</>
-            : <>run <code>airk service start</code>, then <code>airk open</code> for a fresh browser session.</>}
+            : props.onBrowserLifecycle
+              ? <>run <code>airk service start</code>. This page checks for the service at the same address. If its address changes, run <code>airk open</code>.</>
+              : <>run <code>airk service start</code>, then <code>airk open</code> for a fresh browser session.</>}
         </p>
         <div class="actions">
           <Confirm phrase="restart service" action="Stop for restart" danger disabled={blocked} onConfirm={() => void lifecycleCall('restart')} />
           <Confirm phrase="stop service" action="Stop" danger disabled={blocked} onConfirm={() => void lifecycleCall('stop')} />
         </div>
-        {retained?.unknown ? <p class="error" role="alert">The original lifecycle outcome is unresolved. Another Stop or Restart is blocked. Inspect service status and Activity; the received outcome is retained below.</p>
+        {retained?.unknown && !props.onBrowserLifecycle ? <p class="error" role="alert">The original lifecycle outcome is unresolved. Another Stop or Restart is blocked. Inspect service status and Activity; the received outcome is retained below.</p>
           : retained?.capacity ? <p role="status">This session holds the limit of unresolved generated actions. Inspect saved requests before another lifecycle action.</p> : null}
         <Outcome state={lifecycleState} />
       </Panel>
@@ -526,14 +540,14 @@ export function BrowserScoringStatus({ allowDownload = true }: { allowDownload?:
   </Panel>;
 }
 
-export function ServiceWorkspace(props: { onLifecycle(action: 'stop' | 'restart'): void; editor?: boolean }): JSX.Element {
+export function ServiceWorkspace(props: LifecycleProps): JSX.Element {
   const [showModels, setShowModels] = useState(false);
   return <>
     <div class="actions" aria-label="Runtime and models">
       <button type="button" class={showModels ? 'secondary' : ''} aria-pressed={!showModels} onClick={() => setShowModels(false)}>Runtime</button>
       <button type="button" class={showModels ? '' : 'secondary'} aria-pressed={showModels} onClick={() => setShowModels(true)}>Models</button>
     </div>
-    <section hidden={showModels}><Service onLifecycle={props.onLifecycle} editor={props.editor} /></section>
+    <section hidden={showModels}><Service {...props} /></section>
     <section hidden={!showModels}>{showModels && (props.editor
       ? <p>Open Local scoring status in AIRK Management (v2).</p>
       : <BrowserScoringStatus />)}</section>

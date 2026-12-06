@@ -2,8 +2,6 @@
 //! Antigravity ACP uses a private session worker and the user's normal CLI profile.
 use super::protocol::EditMode;
 use serde_json::Value;
-#[cfg(windows)]
-use std::path::PathBuf;
 
 pub(super) const DESTINATION: &str = "Google Antigravity subscription";
 pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
@@ -12,14 +10,6 @@ pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limit
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) const UNAVAILABLE: &str = "Antigravity tool and child limits are unverified.";
 pub(super) const EDIT_MODES: &[EditMode] = &[];
-
-#[cfg(windows)]
-pub(super) fn executable() -> Option<PathBuf> {
-    super::client_folders::executable(
-        airk_process::user_folders::KnownFolder::LocalAppData,
-        "agy/bin/agy.exe",
-    )
-}
 
 pub(super) fn arguments() -> Vec<String> {
     [

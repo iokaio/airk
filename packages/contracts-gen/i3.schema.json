@@ -4869,6 +4869,37 @@
       ],
       "type": "object"
     },
+    "WorkbenchClientInstallation": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "executable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "adapter_id",
+        "executable"
+      ],
+      "type": "object"
+    },
+    "WorkbenchClientInventory": {
+      "additionalProperties": false,
+      "properties": {
+        "clients": {
+          "items": {
+            "$ref": "#/$defs/WorkbenchClientInstallation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "clients"
+      ],
+      "type": "object"
+    },
     "WorkbenchContextScoring": {
       "oneOf": [
         {
@@ -6269,6 +6300,7 @@
     "RecordDetailsRequest",
     "WorkbenchExportRequest",
     "ScoringStatusRequest",
+    "WorkbenchClientInventory",
     "SkillQuery",
     "AgentSkillInventory",
     "SkillMutationResult",

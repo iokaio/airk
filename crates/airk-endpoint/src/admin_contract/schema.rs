@@ -51,6 +51,10 @@ pub fn document() -> serde_json::Value {
     root::<super::local::RecordDetailsRequest>(&mut generator, &mut roots);
     root::<airk_core::workbench_export::ExportRequest>(&mut generator, &mut roots);
     root::<super::local::ScoringStatusRequest>(&mut generator, &mut roots);
+    root::<airk_core::workbench_owner::inventory::WorkbenchClientInventory>(
+        &mut generator,
+        &mut roots,
+    );
     use airk_core::agent_assist::settings::workbench_permissions::{
         PermissionQuery, PermissionReview, PermissionUpdate,
     };

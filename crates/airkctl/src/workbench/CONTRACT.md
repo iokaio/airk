@@ -193,6 +193,11 @@ of teardown.
 
 ### Client account and profile
 
+Browser Admin and the Workbench client picker share executable discovery and
+roster order. Admin exposes the passive installed rows with their resolved
+paths. Account and version observations require the explicit Workbench check. Windows checks the existing
+known-folder locations and the Codex standalone installer's fixed current path.
+
 The explicit Windows client picker actions and `airk workbench clients`
 invoke two fixed status commands: `claude --safe-mode auth status --json`
 and `codex login status`. Each runs in its own atomically assigned Windows

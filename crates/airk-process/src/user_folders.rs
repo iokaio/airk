@@ -40,6 +40,27 @@ pub fn known_folder(folder: KnownFolder) -> Result<PathBuf> {
     raw_known_folder(folder)
 }
 
+/// Resolve a fixed executable candidate which may be an installer-managed link.
+#[cfg(windows)]
+pub fn resolve_executable(candidate: &Path) -> Option<PathBuf> {
+    let path = candidate.canonicalize().ok()?;
+    path.is_file().then_some(path)
+}
+
+/// Look for a fixed program name on the absolute directories in the process PATH.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn path_executable(name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|directory| directory.is_absolute())
+        .find_map(|directory| {
+            let program = directory.join(name).canonicalize().ok()?;
+            let info = program.metadata().ok()?;
+            (info.is_file() && info.permissions().mode() & 0o111 != 0).then_some(program)
+        })
+}
+
 #[cfg(windows)]
 fn raw_known_folder(folder: KnownFolder) -> Result<PathBuf> {
     let id = match folder {

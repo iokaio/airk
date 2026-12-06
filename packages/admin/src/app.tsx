@@ -10,14 +10,16 @@ import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './AgentProfiles';
 import { Help } from './help';
 import { BrowserScoringStatus, Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
-import { currentSession, logout, onSessionChange, type Session } from './session';
+import { adoptBrowserSpace, currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
 import { browserDestination, editorDestination, DESTINATION_ICONS, MAIN_DESTINATIONS, evidenceToolsPresentation, type EvidenceToolsNode } from '../../ui/src/navigation';
 import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceRoutes';
 import { PreparedActions } from './preparedActions';
-import { onPreparationChange } from './api';
+import { observedInstance, observeBrowserHealth, onPreparationChange, preparationOf, serviceInstanceOf, type CallResult } from './api';
+import { endsSession } from './envelope';
+import { JsonBlock, Outcome } from './render';
 import { PageVisible } from './pageVisibility';
 import { BrowserProjects } from './BrowserProjects';
 import { WorkspaceDefaults } from './workspaceDefaults';
@@ -132,6 +134,36 @@ function Signed(props: { gate: Gate }): JSX.Element {
   }
 }
 
+type BrowserLifecycle = {
+  session: BrowserSession;
+  action: 'stop' | 'restart';
+  result: CallResult;
+  unknown: boolean;
+  at: number;
+  service: 'checking' | 'unavailable' | 'original' | 'replacement' | 'sign_in';
+};
+
+function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle }): JSX.Element {
+  const action = observation.action === 'stop' ? 'Stop' : 'Stop for restart';
+  const original = observation.unknown ? action + ' outcome unknown. Check service status.'
+    : action + ' accepted.';
+  const service = {
+    checking: 'Checking service status.',
+    unavailable: 'Service unavailable at this address. Start it with airk service start.',
+    original: 'The original service still answers.',
+    replacement: 'Service running. This page reconnected.',
+    sign_in: 'Service reachable. Sign-in required.',
+  }[observation.service];
+  const prepared = preparationOf(observation.result);
+  return <section class="panel" aria-label="Service lifecycle">
+    <p role="status">{original} {service}</p>
+    <details><summary>Original {action.toLowerCase()} response</summary>
+      <Outcome state={{ phase: 'done', operation: 'service.' + observation.action, result: observation.result, at: observation.at }} />
+      {prepared ? <JsonBlock name="airk-original-preparation.json" value={{ input: prepared.body, acknowledgment: prepared.acknowledgment }} /> : null}
+    </details>
+  </section>;
+}
+
 export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX.Element {
   const [session, setSession] = useState<Session | null>(currentSession());
   const sessionOwner = useRef({ session, generation: 0 });
@@ -139,6 +171,35 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
   const [, refreshPrepared] = useState(0);
   useEffect(() => onPreparationChange(() => refreshPrepared(value => value + 1)), [session]);
   const [gate, setGate] = useState<Gate>(props.initialGate);
+  const [lifecycle, setLifecycle] = useState<BrowserLifecycle>();
+  const lifecycleSession = lifecycle?.session;
+  useEffect(() => {
+    if (!lifecycleSession || session !== lifecycleSession) return;
+    const previousInstance = serviceInstanceOf(lifecycleSession);
+    const lifetime = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = (service: BrowserLifecycle['service']) => setLifecycle(current =>
+      current?.session === lifecycleSession && current.service !== service ? { ...current, service } : current);
+    const check = async () => {
+      const result = await observeBrowserHealth(AbortSignal.any([lifetime.signal, AbortSignal.timeout(5_000)]));
+      if (lifetime.signal.aborted || currentSession() !== lifecycleSession) return;
+      if (result.kind !== 'no_session' && endsSession(result)) {
+        update('sign_in');
+        dropSession();
+        return;
+      }
+      const nextInstance = observedInstance(result);
+      if (nextInstance && previousInstance && nextInstance !== previousInstance) {
+        update('replacement');
+        adoptBrowserSpace(lifecycleSession.space, nextInstance);
+        return;
+      }
+      update(nextInstance ? 'original' : result.kind === 'transport' ? 'unavailable' : 'checking');
+      timer = setTimeout(() => void check(), 1500);
+    };
+    void check();
+    return () => { lifetime.abort(); clearTimeout(timer); };
+  }, [session, lifecycleSession]);
   const [feedbackProjects, setFeedbackProjects] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const content = useRef<HTMLElement>(null);
@@ -227,6 +288,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       <div class="gate">
         <h1>AIRK Admin</h1>
         <Signed gate={gate} />
+        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
         {page === 'help' ? <BundledHelp params={route.params} seq={route.seq} onNavigate={navigateHelp} />
           : <button type="button" class="secondary" onClick={() => setPage('help')}>Read offline Help</button>}
       </div>
@@ -279,6 +341,7 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
       </nav>
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
         {pageTitle ? <h1>{pageTitle}</h1> : null}
+        {lifecycle ? <BrowserLifecycleStatus observation={lifecycle} /> : null}
         <PreparedActions />
         {destinationOf(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
@@ -294,13 +357,18 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         </>)}
         {view('activity', <Activity onLogs={navigateLogs} />)}
         {view('agents', <>
-          <Agents />
+          <Agents showInventory={browser} />
           {browser && page === 'agents' ? <WorkspaceDefaults /> : null}
         </>)}
         {view('agent-settings', <><AdminAgentProfiles /><AgentSettings readOnly={browser} /></>)}
         {view('storage', <Storage />)}
         {view('recovery', <Recovery />)}
-        {view('service', <ServiceWorkspace onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })} />)}
+        {view('service', <ServiceWorkspace
+          onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })}
+          lifecyclePending={lifecycleSession === session}
+          onBrowserLifecycle={session.kind === 'browser' ? (action, result, unknown) =>
+            setLifecycle({ session, action, result, unknown, at: Date.now(), service: 'checking' }) : undefined}
+        />)}
         {view('logs', <Logs target={{ job: logId('job'), project: logId('project') }} />)}
         {view('usage', <Usage />)}
         {browser && page === 'records' && <BrowserProjects purpose="records" />}

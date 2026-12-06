@@ -13,6 +13,15 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
 Decision 67 adds `/admin/spaces/service/manage/records` and `/admin/spaces/service/manage/scoring` to the shell allowlist. Both use the existing shell admission and credential rules. The Records page lists catalog projects and links to the selected project's records screen. The Local scoring page reads the existing installation status and links to the project’s Local scoring details. The corresponding project path uses `/workbench/records` or `/workbench/search`. [Decision 67](../../../../docs/Workbench-v2/decisions.md)
 
+## Installed Workbench clients
+
+`POST /admin/api/v1/call/workbench.client_inventory` accepts only an empty JSON
+object after the standard same-account and browser credential checks. The
+installation-wide read returns the complete passive `WorkbenchClientInventory`
+owned by Core. It reports an adapter ID and resolved executable for each
+detected Workbench client, including clients with unverified sign-in or edit
+capability. The operation has no project, request key or mutation authority.
+
 ## Service scoring status
 
 `POST /admin/api/v1/call/workbench.scoring_status` accepts the empty

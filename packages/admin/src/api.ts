@@ -144,7 +144,7 @@ export async function call(operation: Operation, body: unknown): Promise<CallRes
 }
 
 const observedInstances = new WeakMap<Session, string>();
-const serviceInstanceOf = (session: Session) => session.serviceInstance ?? observedInstances.get(session);
+export const serviceInstanceOf = (session: Session) => session.serviceInstance ?? observedInstances.get(session);
 const preparedSessions = new WeakMap<object, ReturnType<typeof createPreparedMutations>>();
 function preparations(session: Session, serviceInstance: string) {
   let owner = preparedSessions.get(session);
@@ -189,7 +189,9 @@ async function send(session: Session, operation: Operation, body: unknown, ackno
     if (result.kind !== 'no_session' && endsSession(result) && currentSession() === session) dropSession();
     return result;
   }
-  return postBrowser(CALL_PREFIX + operation, body, acknowledgment);
+  const lifecycle = operation === 'service.stop' || operation === 'service.restart';
+  return postBrowser(CALL_PREFIX + operation, body, acknowledgment,
+    lifecycle ? AbortSignal.timeout(15_000) : undefined);
 }
 
 function ownerSettingsOnly(): CallResult {
@@ -202,8 +204,16 @@ export function observedInstance(reply: CallResult): string | null {
   return typeof instance === 'string' && /^[0-9a-f]{32}$/.test(instance) ? instance : null;
 }
 
-export function observeBrowserHealth(): Promise<CallResult> {
-  return postBrowser(CALL_PREFIX + 'service.health', 'health');
+export function observeBrowserHealth(signal?: AbortSignal): Promise<CallResult> {
+  return postBrowser(CALL_PREFIX + 'service.health', 'health', false, signal);
+}
+
+export const CLIENT_INVENTORY_OPERATION = 'workbench.client_inventory';
+export async function observeBrowserClientInventory(): Promise<CallResult> {
+  const session = currentSession();
+  if (session?.kind !== 'browser') return { kind: 'no_session' };
+  const result = await postBrowser(CALL_PREFIX + CLIENT_INVENTORY_OPERATION, {});
+  return currentSession() === session ? result : { kind: 'no_session' };
 }
 
 export const BROWSER_SCORING_STATUS = 'workbench.scoring_status';
@@ -243,12 +253,12 @@ export function sendBrowserPost(path: string, body: unknown, signal?: AbortSigna
   });
 }
 
-async function postBrowser(path: string, body: unknown, acknowledgment = false): Promise<CallResult> {
+async function postBrowser(path: string, body: unknown, acknowledgment = false, signal?: AbortSignal): Promise<CallResult> {
   let response: Response;
   const controller = acknowledgment ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), 15_000) : null;
   try {
-    response = await sendBrowserPost(path, body, controller?.signal);
+    response = await sendBrowserPost(path, body, controller?.signal ?? signal);
   } catch {
     if (timer !== null) clearTimeout(timer);
     return { kind: 'transport', status: null, message: NOT_RUNNING };

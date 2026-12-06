@@ -3882,3 +3882,63 @@ Copilot's P2 release-exclusion regression passed against the Windows installer p
 A focused 6.4 run against installed 1.8.219 saved the note and citation, reopened both after reload and again in a fresh private browser context, then retired `idx_142ea6b005e1b6af55064ba9fc93d21e` and removed its generated set. A read-only database lookup after retirement found exactly two `wb_record` rows. The `review_note` row was `cc643f2f718f4735bfa0885cf4749db1`, and the `selected_evidence` row was `f51bd9f161c448d7981ea65f478f0f90`, matching the save receipt. Workbench did not list the earlier search, so the full case was `BLOCKED` at 35.206 s. The case evidence is in `temp/integrated-suite/browser-20261206T140131.4897397Z/6.4/`. The Windows wrapper failed its output audit on a disappeared scratch parent after the browser had stopped. It retained that run's private scratch. The wrapper now checks that the browser has stopped before auditing files that remain on disk. Focused 5.1 passed at 10.226 s in `temp/integrated-suite/browser-20261206T140553.1468485Z/`. Its final Windows audit verified 460 entries and removal of both scratch directories with 221,823,369,216 bytes free on C:.
 
 An earlier Admin form asynchronously replaced the explicit fixture data path with its installed default. The guard now waits for the default lookup and checks the submitted selection and native draft against the requested paths before Apply. Focused 5.3 recovery passed at 14.144 s and verified retirement of that exact earlier fixture and removal of its set in `temp/integrated-suite/browser-20261206T135845.5450706Z/5.3/`. Automatic approval review rejected recursive deletion of the earlier retained scratch and retired data directory. The retired service data directory held six files totaling 254 bytes. The active catalog no longer exposes either fixture. No agent turn, paid call, full suite rerun or service restart was performed.
+
+### 6 December 2026 — Browser Admin installed clients and Stop recovery
+
+Dispatch `task_bf89caff4621` diagnosed browser cases 5.7 and 5.8 against the saved
+1.8.219 receipts. The child worktree `wb-admin-fixes` started at
+`c1b2e21cebe76c426c0ed778700b464a865c46bc` on `prep/admin-ui-fixes`. The shell,
+interactive Explorer and token default owner matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The work used local source and
+saved receipts because AIRK MCP was unavailable. The installed service stayed
+outside the run. The check budget used zero paid model calls.
+
+The Agents page lacked a client inventory read. The CLI picker and authenticated
+I3 management read now use the same adapter roster and executable discovery,
+including the standalone Codex location observed in the receipt. Browser Admin
+shows installed executables and gives the native command for checking account
+and edit modes. Stop previously stayed unresolved after the request
+connection dropped. Its original result now stays visible alongside authenticated
+health observations. A new incarnation at the same address replaces the old
+management lifetime, with the lost Stop outcome still unknown.
+
+- The two new Edge regressions passed in the focused and full Admin runs. The
+  serialized `npm test` run finished in 110.03 s with 282 passes, two failures and
+  two opt-in skips. The lifecycle test stub lacked the new adoption export.
+  The fixture correction passed all five targeted lifecycle tests. The project
+  bookmark deadline failed only in the full batch. The unchanged case passed
+  isolated on the baseline and on this branch.
+- The serialized shared UI run took 50.54 s and recorded 248 passes, three
+  missing-editor-output failures and one opt-in skip. `npm run compile --prefix
+  packages/vscode` supplied the missing bundles in 19.22 s and emitted the
+  scoped CSS `@import` warning. All four focused follow-up cases passed in 6.89 s.
+  The two suites and follow-ups left zero active members across 35 audited Edge
+  jobs and zero owned browser profiles.
+- Scoped Clippy passed in 158.70 s and Nextest passed 18 selected tests with
+  1,054 filtered in 208.01 s on MSVC. Both ran offline with toolchain 1.100.1,
+  incremental compilation and `--timings`, in `temp/admin-fixes-target`. The
+  validation receipt records their exact scopes and commands.
+- TypeScript and the sealed Admin asset check passed. The bundle SHA-256 is
+  `ff8d5d73f159d999696b3f4feda76b9ed16f6515a298debfe9cb56da242158c7`. Rust
+  format, whitespace, repository and generated contract checks passed.
+
+The C: reservation was 15 GiB above a 20 GiB floor. Free space was
+255,354,986,496 bytes at native launch and 233,592,160,256 bytes at the ledger
+check. Automatic execution review blocked recursive deletion of this worker's
+verified target. Its 8,010,436,443 bytes and original Cargo timing reports
+remain under the worktree's ignored `temp`. Security review of the new
+authenticated inventory route, Windows locator and browser lifetime behavior
+and rerunning 5.7 and 5.8 on the next installed candidate remain pending.
+
+| Worktree receipt under `temp` | SHA-256 |
+| --- | --- |
+| `admin-edge.txt` | `f3ed9d5f387092518100424a94300b622a3edcc354c7be5056e2c6dbc2e3c694` |
+| `admin-bookmark-baseline.txt` | `e89a8d17f89de05a66874cf6a8d90ae1e95286ef7236cc1768422e2111879beb` |
+| `admin-regression-followup.txt` | `404df057daeed0886e5a6b3988b4174d1f14792c55087ffe15e559b1e874c1db` |
+| `shared-ui-edge.txt` | `b3c89d5dc29df05718f6e2472249cdc3f346d95494c17b6de221c6915a4909e1` |
+| `shared-ui-editor-build.txt` | `1e33ad7d4cb8c55f52ab14dd397cd01921b3ef3ec2a1dc5db46bd417ba702b99` |
+| `shared-ui-edge-followup.txt` | `c38028b5f25e87013a688888dfa4bb46f0c891d1182083237f8ae2301c6ea2cb` |
+| `native-validation.txt` | `08c2bd9619bbdf4aee8d1c6c3e930f0f7c110e03d2a2ced7c58e3cbe3885d192` |
+| `admin-assets.txt` | `93fee536a22b38da79a60a638443819dd28cfbd9a6c45da4355c8ae3b28ed00d` |
+| `edge-job-verification.txt` | `c03ffddb34f1b2b7380bfde13469f3ba3bfb71f204b08dfba719a685651432cb` |
+| `repository-validation.txt` | `01a713456f26e2c62084927a7c397d6da0e5193a2d4c0c06a87942aebd6af8e9` |

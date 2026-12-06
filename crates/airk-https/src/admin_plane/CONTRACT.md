@@ -382,10 +382,19 @@ runtime contract.
   and typed refusals retain refusal semantics. Full native evidence is kept
   except the original session-owned caller/key fields, including restored
   apply/receipt identities and nested setup observations.
+- The service Agents page reads `workbench.client_inventory` through the
+  authenticated local management plane. The shared Workbench executable
+  resolver supplies the roster, including installed adapters unavailable
+  for turns. The read observes executable filesystem metadata only.
 - **Lifecycle (U85):** `service.stop` and `service.restart` send the keyed
   `Lifecycle` method. The answer is the complete `LifecycleAccepted`
   record (state `accepted`); the service then drains and exits, which ends
-  every admin session. The service cannot start itself again: a restart is
+  every admin session. A browser that loses the reply reports the original
+  outcome as unknown. It may observe health at the same address with its
+  existing cookie and rebind after a different service incarnation answers.
+  That observation does not settle the original request, resume its old
+  preparation, or grant authority when sign-in fails.
+  The service cannot start itself again: a restart is
   completed by the client that starts the service (`airk service start`
   or the login start-up entry), and the page needs a new launch code from
   `airk open`. No note is added to the result, which stays the
