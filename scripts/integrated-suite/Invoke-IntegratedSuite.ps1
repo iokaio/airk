@@ -11,6 +11,9 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$UpgradeVersion,
     [string]$UpgradeFixtureRoot,
+    [switch]$UpgradeInstalled,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '1.8.217',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PredecessorVersion = '1.8.213',
     [string]$RepoRoot = 'D:\code\github\munarium',
     [string]$ReceiptDir,
     [ValidateRange(30, 86400)][int]$ReadinessSeconds = 7200,
@@ -47,12 +50,11 @@ $watchScratch = Join-Path $scratch 'watch-scratch'
 $defaultInstallRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
 $installRoot = if ($UpgradeFixtureRoot) {
     [IO.Path]::GetFullPath($UpgradeFixtureRoot)
-} elseif ($WhatIf -and 10 -in $Section) {
+} elseif ($WhatIf -and 10 -in $Section -and !$UpgradeInstalled) {
     Join-Path $env:LOCALAPPDATA 'AIRK Upgrade Fixture'
 } else { $defaultInstallRoot }
 $defaultBin = Join-Path $installRoot 'program/bin'
 $expectedCli = Join-Path $defaultBin 'airk.exe'
-$version = '1.8.217'
 $sid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 $cases = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'munarium-queries.json') -Raw | ConvertFrom-Json -AsHashtable
 $gte = Get-Content -LiteralPath (Join-Path $checkout 'scripts/workbench-scoring/gte-catalog.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -463,7 +465,7 @@ function Check-SetupReceipt([string]$Id) {
 }
 
 function Check-StartState([bool]$PreInstall) {
-    $expectedVersion = if ($PreInstall) { '1.8.213' } else { $version }
+    $expectedVersion = if ($PreInstall) { $PredecessorVersion } else { $version }
     Run-Native '1.1-path' 'where.exe' @('airk') $empty | Out-Null
     Air '1.1-install' @('version') $empty { param($d) Require ($d.version -eq $expectedVersion) "Expected $expectedVersion." } | Out-Null
     Air '1.1-service' @('service','status') $empty {
@@ -1354,7 +1356,7 @@ function Write-Summary {
     $summary = [ordered]@{
         started_utc = $started.ToString('o'); finished_utc = $finished.ToString('o')
         selected_sections = $Section; skipped_groups = $Skip; candidate = $version; installer_sha256 = $InstallerSha256
-        upgrade_version = $UpgradeVersion; upgrade_fixture = $UpgradeFixtureRoot
+        upgrade_version = $UpgradeVersion; upgrade_fixture = $UpgradeFixtureRoot; upgrade_installed = [bool]$UpgradeInstalled
         identity = $identity | Select-Object UserName, UserSid, OwnerSid, SessionId, InteractiveOwnerSids
         source_root = $repo; unindexed_cwd = $empty; smoke_root = $smoke
         smoke_name = $smokeName; smoke_set_name = $smokeSetName
@@ -1381,13 +1383,15 @@ Require (!$ReadOnly -or ($Section.Count -eq 1 -and $Section[0] -eq 4)) '-ReadOnl
 if (10 -in $Section) {
     Require ($Section.Count -eq 1 -and !$Interactive -and !$AcknowledgeInstallReset) 'Run section 10 by itself in silent keep-data mode.'
     if (!$WhatIf) {
-        Require ($UpgradeFixtureRoot -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
-            $InstallerPath -and $InstallerSha256) 'Provide a disposable -UpgradeFixtureRoot, -UpgradeVersion newer than 1.8.217, and the reviewed installer and digest.'
-        Require ($installRoot -ine $env:LOCALAPPDATA -and (Contains-Path $env:LOCALAPPDATA $installRoot) -and
-            !(Contains-Path $defaultInstallRoot $installRoot) -and !(Contains-Path $installRoot $defaultInstallRoot)) 'Section 10 requires a separate fixture under LocalAppData.'
+        Require (($UpgradeFixtureRoot -or $UpgradeInstalled) -and !($UpgradeFixtureRoot -and $UpgradeInstalled) -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
+            $InstallerPath -and $InstallerSha256) "Provide either a disposable -UpgradeFixtureRoot or -UpgradeInstalled, -UpgradeVersion newer than $version, and the reviewed installer and digest."
+        if ($UpgradeInstalled) {
+            Require ($installRoot -ieq $defaultInstallRoot) 'In-place upgrade of the working installation uses the default per-user roots.'
+        } else { Require ($installRoot -ine $env:LOCALAPPDATA -and (Contains-Path $env:LOCALAPPDATA $installRoot) -and
+            !(Contains-Path $defaultInstallRoot $installRoot) -and !(Contains-Path $installRoot $defaultInstallRoot)) 'Section 10 requires a separate fixture under LocalAppData.' }
     }
 } else {
-    Require (!$UpgradeFixtureRoot -and !$UpgradeVersion) 'Upgrade options require section 10.'
+    Require (!$UpgradeFixtureRoot -and !$UpgradeVersion -and !$UpgradeInstalled) 'Upgrade options require section 10.'
 }
 if ($WhatIf) {
     Write-Host "Dry run for AIRK $version. No process launch or file creation."
@@ -1447,7 +1451,7 @@ try {
             $versionEvidence = Air 'installed-version' @('version') $empty {
                 param($d)
                 Require ($d.version -eq $version -and $d.installation.state -eq 'complete' -and
-                    $d.installation.pair -eq 'exact') 'The selected sections require the verified AIRK 1.8.217 pair.'
+                    $d.installation.pair -eq 'exact') "The selected sections require the verified AIRK $version pair."
             }
         }
         Need-Pass $versionEvidence
