@@ -52,6 +52,6 @@ For CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bound
 Service: the one resident native owner. Index owner/worker: in-process index component, even when an older field says worker. Inference owner: bounded shared in-process model lifetime. Fencing generation prevents stale publication/delivery.
 Discovery readiness describes committed extraction inventory; semantic readiness describes selected vector work. Freshness is observed source-intent/indexing watermarks, not live-file proof. Window scope is native editor authority; open default scope is an agent's assigned set; grant-bound scope is reviewed/fenced authority.
 Session map: a repository summary built from index structure and requested through airk_session_map when enabled. Covering tests: the test files that use or name a piece of code, with the command that runs only those. Agent settings: agent-settings.json in the service's control folder, edited on the Admin "Agent settings" page.
-Matched pair: airk and airk staged/verified together. Build receipt binds source/toolchain/profile. Retained receipt records original outcome/recovery. Unknown outcome may have effects despite a lost acknowledgment and never authorizes a blind new mutation."#,
+Matched pair: airksvc and airk staged/verified together. Build receipt binds source/toolchain/profile. Retained receipt records original outcome/recovery. Unknown outcome may have effects despite a lost acknowledgment and never authorizes a blind new mutation."#,
     },
 ];
