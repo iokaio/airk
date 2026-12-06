@@ -46,9 +46,9 @@ existing installer/VSIX receipts describe their original
 sources. See the [execution ledger](docs/simplify/one-process-ledger.md).
 
 **Split Phase 4: `airksvc` and `airk` (unpublished, non-shippable interim).**
-`airk` is now the service only. `airk` with no arguments starts the installed
+`airksvc` is now the service only. `airksvc` with no arguments starts the installed
 service in the background (through the `airk` installed beside it), or says
-that it is already running. With any other arguments it says that `airk` takes
+that it is already running. With any other arguments it says that `airksvc` takes
 no commands and that `airk` is the CLI, and reports whether the service is
 running; it starts nothing. `airk` is the command-line client. It carries
 every surviving command with the same argument names and output, for example

@@ -1,6 +1,6 @@
-# AIRK Architecture in 1.9.0
+# AIRK Architecture
 
-This is a source-level map of the **1.9.0 unpublished branch**, reviewed against
+This is a source-level map of the **current unpublished branch**, reviewed against
 the current crate manifests and owning contracts. It describes implemented
 owners and request paths, not a released artifact or a claim that all platforms,
 models, installed journeys and transports are qualified. The [current release
@@ -9,8 +9,8 @@ ledger](../simplify/one-process-ledger.md) carry that evidence separately.
 
 AIRK is a local Artifact Indexing and Retrieval Kernel. Original workspaces are
 authoritative; indexes are derived. Users and AI agents obtain scoped evidence
-through native service APIs. Optional Arbiter gathering is explicitly enrolled
-per immutable index, off by default, and hosted inside the existing service.
+through native service APIs. Optional Workbench scoring uses a built-in local
+model, is on by default, can be switched off and runs inside the existing service.
 It does not execute coding goals, run an agent, route cloud models or give a
 client direct access to a store.
 
@@ -49,7 +49,7 @@ The boundaries have practical consequences:
 
 ## 1. People, agents and the product
 
-![People use the shared browser/editor UI or airk; external AI agents request scoped evidence over HTTPS; all paths reach the AIRK service.](images/01-product-interaction.png)
+![People use the shared browser/editor UI or airk; external AI agents request scoped evidence over loopback HTTP; all paths reach the AIRK service.](images/01-product-interaction.png)
 
 [Open full-size PNG](images/01-product-interaction.png)
 
@@ -63,7 +63,7 @@ selected subset.
 
 `airk` provides commands, diagnostics, setup, an interactive tool shell and
 the framed session used by the editor. External agents ordinarily connect
-directly to the service's loopback HTTPS `/mcp` endpoint, which takes no token
+directly to the service's loopback HTTP `/mcp` endpoint, which takes no token
 (U110); no AIRK process runs per agent.
 
 ### Typical journeys
@@ -104,12 +104,12 @@ contract](../../crates/airk-https/src/admin_plane/CONTRACT.md).
 
 ## 2. Processes and protocol planes
 
-![The matched airk and airk executables, per-window helper, browser and agent connections, and owners inside one resident airk process.](images/02-processes-and-planes.png)
+![The matched airksvc and airk executables, per-window helper, browser and agent connections, and owners inside one resident airksvc process.](images/02-processes-and-planes.png)
 
 [Open full-size PNG](images/02-processes-and-planes.png)
 
 The installed native distribution is a **matched pair: `airksvc` and `airk`**.
-`airk` is the service executable. Its ordinary no-argument entry starts or
+`airksvc` is the service executable. Its ordinary no-argument entry starts or
 observes the installed service; user command parsing belongs to `airk`.
 Exactly one service stays resident per user and installation. Stable, preview
 and custom installations have separate ownership. Index, query, cleanup,
@@ -126,7 +126,7 @@ worker executable, model sidecar, separate database server or agent proxy.
 | I1 | Same-user local control requests, scoped reads and private native Admin calls | [IPC framing and peer admission](../../crates/airk-ipc/CONTRACT.md) |
 | I2 | CLI results and protocol-2 framed editor/session requests and events | [airk contract](../../crates/airkctl/src/contract/CONTRACT.md) |
 | I3 | Browser Admin HTTP authentication, operation admission and envelopes | [AdminPlane](../../crates/airk-https/src/admin_plane/CONTRACT.md) |
-| Evidence HTTPS / MCP | Authenticated read tools and their complete canonical results | [Read-surface parity](../read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
+| Evidence HTTP / MCP | Authenticated read tools and their complete canonical results | [Read-surface parity](../read-interface-parity.md), [canonical MCP](../../crates/airk-mcp/src/lib.rs) |
 
 Editor management uses the same native Admin owner through a private I1/I2
 bridge; it does not forge browser HTTP credentials. Cookie/anti-forgery custody
@@ -177,7 +177,7 @@ development dependencies. It is not a feature-resolution or linker graph.
 
 | Crate | Owned responsibility |
 |---|---|
-| `airk-core` | Shared typed identities, artifacts, budgets, citations, service/catalog, install and Arbiter contracts; pure validators. |
+| `airk-core` | Shared typed identities, artifacts, budgets, citations, service/catalog and install contracts; pure validators. |
 | `airk-process` | Raw native process containment, object/directory identity, bounded platform commands and low-level OS adapters. |
 | `airk-host` | Shared host-facing install/layout, checkpoint, native-command and original read-clock adapters. |
 | `airk-endpoint` | Endpoint and Admin admission contracts, typed routes and response-boundary definitions. |
@@ -192,10 +192,10 @@ development dependencies. It is not a feature-resolution or linker graph.
 | `airk-installer` | Native installation/replacement adapters and predecessor ownership/retirement responsibilities. |
 | `airk-supervisor` | In-process worker lifecycle, admission and service execution/resource supervision. |
 | `airk-frontend` | Service-side clients, scope resolution, combined composition and canonical read adapters. |
-| `airk-https` | HTTPS ingress, browser/native Admin handlers, sessions and bounded response delivery. |
-| `airk-service` | Resident composition, native dispatch, source/Arbiter policy and private setup/login roles. |
-| `airk-cli` | The `airk` executable entry and role admission; public user commands belong to `airk`. |
-| `airk` | User commands, the I2 session, native client custody and reviewed agent-configuration editing. |
+| `airk-https` | Loopback HTTP ingress, browser/native Admin handlers, sessions and bounded response delivery. |
+| `airk-service` | Resident composition, native dispatch, source policy and private setup/login roles. |
+| `airk-cli` | The `airksvc` executable entry and role admission; public user commands belong to `airk`. |
+| `airkctl` | The `airk` executable: user commands, the I2 session, native client custody and reviewed agent-configuration editing. |
 
 These are code owners, not deployment units. Browser/editor packages consume
 Rust-generated contracts and shared presentation/validation algorithms; they
@@ -224,7 +224,7 @@ do not implement another native catalog, source authority or model worker.
 | [airk-service](../../crates/airk-service/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-frontend`, `airk-host`, `airk-https`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store`, `airk-supervisor` |
 | [airk-store](../../crates/airk-store/Cargo.toml) | `airk-core`, `airk-process` |
 | [airk-supervisor](../../crates/airk-supervisor/Cargo.toml) | `airk-catalog-control`, `airk-core`, `airk-endpoint`, `airk-host`, `airk-inference`, `airk-installer`, `airk-ipc`, `airk-kernel`, `airk-mcp`, `airk-process`, `airk-retrieval`, `airk-store` |
-| [airk](../../crates/airkctl/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-process` |
+| [airkctl](../../crates/airkctl/Cargo.toml) | `airk-core`, `airk-ipc`, `airk-process` |
 <!-- native-dependencies:end -->
 
 The manifests and [boundary gate](../../scripts/dev/boundary_check.py) remain
@@ -232,7 +232,7 @@ the enforcement sources; this explanatory inventory creates no new permitted
 edge. Source ownership and allowed direction are also described in the
 [architecture reference](../architecture.md). Its dated pre-split descriptions
 must be read with the current [split decisions](../split/split-plan.md) and
-contracts, particularly for extracted crate owners and optional Arbiter.
+contracts, particularly for extracted crate owners.
 
 ## 4. Read-only sources and derived publication
 
@@ -284,7 +284,7 @@ budget and applies the selected Report, Require or Off mode. The transport
 checks the original source grant before handing off the result.
 
 Workbench scoring can reorder a bounded set of Search candidates with the
-optional Qwen3-Reranker-0.6B model. Indexed candidate retrieval uses its
+built-in gte-reranker-modernbert-base model (Workbench decision 74). Indexed candidate retrieval uses its
 separate bundled encoder. Model files and their manifest are checked against
 the fingerprints compiled into the AIRK build.
 
@@ -316,12 +316,12 @@ Lease/session end, replacement, service restart and revocation have explicit
 native consequences. The service checks namespace, immutable index, actual
 worker authority, publication and source policy. Combined replies retain the
 complete member publication vector: permission for one member cannot authorize
-another. Optional Arbiter enrollment is also per index; excluded members do
-not supply content to optional scoring.
+another. Workbench scoring uses only the candidate passages admitted for the
+current request.
 
-Trusting the local TLS identity, authorizing an evidence scope, confirming a
-destructive management action and enabling an optional model are separate
-decisions. Neither a valid TLS connection nor shared UI presentation merges
+Authorizing an evidence scope, confirming a destructive management action and
+enabling an optional model are separate decisions. Neither a loopback
+connection nor shared UI presentation merges
 those permissions. See the [split authority
 contracts](../split/contracts.md), [Admin admission
 contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md) and
@@ -382,7 +382,9 @@ also excludes AIRK-private state, retained edit archives and forbidden alias
 paths. Ignore defaults are convenience policy, not a guarantee that all secrets
 in arbitrary source files will be detected.
 
-TLS identifies the local HTTPS service. Agents are not authenticated (U110);
+The service serves plain HTTP on 127.0.0.1 with no TLS (local trust plan C,
+23 November 2026); Host, Origin and same-account peer checks guard it.
+Agents are not authenticated (U110);
 scope resolution selects what a read covers. Browser cookie and anti-forgery
 admission authorize its management session. These are separate checks. Agent
 access is intentionally broad; a workspace default is not a confidentiality
@@ -399,13 +401,13 @@ requirements cannot be met. Off makes no live-source claim. None of those modes
 proves unsaved editor buffers match or that the source cannot change later.
 The browser cannot inspect editor buffers and must retain that uncertainty.
 
-**MiniLM and Arbiter do different work.** MiniLM produces retrieval embeddings
-used by semantic/vector search. Optional Arbiter helps choose bounded evidence
-gathering actions and express fallible coverage/gap assessments. Arbiter is not
+**MiniLM and the Workbench scorer do different work.** MiniLM produces retrieval
+embeddings used by semantic/vector search. The built-in gte scorer reorders a
+bounded set of retrieved passages for Search and Screen context. It is not
 the user's coding agent, a general command executor or a replacement for the
-canonical query engine. Its per-index enrollment does not admit excluded
-indexes into scoring. Profile identity binds model, compiler/policy and
-calibration facts; static memory fit, live availability and scientific quality
+canonical query engine. It scores only the candidates admitted for the
+request. Its model files are checked against fingerprints pinned in the
+build; static memory fit, live availability and scientific quality
 are three different observations.
 
 Model inputs consume actual reserved/observed token and time budgets.
@@ -501,10 +503,10 @@ Paths below are repository-relative unless qualified by a crate. Private roots a
 | `crates/airk-mcp/` | Canonical evidence handlers, MCP schemas and SDK transport | `docs/read-interface-parity.md`, native schemas/tests |
 | `crates/airk-ipc/` | Same-user transport, frames and I1 control protocol | `CONTRACT.md` |
 | `crates/airkctl/` | CLI, session and agent-config writing | `src/contract/CONTRACT.md` (I2) |
-| `crates/airk-endpoint/`, `crates/airk-https/` | Endpoint contracts, HTTPS gateway and Admin handlers | Endpoint `src/admin_contract/CONTRACT.md`; HTTPS `src/admin_plane/CONTRACT.md` (I3) |
+| `crates/airk-endpoint/`, `crates/airk-https/` | Endpoint contracts, loopback HTTP gateway and Admin handlers | Endpoint `src/admin_contract/CONTRACT.md`; HTTPS `src/admin_plane/CONTRACT.md` (I3) |
 | `crates/airk-catalog-control/`, `crates/airk-frontend/` | Catalog mutations and service-side client/read adapters | Owning source/tests; I1/I2/I3 where crossed |
 | `crates/airk-inference/`, `crates/airk-supervisor/` | Inference lifetime and in-process workers | Owning source/tests and `docs/process-model.md` |
-| `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airk` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
+| `crates/airk-installer/`, `crates/airk-service/`, `crates/airk-cli/` | Installation, resident service/setup and thin `airksvc` executable | Service `src/setup_role/CONTRACT.md`; Core install-record contract |
 | `packages/vscode/` | VS Code host, Explorer and Workbench | I2 plus `docs/split/contracts.md` |
 | `packages/admin/` | Browser/Admin presentation and shared UI workflows | I3 plus `docs/split/contracts.md` |
 | `scripts/`, `.github/workflows/` | Checks, packaging, installers and release workflows | `CONTRIBUTING.md`, `docs/ci-and-builds.md`, script tests |
@@ -518,7 +520,7 @@ Contract paths in the table are relative to their named crate. Dependency direct
 - **Qualification**: Evidence from the required runtime, transport, package and platform checks on identified inputs; compilation alone is insufficient.
 - **Plane**: A protocol/authority boundary, such as evidence reads, local control or browser Admin management.
 - **Fence order**: The owning contract's order of locks and revision/authority checks that prevents stale or unauthorized publication or delivery.
-- **Arbiter**: The approved optional local evidence-gathering/answer capability inside the existing service, bounded by the active plan.
+- **Arbiter**: The former optional local evidence-gathering/answer capability, removed by Workbench decision 72 (4 December 2026).
 - **P10**: The Arbiter package in the advanced-split plan. Historical build receipts also used this name for a Cargo target; call that directory the **isolated target** in new records.
 - **Mac Neo**: The existing macOS arm64 SSH qualification/signing host; location and ignored connection configuration are in the current campaign instructions.
 - **I1**: Same-user local IPC control request/frame contract owned by airk-ipc.

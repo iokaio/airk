@@ -6,7 +6,7 @@ record selectors, discovery, publication vectors, plan verification and the
 current qualification boundary. Legacy source bindings retain their one-index
 meaning. Use the actual connection catalog for supported inputs.
 
-Since split Phase 4, `airk` is the service only and `airk` is the command-line client. Run `airk` with no arguments to start the installed service in the background, or to see that it is already running. The installer and extension are being reworked under the [split plan](split/split-plan.md) (Phases 6–7).
+Since split Phase 4, `airksvc` is the service only and `airk` is the command-line client. Run `airksvc` with no arguments to start the installed service in the background, or to see that it is already running. The installer and extension are being reworked under the [split plan](split/split-plan.md) (Phases 6–7).
 
 Examples use the `rk` shortcut for `airk`. See [platform and portable invocation](cli.md#run-commands-with-rk) for Windows, macOS and Linux PATH prerequisites.
 

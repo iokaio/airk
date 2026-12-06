@@ -18,7 +18,7 @@ installer and recovery designs.
 > **Split Phase 4 (non-shippable interim).** The installer and the extension's
 > management of the service are being reworked under the
 > [split plan](split/split-plan.md) (Phases 6–7); this page still describes the
-> pre-split installation. What is true now: `airk` is the service only and
+> pre-split installation. What is true now: `airksvc` is the service only and
 > `airk` is the CLI. `airksvc` with no arguments, or `airk service start`,
 > starts the installed service; `airk service stop`, `restart` and `status`
 > replace `runtime lifecycle` and `runtime inspect|diagnose`. Agent connection

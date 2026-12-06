@@ -3,7 +3,7 @@
 ## Current process model (1.8.22)
 
 > **Split Phase 4 (non-shippable interim).** The one-resident-process rule is
-> unchanged. `airk` is now the service only: `airk` with no arguments, or
+> unchanged. `airksvc` is now the service only: `airksvc` with no arguments, or
 > `airk service start`, starts it detached as a private role. `airk` is
 > the CLI, so typed commands are `airk` one-shots. Since U110 agents start
 > no AIRK process at all: `/mcp` takes no token, so agent entries carry no

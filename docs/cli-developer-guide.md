@@ -4,7 +4,7 @@ AIRK supplies optional [evidence guidance](evidence-guidance.md)
 from returned metadata. Advice is bounded and inert; CLI/MCP/Workbench and
 complete/selected exports retain applicable reasons without additional reads.
 
-Current command behavior after split Phase 4 ([split plan](split/split-plan.md) §5–§6): `airk` is the command-line client and `airksvc` runs the service (see [the `airk` executable](#the-airk-executable)). This guide explains why each public command exists, how it behaves and where developers should follow its implementation. The generated [CLI reference](cli-reference.md) remains authoritative for every flag, default and complete parser help; [CLI workflows](cli.md) and [headless feature mapping](headless-cli.md) provide task-oriented walkthroughs. Current implementation and qualification limits are tracked in the [1.8.14 record](releases/release-1.8.14.md); [1.8.8](releases/release-1.8.8.md) and [1.8.7 evidence](releases/release-1.8.7.md) remain dated history.
+Current command behavior after split Phase 4 ([split plan](split/split-plan.md) §5–§6): `airk` is the command-line client and `airksvc` runs the service (see [the `airksvc` executable](#the-airksvc-executable)). This guide explains why each public command exists, how it behaves and where developers should follow its implementation. The generated [CLI reference](cli-reference.md) remains authoritative for every flag, default and complete parser help; [CLI workflows](cli.md) and [headless feature mapping](headless-cli.md) provide task-oriented walkthroughs. Current implementation and qualification limits are tracked in the [1.8.14 record](releases/release-1.8.14.md); [1.8.8](releases/release-1.8.8.md) and [1.8.7 evidence](releases/release-1.8.7.md) remain dated history.
 
 **Related developer reference: [MCP developer guide](mcp-developer-guide.md)** explains every unified MCP tool, inputs, examples, limitations and implementation/test ownership.
 
@@ -178,7 +178,7 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk usage report](#airk-usage-report)
 - [airk version](#airk-version)
 - [airk watch](#airk-watch)
-- [The `airk` executable](#the-airk-executable)
+- [The `airksvc` executable](#the-airksvc-executable)
 
 ## airk
 
@@ -1187,9 +1187,9 @@ Usage: airk watch [OPTIONS] <MODE>
 
 **Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-watch).
 
-## The `airk` executable
+## The `airksvc` executable
 
-`airk` is the service only. With no arguments it starts the installed service detached, through the `airk` installed beside it, or reports that the service is already running. With any user-style arguments it says that `airksvc` takes no commands and that `airk` is the CLI, reports the running state and starts nothing.
+`airksvc` is the service only. With no arguments it starts the installed service detached, through the `airk` installed beside it, or reports that the service is already running. With any user-style arguments it says that `airksvc` takes no commands and that `airk` is the CLI, reports the running state and starts nothing.
 
 `airk serve --runtime-dir` became the private role `airksvc __airk_role service-foreground --runtime-dir <dir>`, for development, tests and external supervisors; it is not a user interface. As an interim state (U93, not shippable until Phase 7), the pre-split `runtime …`, `setup`, `uninstall`, `host` and `service legacy …` operations are reachable only as `airksvc __airk_role setup-interim <arguments>` until the Phase 7 setup role and installer replace them. Retired: `mcp`, `bridge`, `service session`, `service console`, `explorer-assistance`, `runtime launch` and the universal launcher.
 

@@ -1,8 +1,8 @@
 # One AIRK: executable, MCP endpoint and upgrade lifecycle
 
 > **Split Phase 4 (later change; the dated decisions below are unchanged).**
-> `airk` is now the service only and `airk` is the command-line client.
-> Commands this plan names as `airk …` are `airk …` where they survive;
+> `airksvc` is now the service only and `airk` is the command-line client.
+> Commands this plan names as `airk …` are client commands where they survive;
 > `airk service session` is replaced by `airk session`, and `airk mcp`,
 > `bridge` and `service console` are retired. See the
 > [split plan](split/split-plan.md).

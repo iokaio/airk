@@ -41,8 +41,8 @@ browser session. Reload and browser reply-loss recovery remain unqualified. Cand
 earlier installer/VSIX receipts retain their original
 source identities. Progress and checks: [execution ledger](simplify/one-process-ledger.md).
 
-**Split Phase 4 (unpublished, non-shippable interim).** `airk` is the service
-only; `airk` with no arguments starts it in the background or says it is already
+**Split Phase 4 (unpublished, non-shippable interim).** `airksvc` is the service
+only; `airksvc` with no arguments starts it in the background or says it is already
 running. `airk` is the command-line client, with every surviving command
 under the same names and arguments. The pre-split `runtime …`, `setup`,
 `uninstall`, `host` and `service legacy …` operations are reachable only as

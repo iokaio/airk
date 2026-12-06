@@ -295,7 +295,7 @@ Qualify the process which will connect. A host cannot reach a container's privat
 
 ### Standalone onboarding without VS Code
 
-> **Split Phase 4 (non-shippable interim).** `airk` is now the service only and
+> **Split Phase 4 (non-shippable interim).** `airksvc` is now the service only and
 > `airk` is the CLI. Guided `setup` and `uninstall` below are reachable only
 > as `airksvc __airk_role setup-interim setup …` and `… setup-interim uninstall …`
 > until the Phase 7 setup role and installer replace them; the installers are
