@@ -16,7 +16,7 @@ import { deriveState, executable } from '../airkctl/states';
 import { SIGNING_IDENTITY } from '../airkctl/signingIdentity';
 import { Airkctl, AirkctlUnavailable } from '../airkctl';
 import { nativeExecutionFromInspection } from '../nativeGate';
-import type { VersionDocument } from '../generated/i2';
+import type { ServiceStatus, VersionDocument } from '../generated/i2';
 
 const repo = path.resolve(__dirname, '../../../..');
 const json = (relative: string) => JSON.parse(fs.readFileSync(path.join(repo, relative), 'utf8'));
@@ -177,6 +177,11 @@ test('version documents: every reviewed document parses; unknown fields are igno
 const base = (versions.documents[0].json as VersionDocument);
 const doc = (changes: Partial<VersionDocument>): VersionDocument => ({ ...structuredClone(base), ...changes });
 const superset = ['session/2', 'tools/1', 'events/1', 'window-scope/1', 'assistance/1', 'handoff/1', 'agents/1', 'agents-entry-remove/1', 'admin-launch/1'];
+const serviceStatus = (installId?: string): ServiceStatus => ({ schema: 'airkctl-service-status/1',
+    installation: { state: 'complete', ...(installId === undefined ? {} : { install_id: installId }) },
+    service: { state: 'running', health: {}, explicitly_stopped: false, pending_lifecycle: null } });
+const commandResult = (value: unknown) => ({ exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(value)),
+    stderr: Buffer.alloc(0), timedOut: false, overflow: false });
 test('compatibility matrix rows decide from the contract and capabilities, never product order', () => {
     // Row 1: product versions differ; same contract, superset of capabilities.
     assert.deepEqual(compatibility(doc({ version: '1.9.1', capabilities: superset })), { compatible: true, contract: 1, disabled: [] });
@@ -242,7 +247,7 @@ test('disabling native execution while image verification waits prevents the Adm
             launches.push([...argv]);
             const result = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
                 installation: { state: 'complete', pair: 'exact', install_id: installId } }) :
-                { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'running', health: {} } };
+                serviceStatus(installId);
             return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(result)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
         },
     });
@@ -269,8 +274,10 @@ test('disabling native execution while image verification waits prevents the Adm
 // ---- States (plan §8.3) -----------------------------------------------------------
 
 test('every plan §8.3 state is derived, and only verified states execute airkctl', () => {
-    const verified = { state: 'verified', signature: 'signed' } as never;
-    const document = { version: '1.9.0', capabilities: superset };
+    const installId = '0d'.repeat(16);
+    const verified = { state: 'verified', signature: 'signed', pointer: { install_id: installId } } as never;
+    const installed = serviceStatus(installId);
+    const document = { version: '1.9.0', capabilities: superset, installation: installed.installation };
     const ok = { compatible: true as const, contract: 1, disabled: [] };
     const cases: [string, Parameters<typeof deriveState>[0]][] = [
         ['gated', { extensionVersion: '1.9.0', gate: 'workspace_untrusted' }],
@@ -278,16 +285,16 @@ test('every plan §8.3 state is derived, and only verified states execute airkct
         ['unverified', { extensionVersion: '1.9.0', verification: { state: 'unverified', code: 'installation_link', detail: 'd', pointer: 'p' } }],
         ['unverified', { extensionVersion: '1.9.0', verification: verified, version: { invalid: 'version_document_oversize' } }],
         ['incompatible', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: compatibility(doc({ i2_contract: 2, i2_contracts_supported: [2] })) } }],
-        ['stopped', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: { schema: 's', installation: { state: 'complete' }, service: { state: 'not_running' } } } }],
+        ['stopped', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: { ...installed, service: { state: 'not_running' } } } }],
         ['refused', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { error: { airkctl_error: 1, class: 'refused', code: 'registry_busy', retryable: true, retry_after_ms: 250, message: 'busy' } } }],
-        ['ready', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: { schema: 's', installation: { state: 'complete' }, service: { state: 'running', health: {}, explicitly_stopped: false, pending_lifecycle: null } } } }],
+        ['ready', { extensionVersion: '1.9.0', verification: verified, version: { document, compatibility: ok }, status: { value: installed } }],
     ];
     for (const [kind, observed] of cases) { assert.equal(deriveState(observed).kind, kind, kind); }
     const predecessor = deriveState(cases[1][1]);
     assert.equal(predecessor.kind === 'not_installed' && predecessor.predecessor, true);
     const refused = deriveState(cases[6][1]);
     assert.deepEqual(refused.kind === 'refused' && refused.error, (cases[6][1].status as { error: unknown }).error, 'the exact native error and retry details are kept');
-    assert.deepEqual(cases.map(([, observed]) => executable(deriveState(observed))), [false, false, false, false, false, true, true, true]);
+    assert.deepEqual(cases.map(([, observed]) => executable(deriveState(observed))), [false, false, false, false, false, true, false, true]);
 });
 
 test('Portable I4 accepts the archive root and refuses the former flat layout and unknown installers',()=>{
@@ -332,13 +339,15 @@ test('a corrupt canonical I4 pointer offers only recovery and starts no native p
 test('a verified pointer with a contradictory version or unknown status cannot offer fresh setup', async () => {
     const fixture = windowsInstall(), host = fakeHost('win32', fixture);
     const verification = await new AirkctlVerifier(host).verify();
+    assert.equal(verification.state, 'verified');
+    const installed = serviceStatus(verification.pointer.install_id);
     const absent = doc({ installation: { state: 'not_found' } });
-    const compatible = doc({ capabilities: superset, installation: { state: 'complete', pair: 'exact' } });
+    const compatible = doc({ capabilities: superset, installation: { ...installed.installation, pair: 'exact' } });
     const base = { extensionVersion: '1.9.0', verification };
     const disagreement = deriveState({ ...base, version: { document: absent, compatibility: compatibility(absent) } });
     assert.equal(disagreement.kind, 'unverified');
     const unknown = deriveState({ ...base, version: { document: compatible, compatibility: compatibility(compatible) },
-        status: { value: { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'unknown' } } } });
+        status: { value: { ...installed, service: { state: 'unknown' } } } });
     assert.equal(unknown.kind, 'refused');
     for (const recovery of [disagreement, unknown]) {
         assert.ok(!guidance(recovery).actions.includes('airk.downloadService'));
@@ -348,14 +357,17 @@ test('a verified pointer with a contradictory version or unknown status cannot o
 
 test('a stopped window sees an external start through local status polling only', async () => {
     const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    const installed = serviceStatus(installId);
     const commands: string[][] = [], states: string[] = [];
     let now = 1000, running = false, trusted = true;
     const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, noticePollMs: 0, now: () => now,
         gate: () => trusted ? undefined : 'workspace_untrusted',
         spawner: async (_file, argv) => {
             commands.push([...argv]);
-            const value = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64), installation: { state: 'complete', pair: 'exact' } })
-                : { schema: 'airkctl-service-status/1', installation: { state: 'complete' },
+            const value = argv[0] === 'version' ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+                installation: { ...installed.installation, pair: 'exact' } })
+                : { ...installed,
                     service: running ? { state: 'running', health: { instance: 'new' }, explicitly_stopped: false, pending_lifecycle: null }
                         : { state: 'not_running' } };
             return { exitCode: 0, signal: null, stdout: Buffer.from(JSON.stringify(value)), stderr: Buffer.alloc(0), timedOut: false, overflow: false };
@@ -382,4 +394,111 @@ test('a stopped window sees an external start through local status polling only'
         assert.equal(airkctl.state.kind, 'gated');
         assert.equal(commands.length, 8, 'polling must respect revoked trust');
     } finally { airkctl.dispose(); }
+});
+
+test('version and status each require a valid canonical install ID before a session can bind', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    const attempts: string[] = [];
+    let versionId: string | undefined = installId, statusId: string | undefined = installId;
+    const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
+        spawner: async (_file, argv) => {
+            attempts.push(argv[0]);
+            return commandResult(argv[0] === 'version'
+                ? doc({ capabilities: superset, executable_sha256: '1'.repeat(64), installation: { ...serviceStatus(versionId).installation, pair: 'exact' } })
+                : serviceStatus(statusId));
+        } });
+    try {
+        for (const [stage, id, code] of [
+            ['version', undefined, 'version_document_install_mismatch'],
+            ['version', 'bad-id', 'version_document_install_mismatch'],
+            ['version', '9'.repeat(32), 'version_document_install_mismatch'],
+            ['status', undefined, 'installation_disagreement'],
+            ['status', 'bad-id', 'installation_disagreement'],
+            ['status', '9'.repeat(32), 'installation_disagreement'],
+        ] as const) {
+            versionId = statusId = installId;
+            assert.equal((await airkctl.check()).kind, 'ready');
+            assert.equal(airkctl.session.verifiedImage()?.installId, installId);
+            if (stage === 'version') { versionId = id; } else { statusId = id; }
+            attempts.length = 0;
+            const state = await airkctl.check();
+            assert.equal(state.kind === 'unverified' && state.code, code);
+            assert.deepEqual(attempts, stage === 'version' ? ['version'] : ['version', 'service']);
+            assert.equal(airkctl.session.verifiedImage(), undefined, 'a prior healthy session must also be unbound');
+        }
+    } finally { airkctl.dispose(); }
+});
+
+test('only a typed status loss from the verified install can be observed as stopped', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const installId = decodePointer(fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!.bytes!).install_id;
+    let errorCode = 'service_channel_disconnected', versionId: string | undefined = installId;
+    let statusCalls = 0;
+    const airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
+        spawner: async (_file, argv) => {
+            if (argv[0] === 'version') { return commandResult(doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+                installation: { ...serviceStatus(versionId).installation, pair: 'exact' } })); }
+            statusCalls++;
+            return { ...commandResult(null), exitCode: 3, stdout: Buffer.alloc(0),
+                stderr: Buffer.from(JSON.stringify({ airkctl_error: 1, class: 'service_missing', code: errorCode,
+                    retryable: true, message: 'Lost contact.' })) };
+        } });
+    try {
+        assert.equal((await airkctl.check()).kind, 'stopped');
+        assert.equal(airkctl.session.verifiedImage()?.installId, installId);
+        errorCode = 'service_start_failed';
+        const refused = await airkctl.check();
+        assert.equal(refused.kind === 'refused' && refused.error.code, 'service_start_failed');
+        assert.equal(airkctl.session.verifiedImage(), undefined);
+        versionId = undefined;
+        assert.equal((await airkctl.check()).kind, 'unverified');
+        assert.equal(statusCalls, 2, 'missing version identity cannot be recovered by a synthetic status observation');
+    } finally { airkctl.dispose(); }
+});
+
+test('a changed canonical record fences an active one-shot and rebinds before use even with the same install ID', async () => {
+    const fixture = windowsInstall(), host = fakeHost('win32', fixture);
+    const pointerFile = fixture.files.get(pointerPath(host.home, host.platform).toLowerCase())!;
+    const pointer = decodePointer(pointerFile.bytes!);
+    const recordFile = fixture.files.get(path.win32.join(pointer.program, pointer.record).toLowerCase())!;
+    const original = decodeRecord(recordFile.bytes!, pointer);
+    const statePath = original.locations.state;
+    const changedRecord = { ...original, locations: { ...original.locations,
+        state: statePath.slice(0, -1) + (statePath.endsWith('X') ? 'Y' : 'X') } };
+    const bytes = Buffer.from(canonical(changedRecord));
+    assert.equal(bytes.length, recordFile.bytes!.length, 'file identity facts can stay unchanged');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    assert.notEqual(digest, pointer.record_sha256);
+    const newPointer = Buffer.from(canonical({ ...pointer, record_sha256: digest }));
+    const handshake = doc({ capabilities: superset, executable_sha256: '1'.repeat(64),
+        installation: { ...serviceStatus(pointer.install_id).installation, pair: 'exact' } });
+    let replaced = false, entered!: () => void, release!: () => void;
+    const oneShotStarted = new Promise<void>(resolve => { entered = resolve; });
+    const oneShotReply = new Promise<void>(resolve => { release = resolve; });
+    const airkctl: Airkctl = new Airkctl({ clientVersion: '1.9.0', verifyHost: host, gate: () => undefined, noticePollMs: 0,
+        spawner: async (_file, argv) => {
+            if (argv[0] === 'open') { entered(); await oneShotReply; return commandResult({ from: 'old installation' }); }
+            if (argv[0] === 'version' && replaced) {
+                assert.equal(airkctl.session.verifiedImage(), undefined, 'the binding is retired before re-handshaking');
+            }
+            return commandResult(argv[0] === 'version' ? handshake : serviceStatus(pointer.install_id));
+        } });
+    try {
+        assert.equal((await airkctl.check()).kind, 'ready');
+        const before = airkctl.installation!;
+        const stale = assert.rejects(airkctl.openAdmin(), { reason: 'installation_changed' });
+        await oneShotStarted;
+        recordFile.bytes = bytes; pointerFile.bytes = newPointer; replaced = true;
+        assert.equal((await airkctl.check()).kind, 'ready');
+        const after = airkctl.installation!;
+        assert.equal(after.pointer.install_id, pointer.install_id);
+        assert.equal(after.pointer.record_sha256, digest);
+        assert.equal(after.airkctl, before.airkctl);
+        assert.equal(after.sha256, before.sha256);
+        assert.notEqual(after.identity, before.identity);
+        assert.equal(airkctl.session.verifiedImage()?.installId, pointer.install_id);
+        release();
+        await stale;
+    } finally { release(); airkctl.dispose(); }
 });

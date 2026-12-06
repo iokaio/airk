@@ -1089,8 +1089,10 @@ test('an interrupted Search retains prior evidence and exposes a retryable failu
         await flush();
         const prior = snapshot().result;
         assert.equal(prior.hits[0].text, 'earlier evidence');
+        assert.equal(snapshot().resultStale, false);
         panel.send({ ...r03Request('interrupted'), query: 'new query' });
         assert.deepEqual(snapshot().result, prior);
+        assert.equal(snapshot().resultStale, true);
         recovering = true; observe('service stopped');
         assert.equal(snapshot().busy, true, 'old results do not complete the replacement query');
         assert.deepEqual(snapshot().result, prior);
@@ -1099,21 +1101,69 @@ test('an interrupted Search retains prior evidence and exposes a retryable failu
         await flush();
         assert.deepEqual(snapshot().result, prior);
         assert.equal(snapshot().busy, false);
+        assert.equal(snapshot().resultStale, true);
         assert.equal(snapshot().failure.code, 'service_unavailable');
         assert.equal(snapshot().failure.retryable, true);
         assert.deepEqual(snapshot().nativeFailure, refusal);
         assert.equal(pending.length, 2, 'the failed read is not replayed');
         recovering = false; observe('new service instance');
         assert.deepEqual(snapshot().result, prior);
+        assert.equal(snapshot().resultStale, true);
         assert.equal(snapshot().failure.retryable, true);
         panel.send({ ...r03Request('retried'), query: 'new query' });
         assert.deepEqual(snapshot().result, prior);
+        assert.equal(snapshot().resultStale, true);
         pending[2].resolve(r03Evidence('new evidence'));
         await flush();
         assert.equal(snapshot().result.hits[0].text, 'new evidence');
         assert.equal(snapshot().result.query, 'new query');
+        assert.equal(snapshot().resultStale, false);
         assert.equal(snapshot().failure, undefined);
         assert.equal(snapshot().nativeFailure, undefined);
+    } finally { explorer.dispose(); }
+});
+
+test('Search clears old results and fences pending reads after a same-ID canonical record replacement', async () => {
+    const { explorer, host, fireSpecs } = controller();
+    const installId = '01'.repeat(16);
+    let verifiedIdentity = 'ab'.repeat(32);
+    Object.assign(host, { installationIdentity: () => installId, verifiedInstallationIdentity: () => verifiedIdentity });
+    fireSpecs();
+    try {
+        explorer.open('#search/query');
+        const panel = panels.at(-1);
+        panel.send({ v: 1, type: 'ready', requestId: 'ready' });
+        await flush();
+        const pending = r03Pending(explorer);
+        const snapshot = () => panel.posted.filter((row: any) => row.type === 'search.session').at(-1).session;
+        panel.send(r03Request('baseline'));
+        pending[0].resolve(r03Evidence('prior install evidence'));
+        await flush();
+        const prior = snapshot().result;
+        const before = explorer.snapshot().selectionEpoch;
+        const oldSpec = host.specs();
+        panel.send(r03Request('in-flight-old-install'));
+        assert.equal(snapshot().resultStale, true);
+
+        verifiedIdentity = 'cd'.repeat(32);
+        fireSpecs();
+        assert.deepEqual(host.specs(), oldSpec);
+        assert.equal(explorer.snapshot().selectedProject, project);
+        assert.notEqual(explorer.snapshot().selectionEpoch, before);
+        const afterChange = panel.posted.length;
+        pending[1].resolve(r03Evidence('late prior install evidence'));
+        await flush();
+        const late = panel.posted.slice(afterChange).find((row: any) => row.requestId === 'in-flight-old-install');
+        assert.equal(late.error.code, 'REQUEST_SUPERSEDED');
+        assert.ok(!panel.posted.slice(afterChange).some((row: any) => row.session?.result));
+        assert.throws(() => (explorer as any).refs.get(prior.hits[0].ref, project), /referenced result is no longer available/);
+
+        panel.send(r03Request('new-install'));
+        assert.equal(snapshot().result, undefined, 'the replacement cannot inherit prior results');
+        pending[2].resolve(r03Evidence('replacement evidence'));
+        await flush();
+        assert.equal(snapshot().result.hits[0].text, 'replacement evidence');
+        assert.equal(snapshot().resultStale, false);
     } finally { explorer.dispose(); }
 });
 

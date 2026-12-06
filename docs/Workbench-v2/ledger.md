@@ -3463,3 +3463,34 @@ The execution policy rejected recursive removal and left 107 audited files
 totaling 1,651,523 bytes. C: then had 310,666,792,960 bytes available.
 Security review and a rerun of the three identified cases on a disposable
 installed candidate remain pending.
+
+### 6 December 2026 — VS Code lifecycle security review follow-up
+
+Dispatch `task_3b00dcfd3418` addressed the Copilot review of
+`ef480535b24d005c454c4214eae3620796bccfc0`. A change to the full verified I4
+identity now retires the session and fences pending one-shots before
+reacquisition. Both version and status must name the canonical installation.
+Only a typed loss of contact during a verified status probe can establish
+stopped without a status document. Explorer keeps a completed search under
+its original installation, scope and publication, marks it stale during
+interruption and retry, and clears it on an owner change.
+
+The Windows shell, Explorer and default owner verified as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. A focused TypeScript compile
+and Node run passed all ten selected tests, including a record digest
+replacement with unchanged install ID and CLI image, omitted and mismatched
+handshake identities, and stale Search retention and invalidation.
+
+`npm test --prefix packages/vscode` passed in 20.843 s with 1,140 passes and
+two opt-in native fixture cases skipped. Its output SHA-256 is
+`d79daf509267be1995e09ce83aedfef85b0839a98058afac24f14c530946c8d2`.
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed in 20.896 s, including
+I2, I3, Workbench packet and Workbench read contract drift checks. Its output
+SHA-256 is `680a01f046eb71f765e3189d83605333e39b74b2353b511a239ecc7aa5553b03`.
+Both logs are under `temp/extension-lifecycle-review-fixes`. The batch
+reserved up to 1 GiB above a 179 GiB floor. C: had 303,862,771,712 bytes
+available before npm and 303,840,608,256 bytes after. The remaining
+dispatch-local fixture files total 270 bytes.
+
+Copilot recheck and disposable VSIX verification remain pending. The
+installed service and VS Code profile were outside this run.

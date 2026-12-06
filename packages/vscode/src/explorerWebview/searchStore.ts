@@ -29,7 +29,7 @@ export function editSearch(form: SearchForm): void {
 }
 export function beginSearch(form: SearchForm): string {
     pageEdited = false;
-    editSearch(form); commit({ ...current, busy: true, error: undefined, failure: undefined, nativeFailure: undefined });
+    editSearch(form); commit({ ...current, busy: true, resultStale: current.result !== undefined, error: undefined, failure: undefined, nativeFailure: undefined });
     return `${owner(current)}:${++operation}`;
 }
 export function searchPage<T>(hits: readonly T[], page: number): readonly T[] { return hits.slice(page * 20, (page + 1) * 20); }
@@ -40,7 +40,9 @@ export function editSearchPage(page: number): void {
     if (current.project) { notify('search.page', { project: current.project, selectionEpoch: current.selectionEpoch, page }); }
 }
 export function failSearch(expected: string, error: string, failure?: ExplorerError): void {
-    if (`${owner(current)}:${operation}` === expected && current.busy) { commit({ ...current, busy: false, error, failure }); }
+    if (`${owner(current)}:${operation}` === expected && current.busy) {
+        commit({ ...current, busy: false, resultStale: current.result !== undefined, error, failure });
+    }
 }
 export function consumeSearchInput(serial: number | undefined): boolean {
     if (serial === undefined || serial === consumed) { return false; }

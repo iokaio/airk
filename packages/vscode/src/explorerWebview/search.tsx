@@ -19,7 +19,7 @@ type Form = SearchForm;
 
 export function SearchScreen(props: ScreenProps) {
     const status = props.state.status;
-    const { form, result, error, busy, page, nativeFailure, failure: searchFailure } = useSearchSession();
+    const { form, result, resultStale, error, busy, page, nativeFailure, failure: searchFailure } = useSearchSession();
     const [passages, setPassages] = useState<Record<string, PassageView>>({});
     const [opened, setOpened] = useState<Record<string, OpenSourceResult | string>>({});
     const [ordinaryView, setOrdinaryView] = useState<SearchResultView>();
@@ -133,7 +133,8 @@ export function SearchScreen(props: ScreenProps) {
             {result && (
                 <section aria-label="Search results">
                     <p class="muted">Results for “{result.query}”</p>
-                    {result.publication && status?.publication && result.publication !== status.publication && <p class="callout">These retained results have a different publication from the observed index. Generation order and live-source freshness are not established. Run Search again to collect new results.</p>}
+                    {resultStale && <p class="callout" role="status">Showing previous results until a new search completes.</p>}
+                    {!resultStale && result.publication && status?.publication && result.publication !== status.publication && <p class="callout">These retained results have a different publication from the observed index. Generation order and live-source freshness are not established. Run Search again to collect new results.</p>}
                     <p class="result-meta">
                         <strong>{countLine(result.returned, result.limit, result.truncated)}</strong>
                         {' · '}mode: {result.appliedMode === 'vector' ? 'semantic' : result.appliedMode}{result.semantic && <> · semantic coverage: {result.semantic}</>}{' · '}publication <span title={result.publication}>{shortToken(result.publication)}</span>

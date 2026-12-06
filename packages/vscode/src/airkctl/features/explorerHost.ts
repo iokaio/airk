@@ -104,7 +104,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     private rows: ProjectRow[] = [];
     private revision = 0;
     private refreshSequence = 0;
-    private observedInstallId?: string;
+    private observedInstallation?: string;
     private readonly specsChanged = new vscode.EventEmitter<void>();
     private readonly stateChanged = new Set<(state: ServiceConsoleState) => void>();
     private current: ServiceConsoleState;
@@ -184,6 +184,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     }
     serviceRecovering(): boolean { return waitingForService(this.airkctl.state); }
     installationIdentity(): string | undefined { return this.airkctl.installation?.pointer.install_id; }
+    verifiedInstallationIdentity(): string | undefined { return this.airkctl.installation?.identity; }
     private suggestionsBinding(): string { return JSON.stringify([this.installationIdentity(), ...(vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.toString())]); }
 
     /** Handoffs through the service (W8), only with `handoff/1`. */
@@ -302,10 +303,10 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     async refresh(recheck: boolean): Promise<void> {
         if (recheck) { await this.airkctl.check(); }
         const sequence = ++this.refreshSequence;
-        const installId = this.installationIdentity();
-        const current = () => sequence === this.refreshSequence && installId === this.installationIdentity();
-        if (installId !== this.observedInstallId) {
-            this.observedInstallId = installId;
+        const installation = this.verifiedInstallationIdentity();
+        const current = () => sequence === this.refreshSequence && installation === this.verifiedInstallationIdentity();
+        if (installation !== this.observedInstallation) {
+            this.observedInstallation = installation;
             this.rows = [];
             this.followed = undefined;
             this.adminSession = {};

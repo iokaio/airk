@@ -349,6 +349,7 @@ export interface SearchSessionView {
     readonly form: SearchForm;
     readonly page: number;
     readonly result?: SearchResultView;
+    readonly resultStale?: boolean;
     readonly busy: boolean;
     readonly error?: string;
     readonly failure?: ExplorerError;

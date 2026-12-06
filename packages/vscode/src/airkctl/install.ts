@@ -47,6 +47,12 @@ export interface InstallRecord {
 }
 
 const INCARNATION = /^[0-9a-f]{32}$/;
+
+/** Compare a native observation with the install ID from the canonical pointer. */
+export function matchesInstallId(expected: string, observed: unknown): boolean {
+    return typeof observed === 'string' && INCARNATION.test(observed) && observed === expected;
+}
+
 const SHA256 = /^[0-9a-f]{64}$/;
 type Json = Record<string, unknown>;
 type Field = (value: unknown) => unknown;

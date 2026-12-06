@@ -2,7 +2,8 @@
 //! The extension's view of the installed service (plan §8.3) as one typed
 //! state, derived by a pure function from the discovery observations so every
 //! row of the plan's table is testable without a process.
-import type { ErrorLine, ServiceStatus } from '../generated/i2';
+import type { ErrorLine, ServiceStatus, VersionDocument } from '../generated/i2';
+import { matchesInstallId } from './install';
 import type { Compatibility } from './version';
 import type { Verification } from './verify';
 
@@ -40,7 +41,7 @@ export interface Observations {
     /** The program folder of a replacement notice in force. */
     readonly replacing?: string;
     readonly verification?: Verification;
-    readonly version?: { readonly document?: { readonly version: string; readonly capabilities: readonly string[] }; readonly compatibility?: Compatibility; readonly invalid?: string };
+    readonly version?: { readonly document?: Pick<VersionDocument, 'version' | 'capabilities' | 'installation'>; readonly compatibility?: Compatibility; readonly invalid?: string };
     readonly status?: { readonly value?: ServiceStatus; readonly error?: ErrorLine | { readonly code: string; readonly message: string; readonly retryable: boolean } };
     readonly extensionVersion: string;
 }
@@ -60,11 +61,16 @@ export function deriveState(observed: Observations): AirkctlState {
         return { kind: 'unverified', code: version.invalid ?? 'version_document_missing', detail: 'airk did not report a valid version document.' };
     }
     const compatibility = version.compatibility;
+    if (!compatibility.compatible && compatibility.reason === 'not_installed') {
+        return { kind: 'unverified', code: 'installation_disagreement', detail: 'The local installation verified, but airk reported no installation.' };
+    }
+    if (!compatibility.compatible && compatibility.reason === 'installation_unverified') {
+        return { kind: 'unverified', code: 'installation_unverified', detail: 'airk could not verify its installation.' };
+    }
+    if (!matchesInstallId(verification.pointer.install_id, version.document.installation.install_id)) {
+        return { kind: 'unverified', code: 'version_document_install_mismatch', detail: 'The airk version did not confirm the verified installation ID.' };
+    }
     if (!compatibility.compatible) {
-        if (compatibility.reason === 'not_installed') {
-            return { kind: 'unverified', code: 'installation_disagreement', detail: 'The local installation verified, but airk reported no installation.' };
-        }
-        if (compatibility.reason === 'installation_unverified') { return { kind: 'unverified', code: 'installation_unverified', detail: 'airk could not verify its installation.' }; }
         return {
             kind: 'incompatible', reason: compatibility.reason, ...(compatibility.missing ? { missing: compatibility.missing } : {}),
             extensionVersion: observed.extensionVersion, extensionContracts: compatibility.extensionContracts,
@@ -76,7 +82,7 @@ export function deriveState(observed: Observations): AirkctlState {
     if (status.error) { return { kind: 'refused', version: version.document.version, error: status.error }; }
     const service = status.value?.service;
     const reported = status.value?.installation;
-    if (reported?.state !== 'complete' || reported.install_id && reported.install_id !== verification.pointer.install_id) {
+    if (reported?.state !== 'complete' || !matchesInstallId(verification.pointer.install_id, reported.install_id)) {
         return { kind: 'unverified', code: 'installation_disagreement', detail: 'The service status did not confirm the verified installation.' };
     }
     switch (service?.state) {
@@ -98,7 +104,7 @@ export function deriveState(observed: Observations): AirkctlState {
 
 /** Whether `airk` may be executed in this state (never before verification). */
 export function executable(state: AirkctlState): boolean {
-    return state.kind === 'ready' || state.kind === 'stopped' || state.kind === 'refused';
+    return state.kind === 'ready' || state.kind === 'stopped';
 }
 
 /** A verified service whose readiness can change without editor action. */

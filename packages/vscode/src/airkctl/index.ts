@@ -52,7 +52,7 @@ type VerifiedInstall = Verification & { state: 'verified' };
 function sameInstallation(left: VerifiedInstall | undefined, right: VerifiedInstall): boolean {
     return left !== undefined && left.pointer.install_id === right.pointer.install_id
         && left.airkctl === right.airkctl && left.sha256 === right.sha256
-        && left.record.version === right.record.version;
+        && left.record.version === right.record.version && left.identity === right.identity;
 }
 
 export class Airkctl {
@@ -144,6 +144,11 @@ export class Airkctl {
     check(): Promise<AirkctlState> {
         this.checking ??= this.observe()
             .catch(error => {
+                // Reacquire once if the canonical installation changed during the probe.
+                if (error instanceof AirkctlUnavailable && error.reason === 'installation_changed') { return this.observe(); }
+                throw error;
+            })
+            .catch(error => {
                 // The notice appeared during this check: settle on `updating`.
                 if (error instanceof AirkctlUnavailable && error.reason === 'updating') { return this.publish({ extensionVersion: this.options.clientVersion }); }
                 if (error instanceof AirkctlUnavailable && error.reason === 'installation_changed') { return this.publish({ extensionVersion: this.options.clientVersion }); }
@@ -186,27 +191,26 @@ export class Airkctl {
                 observed.version = { invalid: 'version_document_digest_mismatch' };
                 return this.publish(observed);
             }
-            if (document.installation.install_id && document.installation.install_id !== verification.pointer.install_id) {
-                observed.version = { invalid: 'version_document_install_mismatch' };
-                return this.publish(observed);
-            }
             observed.version = { document, compatibility: compatibility(document) };
         } catch (error) {
             observed.version = { invalid: error instanceof VersionDocumentInvalid ? error.code : 'version_document_malformed' };
             return this.publish(observed);
         }
-        if (!observed.version.compatibility?.compatible) { return this.publish(observed); }
+        // The reducer requests status only once it has a compatible, identified version.
+        if (deriveState(observed).kind !== 'checking') { return this.publish(observed); }
         const status = await this.direct(['service', 'status', '--output', 'json'], { timeoutMs: 15_000 });
         if (status.class === 'success') {
             try { observed.status = { value: JSON.parse(status.stdout) as ServiceStatus }; }
             catch { observed.status = { error: { code: 'service_status_malformed', message: 'airk service status returned malformed JSON.', retryable: false } }; }
-        } else if (status.class === 'service_missing') {
-            observed.status = { value: { schema: 'airkctl-service-status/1', installation: { state: 'complete' }, service: { state: 'not_running' } } };
+        } else if (status.class === 'service_missing' && status.error?.class === 'service_missing'
+            && ['service_unavailable', 'service_channel_disconnected'].includes(status.error.code)) {
+            // direct() fenced this probe to the canonical installation before and
+            // after the command. Loss of contact can only establish stopped.
+            observed.status = { value: { schema: 'airkctl-service-status/1',
+                installation: { state: 'complete', install_id: verification.pointer.install_id }, service: { state: 'not_running' } } };
         } else {
             observed.status = { error: status.error ?? { code: status.class, message: status.stderr.slice(-4096) || `airk exited with ${status.class}`, retryable: false } };
         }
-        this.session.bind({ path: verification.airkctl, sha256: verification.sha256, version: verification.record.version,
-            installId: verification.pointer.install_id });
         return this.publish(observed);
     }
     private forget(): void { this.bindingEpoch++; this.verified = undefined; this.session.unbind(); }
@@ -216,6 +220,14 @@ export class Airkctl {
         const prior = this.current;
         this.current = next;
         if (this.disposed) { return next; }
+        const installation = observed.verification;
+        if (executable(next) && installation?.state === 'verified') {
+            this.session.bind({ path: installation.airkctl, sha256: installation.sha256, version: installation.record.version,
+                installId: installation.pointer.install_id });
+        } else if (this.session.verifiedImage()) {
+            this.bindingEpoch++;
+            this.session.unbind();
+        }
         if (next.kind === 'stopped' && prior.kind === 'stopped' && next.version === prior.version
             && next.explicitlyStopped === prior.explicitlyStopped) { return next; }
         if (next.kind === 'refused' && prior.kind === 'refused' && next.version === prior.version
@@ -269,8 +281,13 @@ export class Airkctl {
         return { exitCode: result.exitCode ?? 8, class: klass, stdout: result.stdout.toString('utf8'), stderr, ...(error ? { error } : {}) };
     }
     private installationChanged(epoch: number): never {
-        if (this.bindingEpoch === epoch) { this.forget(); }
-        if (!this.checking) { void this.check(); }
+        if (this.bindingEpoch === epoch) {
+            this.forget();
+            this.publish({ extensionVersion: this.options.clientVersion });
+            if (!this.checking && !this.disposed) {
+                void this.check().catch(error => this.options.log?.(`AIRK installation recheck failed: ${String(error)}`));
+            }
+        }
         throw new AirkctlUnavailable('installation_changed');
     }
     /** A one-shot with `--output json` whose non-success class throws the complete result. */

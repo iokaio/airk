@@ -48,11 +48,14 @@ test('search pages contain twenty results, and only a replacement result resets 
     api.editSearchPage(99); assert.equal(api.searchSnapshot().page, 4);
     const old = api.beginSearch(api.searchSnapshot().form), latest = api.beginSearch(api.searchSnapshot().form);
     assert.equal(api.searchSnapshot().result.publication, 'old-publication');
+    assert.equal(api.searchSnapshot().resultStale, true);
     api.failSearch(old, 'late failure'); assert.equal(api.searchSnapshot().error, undefined);
     api.failSearch(latest, 'current failure'); assert.equal(api.searchSnapshot().error, 'current failure');
     assert.equal(api.searchSnapshot().result.publication, 'old-publication');
+    assert.equal(api.searchSnapshot().resultStale, true);
     assert.equal(api.searchSnapshot().page, 4);
-    api.acceptSearchSession({ ...session(api), result: { ...session(api).result, publication: 'new-publication' } });
+    api.acceptSearchSession({ ...session(api), resultStale: false, result: { ...session(api).result, publication: 'new-publication' } });
+    assert.equal(api.searchSnapshot().resultStale, false);
     assert.equal(api.searchSnapshot().page, 0);
     api.selectSearchProject(project, 2); api.acceptSearchSession(session(api));
     assert.equal(api.searchSnapshot().result, undefined, 'old binding snapshots are refused');

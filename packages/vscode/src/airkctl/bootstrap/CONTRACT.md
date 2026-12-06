@@ -12,10 +12,13 @@ Network requests follow at most four redirects, with HTTPS only, no URL credenti
 
 ## Installation-bound editor state
 
-The I4 install ID participates in window-child and one-shot custody even when
-the image's path, hash and version are identical. A one-shot checks the same
-verified installation before launch and before returning its reply. The
-harness discards old project rows and scopes on installation change.
+The window child and one-shots are bound to the full verified I4 identity,
+including the canonical record digest. A record change retires the binding and
+fences in-flight replies even if the install ID, image, and version match.
+Before binding, the version and status observations must each confirm the
+canonical install ID. A typed loss of service contact may establish stopped
+only when the verified status probe is fenced to that same installation. The
+harness discards old project rows and active scopes when the identity changes.
 Saved selections also check the catalog namespace. Workbench editor-local
 history and the VS Code MCP provider opt-in use the verified install ID.
 Reopens and compatible harness updates still use that installation's history.
@@ -26,7 +29,7 @@ Native Workbench records use their own service store.
 
 For a verified installation reporting stopped or a retryable status refusal, the window rechecks local readiness at most once every five seconds. The status check never starts AIRK Service. A retryable evidence-transport interruption also requests a status check. The window reconnects after external Start without reloading. Replacement notices, workspace trust and the native-execution gate still apply.
 
-Explorer treats a typed restart and a service-missing response from an older CLI as retryable read interruptions. It retains the original CLI response and retry flag as diagnostic evidence. Search keeps the last result for the same project and read scope until a successful replacement arrives. The window re-establishes its scope before the next read, and interruption alone never replays a search.
+Explorer treats a typed restart and a service-missing response from an older CLI as retryable read interruptions. It retains the original CLI response and retry flag as diagnostic evidence. The completed Search result is bound to the verified installation, project, read scope and observed publication or member publication vector. Results without either publication identity are shown only for their completed request. A retry or interruption marks that result as previous until a fresh search succeeds. Installation and read scope changes clear results from the former owner. The window re-establishes its scope before the next read, and interruption alone never replays a search.
 
 ## Publisher provenance
 
