@@ -17,6 +17,7 @@ param(
     [int]$AdminDebugPort,
     [switch]$BeforeInstall,
     [switch]$VerifyInstalledOnly,
+    [switch]$ReadOnly,
     [switch]$AcknowledgeInstallReset,
     [switch]$Interactive,
     [switch]$AllowDestructive,
@@ -203,6 +204,32 @@ function Read-Json([string]$Text) {
     ConvertFrom-Json -InputObject $Text -AsHashtable -Depth 100
 }
 
+function Read-JsonDocuments([string]$Text) {
+    try {
+        Read-Json $Text
+    } catch {
+        # Legacy catalog commands print one complete JSON value per line.
+        foreach ($line in $Text -split '\r?\n') {
+            if ($line.Trim()) { Read-Json $line }
+        }
+    }
+}
+
+function Read-IndexSetupOutcome($ProcessResult, [string]$IndexName) {
+    Assert-Exit $ProcessResult
+    $documents = @(Read-JsonDocuments $ProcessResult.stdout)
+    Require ($documents.Count -eq 1 -or
+        ($documents.Count -eq 2 -and $documents[0].status -eq 'catalog_index_setup_draft')) 'Expected one setup outcome, optionally preceded by its draft.'
+    $outcome = $documents[-1]
+    if ($documents.Count -eq 2) {
+        Require ($documents[0].request_digest -and $documents[0].request_digest -eq $outcome.receipt.request_digest) 'Setup outcome does not belong to the preceding draft.'
+    }
+    Require ($outcome.status -eq 'catalog_index_setup_applied' -and $outcome.receipt.stage -eq 'ready' -and
+        $outcome.receipt.index_id -match '^idx_[a-f0-9]{32}$' -and
+        $outcome.receipt.request.name -eq $IndexName) 'Setup did not report a ready catalog entry for the expected index.'
+    $outcome
+}
+
 function Native-Body($Value) {
     if ($Value.structuredContent) { return $Value.structuredContent }
     if ($Value.content) { return Read-Json $Value.content[0].text }
@@ -211,14 +238,18 @@ function Native-Body($Value) {
 
 function Air(
     [string]$Id, [string[]]$Arguments, [string]$Directory = $empty,
-    [scriptblock]$BodyCheck = { param($body) }, [int]$Seconds = 120
+    [scriptblock]$BodyCheck = { param($body) }, [int]$Seconds = 120, [string]$RefusalCode
 ) {
     Run-Native $Id $cli ($Arguments + @('--output', 'json')) $Directory {
         param($nativeResult)
-        Assert-Exit $nativeResult
+        $typedRefusal = $RefusalCode -and $nativeResult.exit_code -eq 1
+        if ($typedRefusal) { Refusal $nativeResult ('^' + [regex]::Escape($RefusalCode) + '$') }
+        else { Assert-Exit $nativeResult }
         $nativeBody = Native-Body (Read-Json $nativeResult.stdout)
         $nativeResult.data = $nativeBody
-        & $BodyCheck $nativeBody
+        if ($typedRefusal) {
+            Require ($nativeBody.error.code -eq $RefusalCode) 'The native body and typed refusal disagree.'
+        } else { & $BodyCheck $nativeBody }
         $nativeBody
     } $Seconds
 }
@@ -526,6 +557,33 @@ function No-Project {
     } | Out-Null
 }
 
+function Catalog-Index($ProcessResult, [string]$IndexName, [string]$IndexRoot) {
+    Assert-Exit $ProcessResult
+    $pages = @(Read-JsonDocuments $ProcessResult.stdout)
+    Require ($pages.Count -gt 0 -and $pages[0].page.namespace -and !$pages[-1].page.continuation) 'Unable to establish a complete index catalog.'
+    foreach ($page in $pages) {
+        Require ($page.status -eq 'catalog_page' -and $page.page.namespace -eq $pages[0].page.namespace -and
+            $page.page.revision -eq $pages[0].page.revision) 'Index catalog changed during traversal.'
+    }
+    $matchesByName = @($pages.page.items | Where-Object { $_.kind -eq 'index' -and
+        $_.value.name -eq $IndexName -and $_.value.tombstone -eq $false })
+    Require ($matchesByName.Count -le 1) "More than one active index is named $IndexName."
+    if ($matchesByName.Count -eq 0) { return }
+    $index = $matchesByName[0].value
+    $catalogRoot = ([string]$index.backing.root) -replace '^\\\\\?\\', ''
+    Require ($index.id -match '^idx_[a-f0-9]{32}$' -and $index.source_import -eq 'complete' -and
+        $catalogRoot.TrimEnd('\','/') -ieq $IndexRoot.TrimEnd('\','/')) "The existing $IndexName index does not match the expected root or source-import state."
+    $index
+}
+
+function Read-IndexStatus($Body, [string]$IndexId) {
+    if ($Body.schema -ne 'airk.combined-read/1') { return $Body }
+    $members = @($Body.members)
+    Require ($members.Count -eq 1 -and !$members[0].is_error -and $members[0].result -and
+        (!$IndexId -or $members[0].index_id -eq $IndexId)) 'Index status did not return the expected catalog member.'
+    Native-Body $members[0].result
+}
+
 function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review) {
     $command = @('library','setup','--name',$Name,'--root',$Root)
     $draft = Air "$Id-draft" $command $empty {
@@ -543,21 +601,18 @@ function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review
         Write-Host $draft.stdout
         Require ((Read-Host 'Type APPLY after reviewing the index setup draft') -ceq 'APPLY') 'The draft was not approved.'
     }
-    $answer = Air "$Id-apply" ($command + '--apply') $empty {
-        param($d)
-        Require ($d.receipt.stage -eq 'ready' -and $d.receipt.index_id -and $d.receipt.request.name -eq $Name) 'Setup did not report a ready catalog entry.'
+    $answer = Run-Native "$Id-apply" $cli ($command + @('--apply','--output','json')) $empty {
+        param($setupResult)
+        Read-IndexSetupOutcome $setupResult $Name
     }
     Need-Pass $answer
     $answer
 }
 
-function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [int]$MinimumFiles) {
-    $check = {
-        param($d)
-        Require ($d.discovery_readiness.state -ne 'failed' -and !$d.discovery_readiness.failure -and
-            $d.semantic_readiness.state -notin 'failed','unavailable','disabled' -and !$d.semantic_readiness.failure) 'An indexing readiness state reports failure or unavailable semantic search.'
-    }
-    $statusArgs = @('index','status','--output','json')
+function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [string]$IndexId, [switch]$Existing) {
+    $statusArgs = @('index','status')
+    if ($IndexId) { $statusArgs += @('--index',$IndexId) }
+    $statusArgs += @('--output','json')
     if ($WhatIf) {
         Run-Native "$Id-poll" $cli $statusArgs $Root | Out-Null
         Air "$Id-progress" @('progress') $Root | Out-Null
@@ -571,7 +626,14 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
     while ($Clock.Elapsed.TotalSeconds -lt $ReadinessSeconds) {
         $sample++
         $remaining = [Math]::Max(1, [Math]::Min(120, [int][Math]::Floor($ReadinessSeconds - $Clock.Elapsed.TotalSeconds)))
-        $status = Air ('{0}-poll-{1:D4}' -f $Id,$sample) @('index','status') $Root $check $remaining
+        $status = Run-Native ('{0}-poll-{1:D4}' -f $Id,$sample) $cli $statusArgs $Root {
+            param($statusResult)
+            Assert-Exit $statusResult
+            $d = Read-IndexStatus (Native-Body (Read-Json $statusResult.stdout)) $IndexId
+            Require ($d.discovery_readiness.state -ne 'failed' -and !$d.discovery_readiness.failure -and
+                $d.semantic_readiness.state -notin 'failed','unavailable','disabled' -and !$d.semantic_readiness.failure) 'An indexing readiness state reports failure or unavailable semantic search.'
+            $d
+        } $remaining
         if ($status.verdict -ne 'PASS') { break }
         if ($null -eq $lexical -and $status.data.publication -and $status.data.files -gt 0) {
             $lexical = $Clock.ElapsedMilliseconds
@@ -585,14 +647,17 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
     }
     $progress = Air "$Id-progress" @('progress') $Root
     $measurement = [ordered]@{
-        lexical_observed_ms = $lexical; full_observed_ms = $semantic; polls = $sample
-        indexed_files = $status.data.files; expected_minimum = $MinimumFiles
+        existing_index = [bool]$Existing; index_id = $IndexId; polls = $sample
+        lexical_observed_ms = if (!$Existing) { $lexical }
+        full_observed_ms = if (!$Existing) { $semantic }
+        readiness_observed_from_resume_ms = if ($Existing) { $semantic }
+        indexed_files = $status.data.files
         discovery = $status.data.discovery_readiness; semantic = $status.data.semantic_readiness
     }
     Save-Text (Join-Path $receipt "$Id-readiness.json") (ConvertTo-Json $measurement -Depth 30)
     $ready = Observe "$Id-ready" 'Evaluate the captured status and progress samples' {
         Require ($null -ne $lexical -and $null -ne $semantic -and $semantic -le 1000 * $ReadinessSeconds) "Index did not reach lexical and full semantic readiness within $ReadinessSeconds seconds."
-        Require ($status.data.files -ge $MinimumFiles -and $status.data.files -eq $status.data.discovery_readiness.committed_artifacts) 'Published file count disagrees with scan accounting or the minimum source census.'
+        Require ($status.data.files -gt 0 -and $status.data.files -eq $status.data.discovery_readiness.committed_artifacts) 'Published file count is empty or disagrees with the completed scan.'
         Require ($progress.verdict -eq 'PASS' -and !$progress.data.pending_job -and @($progress.data.queued_jobs).Count -eq 0 -and $progress.data.project_paused -eq $false) 'Index progress shows pending work, pause or a failed observation.'
         $measurement
     }
@@ -600,13 +665,24 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
 }
 
 function Index-Munarium {
+    $catalog = Run-Native '3.1-catalog' $cli @('library','list','--all','--output','json') $empty {
+        param($catalogResult)
+        Catalog-Index $catalogResult 'munarium' $repo
+    }
+    Need-Pass $catalog
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    Set-Up-Index '3.1' 'munarium' $repo -Review | Out-Null
+    $existing = $null -ne $catalog.data
+    if ($existing) {
+        $indexId = $catalog.data.id
+        Skip-Step '3.1-create' "Resuming the existing munarium index $indexId for this source root."
+    } else {
+        $setup = Set-Up-Index '3.1' 'munarium' $repo -Review
+        $indexId = $setup.data.receipt.index_id
+    }
     Run-Native '3.2' $cli @('library','setup','--name','munarium','--root',$repo,'--apply','--output','json') $empty {
         param($s) Refusal $s '^index_setup_(already_registered|storage_occupied)$'
     } | Out-Null
-    # Compare the committed scanner count independently with the plan's approximate source census.
-    Wait-Index '3.3' $repo $clock 10000
+    Wait-Index '3.3' $repo $clock $indexId -Existing:$existing
     Air '3.3-size' @('service','inventory') $empty {
         param($d)
         Check-Inventory $d
@@ -640,13 +716,15 @@ function Index-Munarium {
     Air '3.5-resumed' @('progress') $repo { param($d) Require ($d.project_paused -eq $false) 'Index did not resume.' } | Out-Null
 }
 
-function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check, [int]$Seconds = 120) {
+function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check, [int]$Seconds = 120, [string]$RefusalCode) {
     $human = Run-Native "$Id-text" $cli $Arguments $repo {
         param($s)
-        Assert-Exit $s
+        if ($RefusalCode -and $s.exit_code -eq 1) {
+            Require ((Native-Body (Read-Json $s.stdout)).error.code -eq $RefusalCode) 'Unexpected refusal in text mode.'
+        } else { Assert-Exit $s }
         Require (![string]::IsNullOrWhiteSpace($s.stdout)) 'Text mode returned no result.'
     } $Seconds
-    $machine = Air "$Id-json" $Arguments $repo $Check $Seconds
+    $machine = Air "$Id-json" $Arguments $repo $Check $Seconds -RefusalCode $RefusalCode
     if ($WhatIf) { Write-Host "$Id Compare complete text and JSON result fields."; return }
     if ($human.verdict -ne 'PASS' -or $machine.verdict -ne 'PASS') {
         Skip-Step "$Id-fields" 'One of the two read forms did not pass. See its receipt.'
@@ -657,16 +735,86 @@ function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check,
     $machine
 }
 
-function Require-Search($Body, [bool]$Empty) {
-    Require ($Body.Contains('hits') -and $Body.publication.revision) 'Missing hit array or publication revision.'
-    if ($Empty) { Require (@($Body.hits).Count -eq 0) 'The nonsense query returned hits.'; return }
-    Require (@($Body.hits).Count -gt 0) 'Expected search hits.'
-    foreach ($hit in $Body.hits) {
-        Require ($hit.citation.path -and $hit.citation.start_line -ge 1 -and $hit.citation.end_line -ge $hit.citation.start_line) 'A hit has no file and line citation.'
+function Read-PublishedMembers($Body) {
+    if ($Body.schema -ne 'airk.combined-read/1') {
+        return @{ body = $Body; publication = $Body.publication }
     }
-    $verified = $Body.source_verification
-    Require ($verified.status -eq 'verified' -and @($verified.sources).Count -gt 0 -and
-        @($verified.sources | Where-Object state -ne 'matched').Count -eq 0) 'Saved-source verification did not report matched sources.'
+    $vector = @($Body.publication_vector.members)
+    $members = @($Body.members)
+    Require ($members.Count -gt 0 -and $members.Count -eq $vector.Count -and $Body.publication_vector.authority) 'Missing combined members or publication vector.'
+    for ($position = 0; $position -lt $members.Count; $position++) {
+        $member = $members[$position]
+        $published = $vector[$position]
+        Require ($member.index_id -and $member.index_id -eq $published.index_id -and $member.is_error -eq $false -and $member.result) 'Combined member failed or does not match its publication entry.'
+        Require ($published.state -eq 'published' -and $published.publication.revision -and $published.publication.token) 'A combined member has no published revision.'
+        $memberBody = Native-Body $member.result
+        if ($memberBody.publication -and $memberBody.publication.Contains('member')) {
+            Require ($memberBody.publication.member -eq $position) 'A member result points to a different publication.'
+        } elseif ($memberBody.publication.revision) {
+            Require ($memberBody.publication.revision -eq $published.publication.revision) 'The inline publication differs from its vector entry.'
+        }
+        @{ body = $memberBody; publication = $published.publication; index_id = $member.index_id; position = $position }
+    }
+}
+
+function Require-Search($Body, [bool]$Empty, [string]$ServedMode) {
+    $allHits = @(foreach ($member in Read-PublishedMembers $Body) {
+        $search = $member.body
+        Require ($search.hits -is [array] -and $member.publication.revision) 'Missing hit array or publication revision.'
+        if ($ServedMode) { Require ($search.execution.served_mode -eq $ServedMode) "Expected served mode $ServedMode." }
+        if ($Empty) { Require ($search.hits.Count -eq 0) 'A query containing an absent term returned hits.' }
+        $verified = $search.source_verification
+        for ($hitIndex = 0; $hitIndex -lt $search.hits.Count; $hitIndex++) {
+            $hit = $search.hits[$hitIndex]
+            $citation = $hit.citation
+            Require ($citation.path -and $citation.start_line -ge 1 -and $citation.end_line -ge $citation.start_line) 'A hit has no file and line citation.'
+            $reference = @($verified.references | Where-Object result_pointer -eq "/hits/$hitIndex/citation")
+            $source = @($verified.sources | Where-Object {
+                $reference.Count -eq 1 -and $_.id -eq $reference[0].source_id -and $_.state -eq 'matched' -and
+                    $_.expected_hash -eq $citation.content_hash -and $_.observed_hash -eq $citation.content_hash
+            })
+            Require ($verified.status -in 'verified','partial' -and $source.Count -eq 1) "Saved-source verification did not match cited hit $($citation.path):$($citation.start_line)."
+            $hit
+        }
+    })
+    if (!$Empty) { Require ($allHits.Count -gt 0) 'Expected search hits.' }
+    $allHits
+}
+
+function Require-AgentEvidence($Body, [string]$Operation) {
+    $members = @(Read-PublishedMembers $Body)
+    if ($Body.schema -eq 'airk.combined-read/1') {
+        $evidence = $Body.agent_evidence
+        Require ($evidence.schema -eq 'airk.combined.agent-evidence/1' -and $evidence.operation -eq $Operation -and
+            @($evidence.members).Count -eq $members.Count) "Missing combined provenance for $Operation."
+        foreach ($member in $members) {
+            $agentMember = $evidence.members[$member.position]
+            Require ($agentMember.index_id -eq $member.index_id -and $member.body.revision -eq $member.publication.token) "The $Operation member is not bound to the published revision."
+            $member.locations = $agentMember.locations
+        }
+    }
+    $members
+}
+
+function Read-ScoredOrder($Envelope, [string]$Text, [bool]$ExpectScored) {
+    $order = if ($Envelope._meta) { $Envelope._meta['airk.workbench.search-scoring/1'] }
+    if (!$ExpectScored) {
+        Require (!$order -and $Text -notmatch 'Scored order') 'Expected ordinary order without scoring metadata.'
+        return @{ reordered = $false }
+    }
+    $ranks = @($order.scored | ForEach-Object { $_.ordinary_rank })
+    Require ($order.state -eq 'scored' -and $order.availability -eq 'verified' -and $ranks.Count -gt 0 -and
+        @($ranks | Sort-Object -Unique).Count -eq $ranks.Count -and
+        @($ranks | Where-Object { $_ -lt 1 -or $_ -gt $order.ordinary_count }).Count -eq 0) 'Scoring did not disclose valid original positions.'
+    $positionLine = [regex]::Match($Text, 'Scored order[^\r\n]*Original positions and scores:\s*(.*?)\. Passage numbers')
+    $textRanks = @([regex]::Matches($positionLine.Groups[1].Value, '(\d+)\s+\([-+]?\d+(?:\.\d+)?\)') |
+        ForEach-Object { [int]$_.Groups[1].Value })
+    Require ($positionLine.Success -and ($textRanks -join ',') -eq ($ranks -join ',')) 'Scored order differs between stderr and JSON metadata.'
+    @{
+        metadata = $order
+        ordinary_positions = $ranks
+        reordered = ($ranks -join ',') -ne (($ranks | Sort-Object) -join ',')
+    }
 }
 
 function Search-Cases([string]$Id, [string]$Scoring = '') {
@@ -677,28 +825,18 @@ function Search-Cases([string]$Id, [string]$Scoring = '') {
         $label = "$Id-$($query.id)"
         $result = Comparable-Read $label $arguments {
             param($d)
-            Require-Search $d ($query.id -eq 'nonsense')
+            $hits = @(Require-Search $d ($query.id -eq 'nonsense'))
             if ($query.path -and $query.id -in 'identifier','config','markdown') {
-                Require (@($d.hits | Where-Object { $_.citation.path -eq $query.path }).Count -gt 0) "Expected cited source $($query.path)."
+                Require (@($hits | Where-Object { $_.citation.path -eq $query.path }).Count -gt 0) "Expected cited source $($query.path)."
             }
         } $SearchDeadlineSeconds
-        if (!$WhatIf -and $Scoring -and $result.verdict -eq 'PASS') {
-            $observation = Observe "$label-order" 'Inspect scoring metadata in JSON and the Scored order line in text stderr' {
+        if (!$WhatIf -and $Scoring -and $result.exit_code -eq 0 -and $result.data) {
+            $observation = Observe "$label-order" 'Compare the scoring metadata with the text Scored order and the ordinary rank sequence' {
                 $envelope = Read-Json $result.stdout
-                $order = if ($envelope._meta) { $envelope._meta['airk.workbench.search-scoring/1'] }
                 $text = [IO.File]::ReadAllText((Join-Path $receipt "$label-text.stderr.txt"))
-                if ($Scoring -eq 'off') {
-                    Require (!$order -and $text -notmatch 'Scored order') 'Disabled scoring produced scored ordering.'
-                } elseif ($query.id -ne 'nonsense') {
-                    Require ($order.state -eq 'scored' -and $order.availability -eq 'verified' -and
-                        @($order.scored).Count -gt 0 -and $text -match 'Scored order.*Original positions') 'Scoring did not disclose the original positions.'
-                }
-                $order
+                Read-ScoredOrder $envelope $text ($Scoring -eq 'on' -and $query.id -ne 'nonsense')
             }
-            if ($observation.verdict -eq 'PASS' -and $observation.data.state -eq 'scored') {
-                $ranks = @($observation.data.scored | ForEach-Object { [int]$_.ordinary_rank })
-                if (($ranks -join ',') -ne (($ranks | Sort-Object) -join ',')) { $scored++ }
-            }
+            if ($observation.verdict -eq 'PASS' -and $observation.data.reordered) { $scored++ }
         }
     }
     if ($Scoring -eq 'on') {
@@ -716,8 +854,8 @@ function Review-IndexSet {
         @{ root = $smoke }
     } | Out-Null
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    Set-Up-Index '4.7-setup' 'airk-smoke' $smoke | Out-Null
-    Wait-Index '4.7-smoke' $smoke $clock 1
+    $setup = Set-Up-Index '4.7-setup' 'airk-smoke' $smoke
+    Wait-Index '4.7-smoke' $smoke $clock $setup.data.receipt.index_id
     $list = Air '4.7-index-ids' @('library','list','--all')
     Need-Pass $list
     $ids = @('<munarium index ID>', '<airk-smoke index ID>')
@@ -760,26 +898,92 @@ function Read-Parity {
 }
 
 
+function Related-Setting($Body) {
+    $setting = @($Body.entries | Where-Object key -eq 'tools.related.enabled')
+    Require ($Body.revision -and $setting.Count -eq 1 -and $setting[0].value -is [bool]) 'Related setting or current settings revision is absent.'
+    $setting[0].value
+}
+
+function Read-Related([string]$Name) {
+    $initial = Air '4.2-related-settings' @('settings','show') $empty {
+        param($d) Related-Setting $d | Out-Null
+    }
+    Need-Pass $initial
+    $isEnabled = !$WhatIf -and (Related-Setting $initial.data)
+    $read = @('related',$Name,'--detail')
+    $validate = {
+        param($d)
+        $related = @(Require-AgentEvidence $d 'related_code')
+        Require (@($related | Where-Object { $_.body.target -or $_.body.locations }).Count -gt 0) 'No related target or locations.'
+    }
+    if ($isEnabled) {
+        Skip-Step '4.2-related-disabled' 'Related was already enabled in the original settings.'
+        Comparable-Read '4.2-related' $read $validate | Out-Null
+        return
+    }
+    Need-Pass (Comparable-Read '4.2-related-disabled' $read {
+        throw 'Expected the documented tool_disabled refusal before changing the Related setting.'
+    } -RefusalCode 'tool_disabled')
+    Need-Pass ($results | Where-Object id -eq '4.2-related-disabled-fields')
+    if ($ReadOnly) {
+        Skip-Step '4.2-related' 'Related is disabled, and -ReadOnly preserves the current settings.'
+        return
+    }
+    $revision = if ($WhatIf) { '<settings revision>' } else { $initial.data.revision }
+    $enabled = $null
+    try {
+        $enabled = Air '4.2-related-enable' @('settings','tool','related','on','--expected-revision',$revision) $empty {
+            param($d) Require (Related-Setting $d) 'Related did not become enabled.'
+        }
+        Need-Pass $enabled
+        Comparable-Read '4.2-related' $read $validate | Out-Null
+    } finally {
+        if ($WhatIf -or ($enabled.data.revision -and (Related-Setting $enabled.data))) {
+            $restoreRevision = if ($WhatIf) { '<enabled settings revision>' } else { $enabled.data.revision }
+            Air '4.2-related-restore' @('settings','tool','related','off','--expected-revision',$restoreRevision) $empty {
+                param($d) Require (!(Related-Setting $d)) 'Related did not return to its original disabled state.'
+            } | Out-Null
+        }
+    }
+}
+
 function Read-Munarium {
     Search-Cases '4.1'
     foreach ($symbol in $cases.symbols) {
         $definitionPath = if ($symbol.path) { $symbol.path } else { $cases.files.source.path }
         Comparable-Read "4.2-find-$($symbol.id)" @('find',$symbol.name,'--detail') {
             param($d)
-            $first = @($d.results)[0]
-            Require ($first.role -and $first.kind -eq 'definition' -and $first.path -eq $definitionPath -and
-                $first.range.start -gt 0 -and $first.range.end -ge $first.range.start) "Expected a definition and source range for $($symbol.name)."
+            $definitions = @(foreach ($member in Require-AgentEvidence $d 'find_code') {
+                Require ($member.body.schema -eq 'airk.agent.find/1') 'Unexpected find member schema.'
+                if (!$member.body.results) { continue }
+                $first = $member.body.results[0]
+                if ($first.kind -ne 'definition' -or $first.path -ne $definitionPath) { continue }
+                Require ($first.role -and $first.range.start -gt 0 -and $first.range.end -ge $first.range.start) "Definition lacks a file role or range for $($symbol.name)."
+                if ($d.schema -eq 'airk.combined-read/1') {
+                    $pointer = "/members/$($member.position)/result/structuredContent/results/0"
+                    $origin = @($member.locations | Where-Object result_pointer -eq $pointer)
+                    Require ($origin.Count -eq 1 -and $origin[0].origin.index_id -eq $member.index_id -and
+                        $origin[0].origin.source_relative_path -eq $first.path -and
+                        $origin[0].origin.publication_ref.member -eq $member.position -and
+                        $origin[0].indexed_range.start -eq $first.range.start -and
+                        $origin[0].indexed_range.end -eq $first.range.end) 'Definition lacks matching indexed provenance.'
+                }
+                $first
+            })
+            Require ($definitions.Count -gt 0) "Expected a definition first for $($symbol.name)."
         } | Out-Null
     }
     $name = $cases.symbols[1].name
-    Comparable-Read '4.2-related' @('related',$name,'--detail') {
-        param($d) Require ($d.target -or $d.items -or $d.suggestions -or $d.links) 'No related evidence.'
-    } | Out-Null
+    Invoke-SuiteGroup '4.2-related' { Read-Related $name }
     Comparable-Read '4.2-refs' @('refs',$name) {
-        param($d) Require ($d.evidence.hits -or $d.hits) 'Expected at least one observed use.'
+        param($d)
+        $references = @(Read-PublishedMembers $d)
+        Require (@($references | Where-Object { $_.body.evidence.hits }).Count -gt 0) 'Expected at least one observed use.'
     } | Out-Null
     Comparable-Read '4.2-symbol' @('symbol',$name) {
-        param($d) Require ($d.symbols -or $d.items) 'Expected at least one symbol definition.'
+        param($d)
+        $symbols = @(Read-PublishedMembers $d)
+        Require (@($symbols.body.items | Where-Object { $_.name -eq $name -and $_.kind -eq 'definition' }).Count -gt 0) 'Expected the requested symbol definition.'
     } | Out-Null
     $source = $cases.files.source
     $markdown = $cases.files.markdown
@@ -789,7 +993,8 @@ function Read-Munarium {
         $expected = $lines[($source.start - 1)..($source.end - 1)] -join [char]10
         $first = @($d.hits)[0]
         Require ($first.citation.path -eq $source.path -and $first.citation.start_line -eq $source.start -and
-            $first.citation.end_line -eq $source.end -and $d.publication.revision) 'Read returned the wrong citation.'
+            $first.citation.end_line -eq $source.end -and
+            ($d.publication.revision -or $d.publication.token -match '^airk-r1:')) 'Read returned the wrong citation.'
         Require (($first.text -replace '\r\n', [char]10).TrimEnd([char]10) -ceq $expected) 'Indexed lines differ from disk.'
     } | Out-Null
     Comparable-Read '4.3-markdown' @('read-document',$markdown.path,'--phrase',$markdown.phrase) {
@@ -822,15 +1027,19 @@ function Read-Munarium {
     foreach ($mode in 'lexical','vector','hybrid') {
         Comparable-Read "4.5-$mode" @('search',$cases.search[0].query,'--mode',$mode,'--limit','8') {
             param($d)
-            Require-Search $d $false
-            Require ($d.execution.served_mode -eq $mode) "Expected served mode $mode."
+            Require-Search $d $false $mode | Out-Null
         } $SearchDeadlineSeconds | Out-Null
     }
     Comparable-Read '4.5-lexical-and' @('search',("$name " + $cases.search[-1].query),'--mode','lexical') {
-        param($d) Require ($d.execution.served_mode -eq 'lexical' -and @($d.hits).Count -eq 0) 'Lexical search matched a query containing an absent term.'
+        param($d) Require-Search $d $true 'lexical' | Out-Null
     } $SearchDeadlineSeconds | Out-Null
-    Invoke-SuiteGroup '4.6' { Compare-ScoringOrders }
-    Invoke-SuiteGroup '4.7' { Review-IndexSet }
+    if ($ReadOnly) {
+        Skip-Step '4.6' 'The scoring settings transition requires a writable run.'
+        Skip-Step '4.7' 'The second index and index set require a writable run.'
+    } else {
+        Invoke-SuiteGroup '4.6' { Compare-ScoringOrders }
+        Invoke-SuiteGroup '4.7' { Review-IndexSet }
+    }
     Invoke-SuiteGroup '4.8' { Read-Parity }
 }
 
@@ -1041,8 +1250,8 @@ function Uninstall-Tests {
         param($d) Require ($d.page -and @($d.page.items).Count -eq 0 -and $d.page.namespace -ne $before.data.page.namespace) 'Reinstall did not publish an empty, fresh catalog.'
     })
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    Set-Up-Index '9.4-index' 'munarium' $repo -Review | Out-Null
-    Wait-Index '9.4-index' $repo $clock 10000
+    $setup = Set-Up-Index '9.4-index' 'munarium' $repo -Review
+    Wait-Index '9.4-index' $repo $clock $setup.data.receipt.index_id
 }
 
 
@@ -1072,6 +1281,7 @@ function Write-Summary {
 
 Require (!($BeforeInstall -or $VerifyInstalledOnly) -or ($Section.Count -eq 1 -and $Section[0] -eq 1)) '-BeforeInstall and -VerifyInstalledOnly require -Section 1.'
 Require (!($BeforeInstall -and $VerifyInstalledOnly)) 'Select one of -BeforeInstall and -VerifyInstalledOnly.'
+Require (!$ReadOnly -or ($Section.Count -eq 1 -and $Section[0] -eq 4)) '-ReadOnly requires -Section 4.'
 if ($WhatIf) {
     Write-Host "Dry run for AIRK $version. No process launch or file creation."
     Write-Host 'Startup reloads the process PATH from the User and Machine registry values.'

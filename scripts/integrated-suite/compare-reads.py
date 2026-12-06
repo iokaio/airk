@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare retained CLI and I3 bodies and sample the installed MCP transport."""
 
+from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -21,14 +23,106 @@ def load(path):
 
 
 def body(reply):
-    return reply.get("structuredContent", reply)
+    content = reply.get("content")
+    structured = reply.get("structuredContent")
+    if isinstance(content, list) and content and content[0].get("type") == "text":
+        decoded = json.loads(content[0]["text"])
+        if structured is not None and structured != decoded:
+            raise ValueError("The envelope's text and structured copies disagree.")
+        return decoded
+    return structured if structured is not None else reply
+
+
+def owner_digest(value, key):
+    """Retain the field and validate its shape before neutralizing its owner binding."""
+    if key not in value or value[key] is None:
+        return
+    if not re.fullmatch(r"[a-f0-9]{64}", value[key]):
+        raise ValueError(f"Invalid read-owner digest in {key}.")
+    value[key] = "<read-owner-digest>"
+
+
+def normalize_cli_member(value, allocation=None):
+    """Project the owner-bound fields used by the native read parity checks."""
+    scope = value.get("scope_observation")
+    if not isinstance(scope, dict) or scope.get("schema") != 1 or not scope.get("members"):
+        return
+    owner_digest(scope, "fingerprint")
+    verification = value.get("source_verification", {})
+    if verification.get("schema") == "airk.saved-source-verification/1":
+        owner_digest(verification, "scope_digest")
+        owner_digest(verification, "selection_digest")
+        if allocation:
+            limits = verification["limits"]
+            deadline = limits["deadline_ms"]
+            effective = limits["effective_deadline_ms"]
+            if not (0 <= effective <= deadline <= allocation["verification_deadline_ms"]
+                    and limits["max_sources"] <= allocation["verification_max_sources"]
+                    and limits["max_bytes"] <= allocation["verification_max_bytes"]):
+                raise ValueError("Member verification observations exceed their admitted allocation.")
+            limits["deadline_ms"] = limits["effective_deadline_ms"] = "<observed-window>"
+    cursor = value.get("cursor")
+    if isinstance(cursor, str) and cursor.startswith("airk-d1:"):
+        decoded = json.loads(cursor.removeprefix("airk-d1:"))
+        if not {"binding", "checksum", "after"} <= decoded.keys():
+            raise ValueError("Discovery cursor is missing its owner binding or position.")
+        owner_digest(decoded, "binding")
+        owner_digest(decoded, "checksum")
+        value["cursor"] = {"kind": "airk-d1", **decoded}
+    read = value.get("read", {})
+    if read.get("basis") == "same_path_observation" and read.get("status") == "content":
+        owner_digest(read, "validator")
+    if value.get("schema") == "airk.agent.document/1":
+        continuation = value.get("continuation")
+        if continuation is not None:
+            parsed = re.fullmatch(r"airk-doc1:([a-f0-9]{64}):([0-9]+):([0-9]+)", continuation)
+            if not parsed:
+                raise ValueError("Document continuation has an unknown shape.")
+            value["continuation"] = {"kind": "airk-doc1", "row": int(parsed[2]), "offset": int(parsed[3])}
+        owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
+
+
+def cli_comparison_copy(raw):
+    # mirrors the documented owner-bound exceptions in the native management
+    # parity check. The existing HTTP normalizer handles timing and delivery.
+    value = deepcopy(raw)
+    if value.get("schema") == "airk.combined-read/1":
+        owner_digest(value["publication_vector"], "authority")
+        owner_digest(value.get("delivery_observation", {}).get("receipt", {}), "scope_identity")
+        for member in value["members"]:
+            allocation = member.get("allocation")
+            if allocation and allocation["index_id"] != member["index_id"]:
+                raise ValueError("Combined allocation belongs to a different index.")
+            result = member.get("result")
+            if isinstance(result, dict):
+                normalize_cli_member(result.get("structuredContent", result), allocation)
+    else:
+        normalize_cli_member(value)
+    return parity_value(value)
+
+
+def difference_paths(left, right, path=""):
+    if isinstance(left, dict) and isinstance(right, dict):
+        for key in sorted(left.keys() | right.keys()):
+            if key not in left or key not in right:
+                yield f"{path}/{key}"
+            else:
+                yield from difference_paths(left[key], right[key], f"{path}/{key}")
+    elif isinstance(left, list) and isinstance(right, list) and len(left) == len(right):
+        for index, (a, b) in enumerate(zip(left, right)):
+            yield from difference_paths(a, b, f"{path}/{index}")
+    elif left != right or type(left) is not type(right):
+        yield path or "/"
 
 
 def check_text(argv):
-    text, machine = (load(path) for path in argv)
-    if parity_value(body(text)) != parity_value(body(machine)):
-        raise ValueError("Text and JSON native bodies differ after documented timing normalization.")
-    print("Complete native bodies match.")
+    from itertools import islice
+
+    text, machine = (cli_comparison_copy(body(load(path))) for path in argv)
+    differences = list(islice(difference_paths(text, machine), 12))
+    if differences:
+        raise ValueError("Native bodies differ at: " + ", ".join(differences))
+    print("Complete native bodies match after read-owner and timing normalization.")
 
 
 def check_parity(argv):
@@ -79,7 +173,10 @@ def check_parity(argv):
 if __name__ == "__main__":
     mode, *paths = sys.argv[1:]
     if mode == "text" and len(paths) == 2:
-        check_text(paths)
+        try:
+            check_text(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "parity" and len(paths) == 4:
         check_parity(paths)
     else:
