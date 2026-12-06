@@ -45,55 +45,251 @@ fn inventory_folders(inventory: &PayloadInventory) -> Vec<String> {
     plan::program_folders(&inventory.files.keys().cloned().collect::<Vec<_>>())
 }
 
-/// The original private directory may be reused only when all entries are
-/// covered. The receipt links the handoff's installing operation to removal.
+#[cfg(windows)]
+fn approved_removal_digest(pointer: &Path, owner: &transaction::Owner) -> Result<Sha256Digest> {
+    let digest = owner.active.operation.payload_inventory_sha256;
+    ensure!(
+        airk_ipc::install_reader::completed_inventory(pointer, retired_image(owner)?)?
+            == Some(digest),
+        "the retired payload inventory has no matching original installation receipt"
+    );
+    Ok(digest)
+}
+
+/// Older Inno versions retained the removal's inventory only alongside its
+/// exact original operation, under the native user's local application data.
+#[cfg(windows)]
+fn legacy_removal_inventory(pointer: &Path, operation: &SetupOperation) -> Result<Option<Vec<u8>>> {
+    use airk_core::install_record::{
+        MAX_SETUP_OPERATION_BYTES, payload_inventory::MAX_INVENTORY_BYTES,
+    };
+    let local = pointer
+        .ancestors()
+        .nth(3)
+        .context("local setup recovery parent missing")?;
+    let root = OpenedDirectory::open(local)?;
+    let key = format!("airk-setup-{}", operation.operation_id);
+    let expected = canonical(operation);
+    for (index, entry) in std::fs::read_dir(local)?.enumerate() {
+        ensure!(
+            index < 8192,
+            "too many entries to locate the original setup recovery folder"
+        );
+        let name = entry?.file_name();
+        if !name
+            .to_str()
+            .and_then(|name| name.strip_prefix("airk-setup-recovery-"))
+            .is_some_and(|id| id.parse::<Incarnation>().is_ok())
+        {
+            continue;
+        }
+        let Ok(folder) = root
+            .open_child(&name)
+            .and_then(|folder| folder.open_child(OsStr::new(&key)))
+        else {
+            continue;
+        };
+        if private_record::read_private_at(
+            &folder,
+            "operation-request.json",
+            MAX_SETUP_OPERATION_BYTES,
+        )?
+        .as_deref()
+            == Some(expected.as_slice())
+        {
+            return private_record::read_private_at(&folder, INVENTORY_FILE, MAX_INVENTORY_BYTES);
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(windows)]
+fn remove_handoff(root: &OpenedDirectory, raw: &[u8]) -> Result<()> {
+    let result = effects::program_files::remove(
+        root,
+        HANDOFF_FILE,
+        files::digest_bytes(raw),
+        Some(raw.len() as u64),
+    )?;
+    ensure!(
+        result != effects::program_files::Removal::Changed,
+        "handoff changed"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(super) struct RetiredProgram {
+    root: OpenedDirectory,
+    path: PathBuf,
+    handoff: Option<Vec<u8>>,
+    folders: Vec<(String, airk_process::directory::ObjectIdentity)>,
+}
+
+#[cfg(windows)]
+impl RetiredProgram {
+    pub(super) fn clear(self) -> Result<()> {
+        for (directory, identity) in self.folders {
+            if let Err(error) =
+                effects::program_files::remove_folder(&self.root, &directory, identity)
+                && !is_missing(&error)
+            {
+                return Err(error).with_context(|| format!("retired directory {directory}"));
+            }
+        }
+        if let Some(raw) = self.handoff {
+            remove_handoff(&self.root, &raw)?;
+        }
+        ensure!(
+            files::absent_or_empty(&self.path)?,
+            "unverified entries remain in {}",
+            self.path.display()
+        );
+        Ok(())
+    }
+}
+
+/// Inspect the whole retired location before modifying anything. Opened
+/// directories pin the names during verification. Only their observed
+/// identities can be removed after the verification pins are dropped.
 #[cfg(windows)]
 pub(super) fn reusable_program(
+    pointer: &Path,
     owner: &transaction::Owner,
-    inventory: &PayloadInventory,
-    cleanup: bool,
-) -> Result<bool> {
+) -> Result<Option<RetiredProgram>> {
     let Some(root) = owner.pinned_root("program")? else {
-        return Ok(true);
+        return Ok(None);
     };
-    let program = Path::new(&owner.active.operation.locations.program);
-    let (files, folders) = files::list_program(program)?;
-    let allowed = inventory_folders(inventory);
-    if files.iter().any(|name| name != HANDOFF_FILE)
-        || folders.iter().any(|name| !allowed.contains(name))
-    {
-        return Ok(false);
+    let path = PathBuf::from(&owner.active.operation.locations.program);
+    let (files, folders) = files::list_program(&path)?;
+    if files.iter().any(|name| name != HANDOFF_FILE) || (files.is_empty() && folders.is_empty()) {
+        return Ok(None);
     }
+    let inventory = (|| -> Result<_> {
+        let digest = approved_removal_digest(pointer, owner)?;
+        let raw = match owner.removal_inventory(None)? {
+            Some(raw) => raw,
+            None => legacy_removal_inventory(pointer, &owner.active.operation)?
+                .context("the retired payload inventory is missing")?,
+        };
+        PayloadInventory::decode(&raw, digest)
+    })()
+    .with_context(|| {
+        format!(
+            "location_refused: the retired payload inventory for {} could not be verified",
+            path.display()
+        )
+    })?;
+    let allowed = inventory_folders(&inventory);
+    if folders.iter().any(|name| !allowed.contains(name)) {
+        return Ok(None);
+    }
+    let pinned = folders
+        .iter()
+        .map(|name| effects::program_files::open_folder(&root, name))
+        .collect::<Result<Vec<_>>>()?;
+    let (checked_files, checked_folders) = files::list_program(&path)?;
+    ensure!(
+        checked_files == files
+            && checked_folders.len() == folders.len()
+            && checked_folders.iter().all(|name| folders.contains(name)),
+        "location_refused: the retired program entries changed during verification"
+    );
     let handoff = if files.is_empty() {
         None
     } else {
-        let handoff = retired_handoff(&root, retired_image(owner)?)?;
-        ensure!(handoff.is_some(), "retired handoff changed during review");
-        handoff
+        let Ok(Some(raw)) = retired_handoff(&root, retired_image(owner)?) else {
+            return Ok(None);
+        };
+        Some(raw)
     };
-    if cleanup {
-        if let Some(raw) = handoff {
-            let result = effects::program_files::remove(
-                &root,
-                HANDOFF_FILE,
-                files::digest_bytes(&raw),
-                Some(raw.len() as u64),
-            )?;
-            ensure!(
-                result != effects::program_files::Removal::Changed,
-                "handoff changed"
-            );
-        }
-        for folder in folders {
-            effects::program_files::empty_folder(&root, &folder)?;
-        }
-        return files::absent_or_empty(program);
+    let identities = folders
+        .into_iter()
+        .zip(pinned.iter().map(OpenedDirectory::identity))
+        .map(|(name, identity)| Ok((name, identity?)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(RetiredProgram {
+        root,
+        path,
+        handoff,
+        folders: identities,
+    }))
+}
+
+#[cfg(windows)]
+fn is_missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|err| err.kind() == io::ErrorKind::NotFound)
+}
+
+/// The outer uninstaller's exact pair is removed by Inno. Verify those
+/// remaining files before releasing the native handoff, and keep its proof in
+/// the original private operation folder for retry.
+#[cfg(windows)]
+fn require_wrapper_pair(
+    root: &OpenedDirectory,
+    custody: &OpenedDirectory,
+    program: &Path,
+    image: &InstallationImage,
+    live_handoff: Option<&[u8]>,
+) -> Result<bool> {
+    let remaining = files::list_files(program)?;
+    let tracked: Vec<&str> = remaining
+        .iter()
+        .map(String::as_str)
+        .filter(|name| *name != HANDOFF_FILE)
+        .collect();
+    if tracked.is_empty() {
+        return Ok(false);
+    }
+    let retained = private_record::read_private_at(custody, HANDOFF_FILE, MAX_HANDOFF_BYTES)?;
+    let raw = live_handoff
+        .or(retained.as_deref())
+        .context("the original Inno handoff proof is missing")?;
+    ensure!(
+        retained.as_deref().is_none_or(|saved| saved == raw),
+        "the retained Inno handoff changed"
+    );
+    let handoff = InnoHandoff::decode(raw, image)
+        .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
+    ensure!(
+        tracked
+            == [
+                handoff.data.path.as_str(),
+                handoff.uninstaller.path.as_str()
+            ],
+        "the program location still contains files outside the original Inno uninstaller pair"
+    );
+    verify_wrapper_pair(root, program, &handoff)?;
+    if retained.is_none() {
+        private_record::write_private_at(custody, HANDOFF_FILE, raw, MAX_HANDOFF_BYTES, false)?;
+        custody.sync_all()?;
     }
     Ok(true)
 }
 
-/// Inno calls this after disposing of its tracked files. The original
-/// removal and image still own any handoff or program directories that remain.
+#[cfg(windows)]
+fn verify_wrapper_pair(
+    root: &OpenedDirectory,
+    program: &Path,
+    handoff: &InnoHandoff,
+) -> Result<()> {
+    for expected in [&handoff.uninstaller, &handoff.data] {
+        let name = OsStr::new(&expected.path);
+        let held = root.open_file(name)?;
+        airk_ipc::endpoint::require_private_metadata_handle(&held)?;
+        root.require_default_stream(name, &held)?;
+        ensure!(
+            files::digest_file(&program.join(name))? == (expected.sha256, expected.bytes),
+            "inno_custody_unverified: finalized uninstaller files changed"
+        );
+    }
+    Ok(())
+}
+
+/// Complete native cleanup before Inno commits tracked removal. Inno 6.7.1
+/// releases the launching uninstaller with success before usPostUninstall.
 pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
     #[cfg(windows)]
     {
@@ -110,12 +306,19 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
         );
         let mut receipt = owner.settled_receipt(&pointer)?;
         let image = retired_image(&owner)?;
-        let inventory_digest = operation.payload_inventory_sha256;
+        let digest = approved_removal_digest(&pointer, &owner)?;
         let folder = request
             .operation
             .parent()
             .context("operation folder missing")?;
-        let inventory = files::read_inventory(&folder.join(INVENTORY_FILE), inventory_digest)?;
+        let custody = OpenedDirectory::open(folder)?;
+        let raw_inventory = private_record::read_private_at(
+            &custody,
+            INVENTORY_FILE,
+            airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES,
+        )?
+        .context("the original uninstall inventory is missing")?;
+        let inventory = PayloadInventory::decode(&raw_inventory, digest)?;
         let (own_path, own_digest) = own_image()?;
         authorize_image(
             &operation,
@@ -129,69 +332,81 @@ pub(super) fn finish_removal(request: &SetupRequest) -> Result<()> {
             own_digest,
             true,
         )?;
+        owner.removal_inventory(Some(&raw_inventory))?;
         let program = Path::new(&operation.locations.program);
+        let cleanup = (|| -> Result<()> {
+            let Some(root) = owner.pinned_root("program")? else {
+                return Ok(());
+            };
+            let image = retired_image(&owner)?;
+            let handoff = retired_handoff(&root, image)?;
+            for (name, sha, size) in
+                plan::cleanup_candidates(&inventory, &image.record, digest, true)
+            {
+                let outcome = effects::program_files::remove(&root, &name, sha, size)
+                    .with_context(|| format!("could not remove {name}"))?;
+                ensure!(
+                    outcome != effects::program_files::Removal::Changed,
+                    "program file {name} changed"
+                );
+            }
+            for directory in inventory_folders(&inventory) {
+                if let Err(error) = effects::program_files::empty_folder(&root, &directory)
+                    && !is_missing(&error)
+                {
+                    return Err(error).with_context(|| {
+                        format!("could not remove program directory {directory}")
+                    });
+                }
+            }
+            let inno_remains =
+                require_wrapper_pair(&root, &custody, program, image, handoff.as_deref())?;
+            let (_, directories) = files::list_program(program)?;
+            ensure!(
+                directories.is_empty(),
+                "unverified directories remain in the program location"
+            );
+            if let Some(raw) = handoff {
+                remove_handoff(&root, &raw)
+                    .context("could not remove the original wrapper handoff")?;
+            }
+            drop(root);
+            if let Err(error) = owner.remove_program_root(program)
+                && !is_missing(&error)
+                && !(inno_remains
+                    && error
+                        .downcast_ref::<io::Error>()
+                        .is_some_and(|err| err.kind() == io::ErrorKind::DirectoryNotEmpty))
+            {
+                return Err(error).context("could not remove the original program root");
+            }
+            Ok(())
+        })();
         let receipt_path = files_receipt_path(
             Path::new(&operation.locations.state),
             operation.operation_id,
         );
-        receipt.leftovers.retain(|item| {
-            !item
-                .reason
-                .starts_with("settled program cleanup preserved this item: ")
-        });
-        let mut leave = |item: PathBuf, error: anyhow::Error| {
+        const PRESERVED: &str = "settled program cleanup preserved this item: ";
+        receipt
+            .leftovers
+            .retain(|item| !item.reason.starts_with(PRESERVED));
+        if let Err(error) = &cleanup {
             predecessor_roster::retain_bounded(
                 &mut receipt.leftovers,
                 Leftover {
-                    item: item.display().to_string(),
-                    reason: format!("settled program cleanup preserved this item: {error:#}"),
+                    item: program.display().to_string(),
+                    reason: bounded(format!("{PRESERVED}{error:#}")),
                     restarts_old_service: false,
                 },
                 Path::new(&receipt_path),
             );
-        };
-        if let Some(root) = owner.pinned_root("program")? {
-            if let Err(error) = retired_handoff(&root, image).and_then(|raw| {
-                if let Some(raw) = raw {
-                    let result = effects::program_files::remove(
-                        &root,
-                        HANDOFF_FILE,
-                        files::digest_bytes(&raw),
-                        Some(raw.len() as u64),
-                    )?;
-                    ensure!(
-                        result != effects::program_files::Removal::Changed,
-                        "handoff changed"
-                    );
-                }
-                Ok(())
-            }) {
-                leave(program.join(HANDOFF_FILE), error);
-            }
-            // Only a completed original inventory authorizes its support directories.
-            if airk_ipc::install_reader::completed_inventory(&pointer, image)?
-                == Some(inventory_digest)
-            {
-                for directory in inventory_folders(&inventory) {
-                    if let Err(error) = effects::program_files::empty_folder(&root, &directory)
-                        && !error
-                            .downcast_ref::<io::Error>()
-                            .is_some_and(|err| err.kind() == io::ErrorKind::NotFound)
-                    {
-                        leave(plan::program_file(program, &directory), error);
-                    }
-                }
-            }
-            drop(root);
-            if let Err(error) = owner.remove_program_root(program) {
-                leave(program.to_owned(), error);
-            }
         }
         let state = owner
             .pinned_root("state")?
             .context("retired setup state missing")?;
         files::write_receipt(&state, &receipt)?;
-        leftovers::publish(folder, &receipt.leftovers, Path::new(&receipt_path))
+        leftovers::publish(folder, &receipt.leftovers, Path::new(&receipt_path))?;
+        cleanup.context("inno_program_cleanup_incomplete: the original uninstall must be resumed")
     }
     #[cfg(not(windows))]
     {
@@ -326,18 +541,7 @@ fn require_start_custody_with(
         handoff
             .validate_for(image)
             .map_err(|error| anyhow::anyhow!("inno_custody_unverified: {}", error.code()))?;
-        for image_file in [&handoff.uninstaller, &handoff.data] {
-            let held = root.open_file(std::ffi::OsStr::new(&image_file.path))?;
-            airk_ipc::endpoint::require_private_metadata_handle(&held)?;
-            root.require_default_stream(std::ffi::OsStr::new(&image_file.path), &held)?;
-            let actual = files::digest_file(
-                &Path::new(&image.record.locations.program).join(&image_file.path),
-            )?;
-            ensure!(
-                actual == (image_file.sha256, image_file.bytes),
-                "inno_custody_unverified: finalized uninstaller files changed"
-            );
-        }
+        verify_wrapper_pair(&root, Path::new(&image.record.locations.program), &handoff)?;
         signature(
             &image.record.signing,
             &[Path::new(&image.record.locations.program)

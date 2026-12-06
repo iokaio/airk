@@ -122,14 +122,28 @@ fn unix(
 }
 
 #[cfg(windows)]
-pub(crate) fn empty_folder(root: &OpenedDirectory, relative: &str) -> Result<()> {
+pub(crate) fn open_folder(root: &OpenedDirectory, relative: &str) -> Result<OpenedDirectory> {
     let (parent, name) = parent(root, relative)?;
     let child = parent.open_child(OsStr::new(&name))?;
     airk_ipc::endpoint::require_private_directory_handle(child.as_file())?;
-    let expected = child.identity()?;
-    drop(child);
+    Ok(child)
+}
+
+#[cfg(windows)]
+pub(crate) fn remove_folder(
+    root: &OpenedDirectory,
+    relative: &str,
+    expected: airk_process::directory::ObjectIdentity,
+) -> Result<()> {
+    let (parent, name) = parent(root, relative)?;
     parent.remove_child_if_matches(OsStr::new(&name), expected)?;
     Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn empty_folder(root: &OpenedDirectory, relative: &str) -> Result<()> {
+    let expected = open_folder(root, relative)?.identity()?;
+    remove_folder(root, relative, expected)
 }
 
 #[cfg(test)]

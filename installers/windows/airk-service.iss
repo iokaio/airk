@@ -48,6 +48,10 @@ UninstallDisplayName=AIRK Service
 UninstallDisplayIcon={app}\service\airksvc.exe
 LicenseFile={#AirkPayload}\notices\LICENSE
 
+[Dirs]
+; Native Prepare may create the private program root before Inno places files.
+Name: "{app}"; Flags: uninsalwaysuninstall
+
 [Files]
 ; The checked layout contains the service and its exact optional native runtime siblings.
 Source: "{#AirkPayload}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion; Check: ShouldPlacePayload
@@ -140,7 +144,7 @@ var
   FinalizationFailed: Boolean;
   FinalizationError: String;
   UninstallOperationSHA: String;
-  UninstallRequest, UninstallImage: String;
+
   RecoveryOperation: String;
   RecoveryPlacement: Boolean;
   RecoveryCompletion: Boolean;
@@ -1387,9 +1391,16 @@ begin
     Result := DefaultRoot;
 end;
 
+function RecoveryUninstallRequest(const Operation: String): String;
+begin
+  Result := Operation;
+  if not FileExists(Result) and FileExists(ExtractFileDir(Operation) + '\operation-request.json') then
+    Result := ExtractFileDir(Operation) + '\operation-request.json';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection: String;
+  Operation, Image, CompletionRequired, Projection, Backup: String;
   Handoff: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
@@ -1429,26 +1440,21 @@ begin
         RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
           SetupFailure(Operation));
       RemoveOwnedUserPath;
-      UninstallRequest := ExtractFileDir(Operation) + '\operation-request.json';
-      UninstallImage := Image;
+      Backup := ExtractFileDir(Operation) + '\operation-request.json';
+      { Inno releases the launching uninstaller with exit 0 during tracked
+        removal. Refuse here, while Abort can still preserve recovery. }
+      if RunSetup(Image, Backup, '--finish-inno-removal') <> 0 then
+        RaiseException('AIRK Service program cleanup did not complete.' + #13#10 + SetupFailure(Backup));
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('native-complete-wrapper-removal-pending' + #10 + 'operation_sha256=' + UninstallOperationSHA + #10), False);
     except
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt', Utf8Encode('failed' + #10 + GetExceptionMessage + #10 +
-        'Resume the same original uninstaller with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' + Operation +
+        'Resume the same original uninstaller with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /AIRKOPERATION="' + RecoveryUninstallRequest(Operation) +
         '" /AIRKRECOVERYIMAGE="' + Image + '". Preserve its matching EXE and DAT.' + #10), False);
       Log(GetExceptionMessage);
       if not UninstallSilent then MsgBox(GetExceptionMessage, mbError, MB_OK);
       { Abort stops Inno's tracked-file removal (pinned Inno 6.7.1). }
       Abort;
-    end;
-  end;
-  if (CurUninstallStep = usPostUninstall) and (UninstallImage <> '') then begin
-    try
-      if RunSetup(UninstallImage, UninstallRequest, '--finish-inno-removal') <> 0 then
-        Log(SetupFailure(UninstallRequest));
-    except
-      Log(GetExceptionMessage);
     end;
   end;
   if CurUninstallStep = usDone then

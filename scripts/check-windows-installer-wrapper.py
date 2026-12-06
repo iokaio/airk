@@ -115,9 +115,13 @@ class Stub {
   }
   if (Array.IndexOf(args,"--finish-inno-removal")>=0) {
    var locations=(Dictionary<string,object>)value["locations"];
-   string service=Scoped(SCENARIO_ROOT,Path.Combine((string)locations["program"],"service","airksvc.exe"));
-   if ((string)value["kind"]!="uninstall" || File.Exists(service)) return 95;
-   File.Copy(op, Path.Combine(folder,"observed-post-uninstall.json"), true);
+   string program=Scoped(SCENARIO_ROOT,(string)locations["program"]);
+   if ((string)value["kind"]!="uninstall" || Directory.GetFiles(program,"unins*.dat").Length!=1) return 95;
+   if (File.Exists(Path.Combine(folder,"reject-program-cleanup"))) {
+    File.WriteAllText(Path.Combine(folder,"error.txt"),"inert program cleanup refused");
+    return 96;
+   }
+   File.Copy(op, Path.Combine(folder,"observed-program-cleanup.json"), true);
    return 0;
   }
   File.AppendAllText(Path.Combine(folder,"phase-events.txt"),String.Join(" ",args)+"\n");
@@ -697,7 +701,25 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         operation.write_bytes(raw)
         uninstallers=list(program.glob("unins*.exe"))
         if len(uninstallers)!=1: raise AssertionError("ambiguous fixture uninstaller")
+        reject_cleanup = operation.with_name("reject-program-cleanup")
+        if name=="uninstall-handoff":
+            reject_cleanup.write_text("inert cleanup refusal")
         removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/LOG="+str(work / "uninstall.log"))
+        if name=="uninstall-handoff":
+            if removed.returncode==0 or not uninstallers[0].exists() or not (program / "service/airksvc.exe").exists():
+                raise AssertionError("native program cleanup refusal did not fail before tracked removal")
+            outcomes = [path.read_text() for path in (work / "private").rglob("wrapper-outcome.txt")]
+            if not any(text.startswith("failed\n") and "inert program cleanup refused" in text for text in outcomes):
+                raise AssertionError("native program cleanup refusal lost its recovery diagnostic")
+            if any(text.startswith("complete\n") and hashlib.sha256(raw).hexdigest() in text for text in outcomes):
+                raise AssertionError("native program cleanup refusal reported completion")
+            reject_cleanup.unlink()
+            retained_image = next(path for path in (work / "private").rglob("airk-setup.exe")
+                                  if "AIRK Service" not in path.parts
+                                  and (path.parent / "wrapper-outcome.txt").is_file()
+                                  and "inert program cleanup refused" in (path.parent / "wrapper-outcome.txt").read_text())
+            removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation),
+                                  "/AIRKRECOVERYIMAGE="+str(retained_image), "/LOG="+str(work / "uninstall-retry.log"))
         if name=="uninstall-resume":
             if removed.returncode==0 or not (program / "service/airksvc.exe").exists(): raise AssertionError("failed outer removal was not preserved")
             retained_images=list((work / "private").rglob("airk-setup.exe"))
@@ -709,8 +731,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
             if operation.with_name("phase-events.txt").read_bytes()!=before: raise AssertionError("successful original native removal was replayed")
         if removed.returncode!=0 or (program / "service/airksvc.exe").exists(): raise AssertionError("fixture uninstall did not remove its payload")
         if operation.with_name("observed-complete.json").read_bytes()!=raw: raise AssertionError("uninstaller recreated the handed-off operation")
-        if operation.with_name("observed-post-uninstall.json").read_bytes()!=raw:
-            raise AssertionError("post-uninstall cleanup did not follow tracked-file removal with the original operation")
+        if operation.with_name("observed-program-cleanup.json").read_bytes()!=raw:
+            raise AssertionError("native program cleanup did not precede tracked-file removal with the original operation")
     journey = {}
     if name == "populated-reinstall":
         original, = (work / "private").rglob("observed-complete.json")

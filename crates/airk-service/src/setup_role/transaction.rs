@@ -864,13 +864,53 @@ impl Owner {
 
     pub fn settled_receipt(&self, pointer: &Path) -> Result<SetupReceipt> {
         let state = &self.active.operation.locations.state;
-        let receipt = files::read_receipt(Path::new(state), &self.active.operation.operation_id)?
+        let receipt = files::read_receipt(Path::new(state), &self.active.operation.operation_id)
+            .with_context(|| format!(
+                "setup_owner_refused: the settled setup receipt is unreadable or malformed in {state}"
+            ))?
             .with_context(|| format!(
                 "setup_owner_refused: the settled setup receipt is missing from {state}; restore the original state location before retrying"
             ))?;
-        self.active.validate_settlement(&receipt).map_err(refusal)?;
+        self.active.validate_settlement(&receipt).map_err(refusal)
+            .context("setup_owner_refused: the settled setup receipt does not match the original operation or its successful phases")?;
         self.existing(pointer)?;
         Ok(receipt)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn removal_inventory(&self, retain: Option<&[u8]>) -> Result<Option<Vec<u8>>> {
+        use airk_core::install_record::payload_inventory::MAX_INVENTORY_BYTES;
+        use airk_ipc::private_record;
+        let state = self
+            .pinned_root("state")?
+            .context("retired setup state missing")?;
+        let setup = state.open_child(OsStr::new("setup"))?;
+        let retained = if retain.is_some() {
+            private_child(&setup, "prior-inventories")?
+        } else {
+            match setup.open_child(OsStr::new("prior-inventories")) {
+                Ok(root) => root,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
+        };
+        let name = format!("{}.json", self.active.operation.operation_id);
+        let saved = private_record::read_private_at(&retained, &name, MAX_INVENTORY_BYTES)?;
+        if let Some(raw) = retain {
+            if let Some(saved) = &saved {
+                ensure!(saved == raw, "retired payload inventory custody changed");
+            } else {
+                private_record::write_private_at(
+                    &retained,
+                    &name,
+                    raw,
+                    MAX_INVENTORY_BYTES,
+                    false,
+                )?;
+                retained.sync_all()?;
+            }
+        }
+        Ok(saved)
     }
 
     pub fn remove_program_root(&mut self, path: &Path) -> Result<()> {

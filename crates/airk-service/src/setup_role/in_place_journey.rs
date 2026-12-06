@@ -506,6 +506,36 @@ impl ReinstallJourney {
         Ok(())
     }
 
+    fn legacy_removal_folder(&self, operation: &SetupOperation) -> Result<PathBuf> {
+        let local = self
+            .fixture
+            .pointer
+            .ancestors()
+            .nth(3)
+            .context("fixture local root")?;
+        let recovery = local.join(format!(
+            "airk-setup-recovery-{}",
+            Incarnation::from_bytes([101; 16])
+        ));
+        let folder = recovery.join(format!("airk-setup-{}", operation.operation_id));
+        airk_ipc::endpoint::prepare_root(&recovery)?;
+        airk_ipc::endpoint::prepare_root(&folder)?;
+        write(
+            &folder.join("operation-request.json"),
+            &canonical(operation),
+        )?;
+        write(&folder.join(INVENTORY_FILE), &self.payload)?;
+        Ok(folder)
+    }
+
+    async fn purge(&self, id: u8) -> Result<SetupOperation> {
+        let mut remove = self.operation(id, OperationKind::Uninstall);
+        remove.acknowledgements.index_reset = true;
+        remove.options.delete_indexes = IndexDeletion::Purge;
+        self.run(&remove, SetupMode::Complete).await?;
+        Ok(remove)
+    }
+
     async fn assert_foreign_refused(&self, install: &SetupOperation) -> Result<()> {
         self.run(install, SetupMode::Plan).await?;
         let text = fs::read_to_string(self.request.with_file_name("plan.txt"))?;
@@ -526,11 +556,9 @@ async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_fi
         .await?;
     let source = journey.request.parent().unwrap().join("source-canary.txt");
     write(&source, b"original source")?;
-    let mut remove = journey.operation(32, OperationKind::Uninstall);
-    remove.acknowledgements.index_reset = true;
-    remove.options.delete_indexes = IndexDeletion::Purge;
-    journey.run(&remove, SetupMode::Complete).await?;
+    let remove = journey.purge(32).await?;
     journey.remove_tracked_files()?;
+    let recovery = journey.legacy_removal_folder(&remove)?;
     let handoff = journey.program().join(HANDOFF_FILE);
     let sealed = fs::read(&handoff)?;
     let install = journey.operation(33, OperationKind::Install);
@@ -547,23 +575,56 @@ async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_fi
     assert_eq!(fs::read(&handoff)?, canonical(&changed));
     write(&handoff, &sealed)?;
 
-    use std::os::windows::fs::OpenOptionsExt;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-    let locked = fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open(&handoff)?;
-    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
-    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
-        .context("settled removal receipt")?;
-    assert!(receipt.closed && receipt.failure.is_none());
-    assert!(
-        receipt
-            .leftovers
-            .iter()
-            .any(|row| row.item == handoff.display().to_string())
-    );
-    drop(locked);
+    let legacy_inventory = recovery.join(INVENTORY_FILE);
+    fs::remove_file(&legacy_inventory)?;
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let error = journey.run(&install, mode).await.unwrap_err();
+        assert!(format!("{error:#}").contains("retired payload inventory is missing"));
+        assert_eq!(fs::read(&handoff)?, sealed);
+    }
+    write(&legacy_inventory, b"changed inventory")?;
+    for mode in [SetupMode::Plan, SetupMode::Prepare] {
+        let error = journey.run(&install, mode).await.unwrap_err();
+        assert!(format!("{error:#}").contains("retired payload inventory"));
+        assert_eq!(fs::read(&handoff)?, sealed);
+    }
+    write(&legacy_inventory, &journey.payload)?;
+
+    let foreign_directory = journey.program().join("incoming-only");
+    airk_ipc::endpoint::prepare_root(&foreign_directory)?;
+    let mut incoming: Value = serde_json::from_slice(&journey.payload)?;
+    incoming["files"]["incoming-only/extra.txt"] =
+        json!({"sha256":files::digest_bytes(b"extra"),"bytes":5});
+    let incoming = serde_json::to_vec(&incoming)?;
+    let wrapper_inventory = journey.request.with_file_name(INVENTORY_FILE);
+    write(&wrapper_inventory, &incoming)?;
+    let mut changed_install = install.clone();
+    changed_install.payload_inventory_sha256 = files::digest_bytes(&incoming);
+    journey.assert_foreign_refused(&changed_install).await?;
+    assert!(foreign_directory.is_dir());
+    assert_eq!(fs::read(&handoff)?, sealed);
+    fs::remove_dir(foreign_directory)?;
+    write(&wrapper_inventory, &journey.payload)?;
+
+    let owner = transaction::Owner::settled_inno_removal(
+        &journey.fixture.pointer,
+        &remove.locations.program,
+    )?
+    .context("fixture settled removal")?;
+    owner.settled_receipt(&journey.fixture.pointer)?;
+    let approved = inno::reusable_program(&journey.fixture.pointer, &owner)?
+        .context("fixture reusable program")?;
+    let bin = journey.program().join("bin");
+    let displaced = journey.program().join("displaced-bin");
+    fs::rename(&bin, &displaced)?;
+    airk_ipc::endpoint::prepare_root(&bin)?;
+    let error = approved.clear().unwrap_err();
+    assert!(format!("{error:#}").contains("directory removal identity mismatch"));
+    assert!(bin.is_dir() && displaced.is_dir());
+    assert_eq!(fs::read(&handoff)?, sealed);
+    fs::remove_dir(&bin)?;
+    fs::rename(&displaced, &bin)?;
+    drop(owner);
 
     // Plan leaves the retired handoff in place and Prepare clears it.
     journey.run(&install, SetupMode::Plan).await?;
@@ -590,6 +651,129 @@ async fn inno_purge_reinstall_clears_settled_leftovers_and_refuses_unverified_fi
             .is_some_and(|receipt| receipt.reached(SetupPhase::DataPurged))
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn inno_program_cleanup_returns_failure_and_preserves_recovery_for_retry() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(35, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(36).await?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&handoff)?;
+    let error = journey
+        .run(&remove, SetupMode::FinishInnoRemoval)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("inno_program_cleanup_incomplete"));
+    assert_eq!(fs::read(&handoff)?, sealed);
+    assert!(journey.program().join("unins000.exe").is_file());
+    assert!(journey.program().join("unins000.dat").is_file());
+    assert_eq!(fs::read(&journey.request)?, canonical(&remove));
+    let receipt = files::read_receipt(Path::new(&remove.locations.state), &remove.operation_id)?
+        .context("settled native removal receipt")?;
+    assert!(receipt.closed && receipt.failure.is_none());
+    assert!(
+        receipt
+            .leftovers
+            .iter()
+            .any(|row| row.reason.contains("original wrapper handoff"))
+    );
+    drop(locked);
+
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!handoff.try_exists()?);
+    assert!(!journey.program().join("service").try_exists()?);
+    assert!(!journey.program().join("bin").try_exists()?);
+    // If the wrapper has not yet run, retry verifies the pair using the
+    // retained handoff. Once Inno removes it, absence is idempotent.
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.remove_tracked_files()?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    journey.run(&remove, SetupMode::FinishInnoRemoval).await?;
+    assert!(!journey.program().try_exists()?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn inno_reinstall_refuses_missing_or_forged_settled_removal_receipts() -> Result<()> {
+    let journey = ReinstallJourney::new()?;
+    journey
+        .install(&journey.operation(51, OperationKind::Install))
+        .await?;
+    let remove = journey.purge(52).await?;
+    journey.remove_tracked_files()?;
+    journey.legacy_removal_folder(&remove)?;
+    let install = journey.operation(53, OperationKind::Install);
+    let receipt = Path::new(&remove.locations.state)
+        .join("setup")
+        .join(format!("{}.json", remove.operation_id));
+    let original = fs::read(&receipt)?;
+    let handoff = journey.program().join(HANDOFF_FILE);
+    let sealed = fs::read(&handoff)?;
+    let active = journey
+        .fixture
+        .pointer
+        .with_file_name(transaction::ACTIVE_FILE);
+    let settled = fs::read(&active)?;
+    let archived = active
+        .with_file_name("setup-history")
+        .join(format!("{}.json", remove.operation_id));
+    let original_receipt =
+        SetupReceipt::decode(&original).map_err(|error| anyhow::anyhow!("{}", error.code()))?;
+    let mut rekeyed = original_receipt.clone();
+    rekeyed.operation_id = Incarnation::from_bytes([54; 16]);
+    rekeyed.operation_sha256 = files::digest_bytes(b"other uninstall");
+    let mut forged = original_receipt;
+    forged
+        .steps
+        .retain(|step| step.phase != SetupPhase::DataPurged);
+
+    for (bytes, reason) in [
+        (None, "settled setup receipt is missing"),
+        (
+            Some(b"{\"schema\"".to_vec()),
+            "settled setup receipt is unreadable or malformed",
+        ),
+        (
+            Some(canonical(&rekeyed)),
+            "settled setup receipt does not match",
+        ),
+        (
+            Some(canonical(&forged)),
+            "settled setup receipt does not match",
+        ),
+    ] {
+        if let Some(bytes) = bytes {
+            write(&receipt, &bytes)?;
+        } else {
+            fs::remove_file(&receipt)?;
+        }
+        for mode in [SetupMode::Plan, SetupMode::Prepare] {
+            let error = journey.run(&install, mode).await.unwrap_err();
+            let native = error.chain().nth(1).unwrap().to_string();
+            assert!(
+                native.contains(reason),
+                "{mode:?} did not lead with receipt refusal: {native}"
+            );
+            assert!(!native.contains("No earlier AIRK installation was found"));
+            assert_eq!(fs::read(&active)?, settled);
+            assert!(!archived.try_exists()?);
+            assert_eq!(fs::read(&handoff)?, sealed);
+            assert!(journey.program().join("service").is_dir());
+            assert!(journey.program().join("bin").is_dir());
+        }
+    }
+    write(&receipt, &original)?;
+    journey.run(&install, SetupMode::Plan).await
 }
 
 #[tokio::test]

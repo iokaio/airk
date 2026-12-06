@@ -68,7 +68,7 @@ pub enum SetupMode {
     Complete,
     /// Seal finalized Inno EXE/DAT custody for this successful original setup.
     SealInno,
-    /// Clear native program leftovers after Inno removes its tracked files.
+    /// Clear the proven payload before Inno commits its outer uninstall.
     FinishInnoRemoval,
     /// Capture exact original removal ownership before a detached wrapper handoff.
     AdmitRemoval,
@@ -307,12 +307,14 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         None
     };
     #[cfg(windows)]
-    let (has_retired_removal, reusable_program) = (
-        retired_removal.is_some(),
-        retired_removal
-            .as_ref()
-            .is_some_and(|owner| inno::reusable_program(owner, &inventory, false).unwrap_or(false)),
-    );
+    let retired_program = retired_removal
+        .as_ref()
+        .map(|owner| inno::reusable_program(&pointer_path, owner))
+        .transpose()?
+        .flatten();
+    #[cfg(windows)]
+    let (has_retired_removal, reusable_program) =
+        (retired_removal.is_some(), retired_program.is_some());
     #[cfg(not(windows))]
     let (has_retired_removal, reusable_program) = (false, false);
     let owner = if read_only || has_retired_removal {
@@ -491,12 +493,11 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         );
         #[cfg(windows)]
         if let Some(retired) = retired_removal {
-            let cleaned = inno::reusable_program(&retired, &setup.inventory, true)
-                .context("location_refused: the retired program folder could not be cleared")?;
-            ensure!(
-                cleaned,
-                "location_refused: unverified entries in the retired program folder"
-            );
+            if let Some(program) = retired_program {
+                program
+                    .clear()
+                    .context("location_refused: the retired program folder could not be cleared")?;
+            }
             drop(retired);
             transaction::Owner::load(&pointer_path, &setup.operation)?;
         }

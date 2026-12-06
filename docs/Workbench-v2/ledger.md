@@ -3276,3 +3276,43 @@ warm target and the small compiler fixture and receipts are retained.
 Independent security review and a signed-candidate replay of Section 9 on
 a disposable installation remain pending. No installer ran against the
 real AIRK Service location, and no paid calls ran.
+
+#### 6 December 2026 — Copilot security review correction
+
+Copilot reviewed `5f07dbf15` and found two release blockers and a receipt
+test gap. Inno now requires native program cleanup during `usUninstall`.
+The pinned Inno 6.7.1 uninstaller releases its launching process with success
+during tracked cleanup, before `usPostUninstall` can report a failure. A
+sharing or custody failure now aborts before that point and preserves the
+original uninstaller pair, request and settled native receipt. Inno removes
+its verified EXE/DAT pair and then attempts the empty program root.
+
+Fresh setup uses the digest-verified inventory from the original settled
+removal, including the older exact-operation recovery copy where needed.
+It refuses missing or changed custody and binds the observed directory
+identities before cleanup. The regression preserves a directory listed
+only by the incoming payload and refuses a replacement at a reviewed path.
+Both Plan and Prepare name the receipt problem and preserve the handoff,
+directories and active owner for deleted, truncated, re-keyed and forged
+settled removal receipts.
+
+The shell, Explorer and default owner verified as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The warm Cargo target
+was `temp/health-inno-layout/target`, with incremental compilation on and
+64 GiB reserved above the 175 GiB free-space floor. C: had
+347,665,747,968 bytes free before Clippy and 347,191,328,768 after Nextest.
+Cargo, compiler and fixture processes have exited. Guarded receipts are in
+`temp/reinstall-review-fix`.
+
+- Warnings-denied Clippy passed in 12.691 s with 697 touched target entries
+  audited. The CI-profile Nextest batch passed 99 tests and skipped 1,044.
+  It took 8.150 s and 43.343 s including compilation, with 527 touched
+  target entries audited.
+- All 18 installer source checks and both compiled inert Inno journeys
+  passed. The failure fixture returned nonzero, kept the original pair
+  and emitted no completion marker before a successful retry. The Inno
+  receipt SHA-256 is
+  `34c4faab86eab8e077c54901de0e36cc62a1d297ecc753d6ff448a27bb5abec9`.
+
+Copilot recheck and the signed-candidate disposable Section 9 replay remain
+pending. No installer ran against the real service location.

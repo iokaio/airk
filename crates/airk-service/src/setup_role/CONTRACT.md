@@ -251,10 +251,14 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   program root of a settled Inno removal when its remaining entries are
   empty payload directories or the sealed `airk-inno-handoff/1` for the
   original installation named by the removal. Prepare verifies the same
-  receipt and root again under the setup lock and clears those entries before
-  admitting placement, with no reset acknowledgement for program cleanup.
-  A foreign or unverifiable entry refuses placement. A refusal leads with
-  the affected location in the plan text used by both installer modes.
+  receipt and root again under the setup lock. Directory names come from the
+  digest-verified original payload inventory. Setup binds each observed
+  directory identity before deleting any entries. The original inventory is
+  retained under the private setup receipts. For older Inno uninstalls,
+  setup reads the bounded private recovery folder with the exact original
+  operation. A missing or changed inventory, receipt, or directory blocks
+  reuse. The plan used by both installer modes leads with the location or
+  custody problem. Program cleanup needs no reset acknowledgement.
   The private receipts in the state root stay available for custody and do
   not block a fresh install. A keep-data removal can leave nonempty data,
   state, cache or log roots. Fresh setup still refuses those retained roots
@@ -624,14 +628,17 @@ cleanup succeeds. A resume using the backup never deletes that backup. Normal
 operation.json remains consumed; no new operation/key or reconstructed inventory
 is created. Recovery projection can therefore reconcile successful removal even
 when the outer uninstaller already removed the program's inventory.
-Windows Inno then calls `--finish-inno-removal` after its tracked cleanup,
-using the retained original operation, native image and inventory. The
-native role rechecks settled removal, removes its exact private handoff and
-empties the program directories covered by the original approved inventory.
-It attempts to remove the original program root once empty. Deletion uses
-the existing Windows identity-bound primitives. Sharing violations, changed
-entries and other removal failures are recorded as leftovers on the settled
-receipt.
+Windows Inno calls `--finish-inno-removal` before committing its tracked
+cleanup. Inno 6.7.1 can release its launching uninstaller with success
+during tracked cleanup. The native role verifies the settled original
+operation and inventory, retains that inventory with its private receipts,
+then removes exact payload files, their empty directories and the handoff.
+Inno retains custody of its verified EXE/DAT pair and removes it through
+its normal tracked cleanup. Native cleanup removes the program root when the
+pair is already absent and the root is empty. A sharing violation, changed
+entry, nonempty owned directory or missing custody fails cleanup and
+prevents the wrapper from reporting completion. The original operation,
+native settlement receipt and cleanup diagnostics remain available for retry.
 
 Outer producer exclusion uses an actual kernel lease, not an expiry or env
 boolean. Unix --wrapper-lease-script execs /bin/bash with only the original
