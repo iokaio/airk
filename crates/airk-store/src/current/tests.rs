@@ -614,6 +614,7 @@ fn changed_path_retires_only_its_share_of_a_plain_vector() -> Result<()> {
             external_aliases: Vec::new(),
         }),
         revoked.clone(),
+        None,
     )?;
     assert_eq!(rank(&scoped)?.0, [pointers[1].clone()]);
     revoked.store(true, Ordering::Release);

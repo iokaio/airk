@@ -313,9 +313,18 @@ identity, class, retention or contents.
 Pages advance in ascending `(index_id, record_id)` order, including
 across duplicate IDs in different indexes. The cursor keeps the first
 page's save-time cutoff, upper key and last examined key. It encrypts the
-keys and authenticates the service instance, catalog revision, grant
-identity, member root and path predicates, disclosure, filters and
-bounds. Changed bindings return `cursor_expired`. A page may contain
+keys and authenticates the service instance, catalog revision, scope
+identity, member root and path predicates, disclosure, normalized
+filters and bounds. A continuation is authorized solely by the
+presenting caller's live grant. I2 owner sessions and the console also
+bind their cursors to the issuing grant nonce. A different live grant
+cannot continue one of those cursors even when the scope matches. I3
+and standalone `airk records` can continue a page in a later request or
+invocation under an equal scope and disclosure. Each page requires its
+own live grant, including when the previous request's grant has ended.
+Missing or revoked grants receive the transport's typed scope refusal.
+Changed cursor bindings, including narrower scope or disclosure, return
+`cursor_expired`. A page may contain
 only omissions, or be empty and still carry a continuation. A row that
 cannot fit on an empty page yields `byte_limit`.
 

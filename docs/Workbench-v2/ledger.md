@@ -6004,6 +6004,37 @@ single-index list /1 under the existing disclosure policy. The
 records the fields and bounds. Portable transfer has its own Decision
 82 work item.
 
+The coordinator settled the P1 cursor review in Orca `msg_bd4694794d9c`.
+Every page needs the presenting caller's live grant. I2 and the
+console authenticate the issuing grant nonce. I3 and the standalone
+CLI can continue under a fresh grant with equal scope and disclosure.
+The I3 evidence cache is removed. A fresh HTTP admission issues and
+revokes its own grant, while evidence cursors bind the stable catalog
+and path predicates. The existing browser authentication and CLI grant
+lifetime apply.
+
+P1 self-review on the verified Windows account covered the private
+owner, console and browser routes. The first Clippy attempt exposed
+shared Scope constructors in the existing transfer and binding code.
+The nonce now travels in the admitted caller context. A later build
+stopped before tests to cover an I2 window label that matches the
+standalone CLI marker. Final warnings-denied Clippy passed on all
+affected owners. Nextest run `47f34c2f-9db0-40f6-b1f6-b82a86c0a522`
+passed its four Records and admission cases with 3,365 filtered. Its
+Files case exposed a nonce in the combined evidence cursor binding.
+The combined owner now keeps the delivery identity grant-bound and uses
+a stable, scope-bound identity only for Admin continuations. Recovery
+run `dcdf680a-5e0b-4674-99e8-fd12ae55a4c9` passed both the I3 Files
+continuation and Window and Open evidence cursor cases with 102
+filtered. Repository, TypeScript drift, Help coverage and whitespace
+checks passed. The signed candidate is for independent security
+review. The transfer rebase awaits the landed head.
+
+The P1 receipts are in `temp/record-browse-receipts/`. The isolated
+Windows target used three jobs, incremental builds and checked
+same-human scratch. Four Cargo cleanups removed 462, 5,300, 3,201 and
+3,477 incremental outputs. C: stayed above the 150 GiB floor.
+
 Orca created `prep/record-browse` from `tylerje/wb-integ` at
 `50cb6ef9e449afe0078085a91b7a3542482b810f`. The Windows shell, token
 owner and active desktop matched `TYAI\tdotn` and SID

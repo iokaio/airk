@@ -469,6 +469,7 @@ fn expired_projection_fixture() -> Result<(
         projects: vec![],
         members,
         identity,
+        cursor_identity: identity,
     };
     let projection =
         json!({"steps":[{"result":{"schema":"airk.combined-read/1","members":bodies}}]});

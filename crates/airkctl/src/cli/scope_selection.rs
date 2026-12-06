@@ -87,7 +87,7 @@ fn run_selected(
     let (window_id, lease, instance) = match crate::service::request_fenced(
         &control,
         ControlMethod::WindowOpen {
-            label: "CLI scope selection".into(),
+            label: airk_core::service::ONE_SHOT_SCOPE_WINDOW_LABEL.into(),
             owner_pid: std::process::id(),
         },
         VERSION,

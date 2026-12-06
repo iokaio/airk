@@ -354,7 +354,9 @@ fn admin_selection_reader(
                     crate::workbench_records::reads::Caller::BrowserDetail(reference)
                 }
                 airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
-                    crate::workbench_records::reads::Caller::Owner
+                    crate::workbench_records::reads::Caller::OwnerWindow(
+                        grant.selection_ref.grant_nonce,
+                    )
                 }
                 airk_https::admin_plane::SelectedReadCaller::BrowserIndexStatus => {
                     return match tools_call::admin_index_status(&state, &grant, context).await {

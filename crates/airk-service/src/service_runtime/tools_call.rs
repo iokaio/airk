@@ -155,20 +155,19 @@ pub(super) async fn window_response(
         Ok(read) => read,
         Err(code) => return ControlResponse::Failure { code },
     };
+    use crate::workbench_records::reads::Caller;
     let grant = SelectionGrant {
         selection: read.grant.selection.clone(),
         scope_identity: read.grant.scope_identity,
         selection_ref: read.grant.selection_ref,
     };
+    let caller = if read.one_shot {
+        Caller::Owner
+    } else {
+        Caller::OwnerWindow(grant.selection_ref.grant_nonce)
+    };
     let result = match selection_read(
-        state,
-        &grant,
-        tool,
-        arguments,
-        mode,
-        client,
-        context,
-        crate::workbench_records::reads::Caller::Owner,
+        state, &grant, tool, arguments, mode, client, context, caller,
     )
     .await
     {

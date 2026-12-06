@@ -3,6 +3,7 @@
 
 use super::{Scope, cursor::Codec};
 use airk_core::{
+    identity::Incarnation,
     index_catalog::IndexId,
     workbench_records::{RecordBody, RecordReference, WorkRecord, WorkbenchId, reads::*},
 };
@@ -20,14 +21,14 @@ pub(crate) type ListMembers = BTreeMap<IndexId, WorkListProject>;
 #[derive(Clone, Copy)]
 pub(super) enum View {
     Index,
-    Project,
+    Project { grant_nonce: Option<Incarnation> },
 }
 
 impl View {
     fn refusal(self, reason: ReadRefusal) -> Result<Value> {
         Ok(match self {
             Self::Index => serde_json::to_value(WorkListResult::refused(reason))?,
-            Self::Project => serde_json::to_value(ProjectWorkListResult::refused(reason))?,
+            Self::Project { .. } => serde_json::to_value(ProjectWorkListResult::refused(reason))?,
         })
     }
 }
@@ -37,6 +38,12 @@ struct Binding<'a> {
     scope: CursorScope,
     members: &'a ListMembers,
     access: WorkAccess,
+}
+
+#[derive(Serialize)]
+struct ProjectBinding<'a> {
+    list: &'a Binding<'a>,
+    grant_nonce: Option<Incarnation>,
 }
 
 type RecordKey = (IndexId, WorkbenchId);
@@ -71,13 +78,17 @@ pub(super) fn query(
         "Workbench Project changed"
     );
     ensure!(
-        matches!(view, View::Project) || members.len() == 1,
+        matches!(view, View::Project { .. }) || members.len() == 1,
         "Expected a single record index"
     );
     let binding = Binding {
         scope: scope.bind_cursor(request.selector_fingerprint()?),
         members,
         access,
+    };
+    let project_binding = |grant_nonce| ProjectBinding {
+        list: &binding,
+        grant_nonce,
     };
     let mut page = match view {
         View::Index => Page::Index(WorkListPage {
@@ -87,7 +98,7 @@ pub(super) fn query(
             records: Vec::new(),
             next_cursor: None,
         }),
-        View::Project => Page::Project(ProjectWorkListPage {
+        View::Project { .. } => Page::Project(ProjectWorkListPage {
             project_id: request.project_id,
             disclosure: access.level(),
             records: Vec::new(),
@@ -99,7 +110,11 @@ pub(super) fn query(
         Some(token) => {
             let opened = match view {
                 View::Index => codec.open::<Position>(INDEX_CURSOR, &binding, token),
-                View::Project => codec.open_private::<Position>(PROJECT_CURSOR, &binding, token),
+                View::Project { grant_nonce } => codec.open_private::<Position>(
+                    PROJECT_CURSOR,
+                    &project_binding(grant_nonce),
+                    token,
+                ),
             };
             match opened {
                 Ok(position) if position.examined.is_some_and(|key| key < position.through) => {
@@ -125,7 +140,9 @@ pub(super) fn query(
             .filter(|key| *key < position.through)
             .map(|_| match view {
                 View::Index => codec.seal(INDEX_CURSOR, &binding, position),
-                View::Project => codec.seal_private(PROJECT_CURSOR, &binding, position),
+                View::Project { grant_nonce } => {
+                    codec.seal_private(PROJECT_CURSOR, &project_binding(grant_nonce), position)
+                }
             })
             .transpose()
     };
@@ -149,7 +166,7 @@ pub(super) fn query(
                     .includes(row)
                     .then_some(())
                     .ok_or(ProjectWorkOmission::OutsideScope),
-                View::Project => {
+                View::Project { .. } => {
                     check_project_list_row(row, members[&row.index_id].whole_index, |locator| {
                         members
                             .get(&locator.index_id)
@@ -158,7 +175,7 @@ pub(super) fn query(
                 }
             };
             let item = match qualifies(&row) {
-                Err(reason) if matches!(view, View::Project) => Err(reason),
+                Err(reason) if matches!(view, View::Project { .. }) => Err(reason),
                 Err(_) => {
                     position = next;
                     return Ok(true);

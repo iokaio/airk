@@ -23,8 +23,13 @@ The canonical `read_work` list scans one Store snapshot and applies the
 intersection of the live Project membership and the caller's grant per
 candidate. The service fences delivery against the live selection. A
 withheld row contributes an anonymous typed omission. The continuation
-encrypts potentially withheld storage keys. I2 and the CLI and console
-use owner disclosure. Project I3 list responses carry titles and
+encrypts potentially withheld storage keys. The caller's live grant
+authorizes each page. I2 and console cursors additionally authenticate
+the issuing grant nonce. I3 and standalone CLI cursors can span
+requests or invocations with the same scope and disclosure. The I3
+HTTP route registers a fresh grant per request and keeps it through
+delivery. Evidence and record cursors carry position and consistency
+bindings only. I2, the CLI and the console use owner disclosure. Project I3 list responses carry titles and
 provenance, and the existing single-record detail action admits text.
 MCP 1.9 retains single-index list /1 under the loopback disclosure
 policy. Cross-index listing is available through the private owner and
@@ -33,7 +38,7 @@ project browser routes.
 The service runs trail_query and read_work in one Store snapshot against an
 admitted catalog index and enabled roots. The native scope and deadline stay
 with the request. Public loopback supplies structural trail capture and the
-current saved-work disclosure. Verified owner-pipe, window and Admin calls
+current saved-work disclosure. Verified owner-pipe, window and native Admin calls
 supply owner authority. A Project-scoped trail read requires whole-root
 access to every enabled root of the selected index. Receipts and other
 unlocated observations have no reliable attribution to an individual
@@ -42,11 +47,11 @@ The service checks the live selection before reading and before handing off
 the result. The canonical envelopes are used in both MCP copies
 and the native response. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)
 
-The service generates a fresh HMAC-SHA-256 key per instance. Cursor inputs
-are the operation domain, the length-framed compact JSON of the typed
-current context, and the exact compact JSON position. The token carries a
-hex-encoded position and tag. Verification runs against the current scope,
-disclosure and selectors, then checks the typed position. The Store
+Single-index and trail cursors use a fresh HMAC-SHA-256 key per service
+instance. Their MAC covers the operation domain, the typed current
+context and the exact position. Project list /2 cursors use
+authenticated encryption. Each read verifies the current scope,
+disclosure and selectors before accepting the position. The Store
 rechecks expiry when it opens each page.
 
 A related lead uses canonical 1A evidence at a recorded edit publication.

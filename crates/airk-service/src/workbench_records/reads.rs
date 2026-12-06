@@ -56,6 +56,17 @@ pub(crate) enum Caller {
     Browser,
     BrowserDetail(WorkReadRef),
     Owner,
+    OwnerWindow(Incarnation),
+}
+
+impl Caller {
+    fn is_owner(self) -> bool {
+        matches!(self, Self::Owner | Self::OwnerWindow(_))
+    }
+
+    pub(crate) fn can_browse_project(self) -> bool {
+        self == Self::Browser || self.is_owner()
+    }
 }
 
 pub(crate) struct Scope {
@@ -194,7 +205,7 @@ impl Owner {
         }
         let result = match operation {
             TRAIL_SESSIONS_TOOL => {
-                if !matches!(caller, Caller::Browser | Caller::Owner) {
+                if !caller.can_browse_project() {
                     bail!("workbench_trail_sessions_owner_required");
                 }
                 let query = serde_json::from_value(Value::Object(args))?;
@@ -209,7 +220,7 @@ impl Owner {
             READ_WORK_TOOL => {
                 let request: NativeReadWorkRequest = serde_json::from_value(Value::Object(args))?;
                 if matches!(request, NativeReadWorkRequest::ProjectList(_))
-                    && !matches!(caller, Caller::Owner | Caller::Browser)
+                    && !caller.can_browse_project()
                 {
                     bail!("Project record browsing requires an owner or project browser");
                 }
@@ -236,7 +247,7 @@ impl Owner {
                         (WorkAccess::BrowserDetail { reference }, None)
                     }
                     Caller::BrowserDetail(_) => bail!("Browser detail scope changed"),
-                    Caller::Owner => (WorkAccess::OwnerPrivate, None),
+                    Caller::Owner | Caller::OwnerWindow(_) => (WorkAccess::OwnerPrivate, None),
                 };
                 let project = |access| {
                     repo.read_snapshot(|snapshot| match &request {
@@ -246,7 +257,12 @@ impl Owner {
                             scope,
                             access,
                             &request.clone().into(),
-                            list::View::Project,
+                            list::View::Project {
+                                grant_nonce: match caller {
+                                    Caller::OwnerWindow(nonce) => Some(nonce),
+                                    _ => None,
+                                },
+                            },
                             &live,
                         ),
                         NativeReadWorkRequest::Legacy(ReadWorkRequest::List(request)) => {

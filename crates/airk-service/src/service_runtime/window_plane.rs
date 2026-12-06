@@ -130,6 +130,7 @@ pub(super) struct ReadGrant {
     lease: WindowLease,
     sequence: u64,
     pub(super) grant: WindowGrant,
+    pub(super) one_shot: bool,
 }
 
 struct QueuedDraft {
@@ -576,6 +577,7 @@ impl WindowPlane {
             lease: lease.clone(),
             sequence: window.grant_sequence,
             grant,
+            one_shot: window.label == airk_core::service::ONE_SHOT_SCOPE_WINDOW_LABEL,
         })
     }
 

@@ -22,7 +22,7 @@ pub(super) fn query(
 ) -> Result<TrailQueryResult> {
     let bounds = query.validate()?;
     let requested = query.capture.unwrap_or(Capture::Outline);
-    let capture = if caller == Caller::Owner {
+    let capture = if caller.is_owner() {
         requested
     } else {
         Capture::Outline

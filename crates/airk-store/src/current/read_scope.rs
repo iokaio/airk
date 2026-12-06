@@ -31,6 +31,7 @@ impl CurrentRead {
         &self,
         scope: Arc<CompiledReadScope>,
         revoked: Arc<std::sync::atomic::AtomicBool>,
+        cursor_fingerprint: Option<Sha256Digest>,
     ) -> Result<()> {
         self.attach_read_scope(scope)?;
         if let Err(revoked) = self.read_scope_fence.set(revoked) {
@@ -38,6 +39,14 @@ impl CurrentRead {
                 self.read_scope_fence
                     .get()
                     .is_some_and(|existing| Arc::ptr_eq(existing, &revoked)),
+                ScopeReadRefused
+            );
+        }
+        if let Some(fingerprint) = cursor_fingerprint
+            && let Err(fingerprint) = self.read_scope_cursor_fingerprint.set(fingerprint)
+        {
+            ensure!(
+                self.read_scope_cursor_fingerprint.get() == Some(&fingerprint),
                 ScopeReadRefused
             );
         }
@@ -121,10 +130,14 @@ impl CurrentRead {
     }
 
     pub fn scope_bound_cursor_identity(&self, original: &str) -> String {
-        self.read_scope_fingerprint().map_or_else(
-            || original.to_owned(),
-            |fingerprint| format!("{original}:scope:{fingerprint}"),
-        )
+        self.read_scope_cursor_fingerprint
+            .get()
+            .copied()
+            .or_else(|| self.read_scope_fingerprint())
+            .map_or_else(
+                || original.to_owned(),
+                |fingerprint| format!("{original}:scope:{fingerprint}"),
+            )
     }
 
     pub(crate) fn accepts_endpoint(

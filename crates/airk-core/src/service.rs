@@ -21,6 +21,10 @@ pub const MAX_FRAME_BYTES: usize = 65_536;
 pub const MAX_PARSE_REPLY_FRAME_BYTES: usize = crate::workbench::MAX_OUTPUT_BYTES + 16_384;
 pub const MAX_GRANT_TTL_MS: u64 = 30_000;
 
+/// Window label used by the private CLI for a grant opened and closed around
+/// one command. It selects cursor lifetime only, never admission or disclosure.
+pub const ONE_SHOT_SCOPE_WINDOW_LABEL: &str = "CLI scope selection";
+
 /// A worker query has the standard frame, or the Parse frame for a plan reply.
 pub fn query_reply_frame(tool: &str) -> usize {
     if crate::workbench::is_parse_tool(tool) {

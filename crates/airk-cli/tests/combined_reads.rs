@@ -9333,7 +9333,7 @@ async fn management_scope_switches_through_browser_i2_and_cli() -> Result<()> {
     let first_root = &f.registrations[0];
     let first_source = Path::new(&first_root.root);
     let continued = first_source.join("api/second.md");
-    let continued_text = "# Second published file for the retained scope cursor\n";
+    let continued_text = "# Second published file for the scope cursor\n";
     fs::write(&continued, continued_text)?;
     let indexing = airk_kernel::Kernel::open_service_collection(
         first_source,
@@ -9529,6 +9529,24 @@ async fn management_scope_switches_through_browser_i2_and_cli() -> Result<()> {
                 .as_str()
                 .context("published member did not produce a continuation")?;
             stable_cursor(cursor)?;
+            assert_eq!(
+                page_body["members"][0]["result"]["paths"],
+                json!(["api/policy.md"])
+            );
+            first_page["tools_call"]["arguments"]["cursor"] = json!(cursor);
+            let response = browser
+                .send_request(browser_request(&selection, &first_page)?)
+                .await?;
+            assert_eq!(response.status(), 200);
+            let paged: Value =
+                serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+            let next = body(&paged["result"]["result"])?;
+            assert_eq!(
+                next["members"][0]["result"]["paths"],
+                json!(["api/second.md"]),
+                "{next}"
+            );
+            assert_eq!(next["cursor"], Value::Null);
             previous = Some(json!(cursor));
         }
         if indexes.len() > 1 {
@@ -10268,7 +10286,16 @@ mod surface_closure {
         let clock = pipe::clock(&fixture.control).await?;
         let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
             "index_ids":[first,second],"project_ids":[project]});
-        let mut i2 = AgentParitySession::start(&fixture)?;
+        let mut i2 = AgentParitySession::spawn_with_discovery(
+            &fixture.control,
+            false,
+            fixture.discovery(),
+            |reader, writer, mut options| {
+                // A user-supplied label must not select the one-shot cursor policy.
+                options.label = "CLI scope selection".into();
+                airkctl::cli::session::serve_streams(reader, writer, options)
+            },
+        )?;
         let selected = i2.call(json!({"scope_select":{"selection":selection}}))?;
         assert_eq!(selected["status"], "scope", "{selected}");
         let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes([*first]))?;
@@ -10364,12 +10391,108 @@ mod surface_closure {
             cli,
             record_session_envelope(&record_session_invoke(&mut i2, &i2_next, 0)?)?
         );
+        let fresh = owner(&[&base[..], &["--limit", "4"]].concat(), 0)?;
+        let fresh_result = &fresh["structuredContent"]["result"];
+        let fresh_rows = fresh_result["records"]
+            .as_array()
+            .context("fresh CLI records")?;
+        assert_eq!(fresh_rows.len(), 4);
+        assert_eq!(fresh_result["next_cursor"], Value::Null);
+        assert_eq!(
+            cli["structuredContent"],
+            json!({"schema":"airk.workbench.read-work-list/2","result":{"project_id":project,
+                "disclosure":"full_text","records":&fresh_rows[3..],"next_cursor":null}})
+        );
         let row = &cli["structuredContent"]["result"]["records"][0];
         assert_eq!(row["index_id"], json!(second));
         assert_eq!(
             row["record"]["full_text"]["body"]["excerpt"],
             "Private fixture excerpt from index 1"
         );
+
+        let expired = |reply: Value| -> Result<()> {
+            assert_eq!(reply["error"]["code"], "cursor_expired", "{reply}");
+            assert_eq!(
+                record_session_envelope(&reply)?["structuredContent"],
+                json!({"schema":"airk.workbench.read-work-list/2","result":{"reason":"cursor_expired"}})
+            );
+            Ok(())
+        };
+        let mut another_i2 = AgentParitySession::start(&fixture)?;
+        let other_grant = another_i2.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(other_grant["status"], "scope", "{other_grant}");
+        assert_eq!(other_grant["scope_identity"], selected["scope_identity"]);
+        expired(record_session_invoke(&mut another_i2, &i2_next, 1)?)?;
+        // A one-shot grant cannot be used to downgrade a window cursor.
+        let portable_replay = owner(&i2_next, 1)?;
+        assert_eq!(
+            portable_replay["structuredContent"]["result"],
+            json!({"reason":"cursor_expired"})
+        );
+
+        // The same session gets a new W4 nonce after explicitly releasing
+        // and reselecting the same scope at the same catalog revision.
+        let released = i2.call(json!({"scope_release":{}}))?;
+        assert_eq!(released["status"], "scope_released", "{released}");
+        let regranted = i2.call(json!({"scope_select":{"selection":selection}}))?;
+        assert_eq!(regranted["status"], "scope", "{regranted}");
+        assert_eq!(regranted["scope_identity"], selected["scope_identity"]);
+        expired(record_session_invoke(&mut i2, &i2_next, 1)?)?;
+
+        let window = pipe::open_window(
+            &fixture.control,
+            "record cursor revocation fixture",
+            vec![*first, *second],
+            vec![project],
+        )
+        .await?;
+        let mut issued_request = input.clone();
+        issued_request.as_object_mut().unwrap().remove("cursor");
+        let issued = pipe_read(
+            &fixture,
+            window.tool_selection(),
+            "read_work",
+            &issued_request,
+        )
+        .await?
+        .map_err(|refusal| anyhow::anyhow!("cursor issue refused: {refusal}"))?;
+        issued_request["cursor"] = json!(cursor(&issued["structuredContent"])?);
+        assert!(matches!(
+            airk_cli::service_runtime::request(
+                &fixture.control,
+                ControlMethod::WindowScopeRelease {
+                    window_id: window.window_id,
+                    lease: window.lease.clone(),
+                },
+            )
+            .await?,
+            ControlResponse::WindowScopeReleased {}
+        ));
+        let refused = pipe_read(
+            &fixture,
+            window.tool_selection(),
+            "read_work",
+            &issued_request,
+        )
+        .await?
+        .expect_err("a cursor must never recover a revoked grant");
+        assert_eq!(
+            refused,
+            json!({"status":"failure","code":"window_scope_not_granted"})
+        );
+
+        let mut owner_cursor = input.clone();
+        owner_cursor["cursor"] = json!(cli_cursor);
+        let blocked = browser_read(
+            &fixture,
+            &endpoint,
+            project,
+            &selection,
+            "read_work",
+            &owner_cursor,
+        )
+        .await?;
+        assert_eq!(blocked["result"], json!({"reason":"cursor_expired"}));
 
         let mut narrow = selection.clone();
         narrow["index_ids"] = json!([first]);

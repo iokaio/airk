@@ -354,6 +354,72 @@ fn project_bookmark_keeps_its_identity_when_the_registered_root_moves() {
 }
 
 #[tokio::test]
+async fn project_evidence_cursor_cannot_recover_an_old_grant() {
+    let admissions = Arc::new(AtomicUsize::new(0));
+    let revoked = Arc::new(AtomicUsize::new(0));
+    let plane = plane()
+        .with_scope_check(Arc::new(|_, _| {
+            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
+        }))
+        .with_selection_authority(SelectionAuthority {
+            register: Arc::new({
+                let admissions = admissions.clone();
+                move |_| admissions.fetch_add(1, Ordering::SeqCst) == 0
+            }),
+            revoke: Arc::new({
+                let revoked = revoked.clone();
+                move |nonces| {
+                    revoked.fetch_add(nonces.len(), Ordering::SeqCst);
+                }
+            }),
+        })
+        .with_selection_reader(Arc::new(|read| {
+            assert!(read.arguments.get("cursor").is_none());
+            Box::pin(async {
+                ControlResponse::ToolResult {
+                    result: json!({"isError":false,"structuredContent":{"cursor":"issued evidence cursor"}}),
+                }
+            })
+        }));
+    let request = |arguments| {
+        post(
+            format!("/admin/api/v1/spaces/{PROJECT}/call/search.call"),
+            "http://localhost:9332",
+            json!({
+                "selection":{"namespace":Incarnation::from_bytes([8;16]),
+                    "expected_catalog_revision":1,"index_ids":[INDEX],"project_ids":[PROJECT]},
+                "method":{"tools_call":{"tool":"list_files","selection":"admin",
+                    "arguments":arguments,"response_mode":"full","usage_client":"unknown"}}
+            }),
+        )
+    };
+    let call = |args| {
+        plane.handle(
+            request(args),
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+    };
+    let response = call(json!({})).await;
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(
+        body["result"]["result"]["structuredContent"]["cursor"],
+        "issued evidence cursor"
+    );
+    assert_eq!(revoked.load(Ordering::SeqCst), 1);
+
+    let response = call(json!({"cursor":"issued evidence cursor"})).await;
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"]["code"], "scoped_read_unavailable", "{body}");
+    assert_eq!(admissions.load(Ordering::SeqCst), 2);
+    assert_eq!(revoked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn project_search_derives_browser_caller_from_http_even_with_cli_usage_label() {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();

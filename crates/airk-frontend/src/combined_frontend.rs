@@ -17,7 +17,8 @@ use airk_core::{
         QueryProjectId,
     },
     scoped_reads::{
-        ScopeReadRefused, ScopeSelectionObservation, SelectionScopeRef, SourceDescriptor,
+        ScopeReadRefused, ScopeSelectionObservation, SelectionOwnerKind, SelectionScopeRef,
+        SourceDescriptor,
     },
     service::{CombinedDeliveryReceipt, WindowScopeSelection},
 };
@@ -115,6 +116,7 @@ struct Snapshot<A, C> {
     projects: Vec<QueryProject>,
     members: Vec<Member<A, C>>,
     identity: Sha256Digest,
+    cursor_identity: Sha256Digest,
 }
 
 type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
@@ -742,19 +744,41 @@ fn read_selection_snapshot(
     // A new domain: a selection snapshot never equals a catalog one. The
     // public selection identity stands where the grant does in the catalog
     // identity; the nonce enters only through the member fingerprints.
-    let identity = framed_digest(
-        b"airk/combined-selection-authority/1",
-        &[
-            &serde_json::to_vec(&(
-                window.namespace,
-                selection_ref.owner,
-                selection_ref.scope_identity,
-                revision,
-            ))?,
-            &serde_json::to_vec(&fingerprints)?,
-            &serde_json::to_vec(&resolved)?,
-        ],
-    );
+    let selection = serde_json::to_vec(&(
+        window.namespace,
+        selection_ref.owner,
+        selection_ref.scope_identity,
+        revision,
+    ))?;
+    let resolved_bytes = serde_json::to_vec(&resolved)?;
+    let digest = |domain: &[u8], fingerprints: &[(IndexId, Sha256Digest)]| -> Result<_> {
+        Ok(framed_digest(
+            domain,
+            &[
+                &selection,
+                &serde_json::to_vec(fingerprints)?,
+                &resolved_bytes,
+            ],
+        ))
+    };
+    let identity = digest(b"airk/combined-selection-authority/1", &fingerprints)?;
+    // The Admin request's live nonce still binds its children and receipt.
+    // Only its continuation can span another independently admitted request.
+    let cursor_identity = if selection_ref.owner == SelectionOwnerKind::Admin {
+        let cursor_fingerprints = members
+            .iter()
+            .map(|member| {
+                let fingerprint = member
+                    .authority
+                    .http_cursor_fingerprint()?
+                    .ok_or(ScopeReadRefused)?;
+                Ok((member.index.id, fingerprint))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        digest(b"airk/combined-admin-cursor/1", &cursor_fingerprints)?
+    } else {
+        identity
+    };
     Ok(Snapshot {
         namespace: window.namespace,
         revision,
@@ -762,6 +786,7 @@ fn read_selection_snapshot(
         projects,
         members,
         identity,
+        cursor_identity,
     })
 }
 
@@ -917,6 +942,7 @@ fn read_open_snapshot(
         projects,
         members,
         identity,
+        cursor_identity: identity,
     })
 }
 
@@ -1285,7 +1311,7 @@ impl<S: Session> Backend<S> {
                 view,
                 args.project_id,
                 args.index_id,
-                before.identity,
+                before.cursor_identity,
                 before.revision,
                 args.limit(),
                 args.max_bytes(),
@@ -2109,7 +2135,7 @@ impl<S: Session> Backend<S> {
                 .iter()
                 .map(|member| member.index.id)
                 .collect::<Vec<_>>();
-            match cursor::Continuation::decode(token, tool, &args, before.identity, &ids) {
+            match cursor::Continuation::decode(token, tool, &args, before.cursor_identity, &ids) {
                 Ok(cursor) => Some(cursor),
                 Err(_) => {
                     return Ok(failure(
@@ -2297,11 +2323,13 @@ impl<S: Session> Backend<S> {
         }
         if properties.contains_key("cursor") {
             if resumable && child_cursors.len() == before.members.len() {
+                let mut cursor_vector = response.publication_vector.clone();
+                cursor_vector.authority = before.cursor_identity;
                 match cursor::Continuation::new(
                     tool,
                     &args,
-                    before.identity,
-                    response.publication_vector.clone(),
+                    before.cursor_identity,
+                    cursor_vector,
                     child_cursors,
                 ) {
                     Ok(continuation) => {

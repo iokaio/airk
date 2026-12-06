@@ -2,14 +2,14 @@
 //! Inert session authority; normal Kernel construction retains legacy reads.
 use crate::Kernel;
 use airk_core::{
-    identity::{Sha256Digest, framed_digest},
+    identity::{Incarnation, Sha256Digest, framed_digest},
     index_catalog::{
         CatalogRevision, IndexId, MAX_SELECTION, MAX_SOURCE_ROOTS, QueryProjectId, ScopeAtom,
         unique_bounded,
     },
     scoped_reads::{
         CompiledPathAtom, CompiledReadScope, CompiledSourceAtom, ScopeReadRefused,
-        SelectionScopeRef, SourceDescriptor,
+        SelectionOwnerKind, SelectionScopeRef, SourceDescriptor,
     },
 };
 use airk_store::current::{CurrentRead, CurrentToken};
@@ -224,6 +224,20 @@ impl SelectionReadAuthority {
         self.validate()?;
         self.digest()
     }
+    /// Cursor-only digest for HTTP reads across independently admitted grants.
+    /// The current reader and its observations still use the full fingerprint.
+    pub fn http_cursor_fingerprint(&self) -> Result<Option<Sha256Digest>> {
+        if self.selection.owner != SelectionOwnerKind::Admin {
+            return Ok(None);
+        }
+        let mut scope = self.clone();
+        scope.selection.grant_nonce = Incarnation::from_bytes([0; 16]);
+        Ok(Some(framed_digest(
+            b"airk/scoped-cursor/admin-selection/1",
+            &[&serde_json::to_vec(&scope)?],
+        )))
+    }
+
     /// Its own domain: never equal to an open read's fingerprint.
     fn digest(&self) -> Result<Sha256Digest> {
         Ok(framed_digest(
@@ -422,6 +436,13 @@ impl Authority {
             Self::Open(authority) => authority.fingerprint(),
         }
     }
+    fn cursor_fingerprint(&self) -> Result<Option<Sha256Digest>> {
+        match self {
+            Self::Selection(authority) => authority.http_cursor_fingerprint(),
+            Self::Open(_) => Ok(None),
+        }
+    }
+
     fn observation(
         &self,
         fingerprint: Sha256Digest,
@@ -511,6 +532,7 @@ enum Coverage {
 pub(crate) struct SessionScope {
     authority: Arc<Authority>,
     fingerprint: Sha256Digest,
+    cursor_fingerprint: Option<Sha256Digest>,
     observation: airk_core::scoped_reads::ScopeObservation,
     observation_value: serde_json::Value,
     revoked: Arc<AtomicBool>,
@@ -614,7 +636,7 @@ impl SessionScope {
             *cache = Some((token, scope.clone(), full_index));
             scope
         };
-        read.attach_read_scope_fence(scope, self.revoked.clone())?;
+        read.attach_read_scope_fence(scope, self.revoked.clone(), self.cursor_fingerprint)?;
         self.live()
     }
     fn require_index_metadata(
@@ -880,12 +902,14 @@ impl Kernel {
         )?
         .binding;
         ensure!(authority.backing() == binding, ScopeReadRefused);
+        let cursor_fingerprint = authority.cursor_fingerprint()?;
         let observation = authority.observation(fingerprint)?;
         let observation_value = serde_json::to_value(&observation)?;
         let mut session = self.clone();
         session.read_scope = Some(Arc::new(SessionScope {
             authority: Arc::new(authority),
             fingerprint,
+            cursor_fingerprint,
             observation,
             observation_value,
             revoked: Arc::new(AtomicBool::new(false)),
@@ -1118,14 +1142,16 @@ impl Kernel {
         }))
     }
     pub(crate) fn scope_bound_cursor_identity(&self, original: &str) -> Result<String> {
-        Ok(match self.scoped_read_fingerprint()? {
-            None => original.to_owned(),
-            Some(scope) => framed_digest(
-                b"airk/scoped-cursor/1",
-                &[original.as_bytes(), scope.as_bytes()],
-            )
-            .to_string(),
-        })
+        let Some(scope) = &self.read_scope else {
+            return Ok(original.to_owned());
+        };
+        scope.live()?;
+        let fingerprint = scope.cursor_fingerprint.unwrap_or(scope.fingerprint);
+        Ok(framed_digest(
+            b"airk/scoped-cursor/1",
+            &[original.as_bytes(), fingerprint.as_bytes()],
+        )
+        .to_string())
     }
 }
 

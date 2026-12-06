@@ -43,10 +43,7 @@ use airk_core::{
     workbench_packet::{
         EvidenceDraft, EvidenceEdit, EvidenceOrigin, TurnRequest, TurnResult, VisibleSkill,
     },
-    workbench_records::{
-        SnapshotStatus,
-        reads::READ_WORK_TOOL,
-    },
+    workbench_records::{SnapshotStatus, reads::READ_WORK_TOOL},
     workbench_scoring::{
         ContextScoring, ContextSelection, Request as ScoringRequest, ScoringUse,
         Status as ScoringStatus,

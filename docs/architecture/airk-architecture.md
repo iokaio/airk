@@ -314,9 +314,9 @@ accepted this. Workspace defaults are a convenience, not an access-control
 boundary. Selecting an existing index does not create one.
 
 The editor's W4 grant binds its live window lease and checked catalog
-selection. Browser Admin checks its A2 grant on each request against the
-request's explicit selection at the current catalog revision and holds it
-through delivery; an issued cursor keeps it and is reauthorized before reuse.
+selection. Browser Admin admits each request's explicit selection at the
+current catalog revision and holds that grant through delivery. Every
+continuation receives a fresh grant under the same admission checks.
 Decisions 20 and 25 removed browser sessions, leases and expiry. Native Admin
 through the editor bridge binds A2 to its own session.
 Lease/session end, replacement, service restart and revocation have explicit

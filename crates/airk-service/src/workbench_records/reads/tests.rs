@@ -85,7 +85,7 @@ fn project_list_cursor_conceals_omitted_keys_and_rechecks_current_revision() -> 
                 scope,
                 WorkAccess::BrowserTitles,
                 request,
-                list::View::Project,
+                list::View::Project { grant_nonce: None },
                 &|| Ok(()),
             )
         })

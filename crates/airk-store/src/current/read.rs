@@ -67,6 +67,8 @@ pub struct CurrentRead {
     pub(super) source_policy: std::sync::OnceLock<super::source_policy::ReadPolicy>,
     pub(super) read_scope: std::sync::OnceLock<Arc<airk_core::scoped_reads::CompiledReadScope>>,
     pub(super) read_scope_fence: std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>>,
+    pub(super) read_scope_cursor_fingerprint:
+        std::sync::OnceLock<airk_core::identity::Sha256Digest>,
     pub(super) read_scope_restricts_paths: std::sync::OnceLock<bool>,
     pub(super) scope_endpoints:
         std::sync::OnceLock<Mutex<std::collections::BTreeMap<String, bool>>>,

@@ -1146,8 +1146,14 @@ enum Upkeep {
 }
 
 fn open(shared: &Shared, service: &dyn Service, instance: Incarnation) -> Option<Window> {
+    // Keep the one-shot CLI marker out of I2's user-selected labels.
+    let label = if shared.label == airk_core::service::ONE_SHOT_SCOPE_WINDOW_LABEL {
+        format!("{} (session)", shared.label)
+    } else {
+        shared.label.clone()
+    };
     let method = ControlMethod::WindowOpen {
-        label: shared.label.clone(),
+        label,
         owner_pid: shared.owner_pid,
     };
     match service.request(method, instance) {
