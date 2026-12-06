@@ -14,6 +14,13 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-pc-windows-msvc"
 LOCK = Path(__file__).with_name("windows-provider-lock.json")
+# SASS for compute 8.6 plus compute_86 PTX, so 8.6 and newer GPUs can run the provider.
+CUDA_ARCHITECTURES = "86-real;86-virtual"
+# Decision 76 static-core patches, applied in order to a private copy of the base source.
+SOURCE_PATCHES = (
+    ROOT / "scripts/cuda-static-runtime/build/ort-windows-loader-proposal-r2.patch",
+    ROOT / "scripts/cuda-static-runtime/build/r8/final-placement.patch",
+)
 
 
 def load_script(name):
@@ -39,7 +46,7 @@ def cmake_command(owner, destination, toolchain, source, backend, cuda, cudnn, f
         argv.extend(("-C", str(Path(__file__).with_name("webgpu-release-cache.cmake"))))
     if backend in ("cuda", "dual"):
         argv[argv.index("-Donnxruntime_USE_CUDA=OFF")] = "-Donnxruntime_USE_CUDA=ON"
-        argv.extend(("-Donnxruntime_BUILD_CUDA_EP_AS_PLUGIN=OFF", "-DCMAKE_CUDA_ARCHITECTURES=86",
+        argv.extend(("-Donnxruntime_BUILD_CUDA_EP_AS_PLUGIN=OFF", "-DCMAKE_CUDA_ARCHITECTURES=" + CUDA_ARCHITECTURES,
                      f"-DCMAKE_CUDA_COMPILER={cuda / 'bin/nvcc.exe'}",
                      f"-Donnxruntime_CUDA_HOME={cuda}", f"-DCUDAToolkit_ROOT={cuda}",
                      f"-Donnxruntime_CUDNN_HOME={cudnn}", f"-DCUDNN_PATH={cudnn}",
@@ -49,6 +56,30 @@ def cmake_command(owner, destination, toolchain, source, backend, cuda, cudnn, f
                      "-Donnxruntime_USE_FP4_QMOE=OFF", "-Donnxruntime_USE_FP8_QMOE=OFF",
                      "-Donnxruntime_USE_FPA_INTB_GEMM=OFF", "-Donnxruntime_USE_CUDA_NHWC_OPS=OFF"))
     return argv
+
+
+def prepare_source(owner, base_source, output):
+    """Copy the authenticated base source and apply the Decision 76 patches once."""
+    import shutil
+    import subprocess
+    source = output / "source"
+    if source.exists():
+        raise ValueError("Patched source already exists; use a fresh output directory.")
+    shutil.copytree(base_source, source, symlinks=False)
+    applied = []
+    for patch in SOURCE_PATCHES:
+        # Stop repository discovery so git apply treats the copy as a plain tree.
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(output)}
+        subprocess.run(["git", "apply", "-p1", str(patch)], cwd=source, env=env, check=True)
+        applied.append({"patch": patch.relative_to(ROOT).as_posix(), "sha256": owner.digest(patch)})
+    patched = {name: owner.digest(source / name) for name in (
+                "onnxruntime/core/platform/windows/env.cc",
+                "onnxruntime/core/providers/cuda/cudnn_loader.cc",
+                "onnxruntime/core/providers/cuda/cufft_loader.cc",
+                "onnxruntime/core/session/onnxruntime_c_api.cc")}
+    if any(digest == owner.digest(base_source / name) for name, digest in patched.items()):
+        raise ValueError("A Decision 76 patch did not change its target file.")
+    return {"base_source": str(base_source), "patches": applied, "patched_files": patched}
 
 
 def verify_pins(owner, input_root, pins):
@@ -61,7 +92,8 @@ def verify_pins(owner, input_root, pins):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backend", choices=("cuda", "webgpu", "dual"))
-    parser.add_argument("stage", choices=("configure", "sample", "sample-cuda-kernel", "sample-cuda-attention", "build"))
+    parser.add_argument("stage", choices=("prepare-source", "configure", "sample", "sample-cuda-kernel",
+                                          "sample-cuda-attention", "build"))
     parser.add_argument("--base-env", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cuda", type=Path)
@@ -88,10 +120,21 @@ def main():
     lock = owner.read_json(LOCK)
     if original["upstream_commit"] != lock["ort_commit"] or original["target"] != TARGET:
         raise ValueError("Static baseline differs from the provider lock")
-    source = Path(child_env["ORT_LIB_LOCATION"]).parent / "source"
+    base_source = Path(child_env["ORT_LIB_LOCATION"]).parent / "source"
     output = owner.plain(args.output)
     if not output.is_dir():
         raise ValueError("Create and audit the output directory with the Windows guard first.")
+    if args.stage == "prepare-source":
+        receipt = prepare_source(owner, base_source, output)
+        receipt["producer_sha256"] = owner.digest(Path(__file__))
+        owner.write_json(output / "source-patches.json", receipt)
+        print(json.dumps(receipt))
+        return 0
+    # CUDA builds use the private patched copy; WebGPU keeps the original base source.
+    patched = output / "source"
+    source = patched if args.backend == "cuda" and patched.is_dir() else base_source
+    if args.backend == "cuda" and source != patched:
+        raise ValueError("Run prepare-source first; CUDA builds need the Decision 76 patched source.")
     for name in ("commands", "logs", "tmp"):
         owner.plain(output / name).mkdir(exist_ok=True)
     child_env.update(TEMP=str(output / "tmp"), TMP=str(output / "tmp"),
@@ -133,7 +176,9 @@ def main():
     started = time.monotonic()
     log = output / "logs" / (stage_label + ".log")
     runner = owner.windows_command(command, original["toolchain"], output, stage_label)
-    result = owner.run_owned(runner, output, log, 3600, child_env)
+    # The two-target CUDA build (SASS plus PTX) needs more than an hour on 8 workers.
+    limit = 7200 if args.stage == "build" and args.backend != "webgpu" else 3600
+    result = owner.run_owned(runner, output, log, limit, child_env)
     receipt = {
         "backend": args.backend,
         "producer_sha256": owner.digest(Path(__file__)), "stage": args.stage, "ort_commit": lock["ort_commit"],
