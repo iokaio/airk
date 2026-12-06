@@ -244,6 +244,8 @@ impl Scope {
         // Explicit selectors request ranked, provenance-bearing rows for singleton windows too.
         let mut arguments = self.selection_arguments.clone();
         arguments.insert("query".into(), Value::String(query.to_owned()));
+        // Match the default `airk search` byte budget, including on continuations.
+        arguments.insert("max_bytes".into(), 8192.into());
         if let Some(cursor) = cursor {
             arguments.insert("cursor".into(), Value::String(cursor));
         }
