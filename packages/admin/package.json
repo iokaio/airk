@@ -1,6 +1,6 @@
 {
   "name": "airk-admin",
-  "version": "1.8.216",
+  "version": "1.8.217",
   "private": true,
   "description": "AIRK admin web shell served by the service at /admin/ (split Phase 5, I3).",
   "license": "Apache-2.0",

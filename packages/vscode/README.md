@@ -40,7 +40,7 @@ through `airk`. When the service is missing, stopped or incompatible, AIRK
 shows that state with **Install AIRK Service**, **Start** or **Check again**;
 **AIRK Explorer** opens management and index setup inside VS Code. **Open Admin Console** in the Explorer header opens the standalone console in your default browser.
 
-**1.8.216 source candidate.** The extension reads Workbench ranking and model status from AIRK Service. The native package includes the offline model, and Search reranking and Screen context selection default on. [Source candidate](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.8.216.md)
+**1.8.217 source candidate.** The extension reads Workbench ranking and model status from AIRK Service. The native package includes the offline model, and Search reranking and Screen context selection default on. [Source candidate](https://github.com/iokaio/airk/blob/main/docs/releases/release-1.8.217.md)
 
 The Bearing source follow-up gives hook case authors shared developer intent recognition and bounded verification of session evidence. [Hook contract](https://github.com/iokaio/airk/blob/main/crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation)
 

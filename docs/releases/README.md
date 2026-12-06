@@ -2,8 +2,9 @@
 
 The upcoming Workbench v2 installer has a portable record transfer limitation. [Workbench v2 installer release notes](workbench-v2-installer.md)
 
-**Current source version: 1.8.216.** Version 1.9.0 is reserved for final delivery after its gates pass.
+**Current source version: 1.8.217.** Version 1.9.0 is reserved for final delivery after its gates pass.
 
+- [1.8.217 Workbench source candidate](release-1.8.217.md) improves setup notices, Help and catalog scope, index setup refusals, and installed build health.
 - [1.8.216 Workbench source candidate](release-1.8.216.md) updates source change recovery, portable removal custody and CLI output.
 - [1.8.215 Workbench source candidate](release-1.8.215.md) fixes portable purge and runtime health evidence.
 - [1.8.214 Workbench source candidate](release-1.8.214.md) bundles the offline gte scorer and adds portable setup.
