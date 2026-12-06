@@ -1,19 +1,19 @@
 # Versioning from local installation to publication
 
-**Current source candidate 1.8.218.** The service and extension share the
-[Workbench candidate version](releases/release-1.8.218.md). Version 1.9.0 is
+**Current source candidate 1.8.219.** The service and extension share the
+[Workbench candidate version](releases/release-1.8.219.md). Version 1.9.0 is
 reserved for final delivery after its applicable gates pass.
 
 Use one numeric `major.minor.patch` version for the Rust workspace, every local
 AIRK crate in `Cargo.lock`, the Admin and VS Code package manifests, and both
 root entries in each package lockfile. Compiled images, runtime metadata,
-native packages and VSIX must match that source version. The 1.8.218
+native packages and VSIX must match that source version. The 1.8.219
 increment has already been applied for this milestone; do not repeat it for the
 same candidate or rewrite an earlier binary, package or receipt to match it.
 A later changed installable candidate needs its own reviewed unused version.
 
 ```console
-python scripts/release-version.py check --expected 1.8.218
+python scripts/release-version.py check --expected 1.8.219
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
