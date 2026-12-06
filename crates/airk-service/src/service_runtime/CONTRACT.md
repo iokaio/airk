@@ -226,6 +226,8 @@ through the actual handoff.
 
 The Workbench scoring owner verifies the built-in gte files at load and reports the model, revision, verification and execution route. Search reranking and Screen context selection each default on. The private settings owner applies changes against the reviewed settings revision. CPU embedding and scoring remain available without CUDA. [Decision 74](../../../../docs/Workbench-v2/decisions.md)
 
+An open full `find_code` read uses the same scoring presentation for CLI and MCP regardless of the usage client label. The scorer retains the original HTTP read lifetime, selection and source-delivery guard. The metadata reports scored positions or the ordinary retrieval reason under the admitted scope.
+
 ## Setup fences are typed (23 November 2026, change-log entry 67)
 
 - `connection_failure_code` maps catalog-control `CatalogAdmissionPending`

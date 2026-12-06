@@ -195,18 +195,18 @@ pub(super) async fn catalog_sources(
 
 /// Answer one open read (M3 `ToolSelection::Open`).
 pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
-    response_for(state, call, Caller::Owner).await
-}
-
-pub(super) async fn response_loopback(state: &Arc<State>, call: OpenCall) -> ControlResponse {
-    response_for(state, call, Caller::Loopback).await
-}
-
-async fn response_for(state: &Arc<State>, call: OpenCall, caller: Caller) -> ControlResponse {
     match tools_call::read_context(&call.tool, None) {
-        Ok(context) => response_for_context(state, call, context, caller).await,
+        Ok(context) => response_with_context(state, call, context).await,
         Err(error) => tools_call::failed(&error),
     }
+}
+
+pub(super) async fn response_loopback(
+    state: &Arc<State>,
+    call: OpenCall,
+    context: airk_mcp::read_attempt::ReadAttemptContext,
+) -> ControlResponse {
+    response_for_context(state, call, context, Caller::Loopback).await
 }
 pub(super) async fn response_with_context(
     state: &Arc<State>,
@@ -386,13 +386,17 @@ async fn response_inner(
             Err(result) => return ControlResponse::ToolResult { result },
         };
     }
+    // An explicit full find-code read has the same presentation through
+    // either open transport, independently of the client's usage label.
+    let score = airk_core::tool_names::operation(&call.tool) == "find_code"
+        || tools_call::human_search_client(call.client);
     let scoring = super::workbench_scoring::presentation::Search::capture(
         selection_ref,
         &index_ids,
         &call.tool,
         &arguments,
         call.mode,
-        tools_call::human_search_client(call.client),
+        score,
         state,
     );
     if scoring.is_some()

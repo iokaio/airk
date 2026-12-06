@@ -49,6 +49,7 @@ fn open_hooks(state: Weak<State>) -> airk_https::http_backend::OpenHooks {
                         mode: airk_core::service::ToolResponseMode::Terse,
                         client: read.client,
                     },
+                    read.context,
                 )
                 .await
             })

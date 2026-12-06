@@ -6,7 +6,10 @@
 //! connect time: every call names its scope, or its workspace, and reads
 //! through the service.
 use airk_core::{service::ControlResponse, usage::ClientFamily};
-use airk_mcp::remote::{RemoteFuture, RemoteTools, Tool, http::AuthenticatedBackendFactory};
+use airk_mcp::{
+    read_attempt::ReadAttemptContext,
+    remote::{RemoteFuture, RemoteTools, Tool, http::AuthenticatedBackendFactory},
+};
 use serde_json::{Map, Value};
 use std::{
     future::Future,
@@ -28,6 +31,7 @@ pub struct OpenRead {
     pub tool: String,
     pub arguments: Map<String, Value>,
     pub client: ClientFamily,
+    pub context: ReadAttemptContext,
 }
 
 /// The service's open-read path.
@@ -119,7 +123,17 @@ impl RemoteTools for OpenBackend {
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = client;
     }
-    fn call(&self, tool: String, mut arguments: Map<String, Value>) -> RemoteFuture<'_> {
+    fn call(&self, tool: String, arguments: Map<String, Value>) -> RemoteFuture<'_> {
+        let context = ReadAttemptContext::for_tool(&tool, Default::default());
+        self.call_with_read_context(tool, arguments, self.query_concurrency(), context)
+    }
+    fn call_with_read_context(
+        &self,
+        tool: String,
+        mut arguments: Map<String, Value>,
+        _limit: usize,
+        context: ReadAttemptContext,
+    ) -> RemoteFuture<'_> {
         Box::pin(async move {
             let (Some(index_names), Some(set_names)) = (
                 selector(&mut arguments, "index_ids"),
@@ -168,6 +182,7 @@ impl RemoteTools for OpenBackend {
                 tool,
                 arguments,
                 client,
+                context,
             })
             .await;
             let mut result = envelope(response);

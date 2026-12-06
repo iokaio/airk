@@ -10694,6 +10694,131 @@ mod surface_closure {
     }
 
     #[tokio::test]
+    async fn full_find_code_preserves_scoring_and_results_through_cli_i3_and_mcp() -> Result<()> {
+        use airk_core::{
+            scoped_reads::{ScopeObservation, SelectionOwnerKind},
+            workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
+        };
+
+        let fixture = Fixture::without_gte_payload(true, true)?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+        let _service = fixture.start().await?;
+        let index = fixture.indexes[2];
+        let project = fixture.projects[2];
+        let project_id = project.to_string();
+        let clock = pipe::clock(&fixture.control).await?;
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let endpoint = mcp.transport.endpoint.clone();
+        let input = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
+
+        let cli = || async {
+            let args = input.to_string();
+            let (code, stdout, stderr) = airkctl_full(
+                &fixture,
+                &[
+                    "tools",
+                    "call",
+                    "airk_find_code",
+                    "--set",
+                    &project_id,
+                    "--args",
+                    &args,
+                ],
+            )
+            .await?;
+            ensure!(code == 0, "{stderr}");
+            Ok::<Value, anyhow::Error>(serde_json::from_str(&stdout)?)
+        };
+        let admin = || async {
+            let response = browser(
+                &fixture,
+                &endpoint,
+                project,
+                "search.call",
+                json!({
+                    "selection":{"namespace":clock.namespace,
+                        "expected_catalog_revision":clock.revision,"index_ids":[index],
+                        "project_ids":[project]},
+                    "method":{"tools_call":{"tool":"airk_find_code","arguments":input,
+                        "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+                }),
+            )
+            .await?;
+            assert_eq!(response["status"], "tool_result", "{response}");
+            Ok::<Value, anyhow::Error>(response["result"].clone())
+        };
+        let mcp_args = json!({"query":"wb_probe","kind":"definition","response_mode":"full",
+            "index_set_ids":[project]});
+        let cli_full = cli().await?;
+        let admin_full = admin().await?;
+        let mcp_full = mcp.call(2, "find_code", mcp_args.clone())?["result"].clone();
+        for (envelope, owner) in [
+            (&cli_full, SelectionOwnerKind::Agent),
+            (&mcp_full, SelectionOwnerKind::Agent),
+            (&admin_full, SelectionOwnerKind::Admin),
+        ] {
+            let payload = body(envelope)?;
+            assert_eq!(payload["outcome"], "found");
+            assert_eq!(payload["results"][0]["path"], "api/probe.rs");
+            assert_eq!(payload["results"][0]["name"], "wb_probe");
+            assert_eq!(payload["results"][0]["kind"], "definition");
+            let scope: ScopeObservation =
+                serde_json::from_value(payload["scope_observation"].clone())?;
+            scope.validate()?;
+            assert_eq!(scope.selection.owner, owner);
+            assert_eq!(scope.selection.catalog_revision, clock.revision);
+            assert_eq!(scope.members.len(), 1);
+            assert_eq!(scope.members[0].index_id, index);
+            if owner == SelectionOwnerKind::Admin {
+                assert_eq!(scope.members[0].memberships.len(), 1);
+                assert_eq!(scope.members[0].memberships[0].project_id, project);
+            } else {
+                assert_eq!(
+                    payload["read_scope"],
+                    json!({"source":"named","index_ids":[index]})
+                );
+            }
+            let scoring = SearchScoring::from_tool_result(envelope);
+            assert!(
+                matches!(&scoring, Some(SearchScoring::Ordinary {
+                    reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+                    scope: binding,
+                }) if binding == &scope.selection),
+                "{scoring:?}"
+            );
+        }
+        assert_eq!(
+            current_envelope_copy(&cli_full, false)?,
+            current_envelope_copy(&mcp_full, false)?
+        );
+
+        set_agent_tool(&fixture.control, SEARCH_KEY, false).await?;
+        let cli_ordinary = cli().await?;
+        let admin_ordinary = admin().await?;
+        let mcp_ordinary = mcp.call(3, "find_code", mcp_args)?["result"].clone();
+        for (full, ordinary, new_grant) in [
+            (&cli_full, &cli_ordinary, false),
+            (&mcp_full, &mcp_ordinary, false),
+            (&admin_full, &admin_ordinary, true),
+        ] {
+            assert!(SearchScoring::from_tool_result(ordinary).is_none());
+            let mut scored_body = current_body_copy(&body(full)?, false)?;
+            let mut ordinary_body = current_body_copy(&body(ordinary)?, false)?;
+            if new_grant {
+                // The I3 bookmark grants each HTTP call a new nonce. Its
+                // fingerprint includes that nonce; keep the scope selection
+                // identity, memberships and all native evidence literal.
+                for payload in [&mut scored_body, &mut ordinary_body] {
+                    let fingerprint = &mut payload["scope_observation"]["fingerprint"];
+                    let _: Sha256Digest = serde_json::from_value(fingerprint.take())?;
+                }
+            }
+            assert_eq!(scored_body, ordinary_body);
+        }
+        fixture.assert_sources_unchanged()
+    }
+
+    #[tokio::test]
     async fn workbench_search_scoring_fallback_keeps_the_browser_project_scope() -> Result<()> {
         use airk_core::{
             scoped_reads::{ScopeObservation, SelectionOwnerKind},
