@@ -7,6 +7,7 @@ use crate::agent_assist::receipt::{CaptureState, Completion, Runner, Termination
 pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
 pub const CASE_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/2";
 pub const MCP_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/3";
+pub const MCP_OUTCOME_TRAIL_SCHEMA: &str = "airk.workbench.trail-event/4";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum TrailVersion {
@@ -16,6 +17,8 @@ enum TrailVersion {
     V2,
     #[serde(rename = "airk.workbench.trail-event/3")]
     V3,
+    #[serde(rename = "airk.workbench.trail-event/4")]
+    V4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -112,15 +115,47 @@ pub struct McpReadWitness {
     pub publications: crate::combined_reads::PublicationVector,
     pub result_sha256: Sha256Digest,
     pub citations: Vec<SourceLocator>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<McpOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum McpOutcome {
+    Completed,
+    Refused { reason: McpRefusal },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpRefusal {
+    Malformed,
+    UnknownTool,
+    ScopeOverride,
+    Revoked,
+    ScopeStale,
+    ReadFailed,
+    ReadRefused,
+    ResultLimit,
 }
 
 impl McpReadWitness {
     pub const MAX_CITATIONS: usize = 64;
 
     fn validate(&self) -> Checked<()> {
+        let refused = matches!(self.outcome, Some(McpOutcome::Refused { .. }));
         require(
-            crate::tool_names::MCP_TOOLS.contains(&self.tool.as_str())
-                && self.publications.validate().is_ok()
+            (if refused {
+                self.citations.is_empty()
+                    && self.tool.len() <= 96
+                    && (self.tool == "<unknown>"
+                        || (!self.tool.is_empty()
+                            && self.tool.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                            })))
+            } else {
+                crate::tool_names::MCP_TOOLS.contains(&self.tool.as_str())
+            }) && self.publications.validate().is_ok()
                 && self.publications.first_unobserved().is_none()
                 && self.citations.len() <= Self::MAX_CITATIONS,
         )?;
@@ -185,6 +220,7 @@ impl Observation {
     fn version(&self) -> TrailVersion {
         match self {
             Self::CaseWitness(_) => TrailVersion::V2,
+            Self::McpRead(read) if read.outcome.is_some() => TrailVersion::V4,
             Self::McpRead(_) => TrailVersion::V3,
             _ => TrailVersion::V1,
         }
@@ -437,7 +473,7 @@ impl TrailEvent {
         let schema = encoded_schema(bytes, MAX_EVENT_BYTES)?;
         if !matches!(
             schema.as_str(),
-            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA
+            TRAIL_SCHEMA | CASE_TRAIL_SCHEMA | MCP_TRAIL_SCHEMA | MCP_OUTCOME_TRAIL_SCHEMA
         ) {
             return Err(FormatRefusal::UnknownVersion);
         }
@@ -449,6 +485,7 @@ impl TrailEvent {
             TrailVersion::V1 => TRAIL_SCHEMA,
             TrailVersion::V2 => CASE_TRAIL_SCHEMA,
             TrailVersion::V3 => MCP_TRAIL_SCHEMA,
+            TrailVersion::V4 => MCP_OUTCOME_TRAIL_SCHEMA,
         }
     }
 

@@ -343,6 +343,53 @@
       ],
       "type": "string"
     },
+    "McpOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "completed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "refused",
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/McpRefusal"
+            }
+          },
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "McpRefusal": {
+      "enum": [
+        "malformed",
+        "unknown_tool",
+        "scope_override",
+        "revoked",
+        "scope_stale",
+        "read_failed",
+        "read_refused",
+        "result_limit"
+      ],
+      "type": "string"
+    },
     "MemberPublication": {
       "additionalProperties": false,
       "properties": {
@@ -606,6 +653,16 @@
             "kind": {
               "const": "mcp_read",
               "type": "string"
+            },
+            "outcome": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/McpOutcome"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "publications": {
               "$ref": "#/$defs/PublicationVector"
@@ -2418,7 +2475,8 @@
       "enum": [
         "airk.workbench.trail-event/1",
         "airk.workbench.trail-event/2",
-        "airk.workbench.trail-event/3"
+        "airk.workbench.trail-event/3",
+        "airk.workbench.trail-event/4"
       ],
       "type": "string"
     },

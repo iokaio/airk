@@ -176,8 +176,26 @@ pub enum TurnEvidenceRequest {
     Prepare {},
     List {},
     Call {
-        tool: String,
-        arguments: serde_json::Map<String, serde_json::Value>,
+        id: Incarnation,
+        input: TurnEvidenceInput,
+        revoked: bool,
+    },
+    Finish {
+        id: Incarnation,
+        revoked: bool,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TurnEvidenceInput {
+    Parameters {
+        // The untagged recording frame buffers values during decoding. A
+        // string preserves the source spelling across that boundary.
+        json: Option<String>,
+    },
+    Malformed {
+        frame_sha256: Sha256Digest,
     },
 }
 

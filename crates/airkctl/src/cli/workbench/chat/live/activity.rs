@@ -234,7 +234,12 @@ impl TurnActivity {
                         .map(|source| source.source_relative_path.as_str())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    if paths.is_empty() {
+                    if matches!(
+                        read.outcome,
+                        Some(airk_core::workbench_records::McpOutcome::Refused { .. })
+                    ) {
+                        format!("AIRK · {} · Refused", read.tool)
+                    } else if paths.is_empty() {
                         format!("AIRK · {}", read.tool)
                     } else {
                         format!("AIRK · {} · {paths}", read.tool)

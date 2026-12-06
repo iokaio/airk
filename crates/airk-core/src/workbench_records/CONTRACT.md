@@ -198,13 +198,21 @@ For an observed writable folder outside the project, the registry writes one ord
 
 ## Workbench MCP read witnesses
 
-Decision 78 adds trail payload airk.workbench.trail-event/3 for a service-witnessed
-MCP read. An MCP row has the existing turn and recording identities. Its
-structured body carries the tool name, argument and result digests, exact
-scope identity, catalog revision, publication vector and scoped citations.
-The service hashes the compact native JSON arguments and full returned result
-with separate versioned digest domains. Raw arguments and result bodies are
-outside the durable witness. The same Activity capture and retention rules
-govern these rows. Existing version 1 and version 2 rows keep their original
-encoding and digest domains. Version 3 is a local trail payload and is outside
-the existing portable transfer format.
+Decision 78 adds local Workbench MCP read witnesses. An MCP row has the
+existing turn and recording identities. Its structured body carries the tool
+name, argument and result digests, scope identity, catalog revision, publication
+vector and scoped citations.
+
+Format airk.workbench.trail-event/4 adds an explicit completed or refused
+outcome. A refused event carries a typed reason and an empty citation list.
+For a recognisable JSON call the argument digest commits to the original
+argument token bytes, before scope inputs are injected. If the frame cannot be
+parsed, the digest instead commits to the original bounded frame in its own
+domain. The result digest commits to either the completed native result or the
+typed refusal. The same invocation can have an additional revoked outcome if
+Stop occurs after native computation but before the host releases the result.
+Raw arguments and result bodies stay outside the durable witness.
+
+Activity capture and retention govern all MCP witnesses. Formats 1, 2 and 3
+retain their bytes and digest semantics. Both MCP formats are local trail
+payloads outside the existing portable transfer format.

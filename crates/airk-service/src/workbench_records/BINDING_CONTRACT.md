@@ -504,9 +504,13 @@ Full-text capture can retain a bounded statement after native secret checks. The
 The same native registration retains the window or project selection and a
 startup publication vector for the private turn MCP route. The service checks
 the connection and complete turn binding. It never re-resolves an open scope.
-Evidence results return only after the format-3 Activity witness commits under
-the retained registration and recording policy. A stopped host invalidates its
-bridge endpoints. A failed or stale registration leaves no usable read route.
+Evidence results return only after the format-4 Activity witness commits under
+the retained registration and recording policy. A staged call exposes no result.
+The host submits a release decision after evaluation and records a revoked
+refusal if revocation crosses the delivery fence. During process drain, the
+original authenticated connection can record audit-only refusals that have no
+citations. A closed endpoint or service generation has no recipient for a call
+and therefore produces no witness.
 The retained trail uses the existing exact-session read and source disclosure.
 A file- or subtree-scoped selection admits located MCP citations by membership
 atom. Before an exact-session read exposes a partial index's trail metadata,

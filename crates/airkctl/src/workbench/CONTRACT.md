@@ -295,9 +295,11 @@ locator carries no W4 lease, service credential or catalog selectors. The
 host attests the native pipe or socket peer against the vendor's live process
 containment before reading and again before returning a result. A permitted
 sub-agent has its own containment proof and uses the parent's service
-registration and publication fence. Stop and owner loss close the relay
-before waiting for the process to drain. The recording registration closes at
-settlement.
+registration and publication fence. Stop fences evidence release before the
+process drains. The still-attested connection can submit audit-only refusals
+during drain. The endpoint and recording registration close at settlement.
+Once the process or service generation has ended, the old locator fails at
+transport. Such attempts return no data and create no trail row.
 
 Claude receives the explicit server in its strict MCP configuration. Codex
 gets a per-process replacement of the MCP server table. Copilot gets an ACP
@@ -308,9 +310,11 @@ apply. The Help SDK uses the same recording admission for its one release
 Help tool. The host changes no user MCP configuration file.
 
 The native service commits a structured MCP witness before returning a tool
-result. The witness records the tool name, domain-separated input and result
-digests, scope identity, catalog revision, pinned publications and admitted
-citation locators. Recorded metadata survives reload. Use the recording ID
+result. The witness records the tool name, typed outcome, domain-separated argument
+and result digests, scope identity, catalog revision, pinned publications
+and admitted citation locators. Unknown tools and malformed requests are
+witnessed as refusals. An in-flight read that crosses the Stop fence before
+release receives a revoked refusal. Recorded metadata survives reload. Use the recording ID
 displayed with the console turn to reopen an exact trail. With a file or
 subtree grant, the exact trail discloses the MCP witnesses committed under
 that same grant and verifies each citation against the granted paths.

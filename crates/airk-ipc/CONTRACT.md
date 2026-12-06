@@ -329,8 +329,9 @@ The existing `workbench-recording` channel accepts `report_host_activity` from t
 Decision 78 adds TurnEvidence on the verified host recording stream. The host
 names the complete registered turn binding. Prepare captures the startup
 publication vector, List returns the native public evidence roster, and Call
-dispatches one member of that roster against the retained selection. The
-service observes the original grant and publications, records the read and
-then responds on the same stream. Dropping the recording connection closes
+stages an attempt, including invalid and unknown requests. Finish applies
+the host's current release fence, commits the typed outcome and returns the
+result on the same stream. Only the authenticated host can submit an audit-only
+revocation. Refused results contain no citations. Dropping the recording connection closes
 its registrations. Vendor MCP bridges never obtain the recording stream or
 window lease.

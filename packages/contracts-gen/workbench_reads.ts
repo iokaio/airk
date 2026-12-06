@@ -90,6 +90,15 @@ export type LeadCoverage = "complete" | "partial" | "unavailable";
 
 export type ListedStatus = "found";
 
+export type McpOutcome = {
+    kind: "completed";
+} | {
+    kind: "refused";
+    reason: McpRefusal;
+};
+
+export type McpRefusal = "malformed" | "unknown_tool" | "scope_override" | "revoked" | "scope_stale" | "read_failed" | "read_refused" | "result_limit";
+
 export type MemberPublication = {
     index_id: IndexId;
     publication?: RevisionEnvelope | null;
@@ -140,6 +149,7 @@ export type Observation = {
     catalog_revision: number;
     citations: Array<SourceLocator>;
     kind: "mcp_read";
+    outcome?: McpOutcome | null;
     publications: PublicationVector;
     result_sha256: Sha256Digest;
     scope_identity: Sha256Digest;
@@ -517,7 +527,7 @@ export type TrailSummary = {
     test_receipt_event_ids: Array<WorkbenchId>;
 };
 
-export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3";
+export type TrailVersion = "airk.workbench.trail-event/1" | "airk.workbench.trail-event/2" | "airk.workbench.trail-event/3" | "airk.workbench.trail-event/4";
 
 export type TurnComparison = {
     asserted_event_ids: Array<WorkbenchId>;

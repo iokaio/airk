@@ -4555,3 +4555,52 @@ Copilot security review covers adapter configuration, process-leaf proof,
 scope and publication binding, revocation, and durable citation disclosure.
 The installed AIRK and normal vendor profiles were outside the test lane.
 A disposable installed section 6A.2 journey remains pending after review.
+
+### 6 December 2026 — Decision 78 security review follow-up
+
+The worker used the existing `prep/turn-scoped-mcp` branch at `b06d6b372`
+with effective process, interactive Explorer and default owner
+TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002.
+Copilot's P1 and P2 receipts are in the install seat's private review.
+The worker did a self-review before the Windows fixture run. Decision 80
+and the installed Grok and Antigravity qualification stayed with their owner.
+
+The coordinator confirmed that the witness covers calls received by the
+service from an attested process. The host stages the attempt, checks
+revocation before release and asks the service to commit the typed outcome.
+An attested attempt during drain can record a refusal without admitting
+a scoped read. An ended leaf or service generation has no recipient for
+a copied locator. It returns no data and no trail row. No replay or durable
+host journal is added.
+
+Malformed, unknown, scope-override and revoked attempts use version-4
+MCP witnesses. The same turn trail reopens older format-3 witnesses.
+The tests use independently computed raw argument digests and a guarded
+stdio child with native pipes. The restart regression replaces the
+fixture recording listener and retains the old host and child lane long
+enough to observe their transport refusal. It does not launch a model or
+restart the installed service.
+
+The receipts are stored under `temp/turn-scoped-mcp`. The C: floor is
+161,061,273,600 bytes. The worker used one Cargo owner for the warm C:
+`target`, three build jobs, incremental compilation and locked offline
+dependencies. The exact-command logs record the observed free bytes,
+reservation and elapsed time for each batch stage. Other seats' disk
+reservations remained with the coordinator. The final service stage recorded
+1,293,431,635,968 bytes free, a 15,032,385,536-byte reservation and a
+10,290,647,040-byte observed net C: draw. The volume stayed above the floor.
+
+| Receipt | Tests and result |
+| --- | --- |
+| `review-final-wire-clippy.log` | Warnings-denied core, IPC, ctl and service Clippy passed in 23.060 s |
+| `review-service-native.log` | 38 passed, 1,081 filtered in 151.480 s |
+| `review-console-adapters.log` | 59 console and adapter cases passed in the initial run. The new guarded route exposed a raw JSON decode failure at the untagged recording frame. |
+| `review-wire-and-adversarial.log` | After preserving the original parameters as UTF-8 in the wire field, all 8 selected route, recording frame, custody and Help cases passed. 399 filtered, 31.063 s. |
+| `review-core-records.log` | 13 retained contract and read cases passed, none filtered, 46.268 s |
+| `review-help-native-final.log` | 17 Help cases passed after moving the transport boundary to the trail topic. 191 filtered, 12.102 s. |
+| `review-help-browser.log` | Browser Help semantic emitter passed, 147 filtered, 101.813 s |
+| `review-projections-and-ui.log` | 15 shared UI cases, Admin and VS Code type checks and repository checks passed |
+
+The corrected wire and retained tests used guarded fixtures with no paid
+model calls. A disposable installed journey and Copilot re-review remain
+separate qualification steps.

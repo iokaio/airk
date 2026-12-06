@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Reads fenced to one recording registration and its startup publications.
-use super::{Code, LiveConnection, NativePeer, Reply, fresh};
+use super::{BoundTurn, Code, LiveConnection, NativePeer, Registry, Reply};
 use crate::{
     service_runtime::{
         State,
@@ -15,17 +15,22 @@ use crate::{
 use airk_core::{
     agent_scope::CatalogListing,
     combined_reads::{PublicationVector, QualifiedOrigin, materialize_ranked_origin},
-    identity::{RevisionToken, framed_digest},
+    identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
     index_catalog::IndexId,
     service::{ToolResponseMode, WindowScopeSelection},
     tool_names::{MCP_TOOLS, catalog_name, operation},
     usage::ClientFamily,
     workbench_admission::WorkbenchPublicationBinding,
-    workbench_records::{LineRange, McpReadWitness, Observation, SourceLocator},
+    workbench_records::{
+        LineRange, McpOutcome, McpReadWitness, McpRefusal, Observation, SourceLocator,
+    },
 };
-use airk_ipc::workbench_recording::{HostActivityBinding, MAX_FRAME_BYTES, TurnEvidenceRequest};
+use airk_ipc::workbench_recording::{
+    HostActivityBinding, MAX_FRAME_BYTES, TurnEvidenceInput, TurnEvidenceRequest,
+};
 use serde_json::{Map, Value, json};
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -39,6 +44,7 @@ pub(super) struct Grant {
     native: SelectionGrant,
     selection: RecordingSelection,
     start: Mutex<Option<WorkbenchPublicationBinding>>,
+    pending: Mutex<Option<(Incarnation, Candidate)>>,
 }
 
 impl Grant {
@@ -51,6 +57,7 @@ impl Grant {
             },
             selection,
             start: Mutex::new(None),
+            pending: Mutex::new(None),
         }
     }
 
@@ -113,65 +120,70 @@ fn same_publications(a: &WorkbenchPublicationBinding, b: &WorkbenchPublicationBi
         && a.publication_vector.members == b.publication_vector.members
 }
 
-impl LiveConnection {
-    pub(super) async fn evidence(
-        &self,
-        peer: &NativePeer,
-        binding: HostActivityBinding,
-        request: TurnEvidenceRequest,
-    ) -> Reply {
-        match tokio::time::timeout(READ_LIMIT, self.read_evidence(peer, binding, request)).await {
-            Ok(Ok(result)) => Reply::TurnEvidence { result },
-            Ok(Err(code)) => code.into(),
-            Err(_) => UNAVAILABLE.into(),
-        }
-    }
+struct Attempt {
+    tool: String,
+    arguments_sha256: Sha256Digest,
+    arguments: Result<Map<String, Value>, McpRefusal>,
+}
 
-    async fn read_evidence(
-        &self,
-        peer: &NativePeer,
-        binding: HostActivityBinding,
-        request: TurnEvidenceRequest,
-    ) -> Result<Value, Code> {
-        let registered = || {
-            if !peer.is_live() || !self.witness.live() {
-                return Err(Code::RecordingPeerUnverified);
+impl Attempt {
+    fn parse(input: TurnEvidenceInput) -> Self {
+        use serde_json::value::RawValue;
+        let json = match input {
+            TurnEvidenceInput::Parameters { json } => json,
+            TurnEvidenceInput::Malformed { frame_sha256 } => {
+                return Self {
+                    tool: "<unknown>".into(),
+                    arguments_sha256: frame_sha256,
+                    arguments: Err(McpRefusal::Malformed),
+                };
             }
-            self.owner
-                .turns
-                .lock()
-                .map_err(|_| UNAVAILABLE)?
-                .get(&binding.session_id)
-                .filter(|turn| turn.admits_activity(self.connection, binding))
-                .cloned()
-                .ok_or(UNAVAILABLE)
         };
-        let turn = registered()?;
-        let grant = &turn.evidence;
-        grant.live()?;
-        let state = self.owner.state.upgrade().ok_or(STALE)?;
-        match request {
-            TurnEvidenceRequest::Prepare {} => {
-                if grant.start.lock().map_err(|_| UNAVAILABLE)?.is_some() {
-                    return Err(UNAVAILABLE);
+        let raw = json.as_deref().unwrap_or("null");
+        let fields = serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(raw);
+        let name = fields
+            .as_ref()
+            .ok()
+            .and_then(|fields| fields.get("name"))
+            .and_then(|name| serde_json::from_str::<String>(name.get()).ok());
+        let tool = name
+            .as_deref()
+            .filter(|name| {
+                !name.is_empty()
+                    && name.len() <= 96
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                    })
+            })
+            .unwrap_or("<unknown>")
+            .to_owned();
+        let args = fields
+            .as_ref()
+            .ok()
+            .and_then(|fields| fields.get("arguments"))
+            .map(|args| args.get());
+        let digest_input = args.unwrap_or(if fields.is_ok() { "{}" } else { raw });
+        let arguments_sha256 = framed_digest(
+            b"airk.workbench.mcp-arguments/1",
+            &[digest_input.as_bytes()],
+        );
+        let arguments = fields
+            .as_ref()
+            .map_err(|_| McpRefusal::Malformed)
+            .and_then(|fields| {
+                if name.is_none()
+                    || fields
+                        .keys()
+                        .any(|key| !matches!(key.as_str(), "name" | "arguments" | "_meta"))
+                {
+                    return Err(McpRefusal::Malformed);
                 }
-                let observed = grant.observe(&state).await?;
-                registered()?;
-                *grant.start.lock().map_err(|_| UNAVAILABLE)? = Some(observed);
-                Ok(Value::Null)
-            }
-            TurnEvidenceRequest::List {} => {
-                grant.baseline()?;
-                Ok(json!({"tools":airk_mcp::open::agent_catalog()}))
-            }
-            TurnEvidenceRequest::Call {
-                tool,
-                mut arguments,
-            } => {
+                let arguments = serde_json::from_str::<Map<String, Value>>(args.unwrap_or("{}"))
+                    .map_err(|_| McpRefusal::Malformed)?;
                 if !MCP_TOOLS.contains(&tool.as_str()) {
-                    return Err(UNAVAILABLE);
+                    return Err(McpRefusal::UnknownTool);
                 }
-                let overrides_scope = arguments.keys().any(|name| {
+                if arguments.keys().any(|name| {
                     matches!(
                         name.as_str(),
                         "project"
@@ -181,148 +193,327 @@ impl LiveConnection {
                             | "workspace"
                             | "_configured_scope"
                     )
-                });
-                let baseline = grant.baseline()?;
-                if !same_publications(&baseline, &grant.observe(&state).await?) {
-                    return Err(STALE);
+                }) {
+                    return Err(McpRefusal::ScopeOverride);
                 }
-                let argument_bytes = serde_json::to_vec(&arguments).map_err(|_| UNAVAILABLE)?;
-                let native = catalog_name(&tool).to_owned();
-                if matches!(
-                    operation(&native),
-                    "find_code" | "related_code" | "read_document"
-                ) {
-                    // The combined native producer preserves the member and originating revision.
-                    if !grant.native.selection.project_ids.is_empty() {
-                        arguments.insert(
-                            "project_ids".into(),
-                            json!(grant.native.selection.project_ids),
-                        );
-                    }
-                    arguments.insert("index_ids".into(), json!(grant.native.selection.index_ids));
-                }
-                if tool == "trail_query"
-                    && arguments
-                        .get("session")
-                        .is_none_or(|session| session.is_null() || session == "current")
-                {
-                    arguments.insert("session".into(), json!(binding.session_id));
-                    arguments.insert("recording_index".into(), json!(turn.recording_index));
-                }
-                let mut result = if overrides_scope {
-                    airk_mcp::unified::failure(
-                        "workbench_turn_scope_override",
-                        "This connection uses the scope approved for the turn.",
-                    )
-                } else {
-                    let context =
-                        tools_call::read_context(&native, None).map_err(|_| UNAVAILABLE)?;
-                    match tools_call::selection_read(
-                        &state,
-                        &grant.native,
-                        native,
-                        arguments,
-                        ToolResponseMode::Full,
-                        ClientFamily::Workbench,
-                        context,
-                        Caller::Loopback,
-                    )
-                    .await
-                    {
-                        Ok(result) => result,
-                        Err(SelectionRead::Refused(code)) => {
-                            airk_mcp::unified::failure(code, "The scoped read was refused.")
-                        }
-                        Err(SelectionRead::Failed(_)) => airk_mcp::unified::failure(
-                            "workbench_turn_evidence_failed",
-                            "The scoped read failed.",
-                        ),
-                    }
-                };
-                let mut result_bytes = serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)?;
-                if result_bytes.len() > RELEASE_LIMIT {
-                    result = airk_mcp::unified::failure(
-                        "workbench_turn_evidence_result_limit",
-                        "The result exceeded the turn connection budget. Ask for a smaller page.",
-                    );
-                    result_bytes = serde_json::to_vec(&result).map_err(|_| UNAVAILABLE)?;
-                }
-                let mut sources = citations(&result)?;
-                let catalog = crate::service_runtime::open_reads::listing(&state, true)
-                    .await
-                    .map_err(|_| STALE)?;
-                if catalog.namespace != grant.native.selection.namespace
-                    || catalog.revision != Some(grant.native.selection.expected_catalog_revision)
-                {
-                    return Err(STALE);
-                }
-                if matches!(
-                    tool.as_str(),
-                    "find_code" | "related_code" | "read_document"
-                ) {
-                    append_native_sources(
-                        &result["structuredContent"],
-                        &catalog,
-                        &baseline.publication_vector,
-                        &mut sources,
-                    )?;
-                }
-                if !same_publications(&baseline, &grant.observe(&state).await?) {
-                    return Err(STALE);
-                }
-                registered()?;
-                let at_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .ok()
-                    .and_then(|duration| u64::try_from(duration.as_millis()).ok())
-                    .ok_or(UNAVAILABLE)?;
-                let publication = baseline
-                    .publication_vector
-                    .members
-                    .iter()
-                    .find(|member| member.index_id == turn.recording_index)
-                    .and_then(|member| member.current())
-                    .map(|revision| revision.token);
-                let witness = McpReadWitness {
-                    tool,
-                    arguments_sha256: framed_digest(
-                        b"airk.workbench.mcp-arguments/1",
-                        &[&argument_bytes],
-                    ),
-                    scope_identity: grant.native.scope_identity,
-                    catalog_revision: grant.native.selection.expected_catalog_revision,
-                    publications: baseline.publication_vector,
-                    result_sha256: framed_digest(b"airk.workbench.mcp-result/1", &[&result_bytes]),
-                    citations: sources,
-                };
-                let id = fresh()
-                    .and_then(|id| Ok(id.try_into()?))
-                    .map_err(|_| UNAVAILABLE)?;
-                let receipt = self
-                    .owner
-                    .registry
-                    .append_mcp_read(
-                        turn.handle,
-                        HostObservation {
-                            id,
-                            at_ms,
-                            publication,
-                            gaps: Vec::new(),
-                            event: Observation::McpRead(Box::new(witness)),
-                            origin: Origin::Host,
-                            execution: None,
-                        },
-                        |source| admits_source(&grant.native.selection, &catalog, source),
-                    )
-                    .map_err(|_| UNAVAILABLE)?;
-                if !matches!(receipt, WriteResult::Accepted(_)) {
+                Ok(arguments)
+            });
+        Self {
+            tool,
+            arguments_sha256,
+            arguments,
+        }
+    }
+}
+
+struct Candidate {
+    tool: String,
+    arguments_sha256: Sha256Digest,
+    result: Value,
+    outcome: McpOutcome,
+    sources: Vec<SourceLocator>,
+}
+
+impl Candidate {
+    fn refuse(&mut self, reason: McpRefusal) {
+        let code = match reason {
+            McpRefusal::Malformed => "workbench_turn_mcp_malformed",
+            McpRefusal::UnknownTool => "workbench_turn_mcp_unknown_tool",
+            McpRefusal::ScopeOverride => "workbench_turn_scope_override",
+            McpRefusal::Revoked => "workbench_turn_mcp_revoked",
+            McpRefusal::ScopeStale => "workbench_turn_mcp_scope_stale",
+            McpRefusal::ReadFailed => "workbench_turn_evidence_failed",
+            McpRefusal::ReadRefused => "workbench_turn_mcp_read_refused",
+            McpRefusal::ResultLimit => "workbench_turn_evidence_result_limit",
+        };
+        self.outcome = McpOutcome::Refused { reason };
+        self.result = airk_mcp::unified::failure(code, "The Workbench AIRK call was refused.");
+        self.sources.clear();
+    }
+}
+
+impl LiveConnection {
+    pub(super) async fn evidence(
+        &self,
+        peer: &NativePeer,
+        binding: HostActivityBinding,
+        request: TurnEvidenceRequest,
+    ) -> Reply {
+        match self.read_evidence(peer, binding, request).await {
+            Ok(result) => Reply::TurnEvidence { result },
+            Err(code) => code.into(),
+        }
+    }
+
+    async fn read_evidence(
+        &self,
+        peer: &NativePeer,
+        binding: HostActivityBinding,
+        request: TurnEvidenceRequest,
+    ) -> Result<Value, Code> {
+        if !peer.is_live() || !self.witness.live() {
+            return Err(Code::RecordingPeerUnverified);
+        }
+        let turn = self
+            .owner
+            .turns
+            .lock()
+            .map_err(|_| UNAVAILABLE)?
+            .get(&binding.session_id)
+            .filter(|turn| turn.admits_activity(self.connection, binding))
+            .cloned()
+            .ok_or(UNAVAILABLE)?;
+        let grant = &turn.evidence;
+        let state = self.owner.state.upgrade().ok_or(STALE)?;
+        match request {
+            TurnEvidenceRequest::Prepare {} => {
+                if grant.start.lock().map_err(|_| UNAVAILABLE)?.is_some() {
                     return Err(UNAVAILABLE);
                 }
+                let observed = tokio::time::timeout(READ_LIMIT, grant.observe(&state))
+                    .await
+                    .map_err(|_| STALE)??;
+                *grant.start.lock().map_err(|_| UNAVAILABLE)? = Some(observed);
+                Ok(Value::Null)
+            }
+            TurnEvidenceRequest::List {} => {
                 grant.live()?;
-                Ok(result)
+                grant.baseline()?;
+                Ok(json!({"tools":airk_mcp::open::agent_catalog()}))
+            }
+            TurnEvidenceRequest::Call { id, input, revoked } => {
+                let baseline = grant.baseline()?;
+                if grant.pending.lock().map_err(|_| UNAVAILABLE)?.is_some() {
+                    return Err(UNAVAILABLE);
+                }
+                let Attempt {
+                    tool,
+                    arguments_sha256,
+                    arguments,
+                } = Attempt::parse(input);
+                let mut candidate = Candidate {
+                    tool,
+                    arguments_sha256,
+                    result: Value::Null,
+                    outcome: McpOutcome::Completed,
+                    sources: Vec::new(),
+                };
+                let evaluated = if revoked {
+                    Err(McpRefusal::Revoked)
+                } else {
+                    match arguments {
+                        Ok(arguments) => tokio::time::timeout(
+                            READ_LIMIT,
+                            evaluate(
+                                &state,
+                                grant,
+                                &turn,
+                                binding,
+                                &baseline,
+                                &candidate.tool,
+                                arguments,
+                            ),
+                        )
+                        .await
+                        .unwrap_or(Err(McpRefusal::ReadFailed)),
+                        Err(refusal) => Err(refusal),
+                    }
+                };
+                match evaluated {
+                    Ok((result, sources)) => {
+                        candidate.result = result;
+                        candidate.sources = sources;
+                    }
+                    Err(refusal) => candidate.refuse(refusal),
+                }
+                *grant.pending.lock().map_err(|_| UNAVAILABLE)? = Some((id, candidate));
+                Ok(Value::Null)
+            }
+            TurnEvidenceRequest::Finish { id, revoked } => {
+                let baseline = grant.baseline()?;
+                let mut candidate = grant
+                    .pending
+                    .lock()
+                    .map_err(|_| UNAVAILABLE)?
+                    .take_if(|(staged, _)| *staged == id)
+                    .ok_or(UNAVAILABLE)?
+                    .1;
+                if revoked {
+                    candidate.refuse(McpRefusal::Revoked);
+                } else if candidate.outcome == McpOutcome::Completed
+                    && !tokio::time::timeout(READ_LIMIT, grant.observe(&state))
+                        .await
+                        .is_ok_and(|observed| {
+                            observed.is_ok_and(|observed| same_publications(&baseline, &observed))
+                        })
+                {
+                    candidate.refuse(McpRefusal::ScopeStale);
+                }
+                if !peer.is_live() || !self.witness.live() {
+                    return Err(Code::RecordingPeerUnverified);
+                }
+                let append = |candidate: &Candidate| {
+                    append_outcome(
+                        &self.owner.registry,
+                        turn.handle,
+                        turn.recording_index,
+                        id,
+                        &baseline,
+                        candidate,
+                    )
+                };
+                let result = append(&candidate);
+                if result.is_err() && candidate.outcome == McpOutcome::Completed {
+                    let reason = if grant.live().is_err() {
+                        McpRefusal::ScopeStale
+                    } else {
+                        McpRefusal::ReadFailed
+                    };
+                    candidate.refuse(reason);
+                    return append(&candidate);
+                }
+                result
             }
         }
     }
+}
+
+async fn evaluate(
+    state: &Arc<State>,
+    grant: &Grant,
+    turn: &BoundTurn,
+    binding: HostActivityBinding,
+    baseline: &WorkbenchPublicationBinding,
+    tool: &str,
+    mut arguments: Map<String, Value>,
+) -> Result<(Value, Vec<SourceLocator>), McpRefusal> {
+    let stale = McpRefusal::ScopeStale;
+    if !same_publications(baseline, &grant.observe(state).await.map_err(|_| stale)?) {
+        return Err(stale);
+    }
+    let native = catalog_name(tool).to_owned();
+    let indexed = matches!(
+        operation(&native),
+        "find_code" | "related_code" | "read_document"
+    );
+    if indexed {
+        if !grant.native.selection.project_ids.is_empty() {
+            arguments.insert(
+                "project_ids".into(),
+                json!(grant.native.selection.project_ids),
+            );
+        }
+        arguments.insert("index_ids".into(), json!(grant.native.selection.index_ids));
+    }
+    if tool == "trail_query"
+        && arguments
+            .get("session")
+            .is_none_or(|session| session.is_null() || session == "current")
+    {
+        arguments.insert("session".into(), json!(binding.session_id));
+        arguments.insert("recording_index".into(), json!(turn.recording_index));
+    }
+    let failure = McpRefusal::ReadFailed;
+    let context = tools_call::read_context(&native, None).map_err(|_| failure)?;
+    let result = tools_call::selection_read(
+        state,
+        &grant.native,
+        native,
+        arguments,
+        ToolResponseMode::Full,
+        ClientFamily::Workbench,
+        context,
+        Caller::Loopback,
+    )
+    .await
+    .map_err(|error| match error {
+        SelectionRead::Refused(_) => McpRefusal::ReadRefused,
+        SelectionRead::Failed(_) => failure,
+    })?;
+    if result["isError"] == true {
+        return Err(McpRefusal::ReadRefused);
+    }
+    if serde_json::to_vec(&result).map_err(|_| failure)?.len() > RELEASE_LIMIT {
+        return Err(McpRefusal::ResultLimit);
+    }
+    let mut sources = citations(&result).map_err(|_| failure)?;
+    if indexed || !sources.is_empty() {
+        let catalog = crate::service_runtime::open_reads::listing(state, true)
+            .await
+            .map_err(|_| stale)?;
+        if catalog.namespace != grant.native.selection.namespace
+            || catalog.revision != Some(grant.native.selection.expected_catalog_revision)
+        {
+            return Err(stale);
+        }
+        if indexed {
+            append_native_sources(
+                &result["structuredContent"],
+                &catalog,
+                &baseline.publication_vector,
+                &mut sources,
+            )
+            .map_err(|_| failure)?;
+        }
+        if !sources
+            .iter()
+            .all(|source| admits_source(&grant.native.selection, &catalog, source))
+        {
+            return Err(McpRefusal::ReadRefused);
+        }
+    }
+    Ok((result, sources))
+}
+
+fn append_outcome(
+    registry: &Registry,
+    handle: crate::workbench_records::binding::TurnHandle,
+    recording_index: IndexId,
+    id: Incarnation,
+    baseline: &WorkbenchPublicationBinding,
+    candidate: &Candidate,
+) -> Result<Value, Code> {
+    let at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+        .ok_or(UNAVAILABLE)?;
+    let publication = baseline
+        .publication_vector
+        .members
+        .iter()
+        .find(|member| member.index_id == recording_index)
+        .and_then(|member| member.current())
+        .map(|revision| revision.token);
+    let result = serde_json::to_vec(&candidate.result).map_err(|_| UNAVAILABLE)?;
+    let witness = McpReadWitness {
+        tool: candidate.tool.clone(),
+        arguments_sha256: candidate.arguments_sha256,
+        scope_identity: baseline.scope.selection.scope_identity,
+        catalog_revision: baseline.scope.selection.catalog_revision,
+        publications: baseline.publication_vector.clone(),
+        result_sha256: framed_digest(b"airk.workbench.mcp-result/1", &[&result]),
+        citations: candidate.sources.clone(),
+        outcome: Some(candidate.outcome),
+    };
+    let receipt = registry
+        .append_mcp_read(
+            handle,
+            HostObservation {
+                id: id.try_into().map_err(|_| UNAVAILABLE)?,
+                at_ms,
+                publication,
+                gaps: Vec::new(),
+                event: Observation::McpRead(Box::new(witness)),
+                origin: Origin::Host,
+                execution: None,
+            },
+        )
+        .map_err(|_| UNAVAILABLE)?;
+    if !matches!(receipt, WriteResult::Accepted(_)) {
+        return Err(UNAVAILABLE);
+    }
+    Ok(candidate.result.clone())
 }
 
 fn admits_source(
@@ -548,7 +739,6 @@ fn push_citation(citations: &mut Vec<SourceLocator>, source: SourceLocator) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use airk_core::identity::{Incarnation, Sha256Digest};
 
     fn binding() -> WorkbenchPublicationBinding {
         let digest = "12".repeat(32);
@@ -565,6 +755,152 @@ mod tests {
                 "observed_to_unix_ms":2,"members":[{"index_id":index,"state":"unpublished"}]}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn retained_refusals_preserve_independently_hashed_scope_escape_and_invalid_arguments()
+    -> anyhow::Result<()> {
+        use crate::workbench_records::{
+            binding::TurnBinding,
+            reads::{Owner, Scope, TrailMember},
+        };
+        use airk_core::{
+            index_catalog::CatalogRevision,
+            service::ProjectRegistration,
+            workbench_records::{Client, reads::TRAIL_QUERY_TOOL},
+        };
+
+        let temp = airk_ipc::test_support::PrivateTempDir::new()?;
+        let control = temp.path().join("control");
+        airk_ipc::endpoint::prepare_root(&control)?;
+        let instance = Incarnation::from_bytes([1; 16]);
+        let mut baseline = binding();
+        baseline.scope.selection.catalog_revision = CatalogRevision::INITIAL;
+        let scope_id = baseline.scope.selection.scope_identity;
+        let index = baseline.publication_vector.members[0].index_id;
+        let id = |n| Incarnation::from_bytes([n; 16]);
+        let registry = Registry::new(instance, &control)?;
+        let selection = RecordingSelection::fixture(instance, scope_id)?;
+        let turn = registry.register(
+            TurnBinding {
+                service_instance: instance,
+                owner: id(2),
+                conversation: id(3).try_into()?,
+                click: id(4).try_into()?,
+                process_owner: id(5),
+                scope: scope_id,
+                index,
+                roots: Default::default(),
+                other_indexes: Default::default(),
+                write_folder_outside_project: false,
+                cwd: temp.path().canonicalize()?,
+                client: Client::Codex,
+                expected_vendor_session: None,
+            },
+            selection.clone(),
+            || true,
+        )?;
+        assert!(
+            selection
+                .gate
+                .revoke_selection(&[selection.reference.grant_nonce])?
+                .is_empty()
+        );
+
+        let cases = [
+            (
+                r#"{"name":"find_code","arguments":{ "workspace" : "other", "query":"private" }}"#,
+                "find_code",
+                McpRefusal::ScopeOverride,
+                "scope_override",
+                "47bedcd51dc11e9df5e49ed5a4262ad966e4bd1ad3c30ac758c508eab0d85b1f",
+            ),
+            (
+                r#"{"name":"find_code","arguments":["bad"]}"#,
+                "find_code",
+                McpRefusal::Malformed,
+                "malformed",
+                "c16d50e3c92eb84fe44ec05fba6fb59d10433cea89dcd1f200888925545e93c3",
+            ),
+            (
+                r#"{"name":"invented_tool","arguments":{ "x": 1 }}"#,
+                "invented_tool",
+                McpRefusal::UnknownTool,
+                "unknown_tool",
+                "f58fa3d97c1631a76653f105086d11b82b2273ce582c2232eff8d6c7c4bf7f81",
+            ),
+        ];
+        for (position, (params, _, expected, _, _)) in cases.iter().enumerate() {
+            let attempt = Attempt::parse(TurnEvidenceInput::Parameters {
+                json: Some((*params).to_owned()),
+            });
+            assert_eq!(attempt.arguments, Err(*expected));
+            let mut candidate = Candidate {
+                tool: attempt.tool,
+                arguments_sha256: attempt.arguments_sha256,
+                result: Value::Null,
+                outcome: McpOutcome::Completed,
+                sources: Vec::new(),
+            };
+            candidate.refuse(attempt.arguments.unwrap_err());
+            let reply = append_outcome(
+                &registry,
+                turn,
+                index,
+                id(30 + position as u8),
+                &baseline,
+                &candidate,
+            )
+            .map_err(|code| anyhow::anyhow!("unexpected recorder refusal: {code:?}"))?;
+            assert_eq!(reply["isError"], true);
+            assert!(!reply.to_string().contains("\"private\""));
+        }
+
+        let owner = Owner::new()?;
+        let context = tools_call::read_context(TRAIL_QUERY_TOOL, None)?;
+        let scope = Scope {
+            instance,
+            identity: scope_id,
+            index,
+            roots: Default::default(),
+            trail_members: BTreeMap::from([(
+                index,
+                TrailMember {
+                    backing: ProjectRegistration::new(
+                        "fixture".into(),
+                        "data".into(),
+                        "main".into(),
+                    )?,
+                    roots: Vec::new(),
+                    whole_roots: Default::default(),
+                    paths: Some(Vec::new()),
+                },
+            )]),
+            exact_mcp_session: true,
+            current: None,
+            list_project: None,
+        };
+        let reopened = owner.read(
+            &control,
+            &scope,
+            Caller::Owner,
+            TRAIL_QUERY_TOOL,
+            Map::from_iter([("session".into(), json!(turn.session()))]),
+            &context,
+        )?;
+        let rows = reopened["result"]["events"].as_array().unwrap();
+        assert_eq!(rows.len(), cases.len());
+        for (row, (_, tool, _, reason, digest)) in rows.iter().zip(cases) {
+            assert_eq!(row["row"]["schema"], "airk.workbench.trail-event/4");
+            let event = &row["row"]["event"];
+            assert_eq!(event["tool"], tool);
+            assert_eq!(event["arguments_sha256"], digest);
+            assert_eq!(event["scope_identity"], json!(scope_id));
+            assert_eq!(event["catalog_revision"], json!(CatalogRevision::INITIAL));
+            assert_eq!(event["outcome"], json!({"kind":"refused","reason":reason}));
+            assert_eq!(event["citations"], json!([]));
+        }
+        Ok(())
     }
 
     #[test]

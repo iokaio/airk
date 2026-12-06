@@ -384,22 +384,34 @@ impl Registry {
         &self,
         handle: TurnHandle,
         observation: HostObservation,
-        allows_source: impl Fn(&airk_core::workbench_records::SourceLocator) -> bool,
     ) -> Result<WriteResult<TrailReceipt>> {
-        let mut turns = self.turns()?;
-        let turn = live_turn(&mut turns, handle)?;
+        use airk_core::workbench_records::{McpOutcome, McpRefusal};
+        let turns = self.turns()?;
+        let turn = turns
+            .get(&(handle.owner, handle.conversation, handle.click))
+            .filter(|turn| !turn.closed && turn.session == handle.session)
+            .context("Workbench MCP recording binding expired")?;
         let Observation::McpRead(read) = &observation.event else {
             bail!("expected a turn MCP read witness");
         };
+        let refused = matches!(read.outcome, Some(McpOutcome::Refused { .. }));
         ensure!(
             read.scope_identity == turn.binding.scope
                 && read.catalog_revision == turn.selection.reference.catalog_revision
                 && matches!(observation.origin, Origin::Host)
                 && observation.execution.is_none()
-                && read.citations.iter().all(&allows_source),
-            "MCP read witnessed outside its live grant"
+                && (!refused || read.citations.is_empty()),
+            "MCP read witnessed outside its registered grant"
         );
         let id = observation.id;
+        let domain: &[u8] = if read.outcome
+            == Some(McpOutcome::Refused {
+                reason: McpRefusal::Revoked,
+            }) {
+            b"mcp-revoked"
+        } else {
+            b"mcp-outcome"
+        };
         let draft = draft(
             turn,
             Witness {
@@ -412,19 +424,21 @@ impl Registry {
             observation.publication,
             observation.gaps,
             observation.event,
-            correlate(turn.session, b"host", Incarnation::from(id).as_bytes())?,
+            correlate(turn.session, domain, Incarnation::from(id).as_bytes())?,
         );
-        append_checked(
-            &self.repo,
-            turn,
+        if !refused {
+            // Only the service evaluator can supply this candidate and its admitted citations.
+            return append_checked(&self.repo, turn, |_| draft, |_| Ok(()));
+        }
+        if !turn.recording_on_at_admission {
+            return Ok(WriteResult::RecordingOff);
+        }
+        // The private host stream still owns the retained turn. A refusal
+        // writes audit metadata and never borrows a revoked read grant.
+        self.repo.append_at_capture(
+            &RecordScope::new(turn.binding.index, []),
             |_| draft,
-            |source| {
-                ensure!(
-                    allows_source(source),
-                    "MCP citation outside the admitted paths"
-                );
-                Ok(())
-            },
+            |_| bail!("MCP refusal cannot disclose a citation"),
         )
     }
 

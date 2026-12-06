@@ -290,20 +290,15 @@ fn read_recorded_topic(
     relay: crate::workbench::recording::EvidenceRelay,
     topic: &str,
 ) -> Option<Value> {
-    use airk_ipc::workbench_recording::TurnEvidenceRequest;
-    let runtime = crate::workbench::children::pipe::runtime().ok()?;
-    runtime.block_on(async {
-        relay
-            .call(TurnEvidenceRequest::Call {
-                tool: TOOL.to_owned(),
-                arguments: serde_json::Map::from_iter([(
-                    "topic".into(),
-                    Value::String(topic.into()),
-                )]),
-            })
-            .await
-            .ok()
+    use airk_ipc::workbench_recording::TurnEvidenceInput;
+    let params = serde_json::json!({
+        "name": TOOL, "arguments": {"topic": topic}
     })
+    .to_string();
+    let runtime = crate::workbench::children::pipe::runtime().ok()?;
+    runtime
+        .block_on(relay.call(TurnEvidenceInput::Parameters { json: Some(params) }))
+        .ok()
 }
 
 fn read_topic(root: PathBuf, topic: String) -> Option<Value> {

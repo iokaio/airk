@@ -979,6 +979,10 @@ Select the admitted session and time or sequence bounds. Read each event's witne
 
 The row shows its witness and gaps, or the reader explains a missing session, unavailable coverage or disabled recording. Reopen the exact revision when a source locator is present.
 
+### Review calls to AIRK tools
+
+Use the turn's recording ID to reopen its trail after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Calls that fail at transport after the process or service ends return no data and leave no trail entry.
+
 ## workbench-read-record
 title: What can read_work return when I reopen a saved record?
 words: read_work, titles only, record disclosure, full text, local access, citation trace, expired record
@@ -1382,7 +1386,7 @@ The selected version and verified capability or refusal are visible.
 
 Workbench configures a private connection for Claude Code, Codex and Copilot when they start a project turn. Claude Code uses strict per-launch MCP configuration. Codex uses a per-process server override. Copilot uses the ACP session's stdio server list and launch-time tool allowlist. Grok and Antigravity use the same ACP stdio server list when their Workbench route can start. The client list reports their current availability. Standalone Help chat exposes release Help only.
 
-The connection serves the scope and revisions approved at Send. If the scope or a publication changes, review a new turn to read the new snapshot. The trail records the AIRK tool, argument and result digests, admitted scope, indexed revisions and citations. Reopen the recording ID shown for the turn to inspect those calls after a reload.
+The connection uses the scope and revisions approved at Send. Review a new turn if they change. The Workbench trail records the tool and its outcome.
 
 ### Manage AIRK skills for an agent
 
@@ -1510,7 +1514,7 @@ words: mcp, discover the active Workbench MCP catalog
 
 Use tools/list to see find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its current schema. Project reads need an admitted scope. Guide search is release-only.
 
-The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records accepted calls before delivering results. When Activity recording is off or the write fails, the call is refused.
+The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records calls it receives from the attested turn, including refusals, before returning the tool result. When Activity recording is off or the write fails, the call is refused.
 
 ## workbench-case-witness
 title: How do I verify and accept a Manuscript DOCX case?

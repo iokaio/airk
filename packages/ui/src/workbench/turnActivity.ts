@@ -60,7 +60,8 @@ function describe(row:TrailEvent):string {
     case 'agent_statement':return 'Agent statement recorded';
     case 'mcp_read': {
       const files = event.citations.map(source => source.source_relative_path);
-      return 'AIRK · ' + event.tool + (files.length ? ' · ' + files.join(', ') : '');
+      const outcome = event.outcome?.kind === 'refused' ? ' · Refused' : '';
+      return 'AIRK · ' + event.tool + outcome + (files.length ? ' · ' + files.join(', ') : '');
     }
     case 'output_assertion':return 'Output check '+event.outcome+' · '+event.output.source_relative_path;
     case 'test_receipt':return event.runner+' · '+(event.counts?event.counts.passed+' passed, '+event.counts.failed+' failed, '+event.counts.ignored+' ignored':event.completion);

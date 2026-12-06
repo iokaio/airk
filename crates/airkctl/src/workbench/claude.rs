@@ -541,7 +541,7 @@ pub(super) struct Link {
     rx: Receiver<Event>,
     import_wait: std::sync::Arc<AtomicBool>,
     diagnostics_closed: std::sync::Arc<AtomicBool>,
-    evidence_endpoint: Option<super::children::pipe::ToolEndpoint>,
+    evidence_endpoint: Option<super::evidence_mcp::Endpoint>,
     acp_evidence: Option<Value>,
 }
 
@@ -591,7 +591,7 @@ impl Link {
         let evidence_endpoint = if let Some(relay) = evidence {
             let endpoint = super::evidence_mcp::bind(job.clone(), relay)?;
             let config =
-                super::evidence_mcp::Configuration::for_endpoint(endpoint.locator.clone())?;
+                super::evidence_mcp::Configuration::for_endpoint(endpoint.locator().to_owned())?;
             acp_evidence = attach_evidence(launch, &mut args, config)?;
             Some(endpoint)
         } else {
@@ -734,7 +734,9 @@ impl Link {
     }
 
     pub fn revoke_evidence(&mut self) {
-        self.evidence_endpoint.take();
+        if let Some(endpoint) = &self.evidence_endpoint {
+            endpoint.revoke();
+        }
     }
 
     pub fn drain(&mut self) -> bool {

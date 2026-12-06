@@ -13,7 +13,7 @@ use airk_core::{
 };
 use airk_ipc::workbench_recording::{
     self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
-    TurnEvidenceRequest, Witness,
+    TurnEvidenceInput, TurnEvidenceRequest, Witness,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -21,7 +21,11 @@ use serde_json::value::RawValue;
 use std::os::windows::io::AsHandle;
 use std::{
     collections::BTreeMap,
-    sync::{Weak, mpsc as sync},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc as sync,
+    },
     time::Duration,
 };
 use tokio::sync::mpsc;
@@ -37,31 +41,86 @@ type JobWitness = (Incarnation, Option<Weak<ChildJob>>);
 pub(super) struct Recorder(mpsc::Sender<Command>);
 
 #[derive(Clone)]
+struct EvidenceLife {
+    turn: Arc<AtomicBool>,
+    leaf: Option<Arc<AtomicBool>>,
+}
+
+impl EvidenceLife {
+    fn revoked(&self) -> bool {
+        !self.turn.load(Ordering::Acquire)
+            || self
+                .leaf
+                .as_ref()
+                .is_some_and(|leaf| !leaf.load(Ordering::Acquire))
+    }
+}
+
+enum EvidenceRequest {
+    Prepare,
+    List,
+    Call {
+        id: Incarnation,
+        input: TurnEvidenceInput,
+    },
+}
+
+#[derive(Clone)]
 pub(super) struct EvidenceRelay {
     sender: mpsc::Sender<Command>,
     binding: wire::HostActivityBinding,
-    active: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    life: EvidenceLife,
 }
 
 impl EvidenceRelay {
-    pub async fn call(&self, request: TurnEvidenceRequest) -> Result<serde_json::Value, Code> {
-        if !self.active.load(std::sync::atomic::Ordering::Acquire) {
+    async fn request(&self, request: EvidenceRequest) -> Result<serde_json::Value, Code> {
+        if self.life.revoked() && !matches!(request, EvidenceRequest::Call { .. }) {
             return Err(Code::RecordingScopeStale);
         }
         let (answer, response) = tokio::sync::oneshot::channel();
         self.sender
-            .try_send(Command::Evidence(self.binding, request, answer))
+            .try_send(Command::Evidence(
+                self.binding,
+                self.life.clone(),
+                request,
+                answer,
+            ))
             .map_err(|_| Code::RecordingCapacity)?;
-        let result = response.await.map_err(|_| Code::RecordingPeerUnverified)?;
-        if !self.active.load(std::sync::atomic::Ordering::Acquire) {
-            return Err(Code::RecordingScopeStale);
+        response.await.map_err(|_| Code::RecordingPeerUnverified)?
+    }
+
+    pub async fn tools(&self) -> Result<serde_json::Value, Code> {
+        self.request(EvidenceRequest::List).await
+    }
+
+    pub async fn call(&self, input: TurnEvidenceInput) -> Result<serde_json::Value, Code> {
+        let id = new_id().map_err(|_| Code::RecordingCapacity)?;
+        let result = self
+            .request(EvidenceRequest::Call {
+                id,
+                input: input.clone(),
+            })
+            .await?;
+        if result["isError"] != true && self.life.revoked() {
+            // The leaf owns the last release check before returning a result
+            // to its native pipe. Use the same observation for a late refusal.
+            return self.request(EvidenceRequest::Call { id, input }).await;
         }
-        result
+        Ok(result)
+    }
+
+    pub fn leaf(&self) -> Self {
+        let mut relay = self.clone();
+        relay.life.leaf = Some(Arc::new(AtomicBool::new(true)));
+        relay
     }
 
     pub fn revoke(&self) {
-        self.active
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.life
+            .leaf
+            .as_ref()
+            .unwrap_or(&self.life.turn)
+            .store(false, Ordering::Release);
     }
 
     pub fn prepare(&self) -> bool {
@@ -69,7 +128,7 @@ impl EvidenceRelay {
             runtime.block_on(async {
                 tokio::time::timeout(
                     Duration::from_millis(2200),
-                    self.call(TurnEvidenceRequest::Prepare {}),
+                    self.request(EvidenceRequest::Prepare),
                 )
                 .await
                 .is_ok_and(|result| result.is_ok())
@@ -166,7 +225,8 @@ enum Command {
     Close(RecordingTarget),
     Evidence(
         wire::HostActivityBinding,
-        TurnEvidenceRequest,
+        EvidenceLife,
+        EvidenceRequest,
         tokio::sync::oneshot::Sender<Result<serde_json::Value, Code>>,
     ),
     Activity(
@@ -395,7 +455,10 @@ impl Recorder {
     pub fn evidence(&self, turn: &RecordedTurn, receipt: &Receipt) -> Option<EvidenceRelay> {
         Some(EvidenceRelay {
             sender: self.0.clone(),
-            active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            life: EvidenceLife {
+                turn: Arc::new(AtomicBool::new(true)),
+                leaf: None,
+            },
             binding: wire::HostActivityBinding {
                 conversation_id: receipt.conversation_id.try_into().ok()?,
                 click_id: receipt.click_id.try_into().ok()?,
@@ -775,6 +838,99 @@ impl State {
         false
     }
 
+    async fn evidence_exchange(
+        &mut self,
+        channel: &mut Channel,
+        binding: wire::HostActivityBinding,
+        request: TurnEvidenceRequest,
+    ) -> anyhow::Result<Result<serde_json::Value, Code>> {
+        let id = new_id().map_err(anyhow::Error::msg)?;
+        Ok(
+            match channel
+                .exchange_with_witness(
+                    id,
+                    Request::TurnEvidence { binding, request },
+                    Witness::default(),
+                    Duration::from_secs(14),
+                    |request, witness| Ok(self.reply(request, witness)),
+                )
+                .await?
+            {
+                Reply::TurnEvidence { result } => Ok(result),
+                Reply::Refused { code, .. } => Err(code),
+                _ => Err(Code::RecordingBindingMismatch),
+            },
+        )
+    }
+
+    async fn evidence(
+        &mut self,
+        channel: &mut Channel,
+        binding: wire::HostActivityBinding,
+        life: &EvidenceLife,
+        request: EvidenceRequest,
+    ) -> anyhow::Result<Result<serde_json::Value, Code>> {
+        let (id, input) = match request {
+            EvidenceRequest::Prepare | EvidenceRequest::List => {
+                let request = match request {
+                    EvidenceRequest::Prepare => TurnEvidenceRequest::Prepare {},
+                    _ => TurnEvidenceRequest::List {},
+                };
+                return self.evidence_exchange(channel, binding, request).await;
+            }
+            EvidenceRequest::Call { id, input } => (id, input),
+        };
+        let mut revoked = life.revoked();
+        let staged = self
+            .evidence_exchange(
+                channel,
+                binding,
+                TurnEvidenceRequest::Call {
+                    id,
+                    input: input.clone(),
+                    revoked,
+                },
+            )
+            .await?;
+        if staged.is_err() {
+            return Ok(staged);
+        }
+        revoked |= life.revoked();
+        let result = self
+            .evidence_exchange(
+                channel,
+                binding,
+                TurnEvidenceRequest::Finish { id, revoked },
+            )
+            .await?;
+        if !revoked && life.revoked() {
+            // The service may already have committed canonical completion.
+            // Record the crossed delivery fence under the same observation.
+            let staged = self
+                .evidence_exchange(
+                    channel,
+                    binding,
+                    TurnEvidenceRequest::Call {
+                        id,
+                        input,
+                        revoked: true,
+                    },
+                )
+                .await?;
+            if staged.is_err() {
+                return Ok(staged);
+            }
+            return self
+                .evidence_exchange(
+                    channel,
+                    binding,
+                    TurnEvidenceRequest::Finish { id, revoked: true },
+                )
+                .await;
+        }
+        Ok(result)
+    }
+
     async fn command(&mut self, channel: &mut Channel, command: Command) -> anyhow::Result<()> {
         match command {
             Command::Stage(claim, reply) => {
@@ -816,25 +972,9 @@ impl State {
                     self.close_registration(channel, session_id).await?;
                 }
             }
-            Command::Evidence(binding, request, answer) => {
-                if !answer.is_closed() {
-                    let id = new_id().map_err(anyhow::Error::msg)?;
-                    let observed = channel
-                        .exchange_with_witness(
-                            id,
-                            Request::TurnEvidence { binding, request },
-                            Witness::default(),
-                            Duration::from_secs(14),
-                            |request, witness| Ok(self.reply(request, witness)),
-                        )
-                        .await;
-                    let result = match observed? {
-                        Reply::TurnEvidence { result } => Ok(result),
-                        Reply::Refused { code, .. } => Err(code),
-                        _ => Err(Code::RecordingBindingMismatch),
-                    };
-                    let _ = answer.send(result);
-                }
+            Command::Evidence(binding, life, request, answer) => {
+                let result = self.evidence(channel, binding, &life, request).await?;
+                let _ = answer.send(result);
             }
             Command::Job(target, job) => self.bind_job(target, job),
             Command::Vendor(target, client, vendor_session_id, vendor_turn_id) => {
@@ -981,6 +1121,318 @@ mod tests {
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
+
+    // The guarded libtest child speaks the same stdio and attested pipe
+    // protocol as the vendor helper. Expected output belongs to the parent.
+    #[test]
+    #[ignore = "run inside the exact test process leaf"]
+    fn evidence_stdio_fixture() -> anyhow::Result<()> {
+        use std::io::Write;
+        let mut output = Vec::new();
+        let locator = std::env::var("AIREVIDENCE_FIXTURE_LOCATOR")?;
+        let request = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"one\"}}}\n";
+        assert_eq!(
+            super::super::evidence_mcp::serve_on(&locator, &mut request.as_slice(), &mut output),
+            0
+        );
+        std::io::stdout().write_all(b"\nevidence-fixture ")?;
+        std::io::stdout().write_all(&output)?;
+        Ok(())
+    }
+
+    async fn call_from_leaf(
+        job: Arc<ChildJob>,
+        locator: String,
+    ) -> anyhow::Result<serde_json::Value> {
+        use std::time::Instant;
+        tokio::task::spawn_blocking(move || {
+            let args = [
+                "--ignored",
+                "--exact",
+                "workbench::recording::tests::evidence_stdio_fixture",
+                "--nocapture",
+            ]
+            .map(str::to_owned);
+            let cwd = std::env::temp_dir().canonicalize()?;
+            let mut child = job.spawn_guarded_command(
+                &std::env::current_exe()?,
+                &args,
+                &cwd,
+                &BTreeMap::from([("AIREVIDENCE_FIXTURE_LOCATOR".into(), locator)]),
+            )?;
+            assert!(child.assigned_to(&job)?);
+            let deadline = Instant::now() + Duration::from_secs(7);
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    assert!(status.success(), "{status}");
+                    break;
+                }
+                anyhow::ensure!(
+                    Instant::now() < deadline,
+                    "stdio fixture exceeded its deadline"
+                );
+                std::thread::yield_now();
+            }
+            let mut output = String::new();
+            child
+                .stdout
+                .take()
+                .expect("fixture stdout")
+                .read_to_string(&mut output)?;
+            let reply = output
+                .lines()
+                .find_map(|line| line.strip_prefix("evidence-fixture "))
+                .expect("fixture response");
+            Ok(serde_json::from_str(reply)?)
+        })
+        .await?
+    }
+
+    fn fixture_relay(mut channel: Channel, byte: u8) -> EvidenceRelay {
+        let (sender, mut inbox) = mpsc::channel(4);
+        let id = |n| Incarnation::from_bytes([n; 16]);
+        let binding = wire::HostActivityBinding {
+            conversation_id: id(1).try_into().unwrap(),
+            click_id: id(byte).try_into().unwrap(),
+            session_id: id(byte + 1).try_into().unwrap(),
+            process_owner_id: id(byte + 2),
+        };
+        tokio::spawn(async move {
+            let mut state = State {
+                notices: BTreeMap::new(),
+                jobs: BTreeMap::new(),
+            };
+            while let Some(command) = inbox.recv().await {
+                if state.command(&mut channel, command).await.is_err() {
+                    break;
+                }
+            }
+        });
+        EvidenceRelay {
+            sender,
+            binding,
+            life: EvidenceLife {
+                turn: Arc::new(AtomicBool::new(true)),
+                leaf: None,
+            },
+        }
+    }
+
+    async fn fixture_request(server: &mut Channel) -> anyhow::Result<wire::RequestFrame> {
+        let Some(Frame::Request(request)) =
+            tokio::time::timeout(Duration::from_secs(5), server.next()).await??
+        else {
+            anyhow::bail!("missing native recording request");
+        };
+        Ok(*request)
+    }
+
+    async fn respond_to_call(
+        server: &mut Channel,
+        binding: wire::HostActivityBinding,
+        revoke_during_read: Option<&EvidenceRelay>,
+        revoked_at_arrival: bool,
+        result: serde_json::Value,
+    ) -> anyhow::Result<()> {
+        let stage = fixture_request(server).await?;
+        let Request::TurnEvidence {
+            binding: found,
+            request: TurnEvidenceRequest::Call { id, input, revoked },
+        } = stage.request
+        else {
+            anyhow::bail!("expected a staged evidence call");
+        };
+        assert_eq!(found, binding);
+        assert_eq!(revoked, revoked_at_arrival);
+        let TurnEvidenceInput::Parameters { json: Some(raw) } = input else {
+            anyhow::bail!("expected public tool parameters");
+        };
+        assert_eq!(raw, r#"{"name":"find_code","arguments":{"query":"one"}}"#);
+        if let Some(relay) = revoke_during_read {
+            relay.revoke();
+        }
+        server
+            .write(&ReplyFrame::new(
+                stage.id,
+                Reply::TurnEvidence {
+                    result: serde_json::Value::Null,
+                },
+            ))
+            .await?;
+        let finish = fixture_request(server).await?;
+        let Request::TurnEvidence {
+            binding: found,
+            request:
+                TurnEvidenceRequest::Finish {
+                    id: finished,
+                    revoked,
+                },
+        } = finish.request
+        else {
+            anyhow::bail!("expected the final release decision");
+        };
+        assert_eq!(found, binding);
+        assert_eq!(finished, id);
+        assert_eq!(revoked, revoked_at_arrival || revoke_during_read.is_some());
+        server
+            .write(&ReplyFrame::new(finish.id, Reply::TurnEvidence { result }))
+            .await
+    }
+
+    #[test]
+    fn evidence_relay_refuses_revocation_after_native_result_before_delivery() -> anyhow::Result<()>
+    {
+        use serde_json::json;
+        super::super::children::pipe::runtime()?.block_on(async {
+            let (sender, mut inbox) = mpsc::channel(2);
+            let event = Incarnation::from_bytes([21; 16]);
+            let relay = EvidenceRelay {
+                sender,
+                binding: wire::HostActivityBinding {
+                    conversation_id: event.try_into()?,
+                    click_id: event.try_into()?,
+                    session_id: event.try_into()?,
+                    process_owner_id: event,
+                },
+                life: EvidenceLife {
+                    turn: Arc::new(AtomicBool::new(true)),
+                    leaf: None,
+                },
+            };
+            let input = TurnEvidenceInput::Parameters {
+                json: Some(json!({"name":"airk_help"}).to_string()),
+            };
+            let rejected =
+                json!({"isError":true,"structuredContent":{"error":{"code":"fixture_revoked"}}});
+            let service = async {
+                let Some(Command::Evidence(_, life, EvidenceRequest::Call { id, .. }, reply)) =
+                    inbox.recv().await
+                else {
+                    anyhow::bail!("expected first evidence call");
+                };
+                assert!(!life.revoked());
+                assert!(
+                    reply
+                        .send(Ok(
+                            json!({"isError":false,"structuredContent":{"result":"held result"}})
+                        ))
+                        .is_ok()
+                );
+                // No await between committing the reply and fencing delivery.
+                relay.revoke();
+                let Some(Command::Evidence(
+                    _,
+                    life,
+                    EvidenceRequest::Call { id: refusal, .. },
+                    reply,
+                )) = inbox.recv().await
+                else {
+                    anyhow::bail!("expected an audit-only refusal");
+                };
+                assert_eq!(refusal, id);
+                assert!(life.revoked());
+                assert!(reply.send(Ok(rejected.clone())).is_ok());
+                Ok(())
+            };
+            let (replied, served) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(relay.call(input), service)
+            })
+            .await?;
+            served?;
+            assert_eq!(replied, Ok(rejected));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn evidence_stdio_refuses_crossed_locator_stop_end_and_service_restart() -> anyhow::Result<()> {
+        use airk_ipc::endpoint::{Listener, connect};
+        use serde_json::json;
+        let runtime = super::super::children::pipe::runtime()?;
+        runtime.block_on(async {
+            let address = format!(r"\\.\pipe\airk-1.4-wb-evidence-test-{}", new_id().map_err(anyhow::Error::msg)?);
+            let mut listener = Listener::bind(&address)?;
+            let (client, service) = tokio::try_join!(connect(&address), listener.accept())?;
+            let mut server = Channel::new(service);
+            let relay = fixture_relay(Channel::new(client), 6);
+            let job = Arc::new(ChildJob::unassigned()?);
+            let endpoint = super::super::evidence_mcp::bind(job.clone(), relay.clone())?;
+            let locator = endpoint.locator().to_owned();
+            let other_job = Arc::new(ChildJob::unassigned()?);
+
+            let allowed = json!({"isError":false,"structuredContent":{"result":"owned read"}});
+            let (reply, served) = tokio::join!(
+                call_from_leaf(job.clone(), locator.clone()),
+                respond_to_call(&mut server, relay.binding, None, false, allowed.clone()),
+            );
+            served?;
+            assert_eq!(reply?["result"], allowed);
+
+            let (client, service) = tokio::try_join!(connect(&address), listener.accept())?;
+            let restart_relay = fixture_relay(Channel::new(client), 11);
+            let mut restart_server = Channel::new(service);
+            let restart_endpoint = super::super::evidence_mcp::bind(other_job.clone(), restart_relay.clone())?;
+            let restart_locator = restart_endpoint.locator().to_owned();
+            assert_ne!(restart_locator, locator);
+            let (reply, served) = tokio::join!(
+                call_from_leaf(other_job.clone(), restart_locator.clone()),
+                respond_to_call(&mut restart_server, restart_relay.binding, None, false, allowed.clone()),
+            );
+            served?;
+            assert_eq!(reply?["result"], allowed);
+
+            let crossed = call_from_leaf(other_job.clone(), locator.clone()).await?;
+            assert_eq!(crossed["result"]["isError"], true);
+            assert!(crossed["result"].get("structuredContent").is_none());
+
+            let revoked = json!({"isError":true,"structuredContent":{"error":{"code":"workbench_turn_mcp_revoked"}}});
+            let (reply, served) = tokio::join!(
+                call_from_leaf(job.clone(), locator.clone()),
+                respond_to_call(&mut server, relay.binding, Some(&relay), false, revoked.clone()),
+            );
+            served?;
+            assert_eq!(reply?["result"], revoked);
+            let (reply, served) = tokio::join!(
+                call_from_leaf(job.clone(), locator.clone()),
+                respond_to_call(&mut server, relay.binding, None, true, revoked.clone()),
+            );
+            served?;
+            assert_eq!(reply?["result"], revoked);
+
+            // The stopped turn has settled, but the recording service has
+            // not restarted. Even its own former leaf cannot use the pipe.
+            drop(endpoint);
+            let ended = call_from_leaf(job, locator.clone()).await?;
+            assert_eq!(ended["result"]["isError"], true);
+            assert!(ended["result"].get("structuredContent").is_none());
+
+            // Restart the recording listener while the second leaf and
+            // its host bridge are still active on the original generation.
+            drop(restart_server);
+            drop(server);
+            drop(listener);
+            let stale = call_from_leaf(other_job.clone(), restart_locator.clone()).await?;
+            assert_eq!(stale["result"]["isError"], true);
+            assert!(stale["result"].get("structuredContent").is_none());
+
+            let mut listener = Listener::bind(&address)?;
+            let (client, service) = tokio::try_join!(connect(&address), listener.accept())?;
+            let mut next_server = Channel::new(service);
+            let next = fixture_relay(Channel::new(client), 16);
+            let next_endpoint = super::super::evidence_mcp::bind(other_job.clone(), next.clone())?;
+            assert_ne!(next_endpoint.locator(), restart_locator);
+            let stale = call_from_leaf(other_job.clone(), restart_locator).await?;
+            assert_eq!(stale["result"]["isError"], true);
+            assert!(stale["result"].get("structuredContent").is_none());
+            let (reply, served) = tokio::join!(
+                call_from_leaf(other_job, next_endpoint.locator().into()),
+                respond_to_call(&mut next_server, next.binding, None, false, allowed.clone()),
+            );
+            served?;
+            assert_eq!(reply?["result"], allowed);
+            Ok(())
+        })
+    }
 
     #[test]
     #[ignore = "spawned as a deterministic member of the test Job"]

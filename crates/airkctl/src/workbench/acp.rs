@@ -642,6 +642,25 @@ mod tests {
     }
 
     #[test]
+    fn grok_and_antigravity_forward_the_turn_stdio_descriptor_in_full_access() {
+        let initialized = json!({"jsonrpc":"2.0","id":INITIALIZE,"result":{"protocolVersion":1}});
+        let server = json!({"name":"airk-workbench","command":"C:/AIRK/airk.exe",
+            "args":["workbench","evidence-mcp"],
+            "env":[{"name":"AIRK_WORKBENCH_EVIDENCE_PIPE","value":"fixture-locator"}]});
+        for client in [Client::Grok, Client::Antigravity] {
+            let mut session = Session::new(client);
+            session.configure_evidence(Some(server.clone()));
+            let Update::Send(message) =
+                session.update(&initialized, EditMode::FullAccess, Path::new("C:/fixture"))
+            else {
+                panic!("expected ACP session/new")
+            };
+            assert_eq!(message["method"], "session/new");
+            assert_eq!(message["params"]["mcpServers"], json!([server]));
+        }
+    }
+
+    #[test]
     fn workbench_picker_does_not_infer_permissions_from_an_executable_or_hooks() {
         let executable = Some("C:/fixture/client.exe".to_owned());
         let copilot = picker_client(
