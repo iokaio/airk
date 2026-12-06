@@ -4116,7 +4116,8 @@ Find arguments as JSON in 13.4 and checks the one-member window in 13.10.
 VS Code use the same stored workspace default when one applies. Otherwise
 they use the covering index and combined window result. Workbench resolves
 search selections from indexed folders and opens verified saved citations
-in a read-only editor.
+in a read-only editor. Explicit Apply and Clear control saved workspace
+defaults. Reads through an index set preserve its membership scopes.
 
 Windows execution matched the effective account, default owner and active
 Explorer as `TYAI\tdotn`, SID
@@ -4221,3 +4222,56 @@ cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --n
 
 The independent Copilot recheck and the installed VSIX suite on a matching
 candidate are pending.
+
+## 6 December 2026 explicit workspace defaults and 5.10 membership parity
+
+Explorer sends a workspace-default write only for an explicit Search scope
+Apply or Clear. Automatic grants and restored grants remain window-local.
+Connect writes the agent configuration entry. The integrated 13.10 fixture's
+previously persisted default belongs to the retained installation state.
+
+For 5.10, I3 and Open Find Code use the same Project and index at the same
+catalog revision. A set selected through CLI or MCP contributes the
+catalog's real membership predicates and revisions. An explicitly named
+index reads whole and takes precedence for that index in a mixed
+selection. The service uses native membership admission for scoped
+members and retains the agent lease for Open delivery. Open lease identities
+distinguish a direct selection from a set selection over the same index.
+
+The equivalent-input fixture sends the full Find Code request through
+I3, CLI `--set` and the configured MCP endpoint. It proves membership
+and source equality, verifies scoring against each native selection
+observation and compares the full replies after normalizing the delivery
+owner, scope digests and Open selector annotation. A separate mixed-set
+test checks the scoped member and whole direct member in one reply.
+
+Windows effective account, default owner and interactive Explorer were
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+No paid calls or writes to the installed service or munarium ran. Receipts
+are in `temp/scope-parity/membership-*.log`. The owned Windows Cargo target
+`temp/cargo-gte-decision76` used incremental compilation. C: had
+248,753,803,264 free bytes before the batch and 232,155,897,856 free bytes
+as the native runs settled. The debug client SHA-256 was
+`776c67853cff3442f096c235c874d8e2edaffe3da53558f5ba7976f3851b4aa8`.
+
+- Nextest `6dfad91c-4bbf-4428-8262-76a81b98b184` passed 14 selected
+  tests with 698 skipped in 95.53 s including build. The first build
+  exposed frontend test callers of the previous snapshot signature.
+- Warnings-denied Clippy passed in 103.17 s. The private test client
+  built in 62.84 s. Repository, contract drift and formatting checks
+  passed.
+- npm passed 1,142 tests with two opt-in native editor cases skipped in
+  25.71 s. The initial pass identified a stale Agents copy assertion.
+  Bundled Help was regenerated after revising the instructions.
+
+```text
+npm test --prefix packages/vscode
+pwsh -NoProfile -File scripts/check-repo.ps1
+cargo fmt --all -- --check
+cargo clippy --locked --offline --timings --no-default-features -p airkctl -p airk-cli -p airk-service -p airk-core -p airk-frontend --features airkctl/test-i4-fixture,airk-cli/test-i4-fixture --lib --bins --test combined_reads -- -D warnings
+cargo build --no-default-features -p airkctl --bin airk --features test-support --locked --offline --timings
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli -p airk-core -p airk-frontend --features test-i4-fixture --lib --test combined_reads -E 'test(=surface_closure::i3_and_open_find_code_keep_the_same_set_membership) | test(=open_reads_keep_cli_and_pipe_results_and_expand_sets) | test(=agent_reads_use_the_configured_scope_or_a_workspace_default) | test(=combined_reads::catalog_cli_scope::catalog_cli_reads_use_the_same_default_root) | test(agent_scope::tests::) | test(=combined_frontend::tests::open_combined_session_has_no_project_and_echoes_only_its_scope) | test(=combined_frontend::tests::open_snapshot_merges_whole_indexes_with_its_own_cursor_domain)'
+```
+
+The independent review and the integrated suite on an installed matching
+candidate remain pending.

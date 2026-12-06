@@ -86,30 +86,23 @@ test('U110 an unreadable endpoint or defaults document is reported on the view; 
         'a legacy https entry keeps its URL so the mismatch is visible');
 });
 
-test('U110 Connect writes the URL-only entry with agents connect and stores the window scope as the workspace default of every folder', async () => {
+test('U110 Connect writes only the URL entry even while a window scope is active', async () => {
     const connected = { schema: 1, client: 'codex', scope: 'project', file: '/work/app/.codex/config.toml', serverKey: 'airk', url, changed: true };
     const f = agents({ 'agents connect': () => connected, 'scope default': () => ({ schema: 1, entries: [] }) }, [folder, docs],
         { agentDefaultScope: () => ({ index_ids: [idx(5)], project_ids: [prj(1)] }), choiceInfo: names });
     const outcome = await f.host.connect('codex');
     assert.deepEqual(f.calls, [
         ['agents', 'connect', '--client', 'codex', '--project-folder', folder],
-        ['scope', 'default', '--workspace', folder, '--workspace', docs, '--index', idx(5), '--set', prj(1)],
     ]);
-    assert.deepEqual(outcome, { status: 'connected', client: 'codex', connected, file: '/work/app/.codex/config.toml', url, changed: true,
-        scope: [{ kind: 'set', id: prj(1), name: 'Application set', description: 'Services & <UI>' }, { kind: 'index', id: idx(5), name: 'Docs' }] });
+    assert.deepEqual(outcome, { status: 'connected', client: 'codex', connected, file: '/work/app/.codex/config.toml', url, changed: true });
     assert.ok(f.calls.every(argv => !argv.includes('--open') && !argv.includes('--connection-id')), 'no connection is enrolled or named');
 });
 
-test('U110 Connect without an applied scope only writes the entry; a refused default is reported, never thrown', async () => {
+test('U110 Connect without an applied scope writes the entry', async () => {
     const connected = { schema: 1, client: 'claude', scope: 'project', file: '/work/app/.mcp.json', serverKey: 'airk', url, changed: false };
     const none = agents({ 'agents connect': () => connected }, [folder], { agentDefaultScope: () => undefined });
-    assert.deepEqual(await none.host.connect('claude'), { status: 'connected', client: 'claude', connected, file: '/work/app/.mcp.json', url, changed: false, scope: null });
+    assert.deepEqual(await none.host.connect('claude'), { status: 'connected', client: 'claude', connected, file: '/work/app/.mcp.json', url, changed: false });
     assert.deepEqual(none.calls, [['agents', 'connect', '--client', 'claude', '--project-folder', folder]]);
-    const failing = agents({ 'agents connect': () => connected, 'scope default': () => { throw Object.assign(new Error('Too many entries.'), { code: 'workspace_defaults_full' }); } }, [folder],
-        { agentDefaultScope: () => ({ index_ids: [idx(4)], project_ids: [] }) });
-    const outcome = await failing.host.connect('claude');
-    assert.deepEqual(outcome.defaultError, { code: 'workspace_defaults_full', message: 'Too many entries.' });
-    assert.match(failing.logs.at(-1)!, /not stored as the workspace default \(workspace_defaults_full\)/);
 });
 
 test('U110 Remove deletes only this folder\'s project entries for that agent, as complete native rows; no folder or service sends nothing', async () => {

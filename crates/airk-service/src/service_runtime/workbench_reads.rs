@@ -115,16 +115,11 @@ pub(super) async fn call(
         None
     };
     if list_project.is_none()
-        && let RelatedScope::Private { grant, .. } = &admission.related
-        && !grant.selection.project_ids.is_empty()
+        && let Some(projects) = admission.related.membership_projects(*index)
     {
         // The 1D read contracts admit entire roots. A prefix or file grant
         // never authorizes the rest of that root or its unlocated prose.
-        let whole = whole_membership_roots(
-            *index,
-            &grant.selection.project_ids,
-            &admission.listing.memberships,
-        );
+        let whole = whole_membership_roots(*index, projects, &admission.listing.memberships);
         // Trail receipts and execution observations lack a root locator.
         // A session identifier cannot authorize them in a partial index.
         if is_trail && !roots.is_subset(&whole) {
@@ -149,18 +144,16 @@ pub(super) async fn call(
                 .iter()
                 .filter(|entry| admission.indexes.contains(&entry.id) && !entry.tombstone)
                 .map(|entry| {
-                    let whole = match &admission.related {
-                        RelatedScope::Private { grant, .. }
-                            if !grant.selection.project_ids.is_empty() =>
-                        {
-                            Some(whole_membership_roots(
+                    let whole = admission
+                        .related
+                        .membership_projects(entry.id)
+                        .map(|projects| {
+                            whole_membership_roots(
                                 entry.id,
-                                &grant.selection.project_ids,
+                                projects,
                                 &admission.listing.memberships,
-                            ))
-                        }
-                        _ => None,
-                    };
+                            )
+                        });
                     let roots = admission
                         .listing
                         .sources
@@ -261,14 +254,8 @@ async fn select_recording_index(
             if enabled.clone().next().is_none() {
                 return false;
             }
-            if let RelatedScope::Private { grant, .. } = &admission.related
-                && !grant.selection.project_ids.is_empty()
-            {
-                let whole = whole_membership_roots(
-                    index,
-                    &grant.selection.project_ids,
-                    &admission.listing.memberships,
-                );
+            if let Some(projects) = admission.related.membership_projects(index) {
+                let whole = whole_membership_roots(index, projects, &admission.listing.memberships);
                 return enabled.map(|root| root.id).all(|id| whole.contains(&id));
             }
             true
@@ -307,9 +294,8 @@ fn admit_project(
     enabled_roots: &BTreeSet<SourceRootId>,
     request: &WorkList,
 ) -> Option<WorkListProject> {
-    if let RelatedScope::Private { grant, .. } = &admission.related
-        && !grant.selection.project_ids.is_empty()
-        && !grant.selection.project_ids.contains(&request.project_id)
+    if let Some(projects) = admission.related.membership_projects(index)
+        && !projects.contains(&request.project_id)
     {
         return None;
     }

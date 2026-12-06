@@ -317,7 +317,7 @@ export class WindowScope {
     /** Display locations for indexes already named by an admitted open read. */
     async openIndexRoots(indexes: unknown, revision: unknown): Promise<(CoveringScope['index'] & { collection: string })[]> {
         return Promise.all(ids(indexes, 'idx_').map(async id => {
-            const index = await this.openCatalogDetail('index', id, revision), backing = catalogObject(index.backing);
+            const index = await this.openCatalogDetail({ kind: 'index', id }, revision), backing = catalogObject(index.backing);
             if (index.tombstone !== false || typeof index.name !== 'string' || typeof backing.root !== 'string' || typeof backing.collection !== 'string') {
                 throw new WindowScopeError('scoped_read_unavailable', 'The index changed while loading source locations.');
             }
@@ -325,17 +325,24 @@ export class WindowScope {
         }));
     }
     async openSourceRoot(indexId: string, rootId: string, revision: unknown): Promise<CatalogObject> {
-        const source = await this.openCatalogDetail('source', catalogId(rootId, 'src_'), revision);
+        const source = await this.openCatalogDetail({ kind: 'source', id: catalogId(rootId, 'src_') }, revision);
         if (source.index_id !== indexId || source.enabled !== true) {
             throw new WindowScopeError('scoped_read_unavailable', 'The source root changed while loading search results.');
         }
         return source;
     }
-    private async openCatalogDetail(kind: 'index' | 'source', id: string, revision: unknown): Promise<CatalogObject> {
+    async openMembership(indexId: string, projectId: string, revision: unknown): Promise<CatalogObject> {
+        return this.openCatalogDetail({ kind: 'membership', index_id: catalogId(indexId, 'idx_'),
+            project_id: catalogId(projectId, 'prj_') }, revision);
+    }
+    private async openCatalogDetail(entity: { kind: 'index' | 'source'; id: string } |
+        { kind: 'membership'; index_id: string; project_id: string }, revision: unknown): Promise<CatalogObject> {
         const expected = catalogRevision(revision);
-        const answer = await this.session.control({ catalog_detail: { entity: { kind, id }, expected_catalog_revision: expected } });
+        const answer = await this.session.control({ catalog_detail: { entity, expected_catalog_revision: expected } });
         const detail = catalogObject(answer.detail), item = catalogObject(detail.item), value = catalogObject(item.value);
-        if (answer.status !== 'catalog_detail' || detail.revision !== expected || item.kind !== kind || value.id !== id) {
+        const matches = 'id' in entity ? value.id === entity.id
+            : value.index_id === entity.index_id && value.project_id === entity.project_id;
+        if (answer.status !== 'catalog_detail' || detail.revision !== expected || item.kind !== entity.kind || !matches) {
             throw new WindowScopeError('scoped_read_unavailable', 'The catalog changed while loading source locations.');
         }
         return value;

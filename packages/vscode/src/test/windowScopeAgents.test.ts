@@ -90,6 +90,9 @@ test('U110 applying a scope stores it as the workspace default of the window fol
     const agents = new WindowAgents({ session: { json: async argv => { calls.push([...argv]); throw Object.assign(new Error('Unwritable.'), { code: 'workspace_defaults_unwritable' }); } } },
         () => ['/work/app', '/work/lib'], () => {}, () => {}, { scope });
     scope.onDidChangeAgentScope(change => { void agents.followScope(change.scope, change.user); });
+    await scope.ensureDefault(workspace);
+    await agents.settled();
+    assert.deepEqual(calls, [], 'the real inferred WindowScope event performs no default write');
     await scope.readSearchScope();
     const outcome = await scope.applySearchScope({ project_ids: [prj(1)], index_ids: [] });
     assert.equal(outcome.status, 'scope', 'the apply succeeds although storing the default was refused');

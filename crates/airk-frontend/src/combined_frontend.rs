@@ -366,49 +366,90 @@ async fn deliver_in_process<S: Session>(
 pub type OpenConnect =
     Arc<dyn Fn(OpenRequest) -> crate::project_client::SelectionGrantFuture + Send + Sync>;
 
-/// A U105/U106(d) open agent read of several whole indexes, as the service's
-/// agent plane resolved it. It has no Project: its member basis is the named
-/// indexes, each read whole, with its own snapshot identity domain
-/// (`airk/combined-open-authority/1`) and so its own continuations. Its nonce
-/// reaches only the in-process admission and gate calls; every body echoes
-/// the open scope and its identity only.
+/// An open agent read, frozen by the service at one catalog revision.
+/// Direct indexes read whole. Other members use the same native membership
+/// authority as window and Admin reads. Open leases keep their own identity.
 pub struct OpenScope {
     pub selection_ref: SelectionScopeRef,
     pub namespace: Incarnation,
-    pub index_ids: Vec<IndexId>,
+    pub scope: airk_core::agent_scope::ResolvedOpenScope,
     pub connect: OpenConnect,
+    pub connect_selection: SelectionConnect,
     pub issue: SelectionIssue,
     pub log_setup_failure: crate::project_client::SetupFailureLog,
 }
 
+#[derive(Clone)]
+enum OpenMemberAuthority {
+    Direct(OpenReadAuthority),
+    Membership(SelectionReadAuthority),
+}
+impl MemberAuthority for OpenMemberAuthority {
+    fn member_fingerprint(&self) -> Result<Sha256Digest> {
+        match self {
+            Self::Direct(authority) => authority.fingerprint(),
+            Self::Membership(authority) => authority.fingerprint(),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum OpenMemberRequest {
+    Direct(OpenRequest),
+    Membership(SelectionRequest),
+}
+
 impl Session for OpenScope {
-    type Authority = OpenReadAuthority;
-    type Child = OpenRequest;
+    type Authority = OpenMemberAuthority;
+    type Child = OpenMemberRequest;
     fn requested(&self) -> Value {
-        json!({"open_scope":{"namespace":self.namespace,
+        let mut requested = json!({"open_scope":{"namespace":self.namespace,
             "catalog_revision":self.selection_ref.catalog_revision,
-            "index_ids":self.index_ids},
-            "scope_identity":self.selection_ref.scope_identity})
+            "index_ids":self.scope.index_ids},
+            "scope_identity":self.selection_ref.scope_identity});
+        if !self.scope.project_ids.is_empty() {
+            requested["open_scope"]["project_ids"] = json!(self.scope.project_ids);
+        }
+        requested
     }
     fn defaults(&self) -> (&[QueryProjectId], Option<&[IndexId]>) {
-        (&[], Some(&self.index_ids))
+        (&self.scope.project_ids, Some(&self.scope.index_ids))
     }
     fn workbench_basis(&self) -> airk_kernel::workbench::combined::AuthorityBasis {
-        airk_kernel::workbench::combined::AuthorityBasis::OpenIndexes
+        use airk_kernel::workbench::combined::AuthorityBasis;
+        if self.scope.project_ids.is_empty() {
+            AuthorityBasis::OpenIndexes
+        } else {
+            AuthorityBasis::Projects
+        }
     }
     fn check_query(&self, selection: &QuerySelection) -> Result<()> {
-        selection.validate_open()?;
-        // The open scope is resolved by the service; a call does not narrow it.
-        ensure!(
-            selection.index_ids.as_deref() == Some(self.index_ids.as_slice()),
-            ScopeReadRefused
-        );
+        if self.scope.project_ids.is_empty() {
+            selection.validate_open()?;
+            ensure!(
+                selection.index_ids.as_deref() == Some(self.scope.index_ids.as_slice()),
+                ScopeReadRefused
+            );
+        } else {
+            selection.validate()?;
+            ensure!(
+                selection
+                    .project_ids
+                    .iter()
+                    .all(|id| self.scope.project_ids.contains(id))
+                    && selection
+                        .index_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.iter().all(|id| self.scope.index_ids.contains(id))),
+                ScopeReadRefused
+            );
+        }
         Ok(())
     }
     fn scope(&self) -> CombinedScope {
         CombinedScope {
-            project_ids: Vec::new(),
-            index_ids: Some(self.index_ids.clone()),
+            project_ids: self.scope.project_ids.clone(),
+            index_ids: Some(self.scope.index_ids.clone()),
             requested: self.requested(),
         }
     }
@@ -419,17 +460,25 @@ impl Session for OpenScope {
         &'a self,
         control: &'a Path,
         selected: &'a QuerySelection,
-        _require_whole_corpus: bool,
-    ) -> Pending<'a, Snapshot<OpenReadAuthority, OpenRequest>> {
-        let (root, selection_ref, namespace, selected) = (
+        require_whole_corpus: bool,
+    ) -> Pending<'a, Snapshot<OpenMemberAuthority, OpenMemberRequest>> {
+        let (root, selection_ref, namespace, scope, selected) = (
             control.to_path_buf(),
             self.selection_ref,
             self.namespace,
+            self.scope.clone(),
             selected.clone(),
         );
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                read_open_snapshot(&root, &selection_ref, namespace, &selected)
+                read_open_snapshot(
+                    &root,
+                    &selection_ref,
+                    namespace,
+                    &scope,
+                    &selected,
+                    require_whole_corpus,
+                )
             })
             .await?
         })
@@ -437,22 +486,38 @@ impl Session for OpenScope {
     fn connect(
         &self,
         control: &Path,
-        member: &Member<OpenReadAuthority, OpenRequest>,
+        member: &Member<OpenMemberAuthority, OpenMemberRequest>,
     ) -> Result<Arc<crate::project_client::Backend>> {
-        let (connect, request) = (Arc::clone(&self.connect), member.selection.clone());
+        let (window_selection, connect): (_, crate::project_client::SelectionConnector) =
+            match &member.selection {
+                OpenMemberRequest::Direct(request) => {
+                    let (connect, request) = (Arc::clone(&self.connect), request.clone());
+                    (
+                        WindowScopeSelection {
+                            namespace: self.namespace,
+                            expected_catalog_revision: self.selection_ref.catalog_revision,
+                            index_ids: vec![member.index.id],
+                            project_ids: Vec::new(),
+                        },
+                        Arc::new(move || connect(request.clone())),
+                    )
+                }
+                OpenMemberRequest::Membership(request) => {
+                    let (connect, request) = (Arc::clone(&self.connect_selection), request.clone());
+                    (
+                        request.window_selection.clone(),
+                        Arc::new(move || connect(request.clone())),
+                    )
+                }
+            };
         crate::project_client::selection_tools(
             control.to_path_buf(),
             member.index.backing.binding,
             crate::project_client::SelectionSession {
-                window_selection: WindowScopeSelection {
-                    namespace: self.namespace,
-                    expected_catalog_revision: self.selection_ref.catalog_revision,
-                    index_ids: vec![member.index.id],
-                    project_ids: Vec::new(),
-                },
+                window_selection,
                 scope_identity: self.selection_ref.scope_identity,
                 index_id: member.index.id,
-                connect: Arc::new(move || connect(request.clone())),
+                connect,
                 log_setup_failure: Arc::clone(&self.log_setup_failure),
             },
         )
@@ -700,19 +765,16 @@ fn read_selection_snapshot(
     })
 }
 
-/// The open snapshot (U106(d)), read at exactly the agent selection's
-/// catalog revision, never rolled forward. Every named index is built whole
-/// (`build_open_read_authority`); there is no Project. Its identity has its
-/// own domain, so it never equals a catalog or selection snapshot's and its
-/// continuations never resume under them.
+/// Read the open snapshot at exactly the agent lease's catalog revision.
 fn read_open_snapshot(
     root: &Path,
     selection_ref: &SelectionScopeRef,
     namespace: Incarnation,
+    scope: &airk_core::agent_scope::ResolvedOpenScope,
     selected: &QuerySelection,
-) -> Result<Snapshot<OpenReadAuthority, OpenRequest>> {
-    use airk_catalog_control::catalog_authority::build_open_read_authority;
-    selected.validate_open()?;
+    require_whole_corpus: bool,
+) -> Result<Snapshot<OpenMemberAuthority, OpenMemberRequest>> {
+    use airk_catalog_control::catalog_authority;
     ensure!(
         selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent,
         ScopeReadRefused
@@ -736,13 +798,42 @@ fn read_open_snapshot(
     );
     let mut members = Vec::new();
     let mut bases = Vec::new();
-    for index_id in selected.index_ids.iter().flatten() {
+    let mut memberships = Vec::new();
+    let indexes = selected.index_ids.as_deref().unwrap_or(&scope.index_ids);
+    for index_id in indexes {
+        if scope.membership_projects(*index_id).is_some() {
+            let child = SelectionRequest {
+                selection_ref: *selection_ref,
+                window_selection: WindowScopeSelection {
+                    namespace,
+                    expected_catalog_revision: revision,
+                    index_ids: vec![*index_id],
+                    project_ids: selected.project_ids.clone(),
+                },
+                index_id: *index_id,
+            };
+            let authority =
+                catalog_authority::build_selection_read_authority(&mut registry, &child)?;
+            if require_whole_corpus {
+                catalog_authority::require_whole_corpus(&mut registry, namespace, &authority)?;
+            }
+            let (index, sources) =
+                member_detail(&mut registry, revision, *index_id, &authority.sources)?;
+            memberships.extend(granted_memberships(&authority)?);
+            members.push(Member {
+                index,
+                authority: OpenMemberAuthority::Membership(authority),
+                sources,
+                selection: OpenMemberRequest::Membership(child),
+            });
+            continue;
+        }
         let child = OpenRequest {
             selection_ref: *selection_ref,
             namespace,
             index_id: *index_id,
         };
-        let authority = build_open_read_authority(&mut registry, &child)?;
+        let authority = catalog_authority::build_open_read_authority(&mut registry, &child)?;
         let (index, sources) =
             member_detail(&mut registry, state.revision, *index_id, &authority.sources)?;
         bases.push((
@@ -755,12 +846,47 @@ fn read_open_snapshot(
         ));
         members.push(Member {
             index,
-            authority,
+            authority: OpenMemberAuthority::Direct(authority),
             sources,
-            selection: child,
+            selection: OpenMemberRequest::Direct(child),
         });
     }
-    let resolved = selected.resolve_open(&bases, selection_ref.observation())?;
+    let mut resolved = ResolvedSelection {
+        project_ids: Vec::new(),
+        members: Vec::new(),
+        selection: selection_ref.observation(),
+        member_availability: selected.member_availability,
+    };
+    if !bases.is_empty() {
+        resolved = QuerySelection {
+            project_ids: Vec::new(),
+            index_ids: Some(bases.iter().map(|(id, _)| *id).collect()),
+            member_availability: selected.member_availability,
+        }
+        .resolve_open(&bases, selection_ref.observation())?;
+    }
+    if !memberships.is_empty() {
+        let query = QuerySelection {
+            project_ids: selected
+                .project_ids
+                .iter()
+                .copied()
+                .filter(|id| {
+                    memberships
+                        .iter()
+                        .any(|row| row.membership.project_id == *id)
+                })
+                .collect(),
+            index_ids: None,
+            member_availability: selected.member_availability,
+        };
+        let scoped = query.resolve_selection(&memberships, selection_ref.observation())?;
+        resolved.project_ids = scoped.project_ids;
+        resolved.members.extend(scoped.members);
+        resolved.members.sort_by_key(|member| member.index_id);
+    }
+    resolved.validate()?;
+    let projects = project_details(&mut registry, revision, &resolved)?;
     members.sort_by_key(|member| member.index.id);
     ensure!(
         registry.catalog_state()?.as_ref() == Some(&state)
@@ -769,7 +895,7 @@ fn read_open_snapshot(
     );
     let fingerprints = members
         .iter()
-        .map(|member| Ok((member.index.id, member.authority.fingerprint()?)))
+        .map(|member| Ok((member.index.id, member.authority.member_fingerprint()?)))
         .collect::<Result<Vec<_>>>()?;
     let identity = framed_digest(
         b"airk/combined-open-authority/1",
@@ -788,7 +914,7 @@ fn read_open_snapshot(
         namespace,
         revision,
         resolved,
-        projects: Vec::new(),
+        projects,
         members,
         identity,
     })

@@ -328,7 +328,9 @@ pub(super) async fn selection_read(
         ),
     };
     let human_search = matches!(caller, crate::workbench_records::reads::Caller::Browser)
-        || human_search_client(client);
+        || human_search_client(client)
+        || grant.selection_ref.owner == airk_core::scoped_reads::SelectionOwnerKind::Agent
+            && airk_core::tool_names::operation(&tool) == "find_code";
     let scoring = super::workbench_scoring::presentation::Search::capture(
         grant.selection_ref,
         &grant.selection.index_ids,
@@ -627,15 +629,13 @@ pub(super) async fn combined_selection_backend(
     }
 }
 
-/// U105/U106(d): several whole indexes of an open agent read through the
-/// combined facade's open basis (no Project, its own snapshot and cursor
-/// domain). Members connect through the in-process open admission and the
-/// result is delivered under the live agent nonce, as for a selection.
+/// Combined open reads retain the agent lease. A directly selected index
+/// uses whole-index admission and a set member uses membership admission.
 pub(super) async fn open_combined_backend(
     state: &Arc<super::State>,
     selection_ref: airk_core::scoped_reads::SelectionScopeRef,
     namespace: airk_core::identity::Incarnation,
-    index_ids: Vec<airk_core::index_catalog::IndexId>,
+    selection: airk_core::agent_scope::ResolvedOpenScope,
     client: airk_core::usage::ClientFamily,
 ) -> std::result::Result<Arc<dyn RemoteTools>, SelectionRead> {
     let Some(gate) = state.catalog_gate.clone() else {
@@ -648,7 +648,8 @@ pub(super) async fn open_combined_backend(
         log_setup_failure: setup_failure_log(state.log.clone()),
         selection_ref,
         namespace,
-        index_ids,
+        scope: selection,
+        connect_selection: selection_connect(state),
         connect: Arc::new(
             move |request: airk_catalog_control::catalog_authority::OpenConnectRequest|
                   -> airk_frontend::project_client::SelectionGrantFuture {

@@ -7,8 +7,8 @@
 //!
 //! Rules: a call naming nothing reads the workspace default the service
 //! found; a name is an `idx_`/`prj_` id, else an exact name, and an
-//! ambiguous or unknown name is refused; an index set expands to its live member indexes, each read whole
-//! (U106(a)); the union is deduplicated and bounded to
+//! ambiguous or unknown name is refused. A set contributes its live
+//! memberships. Direct indexes are read whole. The union is bounded to
 //! [`MAX_SELECTION`] indexes.
 use crate::{
     catalog_management::CatalogSource,
@@ -157,11 +157,25 @@ fn members(listing: &CatalogListing, set: &QueryProjectId) -> BTreeSet<IndexId> 
         .collect()
 }
 
-/// Resolve a request to the sorted, deduplicated indexes it reads whole.
-pub fn resolve(
+/// Canonical native open selection. Only direct indexes admit whole sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedOpenScope {
+    pub index_ids: Vec<IndexId>,
+    pub direct_index_ids: Vec<IndexId>,
+    pub project_ids: Vec<QueryProjectId>,
+}
+
+impl ResolvedOpenScope {
+    pub fn membership_projects(&self, index: IndexId) -> Option<&[QueryProjectId]> {
+        (!self.direct_index_ids.contains(&index)).then_some(self.project_ids.as_slice())
+    }
+}
+
+/// Resolve all members, retaining which are reached through a Project.
+pub fn resolve_scope(
     listing: &CatalogListing,
     requested: Requested<'_>,
-) -> Result<Vec<IndexId>, &'static str> {
+) -> Result<ResolvedOpenScope, &'static str> {
     let mut indexes = BTreeSet::new();
     let mut sets = Vec::new();
     match requested {
@@ -195,8 +209,14 @@ pub fn resolve(
             }
         }
     }
-    for set in &sets {
-        indexes.extend(members(listing, set));
+    let direct_index_ids = indexes.iter().copied().collect::<Vec<_>>();
+    let mut projects = BTreeSet::new();
+    for set in sets {
+        let members = members(listing, &set);
+        if members.iter().any(|id| !direct_index_ids.contains(id)) {
+            projects.insert(set);
+        }
+        indexes.extend(members);
     }
     if indexes.is_empty() {
         return Err(SCOPE_UNAVAILABLE);
@@ -204,7 +224,19 @@ pub fn resolve(
     if indexes.len() > MAX_SELECTION {
         return Err(open_refusal::AGENT_SCOPE_TOO_LARGE);
     }
-    Ok(indexes.into_iter().collect())
+    Ok(ResolvedOpenScope {
+        index_ids: indexes.into_iter().collect(),
+        direct_index_ids,
+        project_ids: projects.into_iter().collect(),
+    })
+}
+
+/// Resolve a request to its sorted, deduplicated index IDs.
+pub fn resolve(
+    listing: &CatalogListing,
+    requested: Requested<'_>,
+) -> Result<Vec<IndexId>, &'static str> {
+    Ok(resolve_scope(listing, requested)?.index_ids)
 }
 
 /// Check stored defaults against the catalog: every index live, every set

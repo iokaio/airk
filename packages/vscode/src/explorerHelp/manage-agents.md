@@ -26,7 +26,7 @@ Agents choose the scope on each call. Read tools take `index_ids` and `index_set
 
 When a call names no indexes or index sets, AIRK uses the **workspace default** of the most specific stored folder that contains `workspace`. On Windows folder names compare without case and `/` equals `\`. Without a matching default the call is refused with `scope_required`.
 
-The search scope you apply in Indexes › Search scope is the workspace default of every folder of this window (`airk scope default --workspace FOLDER`). Clearing the search scope clears it. Defaults are stored by AIRK Service and survive restarts and closed windows; the Agents screen shows the default that applies to each folder of this window. If a default cannot be stored, the Agents screen says why; your scope change still applies. `airk scope defaults` lists every stored default.
+Use Apply in Indexes › Search scope to save the workspace default for each window folder. Use Clear to remove it. You can also set a default with `airk scope default --workspace FOLDER`. An inferred or restored search scope applies to the current editor window only. Connect writes the agent entry. Defaults are stored by AIRK Service and survive restarts and closed windows; the Agents screen shows the default that applies to each folder of this window. If a default cannot be stored, the Agents screen says why; your scope change still applies. `airk scope defaults` lists every stored default.
 
 If the agent supports MCP roots, it does not need to pass `workspace`: AIRK uses the agent's first workspace root, so its project folder's default applies automatically.
 

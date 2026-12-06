@@ -24,7 +24,7 @@ export const AGENT_CHOICES: readonly { client: AgentClient; label: string; recon
     { client: 'vscode', label: 'VS Code / GitHub Copilot', reconnect: 'VS Code starts the AIRK MCP server from the new entry; otherwise restart it from MCP: List Servers.' },
 ];
 /** How agents pick what they read (U110), shown under the endpoint line. */
-export const SCOPE_NOTE = 'Agents choose indexes or index sets on each call. A call that names none uses the workspace default of its folder, which is this window\'s applied search scope.';
+export const SCOPE_NOTE = 'Agents choose indexes or index sets on each call. A call that names none uses the workspace default of its folder. Use Apply in Search scope to save that default.';
 const STATUS_TEXT: Record<string, string> = {
     ok: 'Connected', stdio_retired: 'Retired stdio entry', stdio_missing_command: 'Stdio entry with a missing command',
     https_unknown_connection: 'Old entry (reconnect to update it)', https_endpoint_mismatch: 'Wrong endpoint (reconnect to update it)',
@@ -41,7 +41,7 @@ export interface AgentsReadView {
     workspaceDefaults?: { folder: string; stored: StoredDefault | null }[]; defaultsReport?: unknown; defaultsError?: FailureView;
     windowScope?: { items: ScopeItemView[] } | null; followError?: FailureView;
 }
-interface ConnectView { refusal?: AgentConfigRefusal; manual?: AgentManualEntry; status?: string; client?: AgentClient; file?: string; url?: string; changed?: boolean; scope?: ScopeItemView[] | null; defaultError?: FailureView }
+interface ConnectView { refusal?: AgentConfigRefusal; manual?: AgentManualEntry; status?: string; client?: AgentClient; file?: string; url?: string; changed?: boolean  }
 
 const label = (client: AgentClient) => AGENT_CHOICES.find(choice => choice.client === client)?.label ?? client;
 const readable = (props: ScreenProps) => props.state.trusted && props.state.nativeExecutionEnabled !== false && (props.state.connection === 'ready' || props.state.connection === 'degraded');
@@ -110,7 +110,6 @@ export function AgentsScreen(props: ScreenProps) {
             {result && connected && result.status !== 'refused' && <div role="status">
                 <p>{label(connected.client)} connected{result.file ? <> in <code class="path">{result.file}</code></> : ''}.{result.changed === false ? ' Its entry was already up to date.' : ''}</p>
                 {result.changed !== false && <p class="muted">{AGENT_CHOICES.find(choice => choice.client === connected.client)?.reconnect}</p>}
-                {result.defaultError && <p class="callout" role="alert">This window's search scope was not stored as the workspace default ({result.defaultError.code}): {result.defaultError.message}</p>}
             </div>}
             {busy && <p role="status">Working…</p>}
             {error && <Notice condition noticeKey={noticeKey('agents-error', error)} role="alert"><p>{error}</p></Notice>}

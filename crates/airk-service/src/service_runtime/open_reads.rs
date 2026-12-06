@@ -8,8 +8,8 @@
 //! The scope decision is `airk_core::agent_scope` over a catalog listing read
 //! here at one revision: the call's named indexes and sets, or else the
 //! stored default of its workspace folder. A resolved scope is leased
-//! through the agent plane, then read through `tools_call::open_single_backend`
-//! (one index) or `tools_call::open_combined_backend` (several).
+//! through the agent plane. Set scopes use the canonical membership-backed
+//! reader and direct indexes retain whole-index admission.
 use super::{State, agent_plane, revoke_agent_dropped, tools_call, workbench_reads};
 use crate::workbench_records::reads::{self, Caller};
 use airk_core::{
@@ -309,8 +309,8 @@ async fn response_inner(
             Err(code) => return refused(code),
         }
     };
-    let index_ids = match agent_scope::resolve(&listing, requested) {
-        Ok(ids) => ids,
+    let selected = match agent_scope::resolve_scope(&listing, requested) {
+        Ok(selected) => selected,
         Err(airk_core::service_http::open_refusal::SCOPE_NAME_UNKNOWN)
             if airk_core::tool_names::operation(&call.tool) == "trail_query" =>
         {
@@ -327,11 +327,13 @@ async fn response_inner(
     let Some(revision) = listing.revision else {
         return refused(agent_scope::SCOPE_UNAVAILABLE);
     };
+    let index_ids = &selected.index_ids;
     let index_ids_text: Vec<String> = index_ids.iter().map(ToString::to_string).collect();
-    let identity = match agent_plane::open_scope_identity(listing.namespace, revision, &index_ids) {
-        Ok(identity) => identity,
-        Err(error) => return tools_call::failed(&error),
-    };
+    let identity =
+        match agent_plane::resolved_scope_identity(listing.namespace, revision, &selected) {
+            Ok(identity) => identity,
+            Err(error) => return tools_call::failed(&error),
+        };
     let lease_caller = state.native_caller;
     let (leased, dropped) = match state.agents.lock() {
         Ok(mut agents) => agents.lease(lease_caller, identity, revision),
@@ -351,13 +353,14 @@ async fn response_inner(
     if reads::is_read(&call.tool) {
         let admitted = workbench_reads::Admission {
             listing: &listing,
-            indexes: &index_ids,
+            indexes: index_ids,
             identity,
             revision,
             caller,
             related: workbench_reads::RelatedScope::Open {
                 selection: selection_ref,
                 namespace: listing.namespace,
+                scope: &selected,
                 client: call.client,
             },
         };
@@ -380,10 +383,10 @@ async fn response_inner(
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
         && arguments.get("member_availability").and_then(Value::as_str) == Some("report")
+        && !arguments.contains_key("index_ids")
     {
-        arguments
-            .entry("index_ids")
-            .or_insert_with(|| json!(index_ids_text));
+        arguments.insert("index_ids".into(), json!(index_ids_text));
+        arguments.insert("project_ids".into(), json!(selected.project_ids));
     }
     if matches!(
         airk_core::tool_names::operation(&call.tool),
@@ -395,6 +398,41 @@ async fn response_inner(
     }
     let explicit_subset = tools_call::uses_combined_arguments(&call.tool, &arguments)
         || airk_core::tool_names::operation(&call.tool) == airk_core::agent_assist::document::TOOL;
+    if let [index_id] = index_ids.as_slice()
+        && !explicit_subset
+        && let Some(project_ids) = selected.membership_projects(*index_id)
+    {
+        let grant = tools_call::SelectionGrant {
+            selection: airk_core::service::WindowScopeSelection {
+                namespace: listing.namespace,
+                expected_catalog_revision: revision,
+                index_ids: index_ids.clone(),
+                project_ids: project_ids.to_vec(),
+            },
+            scope_identity: identity,
+            selection_ref,
+        };
+        return match tools_call::selection_read(
+            state,
+            &grant,
+            call.tool,
+            arguments,
+            call.mode,
+            call.client,
+            context,
+            caller,
+        )
+        .await
+        {
+            Ok(mut result) => {
+                scope["index_ids"] = json!(index_ids_text);
+                with_scope(&mut result, scope);
+                ControlResponse::ToolResult { result }
+            }
+            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
+            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+        };
+    }
     if index_ids.len() == 1 && !explicit_subset {
         arguments = match tools_call::single_index_arguments(arguments) {
             Ok(arguments) => arguments,
@@ -407,7 +445,7 @@ async fn response_inner(
         || tools_call::human_search_client(call.client);
     let scoring = super::workbench_scoring::presentation::Search::capture(
         selection_ref,
-        &index_ids,
+        index_ids,
         &call.tool,
         &arguments,
         call.mode,
@@ -436,7 +474,7 @@ async fn response_inner(
                 state,
                 selection_ref,
                 listing.namespace,
-                index_ids,
+                selected,
                 call.client,
             )
             .await

@@ -299,15 +299,10 @@ impl ResolvedSelection {
     }
     pub fn validate(&self) -> Result<()> {
         unique_bounded(&self.project_ids, MAX_SELECTION)?;
-        // U106(d): only an agent selection is an open read, with no Project.
-        let open = self.selection.owner == crate::scoped_reads::SelectionOwnerKind::Agent;
+        let agent = self.selection.owner == crate::scoped_reads::SelectionOwnerKind::Agent;
         ensure!(
-            if open {
-                self.project_ids.is_empty()
-            } else {
-                !self.project_ids.is_empty()
-                    && self.project_ids.windows(2).all(|pair| pair[0] < pair[1])
-            },
+            (agent || !self.project_ids.is_empty())
+                && self.project_ids.windows(2).all(|pair| pair[0] < pair[1]),
             "noncanonical selected Projects"
         );
         let ids = self
@@ -321,11 +316,10 @@ impl ResolvedSelection {
             "noncanonical selected indexes"
         );
         for member in &self.members {
-            if open {
-                // Read whole: one Subtree "" atom per source, no membership.
+            if agent && member.memberships.is_empty() {
+                // A directly selected index reads whole, without a membership.
                 ensure!(
-                    member.memberships.is_empty()
-                        && !member.scope.is_empty()
+                    !member.scope.is_empty()
                         && member.scope.len() <= crate::index_catalog::MAX_SOURCE_ROOTS
                         && member.scope.iter().all(|atom| {
                             atom.kind == crate::index_catalog::PathScope::Subtree

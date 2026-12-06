@@ -2,7 +2,7 @@
 // U110: the window's applied search scope becomes the workspace default of
 // every folder of the window (`airk scope default --workspace <folder>…`;
 // a cleared scope clears it). Runs are serialized with the newest scope
-// winning, an unchanged automatic scope is not sent again, and a failure is
+// winning, automatic and restored scopes never write a default, and a failure is
 // reported on the Agents view without rejecting. The native JSON is recorded
 // fakes; expected argv and views are written out here, never derived from the
 // code under test.
@@ -27,6 +27,7 @@ test('U110 following stores each scope for every window folder, one run at a tim
     const run = f.host.followScope(a, true);
     await Promise.resolve();
     void f.host.followScope(b, true); void f.host.followScope(c, true);
+    void f.host.followScope(a, false); // Automatic renewal cannot replace C.
     for (let turn = 0; turn < 8 && f.calls.length < 2; turn++) {
         assert.equal(gates.length, f.calls.length, 'one scope default is in flight at a time');
         gates.shift()?.(); await new Promise(resolve => setImmediate(resolve));
@@ -38,7 +39,7 @@ test('U110 following stores each scope for every window folder, one run at a tim
     ], 'the superseded scope is skipped');
 });
 
-test('U110 a cleared scope clears the defaults; an unchanged automatic scope is not sent again; a failure is reported, never thrown', async () => {
+test('U110 explicit Clear removes the default, inferred scopes write nothing, and failures are reported', async () => {
     let fail = false;
     const f = fixture(argv => {
         if (argv[0] === 'scope' && argv[1] === 'default' && fail) { throw Object.assign(new Error('The control root is read-only.'), { code: 'workspace_defaults_unwritable' }); }
@@ -52,7 +53,6 @@ test('U110 a cleared scope clears the defaults; an unchanged automatic scope is 
     await f.host.followScope(auto, false);
     await f.host.followScope(null, true);
     assert.deepEqual(f.calls, [
-        ['scope', 'default', '--workspace', app, '--workspace', docs, '--index', idx(4)],
         ['scope', 'default', '--workspace', app, '--workspace', docs],
     ]);
     fail = true;
@@ -62,16 +62,18 @@ test('U110 a cleared scope clears the defaults; an unchanged automatic scope is 
     assert.deepEqual(view.followError, { code: 'workspace_defaults_unwritable', message: 'The control root is read-only.' });
     fail = false;
     await f.host.followScope(auto, false);
-    assert.equal((await f.host.read()).followError, undefined, 'the next success clears the failure');
+    assert.equal((await f.host.read()).followError?.code, 'workspace_defaults_unwritable');
+    await f.host.followScope(auto, true);
+    assert.equal((await f.host.read()).followError, undefined, 'the next explicit success clears the failure');
 });
 
-test('U110 the same scope is sent again when the window folders change; a window without folders sends nothing', async () => {
+test('U110 an explicit scope uses the current window folders and a window without folders sends nothing', async () => {
     let folders = [app];
     const f = fixture(() => ({ schema: 1, entries: [] }), () => folders);
     const scope = { index_ids: [], project_ids: [prj(2)] };
-    await f.host.followScope(scope, false);
+    await f.host.followScope(scope, true);
     folders = [app, docs];
-    await f.host.followScope(scope, false);
+    await f.host.followScope(scope, true);
     folders = [];
     await f.host.followScope(null, true);
     assert.deepEqual(f.calls, [

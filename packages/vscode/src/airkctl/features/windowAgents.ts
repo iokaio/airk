@@ -7,9 +7,9 @@
 //! U110: the MCP endpoint needs no credential, and agents choose their scope per
 //! call (`index_ids`, `index_set_ids`, `workspace`). Connect writes only the
 //! endpoint URL and the response-mode header (`airk agents connect`). The
-//! window's applied search scope becomes the **workspace default** of every folder
-//! of this window (`airk scope default --workspace <folder>…`; a cleared scope
-//! clears it). Runs are serialized and the newest scope wins. A failure is
+//! scope a user applies explicitly becomes the **workspace default** of each
+//! window folder. Explicit Clear removes it. Writes are serialized and the
+//! newest explicit change wins. A failure is
 //! reported on this screen and in the AIRK log; it never fails the scope change.
 //! Every read returns the complete native reports.
 import type { AgentClient } from '../../explorerContracts';
@@ -43,7 +43,7 @@ export interface WorkspaceDefaultView {
 export interface AgentsView {
     /** The folder Connect writes entries for (this window's first folder). */
     readonly folder: string;
-    /** Every folder of this window; each receives the window's applied scope as its workspace default. */
+    /** Every folder of this window. */
     readonly folders: string[];
     readonly entries: AgentEntryView[]; readonly report: unknown;
     readonly manual: AgentManualEntry[]; readonly manualErrors?: FailureView[];
@@ -53,7 +53,7 @@ export interface AgentsView {
     /** Per window folder: the workspace default agents use when a call names no scope. */
     readonly workspaceDefaults: WorkspaceDefaultView[];
     readonly defaultsReport?: unknown; readonly defaultsError?: FailureView;
-    /** The scope this window passes on now; null without an applied scope. */
+    /** The scope available in this window, including an inferred grant. */
     readonly windowScope: { readonly index_ids: string[]; readonly project_ids: string[]; readonly items: ScopeItemView[] } | null;
     /** The last failure to store this window's scope as the workspace default (cleared by the next success). */
     readonly followError?: FailureView;
@@ -66,10 +66,6 @@ export interface ConnectOutcome {
     /** The complete `agents connect` answer. */
     readonly connected: unknown;
     readonly file?: string; readonly url?: string; readonly changed?: boolean;
-    /** The window's scope, which is (or was just made) the workspace default; null without an applied scope. */
-    readonly scope: ScopeItemView[] | null;
-    /** Why the window's scope could not be stored as the workspace default. */
-    readonly defaultError?: FailureView;
 }
 
 /** What the Agents host needs of the window search scope (windowScope.ts). */
@@ -120,15 +116,10 @@ function failure(error: unknown): FailureView {
     return { code: typeof code === 'string' && /^[A-Za-z0-9_]{1,128}$/.test(code) ? code : 'agent_command_failed',
         message: (error instanceof Error ? error.message : String(error)).slice(0, 600) };
 }
-const scopeKey = (folders: readonly string[], scope: AgentDefaultScope | null) =>
-    JSON.stringify([[...folders].sort(), scope ? [[...scope.index_ids].sort(), [...scope.project_ids].sort()] : 'clear']);
-
 export class WindowAgents {
     /** The scope passed on next (newest wins) and the run in flight. */
-    private pending?: { scope: AgentDefaultScope | null; user: boolean };
+    private pending?: { scope: AgentDefaultScope | null };
     private running?: Promise<void>;
-    /** The folders and scope last stored successfully, and the last failure. */
-    private sent?: string;
     private followError?: FailureView;
 
     constructor(private readonly runner: Runner, private readonly folders: () => readonly string[],
@@ -178,8 +169,7 @@ export class WindowAgents {
             ...(this.followError ? { followError: this.followError } : {}) };
     }
 
-    /** (U110) Write `client`'s entry for this folder (URL and response mode only) and make sure this window's
-     * applied scope is the workspace default of its folders. */
+    /** (U110) Write `client`'s entry for this folder with its URL and response mode. */
     async connect(client: AgentClient): Promise<ConnectOutcome> {
         this.requireReady();
         const folder = this.requireFolder();
@@ -189,19 +179,15 @@ export class WindowAgents {
             const refusal = refusalOf(error);
             if (!refusal) throw error;
             return { status: 'refused', client, connected: (error as AirkctlCommandError).result, refusal,
-                ...(refusal.manual ? { manual: refusal.manual } : {}), file: refusal.file, scope: null };
+                ...(refusal.manual ? { manual: refusal.manual } : {}), file: refusal.file };
         }
         const answer = connected && typeof connected === 'object' ? connected as Record<string, unknown> : {};
         this.log(`AIRK: agents connect --client ${client} --project-folder ${folder} completed.`);
-        const scope = this.options.scope?.agentDefaultScope();
-        if (scope) { await this.followScope(scope, true); }
         return { status: 'connected', client, connected,
             ...(manualEntryOf(answer.manual) ? { manual: manualEntryOf(answer.manual) } : {}),
             ...(typeof answer.file === 'string' ? { file: answer.file } : {}),
             ...(typeof answer.url === 'string' ? { url: answer.url } : {}),
-            ...(typeof answer.changed === 'boolean' ? { changed: answer.changed } : {}),
-            scope: scope ? this.items(scope.index_ids, scope.project_ids) : null,
-            ...(scope && this.followError ? { defaultError: this.followError } : {}) };
+            ...(typeof answer.changed === 'boolean' ? { changed: answer.changed } : {}) };
     }
 
     /** Remove this folder's project-level entries for `client` (`agents remove --entry`, complete native rows). */
@@ -219,19 +205,19 @@ export class WindowAgents {
     }
 
     /**
-     * (U110) The window's scope changed: store it as the workspace default of every folder of this window
-     * (`null`: the user cleared it, so the default is cleared). Runs are serialized; a newer scope replaces
-     * one not yet started. An unchanged automatic or restored scope is not sent again. A failure is
-     * recorded and logged; the returned promise never rejects.
+     * Store an explicitly applied scope or clear the default on an explicit
+     * Clear. The newest pending user choice wins. A failure is reported in
+     * the Agents view and does not fail the window scope change.
      */
     followScope(scope: AgentDefaultScope | null, user: boolean): Promise<void> {
-        this.pending = { scope, user };
+        if (!user) return this.settled();
+        this.pending = { scope };
         if (this.running) { return this.running; }
         const run = (async () => {
             try {
                 while (this.pending) {
                     const next = this.pending; this.pending = undefined;
-                    await this.passOn(next.scope, next.user);
+                    await this.passOn(next.scope);
                 }
             } finally { this.running = undefined; }
         })();
@@ -240,14 +226,12 @@ export class WindowAgents {
     }
     /** Resolves when no run is in flight. */
     settled(): Promise<void> { return this.running ?? Promise.resolve(); }
-    private async passOn(scope: AgentDefaultScope | null, user: boolean): Promise<void> {
+    private async passOn(scope: AgentDefaultScope | null): Promise<void> {
         const folders = [...this.folders()];
         if (!folders.length) { return; }
-        const key = scopeKey(folders, scope);
-        if (!user && this.sent === key) { return; }
         try {
             await setWorkspaceDefault(this.runner, folders, scope);
-            this.sent = key; this.followError = undefined;
+            this.followError = undefined;
         } catch (error) {
             this.followError = failure(error);
             this.log(`AIRK: this window's search scope was not stored as the workspace default (${this.followError.code}): ${this.followError.message}`);

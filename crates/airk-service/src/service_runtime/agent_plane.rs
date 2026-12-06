@@ -72,8 +72,7 @@ struct Lease {
     last_used_ms: u64,
 }
 
-/// The identity of an open read's resolved scope: its namespace, catalog
-/// revision and the sorted, deduplicated index set it reads whole.
+/// The stable identity of a whole-index open read, kept for direct indexes.
 pub(super) fn open_scope_identity(
     namespace: Incarnation,
     catalog_revision: CatalogRevision,
@@ -92,6 +91,27 @@ pub(super) fn open_scope_identity(
             namespace.as_bytes(),
             &catalog_revision.get().to_be_bytes(),
             &serde_json::to_vec(&indexes)?,
+        ],
+    ))
+}
+
+/// A membership-bound lease has its own identity, even when its indexes
+/// are identical to a directly named scope.
+pub(super) fn resolved_scope_identity(
+    namespace: Incarnation,
+    revision: CatalogRevision,
+    scope: &airk_core::agent_scope::ResolvedOpenScope,
+) -> anyhow::Result<Sha256Digest> {
+    let indexes = open_scope_identity(namespace, revision, &scope.index_ids)?;
+    if scope.project_ids.is_empty() {
+        return Ok(indexes);
+    }
+    Ok(framed_digest(
+        b"airk/open-agent-membership-scope/1",
+        &[
+            indexes.as_bytes(),
+            &serde_json::to_vec(&scope.direct_index_ids)?,
+            &serde_json::to_vec(&scope.project_ids)?,
         ],
     ))
 }

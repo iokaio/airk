@@ -389,7 +389,7 @@ test('U110 Management › Agents puts the task first: pick an agent, Connect, se
     assert.ok(all.indexOf('Connect a coding agent')<all.indexOf('Ready: agents can connect'),'the connect task comes before the endpoint');
     assert.match(all,/Claude Code in \/work\/app: Connected \(\/work\/app\/\.mcp\.json\)/);
     assert.match(all,new RegExp(`Ready: agents can connect · ${url.replace(/[.]/g,'\\.')}`));
-    assert.match(all,/Agents choose indexes or index sets on each call\. A call that names none uses the workspace default of its folder, which is this window's applied search scope\./);
+    assert.match(all,/Agents choose indexes or index sets on each call\. A call that names none uses the workspace default of its folder\. Use Apply in Search scope to save that default\./);
     assert.match(all,/Workspace default for \/work\/app: /);
     assert.match(all,/Workspace default for \/work\/lib: none \(agents must name indexes on each call\)/);
     assert.doesNotMatch(all,/connection|credential|token|revoke|Let the agent choose/i,'no connection, credential, revoke or choice UI');

@@ -381,6 +381,11 @@ S2b): the admin plane's injected `SelectionReader` runs the same
 
 ### 2.9 Open agent access (U105/U106) [served: service, CLI, HTTPS MCP]
 
+The 6 December 2026 index-set decision supersedes U106(a). A set contributes
+scoped memberships through native Open admission. A directly named index
+reads whole and takes precedence for that index in mixed selections.
+[Current Open read contract](../../crates/airk-service/src/service_runtime/CONTRACT.md#open-reads-through-index-sets).
+
 > **Superseded in part by U110 (§2.11).** HTTPS MCP no longer authenticates
 > agents or reads a connection's stored defaults or agent choice: every MCP
 > session is the built-in local agent session, and `list_indexes` is renamed

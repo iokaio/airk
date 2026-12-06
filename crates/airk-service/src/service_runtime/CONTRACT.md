@@ -308,6 +308,20 @@ report `member_deadline_exhausted` if member work exceeds its actual deadline.
   fences, window and Admin selections, loopback and the Host and `Origin`
   checks.
 
+## Open reads through index sets
+
+An Open selector for an index set uses its catalog membership scopes at the
+admitted revision. CLI and MCP share this resolution through the same native
+membership reader used by I3 and W4. An explicitly named index reads its
+enabled sources whole and takes precedence for that index in a mixed
+selection. A set can still contribute other scoped members.
+
+The delivery observation identifies the Open lease and retains each real
+membership revision and source root. An Open lease with scoped members binds
+the contributing project IDs and directly named index IDs along with the
+resolved index IDs and catalog revision. Set-bound and direct reads of the
+same index therefore have separate lease identities and continuations.
+
 ## Plain-HTTP loopback (23 November 2026, local trust plan C, change-log entry 71)
 
 - The HTTP owner (`service_runtime/http.rs`) binds the retained loopback

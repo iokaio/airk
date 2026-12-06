@@ -281,12 +281,19 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 verified, summary && {...summary,indexes:[...indexes],projects});
             const byIndex = new Map<string,Set<string>>();
             const openRoots = new Map<string,Set<string>>();
-            for (const {row,origin} of combinedRows(verified) ?? []) {
+            for (const {row,origin,body} of combinedRows(verified) ?? []) {
                 if (node && (!origin.project_ids.includes(node.project) || node.root && node.root!==origin.source_root_id ||
                     node.file && node.file!==record(row.citation).path || node.publication && node.publication!==origin.publication.token))
                     throw Error('The search returned a passage outside the selected node or publication.');
                 if (open) {
-                    if (origin.project_ids.length || !indexes.includes(origin.index_id)) throw Error('The search returned a passage outside the workspace default.');
+                    const members = record(body.scope_observation).members;
+                    const grant = Array.isArray(members) && members.map(record).find(member => member.index_id === origin.index_id);
+                    const projects = grant && grant.memberships;
+                    if (!indexes.includes(origin.index_id) || !Array.isArray(projects)
+                        || (projects.length === 0) !== (origin.project_ids.length === 0)
+                        || !origin.project_ids.every(id => projects.some(project => record(project).project_id === id))) {
+                        throw Error('The search returned a passage outside the workspace default.');
+                    }
                     const roots = openRoots.get(origin.index_id) ?? new Set<string>();
                     roots.add(origin.source_root_id);
                     openRoots.set(origin.index_id, roots);
@@ -297,14 +304,21 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
             const current = () => vscode.workspace.isTrusted && !this.disposed && generation===this.generation
                 && binding===JSON.stringify(owner.retryScope());
-            const catalog = open ? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => ({
-                ...index, open: true as const,
-                sources: await Promise.all([...openRoots.get(index.id) ?? []].map(root => owner.openSourceRoot(index.id, root, stamp.catalog_revision))),
-            }))) : await this.tree.passageIndexes(transport,[...indexes],byIndex,current);
+            const catalog = open ? await Promise.all((await owner.openIndexRoots(indexes, stamp.catalog_revision)).map(async index => {
+                const sources = await Promise.all([...openRoots.get(index.id) ?? []].map(root => owner.openSourceRoot(index.id, root, stamp.catalog_revision)));
+                const projects = [...byIndex.get(index.id) ?? []];
+                if (!projects.length) return { ...index, sources, open: true as const };
+                const memberships = await Promise.all(projects.map(project => owner.openMembership(index.id, project, stamp.catalog_revision)));
+                return { ...index, sources: memberships.flatMap(member => sources.flatMap(source => {
+                    const scope = Array.isArray(member.scope) ? member.scope.filter(atom => record(atom).source_root_id === source.id) : [];
+                    return scope.length ? [{ index_id: index.id, project_id: member.project_id, source_root_id: source.id,
+                        original_root: source.canonical_path, aliases: source.aliases, scope }] : [];
+                })) };
+            })) : await this.tree.passageIndexes(transport,[...indexes],byIndex,current);
             if(!current()) return;
             const titleReads: import('./evidenceReads').EvidenceObservation[] = [];
             const projected=await projectEditorPassages(payload,catalog,query,generation,async (indexId,projectIds,path,revision)=>{
-                const outlineTransport = open ? this.evidenceTransport(indexId) : transport;
+                const outlineTransport = open && !projectIds.length ? this.evidenceTransport(indexId) : transport;
                 try {
                     const read=await readEditorEvidence(outlineTransport,{tool:'airk_outline',arguments:{
                         path,origin_publication:revision,compact:false,limit:100,max_bytes:16384}},
@@ -312,7 +326,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                     titleReads.push(read.observation);
                     return read.payload;
                 } finally {
-                    if (open) outlineTransport.close();
+                    if (outlineTransport !== transport) outlineTransport.close();
                 }
             },()=>{if(!current()) throw Error('The workspace changed during source discovery.');});
             if(!current()) return;
@@ -325,7 +339,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             });
             owner.observeSelectedScope?.(payload.selection);
             this.state={...this.state,...projected,titleReads,results,busy:false,initialized:true,codeScoring:scoring,
-                roots:catalog.map(({id,name,root})=>({id,name,root})), scope:owner.selectedScopeObservation(), searchRead:observed.observation};
+                roots:catalog.map(({id,name,root})=>({id,name,root})),
+                scope:open ? selected as unknown as SearchState['scope'] : owner.selectedScopeObservation(), searchRead:observed.observation};
             this.send();
         } catch(error) {
             if(generation===this.generation) this.error(error instanceof Error ? error.message : String(error));
@@ -706,20 +721,21 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!vscode.workspace.isTrusted || this.disposed || !panel || result.generation !== generation
             || !this.location(result.id)) throw new Error('The originating selection is no longer current.');
         const open = this.deps.host.windowScope.readRoute()?.state === 'workspace';
-        const scope = open ? { index_ids: [result.indexId], project_ids: [], member_availability: 'report' as const }
-            : this.combinedScopeArguments();
         const projects = result.origin.project_ids;
-        if (open ? projects.length !== 0 : !scope.index_ids.includes(result.indexId) || !projects.length
-            || !projects.every(id => scope.project_ids.includes(id))) {
+        const admitted = open ? this.state.scope : this.combinedScopeArguments();
+        if (!admitted?.index_ids.includes(result.indexId) || (!open && !projects.length)
+            || !projects.every(id => admitted.project_ids.includes(id))) {
             throw new Error('The cited origin is outside the current search scope.');
         }
         const input: EvidenceRequest = citationRead({ path: result.relative, revision: result.origin.publication.token,
             hash: result.contentHash, start: result.startLine, end: result.endLine });
         input.arguments = { ...input.arguments, ...originArgs(result.origin) };
-        const transport = this.evidenceTransport(open ? result.indexId : undefined);
+        const transport = this.evidenceTransport(open && !projects.length ? result.indexId : undefined);
         const binding = JSON.stringify(this.deps.host.windowScope.retryScope());
         try {
-            const response = await readEditorEvidence(transport, input, { ...scope, index_ids: [result.indexId], project_ids: projects }, 30_000);
+            const response = await readEditorEvidence(transport, input, {
+                index_ids: [result.indexId], project_ids: projects, member_availability: 'report',
+            }, 30_000);
             if (!vscode.workspace.isTrusted || this.disposed || panel !== this.panel || generation !== this.generation
                 || binding !== JSON.stringify(this.deps.host.windowScope.retryScope())
                 || this.location(result.id)?.origin.publication.token !== result.origin.publication.token) {

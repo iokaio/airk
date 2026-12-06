@@ -29,6 +29,14 @@ view. A decode or validation failure returns `invalid_input` with
 grant, named Project and exact catalog revision and rechecks them at delivery.
 The result adds no paths or diagnostic details.
 
+## Open selection membership
+
+An agent-owned combined selection can contain membership-backed members and
+directly selected members. Membership-backed members retain the same Project
+IDs, exact revisions and canonical union of path atoms as I3 and W4.
+A direct member has an empty membership list and a whole-source atom for
+each enabled source. The selection identity includes the effective scope.
+
 ## Workbench agent-code evidence
 
 A combined `find_code` or `related_code` success or required-member failure

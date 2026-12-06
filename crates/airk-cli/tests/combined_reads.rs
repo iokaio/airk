@@ -6058,7 +6058,7 @@ fn refusal_code(refused: &Value) -> String {
 /// U105 (open-agent-access step 5): `airk tools call --index/--set
 /// [--connection]` and M3 `ToolSelection::Open` are one service path. The
 /// list tool and an open read return the same complete result through both;
-/// a set expands to its member indexes read whole. (U110 removed the
+/// a set expands to its real memberships. (U110 removed the
 /// per-connection defaults and agent choice this test also covered.)
 #[tokio::test]
 async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
@@ -6130,7 +6130,7 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
     }
     ensure!(!piped.to_string().contains("grant_nonce"), "N3: {piped}");
 
-    // A set expands to its two member indexes, each read whole.
+    // The selected set admits its two membership scopes.
     let expanded = pipe_read(
         &f,
         open_selection(&[], &[&set_name]),
@@ -6148,6 +6148,35 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
             .len(),
         2,
         "{expanded}"
+    );
+
+    assert_eq!(expanded["selection"]["project_ids"], json!([f.projects[0]]));
+    assert!(!expanded.to_string().contains("boundaryneedle 0 private"));
+    assert!(!expanded.to_string().contains("boundaryneedle 0 impl"));
+    let mixed = pipe_read(
+        &f,
+        open_selection(&[&index_name], &[&set_name]),
+        "airk_search",
+        &arguments,
+    )
+    .await?
+    .map_err(|refused| anyhow::anyhow!("mixed scope refused: {refused}"))?;
+    let mixed = body(&mixed)?;
+    assert_eq!(
+        mixed["selection"]["project_ids"],
+        json!([f.projects[0]]),
+        "{mixed}"
+    );
+    let first = member_body(&mixed, &mixed["members"][0])?;
+    let second = member_body(&mixed, &mixed["members"][1])?;
+    assert_eq!(mixed["members"][0]["index_id"], json!(f.indexes[0]));
+    assert_eq!(
+        first["scope_observation"]["members"][0]["memberships"],
+        json!([])
+    );
+    assert_eq!(
+        second["scope_observation"]["members"][0]["memberships"][0]["project_id"],
+        json!(f.projects[0])
     );
 
     // Refusals before any read: an unknown name, a local call naming nothing.
@@ -9763,6 +9792,100 @@ mod surface_closure {
         let (code, stdout, stderr) = airkctl_full(fixture, &invocation).await?;
         ensure!(code == 0, "CLI {} refused: {stderr}", command.join(" "));
         body(&serde_json::from_str(&stdout)?)
+    }
+
+    #[tokio::test]
+    async fn i3_and_open_find_code_keep_the_same_set_membership() -> Result<()> {
+        use airk_core::{
+            scoped_reads::{ScopeObservation, SelectionOwnerKind},
+            workbench_scoring::{SEARCH_KEY, SEARCH_SCORING_META, SearchScoring},
+        };
+
+        let fixture = Fixture::without_gte_payload(true, true)?;
+        seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+        let _service = fixture.start().await?;
+        let index = fixture.indexes[2];
+        let project = fixture.projects[2];
+        let set = project.to_string();
+        let clock = pipe::clock(&fixture.control).await?;
+        let mut mcp = McpSession::start_configured(&fixture, &set)?;
+        let endpoint = mcp.transport.endpoint.clone();
+        let arguments = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
+        let (code, stdout, stderr) = airkctl_full(
+            &fixture,
+            &[
+                "tools",
+                "call",
+                "airk_find_code",
+                "--set",
+                &set,
+                "--args",
+                &arguments.to_string(),
+            ],
+        )
+        .await?;
+        assert_eq!(code, 0, "{stderr}");
+        let cli: Value = serde_json::from_str(&stdout)?;
+        let public = mcp.call_mcp(2, "find_code", arguments.clone())?["result"].clone();
+        let admin = browser(&fixture, &endpoint, project, "search.call", json!({
+            "selection":{"namespace":clock.namespace, "expected_catalog_revision":clock.revision,
+                "index_ids":[index],"project_ids":[project]},
+            "method":{"tools_call":{"tool":"airk_find_code","arguments":arguments,
+                "selection":"admin","response_mode":"full","usage_client":"unknown"}}
+        })).await?;
+        assert_eq!(admin["status"], "tool_result", "{admin}");
+        assert_eq!(
+            cli["structuredContent"]["read_scope"],
+            json!({"source":"named","index_ids":[index]})
+        );
+        assert_eq!(
+            public["structuredContent"]["read_scope"],
+            json!({"source":"configured","name":set,"index_ids":[index]})
+        );
+        let mut expected = None;
+        for (envelope, owner) in [
+            (&admin["result"], SelectionOwnerKind::Admin),
+            (&cli, SelectionOwnerKind::Agent),
+            (&public, SelectionOwnerKind::Agent),
+        ] {
+            let mut normalized = current_envelope_copy(envelope, false)?;
+            let body = &mut normalized["structuredContent"];
+            assert_eq!(body["outcome"], "found", "{body}");
+            assert_eq!(body["results"][0]["path"], "api/probe.rs");
+            let scope: ScopeObservation =
+                serde_json::from_value(body["scope_observation"].clone())?;
+            scope.validate()?;
+            assert_eq!(scope.selection.owner, owner);
+            assert_eq!(scope.selection.catalog_revision, clock.revision);
+            assert_eq!(scope.members.len(), 1);
+            assert_eq!(scope.members[0].index_id, index);
+            assert_eq!(scope.members[0].memberships.len(), 1);
+            assert_eq!(scope.members[0].memberships[0].project_id, project);
+            body["scope_observation"]["selection"]["owner"] = json!("<delivery-owner>");
+            body["scope_observation"]["selection"]["scope_identity"] = json!("<delivery-scope>");
+            body["scope_observation"]["fingerprint"] = json!("<delivery-fingerprint>");
+            body.as_object_mut()
+                .context("native body")?
+                .remove("read_scope");
+            normalized["content"][0]["text"] = normalized["structuredContent"].clone();
+            let scoring =
+                SearchScoring::from_tool_result(envelope).context("missing scoring observation")?;
+            let scoring_scope = match scoring {
+                SearchScoring::Ordinary { scope, .. } | SearchScoring::Scored { scope, .. } => {
+                    scope
+                }
+            };
+            assert_eq!(scoring_scope, scope.selection);
+            normalized["_meta"][SEARCH_SCORING_META]["scope"]["owner"] = json!("<delivery-owner>");
+            normalized["_meta"][SEARCH_SCORING_META]["scope"]["scope_identity"] =
+                json!("<delivery-scope>");
+            if let Some(expected) = &expected {
+                assert_eq!(&normalized, expected, "equal-input Find Code bodies differ");
+            } else {
+                expected = Some(normalized);
+            }
+        }
+        fixture.assert_sources_unchanged()
     }
 
     #[tokio::test]

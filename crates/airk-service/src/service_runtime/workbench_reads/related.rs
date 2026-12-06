@@ -27,12 +27,27 @@ pub(in crate::service_runtime) enum RelatedScope<'a> {
     Open {
         selection: SelectionScopeRef,
         namespace: Incarnation,
+        scope: &'a airk_core::agent_scope::ResolvedOpenScope,
         client: ClientFamily,
     },
     Private {
         grant: &'a tools_call::SelectionGrant,
         client: ClientFamily,
     },
+}
+
+impl RelatedScope<'_> {
+    pub(super) fn membership_projects(
+        &self,
+        index: airk_core::index_catalog::IndexId,
+    ) -> Option<&[airk_core::index_catalog::QueryProjectId]> {
+        match self {
+            Self::Open { scope, .. } => scope.membership_projects(index),
+            Self::Private { grant, .. } => Some(&grant.selection.project_ids)
+                .filter(|projects| !projects.is_empty())
+                .map(Vec::as_slice),
+        }
+    }
 }
 
 pub(super) async fn attach(
@@ -62,16 +77,20 @@ pub(super) async fn attach(
         RelatedScope::Open {
             selection,
             namespace,
+            scope,
             client,
         } => {
-            tools_call::open_combined_backend(
-                state,
-                selection,
-                namespace,
-                vec![seed.index_id],
-                client,
-            )
-            .await
+            let project_ids = scope.membership_projects(seed.index_id);
+            let restricted = airk_core::agent_scope::ResolvedOpenScope {
+                index_ids: vec![seed.index_id],
+                direct_index_ids: if project_ids.is_none() {
+                    vec![seed.index_id]
+                } else {
+                    Vec::new()
+                },
+                project_ids: project_ids.unwrap_or_default().to_vec(),
+            };
+            tools_call::open_combined_backend(state, selection, namespace, restricted, client).await
         }
         RelatedScope::Private { grant, client } => {
             tools_call::combined_selection_backend(state, grant, client).await

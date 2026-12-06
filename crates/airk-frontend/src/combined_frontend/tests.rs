@@ -663,16 +663,22 @@ fn agent_ref(revision: CatalogRevision) -> SelectionScopeRef {
 /// A two-index open agent read (U106(d)) with the same distinctive nonce
 /// and service instance as the selection fixture.
 fn open_fixture() -> Backend<OpenScope> {
+    let index_ids = vec![
+        IndexId::from_identity(Incarnation::from_bytes([1; 16])),
+        IndexId::from_identity(Incarnation::from_bytes([3; 16])),
+    ];
     Backend {
         control: PathBuf::new(),
         selection: OpenScope {
             log_setup_failure: Arc::new(|_| {}),
             selection_ref: agent_ref(CatalogRevision::try_from(12_u64).unwrap()),
             namespace: Incarnation::from_bytes([0x0a; 16]),
-            index_ids: vec![
-                IndexId::from_identity(Incarnation::from_bytes([1; 16])),
-                IndexId::from_identity(Incarnation::from_bytes([3; 16])),
-            ],
+            scope: airk_core::agent_scope::ResolvedOpenScope {
+                direct_index_ids: index_ids.clone(),
+                index_ids,
+                project_ids: Vec::new(),
+            },
+            connect_selection: Arc::new(|_| Box::pin(async { Err(ScopeReadRefused.into()) })),
             connect: Arc::new(
                 |_: OpenRequest| -> crate::project_client::SelectionGrantFuture {
                     Box::pin(async {
@@ -707,7 +713,7 @@ async fn open_combined_session_has_no_project_and_echoes_only_its_scope() -> Res
     assert!(defaults.project_ids.is_empty());
     assert_eq!(
         defaults.index_ids,
-        Some(backend.selection.index_ids.clone())
+        Some(backend.selection.scope.index_ids.clone())
     );
     for value in [
         json!({"project_ids":["prj_02020202020202020202020202020202"]}),
@@ -720,7 +726,7 @@ async fn open_combined_session_has_no_project_and_echoes_only_its_scope() -> Res
     }
     let expected = json!({"confirmed": false, "selection": {
         "open_scope": {"namespace": "0a".repeat(16), "catalog_revision": 12,
-            "index_ids": backend.selection.index_ids},
+            "index_ids": backend.selection.scope.index_ids},
         "scope_identity": "6a".repeat(32)}});
     let reply = backend
         .call(
@@ -1006,7 +1012,22 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
         index_ids: Some(index_ids.clone()),
         member_availability: MemberAvailability::Report,
     };
-    let open = read_open_snapshot(&control, &agent_ref(revision), namespace, &selected)?;
+    let scope = airk_core::agent_scope::ResolvedOpenScope {
+        direct_index_ids: index_ids.clone(),
+        index_ids: index_ids.clone(),
+        project_ids: Vec::new(),
+    };
+    let read_open = |at: CatalogRevision| {
+        read_open_snapshot(
+            &control,
+            &agent_ref(at),
+            namespace,
+            &scope,
+            &selected,
+            false,
+        )
+    };
+    let open = read_open(revision)?;
     assert!(open.projects.is_empty() && open.resolved.project_ids.is_empty());
     assert_eq!(
         open.members
@@ -1017,20 +1038,18 @@ fn open_snapshot_merges_whole_indexes_with_its_own_cursor_domain() -> Result<()>
     );
     for member in &open.members {
         assert_eq!(member.sources.len(), 1);
-        assert_eq!(member.authority.sources.len(), 1);
+        let OpenMemberAuthority::Direct(authority) = &member.authority else {
+            panic!("expected a whole-index selection");
+        };
+        assert_eq!(authority.sources.len(), 1);
         let resolved = open.resolved.member(member.index.id).unwrap();
         assert!(resolved.memberships.is_empty());
         assert_eq!(resolved.scope.len(), 1);
         assert!(resolved.scope[0].path.is_empty());
     }
     // Stable for the same scope; refused at any other revision.
-    assert_eq!(
-        read_open_snapshot(&control, &agent_ref(revision), namespace, &selected)?.identity,
-        open.identity
-    );
-    assert!(
-        read_open_snapshot(&control, &agent_ref(revision.next()?), namespace, &selected).is_err()
-    );
+    assert_eq!(read_open(revision)?.identity, open.identity);
+    assert!(read_open(revision.next()?).is_err());
     // A window selection of the fixture Projects reads the same two indexes.
     let projects = [60u8, 120]
         .map(|seed| QueryProjectId::from_identity(Incarnation::from_bytes([seed; 16])))
