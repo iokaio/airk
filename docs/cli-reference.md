@@ -5940,6 +5940,8 @@ Options:
           The service's control directory (default: --service-runtime-dir, else the installation's)
 
       --limit <LIMIT>
+          Recent records to return, 1 to 32 (the native recent-page bound)
+
           [default: 32]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
