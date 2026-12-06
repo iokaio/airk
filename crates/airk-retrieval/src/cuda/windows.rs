@@ -802,7 +802,7 @@ pub(super) fn admit(
                 let protected = vendors::hold(item, &directory, root, deadline);
                 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
                 let protected = protected.or_else(|error| {
-                    if error.is::<UntrustedLibraryLocation>() {
+                    if error.is::<UntrustedLibraryLocation>() || error.is::<PrerequisiteMissing>() {
                         return fixture_files.remove(&item.name).ok_or(error);
                     }
                     Err(error)

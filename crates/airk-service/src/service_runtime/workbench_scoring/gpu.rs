@@ -40,14 +40,19 @@ pub(super) struct GpuSession {
     device: Arc<CudaDevice>,
 }
 
+/// anyhow's `is` sees context layers; the source chain sees wrapped causes.
+fn caused_by<T: std::error::Error + Send + Sync + 'static>(error: &anyhow::Error) -> bool {
+    error.is::<T>() || error.chain().any(|cause| cause.is::<T>())
+}
+
 fn library_refusal(error: anyhow::Error) -> ReadRefusal {
-    if error.is::<PrerequisiteMissing>() {
+    if caused_by::<PrerequisiteMissing>(&error) {
         ReadRefusal::PrerequisiteMissing
-    } else if error.is::<PrerequisiteMismatch>() {
+    } else if caused_by::<PrerequisiteMismatch>(&error) {
         ReadRefusal::PrerequisiteMismatch
-    } else if error.is::<UntrustedLibraryLocation>() {
+    } else if caused_by::<UntrustedLibraryLocation>(&error) {
         ReadRefusal::UntrustedLibraryLocation
-    } else if error.is::<DriverMismatch>() {
+    } else if caused_by::<DriverMismatch>(&error) {
         ReadRefusal::DriverMismatch
     } else {
         ReadRefusal::ProviderUnavailable
@@ -311,6 +316,25 @@ mod tests {
                 node("helper", "CPUExecutionProvider", cpu_op),
             ],
         }
+    }
+
+    #[test]
+    fn layered_admission_errors_keep_their_typed_prerequisite_reason() {
+        let missing = anyhow::Error::new(PrerequisiteMissing)
+            .context("cudnn64_9.dll")
+            .context("CUDA closure admission");
+        assert_eq!(library_refusal(missing), ReadRefusal::PrerequisiteMissing);
+        let mismatch = anyhow::Error::new(PrerequisiteMismatch).context("cublas64_12.dll");
+        assert_eq!(library_refusal(mismatch), ReadRefusal::PrerequisiteMismatch);
+        let location = anyhow::anyhow!("elevated search").context(UntrustedLibraryLocation);
+        assert_eq!(
+            library_refusal(location),
+            ReadRefusal::UntrustedLibraryLocation
+        );
+        assert_eq!(
+            library_refusal(anyhow::anyhow!("provider registration failed")),
+            ReadRefusal::ProviderUnavailable
+        );
     }
 
     #[test]

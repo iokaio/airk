@@ -85,7 +85,10 @@ const fn gpu_route_built() -> bool {
 const fn refusal_reason(refusal: ReadRefusal) -> FallbackReason {
     match refusal {
         ReadRefusal::Unsupported => FallbackReason::NoGpuRoute,
-        ReadRefusal::UntrustedLibraryLocation => FallbackReason::PrerequisiteMissing,
+        ReadRefusal::PrerequisiteMissing | ReadRefusal::UntrustedLibraryLocation => {
+            FallbackReason::PrerequisiteMissing
+        }
+        ReadRefusal::PrerequisiteMismatch => FallbackReason::PrerequisiteMismatch,
         ReadRefusal::ProviderUnavailable => FallbackReason::ProviderLoadFailed,
         ReadRefusal::DriverMismatch => FallbackReason::DeviceUnavailable,
         ReadRefusal::ModelAbsent | ReadRefusal::Integrity => {

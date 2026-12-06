@@ -115,30 +115,35 @@ pub(super) fn hold(
         TOOLKIT.contains(&name) || CUDNN.contains(&name),
         UntrustedLibraryLocation
     );
-    system_candidates(name)
-        .and_then(|paths| {
-            let mut eligible = None;
-            for path in paths {
-                in_time(deadline)?;
-                let file = match hold_vendor(row, &path, false, deadline) {
-                    Ok(file) => file,
-                    Err(error)
-                        if error
-                            .downcast_ref::<std::io::Error>()
-                            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-                    {
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                if file.bytes == row.bytes && file.sha == row.sha256 {
-                    ensure!(eligible.is_none(), UntrustedLibraryLocation);
-                    eligible = Some(file);
-                }
+    let paths = system_candidates(name).context(UntrustedLibraryLocation)?;
+    let mut eligible = None;
+    let mut present = false;
+    for path in paths {
+        in_time(deadline)?;
+        let file = match hold_vendor(row, &path, false, deadline) {
+            Ok(file) => file,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                continue;
             }
-            eligible.context(UntrustedLibraryLocation)
-        })
-        .context(UntrustedLibraryLocation)
+            Err(error) => return Err(error.context(UntrustedLibraryLocation)),
+        };
+        present = true;
+        if file.bytes == row.bytes && file.sha == row.sha256 {
+            ensure!(eligible.is_none(), UntrustedLibraryLocation);
+            eligible = Some(file);
+        }
+    }
+    // The approved CUDA and cuDNN images are user-installed prerequisites.
+    // Report which one is absent or different so Help can name the fix.
+    match eligible {
+        Some(file) => Ok(file),
+        None if present => Err(anyhow::Error::new(PrerequisiteMismatch).context(name.to_owned())),
+        None => Err(anyhow::Error::new(PrerequisiteMissing).context(name.to_owned())),
+    }
 }
 
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
