@@ -197,7 +197,10 @@ as elapsed timing observations after validating `effective <= deadline <=` that
 member's admitted `allocation.verification_deadline_ms`, its member identity and
 source/byte bounds. The admitted verification allocation, source outcomes,
 counts, hashes, limits hit, fixed budgets, quota observations and raw receipts
-remain literal; no production deadline or source-check budget is increased.
+remain literal. The current CLI parity fixture also validates each typed
+verification source interval against its enclosing receipt before normalizing
+the two source timestamps. It compares every source identity, hash, outcome
+and evidence association.
 
 Ordinary combined reads also report each member's share of the original request
 clock remaining after metadata I/O. Comparisons validate member identities,

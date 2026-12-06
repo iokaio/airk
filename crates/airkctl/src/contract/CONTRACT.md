@@ -169,6 +169,12 @@ MCP workspace reads require a stored default or another explicit scope under
 the native open-read contract. Requiring that selection prevents a client's
 current folder from automatically authorizing agent reads.
 
+Under an existing multi-index window grant, `files` without a cursor lists
+the first page of each admitted member through the combined handler. The
+CLI omits the cursor for this first page. An explicit null cursor is
+invalid, and an origin-bound command such as `info <path>` still requires
+one originating index from a multi-index grant.
+
 The implicit route applies to the native evidence tools listed in
 `airk_core::tool_names::allows_implicit_cli_catalog` and standalone Workbench
 evidence commands. Project-specific controls and record lists require a
@@ -231,6 +237,9 @@ installed-process startup journey; that qualification uses the matched pair.
 - **Workspace defaults (U110):** `scope default --workspace <absolute folder>…
   [--index <id|name>]… [--set <id|name>]…` stores the default scope of each
   folder in the service (no selector clears it); `scope defaults` lists them.
+  In the editor, explicit Search scope Apply and Clear own these writes.
+  Applying a search draft or recommendation uses a transient Window grant.
+  The next independent search resumes the regular window scope.
   Both print `{"schema":1,"entries":[{"folder","index_ids","index_set_ids",
   "applied_unix_ms"}]}` with every stored default. The documents are not
   schema roots of the generated I2 schema.

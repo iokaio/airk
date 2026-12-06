@@ -63,6 +63,7 @@ export interface ExplorerHost {
     prepareEvidenceConnection?(spec:LaunchSpec,client?:'airk-explorer'|'airk-workbench'):Promise<LaunchSpec>;
     /** Select the drafted indexes and index sets as the window search scope, then prefill an inert Workbench form. */
     prefillCombinedSearch?(search: SearchDraft): Promise<void>;
+    resumeDefaultSearch?(): Promise<void>;
     /** Select the recommended scope as the window search scope, then prefill an inert Workbench form. */
     prefillRecommendedSearch?(search: SearchDraft): Promise<void>;
     /** The window search scope (U77, W4), when the host offers one. */
@@ -798,10 +799,10 @@ export class ExplorerController implements vscode.Disposable {
             // can change while those operations return their committed receipt.
             // Recommendation reads/actions still belong to the evidence epoch.
             const catalogManagement=message.type.startsWith('indexing.')&&!message.type.startsWith('indexing.recommendations')||message.type==='library.read';
-            // Using recommended advice and applying an agent search draft select the window search
-            // scope themselves, which starts a new evidence epoch; their own committed outcome stands.
+            // A draft can install its transient grant and an independent Search can
+            // resume the saved scope before taking its own evidence epoch.
             const managementOrLocal=['admin.session','admin.call','admin.close','admin.catalogExport','pilot.read','admin.open','manage.command','work.action','work.usage','work.activity','work.sessions','agents.read','agents.connect','agents.disconnect','notice.dismiss','details.copy','workbench.toggle','workbench.focus','extension.reload','indexing.recommendations.use','suggestions.resolve'].includes(message.type);
-            if (epoch !== this.selectionEpoch && !catalogManagement&&!managementOrLocal&&!['project.select', 'status.refresh', 'source.choose'].includes(message.type)) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
+            if (epoch !== this.selectionEpoch && !catalogManagement&&!managementOrLocal&&!['project.select', 'status.refresh', 'source.choose', 'search.run'].includes(message.type)) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
             if (message.type !== 'ready' && panelGeneration === this.panel.generation) { this.respond(message.requestId, { data: data ?? null }); }
         } catch (error) {
             if (panelGeneration === this.panel.generation) { this.respond(message.requestId, { error: failure(error) }); }
@@ -867,7 +868,7 @@ export class ExplorerController implements vscode.Disposable {
                     if(instructions.status!=='available'||typeof instructions.text!=='string')throw new Error('Scope instructions unavailable.');
                     await vscode.env.clipboard.writeText(instructions.text);return {copied:true};
                 }
-                // Selects the recommended indexes and index sets as this window's search scope, then prefills Workbench.
+                // Prefill Workbench with the reviewed selection for this search.
                 if(!this.host.prefillRecommendedSearch||!this.host.windowScope?.available())throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED','The window search scope is not available from this AIRK Service (window-scope/1).'));
                 await this.scopeWork(()=>this.host.prefillRecommendedSearch!({query:'',mode:'lexical',limit:12,maxBytes:8192,fullChunks:false,...choice} as SearchDraft));
                 return {prefilled:true};
@@ -1051,6 +1052,8 @@ export class ExplorerController implements vscode.Disposable {
             }
             case 'search.run': {
                 const typed = message as WebviewMessageOf<'search.run'>;
+                this.requireAuthorization(true);
+                if (this.host.resumeDefaultSearch) await this.scopeWork(() => this.host.resumeDefaultSearch!());
                 const project = this.requireProject();
                 if (this.searchState?.result) { this.searchState = { ...this.searchState, resultStale: true }; }
                 const installation = this.host.verifiedInstallationIdentity?.();
@@ -1277,7 +1280,7 @@ export class ExplorerController implements vscode.Disposable {
                 if (typed.status === 'applied' && item?.draft.body.kind === 'search' && item.draft.body.search.project_ids) {
                     const status = this.host.suggestions.status(typed.id)?.status;
                     if (status !== 'pending_review' && status !== 'deferred') { throw new EvidenceFailure(explorerError('PROPOSAL_EXPIRED')); }
-                    // Selects the drafted indexes and index sets as this window's search scope, then prefills Workbench.
+                    // Prefill Workbench with the reviewed selection for this search.
                     if (!this.host.prefillCombinedSearch || !this.host.windowScope?.available()) { throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED', 'The window search scope is not available from this AIRK Service (window-scope/1), so this draft cannot be applied.')); }
                     if (!this.host.suggestions.resolve(typed.id, 'applied')) { throw new EvidenceFailure(explorerError('PROPOSAL_EXPIRED')); }
                     const search = item.draft.body.search;

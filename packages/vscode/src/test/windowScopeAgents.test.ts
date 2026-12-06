@@ -5,8 +5,10 @@
 // session exchange is a recorded fake; expected frames and argv are written
 // out here, never derived from the code under test.
 import { strict as assert } from 'node:assert';
+import Module from 'node:module';
+import type { SearchDraft } from '../explorerDrafts';
 import { test } from 'node:test';
-import { describeArgv, libraryCommands, WindowScope, type AgentScopeChange, type ScopeSession } from '../airkctl/features/windowScope';
+import { describeArgv, libraryCommands, WindowScope, type ScopeSelectionChange, type ScopeSession, WINDOW_SCOPE_KEY, WINDOW_SCOPE_CLEARED_KEY } from '../airkctl/features/windowScope';
 import { WindowAgents } from '../airkctl/features/windowAgents';
 
 const namespace = 'ab'.repeat(16);
@@ -58,28 +60,28 @@ function session() {
     return { fake, library, events, described };
 }
 
-test('U105 the agent default scope is the checked union, the narrowed indexes of an exact pick, or the automatic index; each grant and a user clear notify', async () => {
+test('U105 reports the live grant and separates transient and automatic selection events from default changes', async () => {
     const s = session(), scope = new WindowScope(s.fake, ready, memento(), base, () => {}, s.library);
-    const changes: AgentScopeChange[] = [];
-    scope.onDidChangeAgentScope(change => changes.push(structuredClone(change)));
+    const changes: ScopeSelectionChange[] = [];
+    scope.onDidChangeSelection(change => changes.push(structuredClone(change)));
     assert.equal(scope.agentDefaultScope(), undefined);
     await scope.ensureDefault(workspace);
     assert.deepEqual(scope.agentDefaultScope(), { index_ids: [idx(4)], project_ids: [] }, 'automatic: the window\'s index');
     await scope.readSearchScope();
     await scope.applySearchScope({ project_ids: [prj(1)], index_ids: [idx(5)] });
     assert.deepEqual(scope.agentDefaultScope(), { index_ids: [idx(5)], project_ids: [prj(1)] }, 'union: the checked sets and indexes');
-    await scope.selectIds([prj(2)], [idx(5)]);
+    await scope.selectTransient([prj(2)], [idx(5)]);
     assert.deepEqual(scope.agentDefaultScope(), { index_ids: [idx(5)], project_ids: [] }, 'exact: indexes narrowing a set are sent as indexes');
-    await scope.selectIds([prj(2)], []);
+    await scope.selectTransient([prj(2)], []);
     assert.deepEqual(scope.agentDefaultScope(), { index_ids: [], project_ids: [prj(2)] });
     await scope.applySearchScope({ project_ids: [], index_ids: [] });
     assert.equal(scope.agentDefaultScope(), undefined);
     assert.deepEqual(changes, [
-        { scope: { index_ids: [idx(4)], project_ids: [] }, user: false },
-        { scope: { index_ids: [idx(5)], project_ids: [prj(1)] }, user: true },
-        { scope: { index_ids: [idx(5)], project_ids: [] }, user: true },
-        { scope: { index_ids: [], project_ids: [prj(2)] }, user: true },
-        { scope: null, user: true },
+        { kind: 'automatic' },
+        { kind: 'apply', scope: { index_ids: [idx(5)], project_ids: [prj(1)] } },
+        { kind: 'transient' },
+        { kind: 'transient' },
+        { kind: 'clear' },
     ]);
 });
 
@@ -89,7 +91,7 @@ test('U110 applying a scope stores it as the workspace default of the window fol
     const calls: string[][] = [];
     const agents = new WindowAgents({ session: { json: async argv => { calls.push([...argv]); throw Object.assign(new Error('Unwritable.'), { code: 'workspace_defaults_unwritable' }); } } },
         () => ['/work/app', '/work/lib'], () => {}, () => {}, { scope });
-    scope.onDidChangeAgentScope(change => { void agents.followScope(change.scope, change.user); });
+    agents.followExplicitScope(scope);
     await scope.ensureDefault(workspace);
     await agents.settled();
     assert.deepEqual(calls, [], 'the real inferred WindowScope event performs no default write');
@@ -98,6 +100,75 @@ test('U110 applying a scope stores it as the workspace default of the window fol
     assert.equal(outcome.status, 'scope', 'the apply succeeds although storing the default was refused');
     await agents.settled();
     assert.deepEqual(calls, [['scope', 'default', '--workspace', '/work/app', '--workspace', '/work/lib', '--set', prj(1)]]);
+});
+
+function realExplorerHost() {
+    const loader = Module as unknown as { _load: (name: string, ...args: unknown[]) => unknown };
+    const original = loader._load;
+    loader._load = function (name, ...args) { return name === 'vscode' ? {} : original.call(this, name, ...args); };
+    try {
+        return (require('../airkctl/features/explorerHost') as typeof import('../airkctl/features/explorerHost')).AirkctlExplorerHost;
+    } finally { loader._load = original; }
+}
+
+test('draft and recommended Search Apply preserve the saved default while Search scope Apply and Clear write it', async () => {
+    const s = session();
+    const remembered = { namespace, index_ids: [], project_ids: [prj(1)], explicit: false, union: true };
+    const store = memento({ [WINDOW_SCOPE_KEY]: remembered });
+    const scope = new WindowScope(s.fake, ready, store, base, undefined, s.library);
+    const calls: string[][] = [];
+    let stored: string | undefined = prj(1);
+    const agents = new WindowAgents({ session: { json: async argv => {
+        calls.push([...argv]);
+        const at = argv.indexOf('--set');
+        stored = at === -1 ? undefined : argv[at + 1];
+        return {};
+    } } }, () => [workspace], () => {});
+    const listening = agents.followExplicitScope(scope);
+    const presented: { query: string; indexes: string[] }[] = [];
+    const host = Object.create(realExplorerHost().prototype) as import('../airkctl/features/explorerHost').AirkctlExplorerHost;
+    Object.assign(host, { windowScope: scope });
+    host.bindWorkbench({ prefillWindowSearch: async search => {
+        presented.push({ query: search.query, indexes: scope.managementSelection()!.index_ids });
+    } });
+    const search = { query: 'draft evidence', mode: 'lexical', limit: 12, maxBytes: 8192, fullChunks: false,
+        project_ids: [prj(2)], index_ids: [idx(4)] } satisfies SearchDraft;
+    try {
+        await scope.restore();
+        await host.prefillCombinedSearch(search);
+        await agents.settled();
+        assert.deepEqual(presented, [{ query: 'draft evidence', indexes: [idx(4)] }]);
+        assert.deepEqual(calls, []);
+        assert.equal(stored, prj(1));
+        assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), remembered);
+
+        await host.prefillRecommendedSearch({ ...search, query: '', index_ids: [idx(5)] });
+        await agents.settled();
+        assert.deepEqual(presented.at(-1), { query: '', indexes: [idx(5)] });
+        assert.deepEqual(calls, []);
+        assert.equal(stored, prj(1));
+        assert.deepEqual(store.values.get(WINDOW_SCOPE_KEY), remembered);
+        assert.equal(store.values.has(WINDOW_SCOPE_CLEARED_KEY), false);
+
+        await scope.resumeDefaultSearch(workspace);
+        await agents.settled();
+        assert.deepEqual(scope.managementSelection()?.index_ids, [idx(1), idx(2)]);
+        assert.equal(stored, prj(1));
+        assert.deepEqual(calls, []);
+
+        await scope.applySearchScope({ project_ids: [prj(2)], index_ids: [] });
+        await agents.settled();
+        assert.deepEqual(calls, [['scope', 'default', '--workspace', workspace, '--set', prj(2)]]);
+        assert.equal(stored, prj(2));
+        await scope.clearSearchScope();
+        await agents.settled();
+        assert.deepEqual(calls, [
+            ['scope', 'default', '--workspace', workspace, '--set', prj(2)],
+            ['scope', 'default', '--workspace', workspace],
+        ]);
+        assert.equal(stored, undefined);
+        assert.equal(store.values.has(WINDOW_SCOPE_KEY), false);
+    } finally { listening.dispose(); }
 });
 
 test('U105 descriptions: library describe argv, bounds, and the catalog descriptions read again afterwards', async () => {

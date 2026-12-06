@@ -24,10 +24,10 @@ test('U110 following stores each scope for every window folder, one run at a tim
     const gates: (() => void)[] = [];
     const f = fixture(() => new Promise(resolve => { gates.push(() => resolve({ schema: 1, entries: [] })); }));
     const a = { index_ids: [idx(1)], project_ids: [] }, b = { index_ids: [idx(2)], project_ids: [] }, c = { index_ids: [idx(3)], project_ids: [prj(1)] };
-    const run = f.host.followScope(a, true);
+    const run = f.host.storeWorkspaceDefault({ kind: 'apply', scope: a });
     await Promise.resolve();
-    void f.host.followScope(b, true); void f.host.followScope(c, true);
-    void f.host.followScope(a, false); // Automatic renewal cannot replace C.
+    void f.host.storeWorkspaceDefault({ kind: 'apply', scope: b });
+    void f.host.storeWorkspaceDefault({ kind: 'apply', scope: c });
     for (let turn = 0; turn < 8 && f.calls.length < 2; turn++) {
         assert.equal(gates.length, f.calls.length, 'one scope default is in flight at a time');
         gates.shift()?.(); await new Promise(resolve => setImmediate(resolve));
@@ -39,7 +39,7 @@ test('U110 following stores each scope for every window folder, one run at a tim
     ], 'the superseded scope is skipped');
 });
 
-test('U110 explicit Clear removes the default, inferred scopes write nothing, and failures are reported', async () => {
+test('U110 explicit Clear removes the default and write failures are reported', async () => {
     let fail = false;
     const f = fixture(argv => {
         if (argv[0] === 'scope' && argv[1] === 'default' && fail) { throw Object.assign(new Error('The control root is read-only.'), { code: 'workspace_defaults_unwritable' }); }
@@ -49,21 +49,17 @@ test('U110 explicit Clear removes the default, inferred scopes write nothing, an
         return { schema: 1, entries: [] };
     });
     const auto = { index_ids: [idx(4)], project_ids: [] };
-    await f.host.followScope(auto, false);
-    await f.host.followScope(auto, false);
-    await f.host.followScope(null, true);
+    await f.host.storeWorkspaceDefault({ kind: 'clear' });
     assert.deepEqual(f.calls, [
         ['scope', 'default', '--workspace', app, '--workspace', docs],
     ]);
     fail = true;
-    await f.host.followScope(auto, true);
+    await f.host.storeWorkspaceDefault({ kind: 'apply', scope: auto });
     assert.match(f.logs.at(-1)!, /not stored as the workspace default \(workspace_defaults_unwritable\): The control root is read-only\./);
     const view = await f.host.read();
     assert.deepEqual(view.followError, { code: 'workspace_defaults_unwritable', message: 'The control root is read-only.' });
     fail = false;
-    await f.host.followScope(auto, false);
-    assert.equal((await f.host.read()).followError?.code, 'workspace_defaults_unwritable');
-    await f.host.followScope(auto, true);
+    await f.host.storeWorkspaceDefault({ kind: 'apply', scope: auto });
     assert.equal((await f.host.read()).followError, undefined, 'the next explicit success clears the failure');
 });
 
@@ -71,11 +67,11 @@ test('U110 an explicit scope uses the current window folders and a window withou
     let folders = [app];
     const f = fixture(() => ({ schema: 1, entries: [] }), () => folders);
     const scope = { index_ids: [], project_ids: [prj(2)] };
-    await f.host.followScope(scope, true);
+    await f.host.storeWorkspaceDefault({ kind: 'apply', scope });
     folders = [app, docs];
-    await f.host.followScope(scope, true);
+    await f.host.storeWorkspaceDefault({ kind: 'apply', scope });
     folders = [];
-    await f.host.followScope(null, true);
+    await f.host.storeWorkspaceDefault({ kind: 'clear' });
     assert.deepEqual(f.calls, [
         ['scope', 'default', '--workspace', app, '--set', prj(2)],
         ['scope', 'default', '--workspace', app, '--workspace', docs, '--set', prj(2)],

@@ -5532,7 +5532,19 @@ fn current_member_copy(raw: &Value, status: bool) -> Result<Value> {
             typed.observed_to_unix_ms >= typed.observed_from_unix_ms,
             "crossed verification observation interval"
         );
-        result["source_verification"] = current_interval_copy(receipt)?;
+        let mut comparison = current_interval_copy(receipt)?;
+        let sources = comparison["sources"]
+            .as_array_mut()
+            .context("typed verification sources")?;
+        for (row, observed) in sources.iter_mut().zip(&typed.sources) {
+            ensure!(
+                typed.observed_from_unix_ms <= observed.observed_from_unix_ms
+                    && observed.observed_to_unix_ms <= typed.observed_to_unix_ms,
+                "source verification observation outside the receipt interval"
+            );
+            *row = current_interval_copy(row)?;
+        }
+        result["source_verification"] = comparison;
     }
     if status
         && raw.get("observed_unix_ms").is_some()
@@ -5830,7 +5842,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                 ),
                 6 => (
                     "airk_list_files",
-                    json!({"cursor":null,"prefix":"","limit":10,"max_bytes":8192}),
+                    json!({"prefix":"","limit":10,"max_bytes":8192}),
                 ),
                 7 => ("airk_status", json!({})),
                 8 => (
@@ -5861,6 +5873,28 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             match response {
                 ControlResponse::ToolResult { result } => {
                     let refused = result["isError"].as_bool().unwrap_or(false);
+                    if case == 6 {
+                        let listing = body(&result)?;
+                        assert!(
+                            !refused,
+                            "the first page can list both admitted indexes: {listing}"
+                        );
+                        assert_eq!(
+                            listing["selection"]["index_ids"],
+                            json!([f.indexes[0], f.indexes[1]])
+                        );
+                    } else if case == 8 {
+                        let info = body(&result)?;
+                        assert!(
+                            refused,
+                            "an exact file read still needs its originating index: {info}"
+                        );
+                        assert_eq!(info["error"]["code"], "originating_index_required");
+                        assert_eq!(
+                            info["requires_input"]["choices"],
+                            json!([f.indexes[0], f.indexes[1]])
+                        );
+                    }
                     let mut outcome = ctl_outcome(
                         Some(if refused { 1 } else { 0 }),
                         &serde_json::to_vec(&result)?,
@@ -5955,17 +5989,24 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             failures.push(format!("{} {}", line.join(" "), current["message"]));
         }
     }
-    // Listing and Info refuse ambiguous origins. Corpus Status refuses a
-    // partial window before running the query (decision 38).
-    assert_eq!(failures.len(), 3, "{failures:#?}");
+    // Info needs one originating index and corpus Status refuses a partial
+    // window. Files supports several members on its first page.
+    assert_eq!(failures.len(), 2, "{failures:#?}");
     assert!(
-        failures[0].starts_with("files \"MCP tool failed"),
+        failures[1].starts_with("info api/policy.md \"MCP tool failed"),
         "{failures:#?}"
     );
-    assert!(
-        failures[2].starts_with("info api/policy.md \"MCP tool failed"),
-        "{failures:#?}"
-    );
+    let invalid = pipe_read(
+        &f,
+        window.tool_selection(),
+        "airk_list_files",
+        &json!({"cursor":null,"prefix":"","limit":10,"max_bytes":8192}),
+    )
+    .await?
+    .map_err(|refusal| anyhow::anyhow!("unexpected null-cursor response: {refusal}"))?;
+    let invalid = body(&invalid)?;
+    assert_eq!(invalid["error"]["code"], "invalid_combined_cursor");
+    assert_eq!(invalid["error"]["query_submitted"], false);
     f.assert_sources_unchanged()
 }
 

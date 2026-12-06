@@ -4275,3 +4275,46 @@ cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --n
 
 The independent review and the integrated suite on an installed matching
 candidate remain pending.
+
+## 6 December 2026 transient draft scope and retained Files parity
+
+Draft Apply and Use this query scope both ask the native window owner for
+the exact reviewed selection. The transient selection event carries no
+default to the Agents writer and leaves the remembered workspace choice
+intact. Starting an independent Search resumes the previous window scope.
+Explicit Search scope Apply and Clear still persist the selected default
+or remove it. A regression exercises both live host entry points and the
+default writer independently.
+
+The retained `files` row runs under an existing window grant with two
+members. It does not enter folder inference or consult a stored default.
+The previous expected native input sent a null cursor and triggered
+`invalid_combined_cursor`. The CLI had started omitting the absent
+cursor, so the resulting first-page listing now succeeds. The retained
+test compares the two-member CLI body with an equivalent native first-page
+request, keeps the explicit null-cursor refusal, and verifies that `info`
+still refuses the ambiguous originating index with both choices. The
+comparison validates the typed per-source verification intervals before
+normalizing their two timestamps. The original verification identities,
+hashes, associations and outcomes remain in the comparison.
+
+The Windows execution account, default owner and Explorer all matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+No paid calls or writes to the installed AIRK or munarium ran.
+On the owned incremental `temp/cargo-gte-decision76` target, Nextest
+`15da830f-3e1e-4821-b5f6-bfb80f42c2b9` passed the one selected case with
+711 skipped in 34.91 s including build. The first focused run after
+correcting the request exposed the distinct per-source verification times.
+The final extension suite passed 1,143 tests with two opt-in editor skips
+in 23.02 s. Repository, contract drift, formatting and whitespace checks
+passed. Receipts are in `temp/scope-parity/transient-*.log`.
+
+```text
+npm test --prefix packages/vscode
+pwsh -NoProfile -File scripts/check-repo.ps1
+cargo fmt --all -- --check
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli -p airk-core -p airk-frontend --features test-i4-fixture --lib --test combined_reads -E 'test(=airkctl_combined_reads_match_current_native_handlers)'
+```
+
+Independent recheck and qualification on the installed candidate are
+pending.

@@ -365,7 +365,9 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
         if(message.type==='help'){await vscode.commands.executeCommand('airk.explorer.open',WORKBENCH_HELP_ROUTE);return;}
         this.authorized();
         switch(message.type){
-            case 'project':await this.select(message.id);break;
+            case 'project':
+                if (this.permitted() && message.id !== this.session?.project) await this.host.resumeDefaultSearch?.();
+                await this.select(message.id);break;
             case 'refresh':{const session=this.session;await this.refresh();if(this.session&&this.session===session){const client=this.evidence(),generation=this.generation,identity=this.clientIdentity;const result=await client.call('airk_status',{}, {timeout:STATUS_RESPONSE_TIMEOUT_MS});if(generation===this.generation&&session===this.session&&client===this.client&&identity===this.clientIdentity&&identity===this.evidenceIdentity()&&this.permitted()){this.observeStatus(result.payload,identity!);this.sendStatus();}}break;}
             case 'new':await this.newSession();break;
             case 'stop':this.stop();if(this.session){this.save(this.session);}break;
@@ -378,6 +380,7 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             case 'openSelection':{
                 if(!this.nativeAllowed())throw new Error('Native execution is disabled.');
                 const selection=validateOpenSelection({indexes:message.indexes,sets:message.sets});
+                await this.host.resumeDefaultSearch?.();
                 const spec=this.host.openSelectionSpec?.(selection,this.openSelectionLabel(selection)),key=spec?workbenchProjectKey(spec):undefined;
                 if(!spec||!key)throw new Error('Reading named indexes needs the AIRK Service to be ready in this window.');
                 this.openSpecs=[spec,...this.openSpecs.filter(value=>workbenchProjectKey(value)!==key)].slice(0,8);

@@ -13,6 +13,7 @@
 //! reported on this screen and in the AIRK log; it never fails the scope change.
 //! Every read returns the complete native reports.
 import type { AgentClient } from '../../explorerContracts';
+import type { WindowScope, WorkspaceDefaultChange } from './windowScope';
 import type { Entry, AgentManualEntry, AgentConfigRefusal } from '../../generated/i2';
 import { AirkctlCommandError } from '../session';
 import {
@@ -204,14 +205,19 @@ export class WindowAgents {
         return { removed };
     }
 
+    followExplicitScope(scope: Pick<WindowScope, 'onDidChangeSelection'>): { dispose(): void } {
+        return scope.onDidChangeSelection(change => {
+            if (change.kind === 'apply' || change.kind === 'clear') void this.storeWorkspaceDefault(change);
+        });
+    }
+
     /**
      * Store an explicitly applied scope or clear the default on an explicit
      * Clear. The newest pending user choice wins. A failure is reported in
      * the Agents view and does not fail the window scope change.
      */
-    followScope(scope: AgentDefaultScope | null, user: boolean): Promise<void> {
-        if (!user) return this.settled();
-        this.pending = { scope };
+    storeWorkspaceDefault(change: WorkspaceDefaultChange): Promise<void> {
+        this.pending = { scope: change.kind === 'apply' ? change.scope : null };
         if (this.running) { return this.running; }
         const run = (async () => {
             try {

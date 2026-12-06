@@ -183,7 +183,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         if (!query) { this.error('Enter a search query.'); return; }
         this.cancelRead();
         const request = ++this.searchRequest, panel = this.panel;
-        await this.deps.host.ensureWorkspaceScope(source);
+        await this.deps.host.ensureWorkspaceScope(source, true);
         if (request !== this.searchRequest || this.disposed || panel !== this.panel) return;
         const generation = ++this.generation;
 
@@ -237,7 +237,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     private async searchNode(handle: string | undefined, query: string): Promise<void> {
         const request = ++this.searchRequest;
-        if (!handle) await this.deps.host.ensureWorkspaceScope();
+        if (!handle) await this.deps.host.ensureWorkspaceScope(undefined, true);
         if (this.disposed || request !== this.searchRequest) return;
         const node = handle ? this.tree.selection(handle) : undefined, owner = this.deps.host.windowScope;
         const selection = owner.managementSelection(), summary = windowSearchScope(owner.searchScopeSummary());

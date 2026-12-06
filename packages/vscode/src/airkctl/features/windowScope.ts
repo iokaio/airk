@@ -170,23 +170,25 @@ interface CoveringScope {
 interface Active {
     readonly selection: WindowSelection; readonly scopeIdentity: string; readonly catalogRevision: number;
     readonly expiresAtMs: number; readonly label: string; readonly explicit: boolean;
+    readonly kind: GrantKind;
     /** What the user checked (the Indexing page shows only these); the granted selection may add sets or members. */
     readonly chosenIndexIds: readonly string[]; readonly chosenProjectIds: readonly string[];
     /** Granted automatically for the workspace index (never remembered as the user's choice). */
     readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
-    /** (U105, U110) The scope this grant stores as the workspace default of the window's folders. */
+    /** Scope labels displayed by the Agents view. */
     readonly agent: AgentDefaultScope;
 }
-/** (U105, U110) A change of the scope stored as the window folders' workspace default. `scope` null: the user cleared
- * the window scope. `user`: the user applied or cleared it (an automatic or restored grant is not). */
-export interface AgentScopeChange { readonly scope: AgentDefaultScope | null; readonly user: boolean }
+export type WorkspaceDefaultChange = { readonly kind: 'apply'; readonly scope: AgentDefaultScope } | { readonly kind: 'clear' };
+/** Only explicit Search scope Apply or Clear carries a workspace default change. */
+export type ScopeSelectionChange = WorkspaceDefaultChange | { readonly kind: 'transient' | 'automatic' | 'restore' };
 /** `resolved`: the index sets were derived from picked indexes, so they are derived again on restore.
  * `union` (U104): `project_ids`/`index_ids` are the checked sets and indexes, granted as a union;
  * without it (earlier records, Recommendations and agent drafts) the checked indexes narrow the sets. */
 interface Remembered { installId?: string; namespace: string; project_ids: string[]; index_ids: string[]; explicit: boolean; resolved?: boolean; union?: boolean }
 interface GrantOptions { readonly chosenProjectIds: readonly string[]; readonly chosenIndexIds: readonly string[]; readonly label: string;
     readonly remember?: Omit<Remembered, 'namespace'>; readonly auto?: { readonly folder: string; readonly index: CoveringScope['index'] };
-    readonly agent: AgentDefaultScope; readonly user: boolean; readonly check?: () => void }
+    readonly agent: AgentDefaultScope; readonly kind: GrantKind; readonly check?: () => void }
+type GrantKind = 'apply' | 'transient' | 'automatic' | 'restore';
 type Mode = 'union' | 'exact';
 const sameSet = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every(item => right.includes(item));
 
@@ -230,6 +232,7 @@ export class WindowScope {
     private stale = false;
     private reads = 0;
     private restoring?: Promise<void>;
+    private resuming?: Promise<boolean>;
     private observedSelection?: SelectedScopeObservation;
     private route?: ReadRouteView;
     private resolving?: { folder: string; work: Promise<void> };
@@ -238,7 +241,7 @@ export class WindowScope {
     /** The folder the current route describes. */
     private routeFolder?: string;
     private readonly listeners = new Set<() => void>();
-    private readonly agentListeners = new Set<(change: AgentScopeChange) => void>();
+    private readonly agentListeners = new Set<(change: ScopeSelectionChange) => void>();
     /** Changes on every published change (the Explorer's delivery tag). */
     generation = 0;
 
@@ -249,15 +252,13 @@ export class WindowScope {
     available(): boolean { return this.capabilities()?.includes(WINDOW_SCOPE_CAPABILITY) === true; }
     onDidChange(listener: () => void): { dispose(): void } { this.listeners.add(listener); return { dispose: () => { this.listeners.delete(listener); } }; }
     private changed(): void { this.generation++; for (const listener of [...this.listeners]) { try { listener(); } catch { /* Listener failures stay local. */ } } }
-    /** (U105) After every granted scope (user, automatic or restored) and every user clear. */
-    onDidChangeAgentScope(listener: (change: AgentScopeChange) => void): { dispose(): void } {
+    onDidChangeSelection(listener: (change: ScopeSelectionChange) => void): { dispose(): void } {
         this.agentListeners.add(listener); return { dispose: () => { this.agentListeners.delete(listener); } };
     }
-    private agentScopeChanged(change: AgentScopeChange): void {
+    private selectionChanged(change: ScopeSelectionChange): void {
         for (const listener of [...this.agentListeners]) { try { listener(change); } catch { /* Listener failures stay local. */ } }
     }
-    /** (U105, U110) The workspace default scope: the user's checked index sets and indexes (union),
-     * the granted indexes of an exact choice, or the window's index for the automatic scope; undefined without a scope. */
+    /** Scope of the live window grant for the Agents view. Stored defaults are read separately. */
     agentDefaultScope(): AgentDefaultScope | undefined {
         const current = this.active ? this.current : undefined;
         return current ? { index_ids: [...current.agent.index_ids], project_ids: [...current.agent.project_ids] } : undefined;
@@ -430,7 +431,7 @@ export class WindowScope {
         }
         if (!project_ids.length && !index_ids.length) { await this.clearSearchScope(); return { status: 'scope_released' }; }
         if (choices?.namespace === undefined || choices.revision === undefined) { throw new WindowScopeError('search_scope_choices_required', 'Load the search choices first.'); }
-        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, true);
+        const result = await this.grantChoice(choices.namespace, choices.revision, project_ids, index_ids, reviewed ? 'exact' : 'union', !reviewed, 'apply');
         await this.store.update(WINDOW_SCOPE_CLEARED_KEY, undefined);
         return result;
     }
@@ -470,17 +471,14 @@ export class WindowScope {
         return outcome;
     }
 
-    /** Re-read the catalog, then grant these ids at its current revision (Recommendations and agent search drafts).
-     * The named indexes narrow the named sets, exactly as the native selection says. */
-    async selectIds(project_ids: readonly string[] | undefined, index_ids: readonly string[] | undefined): Promise<Record<string, unknown>> {
+    /** Grant the exact reviewed scope for a Workbench draft at the current revision. */
+    async selectTransient(project_ids: readonly string[] | undefined, index_ids: readonly string[] | undefined): Promise<Record<string, unknown>> {
         this.require();
         const projects = ids(project_ids, 'prj_'), indexes = ids(index_ids, 'idx_');
         if (!projects.length && !indexes.length) { throw new WindowScopeError('window_scope_project_required', 'The suggested scope names no index or index set; choose one in Indexing › Search scope.'); }
         await this.settled();
         await this.readSearchScope();
-        const result = await this.grantChoice(this.choices!.namespace!, this.choices!.revision!, projects, indexes, 'exact', false, true);
-        await this.store.update(WINDOW_SCOPE_CLEARED_KEY, undefined);
-        return result;
+        return this.grantChoice(this.choices!.namespace!, this.choices!.revision!, projects, indexes, 'exact', false, 'transient');
     }
 
     /** Every membership at the loaded revision (bounded pages): which index sets hold each index.
@@ -518,10 +516,18 @@ export class WindowScope {
         this.changed();
     }
 
-    /** Release the scope. `user` (the default): the user cleared it, so no automatic scope replaces it. */
-    async clearSearchScope(user = true, check?: () => void): Promise<void> {
-        // A user's change waits for an automatic resolution in flight, so that grant cannot land after it.
-        if (user) { await this.settled(); }
+    /** Explicit Clear releases the grant and removes the remembered and stored defaults. */
+    async clearSearchScope(): Promise<void> {
+        await this.settled();
+        await this.releaseScope();
+        await this.store.update(WINDOW_SCOPE_KEY, undefined);
+        await this.store.update(WINDOW_SCOPE_CLEARED_KEY, this.installId() ?? true);
+        if (this.route) { this.route = { state: 'cleared' }; }
+        this.changed();
+        this.selectionChanged({ kind: 'clear' });
+    }
+
+    private async releaseScope(check?: () => void): Promise<void> {
         check?.();
         if (this.available()) {
             const outcome = await this.session.scopeRelease();
@@ -530,13 +536,6 @@ export class WindowScope {
             if (outcome.status !== 'scope_released') { throw new WindowScopeError('session_invalid_response', 'The AIRK session answered the release unexpectedly.'); }
         }
         this.current = undefined; this.observedSelection = undefined; this.stale = false;
-        if (user) {
-            await this.store.update(WINDOW_SCOPE_KEY, undefined);
-            await this.store.update(WINDOW_SCOPE_CLEARED_KEY, this.installId() ?? true);
-            if (this.route) { this.route = { state: 'cleared' }; }
-        }
-        this.changed();
-        if (user) { this.agentScopeChanged({ scope: null, user: true }); }
     }
 
     /**
@@ -547,7 +546,7 @@ export class WindowScope {
      * `create`: an index in no index set first gets a visible index set named after it, then the catalog is
      * read again and the choice granted at its new revision.
      */
-    private async grantChoice(namespace: string, revision: number, project_ids: string[], index_ids: string[], mode: Mode, create = false, user = false): Promise<Record<string, unknown>> {
+    private async grantChoice(namespace: string, revision: number, project_ids: string[], index_ids: string[], mode: Mode, create = false, kind: Exclude<GrantKind, 'automatic'> = 'restore'): Promise<Record<string, unknown>> {
         if (mode === 'exact' && project_ids.length) {
             const members = await this.members(project_ids, revision, namespace);
             const granted = index_ids.length ? index_ids : members;
@@ -556,8 +555,8 @@ export class WindowScope {
             return this.grant(namespace, revision, project_ids, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids,
                 label: index_ids.length ? `${this.names('projects', project_ids)} (${this.names('indexes', index_ids)})` : this.names('projects', project_ids),
                 remember: { project_ids, index_ids: granted, explicit: index_ids.length > 0 },
-                // Open reads take a set whole (U106a): indexes narrowing the sets go to the agent as indexes.
-                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, user });
+                // Stored selectors have a union shape. A narrowed choice names its indexes.
+                agent: index_ids.length ? { index_ids: granted, project_ids: [] } : { index_ids: [], project_ids }, kind });
         }
         const members = project_ids.length ? await this.members(project_ids, revision, namespace) : [];
         const extra = index_ids.filter(id => !members.includes(id));
@@ -573,7 +572,7 @@ export class WindowScope {
                 }
                 await this.readSearchScope(); await this.readIndexSets();
                 const fresh = this.choices!;
-                return this.grantChoice(fresh.namespace!, fresh.revision!, project_ids, index_ids, mode, false, user);
+                return this.grantChoice(fresh.namespace!, fresh.revision!, project_ids, index_ids, mode, false, kind);
             }
             if (missing.length) {
                 const one = missing.length === 1;
@@ -590,14 +589,34 @@ export class WindowScope {
         const remember: Omit<Remembered, 'namespace'> = mode === 'union'
             ? { project_ids, index_ids, explicit: index_ids.length > 0, union: true }
             : { project_ids: sets, index_ids, explicit: true, resolved: true };
-        // Union: the agent reads the checked sets whole plus the checked indexes; an exact pick of indexes alone names them.
+        // A union stores the checked sets and indexes. An exact index pick names only those indexes.
         const agent = mode === 'union' ? { index_ids, project_ids } : { index_ids: granted, project_ids: [] };
-        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, user });
+        return this.grant(namespace, revision, sets, granted, { chosenProjectIds: project_ids, chosenIndexIds: index_ids, label, remember, agent, kind });
     }
     /** Display names (else IDs) of loaded choices, bounded for a label. */
     private names(kind: 'indexes' | 'projects', list: readonly string[]): string {
         const rows = kind === 'indexes' ? this.choices?.indexes : this.choices?.projects;
         return list.map(id => { const row = rows?.find(item => item.id === id); return typeof row?.name === 'string' && row.name ? row.name : id; }).join(', ').slice(0, 512);
+    }
+
+    /** Leave the prefilled Workbench search before starting an independent search. */
+    resumeDefaultSearch(folder: string | undefined): Promise<boolean> {
+        if (this.resuming) return this.resuming;
+        const prior = this.current;
+        if (prior?.kind !== 'transient') return Promise.resolve(false);
+        const settled = this.settled();
+        this.resuming = (async () => {
+            await settled;
+            if (this.current !== prior) return false;
+            this.setRoute({ state: 'checking' });
+            await this.releaseScope(() => {
+                if (this.current !== prior) throw new WindowScopeError('request_superseded', 'The search scope changed.');
+            });
+            await this.restore();
+            await this.ensureDefault(folder);
+            return true;
+        })().finally(() => { this.resuming = undefined; });
+        return this.resuming;
     }
 
     /** Resolve a folder through the CLI's stored default and covering-index rules. */
@@ -625,8 +644,9 @@ export class WindowScope {
         this.resolving = { folder, work };
         return work;
     }
-    /** Wait for an automatic resolution in flight (its failures are its own). */
+    /** Wait for pending scope reconciliation before an explicit change. */
     private async settled(): Promise<void> {
+        await this.resuming?.catch(() => undefined);
         const work = this.resolving?.work;
         if (work) { await work.catch(() => undefined); }
     }
@@ -657,7 +677,8 @@ export class WindowScope {
                 if (current && !current.auto) return;
                 if (current?.auto) {
                     this.setRoute({ state: 'checking' });
-                    await this.clearSearchScope(false, check);
+                    await this.releaseScope(check);
+                    this.changed();
                 }
                 check();
                 this.setRoute({ state: 'workspace', ...resolved });
@@ -676,7 +697,7 @@ export class WindowScope {
             if (this.store.get(WINDOW_SCOPE_CLEARED_KEY) === (this.installId() ?? true)) { this.setRoute({ state: 'cleared' }); return; }
             await this.grant(selection.namespace, selection.expected_catalog_revision, selection.project_ids, selection.index_ids,
                 { chosenProjectIds: [], chosenIndexIds: [index.id], label: index.name, auto: { folder, index },
-                    agent: { index_ids: [index.id], project_ids: [] }, user: false, check });
+                    agent: { index_ids: [index.id], project_ids: [] }, kind: 'automatic', check });
             check();
             this.setRoute({ state: 'scope', automatic: true, indexId: index.id, indexName: index.name });
         } catch (error) {
@@ -781,19 +802,20 @@ export class WindowScope {
         }
         if (outcome.status !== 'scope') { throw new WindowScopeError('session_invalid_response', 'The AIRK session answered the scope request unexpectedly.'); }
         this.current = { selection, scopeIdentity: outcome.scope_identity, catalogRevision: outcome.catalog_revision, expiresAtMs: outcome.expires_at_ms,
-            label: options.label, explicit: options.chosenIndexIds.length > 0,
+            label: options.label, explicit: options.chosenIndexIds.length > 0, kind: options.kind,
             chosenIndexIds: [...options.chosenIndexIds], chosenProjectIds: [...options.chosenProjectIds], ...(options.auto ? { auto: options.auto } : {}),
             agent: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] } };
         this.observedSelection = undefined;
         this.stale = false;
-        // An automatic scope is derived again from the catalog; only the user's choice is remembered.
-        if (options.remember && !options.auto) {
+        if (options.kind === 'apply' && options.remember) {
             await this.store.update(WINDOW_SCOPE_KEY, { namespace, ...options.remember, ...(installId === undefined ? {} : { installId }) } satisfies Remembered);
-            if (this.route) { this.route = { state: 'scope', automatic: false }; }
         }
+        if (!options.auto && this.route) { this.route = { state: 'scope', automatic: false }; }
         this.changed();
         options.check?.();
-        this.agentScopeChanged({ scope: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] }, user: options.user });
+        this.selectionChanged(options.kind === 'apply'
+            ? { kind: 'apply', scope: { index_ids: [...options.agent.index_ids], project_ids: [...options.agent.project_ids] } }
+            : { kind: options.kind });
         return { ...outcome };
     }
     /** Member indexes of the chosen index sets at `revision` (memberships pages, bounded). A membership

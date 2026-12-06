@@ -64,7 +64,7 @@ exports.activate = async context => {
   const output = vscode.window.createOutputChannel('Isolated AIRK Workbench');
   const windowScope = new WindowScope(session, () => session.hello?.capabilities, context.workspaceState,
     () => ({command:image, installDir:path.dirname(image), root:vscode.workspace.workspaceFolders[0].uri.fsPath}));
-  await windowScope.selectIds([project], []);
+  await windowScope.selectTransient([project], []);
   const host = {windowScope,trusted:()=>vscode.workspace.isTrusted};
   const airkctl = {session,state:{kind:'ready'}};
   const {ManagementController} = require(path.join(runtime,'out/management/panel.js'));

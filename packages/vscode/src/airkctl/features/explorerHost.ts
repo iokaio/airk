@@ -182,8 +182,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
                 void this.windowScope.restore().then(() => this.ensureWorkspaceScope());
             }
         }), { dispose: () => this.live.dispose() },
-        // U110: every applied or automatically granted scope becomes the workspace default of this window's folders.
-        this.windowScope.onDidChangeAgentScope(change => { void this.agents.followScope(change.scope, change.user); }));
+        this.agents.followExplicitScope(this.windowScope));
     }
     serviceRecovering(): boolean { return waitingForService(this.airkctl.state); }
     installationIdentity(): string | undefined { return this.airkctl.installation?.pointer.install_id; }
@@ -205,13 +204,13 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         if (this.airkctl.state.kind !== 'ready' || !installation || !root) { return undefined; }
         return openSelectionSpec({ command: installation.airkctl, installDir: installation.record.locations.program, root }, selection, label);
     }
-    /** Recommendations "Use this query scope": select it as the window scope, then prefill Workbench. */
+    /** Recommendations "Use this query scope": prefill Workbench under a transient grant. */
     prefillRecommendedSearch(search: SearchDraft): Promise<void> { return this.prefillUnderScope(search); }
     /** Suggestions "Apply" of an agent search draft naming index sets: the same path. */
     prefillCombinedSearch(search: SearchDraft): Promise<void> { return this.prefillUnderScope(search); }
     private async prefillUnderScope(search: SearchDraft): Promise<void> {
         if (!this.workbench) { throw Object.assign(new Error('The AIRK Workbench is not available in this window.'), { code: 'workbench_unavailable' }); }
-        await this.windowScope.selectIds(search.project_ids, search.index_ids);
+        await this.windowScope.selectTransient(search.project_ids, search.index_ids);
         await this.workbench.prefillWindowSearch(search);
     }
 
@@ -264,9 +263,14 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
             || folders[0])?.uri.fsPath;
     }
     /** Explorer and Workbench resolve the folder through the same held window. */
-    async ensureWorkspaceScope(source?: vscode.Uri): Promise<void> {
+    async ensureWorkspaceScope(source?: vscode.Uri, independentSearch = false): Promise<void> {
         if (this.airkctl.state.kind === 'checking') await this.airkctl.check();
-        await this.windowScope.ensureDefault(this.workspaceFolder(source));
+        const folder = this.workspaceFolder(source);
+        if (independentSearch && await this.windowScope.resumeDefaultSearch(folder)) return;
+        await this.windowScope.ensureDefault(folder);
+    }
+    async resumeDefaultSearch(): Promise<void> {
+        await this.windowScope.resumeDefaultSearch(this.workspaceFolder());
     }
     private reacquiredAt = 0;
     /** After the session child ended, subscribe again and re-apply the remembered or automatic

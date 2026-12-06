@@ -248,15 +248,15 @@ test('Recommendations and agent search drafts select their scope after reading t
     let revision = 4;
     const s = session(() => revision), scope = new WindowScope(s.fake, ready, memento(), base);
     await scope.readSearchScope(); revision = 5;
-    await scope.selectIds([prj(1)], [idx(1)]);
+    await scope.selectTransient([prj(1)], [idx(1)]);
     assert.deepEqual(s.controls.slice(2, 4).map(method => [method.catalog_page.request.kind, method.catalog_page.request.expected_catalog_revision]), [['indexes', null], ['projects', 5]]);
     assert.deepEqual(s.selects, [{ namespace, expected_catalog_revision: 5, index_ids: [idx(1)], project_ids: [prj(1)] }]);
     // U103: an index alone resolves to the index sets that hold it; only the index is shown checked.
-    await scope.selectIds(undefined, [idx(2)]);
+    await scope.selectTransient(undefined, [idx(2)]);
     assert.deepEqual(s.selects.at(-1), { namespace, expected_catalog_revision: 5, index_ids: [idx(2)], project_ids: [prj(1)] });
     assert.deepEqual(scope.searchScopeSelection(), { index_ids: [idx(2)], project_ids: [], active: true });
-    await assert.rejects(scope.selectIds(undefined, [idx(3)]), (error: any) => error.code === 'window_scope_index_not_readable', 'an empty-scope membership is no index set');
-    await assert.rejects(scope.selectIds(undefined, undefined), (error: any) => error.code === 'window_scope_project_required');
+    await assert.rejects(scope.selectTransient(undefined, [idx(3)]), (error: any) => error.code === 'window_scope_index_not_readable', 'an empty-scope membership is no index set');
+    await assert.rejects(scope.selectTransient(undefined, undefined), (error: any) => error.code === 'window_scope_project_required');
     assert.equal(s.selects.length, 2);
 });
 
@@ -340,7 +340,7 @@ test('the native workspace default releases an inferred grant and routes reads t
     const s = autoSession({ sets: true, workspaceDefault: () => workspaceDefault });
     const scope = new WindowScope(s.fake, ready, memento(), base, undefined, s.library);
     const changes: unknown[] = [];
-    scope.onDidChangeAgentScope(change => changes.push(change));
+    scope.onDidChangeSelection(change => changes.push(change));
     await scope.ensureDefault(workspace);
     workspaceDefault = stored;
     await scope.ensureDefault(workspace);
@@ -439,7 +439,7 @@ function switchingAutomatic(stage: AutomaticStage) {
                 index: { id: idx(n), name: `Index ${n}`, root: target } };
         },
     });
-    scope.onDidChangeAgentScope(change => agentChanges.push(structuredClone(change)));
+    scope.onDidChangeSelection(change => agentChanges.push(structuredClone(change)));
     return { scope, selects, agentChanges, entered, resume,
         follow: (n: number, fail = false) => { failThird = fail; return scope.ensureDefault(folder(n)); } };
 }
@@ -478,7 +478,7 @@ for (const stage of ['resolve', 'grant'] as const) {
         assert.equal(f.scope.readRoute()?.state, 'failed');
         assert.equal(f.scope.active, false);
         assert.equal(f.scope.identity(), undefined);
-        assert.deepEqual(f.agentChanges, [{ scope: { index_ids: [idx(1)], project_ids: [] }, user: false }], 'superseded B never updates following agents');
+        assert.deepEqual(f.agentChanges, [{ kind: 'automatic' }], 'superseded B never updates following agents');
         if (stage !== 'grant') {
             assert.deepEqual(f.selects.map(selection => selection.index_ids), [[idx(1)]], 'obsolete work stops before native grant');
         }
@@ -495,7 +495,7 @@ test('R02 session loss invalidates an automatic grant acknowledgment still in fl
     await pending;
     assert.equal(f.scope.active, false);
     assert.equal(f.scope.identity(), undefined);
-    assert.deepEqual(f.agentChanges, [{ scope: { index_ids: [idx(1)], project_ids: [] }, user: false }]);
+    assert.deepEqual(f.agentChanges, [{ kind: 'automatic' }]);
 });
 
 test('R02 successful automatic switch grants B and explicit multi-index scope survives backing changes', async () => {
