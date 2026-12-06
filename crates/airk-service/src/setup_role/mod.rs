@@ -12,6 +12,8 @@
 pub(crate) mod effects;
 mod files;
 mod in_place;
+#[cfg(all(test, windows))]
+mod in_place_journey;
 mod inno;
 mod leftovers;
 mod mac_login;
@@ -106,7 +108,10 @@ fn system_clock() -> u64 {
 
 /// The canonical image of this process and its SHA-256.
 fn own_image() -> Result<(PathBuf, Sha256Digest)> {
-    let path = std::env::current_exe()?.canonicalize()?;
+    let path = std::env::current_exe()?;
+    #[cfg(all(test, windows))]
+    let path = in_place_journey::own_image().unwrap_or(path);
+    let path = path.canonicalize()?;
     let (digest, _) = files::digest_file(&path)?;
     Ok((path, digest))
 }
@@ -607,7 +612,7 @@ fn authorize_image(
         .signing
         .as_ref()
         .context("payload_unsigned: missing signing identity")?;
-    airk_process::signature::verify(signature_claim(signing), &[own_path])
+    verify_signature(signing, &[own_path])
         .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
     if matches!(mode, SetupMode::Complete | SetupMode::AdmitRemoval) {
         let program = PathBuf::from(&operation.locations.program);
@@ -620,11 +625,8 @@ fn authorize_image(
                 installed.record.executables.airk.sha256 == own_digest,
                 "role_admission_refused: this airk image is not the installed airk"
             );
-            airk_process::signature::verify(
-                signature_claim(&installed.record.signing),
-                &[own_path],
-            )
-            .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+            verify_signature(&installed.record.signing, &[own_path])
+                .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
         } else {
             ensure!(
                 placed == own_path || prepared_custody,
@@ -655,9 +657,20 @@ fn signature_claim(signing: &Signing) -> airk_process::signature::Claim<'_> {
     }
 }
 
+fn verify_signature(
+    signing: &Signing,
+    images: &[&Path],
+) -> std::result::Result<airk_process::signature::Verdict, airk_process::signature::Refusal> {
+    #[cfg(all(test, windows))]
+    if let Some(result) = in_place_journey::verify_signed_fixture(signing, images) {
+        return result;
+    }
+    airk_process::signature::verify(signature_claim(signing), images)
+}
+
 fn verify_existing(pointer: &Path) -> Result<()> {
     let discovery = airk_ipc::install_reader::read(pointer, |signing, images| {
-        airk_process::signature::verify(signature_claim(signing), images)
+        verify_signature(signing, images)
             .map(|_| ())
             .map_err(|error| (error.code.into(), error.message))
     });
@@ -1264,22 +1277,20 @@ impl Setup {
         // The I4 readers' own check (contracts §5.4.3), so the record is
         // written only for a pair they will accept (plan §9.6.3).
         let airk = plan::program_file(&program, &self.inventory.executables.airk);
-        let verdict = airk_process::signature::verify(
-            signature_claim(signing),
-            &[airkctl.as_path(), airk.as_path()],
-        )
-        .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
+        let verdict = verify_signature(signing, &[airkctl.as_path(), airk.as_path()])
+            .map_err(|refusal| anyhow::anyhow!("{}: {}", refusal.code, refusal.message))?;
         let signatures = match verdict {
             airk_process::signature::Verdict::Signed => "the pair's signatures verify against C10",
             airk_process::signature::Verdict::DigestOnly => {
                 "the pair is unsigned (Linux: integrity rests on the record digest)"
             }
         };
-        airk_installer::service_manager::check_executable_identity(
-            &airkctl,
-            &format!("airk {VERSION}"),
-        )
-        .context("pair_mismatch: the placed airk reports another version")?;
+        #[cfg(not(all(test, windows)))]
+        let check_cli = airk_installer::service_manager::check_executable_identity;
+        #[cfg(all(test, windows))]
+        let check_cli = in_place_journey::check_cli;
+        check_cli(&airkctl, &format!("airk {VERSION}"))
+            .context("pair_mismatch: the placed airk reports another version")?;
         Ok(signatures)
     }
 

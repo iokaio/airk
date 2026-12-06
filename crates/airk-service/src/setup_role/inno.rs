@@ -108,7 +108,7 @@ pub(super) fn resume_seal_required(pointer_written: bool, action: Action) -> boo
 
 pub(super) fn require_start_custody(image: &InstallationImage) -> Result<()> {
     require_start_custody_with(image, |signing, paths| {
-        airk_process::signature::verify(signature_claim(signing), paths)
+        verify_signature(signing, paths)
             .map(|_| ())
             .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))
     })
@@ -188,7 +188,7 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
         own.1 == image.record.executables.airk.sha256 && image.record.version == VERSION,
         "inno_seal_refused: exact original native image required"
     );
-    airk_process::signature::verify(signature_claim(&image.record.signing), &[own.0.as_path()])
+    verify_signature(&image.record.signing, &[own.0.as_path()])
         .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
     let program = Path::new(&image.record.locations.program);
     require_placed_executables(program, &image.record)?;
@@ -241,11 +241,8 @@ fn write(operation: &SetupOperation, image: &InstallationImage) -> Result<()> {
     handoff
         .validate_for(image)
         .map_err(|error| anyhow::anyhow!("inno_seal_refused: {}", error.code()))?;
-    airk_process::signature::verify(
-        signature_claim(&image.record.signing),
-        &[program.join(name).as_path()],
-    )
-    .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
+    verify_signature(&image.record.signing, &[program.join(name).as_path()])
+        .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
     airk_ipc::private_record::write_owner_at(
         &root,
         HANDOFF_FILE,

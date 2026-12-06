@@ -202,6 +202,14 @@ the restarted service endpoint. If a local process still holds an installed exec
 the user to close it before retrying. The wrapper uses the original operation
 for verified placement, publication, service startup and recovery.
 
+The Windows repair and interrupted-upgrade regressions use a private I4
+pointer and an activated catalog with a searchable index. They run native
+plan, prepare, recovery projections, completion, sealing and startup
+admission. The interrupted wrapper exits after replacing one executable.
+The fixture models Authenticode and the CLI launch with inert images.
+Signed installer and service process qualification use integrated suite
+section 10. [Installed suite](../../../../docs/testing/integrated-suite.md#10-in-place-upgrade)
+
 Native program cleanup uses the original opened program object and nofollow
 ancestors, retaining changed/aliased payload files. Windows opens each file
 with read/delete access without write/delete sharing, checks the exact-handle

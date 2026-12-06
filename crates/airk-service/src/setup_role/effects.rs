@@ -493,6 +493,10 @@ pub(crate) fn retire_legacy_trust(state: &Path) -> Result<(String, Vec<String>)>
 /// Start the installed service through the installed `airk` (U94).
 /// Returns the `Health` line it printed.
 pub(crate) fn start(airkctl: &Path) -> Result<String> {
+    #[cfg(all(test, windows))]
+    if let Some(result) = super::in_place_journey::start(airkctl) {
+        return result;
+    }
     let output = std::process::Command::new(airkctl)
         .args(["--output", "json", "service", "start"])
         .stdin(std::process::Stdio::null())

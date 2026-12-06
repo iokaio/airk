@@ -10,15 +10,15 @@ use airk_core::{
 use serde_json::{Value, json};
 use std::fs;
 
-struct Fixture {
+pub(in crate::setup_role) struct Fixture {
     _owner: tempfile::TempDir,
-    pointer: PathBuf,
-    operation: SetupOperation,
-    original: InstallationImage,
+    pub(in crate::setup_role) pointer: PathBuf,
+    pub(in crate::setup_role) operation: SetupOperation,
+    pub(in crate::setup_role) original: InstallationImage,
     candidate: InstallationImage,
 }
 
-fn fixture(fresh: bool) -> Result<Fixture> {
+pub(in crate::setup_role) fn fixture(fresh: bool) -> Result<Fixture> {
     let owner = tempfile::tempdir()?;
     let root = owner.path().canonicalize()?.join("private-installation");
     #[cfg(windows)]
@@ -95,7 +95,7 @@ fn fixture(fresh: bool) -> Result<Fixture> {
     })
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(in crate::setup_role) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     airk_ipc::private_record::write_private(
         path.parent().unwrap(),
         path.file_name().unwrap().to_str().unwrap(),
@@ -1545,14 +1545,39 @@ fn set_versions(f: &mut Fixture, old: &str, new: &str) -> Result<()> {
     )
 }
 
-#[test]
-fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<()> {
+type LexicalSnapshot = (u64, (Vec<airk_store::index::LexicalHit>, bool));
+
+pub(in crate::setup_role) struct RetainedFixture {
+    store: airk_store::FileStore,
+    catalog: airk_store::service::registry::catalog::CatalogState,
+    registry_path: PathBuf,
+    index_path: PathBuf,
+    files: [(PathBuf, &'static [u8]); 5],
+    saved_catalog: Vec<u8>,
+    saved_index: Vec<u8>,
+    baseline: LexicalSnapshot,
+}
+
+fn search_retained(store: &airk_store::FileStore) -> Result<LexicalSnapshot> {
+    use airk_store::index::LexicalQuery;
+    let read = store.plain_read()?;
+    Ok((
+        read.sequence(),
+        read.reader().lexical(&LexicalQuery {
+            terms: vec!["upgradefixture".into()],
+            path_prefix: None,
+            paths: None,
+            limit: 8,
+            ranked: true,
+        })?,
+    ))
+}
+
+pub(in crate::setup_role) fn seed_retained(fixture: &Fixture) -> Result<RetainedFixture> {
     use airk_core::{extraction::IndexDetail, service::ProjectRegistration};
     use airk_store::{
         current::{CurrentScope, collection::CollectionConfiguration, plain},
-        index::{
-            Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, IndexWriter, LexicalQuery,
-        },
+        index::{Batch, ChunkEntry, EncodedPayload, FileChange, FileEntry, IndexWriter},
         service::{
             ServiceLease,
             collection::Collection,
@@ -1560,8 +1585,6 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
         },
     };
 
-    let mut fixture = fixture(false)?;
-    set_versions(&mut fixture, "1.8.217", "1.8.218")?;
     let locations = &fixture.original.record.locations;
     let control = Path::new(&locations.state);
     let source = fixture._owner.path().join("source");
@@ -1666,24 +1689,55 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
     for (path, contents) in &files {
         write(path, contents)?;
     }
-    let search = || {
-        let read = store.plain_read()?;
-        Ok::<_, anyhow::Error>((
-            read.sequence(),
-            read.reader().lexical(&LexicalQuery {
-                terms: vec!["upgradefixture".into()],
-                path_prefix: None,
-                paths: None,
-                limit: 8,
-                ranked: true,
-            })?,
-        ))
-    };
-    let baseline = search()?;
+    let baseline = search_retained(&store)?;
     assert_eq!(baseline.1.0[0].path, "test.txt");
     let index_path = store.directory().join(airk_store::index::DATABASE_FILE);
     let saved_index = fs::read(&index_path)?;
     let saved_catalog = fs::read(&registry_path)?;
+    Ok(RetainedFixture {
+        store,
+        catalog,
+        registry_path,
+        index_path,
+        files,
+        saved_catalog,
+        saved_index,
+        baseline,
+    })
+}
+
+impl RetainedFixture {
+    pub(in crate::setup_role) fn assert_preserved(&self) -> Result<()> {
+        use airk_store::service::registry::ServiceRegistry;
+        let control = self
+            .registry_path
+            .parent()
+            .context("fixture registry parent")?;
+        super::super::in_place::verify_state(control)?;
+        let after = ServiceRegistry::open_saved(control)?
+            .catalog_state()?
+            .context("retained catalog")?;
+        assert_eq!(
+            (after.namespace, after.revision),
+            (self.catalog.namespace, self.catalog.revision)
+        );
+        assert_eq!(search_retained(&self.store)?, self.baseline);
+        assert_eq!(fs::read(&self.index_path)?, self.saved_index);
+        assert_eq!(fs::read(&self.registry_path)?, self.saved_catalog);
+        for (path, contents) in &self.files {
+            assert_eq!(fs::read(path)?, *contents);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<()> {
+    let mut fixture = fixture(false)?;
+    set_versions(&mut fixture, "1.8.217", "1.8.218")?;
+    let retained = seed_retained(&fixture)?;
+    let locations = &fixture.original.record.locations;
+    let control = Path::new(&locations.state);
 
     fixture.operation.options.delete_indexes = IndexDeletion::Keep;
     fixture.operation.kind = super::super::in_place::replacement_kind(
@@ -1717,22 +1771,8 @@ fn in_place_upgrade_preserves_catalog_revision_and_searchable_index() -> Result<
     );
     assert_eq!(fs::read(program_file)?, b"version 1.8.218");
 
-    super::super::in_place::verify_state(control)?;
-    let after = ServiceRegistry::open_saved(control)?
-        .catalog_state()?
-        .context("retained catalog")?;
-    assert_eq!(
-        (after.namespace, after.revision),
-        (catalog.namespace, catalog.revision)
-    );
-    assert_eq!(search()?, baseline);
-    assert_eq!(fs::read(&index_path)?, saved_index);
-    assert_eq!(fs::read(&registry_path)?, saved_catalog);
-    for (path, contents) in files {
-        assert_eq!(fs::read(path)?, contents);
-    }
-
-    let invalid_format = rusqlite::Connection::open(&index_path)?;
+    retained.assert_preserved()?;
+    let invalid_format = rusqlite::Connection::open(&retained.index_path)?;
     invalid_format.pragma_update(None, "user_version", 32767)?;
     drop(invalid_format);
     let error = super::super::in_place::verify_state(control).unwrap_err();

@@ -3008,3 +3008,33 @@ cargo nextest run --profile ci --locked --offline --timings --lib --no-default-f
 ```
 
 The coordinator owns the signed installed section 10 run with the next build.
+
+### 5 December 2026 — Repair and interrupted-upgrade review coverage
+
+Copilot requested an executed same-version repair and an interrupted
+same-location upgrade. Both now drive the native setup role on a disposable
+I4 installation with an activated catalog and a real searchable index. The
+upgrade child exits after replacing the service executable. The role
+projects the original request as requiring placement and completion,
+re-prepares it, then publishes the complete candidate and admits startup.
+Both cases keep the catalog namespace and revision, lexical results, index
+bytes, and canaries in data, state, cache and logs. Authenticode and command
+launch use inert fixture images. The coordinator owns the signed installed
+journey.
+
+Scoped test and audit results on the follow-up to `469591079`:
+
+- The first CI-profile setup-role run passed 88 existing cases. Two new
+  cases stopped while the fixture seeded a receipt before attaching its
+  owner. That fixture ordering was corrected. No product defect surfaced.
+- The corrected Nextest run passed both journeys with 1,098 skipped in
+  29.205 seconds including compilation. Warnings-denied Service Clippy
+  passed on the corrected fixture in 8.308 seconds. Exact commands, timing
+  reports and observations are in the private `temp/inplace-upgrade`
+  receipts named `nextest-repair-recovery-fixture-owner` and
+  `clippy-repair-recovery-final`.
+- Windows verified `TYAI\tdotn`, SID and token owner
+  `S-1-5-21-3678370870-3858642417-826968105-1002`. The warm target
+  used incremental compilation and a 64 GiB reservation with a 175 GiB
+  floor. Audits checked 178 test outputs and 19 Clippy outputs. C: had
+  431,265,325,056 bytes free after Clippy.

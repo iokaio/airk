@@ -1114,7 +1114,7 @@ fn prepare_parents(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) fn ordinary_management_allowed(pointer: &Path) -> Result<()> {
     let folder = pointer.parent().context("pointer parent")?;

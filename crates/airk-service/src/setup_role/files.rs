@@ -165,6 +165,10 @@ pub(crate) fn write_receipt(
 
 /// The fixed per-user pointer path (§5.2).
 pub(crate) fn pointer_path() -> Result<PathBuf> {
+    #[cfg(all(test, windows))]
+    if let Some(pointer) = super::in_place_journey::pointer() {
+        return Ok(pointer);
+    }
     airk_process::user_folders::install_pointer()
 }
 

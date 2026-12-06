@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Windows setup journeys against a private I4 authority. Inert package files
+//! model Authenticode and the CLI process adapter. Setup, sealing, startup
+//! admission and the retained store run through their native owners.
+use super::*;
+use airk_core::install_record::{
+    IndexDeletion, OperationKind,
+    inno_handoff::{HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION},
+    payload_inventory::INVENTORY_SCHEMA,
+    setup_recovery::{InstallationImage, active::Stage},
+};
+use airk_process::signature::{Refusal, Verdict};
+use std::{
+    cell::{Cell, RefCell},
+    fs,
+    process::Command,
+};
+use transaction::tests::{Fixture, RetainedFixture, fixture, seed_retained, write};
+
+const CHILD_ROOT: &str = "AIRK_TEST_IN_PLACE_INTERRUPTED_ROOT";
+const INTERRUPTED: i32 = 91;
+
+struct FixturePlatform {
+    pointer: PathBuf,
+    root: PathBuf,
+    image: RefCell<PathBuf>,
+    signing: Signing,
+    starts: Cell<usize>,
+}
+
+thread_local! {
+    static PLATFORM: RefCell<Option<FixturePlatform>> = const { RefCell::new(None) };
+}
+
+struct FixtureScope;
+impl Drop for FixtureScope {
+    fn drop(&mut self) {
+        PLATFORM.set(None);
+    }
+}
+
+fn scoped_platform(fixture: &Fixture, image: PathBuf) -> FixtureScope {
+    PLATFORM.with_borrow_mut(|selected| {
+        assert!(selected.is_none());
+        *selected = Some(FixturePlatform {
+            pointer: fixture.pointer.clone(),
+            root: fixture
+                .pointer
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf(),
+            image: RefCell::new(image),
+            signing: fixture.original.record.signing.clone(),
+            starts: Cell::new(0),
+        });
+    });
+    FixtureScope
+}
+
+pub(super) fn pointer() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| platform.as_ref().map(|fixture| fixture.pointer.clone()))
+}
+
+pub(super) fn own_image() -> Option<PathBuf> {
+    PLATFORM.with_borrow(|platform| {
+        platform
+            .as_ref()
+            .map(|fixture| fixture.image.borrow().clone())
+    })
+}
+
+fn fixture_file(fixture: &FixturePlatform, path: &Path) -> Result<PathBuf> {
+    let actual = path.canonicalize()?;
+    ensure!(
+        actual.starts_with(fixture.root.canonicalize()?),
+        "test platform refuses nonfixture images"
+    );
+    Ok(actual)
+}
+
+pub(super) fn verify_signed_fixture(
+    signing: &Signing,
+    images: &[&Path],
+) -> Option<std::result::Result<Verdict, Refusal>> {
+    PLATFORM.with_borrow(|platform| {
+        platform.as_ref().map(|fixture| {
+            let verify = || -> Result<Verdict> {
+                ensure!(signing == &fixture.signing, "fixture signer differs");
+                for image in images {
+                    files::digest_file(&fixture_file(fixture, image)?)?;
+                }
+                Ok(Verdict::Signed)
+            };
+            verify().map_err(|error| Refusal {
+                code: "in_place_fixture_image_refused",
+                message: format!("{error:#}"),
+            })
+        })
+    })
+}
+
+pub(super) fn check_cli(path: &Path, expected: &str) -> Result<()> {
+    PLATFORM.with_borrow(|platform| {
+        let Some(fixture) = platform else {
+            return airk_installer::service_manager::check_executable_identity(path, expected);
+        };
+        let bytes = files::read_bounded(&fixture_file(fixture, path)?, 128, true)?;
+        ensure!(
+            String::from_utf8(bytes)?.trim() == expected,
+            "fixture CLI version differs"
+        );
+        Ok(())
+    })
+}
+
+pub(super) fn start(airkctl: &Path) -> Option<Result<String>> {
+    PLATFORM.with_borrow(|platform| {
+        platform.as_ref().map(|fixture| {
+            check_cli(airkctl, &format!("airk {VERSION}"))?;
+            let installed = files::read_installation()?.context("fixture service is missing")?;
+            let program = Path::new(&installed.record.locations.program);
+            let launched = program.join(&installed.record.executables.airk.path);
+            let previous = fixture.image.replace(fixture_file(fixture, &launched)?);
+            let gate = start_gate(Path::new(&installed.record.locations.state));
+            let _ = fixture.image.replace(previous);
+            ensure!(
+                gate?.is_none(),
+                "published candidate must start under the completing owner"
+            );
+            fixture.starts.set(fixture.starts.get() + 1);
+            Ok("fixture startup admitted".into())
+        })
+    })
+}
+
+const fn clock() -> u64 {
+    1_800_000_100_000
+}
+
+fn package(
+    folder: &Path,
+    record: &InstallRecord,
+    version: &str,
+    image_contents: &[u8],
+) -> Result<Vec<u8>> {
+    let ctl = format!("airk {version}\n");
+    let mut listed = serde_json::Map::new();
+    for (relative, bytes) in [
+        (&record.executables.airk.path, image_contents),
+        (&record.executables.airkctl.path, ctl.as_bytes()),
+    ] {
+        let destination = folder.join(relative);
+        airk_ipc::endpoint::prepare_root(destination.parent().context("payload parent")?)?;
+        write(&destination, bytes)?;
+        listed.insert(
+            relative.to_owned(),
+            json!({"sha256": files::digest_bytes(bytes), "bytes": bytes.len()}),
+        );
+    }
+    let (inventory_sha256, bundle_sha256) = airk_https::admin_plane::embedded_asset_digests();
+    let inventory = serde_json::to_vec(&json!({
+        "schema": INVENTORY_SCHEMA,
+        "version": version,
+        "channel": record.channel,
+        "target": record.target,
+        "executables": {
+            "airk": record.executables.airk.path,
+            "airkctl": record.executables.airkctl.path,
+        },
+        "files": listed,
+        "admin_assets": { "inventory_sha256": inventory_sha256, "bundle_sha256": bundle_sha256 },
+        "signing": record.signing,
+    }))?;
+    write(&folder.join(INVENTORY_FILE), &inventory)?;
+    Ok(inventory)
+}
+
+fn operation_for(image: &Fixture, kind: OperationKind, bytes: &[u8]) -> SetupOperation {
+    let mut operation = image.operation.clone();
+    operation.kind = kind;
+    operation.payload_inventory_sha256 = files::digest_bytes(bytes);
+    operation.created_unix_ms = clock() - 1;
+    operation.expires_unix_ms = clock() + 60_000;
+    operation.acknowledgements.predecessor_removal = false;
+    operation.acknowledgements.index_reset = false;
+    operation.options.delete_indexes = IndexDeletion::Keep;
+    operation.options.login_startup = false;
+    operation.options.trust = None;
+    operation.options.start = true;
+    operation
+}
+
+fn new_receipt(operation: &SetupOperation) -> SetupReceipt {
+    SetupReceipt {
+        schema: SETUP_RECEIPT_SCHEMA.into(),
+        operation_id: operation.operation_id,
+        operation_sha256: files::digest_bytes(&canonical(operation)),
+        kind: operation.kind,
+        expires_unix_ms: operation.expires_unix_ms,
+        steps: Vec::new(),
+        retired: Vec::new(),
+        leftovers: Vec::new(),
+        failure: None,
+        closed: false,
+    }
+}
+
+fn seed_installed(fixture: &Fixture, version: &str) -> Result<InstallationImage> {
+    let program = Path::new(&fixture.original.record.locations.program);
+    let inventory_bytes = package(
+        program,
+        &fixture.original.record,
+        version,
+        b"original service",
+    )?;
+    let original_wrapper = program.with_file_name("original-wrapper");
+    let mut operation = operation_for(fixture, OperationKind::Install, &inventory_bytes);
+    operation.operation_id = Incarnation::from_bytes([0x71; 16]);
+    operation.options.start = false;
+    airk_ipc::endpoint::prepare_root(&original_wrapper)?;
+    let mut seeded = Setup {
+        inventory: PayloadInventory::decode(&inventory_bytes, operation.payload_inventory_sha256)?,
+        receipt: new_receipt(&operation),
+        operation,
+        operation_path: original_wrapper.join("operation.json"),
+        mode: Mode::Complete,
+        existing: None,
+        clock,
+        host: Host::current(),
+        readiness: None,
+        owner: None,
+        purge_control: None,
+        takeover: None,
+    };
+    let original = seeded.candidate_image()?;
+    let mut owner = transaction::Owner::admit(
+        &fixture.pointer,
+        &seeded.operation,
+        clock(),
+        None,
+        Some(original.clone()),
+        None,
+    )?;
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    files::write_record(
+        &owner.pinned_root("program")?.context("program root")?,
+        &original.record,
+    )?;
+    files::write_pointer(owner.authority(), &original.pointer)?;
+    owner.advance(Stage::PairPublished)?;
+
+    let executable = |name: &str, contents: &[u8]| -> Result<Executable> {
+        write(&program.join(name), contents)?;
+        Ok(Executable {
+            path: name.into(),
+            sha256: files::digest_bytes(contents),
+            bytes: contents.len() as u64,
+        })
+    };
+    let handoff = InnoHandoff {
+        schema: HANDOFF_SCHEMA.into(),
+        install_id: original.record.install_id,
+        operation_id: seeded.operation.operation_id,
+        version: original.record.version.clone(),
+        capability: ORIGINAL_OPERATION.into(),
+        uninstaller: executable("unins000.exe", b"fixture uninstaller")?,
+        data: executable("unins000.dat", b"fixture uninstall log")?,
+    };
+    write(&program.join(HANDOFF_FILE), &canonical(&handoff))?;
+
+    seeded.owner = Some(owner);
+    for (phase, outcome) in [
+        (SetupPhase::RecordWritten, "written"),
+        (SetupPhase::PointerWritten, "written"),
+    ] {
+        seeded.record(phase, outcome, "")?;
+    }
+    seeded.close()?;
+    Ok(original)
+}
+
+struct Journey {
+    _scope: FixtureScope,
+    fixture: Fixture,
+    original: InstallationImage,
+    retained: RetainedFixture,
+    operation: SetupOperation,
+    request: PathBuf,
+}
+
+impl Journey {
+    fn new(old_version: &str, kind: OperationKind) -> Result<Self> {
+        let fixture = fixture(false)?;
+        let retained = seed_retained(&fixture)?;
+        let original =
+            seed_installed(&fixture, old_version).context("seed settled Inno fixture")?;
+        let root = fixture.pointer.parent().unwrap().parent().unwrap();
+        let payload = root.join("wrapper");
+        airk_ipc::endpoint::prepare_root(&payload)?;
+        let inventory = package(&payload, &original.record, VERSION, b"replacement service")?;
+        let operation = operation_for(&fixture, kind, &inventory);
+        let request = payload.join("operation-request.json");
+        write(&request, &canonical(&operation))?;
+        let scope = scoped_platform(
+            &fixture,
+            payload.join(&original.record.executables.airk.path),
+        );
+        Ok(Self {
+            _scope: scope,
+            fixture,
+            original,
+            retained,
+            operation,
+            request,
+        })
+    }
+
+    async fn run(&self, mode: SetupMode) -> Result<()> {
+        run_with(
+            SetupRequest {
+                operation: self.request.clone(),
+                mode,
+                wrapper_script: None,
+                wrapper_silent: true,
+                cli_alias: None,
+                cli_alias_search_path: None,
+            },
+            clock,
+        )
+        .await
+        .with_context(|| format!("fixture setup mode {mode:?}"))
+    }
+
+    fn receipt(&self) -> Result<SetupReceipt> {
+        files::read_receipt(
+            Path::new(&self.operation.locations.state),
+            &self.operation.operation_id,
+        )?
+        .context("fixture setup receipt missing")
+    }
+
+    async fn prepare(&self, expected: &str) -> Result<()> {
+        self.run(SetupMode::Plan).await?;
+        let report: Value =
+            serde_json::from_slice(&fs::read(self.request.with_file_name("plan.json"))?)?;
+        assert_eq!(report["kind"], expected);
+        assert_eq!(report["location_problems"], json!([]));
+        assert_eq!(report["blockers"], json!([]));
+        assert_eq!(report["predecessors"], json!([]));
+        self.run(SetupMode::Prepare).await?;
+        let receipt = self.receipt()?;
+        assert!(
+            receipt.reached(SetupPhase::ServiceDrained) && !receipt.reached(SetupPhase::Placed)
+        );
+        assert!(!receipt.closed);
+        assert!(
+            self.fixture
+                .pointer
+                .with_file_name("replacing.json")
+                .is_file()
+        );
+        Ok(())
+    }
+
+    async fn finish(&self) -> Result<()> {
+        let program = Path::new(&self.operation.locations.program);
+        for relative in [
+            self.original.record.executables.airk.path.as_str(),
+            self.original.record.executables.airkctl.path.as_str(),
+            INVENTORY_FILE,
+        ] {
+            let placed = fs::read(self.request.parent().unwrap().join(relative))?;
+            write(&program.join(relative), &placed)?;
+        }
+        self.run(SetupMode::Complete).await?;
+        self.run(SetupMode::SealInno).await?;
+        let receipt = self.receipt()?;
+        assert!(receipt.closed && receipt.failure.is_none());
+        assert!(receipt.reached(SetupPhase::Placed) && receipt.reached(SetupPhase::Healthy));
+        assert!(!receipt.reached(SetupPhase::DataPurged));
+        assert!(
+            !self
+                .fixture
+                .pointer
+                .with_file_name("replacing.json")
+                .exists()
+        );
+        assert_eq!(
+            PLATFORM.with_borrow(|p| p.as_ref().unwrap().starts.get()),
+            1
+        );
+        let installed = files::read_installation()?.context("replacement installation missing")?;
+        assert_eq!(installed.record.version, VERSION);
+        assert_eq!(installed.record.install_id, self.original.record.install_id);
+        assert_eq!(
+            installed.record.installed_by.operation_id,
+            self.operation.operation_id
+        );
+        assert_eq!(installed.record.locations, self.original.record.locations);
+        assert_ne!(
+            installed.record.executables.airk.sha256,
+            self.original.record.executables.airk.sha256
+        );
+        verify_existing(&self.fixture.pointer)?;
+        self.retained.assert_preserved()
+    }
+}
+
+#[tokio::test]
+async fn same_version_repair_prepares_places_and_keeps_the_index() -> Result<()> {
+    let journey = Journey::new(VERSION, OperationKind::Repair)?;
+    journey.prepare("repair").await?;
+    journey.finish().await
+}
+
+// Run the wrapper's first file replacement in a child and exit before it can
+// place the second file or call native completion. Its only input is the
+// already-admitted fixture journal and the original retained package.
+fn interrupted_wrapper(root: &Path) -> Result<()> {
+    let root = root.canonicalize()?;
+    let scratch = std::env::temp_dir().canonicalize()?;
+    ensure!(
+        root.file_name()
+            .is_some_and(|name| name == "private-installation")
+            && root.parent().and_then(Path::parent) == Some(scratch.as_path()),
+        "interrupted wrapper must use an isolated temporary installation"
+    );
+    let pointer = root.join("install-pointer/current.json");
+    let owner = transaction::Owner::observe(&pointer)?.context("prepared owner missing")?;
+    assert_eq!(owner.active.stage, Stage::Prepared);
+    let published = owner.candidate()?;
+    let program = Path::new(&published.record.locations.program);
+    ensure!(
+        program.canonicalize()? == root.join("program"),
+        "fixture program differs"
+    );
+    let image = &published.record.executables.airk;
+    let bytes = files::read_bounded(&root.join("wrapper").join(&image.path), 128, true)?;
+    assert_eq!(files::digest_bytes(&bytes), image.sha256);
+    write(&program.join(&image.path), &bytes)?;
+    std::process::exit(INTERRUPTED);
+}
+
+#[tokio::test]
+async fn partial_same_location_upgrade_resumes_original_operation() -> Result<()> {
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        return interrupted_wrapper(Path::new(&root));
+    }
+    let journey = Journey::new("1.8.216", OperationKind::Upgrade)?;
+    journey.prepare("upgrade").await?;
+    let test = module_path!()
+        .split_once("::")
+        .context("test module path")?
+        .1;
+    let status = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            &format!("{test}::partial_same_location_upgrade_resumes_original_operation"),
+        ])
+        .env(
+            CHILD_ROOT,
+            journey.fixture.pointer.parent().unwrap().parent().unwrap(),
+        )
+        .status()?;
+    assert_eq!(status.code(), Some(INTERRUPTED));
+    let program = Path::new(&journey.operation.locations.program);
+    assert_eq!(
+        fs::read(program.join(&journey.original.record.executables.airk.path))?,
+        b"replacement service"
+    );
+    assert_eq!(
+        fs::read(program.join(&journey.original.record.executables.airkctl.path))?,
+        b"airk 1.8.216\n"
+    );
+    assert_eq!(
+        files::read_installation()?.unwrap().pointer,
+        journey.original.pointer
+    );
+    assert!(start_gate(Path::new(&journey.operation.locations.state)).is_err());
+    journey.retained.assert_preserved()?;
+
+    for field in [
+        RecoveryField::PlacementRequired,
+        RecoveryField::CompletionRequired,
+    ] {
+        journey.run(SetupMode::RecoveryField(field)).await?;
+        let projection = journey
+            .request
+            .with_file_name(format!("recovery-{}.txt", field.name()));
+        assert_eq!(fs::read(projection)?, b"true");
+    }
+    journey.run(SetupMode::Prepare).await?;
+    journey.finish().await
+}
