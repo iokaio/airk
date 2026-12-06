@@ -1265,35 +1265,34 @@ fn predecessor_record_fixture(schema: &str) -> Result<Fixture> {
 
 #[cfg(windows)]
 #[test]
-fn predecessor_reset_requires_consent_and_preserves_live_record_until_original_uninstall()
--> Result<()> {
+fn predecessor_reset_refuses_live_schema_one_and_preserves_installation() -> Result<()> {
     use super::super::predecessor_reset;
-    let mut f = predecessor_record_fixture("airk-install-record/1")?;
-    let predecessor = predecessor_reset::inspect(&f.pointer)?.context("schema-1 predecessor")?;
-    assert!(predecessor.disclosure().contains("1.8.213"));
-    f.operation.acknowledgements.index_reset = false;
-    let error = predecessor
-        .require_consent(&f.operation)
-        .unwrap_err()
-        .to_string();
-    assert!(error.starts_with("predecessor_acknowledgement_required:"));
-    assert!(error.contains("/ACKNOWLEDGE-RESET=1"));
-    f.operation.acknowledgements.index_reset = true;
-    f.operation.acknowledgements.predecessor_removal = true;
-    predecessor.require_consent(&f.operation)?;
-    assert!(predecessor.require_token(&"0".repeat(64)).is_err());
-    assert!(
-        predecessor
-            .reset(&f.pointer, &f.operation)
-            .unwrap_err()
-            .to_string()
-            .contains("original uninstall is incomplete")
-    );
+
+    let f = predecessor_record_fixture("airk-install-record/1")?;
+    let program = Path::new(&f.original.record.locations.program);
+    let executable = program.join("unins000.exe");
+    let data = program.join("unins000.dat");
+    let state = Path::new(&f.original.record.locations.state).join("existing-index");
+    write(&executable, b"fixture uninstaller")?;
+    write(&data, b"fixture uninstaller data")?;
+    write(&state, b"fixture index")?;
+
+    // Discovery gates both disclosure and retirement before consent is read.
+    let Err(error) = predecessor_reset::inspect(&f.pointer) else {
+        panic!("a live schema-1 predecessor must require its original uninstall");
+    };
+    let message = error.to_string();
+    assert!(message.starts_with("predecessor_uninstall_required: AIRK Service 1.8.213"));
+    assert!(message.contains("Windows Settings or with its original uninstaller"));
+    assert!(message.contains("then run AIRK Setup again"));
     assert_eq!(std::fs::read(&f.pointer)?, canonical(&f.original.pointer));
     assert_eq!(
-        std::fs::read(Path::new(&f.original.record.locations.program).join(RECORD_FILE))?,
-        canonical(&f.original.record),
+        std::fs::read(program.join(RECORD_FILE))?,
+        canonical(&f.original.record)
     );
+    assert_eq!(std::fs::read(executable)?, b"fixture uninstaller");
+    assert_eq!(std::fs::read(data)?, b"fixture uninstaller data");
+    assert_eq!(std::fs::read(state)?, b"fixture index");
     Ok(())
 }
 
@@ -1415,6 +1414,8 @@ fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority(
     f.operation.acknowledgements.index_reset = false;
     let predecessor =
         predecessor_reset::inspect(&f.pointer)?.context("settled schema-1 removal")?;
+    assert!(predecessor.disclosure().contains("1.8.213 was uninstalled"));
+    assert!(predecessor.require_token(&"0".repeat(64)).is_err());
     assert!(
         predecessor
             .reset(&f.pointer, &f.operation)

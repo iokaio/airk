@@ -81,11 +81,11 @@ pointer and setup-operation schemas retain their current values.
 Normal discovery and execution admit the current layout. The Windows Inno
 clean-break reader recognizes `airk-install-record/1` with the original
 `service/airk.exe` and `bin/airkctl.exe` pair. It validates the original
-pointer digest and identities, then uses the matching Inno handoff and
-settled active setup custody for retirement. An active removal receipt
-can prove the predecessor after its pointer and program record are gone.
-The original bytes remain authoritative throughout removal. Fresh setup
-publishes a schema-2 record and a fresh catalog. Other schemas refuse with
+pointer digest and identities. A live predecessor requires the user to run
+the original uninstall. When its pointer and program record are gone,
+the settled removal receipt and matching Inno handoff bind any leftover
+state to that predecessor. Fresh setup publishes a schema-2 record and a
+fresh catalog once the reset settles. Other schemas refuse with
 `install_file_unknown_schema`.
 
 ## Separate private setup recovery metadata
@@ -99,8 +99,8 @@ publishes a schema-2 record and a fresh catalog. Other schemas refuse with
 file-fact shapes (`path`, `sha256`, `bytes`): `uninstaller` and `data`.
 Their exact relative names are `unins###.exe` and matching `unins###.dat`.
 It is valid only for that exact validated I4 image with Installer::Inno.
-The scoped predecessor reader applies the same handoff identity checks to
-the schema-1 layout during retirement.
+The scoped predecessor reader applies the same handoff identity checks
+before removing the handoff left by a settled schema-1 uninstall.
 Unknown fields/capabilities, noncanonical bytes, alternate streams/traversal,
 zero-sized files, another basename or mismatched I4 identities refuse.
 

@@ -940,7 +940,7 @@ begin
     DisclosurePage.SurfaceHeight - ScaleY(40));
   AcknowledgeBox := TNewCheckBox.Create(DisclosurePage);
   AcknowledgeBox.Parent := DisclosurePage.Surface;
-  AcknowledgeBox.Caption := 'I understand that earlier AIRK installations and their indexes will be removed.';
+  AcknowledgeBox.Caption := 'I accept the removals and the loss of index data described above.';
   AcknowledgeBox.SetBounds(0, DisclosurePage.SurfaceHeight - ScaleY(30),
     DisclosurePage.SurfaceWidth, ScaleY(24));
   AcknowledgeBox.OnClick := @AcknowledgeClicked;
@@ -1021,8 +1021,8 @@ begin
 end;
 
 { Unattended installs take the same choices as arguments (section 9.1):
-  /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET=1 when an earlier AIRK
-  installation will be removed. The local service is plain HTTP on
+  /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET=1 when Setup discloses
+  earlier installations or leftover data for removal. The local service is plain HTTP on
   127.0.0.1, so there is no certificate trust to ask for. }
 function Acknowledged: Boolean;
 begin
@@ -1053,7 +1053,7 @@ begin
       end;
     end;
     if NeedsAcknowledgement and not Acknowledged then begin
-      Result := 'predecessor_acknowledgement_required: confirm the earlier AIRK reset in Setup or pass /ACKNOWLEDGE-RESET=1.';
+      Result := 'predecessor_acknowledgement_required: confirm the disclosed AIRK cleanup in Setup or pass /ACKNOWLEDGE-RESET=1.';
       if WizardSilent then Result := Text + #13#10 + Result;
       Exit;
     end;
@@ -1067,8 +1067,7 @@ begin
       if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
         Utf8Encode(PredecessorResetToken), False) then
         RaiseException('AIRK could not retain the disclosed predecessor identity.');
-      { The original uninstaller needs the same wrapper lease. It must finish
-        before the successor acquires the lease for placement. }
+      { Reset the verified leftovers from a settled original uninstall. }
       if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--retire-predecessor') <> 0 then begin
         Result := SetupFailure(SetupOperation);
         Exit;

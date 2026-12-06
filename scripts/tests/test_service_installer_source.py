@@ -151,6 +151,17 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertLess(retirement, prepare.index("'--prepare' + AliasArguments"))
         self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
 
+    def test_live_predecessor_plan_refusal_reaches_gui_and_silent_setup(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertRegex(plan, r"'--plan'\) <> 0 then\s+RaiseException\(SetupFailure\(Operation\)\);")
+        gui = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertLess(gui.index("Result := LoadPlan(Text);"), gui.index("DisclosureMemo.Text := Text;"))
+        self.assertRegex(gui, r"except\s+MsgBox\(GetExceptionMessage, mbError, MB_OK\);\s+Result := False;")
+        silent = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(silent.index("if not LoadPlan(Text)"), silent.index("if NeedsAcknowledgement and not Acknowledged"))
+        self.assertRegex(silent, r"except\s+Result := GetExceptionMessage;")
+
     def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
         text = SCRIPT.read_text(encoding="utf-8")
         start = text.index("function NextButtonClick")

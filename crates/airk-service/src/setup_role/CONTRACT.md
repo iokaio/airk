@@ -44,23 +44,25 @@ Removal kinds (`uninstall`, `purge`) take no `--prepare`.
 
 ### Windows schema-1 clean break
 
-Windows Inno setup reads a verified `airk-install-record/1` predecessor and
-its settled placement or removal custody for the reset disclosure. A
-settled original uninstall can still own the old roots when the pointer
-and program record are absent. `--plan` reports the original version and
-locations and writes a private `predecessor-reset.txt` containing the
-disclosed record digest. An unknown schema returns
+Windows Inno setup recognizes an earlier `airk-install-record/1`.
+A live predecessor returns `predecessor_uninstall_required` regardless of
+reset consent. The message names the version and program path and tells the
+user to uninstall through Windows Settings or the original uninstaller, then
+run Setup again. The original uninstall owns drain, login unregistration,
+pointer and record removal, and registry and program cleanup.
+
+A settled original uninstall can still own old roots after removing the
+pointer and program record. `--plan` reports the original version and the
+locations to reset and writes a private `predecessor-reset.txt` containing
+the disclosed record digest. An unknown schema returns
 `install_file_unknown_schema` and directs users to their original
 uninstaller or support.
 
 `--retire-predecessor` takes the candidate install operation and the
-disclosed digest. It requires both existing acknowledgement flags and
-rejects changed ownership. Missing consent returns
-`predecessor_acknowledgement_required`. The native role verifies the
-original signed Inno EXE and its bound DAT before launching the
-original uninstall. The old wrapper owns drain, login unregistration,
-pointer and record removal, and registry and program cleanup. It runs
-before the installer acquires the successor's placement lease.
+disclosed digest. It requires both existing acknowledgement flags, checks
+settled removal custody under the native installation lock, and rejects
+changed ownership. Missing consent returns
+`predecessor_acknowledgement_required`.
 
 After the original uninstall settles, the native role checks the source
 roster and storage scope before applying the existing rooted purge to the

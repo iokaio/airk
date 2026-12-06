@@ -2908,3 +2908,41 @@ compiler and linker exited. The owner audit covered 667 touched target
 entries and 224 output parents. Fixture scratch and the global Cargo
 cache had zero touched entries. C: had 457,477,722,112 free bytes after
 audit. Security review and signed predecessor replay remain pending.
+
+### Live schema-1 predecessors require manual uninstall
+
+The Copilot P1 review of `b0e8376d7` found that the planned launch returned
+a pathname after verifying the original Inno EXE and DAT. Inno 6.7.1 opens
+the DAT exclusively, first for reading and then for read/write. A disposable
+Windows probe returned sharing violation 32 for both exclusive opens while
+the read pin was held. The exclusive open succeeded after the pin was
+released. The probe and decision are recorded in
+`temp/predecessor-reset-receipts/inno-exclusive-dat-probe.txt`.
+[Inno 6.7.1 uninstaller source](https://github.com/jrsoftware/issrc/blob/is-6_7_1/Projects/Src/Setup.Uninstall.pas#L551-L620)
+
+On base `a9ef728bf`, the follow-up removes the automatic uninstaller launch.
+The wizard and silent Setup report `predecessor_uninstall_required` for a
+live schema-1 installation and direct the user to Windows Settings or the
+original uninstaller. The reset still requires consent and verifies settled
+removal custody before clearing leftover roots and archiving the old active
+record. Windows fixtures cover the live refusal, schema-2 preservation,
+unknown schema and consent-gated cleanup after a settled uninstall.
+
+One warnings-denied Clippy run passed for all targets in Core, Service and
+CLI in 24.781 s including the driver
+(`cargo-timing-20261206T044323058Z-b7647e9b03e637ee.html`). One Windows
+CI-profile Nextest run passed 137 selected cases and filtered 1,424 in
+38.755 s including build (`9be4c103-1098-4e89-b204-b3ba4e5c22f4`,
+`cargo-timing-20261206T044353888Z-b7647e9b03e637ee.html`). The installer
+source suite passed 25 checks and skipped the fixture that requires the
+pinned Inno compiler. Formatting, repository and whitespace checks passed.
+Exact commands and logs are in `temp/predecessor-reset-receipts/` with the
+suffix `manual-uninstall.txt`.
+
+Windows ran as `TYAI\tdotn` with effective, default-owner and interactive SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The warm
+`temp/cargo-gte-decision76` target used incremental compilation. The C:
+reservation was 25 GiB above the 175 GiB floor. After the target writers
+exited, the audit covered 1,159 touched target entries and 264 direct output
+parents, with empty fixture scratch and 449,894,871,040 free bytes on C:.
+Copilot recheck and signed installer replay remain pending.

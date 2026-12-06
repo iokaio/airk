@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The schema-1 Windows Inno clean break. The old wrapper owns its uninstall;
-//! this setup owns verification, consent, and the remaining rooted reset.
+//! Reset the ownership-proven leftovers of a settled schema-1 Windows Inno uninstall.
 use super::*;
 use airk_core::install_record::{
     Locations, MAX_RECORD_BYTES, Refusal,
@@ -17,8 +16,7 @@ pub(super) const RESET_FILE: &str = "predecessor-reset.txt";
 
 pub(super) struct Predecessor {
     image: InstallationImage,
-    live: bool,
-    settled: Option<Settlement>,
+    settled: Settlement,
 }
 
 struct Settlement {
@@ -126,11 +124,11 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
                 "predecessor_reset_refused: the live pointer or record differs from the settled installation"
             );
         }
-        return Ok(Some(Predecessor {
-            image,
-            live: true,
-            settled,
-        }));
+        bail!(
+            "predecessor_uninstall_required: AIRK Service {} is still installed in {}. Uninstall it in Windows Settings or with its original uninstaller, then run AIRK Setup again.",
+            image.record.version,
+            image.pointer.program,
+        );
     }
     let Some(settled) = settled else {
         return Ok(None);
@@ -148,8 +146,7 @@ pub(super) fn inspect(pointer: &Path) -> Result<Option<Predecessor>> {
     );
     Ok(Some(Predecessor {
         image: (**installation).clone(),
-        live: false,
-        settled: Some(settled),
+        settled,
     }))
 }
 
@@ -175,7 +172,7 @@ impl Predecessor {
 
     pub(super) fn disclosure(&self) -> String {
         format!(
-            "AIRK Service {} was found in {}. Setup will complete its owned uninstall and reset its index data ({}), service state ({}), cache ({}) and logs ({}). Source folders are preserved. Indexes must be created again.",
+            "AIRK Service {} was uninstalled from {}. Setup will reset its remaining index data ({}), service state ({}), cache ({}) and logs ({}). Source folders are preserved. Indexes must be created again.",
             self.image.record.version,
             self.locations().program,
             self.locations().data,
@@ -187,7 +184,7 @@ impl Predecessor {
 
     pub(super) fn require_consent(&self, operation: &SetupOperation) -> Result<()> {
         plan::acknowledged(operation, 1).map_err(|code| anyhow::anyhow!(
-            "{code}: earlier AIRK Service {} occupies {}. Use its original uninstaller or confirm the reset in Setup. For silent Setup, pass /ACKNOWLEDGE-RESET=1.",
+            "{code}: confirm cleanup of the local data left by AIRK Service {} after uninstalling from {}. Use the Setup checkbox or pass /ACKNOWLEDGE-RESET=1 to silent Setup.",
             self.image.record.version, self.locations().program,
         ))
     }
@@ -218,38 +215,6 @@ impl Predecessor {
         Ok(Some((handoff, bytes)))
     }
 
-    fn uninstaller(&self) -> Result<PathBuf> {
-        let path = Path::new(&self.locations().program);
-        let root = OpenedDirectory::open(path)?;
-        airk_ipc::endpoint::require_private_directory_handle(root.as_file())?;
-        let (handoff, _) = self.handoff(&root)?
-            .context("predecessor_reset_refused: verified Inno handoff is missing. Run the original uninstaller.")?;
-        let executable = path.join(&handoff.uninstaller.path);
-        for file in [
-            &handoff.uninstaller,
-            &handoff.data,
-            &self.image.record.executables.airk,
-            &self.image.record.executables.airkctl,
-        ] {
-            let actual = files::digest_file(&path.join(&file.path))?;
-            ensure!(
-                actual == (file.sha256, file.bytes),
-                "predecessor_reset_refused: the original {} has changed. Preserve the files for support.",
-                file.path,
-            );
-        }
-        airk_process::signature::verify(
-            signature_claim(&self.image.record.signing),
-            &[&executable],
-        )
-        .map_err(|error| anyhow::anyhow!("{}: {}", error.code, error.message))?;
-        Ok(executable)
-    }
-
-    pub(super) fn uninstall_command(&self) -> Result<Option<PathBuf>> {
-        self.live.then(|| self.uninstaller()).transpose()
-    }
-
     pub(super) fn require_token(&self, expected: &str) -> Result<()> {
         ensure!(
             self.token() == expected,
@@ -260,15 +225,8 @@ impl Predecessor {
 
     pub(super) fn reset(self, pointer: &Path, operation: &SetupOperation) -> Result<()> {
         self.require_consent(operation)?;
-        ensure!(
-            !self.live,
-            "predecessor_reset_refused: the original uninstall is incomplete"
-        );
         self.verify(pointer)?;
-        let settled = self
-            .settled
-            .as_ref()
-            .context("predecessor_reset_refused: removal custody is missing")?;
+        let settled = &self.settled;
         // Reset only the roots still holding the exact directory objects from
         // the old removal. The original owner has already drained the service.
         let protected = vec![
@@ -314,33 +272,4 @@ impl Predecessor {
         }
         transaction::archive_settled(&settled.authority, &settled.active, &settled.bytes)
     }
-}
-
-#[cfg(windows)]
-pub(super) fn launch_uninstaller(path: &Path, cwd: &Path) -> Result<()> {
-    use airk_process::child_job::ChildJob;
-    use std::time::{Duration, Instant};
-    let job = ChildJob::unassigned()?;
-    let settlement = job.watch_settlement()?;
-    let deadline = Instant::now() + Duration::from_secs(180);
-    // The old wrapper's own silent path keeps data. The successor validates
-    // and resets the remaining roots after the exact native removal settles.
-    let args = [
-        "/VERYSILENT".into(),
-        "/SUPPRESSMSGBOXES".into(),
-        "/NORESTART".into(),
-    ];
-    let child = job.spawn_guarded_command(path, &args, cwd, &std::env::vars().collect())?;
-    let status = child.wait_until(deadline)?;
-    settlement.wait_empty(deadline)?;
-    ensure!(
-        status.success(),
-        "predecessor_reset_refused: the original AIRK uninstaller returned {status}"
-    );
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub(super) fn launch_uninstaller(_path: &Path, _cwd: &Path) -> Result<()> {
-    bail!("predecessor_reset_refused: the original Inno uninstaller requires Windows")
 }

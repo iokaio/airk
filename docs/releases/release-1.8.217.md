@@ -1,9 +1,10 @@
 # AIRK 1.8.217 Workbench source candidate
 
-Windows Setup can replace a previous schema-1 Inno installation after you
-acknowledge the reset in the wizard or pass `/ACKNOWLEDGE-RESET=1` to
-silent Setup. It completes the owned uninstall and starts with an empty
-catalog. Add your existing source folders to the new index after setup.
+Uninstall a previous schema-1 Inno installation through Windows Settings or
+its original uninstaller before running Windows Setup. Confirm the cleanup of
+verified leftover data in the wizard, or pass `/ACKNOWLEDGE-RESET=1` to silent
+Setup. The new installation starts with an empty catalog. Add your existing
+source folders to the new index after setup.
 
 - Setup shows a bounded notice for leftovers that need attention. The notice
   points to the retained setup report for details.

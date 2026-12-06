@@ -67,7 +67,7 @@ pub enum SetupMode {
     SealInno,
     /// Capture exact original removal ownership before a detached wrapper handoff.
     AdmitRemoval,
-    /// Retire the Windows schema-1 predecessor before acquiring the placing wrapper lease.
+    /// Reset settled Windows schema-1 uninstall leftovers before placement.
     RetirePredecessor,
     RecoveryField(RecoveryField),
     WrapperLease,
@@ -176,7 +176,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             .map_err(|error| anyhow::anyhow!("setup_operation_refused: {}", error.code()))?;
         predecessor.require_consent(&operation)?;
         bail!(
-            "predecessor_reset_required: complete the disclosed original uninstall before placement"
+            "predecessor_reset_required: reset the disclosed settled uninstall leftovers before placement"
         );
     }
     let receipt = files::read_receipt(&state, &preview.operation_id)?;
@@ -2199,7 +2199,6 @@ impl Setup {
         let mut unretired = effects::unretired_items()?;
         if let Some(reset) = reset {
             reset.verify(&files::pointer_path()?)?;
-            let _ = reset.uninstall_command()?;
         }
         let (problems, set_aside) =
             self.review_locations(reset.map(predecessor_reset::Predecessor::locations))?;
@@ -2368,26 +2367,13 @@ fn retire_inno_predecessor(
     if let Some(blocker) = effects::old_extension_blocker(VERSION) {
         bail!("{blocker}");
     }
-    let lock = files::lock()?;
+    let _lock = files::lock()?;
     let predecessor = predecessor_reset::inspect(pointer)?.context(
-        "predecessor_reset_refused: the disclosed installation changed. Run Setup again.",
+        "predecessor_reset_refused: the disclosed uninstall leftovers changed. Run Setup again.",
     )?;
     predecessor.require_consent(&operation)?;
     let token = files::read_bounded(&folder.join(predecessor_reset::RESET_FILE), 64, true)?;
     let token = std::str::from_utf8(&token)?;
-    predecessor.require_token(token)?;
-    predecessor.verify(pointer)?;
-    let Some(uninstaller) = predecessor.uninstall_command()? else {
-        return predecessor.reset(pointer, &operation);
-    };
-    // The original uninstaller acquires the same locks and retains its own
-    // recovery request. Do not hold directory pins or locks across that call.
-    drop(predecessor);
-    drop(lock);
-    predecessor_reset::launch_uninstaller(&uninstaller, folder)?;
-    let _lock = files::lock()?;
-    let predecessor = predecessor_reset::inspect(pointer)?
-        .context("predecessor_reset_refused: original removal settlement is missing")?;
     predecessor.require_token(token)?;
     predecessor.reset(pointer, &operation)
 }

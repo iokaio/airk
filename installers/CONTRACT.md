@@ -45,7 +45,9 @@ All wrappers require both empty native location-problem and blocker lists before
 
 ## Workbench installation boundary
 
-Fresh setup requires the installed predecessor's owned uninstall to settle first. For a verified Windows Inno schema-1 predecessor, the wizard discloses the version and reset scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1`. Without consent it returns `predecessor_acknowledgement_required`. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Native setup also recognizes the settled schema-1 keep-data removal and resets the verified leftover roots. Unknown or malformed ownership records require the original uninstaller or support.
+Windows Setup returns `predecessor_uninstall_required` for a live Inno schema-1 installation in both wizard and silent modes. Uninstall the earlier AIRK through Windows Settings or its original uninstaller, then run Setup again.
+
+After a verified schema-1 uninstall settles, Setup can reset its remaining owned roots. The wizard discloses the version and cleanup scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1` and returns `predecessor_acknowledgement_required` without consent. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Unknown or malformed ownership records require the original uninstaller or support.
 
 This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles. Fresh setup requires empty locations and permits the original private setup receipts in the state root.
 
