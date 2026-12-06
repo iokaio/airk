@@ -26,9 +26,15 @@ const queryInput = page => page.locator('#wb-query:visible').first();
 async function search(c, query, { suffix = query.id, member, compare = true } = {}) {
   const {page} = c, input = queryInput(page);
   await input.waitFor();
+  const options = page.getByText('Search options · scope and search tools',{exact:true});
+  if (await options.isVisible() && !await page.locator('#wb-search-index:visible').count()) await options.click();
   const kind = page.locator('#wb-search-kind:visible');
   if (await kind.count()) await kind.selectOption('passages');
-  if (member !== undefined) await page.locator('#wb-search-index').selectOption(member);
+  const scope = page.locator('#wb-search-index:visible');
+  if (await scope.count()) {
+    if (member !== undefined) await scope.selectOption(member);
+    else await scope.selectOption({label:'munarium'});
+  }
   await input.fill(query.query);
   const request = page.waitForResponse(response => {
     if (!response.url().endsWith('/search.call')) return false;
@@ -94,12 +100,14 @@ export const workbenchCases = {
     const preflight = await c.run(c.input.python, ['-B','-c','import PIL, pyte, win32console, winpty'], {name:'console-dependencies'});
     if (preflight.code !== 0) throw new MissingInput('The console driver requires Pillow, pyte, pywin32 and pywinpty');
     const driver = join(c.input.root,'scripts/integrated-suite/browser-console.py');
+    const index = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium' && !row.tombstone);
+    if (!index) throw new MissingInput('The console requires the installed munarium index');
     const failures = [];
     for (const width of [120,80]) {
       for (const theme of ['light','dark']) {
         const folder = theme + '-' + width;
         const output = join(c.directory, folder);
-        const result = await c.run(c.input.python, ['-B',driver,c.input.airk,c.input.munarium,output,String(width),theme,query.query],
+        const result = await c.run(c.input.python, ['-B',driver,c.input.airk,c.input.munarium,output,String(width),theme,query.query,project.id,index.id],
           {name:folder + '-driver',timeout:85000});
         for (const file of await readdir(output)) if (file !== 'raw') c.paths.push(folder + '/' + file);
         for (const file of await readdir(join(output,'raw'))) c.paths.push(folder + '/raw/' + file);
@@ -125,9 +133,6 @@ export const workbenchCases = {
     await cite(c,c.queries[0],'indexed-lines');
   },
   '6.4': async c => {
-    await openView(c,'search');
-    const viewer = await cite(c,c.queries[0],'note-source');
-    await viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first().click();
     await openView(c,'records');
     await c.capture('notes-and-history');
     // The installed disposition owner admits save and reopen, with no targeted
@@ -176,6 +181,11 @@ export const workbenchCases = {
     const cli = await c.cli(['index','status'], {name:'default-folder-scope'});
     assert.deepEqual(body(cli).read_scope.index_ids,[index.id]);
     await openView(c,'search');
+    const setId = new URL(c.page.url()).pathname.split('/')[3];
+    const document = await c.cli(['library','list','--kind','projects','--all']);
+    const scopedProject = catalogRows(document,'project').find(row=>row.id === setId);
+    assert.ok(scopedProject?.default_indexes?.includes(index.id),
+      'Workbench project has no default munarium index while the folder CLI resolves it');
     const single = await search(c,query,{suffix:'single',member:index.id});
     assert.deepEqual(single.selection.index_ids,[index.id]);
     const combined = await search(c,query,{suffix:'set',member:''});

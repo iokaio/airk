@@ -39,6 +39,20 @@ test('browser diagnostics retain same-origin refusals and strip entry URLs', () 
   assert.deepEqual(data.console.map(row=>row.type),['error','pageerror']);
   assert.ok(!JSON.stringify(data).includes(proof));
 });
+test('only declared unauthorized navigations are recorded as expected', () => {
+  const page = new EventEmitter();
+  const data = watchPage(page, origin, ['/admin/enter']);
+  const respond = (status, path, method) => page.emit('response', {
+    status: () => status, url: () => origin + path,
+    request: () => ({method: () => method, isNavigationRequest: () => true}),
+  });
+  respond(401, '/admin/enter?l=' + proof, 'GET');
+  respond(401, '/admin/enter', 'POST');
+  respond(500, '/admin/enter', 'GET');
+  respond(401, '/admin/api/v1/call/service.health', 'GET');
+  assert.deepEqual(data.failed.map(row => row.expected), [true,false,false,false]);
+  assert.ok(!JSON.stringify(data).includes(proof));
+});
 test('the native JSON and structured copies must agree', () => {
   const wire = {content:[{type:'text',text:'{"files":1}'}],structuredContent:{files:1}};
   assert.deepEqual(body(wire),{files:1});

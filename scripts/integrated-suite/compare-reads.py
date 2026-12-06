@@ -195,7 +195,7 @@ def check_parity(argv):
         client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         request = {
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {"name": saved["tool"], "arguments": saved["arguments"]},
+            "params": {"name": saved.get("mcp_tool", saved["tool"]), "arguments": saved["arguments"]},
         }
         client.send(request)
         received = client.receive(2)
@@ -238,6 +238,9 @@ if __name__ == "__main__":
         except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     elif mode == "parity" and len(paths) == 4:
-        check_parity(paths)
+        try:
+            check_parity(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     else:
         raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, citations CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")

@@ -14,13 +14,13 @@ from console_boards import Journey, save  # noqa: E402
 from console_theme import capture_width  # noqa: E402
 
 
-def observe(client, source, directory, width, theme, query):
+def observe(client, source, directory, width, theme, query, project_id, index_id):
     lane = directory / "raw" / "events.jsonl"
     environment = {**os.environ, "AIRK_WORKBENCH_THEME": theme, "TERM": "xterm-256color"}
     environment.pop("NO_COLOR", None)
     with lane.open("xb") as stream:
         child = subprocess.Popen(
-            [client, "workbench", "--output", "json"],
+            [client, "workbench", "--project", project_id, "--index", index_id, "--output", "json"],
             cwd=source,
             env=environment,
             stdout=stream,
@@ -54,13 +54,13 @@ def observe(client, source, directory, width, theme, query):
 def main():
     args = sys.argv[1:]
     inner = args[0] == "--observe"
-    client, source, destination, columns, theme, query = args[int(inner):]
+    client, source, destination, columns, theme, query, project_id, index_id = args[int(inner):]
     width = int(columns)
     if width not in (80, 120) or theme not in ("light", "dark"):
         raise ValueError("Unsupported console dimensions or theme")
     directory = Path(destination)
     if inner:
-        observe(client, source, directory, width, theme, query)
+        observe(client, source, directory, width, theme, query, project_id, index_id)
     else:
         capture_width([sys.executable, "-B", __file__, "--observe", *args], directory, width)
 

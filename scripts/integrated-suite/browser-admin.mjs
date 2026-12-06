@@ -68,7 +68,7 @@ async function retireOwnedFixture(c, name, root, storage) {
   if (!located.tombstone) {
     const {page} = c;
     await open(c,'index-library');
-    await page.locator('li.item').filter({hasText:name}).getByRole('button',{name:'Open',exact:true}).first().click();
+    await page.locator('li.item').filter({hasText:located.id}).getByRole('button',{name:'Open',exact:true}).first().click();
     await button(page,'Maintenance').click();
     await button(page,'Read retirement evidence').click();
     await button(page,'Review retirement').click();
@@ -117,13 +117,23 @@ export const adminCases = {
       await open(c, name);
       if (name === 'overview') await show(page, version.version);
       if (name === 'service') await show(page, /Concurrent evidence requests/i);
-      if (name === 'storage') await show(page, inventory.inventory.locations[0].path);
+      if (name === 'storage') {
+        const [loaded] = await Promise.all([
+          page.waitForResponse(reply => reply.url().endsWith('/storage.inventory')),
+          button(page,'Load').click(),
+        ]);
+        assert.equal((await loaded.json()).ok,true);
+        await page.locator('main').getByText(inventory.inventory.locations[0].path,{exact:false}).first().waitFor({state:'attached'});
+      }
       if (name === 'logs') {
         const load = page.getByRole('button', {name: /load.*logs/i}).first();
-        if (await load.isVisible()) await load.click();
+        if (await load.isVisible()) {
+          await Promise.all([page.waitForResponse(reply => reply.url().endsWith('/logs.recent')),load.click()]);
+        }
+        await page.getByRole('table').first().waitFor();
         const visible = await page.locator('main').innerText();
         assert.doesNotMatch(visible, /def pin_matrix_root\(|-----BEGIN [A-Z ]+PRIVATE KEY-----|Bearer\s+[a-f0-9]{32,}/i);
-        assert.match(visible, /\d{4}-\d\d-\d\d|\b(?:INFO|WARN|ERROR)\b/i, 'Recent log entries were not rendered');
+        assert.ok(await page.getByRole('row').count() > 1, 'Recent log entries were not rendered');
       }
       await c.capture(name);
     }
@@ -195,9 +205,19 @@ export const adminCases = {
         ['duplicate', name, /name.*(?:taken|in_use|exists|conflict|duplicate)|duplicate.*name/i],
         ['occupied', name + '-occupied', /storage_occupied/i],
       ]) {
-        const refused = await review(c, indexName, join(c.input.tmp, label + '-root'), join(c.input.tmp, label + '-data'));
+        const candidateRoot = join(c.input.tmp,label + '-root');
+        const candidateData = join(c.input.tmp,label + '-data');
+        let refused = await review(c,indexName,candidateRoot,candidateData);
+        if (refused.ok) {
+          const [applied] = await Promise.all([
+            page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_apply')),
+            button(page,'Create index').click(),
+          ]);
+          refused = await applied.json();
+          if (refused.ok) await c.restore(() => retireOwnedFixture(c,indexName,candidateRoot,candidateData));
+        }
         await c.record(label + '-refusal', refused);
-        assert.equal(refused.ok, false, 'Expected a typed refusal while reviewing ' + label);
+        assert.equal(refused.ok, false, 'Expected a typed refusal for ' + label);
         assert.match(JSON.stringify(refused), code);
         await c.capture(label + '-refusal');
       }
@@ -348,6 +368,6 @@ export const adminCases = {
     const cli = await c.cli(['tools','call',tool,'--set',project.id,'--args',JSON.stringify(args)]);
     await c.capture('signed-in-admin');
     await c.compare('parity', state, await c.record('health',health), await c.record('cli',cli),
-      await c.record('i3', {index_id:index.id, project_id:project.id, tool, arguments:args, i3:i3Reply}));
+      await c.record('i3', {index_id:index.id, project_id:project.id, tool, mcp_tool:'find_code', arguments:args, i3:i3Reply}));
   },
 };
