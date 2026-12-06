@@ -143,7 +143,49 @@ version to the [runner](../../scripts/integrated-suite/README.md#in-place-upgrad
 | 10.2 | Run the new installer headless with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`, the fixture locations and a private log. Omit reset acknowledgement. | Native setup completes and starts the newer verified pair with the original install ID and paths. |
 | 10.3 | Read the library, munarium readiness and the same search again. | Munarium is still ready with the same file count. The library and search match the saved results, including catalog revision, result order, publication and citations, after timing normalization. |
 
-## 11. Reporting
+## 11. Release gate for 1.9.0
+
+User decision, 6 December 2026. No 1.9.0 build or publication until three things are true:
+
+- The current fix work has landed.
+- Sections 12 and 13 pass as automated runs on a real installed service on this workstation.
+- The remaining sections of this suite pass, or their failures are recorded as accepted known issues.
+
+Until then, every candidate is a 1.8.x build, with one patch bump per installer build.
+
+## 12. VSIX installation and service bootstrap (automated)
+
+These tests check how the extension finds, offers and recovers the AIRK service. Each runs in a fresh isolated VS Code profile (`--user-data-dir` and `--extensions-dir` under `temp/integrated-suite/`) and installs the candidate VSIX from file. Run the tests that remove or stop the service **before** indexing real repositories, or on a disposable installation. Source folders are never touched, and no test downloads an installer.
+
+| # | Test | Pass condition |
+| --- | --- | --- |
+| 12.1 | Install the candidate VSIX from file with `code --install-extension`. List the installed extensions. Inspect the installed extension folder. | The listed version matches the candidate. The folder contains no native binaries and no unexpected payload. Its manifest, Help manifest and notices match the VSIX inventory. |
+| 12.2 | Service installed and running: activate the extension. | It connects to the installed service and verifies the install record and version range. No install, recovery or "Not now" prompt appears. |
+| 12.3 | Service installed but stopped (`airk service stop`): activate. | A recovery state appears that offers to start the service. It does not offer a fresh install. After `airk service start`, it reconnects without reloading the window. |
+| 12.4 | No service installed: run this before indexing, or on a disposable installation. Activate. | The absence notice offers install, manual instructions and "Not now". Activation makes no network request. "Not now" persists across a reload. "Manual" shows the instructions. Choosing install with no published release fails safely, with a typed reason and no download. |
+| 12.5 | Incompatible or unverified service: a fixture record outside the extension's supported range, or a tampered record digest. | A recovery state that refuses to connect and names the reason. No install offer. No agent starts. |
+| 12.6 | Extension upgrade: install the previous candidate VSIX, then the new one, over the same profile. | The new version activates and reconnects to the same installation. Editor-local history from the same install ID is kept. |
+| 12.7 | Extension uninstall. | The service keeps running and stays healthy. No editor-owned helper processes remain. PATH is unchanged. The extension removes nothing from AIRK's installation. |
+| 12.8 | A leftover PATH shim from an old extension (`…\globalStorage\iokaio.airk\service-cli\bin`) is present. | Record whether installing the new VSIX or the service retires it, and what `where.exe airk` resolves. If the old shim still comes first, add a known-issues row. |
+
+## 13. VS Code extension on the real installed service (automated)
+
+Drive the real VS Code build with `@vscode/test-electron`, in an isolated profile, against this workstation's installed service and the munarium index. Reuse the repository's installed-editor helpers (`packages/vscode/src/test/installedEditor*.ts` and `scripts/check-native-editor.cjs`), but point them at the installed service, not a private fixture service. Each test records the command, the extension's observable result through its commands or test API, the timing and a screenshot where a view is involved.
+
+| # | Test | Pass condition |
+| --- | --- | --- |
+| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
+| 13.2 | Search through the extension's search command for three munarium queries from `scripts/integrated-suite/munarium-queries.json`. | The results match `airk search` for the same scope, after timing normalization. The citations include path, line and revision. Scoring disclosure appears when reranking is on. |
+| 13.3 | Open a cited result. | The editor opens the cited file at the cited line. |
+| 13.4 | Select an identifier in an open munarium file, then run the selection search command. | The results and citations are equivalent to the CLI `find` for that identifier. |
+| 13.5 | Workbench in VS Code: open it, run a search, save a note with a citation, then reopen the note. Do not send any agent turn. | The note persists, and its citation opens at the right location. |
+| 13.6 | Help view: search a topic with no folder open. | Help answers without a project. |
+| 13.7 | Reload the window, then close and reopen it. | It reconnects to the same installation. The search history and the saved note are still there. |
+| 13.8 | Scoring off and on through the extension's settings. | The state matches `airk scoring status`, and the search order changes as it does in the CLI. |
+| 13.9 | Run a search while the service restarts. | A typed, retryable state appears and recovers after the restart. No hang and no stale results. |
+| 13.10 | Scope inside an index set: munarium belongs to a set. | Extension searches from munarium use its covering index, the same as the CLI rule landed in `06e04abef`. |
+
+## 14. Reporting
 
 - Ledger entry: version and installer digest, the verified identity, start and end free space, a table of every test with its result and elapsed time, and links to the receipts and screenshots.
 - Each new failure gets an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason.
