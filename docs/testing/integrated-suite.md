@@ -164,7 +164,7 @@ These tests check how the extension finds, offers and recovers the AIRK service.
 | 12.3 | Service installed but stopped (`airk service stop`): activate. | A recovery state appears that offers to start the service. It does not offer a fresh install. After `airk service start`, it reconnects without reloading the window. |
 | 12.4 | No service installed: run this before indexing, or on a disposable installation. Activate. | The absence notice offers install, manual instructions and "Not now". Activation makes no network request. "Not now" persists across a reload. "Manual" shows the instructions. Choosing install with no published release fails safely, with a typed reason and no download. |
 | 12.5 | Incompatible or unverified service: a fixture record outside the extension's supported range, or a tampered record digest. | A recovery state that refuses to connect and names the reason. No install offer. No agent starts. |
-| 12.6 | Extension upgrade: install the previous candidate VSIX, then the new one, over the same profile. | The new version activates and reconnects to the same installation. Editor-local history from the same install ID is kept. |
+| 12.6 | Extension upgrade: install the previous candidate VSIX, then the new one, over the same profile. Use two candidates that understand the current install record. | The new version activates and reconnects to the same installation. Editor-local history from the same install ID is kept. |
 | 12.7 | Extension uninstall. | The service keeps running and stays healthy. No editor-owned helper processes remain. PATH is unchanged. The extension removes nothing from AIRK's installation. |
 | 12.8 | A leftover PATH shim from an old extension (`…\globalStorage\iokaio.airk\service-cli\bin`) is present. | Record whether installing the new VSIX or the service retires it, and what `where.exe airk` resolves. If the old shim still comes first, add a known-issues row. |
 
@@ -174,7 +174,7 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
+| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. If needed, index a private fictional fixture, wait for readiness and retire it after the case. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
 | 13.2 | Search through the extension's search command for three munarium queries from `scripts/integrated-suite/munarium-queries.json`. | The results match `airk search` for the same scope, after timing normalization. The citations include path, line and revision. Scoring disclosure appears when reranking is on. |
 | 13.3 | Open a cited result. | The editor opens the cited file at the cited line. |
 | 13.4 | Select an identifier in an open munarium file, then run the selection search command. | The results and citations are equivalent to the CLI `find` for that identifier. |

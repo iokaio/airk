@@ -4,11 +4,12 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { promisify } = require('node:util');
-const { EditorCase, CaseError, requireInput } = require('./extension-window.cjs');
-const { cases, samePath } = require('./extension-cases.cjs');
+const { EditorCase, CaseError, requireInput, samePath } = require('./extension-window.cjs');
+const { cases } = require('./extension-cases.cjs');
+const { catalogIndexes, retireFixtureIndex } = require('./extension-fixture.cjs');
 
 const execute = promisify(execFile);
- const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const installMoreThanOnce = new Set(['12.6', '12.8']);
 
 async function optionalRead(file) {
@@ -32,6 +33,32 @@ async function archive(file, digest) {
     });
     return JSON.parse(stdout);
 }
+function verifyVersionPair(input) {
+    const candidate = input.candidate.version;
+    const installed = input.version.version;
+    input.versionSkew = candidate !== installed;
+    requireInput(!input.versionSkew || input.allowVersionSkew === true,
+        'Candidate VSIX ' + candidate + ' differs from installed AIRK ' + installed +
+        '. Supply a matching VSIX or explicitly set -AllowVersionSkew.');
+}
+
+function verifyUpgradePair(input) {
+    requireInput(input.previous, 'Case 12.6 requires -PreviousVsix and -PreviousVsixSha256');
+    const schema = 'airk-install-record/2';
+    requireInput(input.installRecordSchema === schema &&
+        input.previous.installRecordSchema === schema && input.candidate.installRecordSchema === schema,
+        'Case 12.6 requires the installed record and both packaged VSIX decoders to use ' + schema);
+    const parse = version => {
+        requireInput(typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version), 'Expected numeric candidate versions for 12.6');
+        return version.split('.').map(Number);
+    };
+    const previous = parse(input.previous.version);
+    const candidate = parse(input.candidate.version);
+    const differing = previous.findIndex((part, i) => part !== candidate[i]);
+    requireInput(differing !== -1 && previous[differing] < candidate[differing],
+        'Case 12.6 requires an older previous candidate VSIX');
+}
+
 async function preflight(input) {
     require('@vscode/test-electron');
     const directory = path.dirname(input.editor);
@@ -41,10 +68,7 @@ async function preflight(input) {
     input.editorCli = await fs.realpath(path.join(directory, match[1] ?? '', 'resources/app/out/cli.js'));
     requireInput(!path.relative(directory, input.editorCli).startsWith('..'), 'VS Code CLI resolves outside the selected editor installation');
     input.candidate = await archive(input.vsix, input.vsixSha256);
-    if (input.previousVsix) {
-        input.previous = await archive(input.previousVsix, input.previousVsixSha256);
-        requireInput(input.previous.version !== input.candidate.version, 'Previous and candidate VSIX versions must differ');
-    }
+    if (input.cases.includes('12.6') && input.previousVsix) input.previous = await archive(input.previousVsix, input.previousVsixSha256);
     input.pointerBefore = await optionalRead(input.pointer);
     if (input.allowServiceRemoval) {
         requireInput(!input.pointerBefore, 'The no-service check requires an already empty disposable installation');
@@ -59,21 +83,23 @@ async function preflight(input) {
         hash(record) === pointer.record_sha256 && samePath(cli, path.join(program, 'bin', 'airk.exe')),
         'CLI or install record differs from its verified account pointer');
     input.installId = pointer.install_id;
+    input.installRecordSchema = JSON.parse(record).schema;
     input.version = await native(input, ['version']);
     input.health = await native(input, ['service', 'health']);
     requireInput(input.version.installation?.install_id === input.installId &&
-        input.version.installation?.pair === 'exact' && input.version.version === input.expectedServiceVersion &&
+        input.version.installation?.pair === 'exact' && input.version.version === pointer.version &&
         input.version.executable_sha256 === hash(await fs.readFile(cli)) &&
-        input.health.observation?.version === input.expectedServiceVersion &&
+        input.health.observation?.version === input.version.version &&
         input.health.observation?.user === input.identity.UserSid,
         'Installed CLI and healthy service failed version, user or installation-ID binding');
-    const catalog = await native(input, ['library', 'list']);
-    requireInput(catalog.page?.continuation === null, 'Catalog preflight needs a complete index page');
-    input.indexes = catalog.page.items.map(item => item.value).filter(index => index.source_import === 'complete' && !index.tombstone);
-    input.index = input.indexes.find(index => samePath(index.backing?.root, input.munarium));
-    if (input.index && !input.second) {
-        input.second = input.indexes.find(index => index.id !== input.index.id)?.backing?.root ?? '';
+    if (input.expectedServiceVersion) {
+        requireInput(input.version.version === input.expectedServiceVersion, 'Installed AIRK differs from -ExpectedServiceVersion');
     }
+    verifyVersionPair(input);
+    const catalog = await native(input, ['library', 'list', '--all']);
+    input.indexes = catalogIndexes(catalog, input.health.observation.catalog_clock.namespace)
+        .filter(index => index.source_import === 'complete' && index.tombstone === false);
+    input.index = input.indexes.find(index => samePath(index.backing?.root, input.munarium));
     input.queries = JSON.parse(await fs.readFile(path.join(__dirname, 'munarium-queries.json'), 'utf8'));
 }
 
@@ -84,6 +110,7 @@ async function runCase(input, id, preflightIssue) {
     try {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('skipped', 'Destructive journey requires -AllowServiceRemoval');
         if (preflightIssue) throw preflightIssue;
+        if (id === '12.6') verifyUpgradePair(input);
         if (id.startsWith('13.') && id !== '13.6') requireInput(input.index, 'Munarium has no ready index on the installed service');
         const settings = {
             'airk.mcp.registrationEnabled': false,
@@ -126,6 +153,7 @@ async function runCase(input, id, preflightIssue) {
         }
         try {
             await c.close();
+            if (id === '13.1') await retireFixtureIndex(c);
         } catch (error) {
             receipt.cleanupError = String(error);
             if (receipt.result === 'pass') receipt.result = 'harness failure';
@@ -149,6 +177,7 @@ async function main() {
         candidate: input.candidate, previous: input.previous, identity: input.identity, source: input.source,
         vsixSha256: input.vsixSha256, previousVsixSha256: input.previousVsixSha256,
         health: input.health, version: input.version, indexes: input.indexes, startFreeBytes: input.startFreeBytes,
+        installRecordSchema: input.installRecordSchema, allowVersionSkew: input.allowVersionSkew, versionSkew: input.versionSkew,
         error: preflightIssue?.message,
     });
     const result = [];
@@ -166,19 +195,26 @@ async function main() {
         }
     }
     const summary = { candidate: input.candidate?.version, service: input.version?.version, installId: input.installId,
-        source: input.source, identity: input.identity, candidateSha256: input.vsixSha256, final, result };
+        source: input.source, identity: input.identity, candidateSha256: input.vsixSha256,
+        allowVersionSkew: input.allowVersionSkew, versionSkew: input.versionSkew, final, result };
     await write(path.join(input.run, 'summary.json'), summary);
     const lines = result.map(row => '| ' + row.id + ' | ' + row.result + ' | ' + row.elapsed_ms + ' | ' +
         (row.detail ?? '').replace(/[\r\n|]+/g, ' ') + ' | ' +
         (row.result === 'skipped' ? '' : '[receipt](' + row.id + '/receipt.json)') + ' |');
-    await fs.writeFile(path.join(input.run, 'summary.md'), '# VS Code integrated suite\n\n' +
+    const versions = 'VSIX ' + (summary.candidate ?? 'unavailable') + ' and installed AIRK ' + (summary.service ?? 'unavailable') +
+        (summary.versionSkew ? (summary.allowVersionSkew ? ' (explicit version skew)' : ' (version mismatch refused)') : '') + '.\n\n';
+    await fs.writeFile(path.join(input.run, 'summary.md'), '# VS Code integrated suite\n\n' + versions +
         '| Case | Result | Elapsed (ms) | Evidence | Receipt |\n| --- | --- | ---: | --- | --- |\n' + lines.join('\n') + '\n', { flag: 'wx' });
     if (result.some(row => !['pass', 'skipped'].includes(row.result)) || final?.error || final?.pointerUnchanged === false) {
         process.exitCode = 1;
     }
 }
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+if (require.main === module) {
+    main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+}
+
+module.exports = { verifyUpgradePair, verifyVersionPair };

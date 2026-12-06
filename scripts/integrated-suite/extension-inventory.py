@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import stat
 import sys
 from zipfile import ZipFile
@@ -96,7 +97,15 @@ def main():
     manifest, payload, vsix_manifest = archive_payload(args.vsix, args.sha256)
     if args.installed:
         compare_installed(args.installed, payload, vsix_manifest)
-    print(json.dumps({"version": manifest["version"], "inventory": {name: digest(data) for name, data in sorted(payload.items())}}))
+    # Read the packaged decoder's constant from the verified bytes. Source tags
+    # and filenames alone cannot identify the decoder shipped inside a VSIX.
+    schemas = re.findall(rb"(?m)^exports\.RECORD_SCHEMA = ['\"](airk-install-record/[0-9]+)['\"];\r?$",
+                         payload["out/airkctl/install.js"])
+    print(json.dumps({
+        "version": manifest["version"],
+        "installRecordSchema": schemas[0].decode("ascii") if len(schemas) == 1 else None,
+        "inventory": {name: digest(data) for name, data in sorted(payload.items())},
+    }))
 
 
 if __name__ == "__main__":

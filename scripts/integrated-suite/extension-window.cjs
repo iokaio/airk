@@ -24,6 +24,10 @@ function expect(condition, message) {
 function requireInput(condition, message) {
     if (!condition) throw new CaseError('blocked', message);
 }
+function samePath(a, b) {
+    return typeof a === 'string' && typeof b === 'string' &&
+        path.normalize(a.replace(/^\\\\\?\\/, '')).toLowerCase() === path.normalize(b.replace(/^\\\\\?\\/, '')).toLowerCase();
+}
 
 async function availablePort() {
     const server = net.createServer();
@@ -252,4 +256,4 @@ class EditorCase {
     }
 }
 
-module.exports = { EditorCase, CaseError, expect, requireInput };
+module.exports = { EditorCase, CaseError, expect, requireInput, samePath };

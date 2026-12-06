@@ -82,19 +82,23 @@ Save the script's stdout, stderr and exit code with its PNGs. A changed service 
 
 ## Automated VSIX bootstrap and extension tests
 
-Run sections 12 and 13 using the installed Windows VS Code build and the active, verified AIRK service. Pass the candidate and predecessor VSIX paths and the SHA-256 values from their packaging receipts. Use a ready munarium index that belongs to an index set. For the second half of 13.1, pass a second ready indexed folder with `-SecondIndexedFolder` or let the runner select another ready index from the installed catalog.
+Run sections 12 and 13 using the installed Windows VS Code build and the active, verified AIRK service. Supply `-Vsix` and `-VsixSha256` for the candidate. The VSIX version must match the installed service version. An explicit `-AllowVersionSkew` permits a diagnostic run and labels the version skew in its receipts.
+
+For 12.6, supply `-PreviousVsix` and `-PreviousVsixSha256` from the previous candidate's packaging receipt. Both packages must contain the current install-record decoder, such as 1.8.218 and 1.8.219. The same private profile and installed service are used for both activations.
+
+Use a ready munarium index that belongs to an index set. Case 13.1 uses the ready index specified by `-SecondIndexedFolder` or selects a ready index from the installed catalog. When no second ready index exists, it creates one from a fictional Markdown file beneath `temp/integrated-suite/` and waits for its publication. The runner removes the temporary index and its setup-created index set through AIRK, then removes the source and data after auditing ownership. If setup or retirement cannot be verified, the runner retains the fixture with its native receipts.
 
 Use PowerShell 7, Node 22 or newer, and Python 3.12 or newer. Install the pinned test driver once from this checkout with the checked Windows execution procedure. [CONTRIBUTING.md](../../CONTRIBUTING.md#checked-windows-execution)
 
 ```powershell
 npm ci --prefix scripts/integrated-suite --ignore-scripts
-pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -WhatIf
+pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $candidate -WhatIf
 pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $candidate -VsixSha256 $candidateDigest -PreviousVsix $predecessor -PreviousVsixSha256 $predecessorDigest
 ```
 
 The runner uses `@vscode/test-electron` for test windows. The Reload Window step uses the private driver in a persistent development window because VS Code exits when its test host shuts down for reload.
 
-Each case creates a private profile below `temp/integrated-suite/editor-<time>/` and installs the VSIX with the selected editor's CLI. `-Case` selects particular case IDs. The runner captures each case's commands, native and editor observations, duration and available screenshots. `summary.md` and `summary.json` record verdicts. `output-audit.json` records the final output-owner audit and free space. Keep these receipts private. Supply the exact 1.8.218 VSIX to qualify that package.
+Each case creates a private profile below `temp/integrated-suite/editor-<time>/` and installs the VSIX with the selected editor's CLI. `-Case` selects particular case IDs. The runner captures each case's commands, native and editor observations, duration and available screenshots. `summary.md` and `summary.json` record verdicts. `output-audit.json` records the final output-owner audit and free space. Keep these receipts private.
 
 Sections 12.3 and 13.9 stop and start the installed service. Run during a quiet service window. Section 13.8 changes the Search reranking setting and restores its original value. The note cases use uniquely identified, local Workbench review notes and preserve their receipts. The editor profiles disable AIRK's automatic MCP registration. The suite submits local reads and record operations, with no agent turn or paid call.
 

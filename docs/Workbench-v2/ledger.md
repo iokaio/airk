@@ -3383,3 +3383,27 @@ unchanged and no suite editor process remained. The service stayed installed
 and finished healthy. No paid call or agent turn was sent. The exact 1.8.218 VSIX, the
 destructive absence case and the recorded failed or blocked cases still
 prevent the 1.9.0 release gate from passing.
+
+### 6 December 2026 — VSIX harness follow-up for the 1.8.219 run
+
+Case 12.6 now verifies the install-record decoder in the two supplied VSIX
+archives. It requires an older current-format predecessor and keeps both
+activations in the same private profile. The runner requires `-Vsix` and
+compares its version with the verified installed service. An explicit
+`-AllowVersionSkew` records a diagnostic version mismatch in the receipts.
+
+Case 13.1 first checks readiness on eligible indexes. Its fallback uses
+a fictional Markdown source and separate index data under the run's
+checked fixture directory. After the editor closes, the runner removes the
+setup-created index set and retires the exact fixture index through the
+native catalog. It audits ownership before removing the fixture directory.
+A changed or unsettled catalog binding leaves the fixture and the receipts
+for diagnosis.
+
+The checked shell, default owner and desktop matched `TYAI	dotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Seven focused Node
+tests passed using stubbed native responses. Read-only archive inspection
+confirmed that the retained 1.8.213 artifact declares `airk-install-record/1`
+and the 1.8.216 artifact declares `airk-install-record/2`. JavaScript syntax,
+PowerShell parsing, repository and whitespace checks passed. The installed
+suite was left for the coordinator's 1.8.219 run.

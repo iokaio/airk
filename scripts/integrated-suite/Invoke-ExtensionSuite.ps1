@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string]$Vsix,
+    [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Vsix,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$VsixSha256,
     [string]$PreviousVsix,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PreviousVsixSha256,
@@ -9,7 +9,8 @@ param(
     [string]$Munarium = 'D:/code/Github/munarium',
     [string]$SecondIndexedFolder,
     [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
-    [string]$ExpectedServiceVersion = '1.8.218',
+    [string]$ExpectedServiceVersion,
+    [switch]$AllowVersionSkew,
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002',
     [string[]]$Case,
     [switch]$AllowServiceRemoval
@@ -30,7 +31,7 @@ if (!$PSCmdlet.ShouldProcess($plan, 'Install the input VSIX in private editor pr
     if ('12.4' -in $cases -and !$AllowServiceRemoval) { Write-Host '12.4 will be skipped without -AllowServiceRemoval.' }
     return
 }
-if (!$Vsix -or !$VsixSha256) { throw 'Supply -Vsix and -VsixSha256 from the candidate receipt.' }
+if (!$VsixSha256) { throw 'Supply -VsixSha256 from the candidate receipt.' }
 if ([bool]$PreviousVsix -ne [bool]$PreviousVsixSha256) {
     throw 'Supply the previous VSIX and its reviewed SHA-256 together.'
 }
@@ -60,6 +61,7 @@ if (!$AllowServiceRemoval) {
 if ($SecondIndexedFolder) { $SecondIndexedFolder = Resolve-Input $SecondIndexedFolder }
 
 $run = Join-Path $root ('temp/integrated-suite/editor-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
+$fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N')
 Add-OwnedDirectory (Join-Path $root 'temp')
 Add-OwnedDirectory (Join-Path $root 'temp/integrated-suite')
 Add-OwnedDirectory $run
@@ -71,6 +73,11 @@ foreach ($id in $cases) {
     foreach ($relative in @('profile', 'profile/User', 'extensions', 'shared', 'home', 'home/AppData',
             'home/AppData/Local', 'home/AppData/Roaming')) {
         Add-OwnedDirectory (Join-Path $folder $relative)
+    }
+    if ($id -eq '13.1') {
+        foreach ($relative in @('fixture', "fixture/$fixtureName", 'fixture/data')) {
+            Add-OwnedDirectory (Join-Path $folder $relative)
+        }
     }
     if ($id -eq '12.5') {
         foreach ($relative in @('home/AppData/Local/AIRK', 'home/AppData/Local/AIRK/install-pointer')) {
@@ -91,8 +98,9 @@ $pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Loca
 Write-OwnedJson $config @{
     root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
     previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
-    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder
-    expectedServiceVersion = $ExpectedServiceVersion; allowServiceRemoval = [bool]$AllowServiceRemoval
+    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder; fixtureName = $fixtureName
+    expectedServiceVersion = $ExpectedServiceVersion; allowVersionSkew = [bool]$AllowVersionSkew
+    allowServiceRemoval = [bool]$AllowServiceRemoval
     pointer = $pointer; identity = ($identity | Select-Object UserName, UserSid, OwnerSid, SessionId)
     source = (git -C $root rev-parse HEAD); startFreeBytes = $startFree
 }
@@ -110,8 +118,29 @@ foreach ($entry in $entries) {
         throw "Output audit failed at $($entry.FullName). $($_.Exception.Message)"
     }
 }
+$fixtureRemoved = $null
+if ('13.1' -in $cases) {
+    $fixture = Get-AirkCheckedPath (Join-Path $run '13.1/fixture') $run
+    $cleanupReceipt = Join-Path $run '13.1/fixture-cleanup.json'
+    $disposable = @(Get-ChildItem -LiteralPath $fixture -Recurse -Force -File).Count -eq 0
+    if (Test-Path -LiteralPath $cleanupReceipt -PathType Leaf) {
+        $cleanup = Get-Content -LiteralPath $cleanupReceipt -Raw | ConvertFrom-Json
+        $disposable = $cleanup.removable -eq $true
+    }
+    if ($disposable) {
+        Assert-AirkOutputPathObservation $fixture $root $identity | Out-Null
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+        $fixtureRemoved = !(Test-Path -LiteralPath $fixture)
+        if (!$fixtureRemoved) { throw "Disposable index fixture still exists: $fixture" }
+    } else {
+        $fixtureRemoved = $false
+        Write-Warning "Index fixture retained at $fixture. Review the native setup and retirement receipts."
+        $result = 1
+    }
+}
 Write-OwnedJson (Join-Path $run 'output-audit.json') @{
-    owner = $ExpectedSid; entries = $entries.Count; endFreeBytes = [IO.DriveInfo]::new($volume).AvailableFreeSpace
+    owner = $ExpectedSid; entries = $entries.Count; fixtureRemoved = $fixtureRemoved
+    endFreeBytes = [IO.DriveInfo]::new($volume).AvailableFreeSpace
 }
 Write-Host "Extension suite receipts: $run"
 exit $result

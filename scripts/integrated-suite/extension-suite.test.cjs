@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { test } = require('node:test');
+const { verifyUpgradePair, verifyVersionPair } = require('./extension-suite.cjs');
+const { retireFixtureIndex, selectSecondIndex } = require('./extension-fixture.cjs');
+
+const currentSchema = 'airk-install-record/2';
+
+test('a live version mismatch requires an explicit diagnostic override', () => {
+    const input = { candidate: { version: '1.8.218' }, version: { version: '1.8.219' } };
+    assert.throws(() => verifyVersionPair(input), /1\.8\.218 differs from installed AIRK 1\.8\.219/);
+    assert.equal(input.versionSkew, true);
+    input.allowVersionSkew = true;
+    verifyVersionPair(input);
+    assert.equal(input.versionSkew, true);
+    input.candidate.version = '1.8.219';
+    input.allowVersionSkew = false;
+    verifyVersionPair(input);
+    assert.equal(input.versionSkew, false);
+});
+
+test('the upgrade accepts older current-format VSIX bytes and refuses an old decoder or reversed versions', () => {
+    const input = {
+        installRecordSchema: currentSchema,
+        previous: { version: '1.8.218', installRecordSchema: currentSchema },
+        candidate: { version: '1.8.219', installRecordSchema: currentSchema },
+    };
+    verifyUpgradePair(input);
+    input.previous.installRecordSchema = 'airk-install-record/1';
+    assert.throws(() => verifyUpgradePair(input), /both packaged VSIX decoders/);
+    input.previous.installRecordSchema = currentSchema;
+    input.previous.version = '1.8.220';
+    assert.throws(() => verifyUpgradePair(input), /older previous candidate/);
+    delete input.previous;
+    assert.throws(() => verifyUpgradePair(input), /requires -PreviousVsix/);
+});
+
+function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {}) {
+    const namespace = 'a'.repeat(32);
+    const digest = 'b'.repeat(64);
+    const id = 'idx_' + 'c'.repeat(32);
+    const projectId = 'prj_' + 'd'.repeat(32);
+    const sourceId = 'src_' + 'e'.repeat(32);
+    const fixtureName = 'editor-fixture-' + 'f'.repeat(32);
+    const applied = { status: 'catalog_change', steps: [{ status: 'catalog_applied', receipt: { catalog_revision: 8 } }] };
+    const ready = {
+        index_state: 'available', publication: { token: 'published' },
+        discovery_readiness: { state: 'ready' }, semantic_readiness: { state: 'ready' },
+    };
+    const writes = t.mock.method(fs, 'writeFile', async () => {});
+    const commands = [];
+    const records = new Map();
+    let index = existing;
+    let request;
+    let setDeleted = false;
+    function catalogPage(items) {
+        return { status: 'catalog_page', page: { namespace, revision: 7, continuation: null, items } };
+    }
+    function receipt() {
+        return { stage: 'ready', index_id: id, request_digest: digest, request, source_ids: [sourceId] };
+    }
+    const c = {
+        directory: path.resolve('fake-extension-case'),
+        input: {
+            index: { id: 'idx_' + 'e'.repeat(32) }, munarium: path.resolve('fake-munarium'), fixtureName,
+            health: { observation: { catalog_clock: { namespace } } },
+        },
+        async record(name, value) {
+            records.set(name, value);
+            return path.join(this.directory, name + '.json');
+        },
+        async cli(args) {
+            commands.push(args);
+            if (args[0] === 'index') {
+                assert.equal(args[3], index.id);
+                return failedReadiness
+                    ? { ...ready, discovery_readiness: { state: 'failed', failure: 'fixture observation failed' } }
+                    : ready;
+            }
+            if (args[0] === 'service') {
+                assert.equal(args[3], path.join(this.directory, 'fixture-lookup.json'));
+                assert.deepEqual(records.get('fixture-lookup'), { catalog_index_setup_receipt: { caller: request.caller, key: request.key } });
+                return { status: 'catalog_index_setup_receipt', receipt: receipt() };
+            }
+            switch (args[1]) {
+                case 'list':
+                    if (args[3] === 'memberships') {
+                        assert(!setDeleted);
+                        assert(args.includes(id) || args.includes(projectId));
+                        const scope = [{ source_root_id: sourceId, kind: 'subtree', path: '' }];
+                        const items = [{ kind: 'membership', value: { project_id: projectId, index_id: id, scope } }];
+                        if (changedSet && args.includes(projectId)) {
+                            items.push({ kind: 'membership', value: { project_id: projectId, index_id: this.input.index.id, scope } });
+                        }
+                        return catalogPage(items);
+                    }
+                    return { status: 'catalog_list', pages: [catalogPage(index ? [{ kind: 'index', value: index }] : [])] };
+                case 'show':
+                    assert.deepEqual(args, ['library', 'show', '--set', projectId, '--revision', '7']);
+                    return { status: 'catalog_detail', detail: { namespace, item: { kind: 'project', value: {
+                        id: projectId, name: fixtureName, definition_revision: 1, scope_revision: 2, defaults_revision: 1,
+                    } } } };
+                case 'change':
+                    assert.deepEqual(JSON.parse(args[3]), { operation: 'delete_project', id: projectId,
+                        expected_definition_revision: 1, expected_scope_revision: 2, expected_defaults_revision: 1 });
+                    assert.deepEqual(args.slice(4), ['--yes', '--confirm', fixtureName]);
+                    setDeleted = true;
+                    return applied;
+                case 'setup':
+                    request = {
+                        caller: 'f'.repeat(32), key: { namespace }, name: args[3],
+                        registration: { root: args[5], data_root: args[7], collection: args[9] },
+                        sources: [{ owner: true, canonical_path: args[5] }],
+                    };
+                    return { status: 'catalog_index_setup_draft', request_digest: digest,
+                        draft: { request, storage_action: 'claim_existing_empty_storage' } };
+                case 'setup-apply':
+                    assert.equal(args[3], path.join(this.directory, 'fixture-draft.json'));
+                    index = { id, name: request.name, tombstone: false, source_import: 'complete', backing: request.registration };
+                    if (lostApply) throw Error('setup acknowledgment lost');
+                    return { status: 'catalog_index_setup_applied', receipt: receipt() };
+                case 'retire':
+                    assert.deepEqual(args, ['library', 'retire', '--index', id, '--yes', '--confirm', index.name]);
+                    assert(setDeleted);
+                    index = { ...index, tombstone: true };
+                    return applied;
+                default:
+                    throw Error('Unexpected fake native command ' + args.join(' '));
+            }
+        },
+    };
+    return { c, commands, records, writes };
+}
+
+test('13.1 reuses a ready second index and leaves its catalog entry alone', async t => {
+    const existing = { id: 'idx_' + 'd'.repeat(32), tombstone: false, source_import: 'complete',
+        backing: { root: path.resolve('fake-existing') } };
+    const { c, commands, records, writes } = fixtureCase(t, { existing });
+    assert.equal(await selectSecondIndex(c), existing);
+    await retireFixtureIndex(c);
+    assert.deepEqual(commands, [['library', 'list', '--all'], ['index', 'status', '--index', existing.id]]);
+    assert.equal(writes.mock.callCount(), 0);
+    assert.deepEqual(records.get('fixture-cleanup'), { removable: true });
+});
+
+test('13.1 creates one reviewed private index and proves retirement before permitting deletion', async t => {
+    const { c, commands, records, writes } = fixtureCase(t);
+    const index = await selectSecondIndex(c);
+    assert.equal(index.backing.root, path.join(c.directory, 'fixture', c.input.fixtureName));
+    assert.equal(index.backing.data_root, path.join(c.directory, 'fixture', 'data'));
+    assert.equal(writes.mock.callCount(), 1);
+    await retireFixtureIndex(c);
+    assert.equal(commands.filter(args => args[1] === 'setup-apply').length, 1);
+    assert.equal(commands.at(-1)[1], 'list');
+    assert.equal(records.get('fixture-cleanup').index, index.id);
+    assert.match(records.get('fixture-cleanup').set, /^prj_[a-f0-9]{32}$/);
+});
+
+test('13.1 retires its registered fixture after a failed readiness probe', async t => {
+    const { c, commands, records } = fixtureCase(t, { failedReadiness: true });
+    await assert.rejects(selectSecondIndex(c), /Native index readiness failed/);
+    await retireFixtureIndex(c);
+    assert.equal(commands.filter(args => args[0] === 'index').length, 1);
+    assert.equal(commands.filter(args => args[1] === 'retire').length, 1);
+    assert.equal(records.get('fixture-cleanup').removable, true);
+});
+
+test('13.1 preserves a set that gained another member before cleanup', async t => {
+    const { c, commands, records } = fixtureCase(t, { changedSet: true });
+    await selectSecondIndex(c);
+    await assert.rejects(retireFixtureIndex(c), /other sources or members/);
+    assert.equal(commands.some(args => ['change', 'retire'].includes(args[1])), false);
+    assert.equal(records.has('fixture-cleanup'), false);
+});
+
+test('13.1 reconciles an unknown setup reply by receipt and never replays Apply', async t => {
+    const { c, commands, records } = fixtureCase(t, { lostApply: true });
+    await assert.rejects(selectSecondIndex(c), /setup acknowledgment lost/);
+    await retireFixtureIndex(c);
+    assert.equal(commands.filter(args => args[1] === 'setup-apply').length, 1);
+    assert.equal(commands.filter(args => args[1] === 'rpc').length, 1);
+    assert.equal(records.get('fixture-cleanup').removable, true);
+});

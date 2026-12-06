@@ -4,7 +4,8 @@ const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
-const { CaseError, expect, requireInput } = require('./extension-window.cjs');
+const { CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
+const { selectSecondIndex } = require('./extension-fixture.cjs');
 
 const EXPLORER = '!!document.querySelector(".airk-explorer") && document.visibilityState === "visible"';
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
@@ -14,10 +15,6 @@ const LEGACY = '!!document.querySelector(\'textarea[aria-label="Request indexed 
 const RECORDS = 'section[aria-label="Project dispositions"]';
 const SCORING = 'airk.workbench.search-scoring/1';
 
-function samePath(a, b) {
-    return typeof a === 'string' && typeof b === 'string' &&
-        path.normalize(a.replace(/^\\\\\?\\/, '')).toLowerCase() === path.normalize(b.replace(/^\\\\\?\\/, '')).toLowerCase();
-}
 function body(envelope) {
     return envelope?.structuredContent ?? envelope;
 }
@@ -408,7 +405,6 @@ const cases = {
             'Unverified-record recovery started a new native process or agent');
     },
     async '12.6'(c) {
-        requireInput(c.input.previous, 'A reviewed previous candidate VSIX is required');
         const before = await boot(c, { installed: c.installed, workspace: c.input.munarium });
         await status(c, 'AIRK');
         const first = await boundService(c);
@@ -472,14 +468,17 @@ const cases = {
         await c.record('single-folder', await projectViews(c, [c.input.index.name]));
         await c.takeScreenshot('single-folder');
         await c.close();
-        requireInput(c.input.second, 'The installed catalog contains no second indexed folder input');
-        const second = c.input.indexes.find(index => samePath(index.backing?.root, c.input.second));
-        requireInput(second && second.id !== c.input.index.id, 'Second folder has no separate installed catalog index');
+        const second = await selectSecondIndex(c);
+        const secondRoot = c.fixture?.source ?? second.backing.root.replace(/^\\\\\?\\/, '');
+        await c.record('second-index', { index: second, temporary: Boolean(c.fixture) });
+        const folders = [c.input.munarium, secondRoot];
         const file = path.join(c.directory, 'indexed.code-workspace');
-        await fs.writeFile(file, JSON.stringify({ folders: [c.input.munarium, c.input.second].map(root => ({ path: root })) }), { flag: 'wx' });
+        await fs.writeFile(file, JSON.stringify({ folders: folders.map(root => ({ path: root })) }), { flag: 'wx' });
         const opened = await boot(c, { workspace: file });
-        expect(opened.folders.length === 2 && opened.folders.some(folder => samePath(folder, c.input.second)), 'VS Code did not open both workspace folders');
-        await c.record('multi-root', await projectViews(c, [c.input.index.name, second.name]));
+        expect(opened.folders.length === 2 && folders.every(root => opened.folders.some(folder => samePath(folder, root))),
+            'VS Code did not open both workspace folders');
+        // The projects CLI and Explorer label registered folders by basename.
+        await c.record('multi-root', await projectViews(c, [c.input.index.name, path.basename(secondRoot)]));
         await c.takeScreenshot('multi-root');
     },
     async '13.2'(c) {
@@ -667,4 +666,4 @@ const cases = {
     },
 };
 
-module.exports = { cases, samePath };
+module.exports = { cases };
