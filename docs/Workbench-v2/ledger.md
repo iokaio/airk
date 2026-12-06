@@ -4604,3 +4604,67 @@ reservations remained with the coordinator. The final service stage recorded
 The corrected wire and retained tests used guarded fixtures with no paid
 model calls. A disposable installed journey and Copilot re-review remain
 separate qualification steps.
+
+### 6 December 2026 — Copilot folder trust and launch identity
+
+The 6A output audit attributes the run to TYAI\tdotn, SID
+S-1-5-21-3678370870-3858642417-826968105-1002. All 196 Copilot receipt
+files in that run match the owner. The process trees identify four
+Copilot children and their executables beneath the human profile. The
+trees did not retain the child SIDs or profile environments. All 312 paths
+from the earlier isolated probe were human-owned. That probe did not
+retain a live child SID.
+
+The new isolated probes used the same verified human account, owner and
+Explorer session. Both ACP children, PIDs 63520 and 168500, had SID
+S-1-5-21-3678370870-3858642417-826968105-1002. The first profile had no
+trusted folder. The second had one private, matching `trustedFolders`
+entry before and after startup. Copilot rewrote its private control
+configuration during the handshake. Both empty profiles returned ACP
+-32000, Authentication required, and exit 0 when stdin closed. The ACP
+test asked for initialization and session creation only. Its receipt,
+`copilot/trust-probe/sid-and-trust-probe.log`, has SHA-256
+`977741f7b390587407c8c061d23e2ca9be1cbd3d543fe4b5c40d80b1dd75a32e`.
+
+In a separate isolated terminal, child 51516 had the same SID and
+displayed “Confirm folder trust” for the untrusted probe directory before
+any login or model prompt. The terminal settled at the observation
+deadline. The child identity receipt is `copilot/trust-probe/interactive-sid.log`.
+Neither probe used the user's Copilot configuration. The historical
+Workbench exit 1 still lacks a captured startup diagnostic.
+
+An explicit Copilot ACP folder-trust signal returns
+`workbench_copilot_folder_trust_required`. A bare ACP -32000
+authentication reply from the configured Workbench profile returns
+`workbench_copilot_folder_access_unverified`. Both identify the
+approved working folder and give the folder-trust recovery step.
+Unexplained exits continue through decision 81's diagnostic owner.
+The documented `--trust-folder` flag also enables workspace hooks, MCP
+servers and plugin configuration. The patch leaves the trust choice to
+the user through the vendor interface.
+[GitHub Copilot CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference)
+
+The final Windows validation used the same warm C: target, offline locked
+dependencies, three Cargo jobs, and incremental compilation. The largest
+trust-validation reservation was 8,000,000,000 bytes. At its launch, C: had
+1,273,850,613,760 bytes free. The observed net draw for that stage was
+1,253,806,080 bytes. No other Cargo build used this target.
+
+| Receipt | Tests and result |
+| --- | --- |
+| `trust-final-clippy.log` | Warnings-denied ctl Clippy passed in 12.772 s |
+| `trust-console-adapter.log` | 12 passed, 397 filtered in 29.049 s. The tests cover the configured-profile fallback, an explicit folder-trust signal on the same ACP code, and the host's exact folder recovery text. |
+| `trust-help-native.log` | 17 passed, 191 filtered in 13.060 s |
+| `trust-help-browser.log` | Browser Help semantic emitter passed, 147 filtered in 23.711 s |
+
+The CLI and browser Help projections, repository and whitespace checks
+passed. The live Copilot probes submitted no model prompts. An installed
+signed-in Workbench launch still needs a matching diagnostic to establish
+the cause of the historical exit.
+
+After Cargo settled, `review-owned-output-audit.log` verified 82,027 entries
+under the exact `target/debug/incremental` directory and 1,282 other touched
+outputs under the human SID. The incremental tree measured 52,695,598,064
+logical bytes. C: had 1,267,950,346,240 bytes free at audit time. The shell
+approval policy blocked deletion of the verified incremental directory.
+The build target and receipts remain available.

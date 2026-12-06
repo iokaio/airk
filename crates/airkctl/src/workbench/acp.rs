@@ -7,6 +7,71 @@ use std::{collections::BTreeSet, path::Path, thread};
 
 pub(super) const ADAPTER_VERSION: &str = "acp/1";
 pub(super) const STARTUP_UNAVAILABLE: &str = "workbench_acp_startup_unavailable";
+pub(super) const COPILOT_FOLDER_TRUST_REQUIRED: &str = "workbench_copilot_folder_trust_required";
+pub(super) const COPILOT_FOLDER_ACCESS_UNVERIFIED: &str =
+    "workbench_copilot_folder_access_unverified";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum CopilotStartupRefusal {
+    FolderTrustRequired,
+    FolderAccessUnverified,
+}
+
+impl CopilotStartupRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::FolderTrustRequired => COPILOT_FOLDER_TRUST_REQUIRED,
+            Self::FolderAccessUnverified => COPILOT_FOLDER_ACCESS_UNVERIFIED,
+        }
+    }
+
+    pub fn message(self, cwd: &Path) -> String {
+        let folder = cwd.display();
+        match self {
+            Self::FolderTrustRequired => format!(
+                "Copilot requires folder trust for {folder}. Run copilot there once and choose to trust the folder."
+            ),
+            Self::FolderAccessUnverified => format!(
+                "Copilot could not verify startup access to {folder}. Run copilot there once and choose to trust the folder if prompted."
+            ),
+        }
+    }
+}
+
+fn folder_trust_signal(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "confirm folder trust",
+        "do you trust the files in this folder?",
+        "folder trust required",
+        "working directory is not trusted",
+    ]
+    .iter()
+    .any(|signal| text.contains(signal))
+}
+
+fn copilot_startup_error(error: &Value, configured_profile: bool) -> Option<CopilotStartupRefusal> {
+    let data = &error["data"];
+    if [
+        error["message"].as_str(),
+        data.as_str(),
+        data["message"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(folder_trust_signal)
+    {
+        Some(CopilotStartupRefusal::FolderTrustRequired)
+    } else if configured_profile && authentication_required(error) {
+        Some(CopilotStartupRefusal::FolderAccessUnverified)
+    } else {
+        None
+    }
+}
+
+fn authentication_required(error: &Value) -> bool {
+    error["code"] == -32000 && error["message"] == "Authentication required"
+}
 
 pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
     let tools = match mode {
@@ -163,6 +228,7 @@ pub(super) struct Session {
     vendor_id: Option<String>,
     prompt_id: u64,
     evidence_server: Option<Value>,
+    configured_profile: bool,
     permission_requests: BTreeSet<String>,
 }
 
@@ -174,13 +240,20 @@ pub(super) enum Update {
     Permission(Permission),
     Finished { failed: bool },
     SignInRequired(&'static str),
+    CopilotRefused(CopilotStartupRefusal),
     Lost,
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn new(client: Client) -> Self {
+        Self::for_launch(client, false)
+    }
+
+    pub fn for_launch(client: Client, configured_profile: bool) -> Self {
         Self {
             client,
+            configured_profile,
             stage: Stage::Initialize,
             vendor_id: None,
             prompt_id: PROMPT - 1,
@@ -211,13 +284,19 @@ impl Session {
         if frame["id"] != id {
             return Update::Ignore;
         }
-        if matches!(self.stage, Stage::Initialize | Stage::Session)
-            && frame.get("result").is_none()
-            && frame["error"]["code"] == -32000
-            && frame["error"]["message"] == "Authentication required"
-            && let Some(hint) = self.client.sign_in_hint()
+        if matches!(self.stage, Stage::Initialize | Stage::Session) && frame.get("result").is_none()
         {
-            return Update::SignInRequired(hint);
+            let error = &frame["error"];
+            if self.client == Client::Copilot
+                && let Some(refusal) = copilot_startup_error(error, self.configured_profile)
+            {
+                return Update::CopilotRefused(refusal);
+            }
+            if authentication_required(error)
+                && let Some(hint) = self.client.sign_in_hint()
+            {
+                return Update::SignInRequired(hint);
+            }
         }
         if frame.get("error").is_some() || !frame["result"].is_object() {
             return if self.stage == Stage::Prompt && frame["error"].is_object() {
@@ -638,6 +717,37 @@ mod tests {
         assert!(matches!(
             session.update(&refusal, EditMode::ReadOnly, cwd),
             Update::SignInRequired(_)
+        ));
+    }
+
+    #[test]
+    fn copilot_distinguishes_folder_trust_from_ambiguous_profile_access() {
+        let cwd = Path::new("C:/fixture/project");
+        let auth = json!({"jsonrpc":"2.0","id":INITIALIZE,
+            "error":{"code":-32000,"message":"Authentication required"}});
+        let required = json!({"jsonrpc":"2.0","id":INITIALIZE,"error":{
+            "code":-32000,"message":"Authentication required",
+            "data":{"message":"Confirm folder trust"}
+        }});
+        let mut isolated = Session::new(Client::Copilot);
+        assert!(matches!(
+            isolated.update(&auth, EditMode::ReadOnly, cwd),
+            Update::SignInRequired(_)
+        ));
+        let mut configured = Session::for_launch(Client::Copilot, true);
+        assert!(matches!(
+            configured.update(&auth, EditMode::ReadOnly, cwd),
+            Update::CopilotRefused(CopilotStartupRefusal::FolderAccessUnverified)
+        ));
+        assert!(matches!(
+            configured.update(&required, EditMode::ReadOnly, cwd),
+            Update::CopilotRefused(CopilotStartupRefusal::FolderTrustRequired)
+        ));
+        let mut crossed = required.clone();
+        crossed["id"] = json!(NEW_SESSION);
+        assert!(matches!(
+            configured.update(&crossed, EditMode::ReadOnly, cwd),
+            Update::Ignore
         ));
     }
 

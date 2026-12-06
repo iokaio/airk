@@ -360,6 +360,15 @@ message. Vendor diagnostics and local profile paths stay off the wire.
 
 ### ACP clients
 
+During Copilot startup, an explicit ACP folder-trust diagnostic produces
+`workbench_copilot_folder_trust_required`. A bare ACP authentication refusal
+from the configured Workbench profile produces the neutral
+`workbench_copilot_folder_access_unverified` reason. Either message names the
+working folder and asks the user to run copilot there once and choose to trust
+it if prompted. The account meaning of a bare error remains unverified.
+Unexplained process exits and general diagnostic relay follow decision 81.
+Workbench leaves the trust decision with the user and Copilot.
+
 The Windows host uses a private JSON-RPC 2.0 stream inside the same guarded
 job. Negotiate ACP version 1, open a fresh session at the approved working
 directory with no MCP servers, and send the approved prompt and frozen

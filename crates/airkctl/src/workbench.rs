@@ -71,6 +71,12 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         acp::STARTUP_UNAVAILABLE => {
             "The selected client closed before completing its startup handshake."
         }
+        acp::COPILOT_FOLDER_TRUST_REQUIRED => {
+            "Run copilot once in the working folder and choose to trust the folder."
+        }
+        acp::COPILOT_FOLDER_ACCESS_UNVERIFIED => {
+            "Run copilot once in the working folder and choose to trust the folder if prompted."
+        }
         evidence_mcp::UNAVAILABLE => {
             "Could not establish the private AIRK tools connection for this turn."
         }

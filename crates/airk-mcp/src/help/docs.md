@@ -1502,6 +1502,8 @@ Run `{{client}} workbench` or `{{client}} workbench --console`. Use `{{client}} 
 
 Review the actual client and frozen packet before confirming. The console keeps the reply, owner state and retained record references visible. With --output json, redirect stdout to a separate sink for typed events. Use a one-shot read or preview when the terminal is unavailable.
 
+If Copilot asks for folder trust or cannot verify access, run copilot once in the working folder shown and choose to trust it if prompted. Workbench lets you make that choice.
+
 One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor.
 
 Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.

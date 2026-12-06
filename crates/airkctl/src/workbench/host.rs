@@ -1549,7 +1549,10 @@ impl Turn {
                 stop_status: StopStatus::NotStarted,
             },
             cwd: prepared.launch.cwd.clone(),
-            acp: prepared.launch.acp.map(acp::Session::new),
+            acp: prepared
+                .launch
+                .acp
+                .map(|client| acp::Session::for_launch(client, prepared.launch.require_account)),
             codex,
             codex_stdout_closed: false,
             startup_refusal: None,
@@ -2149,6 +2152,10 @@ impl Turn {
                 self.event(json!({"kind":"output","text":hint}));
                 self.refuse_startup(super::auth::NOT_SIGNED_IN, now, outcomes);
             }
+            acp::Update::CopilotRefused(refusal) if !self.fenced => {
+                let message = refusal.message(&self.cwd);
+                self.refuse_startup_with_message(refusal.code(), &message, now, outcomes);
+            }
             acp::Update::Lost if !self.fenced => {
                 self.refuse_startup(acp::STARTUP_UNAVAILABLE, now, outcomes);
             }
@@ -2230,10 +2237,25 @@ impl Turn {
     }
 
     fn refuse_startup(&mut self, code: Refusal, now: Instant, outcomes: &mut Vec<Value>) {
+        self.refuse_startup_with_message(
+            code,
+            crate::workbench::owner_refusal_message(code),
+            now,
+            outcomes,
+        );
+    }
+
+    fn refuse_startup_with_message(
+        &mut self,
+        code: Refusal,
+        message: &str,
+        now: Instant,
+        outcomes: &mut Vec<Value>,
+    ) {
         self.startup_refusal = Some(code);
         self.snapshot.phase = Phase::Terminal;
         self.snapshot.terminal_kind = Some(Terminal::Refused);
-        self.event(json!({"kind":"output","text":format!("{}\n",crate::workbench::owner_refusal_message(code))}));
+        self.event(json!({"kind":"output","text":format!("{message}\n")}));
         self.begin_drain(now, outcomes);
     }
 
