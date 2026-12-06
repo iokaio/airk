@@ -282,6 +282,25 @@ def seal(core, lock, output, build, tools, env):
     })
 
 
+def widen(core, lock, output, config, env, tools, cache, ninja):
+    """Reconfigure a finished core graph for the lock's provider architectures and patch provider loaders."""
+    previous = output / "frozen.json"
+    kept = output / "frozen-core.json"
+    if not (output / "static-core.json").is_file() or kept.exists():
+        raise ValueError("widen needs a completed static core and runs once")
+    if core.read_json(previous)["command"] == config:
+        raise ValueError("lock recipe did not change; nothing to widen")
+    previous.rename(kept)
+    result = run(core, output, "reconfigure", config, env, 600)
+    core.verify_cmake_cache(cache, config)
+    core.write_json(output / "provider-projection.json", load_projection().project_provider(output / "source"))
+    audit(output)
+    core.write_json(previous, {
+        "command": config, "result": result, "tools": tools, "recipe": lock["cmake_flags"],
+        "ninja": core.digest(ninja), "cache": core.digest(cache),
+    })
+
+
 def static_core(core, lock, output, build, tools, env, command):
     """Build and aggregate the same ORT configuration that made the provider."""
     ag = core.load_script("static-onnx-aggregate.py")
@@ -340,7 +359,7 @@ def static_core(core, lock, output, build, tools, env, command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("configure", "sample", "build", "seal", "core"))
+    parser.add_argument("stage", choices=("configure", "sample", "build", "seal", "core", "widen"))
     for arg in ("baseline", "archives", "output", "cmake", "ninja", "sysroot", "wrappers"):
         parser.add_argument(f"--{arg}", required=True, type=Path)
     parser.add_argument("--attempt", default="")
@@ -384,6 +403,9 @@ def main():
             "command": config, "result": result, "tools": tools, "recipe": lock["cmake_flags"],
             "ninja": core.digest(ninja), "cache": core.digest(cache),
         })
+        return
+    if args.stage == "widen":
+        widen(core, lock, output, config, env, tools, cache, ninja)
         return
     proof = core.read_json(output / "frozen.json")
     if (proof["command"] != config or proof["tools"] != tools or proof["recipe"] != lock["cmake_flags"]

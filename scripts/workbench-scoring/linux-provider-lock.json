@@ -136,7 +136,7 @@
     "onnxruntime_USE_EP_API_ADAPTERS": "OFF",
     "onnxruntime_BUILD_CUDA_EP_AS_PLUGIN": "OFF",
     "onnxruntime_USE_WEBGPU": "OFF",
-    "CMAKE_CUDA_ARCHITECTURES": "86",
+    "CMAKE_CUDA_ARCHITECTURES": "86-real;86-virtual",
     "CMAKE_CUDA_RUNTIME_LIBRARY": "Shared",
     "CMAKE_CXX_STANDARD": "20",
     "CMAKE_POSITION_INDEPENDENT_CODE": "ON",
@@ -153,7 +153,8 @@
     "onnxruntime_USE_FPA_INTB_GEMM": "OFF",
     "onnxruntime_USE_CUDA_NHWC_OPS": "OFF"
   },
-  "outputs": [
+  "outputs": [],
+  "sm86_outputs": [
     {
       "bytes": 15384,
       "export": "Provider_SetHost",
@@ -185,5 +186,5 @@
     "libcudadevrt.a"
   ],
   "security_review": "pending",
-  "producer_sha256": "961d71d324337d09118c512981491b7fe74d6756e82f80ddacad6c21bab26b6e"
+  "sm86_producer_sha256": "961d71d324337d09118c512981491b7fe74d6756e82f80ddacad6c21bab26b6e"
 }
