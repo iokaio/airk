@@ -4041,3 +4041,30 @@ On signed source `095a974cf1f593ef6ff65bd2a98533696dba57db`, `cargo nextest run 
 C: had 191,286,079,488 bytes free at the isolated build launch and 184,449,294,336 at the warm test launch. The prior 11,042,448,235-byte retained target informed the 12 GiB build estimate. The warm test reserved 6 GiB. Both admissions covered the 150 GiB floor and the other seat's 14 GiB reservation. The lowest sampled free space was 184,132,296,704 bytes, a 7,153,782,784-byte net decline from the build launch across all volume writers. Free space after scratch cleanup was 184,418,025,472 bytes. The new intermediate cache retained 6,820,661,243 logical bytes.
 
 After the tests, the branch was rebased onto `e1ccf2f275169eeecc31fc2057af09011ada44cc`. The console contract applied cleanly, and the ledger resolution preserved both the installed-suite entry and the parity entry. The range diff shows the same three patches with the ledger insertion moved after the upstream entries. The two I4 counts apply to the signed source above.
+
+## 6 December 2026 — browser journey diagnosis before 1.8.220
+
+The Windows session used TYAI\tdotn with the verified interactive and default-owner SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The 6.4 receipt proves persistence of the review note and citation. Its history check used the wrong surface and assumed an ordinary search creates a recipe. At integration base `4a2025839`, Browser Workbench `packages/admin/src/ProjectRecords.tsx:163` reports no general record list and the view only remembers opened records. The Decision 37 saved-query owner exposes explicit Save and List in `packages/admin/src/WorkbenchRecipes.tsx:257` and `:260`. The runner now saves the earlier fixture query through this UI, verifies its exact ID in the fixture-scoped titles-only list after reopening, then uses reviewed removal. Removal deletes the query payload and the receipt records the ID-only tombstone.
+
+The 6.5 receipt at `temp/integrated-suite/browser-20261206T134022.3447827Z/6.5/architect-web.json` contains a complete munarium member response at 1,483 ms with 32 passages across 25 cited files. Source verification was partial. The document still displayed the search-in-progress state when the 9-second DOM observation expired. No native refusal or browser request failure was recorded. At the integration base, `packages/admin/src/workbenchSearch.ts:412` awaited optional per-file outline calls and `packages/admin/src/WorkbenchSearchScreen.tsx:190` first published results after the entire call.
+
+Product commit `c1a59c743` on `prep/browser-journey-fixes` publishes the admitted passage response immediately and applies optional same-publication titles only while the view, scope and session still match. The held-outline Edge test checks that the independently expected fixture citation and search controls are usable before outline completion. It then forces an unavailable outline and checks the disclosure and retained passage. TypeScript typecheck, one selected Edge regression, nine browser Workbench port tests and the sealed Admin asset rebuild and check passed. Receipts are under `temp/browser-journey-fixes/edge-20261206T141322.8635677Z/` and `temp/browser-journey-fixes/asset-check/`. Security review was requested for progressive rendering and pending-read invalidation. The harness now checks the available helper client through the normal preview controls before requesting the 6.5 preview.
+
+Six harness Node tests, Node syntax and the selected 5.3/6.4/6.5 dry run passed. The changed journeys still need installed validation on 1.8.220. No full suite, installed mutation or service restart ran in this diagnosis.
+
+No private suite Edge process was running and the installed catalog exposed no browser-suite index at inspection. The following directories remain for coordinator inspection. The last path belongs to the retired fixture in installed service data.
+
+```text
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T130904.5998383Z\edge
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T130904.5998383Z\tmp
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T131236.2947449Z\edge
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T131236.2947449Z\tmp
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T135324.1720706Z\edge
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T135324.1720706Z\tmp
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T135524.8741723Z\edge
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T135524.8741723Z\tmp
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T140131.4897397Z\edge
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\integrated-suite\browser-20261206T140131.4897397Z\tmp
+C:\Users\tdotn\orca\workspaces\airk\wb-final-ui\temp\browser-suite-build\browser-suite-note-draft-check
+C:\Users\tdotn\AppData\Local\AIRK Service\data\indexes\browser-suite-c980f9fb-e3bc-45bf
+```

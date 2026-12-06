@@ -64,6 +64,9 @@ async function runCase(id, fixture) {
       database, table:'wb_record', retirement_case:sharedNoteFixture ? '5.3' : id, rows,
     };
   };
+  c.retainFixtureRecipeRemoval = (index_id,id) => {
+    receipt.retained_fixture_recipe_tombstone = {table:'wb_recipe_removed',index_id,id};
+  };
   const pages = [], contexts = [], entries = [];
   const monitors = new Map();
   c.restore = async action => {

@@ -140,6 +140,105 @@ async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   await c.capture(suffix);
 }
 
+async function fixtureRecipePanel(c, index) {
+  const {page} = c;
+  const area = page.getByRole('region',{name:'Saved searches and workflow guides'});
+  if (!await area.isVisible()) await page.getByText('Search options · scope and search tools',{exact:true}).click();
+  await area.locator('label').filter({hasText:/^Recipe index\b/}).locator('select').selectOption(index);
+  if (!await button(area,'List saved recipes').isVisible()) {
+    await area.getByText('Saved searches and plans',{exact:true}).click();
+  }
+  return area;
+}
+
+function recipeOperation(request, action) {
+  return request.url().endsWith('/workbench.record.recipe') && request.postDataJSON()?.request?.operation === action;
+}
+
+async function recipeMutation(page, action, control) {
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => recipeOperation(reply.request(),action)),
+    control.click(),
+  ]);
+  const packet = await response.json();
+  assert.equal(packet.ok,true,packet.error?.code);
+  return packet.result;
+}
+
+async function fixtureRecipeList(c, area, project, index) {
+  const [response] = await Promise.all([
+    c.page.waitForResponse(reply => {
+      if (!reply.url().endsWith('/search.call')) return false;
+      const call = reply.request().postDataJSON()?.method?.tools_call;
+      return call?.tool === 'read_work' && call.arguments?.view === 'list';
+    }),
+    button(area,'List saved recipes').click(),
+  ]);
+  const packet = await response.json();
+  assert.equal(packet.ok,true,packet.error?.code);
+  const list = body(packet.result.result).result;
+  assert.equal(list.project_id,project);
+  assert.equal(list.index_id,index);
+  assert.equal(list.disclosure,'titles_only');
+  assert.equal(list.next_cursor,null,'The disposable fixture recipe list must fit one page');
+  return list.records;
+}
+
+async function withFixtureSearchRecipe(c, fixture, project, base, exercise) {
+  const title = 'AIRK integrated suite test search · ' + fixture.name;
+  const area = await fixtureRecipePanel(c,fixture.index);
+  await area.getByLabel('Record name',{exact:true}).fill(title);
+  await button(area,'Use current search text').click();
+  const requestSeen = c.page.waitForRequest(request => recipeOperation(request,'save_query'));
+  let id;
+  try {
+    const [,saved] = await Promise.all([
+      requestSeen.then(request => {
+        const payload = request.postDataJSON();
+        assert.deepEqual(payload.selection.index_ids,[fixture.index]);
+        assert.deepEqual(payload.selection.project_ids,[project]);
+        assert.equal(payload.request.recipe.title,title);
+        assert.equal(payload.request.recipe.inputs.query,fixture.query.query);
+        assert.match(payload.request.id,/^[a-f0-9]{32}$/);
+        id = payload.request.id;
+      }),
+      recipeMutation(c.page,'save_query',button(area,'Save search')),
+    ]);
+    await c.record('saved-fixture-search',{index_id:fixture.index,id,title,status:saved.status});
+    await exercise();
+    if (saved.status === 'recording_off') throw new MissingInput('The fixture policy disables saved search recording');
+    assert.equal(saved.status,'saved');
+    await openView(c,'search',base);
+    const history = await fixtureRecipePanel(c,fixture.index);
+    const listed = (await fixtureRecipeList(c,history,project,fixture.index)).find(row => row.ref.id === id);
+    assert.equal(listed?.ref.class,'saved_query','The saved fixture search was absent after reopening Workbench');
+    assert.equal(listed.record.title,title);
+    await history.getByText(title,{exact:true}).waitFor();
+    await c.record('search-history',{index_id:fixture.index,id,title,listed:true});
+    await c.capture('reopened-search-history');
+  } finally {
+    if (id) await c.restore(async () => {
+      await openView(c,'search',base);
+      const panel = await fixtureRecipePanel(c,fixture.index);
+      const visible = (await fixtureRecipeList(c,panel,project,fixture.index)).find(row => row.ref.id === id);
+      if (!visible) return;
+      assert.equal(visible.ref.class,'saved_query');
+      assert.equal(visible.record.title,title);
+      const row = panel.getByText(title,{exact:true}).locator('..');
+      const preview = await recipeMutation(c.page,'preview_removal',button(row,'Preview removal'));
+      assert.equal(preview.preview?.id,id);
+      assert.equal(preview.preview.title,title);
+      const confirmation = panel.getByRole('group',{name:'Review recipe removal'});
+      const removed = await recipeMutation(c.page,'remove',button(confirmation,'Remove saved recipe'));
+      assert.equal(removed.status,'removed');
+      c.retainFixtureRecipeRemoval(fixture.index,id);
+      await c.record('removed-fixture-search',{table:'wb_recipe_removed',index_id:fixture.index,id,title,payload_removed:true});
+      const after = await fixtureRecipeList(c,panel,project,fixture.index);
+      assert.ok(!after.some(row => row.ref.id === id),'The saved fixture search is still listed');
+    });
+  }
+}
+
 async function persistFixtureNote(c) {
   const fixture = c.fixture;
   if (!fixture) throw new MissingInput('Case 6.4 requires a suite-owned fixture index');
@@ -155,6 +254,10 @@ async function persistFixtureNote(c) {
   const note = fixtureNotePrefix + ' · ' + fixture.name;
   await openView(c,'search',base);
   await search(c,fixture.query,{member:fixture.index,compare:false});
+  await withFixtureSearchRecipe(c,fixture,project,base,() => saveAndReopenFixtureNote(c,fixture,base,database,note));
+}
+
+async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
   await c.page.locator('[data-help-action=open-citation]:visible').first().click();
   const source = c.page.locator('.wk-source:visible').filter({hasText:fixture.query.path});
   await source.locator('[data-help-action=graphical-add]').click();
@@ -195,10 +298,6 @@ async function persistFixtureNote(c) {
   await openView(c,'records',base);
   await reopenFixtureDisposition(c,saved,note,fixture,'reopened-note');
 
-  const history = c.page.getByRole('region',{name:/search history|recent searches/i}).first();
-  const listed = await history.isVisible() && await history.getByText(fixture.query.query,{exact:true}).first().isVisible();
-  await c.record('search-history',{query:fixture.query.query,listed});
-  if (!listed) throw new MissingInput('The note and citation reopened. Workbench did not list the earlier search.');
 }
 
 export {search as searchWorkbench, cite as citeWorkbench};
@@ -262,6 +361,12 @@ export const workbenchCases = {
         await compose.fill(prompt);
         const send = c.page.locator('[data-help-action=send-turn]:visible');
         assert.equal(await send.isEnabled(), false, 'Send was available before preview');
+        const client = c.page.locator('[data-help-action=client]:visible').first();
+        const settings = c.page.getByText('Client, folder and instructions',{exact:true});
+        const refresh = c.page.locator('[data-help-action=check-helper]');
+        if (!await refresh.isVisible()) await settings.click();
+        if (!await client.inputValue()) await refresh.click();
+        await c.page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
         const folder = c.page.locator('[data-help-action=working-folder]').first();
         if (!await folder.inputValue()) {
           const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
