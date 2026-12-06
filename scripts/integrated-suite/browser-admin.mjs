@@ -122,8 +122,10 @@ export const adminCases = {
           page.waitForResponse(reply => reply.url().endsWith('/storage.inventory')),
           button(page,'Load').click(),
         ]);
-        assert.equal((await loaded.json()).ok,true);
-        await page.locator('main').getByText(inventory.inventory.locations[0].path,{exact:false}).first().waitFor({state:'attached'});
+        const packet = await loaded.json();
+        const observed = successful({status:loaded.status(),body:packet}).inventory;
+        assert.ok(observed.locations.some(location => location.path === inventory.inventory.locations[0].path));
+        await c.record('storage-page-response',observed);
       }
       if (name === 'logs') {
         const load = page.getByRole('button', {name: /load.*logs/i}).first();

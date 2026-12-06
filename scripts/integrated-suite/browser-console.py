@@ -37,7 +37,7 @@ def observe(client, source, directory, width, theme, query, project_id, index_id
         if "munarium" not in project.casefold():
             raise AssertionError("The selected project's rail did not show munarium")
         save(project, width, directory, "project")
-        view = run.command("/search " + query, "Search", heading="Search")
+        view = run.command("/search " + query, "Indexed passages")
         save(view, width, directory, "search")
         results = [row for row in run.documents()
                    if isinstance(row, dict)

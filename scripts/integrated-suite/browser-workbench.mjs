@@ -48,6 +48,7 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
   const sent = response.request().postDataJSON();
   const original = packet.result?.result;
   assert.ok(original, 'Browser search response omitted the retained native read');
+  const webReceipt = await c.record(suffix + '-web',original);
   await page.locator('.wb-citations, #wb-results, .wk-selection-state').first().waitFor({state:'attached'});
   await c.capture('search-' + suffix);
   if (compare) {
@@ -58,7 +59,7 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
     assert.ok(index.length && sets.length === 1, 'Expected one project and explicit index scope');
     const cli = await c.cli(['tools','call','airk_search','--project',sets[0],
       ...index.flatMap(id => ['--index',id]), '--args',JSON.stringify(arguments_)]);
-    await c.compare('citations', await c.record(suffix + '-cli', cli), await c.record(suffix + '-web', original));
+    await c.compare('citations', await c.record(suffix + '-cli', cli), webReceipt);
   }
   return {packet: original, selection: sent.selection};
 }
