@@ -5017,3 +5017,53 @@ Final checked ownership covered 916 recent target files and 417 parents,
 database. The isolated source-scratch sibling was empty after teardown.
 The final repository check and whitespace check passed. The repository
 receipt is temp/d80/followup-final-repo-check.log.
+
+### 6 December 2026 — Antigravity ACP descriptor comparison
+
+The Windows replay uses the verified TYAI\tdotn account and SID
+S-1-5-21-3678370870-3858642417-826968105-1002. The agreed comparison
+has two guarded session setup attempts and a zero-model-call ceiling.
+The same disposable I4 installation, indexed source, working directory,
+normal Antigravity 1.5.21 profile, launch flags and risk acknowledgement
+serve both attempts. The hold prevents model prompt submission. Only
+session/new.mcpServers changes. The first attempt sends an empty array
+and the second sends the real private AIRK stdio descriptor. The native
+writer projects the actual flushed variant, correlated reply, startup
+timeout, model prompt and bridge markers. Each process tree must settle
+and the source snapshot must match. No vendor configuration is edited.
+The existing combined_reads-130b892f1201e05e.exe ran
+`--ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp --nocapture`
+with AIRK_TEST_D80_ADAPTER=agy and AIRK_TEST_D80_SCENARIO=discovery-compare.
+The debug i4_console.exe SHA-256 was 668657c97daced93df0f7a28ca678d86bea3ccf7cddf631935c91f290d203bb5. The same
+disposable pair served both replays in order.
+
+| ACP session/new mcpServers | Actual stdin and vendor reply | Bridge and settlement |
+| --- | --- | --- |
+| Empty array | The actual write completed. The startup deadline elapsed before a correlated reply. | The observed vendor tree drained. |
+| Exact AIRK stdio descriptor | The actual write completed, a correlated session/new reply arrived, and the verified fixture held the prompt after authenticating the session. | The exact guarded AIRK bridge entered and served tools/list. The no-prompt fixture later reached its normal watchdog and drained. |
+
+The paired fixture passed in 68.81 s with 100 tests filtered and zero
+model prompts. The terminal timeout in the AIRK arm followed session
+admission and prompt hold. The empty arm timed out during session setup.
+Both source snapshots were unchanged. The comparison establishes that
+Antigravity 1.5.21 can complete ACP setup with the Workbench stdio
+descriptor and use its guarded catalog on Windows. It does not resolve
+what caused the previous session/new timeout. The comparison tested setup
+and listing. A cited read and an endpoint revocation witness remain open.
+The configuration-free receipt is temp/d80/agy-comparison-live.log.
+
+The checked Rust 1.100.1 target recorded 1,357,948,383,232 free bytes at
+admission and reserved 8,589,934,592 bytes against a 161,061,273,600 byte
+floor. Clippy on airkctl's library and the debug example passed with
+warnings denied in 9.55 s. The example built in 23.95 s. The dedicated
+target's 379 incremental entries were audited and its 385,125,132 bytes
+of incremental files were cleared after the compiler settled. C: had
+1,357,630,095,360 bytes free after cleanup. Commands and timings are in
+temp/d80/agy-comparison-build.log.
+Native Help generation passed 2 tests with 206 filtered, followed by shared
+Help and sealed Admin asset generation. All 12 harness controls passed.
+The ownership audit checked 24 recent Antigravity files and nine parents.
+The I4 scratch directory was empty. Repository and whitespace checks
+passed. The receipts are temp/d80/agy-comparison-help.log,
+temp/d80/agy-comparison-profile-audit.txt and
+temp/d80/agy-comparison-repo-check.log.

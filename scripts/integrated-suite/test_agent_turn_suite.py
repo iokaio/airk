@@ -158,6 +158,8 @@ class AgentTurnSuiteTests(unittest.TestCase):
     def test_acp_observations_retain_only_fixed_metadata(self):
         self.assertEqual(project_acp_observations([
             {"kind": "bridge_served_list", "env": {"vendor": "private"}},
+            {"kind": "empty_mcp_sent", "cwd": "private"},
+            {"kind": "prompt_sent", "text": "private"},
             {"kind": "prompt_error", "code": -32603, "class": "quota",
              "message": "private vendor text"},
             {"kind": "prompt_error", "code": "profile", "class": {"profile": "private"}},
@@ -166,6 +168,8 @@ class AgentTurnSuiteTests(unittest.TestCase):
             {"kind": "prompt_stop", "reason": "vendor message"},
         ]), [
             {"kind": "bridge_served_list"},
+            {"kind": "empty_mcp_sent"},
+            {"kind": "prompt_sent"},
             {"kind": "prompt_error", "code": -32603, "class": "quota"},
             {"kind": "prompt_error", "code": None, "class": "unknown"},
             {"kind": "prompt_stop", "reason": "refusal"},

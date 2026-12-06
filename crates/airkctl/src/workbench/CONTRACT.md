@@ -373,8 +373,8 @@ Workbench leaves the trust decision with the user and Copilot.
 
 The Windows host uses a private JSON-RPC 2.0 stream inside the same guarded
 job. Negotiate ACP version 1, open a fresh session at the approved working
-directory with no MCP servers, and send the approved prompt and frozen
-attachment as ordered text blocks. Keep the exact attachment text. ACP
+directory with the admitted per-turn MCP descriptor, and send the approved
+prompt and frozen attachment as ordered text blocks. Keep the exact attachment text. ACP
 filesystem and terminal delegation are disabled on the host side. Check
 model and edit mode before dispatch. A new mode needs both the method reply
 and an attributable effective-mode observation. Refuse resume until the

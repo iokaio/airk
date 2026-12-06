@@ -347,10 +347,15 @@ impl Session {
         match self.stage {
             Stage::Initialize if result["protocolVersion"] == 1 => {
                 self.stage = Stage::Session;
-                let mut params = json!({
-                    "cwd":cwd,
-                    "mcpServers":self.evidence_server.iter().collect::<Vec<_>>()
-                });
+                let servers = self.evidence_server.iter().collect::<Vec<_>>();
+                #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+                let servers =
+                    if self.client == Client::Antigravity && super::claude::i4_acp_empty_mcp() {
+                        Vec::new()
+                    } else {
+                        servers
+                    };
+                let mut params = json!({"cwd":cwd, "mcpServers":servers});
 
                 if self.client == Client::Grok && self.client.uses_full_access_bypass(mode) {
                     params["_meta"] = json!({"yoloMode":true});

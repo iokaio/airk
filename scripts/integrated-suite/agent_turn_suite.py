@@ -191,8 +191,9 @@ def project_acp_observations(rows):
         if not isinstance(row, dict):
             continue
         kind = row.get("kind")
-        if kind in ("discovery_enabled", "descriptor_sent", "session_new_reply",
-                    "startup_timed_out", "prompt_held", "bridge_entered", "bridge_served_list"):
+        if kind in ("discovery_enabled", "descriptor_sent", "empty_mcp_sent", "prompt_sent",
+                    "session_new_reply", "startup_timed_out", "prompt_held",
+                    "bridge_entered", "bridge_served_list"):
             projected.append({"kind": kind})
         elif kind == "prompt_stop":
             reason = row.get("reason")

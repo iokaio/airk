@@ -250,7 +250,10 @@ to grok or agy. AIRK_TEST_D80_SCENARIO selects separate, read, stop,
 read-stop or discovery. The separate scenario submits up to two subscription
 prompts. Read, stop and read-stop submit at most one. Discovery holds the
 prompt in the verified debug fixture and exercises only the real ACP setup.
-Record the batch ceiling beforehand.
+For Antigravity, discovery-compare holds both prompts and compares an empty
+MCP server list with the real AIRK stdio descriptor in the same I4 fixture.
+It records the actual stdin write, session reply, setup timeout and bridge
+outcomes for each run. Record the batch ceiling beforehand.
 The case uses the existing I4 private install
 and fictional index. It acknowledges Full access only in that private
 installation and uses the selected vendor's existing Windows sign-in.

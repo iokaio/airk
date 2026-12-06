@@ -58,12 +58,13 @@ first base, Antigravity passed active Stop and Grok's Stop ended uncertain.
 After rebasing to the Decision 78 follow-up, Grok listed tools and returned a
 cited read through the exact AIRK bridge. An active Stop cancelled the turn,
 recorded a command exit and removed access to the bridge pipe. Antigravity's
-read turn still failed. The no-prompt replay wrote ACP session/new with
-the exact descriptor and timed out before a correlated reply. The same
-installed CLI listed an inert server's tools in the diagnostic control.
-Exact bridge startup, listing, a cited read and revocation remain release
-gates for Antigravity.
+read turn failed in the first follow-up. A later paired no-prompt replay
+timed out before a reply with an empty MCP list. In the same fixture the
+actual AIRK stdio descriptor opened an authenticated session, started the
+guarded bridge and served tools/list. A cited read and revocation remain
+release gates for Antigravity.
 [Decision 80 follow-up](../ledger.md#6-december-2026--decision-80-private-bridge-follow-up)
+· [Antigravity descriptor comparison](../ledger.md#6-december-2026--antigravity-acp-descriptor-comparison)
 
 The picker runs an account-only command for Claude Code and Codex. It reports
 the other clients' version and effective Workbench capability. A vendor login

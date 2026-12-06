@@ -22,9 +22,11 @@ without asking. The AIRK MCP grant remains limited to the approved turn scope.
 - **Antigravity.** The native ACP editor completed a Default-mode edit
   without approval. Workbench refuses Read-only, Auto and Ask. Vendor
   sub-agent policy remains vendor-controlled. Active Stop passed with a
-  recorded exit. The AIRK read turn failed. A no-prompt replay wrote the ACP
-  session request and timed out waiting for its reply. Bridge startup, tool
-  listing, a cited read and revocation remain unqualified.
+  recorded exit. An earlier AIRK read turn failed. In the paired no-prompt
+  replay, the empty MCP server list timed out before the session reply.
+  The actual AIRK descriptor opened an authenticated session, started the
+  guarded bridge and listed tools. A cited read and revocation remain
+  unqualified.
 - **Both.** Workbench-managed child start and limits, vendor resume and
   read-only Help chat are unavailable. Isolated Full-access sessions drained
   and reopened the retained Trail.

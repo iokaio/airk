@@ -24,13 +24,16 @@ def qualify(args):
         return json.loads(reply.stdout)
 
     scenario = os.environ.get("AIRK_TEST_D80_SCENARIO", "separate")
-    require(scenario in {"separate", "read", "stop", "read-stop", "discovery"},
+    require(scenario in {"separate", "read", "stop", "read-stop", "discovery", "discovery-compare"},
             "Unknown qualification scenario")
+    discovery = scenario in {"discovery", "discovery-compare"}
+    require(scenario != "discovery-compare" or args.adapter == "agy",
+            "The paired discovery comparison is for Antigravity")
     observations = args.control.parent / "tmp" / "live-acp-observations.jsonl"
     with observations.open("xb"):
         pass
     os.environ["AIRK_TEST_I4_REAL_ACP"] = args.adapter
-    if scenario == "discovery":
+    if discovery:
         with observations.with_name("live-acp-discovery-only").open("xb"):
             pass
     client = next(row for row in native("workbench", "clients")["clients"]
@@ -44,7 +47,7 @@ def qualify(args):
                    "--expected-revision", revision, "--accept-risk")
     require(owned["policy"]["full_access_acknowledged"], "Native risk acknowledgement failed")
 
-    if scenario == "discovery":
+    if discovery:
         markers = project_acp_observations(json.loads(line)
                                            for line in observations.read_bytes().splitlines())
         require({"kind": "discovery_enabled"} in markers,
@@ -59,7 +62,7 @@ def qualify(args):
             "action": action, "prompt": prompt, "attach": False, "width": 120, "theme": "dark",
             "mode": "full-access", "bridge": str(args.client),
             "stop_after_text": stop_after_text, "stop_after_bridge": stop_after_bridge,
-            "stop_after_acknowledgement": action == "stop" and scenario != "discovery",
+            "stop_after_acknowledgement": action == "stop" and not discovery,
         }
         offset = observations.stat().st_size
         before = file_tree(args.source)
@@ -110,6 +113,37 @@ def qualify(args):
                           and normalized(row.get("image", "")) == normalized(args.client)
                           for row in processes["during"])
         return exact_image and processes["bridge_observed"], processes["bridge_closed"]
+
+    if scenario == "discovery-compare":
+        outcomes = []
+        for name, sent in (("empty", "empty_mcp_sent"), ("airk", "descriptor_sent")):
+            if name == "empty":
+                empty_marker = observations.with_name("live-acp-empty-mcp")
+                with empty_marker.open("xb"):
+                    pass
+                try:
+                    opened = turn(name, "discovery", "Fictional qualification setup.")
+                finally:
+                    empty_marker.unlink()
+            else:
+                opened = turn(name, "discovery", "Fictional qualification setup.")
+            markers = [row["kind"] for row in opened["acp_observations"]]
+            require(opened.get("confirmed"), f"{name}: the console did not submit Send")
+            require(markers.count(sent) == 1
+                    and markers.count("empty_mcp_sent") + markers.count("descriptor_sent") == 1,
+                    f"{name}: unexpected MCP descriptor on ACP stdin")
+            require("prompt_sent" not in markers, f"{name}: discovery submitted a model prompt")
+            outcomes.append({
+                "mcp_servers": name, "session_new_reply": "session_new_reply" in markers,
+                "authenticated_session": "prompt_held" in markers,
+                "startup_timeout": "startup_timed_out" in markers,
+                "bridge_entered": "bridge_entered" in markers,
+                "bridge_served_list": "bridge_served_list" in markers,
+                "model_prompt_sent": False,
+                "processes_settled": True,
+            })
+        print(json.dumps({"comparison": outcomes}), flush=True)
+        return
 
     if scenario == "discovery":
         opened = turn("discovery", "discovery", "Fictional qualification setup.")

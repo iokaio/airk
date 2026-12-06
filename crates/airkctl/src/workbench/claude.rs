@@ -181,6 +181,14 @@ pub(super) fn i4_acp_discovery_only() -> bool {
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(super) fn i4_acp_empty_mcp() -> bool {
+    i4_acp_discovery_only()
+        && i4_console_root().is_some_and(|root| {
+            airk_ipc::endpoint::require_owner_private(&root.join("tmp/live-acp-empty-mcp")).is_ok()
+        })
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub(super) fn i4_console_root() -> Option<&'static Path> {
     crate::install::i4_console_fixture_root(&CONSOLE_FIXTURE.get()?.executable)
 }
@@ -191,6 +199,8 @@ pub(super) fn i4_console_root() -> Option<&'static Path> {
 pub(super) enum I4AcpObservation {
     DiscoveryEnabled,
     DescriptorSent,
+    EmptyMcpSent,
+    PromptSent,
     SessionNewReply,
     StartupTimedOut,
     PromptHeld,
@@ -937,12 +947,16 @@ fn write_loop(
             break;
         }
         #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-        if pending.frame["method"] == "session/new"
-            && pending.frame["params"]["mcpServers"]
-                .as_array()
-                .is_some_and(|servers| !servers.is_empty())
-        {
-            observe_i4_acp(I4AcpObservation::DescriptorSent);
+        match pending.frame["method"].as_str() {
+            Some("session/new") => match pending.frame["params"]["mcpServers"].as_array() {
+                Some(servers) if servers.is_empty() => {
+                    observe_i4_acp(I4AcpObservation::EmptyMcpSent);
+                }
+                Some(_) => observe_i4_acp(I4AcpObservation::DescriptorSent),
+                None => {}
+            },
+            Some("session/prompt") => observe_i4_acp(I4AcpObservation::PromptSent),
+            _ => {}
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(audit) = &audit

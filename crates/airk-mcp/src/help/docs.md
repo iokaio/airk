@@ -1531,8 +1531,9 @@ Grok and Antigravity require Windows Full access and the risk acknowledgement.
 - Grok's first Stop ended uncertain and left listing and a cited read open.
   The Windows follow-up listed tools, returned a cited read, cancelled an
   active turn on Stop, and observed the bridge pipe close.
-- Antigravity's AIRK read turn failed. Bridge startup, tool listing, a cited
-  read and revocation remain unqualified.
+- Antigravity's earlier AIRK read turn failed. A Windows discovery replay
+  opened the actual AIRK bridge and listed tools. A cited read and
+  revocation remain unqualified.
 
 The connection serves the scope and revisions approved at Send. Review a new
 turn to read changed publications. Trail records the tool, outcome, scope,
