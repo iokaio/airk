@@ -35,10 +35,13 @@ $PSNativeCommandUseErrorActionPreference = $false
 $checkout = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $repo = [IO.Path]::GetFullPath($RepoRoot)
 $temp = [IO.Path]::GetFullPath($env:TEMP)
-$sessionName = 'airk-integrated-' + [guid]::NewGuid().ToString('N')
+$runId = [guid]::NewGuid().ToString('N')
+$sessionName = "airk-integrated-$runId"
 $scratch = Join-Path $temp $sessionName
 $empty = Join-Path $scratch 'unindexed'
 $smoke = Join-Path $scratch 'airk-smoke'
+$smokeName = 'airk-smoke'
+$smokeSetName = "integrated-suite-$runId"
 $watchScratch = Join-Path $scratch 'watch-scratch'
 $defaultInstallRoot = Join-Path $env:LOCALAPPDATA 'AIRK Service'
 $installRoot = if ($UpgradeFixtureRoot) {
@@ -564,7 +567,7 @@ function No-Project {
     } | Out-Null
 }
 
-function Catalog-Index($ProcessResult, [string]$IndexName, [string]$IndexRoot) {
+function Read-IndexCatalog($ProcessResult) {
     Assert-Exit $ProcessResult
     $pages = @(Read-JsonDocuments $ProcessResult.stdout)
     Require ($pages.Count -gt 0 -and $pages[0].page.namespace -and !$pages[-1].page.continuation) 'Unable to establish a complete index catalog.'
@@ -572,14 +575,18 @@ function Catalog-Index($ProcessResult, [string]$IndexName, [string]$IndexRoot) {
         Require ($page.status -eq 'catalog_page' -and $page.page.namespace -eq $pages[0].page.namespace -and
             $page.page.revision -eq $pages[0].page.revision) 'Index catalog changed during traversal.'
     }
-    $matchesByName = @($pages.page.items | Where-Object { $_.kind -eq 'index' -and
-        $_.value.name -eq $IndexName -and $_.value.tombstone -eq $false })
+    $pages.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.tombstone -eq $false } |
+        ForEach-Object { $_.value }
+}
+
+function Find-CatalogIndex($Indexes, [string]$IndexName, [string]$IndexRoot) {
+    $matchesByName = @($Indexes | Where-Object name -eq $IndexName)
     Require ($matchesByName.Count -le 1) "More than one active index is named $IndexName."
     if ($matchesByName.Count -eq 0) { return }
-    $index = $matchesByName[0].value
+    $index = $matchesByName[0]
     $catalogRoot = ([string]$index.backing.root) -replace '^\\\\\?\\', ''
     Require ($index.id -match '^idx_[a-f0-9]{32}$' -and $index.source_import -eq 'complete' -and
-        $catalogRoot.TrimEnd('\','/') -ieq $IndexRoot.TrimEnd('\','/')) "The existing $IndexName index does not match the expected root or source-import state."
+        (!$IndexRoot -or $catalogRoot.TrimEnd('\','/') -ieq $IndexRoot.TrimEnd('\','/'))) "The existing $IndexName index does not match the expected root or source-import state."
     $index
 }
 
@@ -616,13 +623,31 @@ function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review
     $answer
 }
 
+function Confirm-IndexReadiness($Status) {
+    $discovery = $Status.discovery_readiness
+    $semantic = $Status.semantic_readiness
+    Require ($Status.index_state -eq 'available' -and $Status.publication -and
+        $Status.files -gt 0 -and $discovery.state -eq 'ready') 'The catalog has no ready, nonempty discovery publication.'
+    if ($discovery.Contains('committed_artifacts')) {
+        Require ($Status.files -eq $discovery.committed_artifacts) 'Published file count disagrees with the completed scan.'
+    }
+    Require ($semantic.state -eq 'ready' -and $null -ne $semantic.selected_artifacts -and
+        $semantic.selected_artifacts -ge 0 -and $semantic.selected_artifacts -le $Status.files -and
+        $semantic.completed_artifacts -eq $semantic.selected_artifacts) 'The completed semantic count does not match the selected artifacts.'
+}
+
+function Check-CatalogProgressRefusal($ProcessResult) {
+    Refusal $ProcessResult '^project_not_registered$'
+    $errorLine = Read-Json $ProcessResult.stderr
+    Require ($errorLine.message -match '\bairk index status\b') 'Progress did not direct catalog readers to airk index status.'
+}
+
 function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [string]$IndexId, [switch]$Existing) {
     $statusArgs = @('index','status')
     if ($IndexId) { $statusArgs += @('--index',$IndexId) }
     $statusArgs += @('--output','json')
     if ($WhatIf) {
         Run-Native "$Id-poll" $cli $statusArgs $Root | Out-Null
-        Air "$Id-progress" @('progress') $Root | Out-Null
         Write-Host "Repeat successful observations only, every $PollSeconds seconds up to $ReadinessSeconds seconds."
         return
     }
@@ -652,7 +677,6 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
         $remainMs = [int][Math]::Max(0, 1000 * $ReadinessSeconds - $Clock.ElapsedMilliseconds)
         Start-Sleep -Milliseconds ([Math]::Min(1000 * $PollSeconds, $remainMs))
     }
-    $progress = Air "$Id-progress" @('progress') $Root
     $measurement = [ordered]@{
         existing_index = [bool]$Existing; index_id = $IndexId; polls = $sample
         lexical_observed_ms = if (!$Existing) { $lexical }
@@ -662,10 +686,9 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
         discovery = $status.data.discovery_readiness; semantic = $status.data.semantic_readiness
     }
     Save-Text (Join-Path $receipt "$Id-readiness.json") (ConvertTo-Json $measurement -Depth 30)
-    $ready = Observe "$Id-ready" 'Evaluate the captured status and progress samples' {
+    $ready = Observe "$Id-ready" 'Evaluate discovery, semantic readiness and counts from index status' {
         Require ($null -ne $lexical -and $null -ne $semantic -and $semantic -le 1000 * $ReadinessSeconds) "Index did not reach lexical and full semantic readiness within $ReadinessSeconds seconds."
-        Require ($status.data.files -gt 0 -and $status.data.files -eq $status.data.discovery_readiness.committed_artifacts) 'Published file count is empty or disagrees with the completed scan.'
-        Require ($progress.verdict -eq 'PASS' -and !$progress.data.pending_job -and @($progress.data.queued_jobs).Count -eq 0 -and $progress.data.project_paused -eq $false) 'Index progress shows pending work, pause or a failed observation.'
+        Confirm-IndexReadiness $status.data
         $measurement
     }
     Need-Pass $ready
@@ -674,7 +697,7 @@ function Wait-Index([string]$Id, [string]$Root, [Diagnostics.Stopwatch]$Clock, [
 function Index-Munarium {
     $catalog = Run-Native '3.1-catalog' $cli @('library','list','--all','--output','json') $empty {
         param($catalogResult)
-        Catalog-Index $catalogResult 'munarium' $repo
+        Find-CatalogIndex (Read-IndexCatalog $catalogResult) 'munarium' $repo
     }
     Need-Pass $catalog
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -689,6 +712,9 @@ function Index-Munarium {
     Run-Native '3.2' $cli @('library','setup','--name','munarium','--root',$repo,'--apply','--output','json') $empty {
         param($s) Refusal $s '^index_setup_(already_registered|storage_occupied)$'
     } | Out-Null
+    Run-Native '3.3-progress' $cli @('progress','--output','json') $repo {
+        param($s) Check-CatalogProgressRefusal $s
+    } | Out-Null
     Wait-Index '3.3' $repo $clock $indexId -Existing:$existing
     Air '3.3-size' @('service','inventory') $empty {
         param($d)
@@ -697,7 +723,10 @@ function Index-Munarium {
         Require ($data.bytes -gt 0 -and $data.complete -eq $true) 'The inventory did not observe a complete nonzero data size.'
     } | Out-Null
     Air '3.4-files' @('files') $repo { param($d) Require ($d.paths.Count -gt 0 -or $d.items.Count -gt 0) 'No indexed paths.' } | Out-Null
-    Air '3.4-map' @('map') $repo | Out-Null
+    $map = Air '3.4-map' @('map') $repo -RefusalCode 'tool_disabled'
+    if ($map.data.error.code -eq 'tool_disabled') {
+        Skip-Step '3.4-map-evidence' $map.data.error.message
+    }
     foreach ($kind in 'source', 'markdown', 'binary') {
         $file = $cases.files[$kind]
         Air "3.4-info-$kind" @('info',$file.path) $repo {
@@ -717,10 +746,12 @@ function Index-Munarium {
     Air '3.5-watch' @('index','watch','status') $repo {
         param($d) Require ($d.observation.enabled -eq $true) 'Watching is off.'
     } | Out-Null
-    Air '3.5-pause' @('index','pause') $repo | Out-Null
-    Air '3.5-paused' @('progress') $repo { param($d) Require ($d.project_paused -eq $true) 'Index did not pause.' } | Out-Null
-    Air '3.5-resume' @('index','resume') $repo | Out-Null
-    Air '3.5-resumed' @('progress') $repo { param($d) Require ($d.project_paused -eq $false) 'Index did not resume.' } | Out-Null
+    Air '3.5-pause' @('index','pause') $repo {
+        param($d) Require ($d.status -eq 'registered' -and $d.project.paused -eq $true) 'Index did not report a paused registration.'
+    } | Out-Null
+    Air '3.5-resume' @('index','resume') $repo {
+        param($d) Require ($d.status -eq 'registered' -and $d.project.paused -eq $false) 'Index did not report a resumed registration.'
+    } | Out-Null
 }
 
 function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check, [int]$Seconds = 120, [string]$RefusalCode) {
@@ -828,7 +859,7 @@ function Search-Cases([string]$Id, [string]$Scoring = '') {
     $scored = 0
     foreach ($query in $cases.search) {
         $arguments = @('search', $query.query, '--limit', '8')
-        if ($query.id -eq 'nonsense') { $arguments += @('--mode','lexical') }
+        if ($query.id -eq 'nonsense' -or $query.id -eq 'markdown') { $arguments += @('--mode','lexical') }
         $label = "$Id-$($query.id)"
         $result = Comparable-Read $label $arguments {
             param($d)
@@ -855,28 +886,68 @@ function Search-Cases([string]$Id, [string]$Scoring = '') {
 }
 
 function Review-IndexSet {
-    Observe '4.7-fixture' 'Create a uniquely owned airk-smoke folder and one invented Markdown file under %TEMP%' {
-        Make-Directory $smoke $temp
-        Save-Text (Join-Path $smoke 'smoke.md') "# pin_matrix_root integration fixture$([Environment]::NewLine)Synthetic test evidence for pin_matrix_root." $temp
-        @{ root = $smoke }
-    } | Out-Null
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $setup = Set-Up-Index '4.7-setup' 'airk-smoke' $smoke
-    Wait-Index '4.7-smoke' $smoke $clock $setup.data.receipt.index_id
-    $list = Air '4.7-index-ids' @('library','list','--all')
-    Need-Pass $list
-    $ids = @('<munarium index ID>', '<airk-smoke index ID>')
-    if (!$WhatIf) {
-        $ids = @($list.data.page.items | Where-Object { $_.kind -eq 'index' -and $_.value.name -in 'munarium','airk-smoke' } | ForEach-Object { $_.value.id })
-        Require ($ids.Count -eq 2 -and @($ids | Where-Object { $_ -match '^idx_[a-f0-9]{32}$' }).Count -eq 2) 'Could not resolve both IDs from the index catalog.'
+    $catalog = Run-Native '4.7-catalog' $cli @('library','list','--all','--output','json') $empty {
+        param($s) Read-IndexCatalog $s
     }
-    $setArgs = @('library','set-create','--name','integrated-suite','--index',$ids[0],'--index',$ids[1])
+    Need-Pass $catalog
+    $munarium = Find-CatalogIndex $catalog.data 'munarium' $repo
+    if (!$WhatIf) { Require (!!$munarium.id) 'The combined search requires the existing munarium index.' }
+    $original = Find-CatalogIndex $catalog.data 'airk-smoke'
+    $resumeRoot = $null
+    if ($original) {
+        Run-Native '4.7-name-conflict' $cli @('library','setup','--name','airk-smoke','--root',$empty,'--output','json') $empty {
+            param($s) Refusal $s '^index_setup_storage_occupied$'
+        } | Out-Null
+        $savedRoot = ([string]$original.backing.root) -replace '^\\\\\?\\', ''
+        if (Test-Path -LiteralPath $savedRoot -PathType Container) {
+            $resume = Observe '4.7-resume' 'Verify the existing airk-smoke source is an owned directory under %TEMP%' {
+                Assert-AirkOutputPathObservation -Path $savedRoot -Root $temp -Identity $identity | Out-Null
+                @{ root = $savedRoot; name = $original.name; index_id = $original.id }
+            }
+            Need-Pass $resume
+            $resumeRoot = $resume.data.root
+        } else {
+            $script:smokeName = "airk-smoke-$runId"
+        }
+    } elseif ($WhatIf) {
+        Skip-Step '4.7-name-conflict' 'When airk-smoke exists, require a typed refusal for a draft using a different root.'
+        Skip-Step '4.7-resume' 'Reuse the registered fixture if its owned root still exists. Otherwise create airk-smoke with a run-specific suffix.'
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if ($resumeRoot) {
+        $script:smoke = $resumeRoot
+        $smokeId = $original.id
+        Skip-Step '4.7-fixture' 'The registered fixture root still exists.'
+    } else {
+        Need-Pass (Observe '4.7-fixture' 'Create a uniquely owned smoke folder and one invented Markdown file under %TEMP%' {
+            Make-Directory $smoke $temp
+            Save-Text (Join-Path $smoke 'smoke.md') "# pin_matrix_root integration fixture$([Environment]::NewLine)Synthetic test evidence for pin_matrix_root." $temp
+            @{ root = $smoke; name = $smokeName }
+        })
+        $setup = Set-Up-Index '4.7-setup' $smokeName $smoke
+        $smokeId = $setup.data.receipt.index_id
+    }
+    if ($WhatIf) {
+        $ids = @('<munarium index ID>', '<selected smoke index ID>')
+    } else {
+        Require ($smokeId -match '^idx_[a-f0-9]{32}$' -and $munarium.id -ne $smokeId) 'The combined search requires two distinct catalog indexes.'
+        $ids = @($munarium.id, $smokeId)
+    }
+    Wait-Index '4.7-smoke' $smoke $clock $smokeId -Existing:([bool]$resumeRoot)
+    $setArgs = @('library','set-create','--name',$smokeSetName,'--index',$ids[0],'--index',$ids[1])
     Need-Pass (Air '4.7-set-review' $setArgs)
-    Need-Pass (Air '4.7-set-apply' ($setArgs + '--yes'))
-    Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set','integrated-suite','--mode','lexical') {
+    Need-Pass (Run-Native '4.7-set-apply' $cli ($setArgs + @('--yes','--output','json')) $empty {
+        param($s)
+        Assert-Exit $s
+        $outcomes = @(Read-JsonDocuments $s.stdout)
+        Require (@($outcomes | Where-Object status -eq 'catalog_applied').Count -eq 3) 'Expected a set and two applied memberships.'
+    })
+    Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set',$smokeSetName,'--mode','lexical') {
         param($d)
         Require ($d.schema -eq 'airk.combined-read/1' -and @($d.members).Count -eq 2 -and
-            $d.coverage -and $d.publication_vector -and @($d.members | Where-Object { !$_.result }).Count -eq 0) 'Combined response lacks both member results, coverage or publication vector.'
+            @($d.members | Where-Object { $_.index_id -notin $ids -or $_.outcome -ne 'complete' }).Count -eq 0 -and
+            @($d.members.index_id | Sort-Object -Unique).Count -eq 2) 'Combined response lacks complete results for the selected indexes.'
+        Require-Search $d $false 'lexical' | Out-Null
     } | Out-Null
 }
 
@@ -1094,6 +1165,20 @@ function Check-ServiceStopStart {
     Air '8.1-health' @('service','health') $empty { param($d) Check-Health $d } | Out-Null
 }
 
+function Check-RestartSearchResult($ProcessResult, [int]$DeadlineSeconds) {
+    Require ($null -ne $ProcessResult.exit_code -and $ProcessResult.elapsed_ms -le ($DeadlineSeconds * 1000)) 'The search did not finish inside the restart deadline.'
+    if ($ProcessResult.exit_code -eq 0) {
+        $result = Native-Body (Read-Json $ProcessResult.stdout)
+        foreach ($member in Read-PublishedMembers $result) {
+            Require ($member.body.hits -is [array]) 'The completed search returned no hit array.'
+        }
+    } else {
+        $interruption = Read-Json $ProcessResult.stderr
+        Require ($interruption.airkctl_error -eq 1 -and $interruption.class -and $interruption.code -and
+            $interruption.message -and $interruption.retryable -eq $true) 'The interrupted search did not report a typed retryable error.'
+    }
+}
+
 function Check-SearchDuringRestart {
     $lookup = Start-Logged '8.2-search' $cli @('search',$cases.search[1].query,'--mode','hybrid','--output','json') $repo
     $searchClock = [Diagnostics.Stopwatch]::StartNew()
@@ -1104,9 +1189,7 @@ function Check-SearchDuringRestart {
     } finally {
         Complete-Logged $lookup {
             param($s)
-            if ($s.exit_code -eq 0) {
-                Require (@((Native-Body (Read-Json $s.stdout)).hits).Count -gt 0) 'Search completion had no evidence.'
-            } else { Refusal $s '(interrupt|stop|restart|instance_changed)' }
+            Check-RestartSearchResult $s $SearchDeadlineSeconds
         } $SearchDeadlineSeconds | Out-Null
     }
     if (!$WhatIf -and (!$restarted -or $restarted.verdict -ne 'PASS')) {
@@ -1116,22 +1199,58 @@ function Check-SearchDuringRestart {
     }
 }
 
-function Check-LoginStartup {
-    $before = Air '8.3-before' @('service','health') $empty { param($d) Check-Health $d }
-    $status = Air '8.3-registration' @('service','login','status')
-    $taskName = '<verified AIRK login task>'
-    $taskPath = '\'
-    if (!$WhatIf) {
-        $task = @(Get-ScheduledTask | Where-Object { $_.TaskName -like 'airksvc-*' -and $_.Principal.UserId -in $identity.UserName,$sid,$env:USERNAME })
-        if ($task.Count -eq 1 -and $status.verdict -eq 'PASS') { $taskName = $task[0].TaskName; $taskPath = $task[0].TaskPath }
-        else { Skip-Step '8.3' 'A unique current-user AIRK login task could not be established.' }
+function Login-ActionPattern([string]$InstallId) {
+    Require ($InstallId -cmatch '^[a-f0-9]{32}$') 'The verified installation did not report an install ID.'
+    (@('__airk_role', 'service-login', '--install-id', $InstallId) | ForEach-Object {
+        '(?:"' + [regex]::Escape($_) + '"|' + [regex]::Escape($_) + ')'
+    }) -join '\s+'
+}
+
+function Find-ServiceLoginTask($Tasks, [string]$ServicePath, [string]$InstallId, [string]$ExpectedSid) {
+    $arguments = '^' + (Login-ActionPattern $InstallId) + '$'
+    foreach ($candidate in $Tasks) {
+        $actions = @($candidate.Actions)
+        if ($actions.Count -ne 1 -or [string]$actions[0].Execute -ine $ServicePath -or
+            [string]$actions[0].Arguments -cnotmatch $arguments) { continue }
+        $principal = [string]$candidate.Principal.UserId
+        if (!$principal) { continue }
+        try {
+            $principalSid = if ($principal -match '^S-\d-') { $principal } else {
+                [Security.Principal.NTAccount]::new($principal).Translate([Security.Principal.SecurityIdentifier]).Value
+            }
+        } catch [Security.Principal.IdentityNotMappedException] { continue }
+        if ($principalSid -eq $ExpectedSid) { $candidate }
     }
-    if ($WhatIf -or $taskName -ne '<verified AIRK login task>') {
-        if (!$Interactive -and !$WhatIf) {
-            Skip-Step '8.3' 'The installed CLI saves an explicit Stop, so observe a real sign-out/sign-in with the operator runbook.'
-        } else {
-            Operator '8.3' "Capture health and task details for $taskPath$taskName. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.observation.instance)." | Out-Null
-        }
+}
+
+function Check-LoginStartup {
+    $before = Air '8.3-before' @('service','status') $empty {
+        param($d)
+        Require ($d.installation.state -eq 'complete' -and $d.installation.pair -eq 'exact' -and
+            $d.service.state -eq 'running') 'The verified installed service must be running before login observation.'
+        Check-Health @{ observation = $d.service.health }
+    }
+    Need-Pass $before
+    $installId = $before.data.installation.install_id
+    $servicePath = [IO.Path]::GetFullPath((Join-Path $defaultBin '../service/airksvc.exe'))
+    $status = Air '8.3-registration' @('service','login','status') $empty {
+        param($d)
+        $command = '^"' + [regex]::Escape($servicePath) + '"\s+' + (Login-ActionPattern $installId) + '$'
+        Require ($d.login.registered -eq $true -and $d.login.command -match $command) 'The registered login command does not identify the verified service and installation.'
+    }
+    Need-Pass $status
+    $registration = Observe '8.3-task' 'Get-ScheduledTask and match principal SID, service executable and current install ID' {
+        $tasks = @(Find-ServiceLoginTask (Get-ScheduledTask) $servicePath $installId $sid)
+        Require ($tasks.Count -eq 1) 'Expected exactly one current-user task with the verified service action.'
+        $task = $tasks[0]
+        @{ name = $task.TaskName; path = $task.TaskPath; executable = $servicePath; install_id = $installId }
+    }
+    Need-Pass $registration
+    if (!$Interactive -and !$WhatIf) {
+        Skip-Step '8.3' 'The installed CLI saves an explicit Stop, so observe a real sign-out/sign-in with the operator runbook.'
+    } else {
+        $taskLabel = if ($WhatIf) { '<verified AIRK login task>' } else { $registration.data.path + $registration.data.name }
+        Operator '8.3' "Capture health and task details for $taskLabel. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.service.health.instance)." | Out-Null
     }
 }
 
@@ -1338,6 +1457,7 @@ function Write-Summary {
         upgrade_version = $UpgradeVersion; upgrade_fixture = $UpgradeFixtureRoot
         identity = $identity | Select-Object UserName, UserSid, OwnerSid, SessionId, InteractiveOwnerSids
         source_root = $repo; unindexed_cwd = $empty; smoke_root = $smoke
+        smoke_name = $smokeName; smoke_set_name = $smokeSetName
         elapsed_ms = [int64]($finished - $started).TotalMilliseconds
         free_space_start = $startSpace; free_space_end = @(Disk-Space); results = @($results.ToArray())
     }

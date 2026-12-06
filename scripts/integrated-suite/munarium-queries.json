@@ -20,9 +20,9 @@
     },
     {
       "id": "markdown",
-      "query": "pinned Matrix consumer export",
-      "path": "server/docs/design/README.md",
-      "note": "The phrase is in the design index's description of the Matrix switch receipts."
+      "query": "vendored v1.4 bundle are byte-identical",
+      "path": "server/docs/design/matrix-switch-receipts.md",
+      "note": "This literal occurs in only one Markdown file in munarium. Lexical search tests its citation before and after reranking."
     },
     {
       "id": "nonsense",

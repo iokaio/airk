@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { attachPageCdp, cdpCall } from '../../packages/ui/test/browserCdp.mjs';
 
-const [mode, originArg, portArg, outputArg, cliReceipts, cancelRoot] = process.argv.slice(2);
+const [mode, originArg, portArg, outputArg, cliReceipts, cancelRoot, smokeName = 'airk-smoke'] = process.argv.slice(2);
 assert.ok(['parity', 'pages'].includes(mode), 'Expected parity or pages.');
 const origin = new URL(originArg);
 assert.match(origin.origin, /^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
@@ -178,7 +178,7 @@ async function validateDashboard() {
 
 async function reviewCancel() {
   const before = await catalog('indexes');
-  for (const name of ['munarium', 'airk-smoke']) {
+  for (const name of ['munarium', smokeName]) {
     assert.equal(before.items.filter(row => row.kind === 'index' && row.value.name === name).length, 1, name);
   }
   await labelInput('Primary root', cancelRoot);
