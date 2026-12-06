@@ -55,7 +55,7 @@ impl Registry {
                         && text.len() <= 4096
                         && !text.contains(['/', '\\'])
                         && !text.chars().any(char::is_control)
-                        && airk_core::workbench_packet::detect_secret_text(text).is_none()
+                        && airk_core::workbench_packet::redact_agent_diagnostic(text).is_none()
                 });
                 if (outside || !safe_text) && row.decision.clear_text() {
                     gaps.push(Gap {

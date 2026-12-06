@@ -581,6 +581,33 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
             );
         }
     }
+    registry.repo.set_policy(
+        RecordClass::Activity,
+        ClassPolicy {
+            enabled: true,
+            capture: Some(Capture::FullText),
+            ..ClassPolicy::default_for(RecordClass::Activity)
+        },
+    )?;
+    let feedback_id = id(76);
+    assert_eq!(
+        registry.append_process_activity(
+            handle,
+            bound.process_owner,
+            TimedHostActivity {
+                observed_at_ms: 2,
+                activity: HostActivity::AgentDecision(AgentDecision {
+                    decision_id: feedback_id,
+                    decision: AgentDecisionStage::Feedback {
+                        reason:
+                            airk_core::workbench_records::WorkbenchAgentFailureReason::AgentError,
+                        message: Some("token: abc123".into()),
+                    },
+                }),
+            }
+        )?,
+        Some(Capture::FullText),
+    );
     registry.close(handle)?;
     let scope = RecordScope::new(bound.index, bound.roots.iter().copied());
     let rows = registry.repo.read_snapshot(|snapshot| {
@@ -592,7 +619,7 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
         })?;
         Ok(rows)
     })?;
-    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["schema"], "airk.workbench.trail-event/5");
     assert_eq!(
         rows[0]["event"],
@@ -608,6 +635,21 @@ fn host_activity_records_agent_prompt_answer_and_delivery_in_outline() -> Result
             "decision":{"stage":"resolved","answer":"deny","outcome":"answered"},
         })
     );
+    assert_eq!(
+        rows[2]["event"],
+        serde_json::json!({
+            "kind":"agent_decision","decision_id":feedback_id,
+            "decision":{"stage":"feedback","reason":"agent_error","message":null},
+        })
+    );
+    assert!(
+        rows[2]["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|gap| gap["kind"] == "capture_truncated")
+    );
+    assert!(!rows[2].to_string().contains("abc123"));
     Ok(())
 }
 

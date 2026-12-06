@@ -3,7 +3,7 @@
 
 mod prepare;
 mod secrets;
-pub use secrets::{detect_secret_source, detect_secret_text};
+pub use secrets::{detect_secret_source, detect_secret_text, redact_agent_diagnostic};
 
 pub use prepare::{freeze_turn, validate_evidence_draft};
 

@@ -9,7 +9,10 @@ use crate::contract::workbench_admission::WorkbenchAdmissionClaim;
 use airk_core::{
     agent_assist::settings::WorkbenchChildPolicy,
     identity::{Incarnation, Sha256Digest},
-    workbench_records::{AgentDecision, AgentDecisionStage, Client, WorkbenchId},
+    workbench_records::{
+        AgentDecision, AgentDecisionChoice, AgentDecisionStage, Client, WorkbenchId,
+        WorkbenchPermissionResolution,
+    },
 };
 use airk_ipc::workbench_recording::{
     self as wire, Channel, Claim, Code, Commitment, FileTime, Frame, Reply, ReplyFrame, Request,
@@ -178,10 +181,17 @@ pub(super) fn permission_decision(event: &serde_json::Value) -> Option<AgentDeci
                     .collect(),
             }
         }
-        "permission_resolved" => AgentDecisionStage::Resolved {
-            answer: serde_json::from_value(event["choice_id"].clone()).ok()?,
-            outcome: serde_json::from_value(event["resolution"].clone()).ok()?,
-        },
+        "permission_resolved" => {
+            let answer =
+                serde_json::from_value::<Option<AgentDecisionChoice>>(event["choice_id"].clone())
+                    .ok()?;
+            let outcome: WorkbenchPermissionResolution =
+                serde_json::from_value(event["resolution"].clone()).ok()?;
+            if !outcome.matches_answer(answer.is_some()) {
+                return None;
+            }
+            AgentDecisionStage::Resolved { answer, outcome }
+        }
         _ => return None,
     };
     Some(AgentDecision {

@@ -4,22 +4,38 @@
 use super::{EvidenceOrigin, SecretRule};
 
 const SENSITIVE_NAMES: &[&str] = &[".env", ".netrc", ".npmrc", "id_rsa", "id_ed25519"];
-const KEYS: &[&str] = &[
+const KEY_PARTS: &[&str] = &[
+    "credential",
+    "credentials",
+    "token",
+    "tokens",
+    "cookie",
+    "cookies",
+    "session",
+    "sessions",
     "password",
+    "passwords",
+    "key",
+    "keys",
+    "secret",
+    "secrets",
     "passwd",
     "passphrase",
-    "secret",
-    "api_key",
-    "api-key",
-    "apikey",
-    "access_key",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "client_secret",
-    "private_key",
     "authorization",
-    "x-api-key",
+];
+const COMPOUND_KEYS: &[&str] = &[
+    "apikey",
+    "accesstoken",
+    "refreshtoken",
+    "authtoken",
+    "clientsecret",
+    "privatekey",
+    "sessionid",
+    "sessionkey",
+    "sessiontoken",
+    "sessioncookie",
+    "setcookie",
+    "credentialid",
 ];
 const PREFIXES: &[&str] = &[
     "github_pat_",
@@ -78,6 +94,47 @@ pub fn detect_secret_text(text: &str) -> Option<SecretRule> {
     detect_fields(&[text.to_ascii_lowercase()])
 }
 
+/// Withhold a complete bounded diagnostic that may disclose credentials.
+/// A value can include escaped JSON, a cookie list, or adjacent opaque values.
+pub fn redact_agent_diagnostic(text: &str) -> Option<&'static str> {
+    // Check for spellings assembled with invisible formatting before display
+    // strips those characters. Whitespace remains a delimiter between words.
+    let lower: String = text
+        .chars()
+        .filter(|&c| (!c.is_control() || c.is_whitespace())
+            && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let sensitive = detect_secret_text(text).is_some()
+        || detect_fields(std::slice::from_ref(&lower)).is_some()
+        || lower.contains("://")
+        || [
+            "bearer ",
+            "device code",
+            "verification code",
+            "one-time code",
+            "authorization code",
+            "api key",
+            "access token",
+            "refresh token",
+            "session token",
+            "password",
+            "device_code",
+            "verification_code",
+            "authorization_code",
+            "eyj",
+            "aiza",
+            "xai-",
+            "ya29.",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+        || lower
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
+            .any(|part| part.len() >= 40 && part.bytes().any(|byte| byte.is_ascii_digit()));
+    sensitive.then_some("[Sensitive diagnostic withheld]")
+}
+
 fn detect_fields(fields: &[String]) -> Option<SecretRule> {
     if fields
         .iter()
@@ -114,14 +171,22 @@ fn identifier(byte: u8) -> bool {
 }
 
 fn credential_key(text: &str) -> bool {
-    const SUFFIXES: &[&str] = &["_api_key", "_token", "_secret", "_password", "_private_key"];
     text.match_indices(['=', ':']).any(|(at, _)| {
-        let end = text[..at].trim_end_matches([' ', '\t']);
+        let end = text[..at].trim_end();
         let end = end.strip_suffix(['"', '\'']).unwrap_or(end);
-        let name = end
-            .rsplit(|c: char| !c.is_ascii() || !identifier(c as u8))
-            .next()
-            .unwrap_or_default();
-        KEYS.contains(&name) || SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        let name = last_identifier(end);
+        name.split(['_', '-'])
+            .any(|part| KEY_PARTS.contains(&part) || COMPOUND_KEYS.contains(&part))
+            || (matches!(name, "id" | "identifier")
+                && matches!(
+                    last_identifier(end[..end.len() - name.len()].trim_end()),
+                    "session" | "credential"
+                ))
     })
+}
+
+fn last_identifier(text: &str) -> &str {
+    text.rsplit(|c: char| !c.is_ascii() || !identifier(c as u8))
+        .next()
+        .unwrap_or_default()
 }

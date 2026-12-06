@@ -112,14 +112,13 @@ The first match in this fixed rule order is recorded locally.
    id_ed25519, and names ending in .pem or .key.
 2. private_key_marker detects the ASCII case-folded substring
    "private key-----".
-3. credential_key detects a case-folded key from the closed list password,
-   passwd, passphrase, secret, api_key, api-key, apikey, access_key,
-   access_token, refresh_token, auth_token, client_secret, private_key,
-   authorization and x-api-key, plus identifiers ending in _api_key,
-   _token, _secret, _password or _private_key. A key starts at an ASCII identifier
-   boundary and, after an optional closing quote and spaces or tabs, has
-   an equals sign or colon. Identifier characters are ASCII letters,
-   digits, underscore and hyphen.
+3. credential_key detects case-folded credential, token, cookie, session,
+   password, key and secret assignments. The detector also recognizes
+   plurals, separated names such as session_id and set-cookie, common
+   compound spellings such as sessionId and apiKey, and the established
+   password and authorization names. An equals sign or colon follows
+   the key with optional whitespace and a closing quote. The rule applies
+   to short values and to quoted JSON fields.
 4. credential_prefix detects the case-folded prefixes github_pat_, ghp_,
    gho_, ghu_, ghs_, ghr_, sk-, sk_live_, sk_test_, rk_live_, rk_test_,
    xoxb-, xoxp-, xoxa-, xapp-, or akia at an ASCII identifier boundary
@@ -128,7 +127,9 @@ The first match in this fixed rule order is recorded locally.
 The last three rules scan final text, relative path and collection name.
 The native feedback form uses the same text rules on bounded issue fields,
 selected diagnostics and final issue text. The text-only entry takes no indexed
-origin. Evidence keeps the filename rule, all three input fields and rule precedence.
+origin. The shared agent diagnostic screen withholds a whole diagnostic or
+prompt label when it finds a credential assignment, a link, an authorization
+flow or a credential-like opaque value. Evidence keeps the filename rule, all three input fields and rule precedence.
 This bounded heuristic may remove public examples, sample filenames and
 identifiers. It can miss unrecognized, encoded or fragmented secrets.
 The local preview names the rule and allows the person to inspect and

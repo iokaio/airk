@@ -5539,3 +5539,29 @@ AGENTS and CLAUDE instructions. The settlement audit found 13,323
 human-owned target entries (9,733,728,500 logical bytes), no live seat
 compiler or Edge writer, and zero retained Edge profiles. C: had
 1,346,190,057,472 bytes free at that audit.
+
+### Decision 81 security review corrections
+
+The shared diagnostic screen withholds short credential assignments,
+including `token: abc123`, mixed-case cookie and session-ID fields, and JSON
+values. Prompt titles, option labels, diagnostic snapshots and the native
+trail writer use that screen. Stops and vendor-cleared requests retain an
+expired outcome with no answer. The decoder refuses an answered outcome
+with no recognized choice.
+
+Warnings-denied Clippy passed for airk-core, airkctl and airk-service with
+all targets, no default features, and the locked offline inputs. It took
+1m 48.478s. Nextest passed 19 selected tests and skipped 1,941, including
+the short credential, full-text trail, Stop and Codex vendor-clear cases.
+The Nextest batch took 2m 42.683s. The timing files are
+`cargo-timing-20261206T171148436Z-8d0957227dcff5cf.html` and
+`cargo-timing-20261206T171340914Z-8d0957227dcff5cf.html`.
+`check-repo` passed for 5,173 public files. The commands and counts are in
+`target/receipts/decision81-review-fixes.log` in this seat's worktree.
+
+The 32 GiB seat reservation included 9,733,738,028 logical bytes of existing
+target output. C: held 1,352,383,926,272 free bytes at admission and
+1,349,948,153,856 at the last test receipt, above the 150 GiB floor.
+Incremental compilation was off. The earlier incremental directory remains
+subject to the recorded cleanup restriction. The rebase uses the landed
+Decision 78 head supplied by the coordinator.

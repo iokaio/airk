@@ -2,7 +2,7 @@
 //! Publish bounded provider diagnostics without forwarding credentials or terminal controls.
 use airk_core::{
     service_events::workbench_lifecycle::{WorkbenchAgentFailure, WorkbenchAgentFailureReason},
-    workbench_packet::detect_secret_text,
+    workbench_packet::redact_agent_diagnostic,
 };
 use std::path::Path;
 
@@ -147,35 +147,8 @@ pub(super) fn without_diagnostic() -> Diagnostic {
 }
 
 pub(super) fn display(raw: &str, max_chars: usize) -> String {
-    let lower = raw.to_ascii_lowercase();
-    if detect_secret_text(raw).is_some()
-        || lower.contains("://")
-        || [
-            "bearer ",
-            "device code",
-            "verification code",
-            "one-time code",
-            "authorization code",
-            "api key",
-            "access token",
-            "refresh token",
-            "session token",
-            "password",
-            "device_code",
-            "verification_code",
-            "authorization_code",
-            "eyj",
-            "aiza",
-            "xai-",
-            "ya29.",
-        ]
-        .iter()
-        .any(|marker| lower.contains(marker))
-        || raw
-            .split(|c: char| !(c.is_ascii_alphanumeric() || "-_".contains(c)))
-            .any(|part| part.len() >= 40 && part.bytes().any(|byte| byte.is_ascii_digit()))
-    {
-        return "[Sensitive diagnostic withheld]".into();
+    if let Some(redacted) = redact_agent_diagnostic(raw) {
+        return redacted.into();
     }
     // Escape terminal formatting, bidi overrides and control bytes on both surfaces.
     raw.chars()

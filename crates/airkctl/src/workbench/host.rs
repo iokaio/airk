@@ -2589,8 +2589,10 @@ impl Turn {
         self.changed();
         self.event(json!({
             "kind":"permission_request","permission_id":id,"child_id":null,
-            "action":action,"options":options,"target_path":path,
-            "target_root":self.snapshot.receipt.intended_write_folder,"outside_write_root":outside,
+            "action":action,"options":options,
+            "target_path":path.as_deref().map(|path| agent_feedback::display(path, 4096)),
+            "target_root":self.snapshot.receipt.intended_write_folder.as_deref().map(|path| agent_feedback::display(path, 4096)),
+            "outside_write_root":outside,
         }));
     }
 

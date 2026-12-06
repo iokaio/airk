@@ -194,6 +194,45 @@ fn workbench_codex_streams_the_frozen_packet_and_relays_one_current_choice() {
 }
 
 #[test]
+fn workbench_codex_vendor_clear_records_expiry_without_a_human_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let admission = |_: TurnKey| Ok(prepare_codex(root.path(), "vendor-clear"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &admission).unwrap();
+    hello(&mut host, "vscode_panel");
+    assert_eq!(
+        request(&mut host, 9, start("ask_before_editing")).unwrap()["status"],
+        "turn"
+    );
+    wait_settled(&mut host);
+    let active = turn(&host, 2);
+    let prompt = active
+        .events
+        .iter()
+        .find(|(_, event)| event["kind"] == "permission_request")
+        .unwrap();
+    let resolution = active
+        .events
+        .iter()
+        .find(|(_, event)| event["kind"] == "permission_resolved")
+        .unwrap();
+    assert_eq!(prompt.1["permission_id"], resolution.1["permission_id"]);
+    assert!(resolution.1.get("choice_id").is_none());
+    let row = recording::permission_decision(&resolution.1).unwrap();
+    assert_eq!(
+        serde_json::to_value(row.decision).unwrap(),
+        json!({
+            "stage":"resolved","answer":null,"outcome":"expired",
+        })
+    );
+    let mut invalid = resolution.1.clone();
+    invalid["resolution"] = json!("answered");
+    assert!(recording::permission_decision(&invalid).is_none());
+    invalid["resolution"] = json!("expired");
+    invalid["choice_id"] = json!("allow");
+    assert!(recording::permission_decision(&invalid).is_none());
+}
+
+#[test]
 fn workbench_codex_interrupts_before_draining_its_exact_job() {
     let root = tempfile::tempdir().unwrap();
     let admission = |_: TurnKey| Ok(prepare_codex(root.path(), "stop"));

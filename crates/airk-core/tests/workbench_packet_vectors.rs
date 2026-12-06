@@ -22,6 +22,46 @@ use std::{
 const FIXTURE: &str = include_str!("fixtures/workbench_packet/cases-v1.json");
 const DEADLINE: Duration = Duration::from_secs(10);
 
+#[test]
+fn short_credential_assignments_are_withheld_before_diagnostic_disclosure() {
+    use airk_core::workbench_packet::{detect_secret_text, redact_agent_diagnostic};
+    for input in [
+        "token: abc123",
+        "CREDENTIAL=x",
+        "CoOkIe: sid=z; locale=en",
+        "Set-Cookie: a=b",
+        "SessionId=b",
+        "session id = b",
+        "SESSION_ID: v",
+        r#"{"TOKEN":0,"outcome":"expired"}"#,
+        r#"{"CoOkIe":"z"}"#,
+        r#"{"PaSsWoRd":"p"}"#,
+        r#"{"SeCrEt":false}"#,
+        "KEY=5",
+        "x-api-key: q",
+    ] {
+        assert_eq!(
+            detect_secret_text(input),
+            Some(SecretRule::CredentialKey),
+            "{input}"
+        );
+        assert_eq!(
+            redact_agent_diagnostic(input),
+            Some("[Sensitive diagnostic withheld]"),
+            "{input}"
+        );
+    }
+    assert_eq!(
+        redact_agent_diagnostic("to\u{200b}ken: abc123"),
+        Some("[Sensitive diagnostic withheld]")
+    );
+    assert_eq!(
+        redact_agent_diagnostic("Permission denied. Retry in the working folder."),
+        None
+    );
+    assert_eq!(detect_secret_text("tokenizer: normal"), None);
+}
+
 #[derive(Deserialize)]
 struct Fixtures {
     schema: String,

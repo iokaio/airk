@@ -184,6 +184,16 @@ pub enum WorkbenchPermissionResolution {
     Unresolved,
 }
 
+impl WorkbenchPermissionResolution {
+    pub fn matches_answer(self, has_answer: bool) -> bool {
+        match self {
+            Self::Answered => has_answer,
+            Self::Expired => !has_answer,
+            Self::Unresolved => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkbenchAgentFailureReason {
@@ -296,11 +306,7 @@ impl AgentDecisionStage {
                         .as_ref()
                         .is_none_or(|labels| labels.len() == choices.len()),
             ),
-            Self::Resolved { answer, outcome } => require(match outcome {
-                WorkbenchPermissionResolution::Answered => answer.is_some(),
-                WorkbenchPermissionResolution::Expired => answer.is_none(),
-                WorkbenchPermissionResolution::Unresolved => true,
-            }),
+            Self::Resolved { answer, outcome } => require(outcome.matches_answer(answer.is_some())),
             Self::Feedback { .. } => Ok(()),
         }
     }

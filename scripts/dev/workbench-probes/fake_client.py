@@ -32,6 +32,7 @@ def run_acp(scenario):
         "feedback-configuration": "Invalid configuration in settings.json",
         "feedback-usage": "Usage limit reached",
         "feedback-credential": "Authentication failed: device code ABCD-EFGH",
+        "feedback-short-secret": "token: abc123",
         "feedback-empty": None,
     }
     if scenario in startup_diagnostics:
@@ -72,10 +73,10 @@ def run_acp(scenario):
 
     chunk(blocks[1]["text"])
     request = {"method": "session/request_permission", "id": 37, "params": {
-        "sessionId": session, "toolCall": {"kind": "edit", "title": "May I update the fixture?", "locations": [
+        "sessionId": session, "toolCall": {"kind": "edit", "title": "SessionId: prompt-secret" if scenario == "agy-redact" else "May I update the fixture?", "locations": [
             {"path": os.path.join(root, "fixture.txt")}]},
         "options": [{"kind": "allow_once", "optionId": "fixtureAllow", "name": "Approve this change"},
-                    {"kind": "reject_once", "optionId": "fixtureDeny", "name": "Keep the file as it is"},
+                    {"kind": "reject_once", "optionId": "fixtureDeny", "name": "COOKIE=label-secret" if scenario == "agy-redact" else "Keep the file as it is"},
                     {"kind": "allow_always", "optionId": "fixtureAlways", "name": "Remember this choice"}]}}
     emit(request)
     if scenario == "agy-stop":
@@ -92,7 +93,7 @@ def run_acp(scenario):
         emit(request)
         assert not sys.stdin.buffer.readline(), "permission response was replayed"
         return
-    assert scenario == "agy-approval"
+    assert scenario in {"agy-approval", "agy-redact"}
     reply(prompt, {"stopReason": "end_turn"})
 
 
@@ -186,7 +187,7 @@ def fake_codex(scenario):
         reply(interrupt, {})
         notify("turn/completed", turn={"id": turn, "status": "interrupted"})
         threading.Event().wait()
-    if scenario in {"approve", "deny", "outside"}:
+    if scenario in {"approve", "deny", "outside", "vendor-clear"}:
         path = os.path.join(cwd, "write.txt")
         if scenario == "outside":
             path = os.path.join(os.path.dirname(cwd), "outside.txt")
@@ -194,8 +195,9 @@ def fake_codex(scenario):
                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "fixture"}]})
         send({"id": 27, "method": "item/fileChange/requestApproval", "params": {
             "threadId": thread, "turnId": turn, "itemId": "edit", "grantRoot": None}})
-        outcome = json.loads(sys.stdin.buffer.readline())
-        assert outcome == {"id": 27, "result": {"decision": "accept" if scenario == "approve" else "decline"}}
+        if scenario != "vendor-clear":
+            outcome = json.loads(sys.stdin.buffer.readline())
+            assert outcome == {"id": 27, "result": {"decision": "accept" if scenario == "approve" else "decline"}}
         notify("serverRequest/resolved", requestId=27)
     notify("item/agentMessage/delta", turnId=turn, itemId="message", delta=items[1]["text"])
     notify("item/completed", turnId=turn, item={"type": "agentMessage", "id": "message",

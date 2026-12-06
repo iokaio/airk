@@ -241,7 +241,7 @@ fn candidate(host: &mut Host<'_>, root: &Path, client: acp::Client, scenario: &s
 #[test]
 #[ignore = "requires an audited local Python path for the deterministic client"]
 fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
-    for scenario in ["agy-approval", "agy-repeat"] {
+    for scenario in ["agy-approval", "agy-repeat", "agy-redact"] {
         let root = tempfile::tempdir().unwrap();
         let policy = |_: TurnKey| Err(BINDING_MISMATCH);
         let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
@@ -270,11 +270,33 @@ fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
             .iter()
             .find(|(_, event)| event["kind"] == "permission_request")
             .unwrap();
-        assert_eq!(request_event.1["action"], "May I update the fixture?");
+        let (question, deny_label) = if scenario == "agy-redact" {
+            assert!(
+                !approved
+                    .read(None)
+                    .unwrap()
+                    .to_string()
+                    .contains("prompt-secret")
+            );
+            assert!(
+                !approved
+                    .read(None)
+                    .unwrap()
+                    .to_string()
+                    .contains("label-secret")
+            );
+            (
+                "[Sensitive diagnostic withheld]",
+                "[Sensitive diagnostic withheld]",
+            )
+        } else {
+            ("May I update the fixture?", "Keep the file as it is")
+        };
+        assert_eq!(request_event.1["action"], question);
         assert_eq!(
             request_event.1["options"],
             json!([
-                {"choice_id":"deny","label":"Keep the file as it is"},
+                {"choice_id":"deny","label":deny_label},
                 {"choice_id":"allow","label":"Approve this change"},
             ])
         );
@@ -282,9 +304,9 @@ fn vendor_approval_requires_human_and_replays_no_vendor_answer() {
         assert_eq!(
             serde_json::to_value(row.decision).unwrap(),
             json!({
-                "stage":"prompt", "text":"May I update the fixture?",
+                "stage":"prompt", "text":question,
                 "choices":["deny","allow"],
-                "labels":["Keep the file as it is","Approve this change"],
+                "labels":[deny_label,"Approve this change"],
             })
         );
         assert!(
@@ -363,9 +385,19 @@ fn vendor_shutdown_drains_the_acp_tree_with_permission_pending() {
     let stopped = turn(&host, 2);
     assert_eq!(stopped.snapshot.stop_status, StopStatus::Stopped);
     assert!(stopped.approval.is_none());
-    assert!(stopped.events.iter().any(
-        |(_, event)| event["kind"] == "permission_resolved" && event["resolution"] == "expired"
-    ));
+    let (_, resolution) = stopped
+        .events
+        .iter()
+        .find(|(_, event)| event["kind"] == "permission_resolved")
+        .expect("Stop retires the offered permission");
+    assert!(resolution.get("choice_id").is_none());
+    let recorded = recording::permission_decision(resolution).unwrap();
+    assert_eq!(
+        serde_json::to_value(recorded.decision).unwrap(),
+        json!({
+            "stage":"resolved","answer":null,"outcome":"expired",
+        })
+    );
 }
 
 #[test]
@@ -397,6 +429,12 @@ fn vendor_feedback_captures_bounded_startup_diagnostics_and_silent_exit() {
             "copilot login",
         ),
         (
+            "feedback-short-secret",
+            FailureReason::AgentError,
+            "[Sensitive diagnostic withheld]",
+            "Review any startup prompt",
+        ),
+        (
             "feedback-empty",
             FailureReason::ExitWithoutDiagnostic,
             "The agent stopped responding without a diagnostic.",
@@ -418,13 +456,9 @@ fn vendor_feedback_captures_bounded_startup_diagnostics_and_silent_exit() {
             feedback.recovery.contains(recovery),
             "{scenario}: {feedback:?}"
         );
-        assert!(
-            !observed
-                .read(None)
-                .unwrap()
-                .to_string()
-                .contains("ABCD-EFGH")
-        );
+        let browser_or_console = observed.read(None).unwrap().to_string();
+        assert!(!browser_or_console.contains("ABCD-EFGH"));
+        assert!(!browser_or_console.contains("abc123"));
     }
 }
 
