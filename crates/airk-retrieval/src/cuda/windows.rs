@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Windows x64 held-file CUDA loader; no ambient dependency search.
 use super::*;
+#[cfg(feature = "test-support")]
+pub mod producer;
 mod vendors;
 use airk_process::directory::{ObjectIdentity, OpenedDirectory};
 use std::{

@@ -76,6 +76,9 @@ pub use placement::{PlacedNode, PlacementObservation};
 mod tests;
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod windows;
+/// Build-only Decision 76 descriptor producer for Windows CUDA packages.
+#[cfg(all(windows, target_arch = "x86_64", feature = "test-support"))]
+pub use windows::producer as windows_producer;
 #[cfg(all(windows, target_arch = "x86_64"))]
 use windows as platform;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
