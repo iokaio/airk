@@ -1,9 +1,13 @@
 {
   "name": "airk",
   "displayName": "AIRK: Local Search for Coding Agents",
-  "description": "Local code and document search for agents and AIRK Workbench, with complete cited results. Requires AIRK Service, installed separately from https://airk.ioka.io/index.html.",
+  "description": "AIRK Workbench v2 for VS Code: search your local code and documents, send the cited evidence you choose to your coding agent, and keep a record. Requires AIRK Service, installed separately from https://airk.ioka.io/index.html.",
   "version": "1.8.219",
   "icon": "images/icon.png",
+  "galleryBanner": {
+    "color": "#112e3c",
+    "theme": "dark"
+  },
   "publisher": "iokaio",
   "license": "Apache-2.0",
   "homepage": "https://airk.ioka.io/",
@@ -28,6 +32,8 @@
     "codex",
     "gemini cli",
     "copilot",
+    "grok",
+    "antigravity",
     "cursor",
     "cline",
     "coding agent",

@@ -474,13 +474,20 @@ class VsixContracts(unittest.TestCase):
                 package.receipts.split_version(invalid)
 
     def test_listing_product_screenshots_are_explicit_bounded_public_assets(self):
-        listing = (package.EXTENSION / "README.md").read_text(encoding="utf-8")
         for name, component in package.PRODUCT_ILLUSTRATIONS.items():
             source = package.ROOT / "docs" / component / "images" / name
             self.assertFalse(source.is_symlink())
             self.assertTrue(source.is_file())
             self.assertLessEqual(source.stat().st_size, 2_097_152)
-            self.assertIn(f"https://raw.githubusercontent.com/iokaio/airk/main/docs/{component}/images/{name}", listing)
+
+    def test_listing_shows_the_four_190_release_asset_screenshots(self):
+        listing = (package.EXTENSION / "README.md").read_text(encoding="utf-8")
+        package.verify_listing_images(listing)
+        for name in ("airk-workbench-vscode.png", "airk-workbench-web.png", "airk-workbench-console.png", "airk-admin-web.png"):
+            self.assertEqual(listing.count(f"(https://github.com/iokaio/airk/releases/download/v1.9.0/{name})"), 1)
+        self.assertNotIn("raw.githubusercontent.com", listing)
+        for older in ("1.7.", "1.8.", "Explorer"):
+            self.assertNotIn(older, listing)
 
     def test_walkthrough_commands_and_media_are_packaged(self):
         manifest = json.loads((package.EXTENSION / "package.json").read_text(encoding="utf-8"))

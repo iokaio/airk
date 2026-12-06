@@ -71,7 +71,7 @@ Locations that `find_code` and `related_code` return are checked against the fil
 
 The service bundles two models and runs them offline. MiniLM builds the semantic index used for retrieval. gte-reranker-modernbert-base reranks Search results and selects suggested Screen context. Both scoring settings are on by default, and each can be turned off on its own with `airk scoring off` or `airk scoring off --screen-context`. `airk scoring status` shows the model, its verification and the active route.
 
-The INT8 scoring graph runs on CPU on every platform. Builds with CUDA support can run the bundled FP16 graph on an NVIDIA GPU on Windows and Linux, using the CUDA and cuDNN libraries you installed; AIRK ships no vendor libraries. macOS, AMD Radeon and Intel systems use CPU. The 1.8.219 candidate uses CPU on every platform. If scoring cannot run or misses its deadline, AIRK says why and falls back to ordinary order. Reranked results can vary with the query and the indexed content. [Scoring contract](docs/Workbench-v2/scoring-contract.md)
+Release builds run the INT8 scoring graph on CPU on every platform. The source also has an optional NVIDIA CUDA route for the bundled FP16 graph on Windows and Linux, which uses the CUDA and cuDNN libraries you install, but release builds do not enable it; AIRK ships no vendor libraries. If scoring cannot run or misses its deadline, AIRK says why and falls back to ordinary order. Reranked results can vary with the query and the indexed content. [Scoring contract](docs/Workbench-v2/scoring-contract.md)
 
 ## Where to go next
 
