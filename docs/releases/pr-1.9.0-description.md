@@ -1,0 +1,136 @@
+# AIRK 1.9.0: Workbench v2
+
+Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
+
+> **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.220 candidate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.
+
+## Summary
+
+This branch delivers AIRK Workbench v2 and the release work around it. [Release notes](release-1.9.0.md)
+
+- **Workbench v2.** Four role flows (architect, developer, QA and writer) in the browser, VS Code and the terminal console. Agents run only on a user's Send, under the selected CLI's own signed-in profile. The exact post-redaction evidence is previewed before it leaves.
+- **Per-turn AIRK tools.** Each launched agent gets a private MCP connection limited to the turn's grant, bound to its process, revoked at the end of the turn and recorded in the trail.
+- **Agent CLIs and permission levels.** Full access, Auto and Ask before editing, mapped to Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Grok and Antigravity are offered in Full access only.
+- **Agent prompts and feedback.** Folder trust, permission, sign-in, usage and configuration prompts reach the user. AIRK relays only the user's choice and never answers for them.
+- **Six-tool MCP catalog.** `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`, over plain HTTP on loopback with no token.
+- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, CPU INT8 on every platform, verified by build-pinned fingerprints.
+- **Installation.** `airk` and `airksvc` replace `airkctl` with a clean break. Windows upgrades current-format installations in place. Uninstall can keep data, and installer or copy-only setup adopts it.
+- **Records.** Saved dispositions, case acceptance, saved queries and read plans. Record browsing across indexes and portable v3 multi-index transfer (TBD: landing of `prep/record-browse` and `prep/record-transfer`).
+- **Removals.** The legacy Arbiter and Focus stack, Answer, Gather Context, change history, hook-added context and the Qwen scorer.
+
+## Version and build identities
+
+| Item | Value |
+| --- | --- |
+| Version | TBD (1.9.0) |
+| Head commit | TBD |
+| Gate candidate | TBD (installed 1.8.220) |
+| Installer, portable archive and VSIX SHA-256 values | TBD |
+
+## Decisions included
+
+All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows that were later superseded remain as record.
+
+| Area | Decisions |
+| --- | --- |
+| Agent host, launch and sub-agents | 1, 2, 16, 17, 22 |
+| Evidence, preview and snapshots | 3, 5, 41, 56, 69 |
+| Permission levels and relays | 4 (superseded by 53), 24, 53, 54, 55 |
+| Recording, records and retention | 6, 7, 11, 26, 37, 43, 57, 58, 59, 60, 62, 63, 65 |
+| MCP catalog and hooks | 8, 9, 10, 64 |
+| Separate VS Code UI | 13 |
+| CLI parity, names and console | 18, 19, 31, 32, 34, 44 |
+| Local trust and HTTP | 20, 21, 25, 46, 70 |
+| Scoring | 12, 23, 36, 40, 42, 45, 52, 71, 74 (supersedes 48 and 49). Historical: 27–30, 33, 35, 47, 51 |
+| Search and management reads | 38, 61, 66, 67, 68 |
+| Store repair | 73 |
+| Legacy removal | 72 |
+| Packaging and installation | 75, 77 |
+| Turn-scoped AIRK tools | 78 |
+| Grok and Antigravity | 79, 80 |
+| Agent prompts and feedback | 81 |
+| Record browsing and multi-index transfer | 82 |
+| Process | 14, 15, 39, 50 |
+
+Decision 76 (GPU scoring held for a later candidate) is cited in the [Workbench known issues](../Workbench-v2/known-issues.md) but has no row in the decisions table. TBD: add the row or correct the reference before merge.
+
+## Validation performed
+
+The [Workbench ledger](../Workbench-v2/ledger.md) holds the exact commands, source identities, test counts, timings, disk observations and receipt paths. All runs below are local Windows x64 unless stated. They are not cross-platform qualification.
+
+### Release gate
+
+| Gate item | Result |
+| --- | --- |
+| Current fix work landed | TBD |
+| Sections 12 and 13: VSIX installation and the extension on the real installed service | TBD |
+| Section 15: keep-data uninstall and copy-only setup | TBD |
+| Sections 5 and 6: Admin web UI, Workbench web UI and console | TBD |
+| Section 6A: real agent turns with every signed-in agent CLI | TBD |
+| Remaining sections pass or are accepted known issues | TBD |
+
+### Recorded before the gate
+
+These receipts are scoped evidence. None of them is a gate pass.
+
+- **Installed 1.8.219, section 6A console** ([ledger](../Workbench-v2/ledger.md#6-december-2026--section-6a-installed-console-results)). Six confirmed turns. Claude and Codex each completed a payout turn and a read-only edit request, and Stop passed for both. Trail recording of AIRK tool calls, trail reload and rendering failed. Copilot, Grok and Antigravity were skipped as not verified signed in. 6A did not qualify. The fixes followed in decisions 78 and 81 and the [edit and Trail follow-up](../Workbench-v2/ledger.md#6-december-2026--section-6a-edit-and-trail-follow-up).
+- **Installed 1.8.219, browser suite** ([ledger](../Workbench-v2/ledger.md#6-december-2026--installed-admin-and-workbench-browser-suite)). 19 cases selected. Six passed in installed runs, and 5.1 matched on re-comparison. Admin Agents roster, Admin Stop outcome, read parity (5.10, 6.1) and Workbench default scope failed. The [journey diagnosis](../Workbench-v2/ledger.md#6-december-2026--browser-journey-diagnosis-before-18220) prepared fixes that still need installed validation on 1.8.220.
+- **Decision 78** ([turn-scoped MCP](../Workbench-v2/ledger.md#6-december-2026--decision-78-turn-scoped-mcp), [security review follow-up](../Workbench-v2/ledger.md#6-december-2026--decision-78-security-review-follow-up), [transport and recovery recheck](../Workbench-v2/ledger.md#6-december-2026--decision-78-transport-and-recovery-recheck)). Warnings-denied Clippy and scoped Nextest batches for service, console and adapters, store and Core records passed with guarded fixtures and no model calls. Copilot reviewed the security-sensitive paths. A disposable installed journey remains part of 6A.
+- **Decisions 79 and 80** ([qualification](../Workbench-v2/ledger.md#6-december-2026--decision-79-windows-agent-qualification), [Full-access adapters](../Workbench-v2/ledger.md#6-december-2026--decision-80-full-access-acp-adapters), [Antigravity completion and revocation](../Workbench-v2/ledger.md#6-december-2026--antigravity-tool-progress-and-prompt-acknowledgement)). Grok and Antigravity failed the restricted-mode checks, which led to decision 80. In the private Windows fixture, both started Full-access turns, made a cited read through the AIRK bridge, drained their process trees and reopened the Trail. A copied locator after teardown returned zero bytes.
+- **Decision 81** ([validation](../Workbench-v2/ledger.md#decision-81-validation), [rebase](../Workbench-v2/ledger.md#decision-81-rebase-and-validation), [landing regressions](../Workbench-v2/ledger.md#decision-81-landing-regressions), [permission decoding](../Workbench-v2/ledger.md#decision-81-permission-resolution-decoding), [Copilot trust steps](../Workbench-v2/ledger.md#copilot-folder-trust-steps)). Clippy, adapter, console, contract, service, Help and Edge batches passed. The rebase Nextest selected 115 and passed 114. The remaining case expected the old sign-in refusal and passed after correction.
+- **Decision 77** ([keep-data adoption](../Workbench-v2/ledger.md#6-december-2026--decision-77-keep-data-uninstall-and-adoption), [suite tooling](../Workbench-v2/ledger.md#6-december-2026--decision-77-installed-suite-tooling)). Clippy and 118 Nextest cases passed, including native setup-role journeys on disposable I4 roots. Installed section 15 is part of the gate.
+- **Installer and upgrade** ([schema-1 predecessor reset](../Workbench-v2/ledger.md#5-december-2026--windows-schema-1-predecessor-reset), [current-format upgrade](../Workbench-v2/ledger.md#5-december-2026--current-format-windows-upgrade)). The native fixture advanced 1.8.217 to 1.8.218 with the same catalog namespace, revision, index bytes and lexical results.
+- **Scorer packaging** ([GTE-S2 packaging and portable phase 1](../Workbench-v2/ledger.md#5-december-2026--gte-s2-packaging-and-portable-phase-1), [macOS CPU decision](../Workbench-v2/ledger.md#5-december-2026--core-ml-diagnostic-and-macos-cpu-decision)).
+- **Native suites** ([CLEAN-TESTS Windows validation](../Workbench-v2/ledger.md#5-december-2026--clean-tests-windows-validation), [1.8.215 native failure triage](../Workbench-v2/ledger.md#5-december-2026--18215-native-failure-triage), [four native scope-landing failures](../Workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)). The remaining failures have owners and are listed in the known issues.
+
+Not performed: macOS and Linux installed journeys, NVIDIA CUDA scoring qualification, Intel Mac qualification and macOS signing and notarization.
+
+## Known issues
+
+The release notes summarize them. The full lists with owners and receipts are:
+
+- [Workbench known issues](../Workbench-v2/known-issues.md), covering product limits and accepted Windows native test exceptions.
+- [Candidate known issues](../arbiter/knownissues.md), covering the 1.9 agent CLI limits, the two deferred trail redaction items and the native scope-landing failures.
+
+The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, GPU scoring held for a later candidate, unsigned macOS packages, the deferred trail redaction and URL-guidance items, and intermittent combined-read failures under load.
+
+## Reviewer guide
+
+### Where to look
+
+| Area | Start here |
+| --- | --- |
+| Workbench host, adapters and turn lifecycle | `crates/airkctl/src/workbench/` and its `CONTRACT.md` |
+| Turn-scoped MCP bridge and recording | `crates/airk-service/src/workbench_records/` and `crates/airk-mcp/` |
+| Trail and record formats | `crates/airk-core/src/workbench_records/` (trail, transfer and case witness contracts) |
+| Store, retention and transfer | `crates/airk-store/src/service/workbench_records/` |
+| Setup, upgrade and keep-data | `crates/airk-service/src/setup_role/CONTRACT.md` and the Inno wrapper |
+| Scorer | `crates/airk-inference/` and the [scoring contract](../Workbench-v2/scoring-contract.md) |
+| Loopback HTTP, token and browser planes | `crates/airk-https/` and the [local HTTP API](../local-http-api.md) |
+| Browser and editor UIs | `packages/admin/`, `packages/ui/`, `packages/vscode/` |
+| Generated contracts and Help | `packages/contracts-gen/`, `packages/ui/generated/` |
+
+### Security-sensitive areas
+
+- **Turn-scoped MCP (decision 78).** Process-leaf proof, grant and publication fencing, revocation at Stop and owner loss, and citation path checks under file- or subtree-scoped grants.
+- **Agent feedback relay (decision 81).** Diagnostic redaction, owner-bound permission choices (only `allow` and `deny` decode), and the display-only Copilot trust command quoting.
+- **Full-access acknowledgement (decisions 53–55 and 80).** Recorded owner acknowledgement, revocation and the refusal of unsupported modes.
+- **Loopback HTTP (decisions 20, 21 and 25).** Token file permissions, launch proof and cookie, Host, Origin, `Sec-Fetch-Site` and `X-AIRK-Request` checks, the peer check on `/mcp`, and titles-only record disclosure in the browser.
+- **Linux peer attestation (decision 46).** Fail-closed behavior without `SO_PEERPIDFD`.
+- **Keep-data adoption (decision 77).** Authentication of the kept removal, root identities and format before reuse, and the two-flag purge.
+- **Scorer verification (decisions 71 and 74).** Pinned lengths and SHA-256 values, and the GPU placement refusals.
+- **Record transfer (decision 82).** Omission disclosure, archive marker upgrade and rollback, and witness exclusion.
+
+### Running the integrated suite
+
+The [integrated suite](../testing/integrated-suite.md) runs against a real installation on the workstation, as the verified human account, with no paid model calls. The [gate runbook](../../scripts/integrated-suite/README.md) gives the command order for the 1.8.220 candidate, for example:
+
+```powershell
+./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 10 -UpgradeInstalled -Version 1.8.219 -UpgradeVersion 1.8.220 -InstallerPath $installer -InstallerSha256 $sha256
+./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 2,3,4 -Version 1.8.220 -Interactive
+pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $vsix -VsixSha256 $vsixSha256 ...
+./scripts/integrated-suite/Invoke-AgentTurnSuite.ps1 -Version 1.8.220 -Python $env:AIRK_TEST_UI_PYTHON -IncludeWeb
+./scripts/integrated-suite/Invoke-KeepDataSuite.ps1 @inputs
+```
+
+Receipts go under the ignored `temp/integrated-suite/` folder, and the summary goes in the ledger. For source-level checks, follow the [validation matrix](../../CONTRIBUTING.md#agent-validation-matrix) and run `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check`.
