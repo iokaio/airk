@@ -14,10 +14,10 @@
 //! blindly. A read refused `scoped_read_unavailable` (after the session's
 //! one Q4 re-select) marks the scope out of date for the user to reselect.
 //!
-//! Without a chosen scope, airk resolves exactly one covering index and the
-//! memberships that cover the window's folder. The window grants that exact
-//! selection at the returned revision. A choice the user applied or cleared
-//! stays in effect.
+//! Without a chosen scope, airk uses the most specific stored workspace
+//! default through Open admission. Otherwise it resolves one covering index
+//! and the memberships that cover the folder for a window grant. A choice the
+//! user applied or cleared stays in effect.
 import { createHash } from 'node:crypto';
 import type { SelectedScopeObservation, SessionOutcome, WindowSelection } from '../../generated/i2';
 import { catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, type CatalogObject } from '../../indexingCatalog';
@@ -60,7 +60,7 @@ export interface ScopeSession {
 export interface ScopeLibrary {
     createSet(name: string, index_ids: readonly string[]): Promise<Record<string, unknown>>;
     describe?(kind: DescriptionKind, id: string, text: string | undefined): Promise<Record<string, unknown>>;
-    resolveFolder?(folder: string): Promise<CoveringScope>;
+    resolveFolder?(folder: string): Promise<CoveringScope | WorkspaceRoute>;
 }
 /** (U105) What a description belongs to: an index (`--index`) or an index set (`--set`). */
 export type DescriptionKind = 'index' | 'set';
@@ -121,7 +121,15 @@ export function libraryCommands(session: LibraryInvoker): ScopeLibrary {
                     reply.error?.message ?? 'AIRK could not resolve the workspace search scope.',
                     catalogObject(reply.error?.native ?? {}));
             }
-            const body = catalogObject(JSON.parse(reply.stdout)), selection = catalogObject(body.selection);
+            const body = catalogObject(JSON.parse(reply.stdout));
+            if (typeof body.workspace === 'string' && body.workspace) {
+                const stored = catalogObject(body.default);
+                if (typeof stored.folder !== 'string' || !Number.isSafeInteger(stored.applied_unix_ms)) {
+                    throw new WindowScopeError('session_invalid_response', 'AIRK returned an invalid stored scope.');
+                }
+                return { workspace: body.workspace, workspaceDefault: JSON.stringify(stored) };
+            }
+            const selection = catalogObject(body.selection);
             const indexes = ids(selection.index_ids, 'idx_'), projects = ids(selection.project_ids, 'prj_');
             if (indexes.length !== 1 || !projects.length || typeof body.index_name !== 'string' || !body.index_name
                 || typeof body.index_root !== 'string' || !body.index_root) {
@@ -154,6 +162,7 @@ export interface SearchScopeChoices {
      * Absent or incomplete: the Indexing page leaves validation to the service. */
     indexSets?: Record<string, string[]>; indexSetsComplete?: boolean; indexSetsError?: string; membershipResponses?: CatalogObject[];
 }
+interface WorkspaceRoute { readonly workspace: string; readonly workspaceDefault: string }
 interface CoveringScope {
     readonly selection: WindowSelection;
     readonly index: { readonly id: string; readonly name: string; readonly root: string };
@@ -295,7 +304,8 @@ export class WindowScope {
     /** Public immutable epoch for retry validation; never the service's lease or nonce. */
     retryScope():unknown {
         const current=this.active&&!this.stale?this.current:undefined;
-        return current?{window_scope_selection:structuredClone(current.selection),scope_identity:current.scopeIdentity}:undefined;
+        return current ? {window_scope_selection:structuredClone(current.selection),scope_identity:current.scopeIdentity}
+            : this.route?.state === 'workspace' ? { workspace: this.route.workspace, default: this.route.workspaceDefault } : undefined;
     }
     /** The user's checked choice (not the members or sets the grant added). */
     searchScopeSelection(): { index_ids: string[]; project_ids: string[]; active: boolean } {
@@ -304,6 +314,32 @@ export class WindowScope {
     }
     /** How this window's index is read when no scope was chosen (U103); undefined until resolved. */
     readRoute(): ReadRouteView | undefined { return this.available() ? this.route : undefined; }
+    /** Display locations for indexes already named by an admitted open read. */
+    async openIndexRoots(indexes: unknown, revision: unknown): Promise<(CoveringScope['index'] & { collection: string })[]> {
+        return Promise.all(ids(indexes, 'idx_').map(async id => {
+            const index = await this.openCatalogDetail('index', id, revision), backing = catalogObject(index.backing);
+            if (index.tombstone !== false || typeof index.name !== 'string' || typeof backing.root !== 'string' || typeof backing.collection !== 'string') {
+                throw new WindowScopeError('scoped_read_unavailable', 'The index changed while loading source locations.');
+            }
+            return { id, name: index.name, root: backing.root, collection: backing.collection };
+        }));
+    }
+    async openSourceRoot(indexId: string, rootId: string, revision: unknown): Promise<CatalogObject> {
+        const source = await this.openCatalogDetail('source', catalogId(rootId, 'src_'), revision);
+        if (source.index_id !== indexId || source.enabled !== true) {
+            throw new WindowScopeError('scoped_read_unavailable', 'The source root changed while loading search results.');
+        }
+        return source;
+    }
+    private async openCatalogDetail(kind: 'index' | 'source', id: string, revision: unknown): Promise<CatalogObject> {
+        const expected = catalogRevision(revision);
+        const answer = await this.session.control({ catalog_detail: { entity: { kind, id }, expected_catalog_revision: expected } });
+        const detail = catalogObject(answer.detail), item = catalogObject(detail.item), value = catalogObject(item.value);
+        if (answer.status !== 'catalog_detail' || detail.revision !== expected || item.kind !== kind || value.id !== id) {
+            throw new WindowScopeError('scoped_read_unavailable', 'The catalog changed while loading source locations.');
+        }
+        return value;
+    }
     automaticIndex(): CoveringScope['index'] | undefined {
         return this.active && !this.stale ? this.current?.auto?.index : undefined;
     }
@@ -557,7 +593,7 @@ export class WindowScope {
         return list.map(id => { const row = rows?.find(item => item.id === id); return typeof row?.name === 'string' && row.name ? row.name : id; }).join(', ').slice(0, 512);
     }
 
-    /** Resolve a folder through the CLI's native covering-index rule. */
+    /** Resolve a folder through the CLI's stored default and covering-index rules. */
     ensureDefault(folder: string | undefined): Promise<void> {
         if (!this.available()) { return Promise.resolve(); }
         if (!folder) {
@@ -607,9 +643,21 @@ export class WindowScope {
         if (!this.route || this.route.state === 'failed') { this.setRoute({ state: 'checking' }); }
         try {
             if (!this.library?.resolveFolder) throw new WindowScopeError('window_scope_unavailable', 'AIRK cannot resolve this workspace folder.');
-            const { selection, index } = await this.library.resolveFolder(folder);
+            const resolved = await this.library.resolveFolder(folder);
             check();
             const current = this.current;
+            if ('workspace' in resolved) {
+                if (current && !current.auto) return;
+                if (current?.auto) {
+                    this.setRoute({ state: 'checking' });
+                    await this.clearSearchScope(false, check);
+                }
+                check();
+                this.setRoute({ state: 'workspace', ...resolved });
+                return;
+            }
+            const { selection, index } = resolved;
+            if (this.route?.state === 'workspace') this.setRoute({ state: 'checking' });
             if (current?.auto?.folder === folder && current.catalogRevision === selection.expected_catalog_revision
                 && current.selection.namespace === selection.namespace && sameSet(current.selection.index_ids, selection.index_ids)
                 && sameSet(current.selection.project_ids, selection.project_ids)) {

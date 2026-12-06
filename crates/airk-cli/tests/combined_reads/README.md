@@ -49,9 +49,10 @@ and a folder outside all covering memberships. A read from `api/feature`
 can reach siblings in the `api` membership. The companion ambiguity case
 checks complete structured identities for 20 covering indexes whose names
 exceed the error message budget. The default-root case verifies that a
-persisted agent default leaves implicit human reads under the covering
-window. It compares the single member and the covering sets with the native
-folder resolution used by the editor. Two fixture child processes exercise
+persisted workspace default wins over either a unique or ambiguous
+covering index. Without a stored default, it compares the covering member
+and sets with the native folder resolution used by the editor. It also
+checks the cited-source snapshot and rejects a changed hash and traversal. Two fixture child processes exercise
 the full command roster from an indexed folder and a folder outside the
 catalog. The `open` row sends an invalid bookmark to exercise launch
 admission without opening a desktop window. The case also deletes one

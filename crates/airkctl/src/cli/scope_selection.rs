@@ -8,7 +8,7 @@ use crate::{
     workbench::ReadScope,
 };
 use airk_core::{
-    agent_workspace::WorkspaceDefaults,
+    agent_workspace::{WorkspaceDefault, WorkspaceDefaults},
     catalog_management::{
         CatalogEntity, CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES,
     },
@@ -446,11 +446,65 @@ struct CoveringIndex {
     roots: Vec<(SourceRootId, String)>,
 }
 
-/// CLI evidence and standalone Workbench reads share the same covering grant.
+pub(super) enum ImplicitScope {
+    Window(CatalogScope),
+    Workspace {
+        control: PathBuf,
+        instance: Incarnation,
+        workspace: String,
+        default: WorkspaceDefault,
+    },
+}
+
+impl ImplicitScope {
+    pub(super) fn read(
+        self,
+        cx: &mut Context,
+        tool: &str,
+        mut arguments: Map<String, Value>,
+        projection: ReadProjection<'_>,
+    ) -> u8 {
+        match self {
+            Self::Window(scope) => catalog_read(cx, scope, tool, arguments, projection),
+            Self::Workspace {
+                control,
+                instance,
+                workspace,
+                ..
+            } => {
+                // Find has a canonical combined code-evidence projection even
+                // when the open default selects a single index.
+                if airk_core::tool_names::operation(tool) == "find_code" {
+                    arguments
+                        .entry("project_ids")
+                        .or_insert_with(|| Value::Array(vec![]));
+                    arguments
+                        .entry("member_availability")
+                        .or_insert(Value::String("report".into()));
+                }
+                super::call_resolved_at(
+                    cx,
+                    control,
+                    ToolSelection::Open {
+                        index_ids: vec![],
+                        index_set_ids: vec![],
+                        workspace: Some(workspace),
+                    },
+                    tool.into(),
+                    arguments,
+                    projection,
+                    Some(instance),
+                )
+            }
+        }
+    }
+}
+
+/// CLI evidence and standalone Workbench reads use stored defaults before folder inference.
 pub(super) fn implicit_catalog(
     cx: &mut Context,
     selection: &Selection,
-) -> Result<Option<CatalogScope>, u8> {
+) -> Result<Option<ImplicitScope>, u8> {
     if cx.io.window.is_some()
         || selection.catalog_project.is_some()
         || selection.explicit_registration()
@@ -461,15 +515,30 @@ pub(super) fn implicit_catalog(
     folder_scope(&control, selection).map_err(|error| fail(cx, &error))
 }
 
-fn folder_scope(control: &Path, selection: &Selection) -> Result<Option<CatalogScope>, ErrorLine> {
+fn folder_scope(control: &Path, selection: &Selection) -> Result<Option<ImplicitScope>, ErrorLine> {
     let Some(catalog) = catalog_clock(control)? else {
         return Ok(None);
     };
     let folder = canonical_folder(selection)?;
-    covering_scope(&catalog, selection, &folder).map(Some)
+    let defaults = catalog.workspace_defaults()?;
+    let plain = super::plain(folder.clone());
+    let matched = [folder.as_path(), plain.as_path()]
+        .into_iter()
+        .filter_map(Path::to_str)
+        .filter_map(|path| defaults.matching(path).map(|entry| (path, entry)))
+        .max_by_key(|(_, entry)| super::plain(PathBuf::from(&entry.folder)).as_os_str().len());
+    if let Some((workspace, default)) = matched {
+        return Ok(Some(ImplicitScope::Workspace {
+            control: control.to_owned(),
+            instance: catalog.instance,
+            workspace: workspace.to_owned(),
+            default: default.clone(),
+        }));
+    }
+    covering_scope(&catalog, selection, &folder).map(|scope| Some(ImplicitScope::Window(scope)))
 }
 
-/// Resolve the exact covering grant for an editor window without creating a grant or default.
+/// Resolve the default editor route without opening a grant or changing a stored default.
 pub(super) fn resolve_folder(cx: &mut Context, selection: &Selection) -> u8 {
     if selection.catalog_project.is_some() || selection.explicit_registration() {
         return usage(
@@ -483,7 +552,13 @@ pub(super) fn resolve_folder(cx: &mut Context, selection: &Selection) -> u8 {
     };
     match folder_scope(&control, selection).and_then(|scope| scope.ok_or_else(catalog_scope_error))
     {
-        Ok(scope) => {
+        Ok(ImplicitScope::Workspace {
+            workspace, default, ..
+        }) => json_line(
+            cx,
+            &serde_json::json!({"workspace": workspace, "default": default}),
+        ),
+        Ok(ImplicitScope::Window(scope)) => {
             let index = &scope.indexes[0];
             json_line(
                 cx,

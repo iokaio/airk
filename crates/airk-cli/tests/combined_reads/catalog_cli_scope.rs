@@ -237,12 +237,6 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     assert_scope_refusal(&fixture, &parent_private, &[0], "no project membership").await?;
     assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
 
-    // A stored agent default does not change the covering human read.
-    apply_default(&fixture, indexed, fixture.indexes[1]).await?;
-    assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
-    apply_default(&fixture, &parent_api, fixture.indexes[1]).await?;
-    assert_scoped_passages(&fixture, &parent_api, 0).await?;
-
     let (code, stdout, stderr) = airkctl_full(
         &fixture,
         &[
@@ -260,6 +254,35 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     let mut projects = [fixture.projects[0], fixture.projects[1]];
     projects.sort();
     assert_eq!(doc["selection"]["project_ids"], json!(projects));
+
+    // Index 1 covers neither of these folders. The Open default wins over
+    // both a unique covering index and otherwise ambiguous folder inference.
+    let parent = parent_api.parent().context("covering index root")?;
+    set_default(&fixture, parent, Some(fixture.indexes[0])).await?;
+    set_default(&fixture, &parent_api, Some(fixture.indexes[1])).await?;
+    assert_workspace_passages(&fixture, &feature, 1).await?;
+    set_default(&fixture, indexed, Some(fixture.indexes[1])).await?;
+    assert_workspace_passages(&fixture, indexed, 1).await?;
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "--root",
+            feature.to_str().context("feature path")?,
+            "--output=json",
+            "scope",
+            "resolve",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    let doc: Value = serde_json::from_str(&stdout)?;
+    assert_eq!(doc["default"]["index_ids"], json!([fixture.indexes[1]]));
+    assert!(doc.get("selection").is_none(), "{stdout}");
+    assert_snapshot(&fixture, &parent_api).await?;
+    set_default(&fixture, indexed, None).await?;
+    set_default(&fixture, &parent_api, None).await?;
+    set_default(&fixture, parent, None).await?;
+    assert_scoped_passages(&fixture, &parent_api, 0).await?;
 
     // Retiring the outer index leaves the inner folder with exactly one covering index
     // and the whole-source membership used by the record and index controls.
@@ -366,20 +389,19 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     Ok(())
 }
 
-async fn apply_default(fixture: &Fixture, workspace: &Path, index: IndexId) -> Result<()> {
-    let (code, _, stderr) = airkctl_full(
-        fixture,
-        &[
-            "--output=json",
-            "scope",
-            "default",
-            "--workspace",
-            workspace.to_str().context("workspace path")?,
-            "--index",
-            &index.to_string(),
-        ],
-    )
-    .await?;
+async fn set_default(fixture: &Fixture, workspace: &Path, index: Option<IndexId>) -> Result<()> {
+    let mut args = vec![
+        "--output=json",
+        "scope",
+        "default",
+        "--workspace",
+        workspace.to_str().context("workspace path")?,
+    ];
+    let index = index.map(|id| id.to_string());
+    if let Some(index) = &index {
+        args.extend(["--index", index]);
+    }
+    let (code, _, stderr) = airkctl_full(fixture, &args).await?;
     assert_eq!(code, 0, "{stderr}");
     Ok(())
 }
@@ -440,6 +462,136 @@ async fn assert_scoped_passages(fixture: &Fixture, folder: &Path, expected: usiz
             assert!(!stdout.contains("boundaryneedle 0 api-other"), "{stdout}");
         }
     }
+    Ok(())
+}
+
+async fn assert_workspace_passages(
+    fixture: &Fixture,
+    folder: &Path,
+    expected: usize,
+) -> Result<()> {
+    for command in PROBE_READS {
+        let args = [
+            &[
+                "--root",
+                folder.to_str().context("scope probe root")?,
+                "--output=json",
+            ][..],
+            command,
+        ]
+        .concat();
+        let (code, stdout, stderr) = airkctl_full(fixture, &args).await?;
+        assert_eq!(code, 0, "{command:?}: {stdout}\n{stderr}");
+        let reply: Value = serde_json::from_str(&stdout)?;
+        let body = if let Some(body) = reply.get("structuredContent") {
+            body.clone()
+        } else {
+            serde_json::from_str(
+                reply["content"][0]["text"]
+                    .as_str()
+                    .context("missing native body")?,
+            )?
+        };
+        assert_eq!(
+            body["read_scope"]["source"], "workspace_default",
+            "{stdout}"
+        );
+        assert_eq!(
+            body["read_scope"]["index_ids"],
+            json!([fixture.indexes[expected]]),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("boundaryneedle {expected} api")),
+            "{stdout}"
+        );
+        for index in [0, 1, 2] {
+            if index != expected {
+                assert!(
+                    !stdout.contains(&format!("boundaryneedle {index} ")),
+                    "{stdout}"
+                );
+            }
+        }
+    }
+    let (code, stdout, stderr) = airkctl_full(
+        fixture,
+        &[
+            "--root",
+            folder.to_str().context("Workbench probe root")?,
+            "--output=json",
+            "find",
+            "wb_probe",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let reply: Value = serde_json::from_str(&stdout)?;
+    let body = &reply["structuredContent"];
+    assert_eq!(body["schema"], "airk.combined-read/1", "{stdout}");
+    assert_eq!(body["selection"]["selection"]["owner"], "agent", "{stdout}");
+    assert_eq!(
+        body["selection"]["index_ids"],
+        json!([fixture.indexes[expected]]),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+async fn assert_snapshot(fixture: &Fixture, folder: &Path) -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let original = fs::read_to_string(folder.join("policy.md"))?;
+    let hash = format!("{:x}", Sha256::digest(original.as_bytes()));
+    let (code, stdout, stderr) = airkctl_full(
+        fixture,
+        &[
+            "--root",
+            folder.to_str().context("citation root")?,
+            "citation",
+            "snapshot",
+            "--known-hash",
+            &hash,
+            "--path=policy.md",
+            "--output",
+            "json",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout)?,
+        json!({"content": original})
+    );
+
+    let link = folder.join("snapshot-link.md");
+    fs::hard_link(folder.join("policy.md"), &link)?;
+    for (path, hash) in [
+        ("policy.md", "00".repeat(32)),
+        ("../api/policy.md", hash.clone()),
+        ("snapshot-link.md", hash),
+    ] {
+        let (code, stdout, stderr) = airkctl_full(
+            fixture,
+            &[
+                "--root",
+                folder.to_str().context("citation root")?,
+                "citation",
+                "snapshot",
+                "--known-hash",
+                &hash,
+                &format!("--path={path}"),
+                "--output",
+                "json",
+            ],
+        )
+        .await?;
+        assert_eq!(code, 1, "{stderr}");
+        assert!(stdout.is_empty(), "{stdout}");
+        let error: airkctl::contract::ErrorLine = serde_json::from_str(&stderr)?;
+        assert_eq!(error.code, "citation_snapshot_unavailable", "{stderr}");
+    }
+    fs::remove_file(link)?;
     Ok(())
 }
 

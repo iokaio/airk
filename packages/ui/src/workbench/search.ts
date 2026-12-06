@@ -95,6 +95,7 @@ export type SearchIndex = {
   collection: string;
   roots: ReadonlyMap<string, SourceFolder>;
   projects: ReadonlyMap<string, readonly SourceScope[]>;
+  open?: true;
 };
 export type SearchCitation = {
   key: string;
@@ -156,7 +157,8 @@ function authorizedPath(value: unknown, index: SearchIndex, candidate: unknown) 
   const rootId = string(origin.source_root_id), relative = relativePath(origin.source_relative_path);
   const root = index.roots.get(rootId), path = relativePath(candidate), projects = origin.project_ids;
   if (origin.index_id !== index.id || !id('src', rootId) || !root || !relative || !path
-      || !Array.isArray(projects) || !projects.length || new Set(projects).size !== projects.length) return undefined;
+      || !Array.isArray(projects) || (index.open ? projects.length !== 0 : !projects.length)
+      || new Set(projects).size !== projects.length) return undefined;
   const validPath = root.primary ? path === relative
     && ![...index.roots.values()].some(other => other.aliases.some(alias => path.startsWith('@' + alias + '/')))
     : root.aliases.some(alias => path === '@' + alias + '/' + relative);

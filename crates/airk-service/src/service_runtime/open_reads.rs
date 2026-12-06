@@ -370,6 +370,21 @@ async fn response_inner(
         };
     }
     let mut arguments = call.arguments;
+    // Human workspace reads may request a combined projection while leaving
+    // the index list to the stored-default admission.
+    if call.workspace.is_some()
+        && !named
+        && tools_call::human_search_client(call.client)
+        && arguments
+            .get("project_ids")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        && arguments.get("member_availability").and_then(Value::as_str) == Some("report")
+    {
+        arguments
+            .entry("index_ids")
+            .or_insert_with(|| json!(index_ids_text));
+    }
     if matches!(
         airk_core::tool_names::operation(&call.tool),
         "answer" | "search"

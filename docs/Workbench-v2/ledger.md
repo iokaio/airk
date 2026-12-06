@@ -4113,9 +4113,10 @@ a workspace path and saved-content check. The harness also sends the full
 Find arguments as JSON in 13.4 and checks the one-member window in 13.10.
 
 **1.8.220 release-note entry.** Default folder searches in the CLI and
-VS Code use the same covering index and combined result. Workbench resolves
-search selections from indexed folders and can open verified source
-citations from reopened review notes.
+VS Code use the same stored workspace default when one applies. Otherwise
+they use the covering index and combined window result. Workbench resolves
+search selections from indexed folders and opens verified saved citations
+in a read-only editor.
 
 Windows execution matched the effective account, default owner and active
 Explorer as `TYAI\tdotn`, SID
@@ -4163,3 +4164,60 @@ directory. The existing development targets retain their warm caches.
 
 Security review and an installed VSIX rerun on the next matching
 candidate remain pending.
+
+## 6 December 2026 scope parity security review corrections
+
+The most specific stored workspace default wins over folder inference for
+CLI, standalone Workbench, Explorer and VS Code Workbench evidence reads.
+The default uses native Open admission. A folder without a stored default
+uses the unique covering index and its covering memberships and returns
+the combined window body. Project-bound operations keep their existing
+scope requirements.
+
+The installed munarium workspace default names one index and no index sets.
+Its recorded write time is 12:25:09.420 UTC, during the fresh VS Code profile
+in integrated case 13.10. The retained case activated Explorer and searched.
+It issued no user choice or agent connection. The automatic Explorer scope
+grant triggers `WindowAgents.followScope`, which persists the default.
+Native `airk agents connect` writes agent entries. The persisted row carries
+no writer identity, so this evidence identifies the latest write and
+cannot establish who created any earlier row. The automatic writer is a
+separate issue. Installed operators and integrated fixtures may carry a
+default that changes which route they exercise. Case 13.10 needs a fixture
+without a stored default to prove the covering-index fallback.
+
+Opening a saved review citation now captures text through pinned no-follow
+native handles, checks the saved hash, and opens the captured bytes in a
+read-only VS Code document at the cited line. The native regression rejects
+a changed hash, traversal and a hard-linked file with matching bytes.
+
+Windows effective account, default owner and interactive Explorer were
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+No paid calls or installed-service writes ran. Validation receipts are
+under `temp/scope-parity/review-*.log`. The owned Windows Cargo target
+`temp/cargo-gte-decision76` used incremental compilation. C: had
+276,819,734,528 free bytes before the batch and 261,654,605,824 afterward,
+with the existing 45 GiB reservation above the 175 GiB floor. The private
+source scratch settled empty. The debug client SHA-256 was
+`91df1edf45603284d8dcf8153f8022ef8e3dd80838fbf94ae2ab0882d107650f`.
+
+- npm passed 1,142 tests with two opt-in native editor cases skipped in
+  25.30 s. Repository checks, all four contract drift checks, and Rust
+  formatting passed.
+- Warnings-denied Clippy passed in 11.34 s. The private client build took
+  12.99 s. The initial Nextest run confirmed Open admission and exposed an
+  assertion that inspected the CLI envelope instead of its structured
+  body. The corrected Nextest run `04db3c34-f438-46b1-96bd-149c4c8ee4f1`
+  passed all three scoped cases with 97 skipped in 81.42 s including build.
+
+```text
+npm test --prefix packages/vscode
+pwsh -NoProfile -File scripts/check-repo.ps1
+cargo fmt --all -- --check
+cargo clippy --locked --offline --timings --no-default-features -p airkctl -p airk-cli -p airk-service --features airkctl/test-i4-fixture,airk-cli/test-i4-fixture --lib --bins --test combined_reads -- -D warnings
+cargo build --no-default-features -p airkctl --bin airk --features test-support --locked --offline --timings
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli --features test-i4-fixture --test combined_reads -E 'test(combined_reads::catalog_cli_scope::)'
+```
+
+The independent Copilot recheck and the installed VSIX suite on a matching
+candidate are pending.

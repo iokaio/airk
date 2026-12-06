@@ -35,12 +35,14 @@ export class ToolCallError extends Error {
  * or session, so it takes precedence over every other form. */
 export interface ToolSelection {
     readonly open?: { readonly indexes: readonly string[]; readonly sets: readonly string[] };
+    readonly workspace?: string;
     readonly window?: boolean;
     readonly requireWindowScope?: WindowSelection;
     readonly project?: string;
 }
 export function selectionArguments(selection: ToolSelection): string[] {
     if (selection.open) { return [...selection.open.indexes.flatMap(name => ['--index', name]), ...selection.open.sets.flatMap(name => ['--set', name])]; }
+    if (selection.workspace) { return ['--workspace', selection.workspace]; }
     if (selection.window) {
         return selection.requireWindowScope ? ['--require-window-scope', JSON.stringify(selection.requireWindowScope)] : [];
     }
@@ -57,6 +59,7 @@ export function evidenceSelection(spec: LaunchSpec, client: 'airk-explorer' | 'a
     if (route && ['checking', 'failed', 'not_readable'].includes(route.state)) {
         throw new ToolCallError('unavailable', route.message ?? 'The requested index scope is being checked or could not be resolved.');
     }
+    if (route?.state === 'workspace' && route.workspace) { return { workspace: route.workspace }; }
     if (spec.windowScope || windowActive) { return { window: true }; }
     return spec.service?.project ? { project: spec.service.project } : {};
 }

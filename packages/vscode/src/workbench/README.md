@@ -2,7 +2,7 @@
 
 The editor panel ships the shared Workbench shell inside the VSIX and reads evidence through the window’s `airk session` I2 helper. The project tree requests watch state on each scoped index page. Each index shows the observed state alongside its canonical root badge. Expanding an index reads discovery readiness for that member. When the grant permits only part of an index, the tree shows readiness as unavailable. Search coverage belongs to its issuing window and catalog revision. The exact index and registration follow a Management link, and the Jobs view reads the scoped project log.
 
-Search uses one combined `airk_find_code` request under the active window scope. The default is the native covering index and its memberships for the workspace folder. A chosen scope can include more indexes. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
+Search uses one combined `airk_find_code` request. A chosen window scope can include more indexes. For default reads, the native resolver chooses the most specific stored workspace default through Open admission, or the covering index and memberships when no default applies. Missing workspace child folders, member coverage, local context and local brief pins are panel state. Opening a result reuses VS Code's editor so a dirty buffer is not replaced. Search, capability listing, and Preview never start an agent CLI. Help opens the bundled guide before a project is selected.
 
 The Evidence form runs the native read families through the same verified
 window session. Choose an originating index for source-bound operations.
@@ -13,7 +13,9 @@ and optional native revision or hash selectors. Search, Evidence and
 source-open exports use the existing native retained-result projector.
 Complete source-open exports preserve the exact native request, hash,
 publication, location and verification receipt. The editor displays
-dirty-buffer state separately.
+dirty-buffer state separately. Opening a saved review citation displays the
+bytes verified by the native snapshot command in a read-only editor at the
+cited line.
 
 Composer evidence edits are presentation drafts. First Preview lazily opens one private framed `airk workbench owner-stdio` owner for that panel. Preparation sends only generated I2 owner requests and retains the exact native `TurnRequest`, receipt, admission binding, and selected-scope observation; TypeScript never builds or serializes attachment packet bytes. Explicit Send claims that one preview once, rechecks the current native scope and draft binding, and asks the owner to launch the selected agent. Stop and panel close remain owner operations, and panel disposal closes the owner.
 

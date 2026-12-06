@@ -444,7 +444,8 @@ export class ExplorerController implements vscode.Disposable {
         // A lost lease is still being reconciled. A different effective scope,
         // including an explicit Clear, invalidates the retained evidence below.
         const suspended = !!this.scopeIdentity && (summary?.route?.state === 'checking' || this.host.serviceRecovering?.() === true);
-        const identity = suspended ? this.scopeIdentity : JSON.stringify(windowSearchScope(summary));
+        const identity = suspended ? this.scopeIdentity : JSON.stringify(windowSearchScope(summary) ??
+            (summary?.route?.state === 'workspace' ? summary.route : undefined));
         let retainedSearch: SearchSessionView | undefined;
         if (identity !== this.scopeIdentity || suspended && !this.scopeSuspended) {
             this.scopeIdentity = identity;
@@ -484,7 +485,8 @@ export class ExplorerController implements vscode.Disposable {
     }
 
     private searchReadScope(project: string, scope = windowSearchScope(this.host.windowScope?.searchScopeSummary())): string {
-        return JSON.stringify(scope ?? { project, index: this.host.readRoute?.()?.indexId });
+        const route = this.host.readRoute?.();
+        return JSON.stringify(scope ?? (route?.state === 'workspace' ? route : { project, index: route?.indexId }));
     }
 
     private ownedSearch(scope?: string): CompletedSearch | undefined {
@@ -1062,7 +1064,7 @@ export class ExplorerController implements vscode.Disposable {
                 const args = searchArgs(typed);
                 const window = this.host.windowScope;
                 const scope = windowSearchScope(window?.searchScopeSummary());
-                if (window?.available() && !scope) {
+                if (window?.available() && !scope && this.host.readRoute?.()?.state !== 'workspace') {
                     throw new EvidenceFailure(explorerError('SCOPE_NOT_GRANTED', 'Choose a live WindowScope search selection.'));
                 }
                 if (scope) {

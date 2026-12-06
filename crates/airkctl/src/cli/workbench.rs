@@ -20,7 +20,7 @@ use airk_core::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::borrow::Cow;
+use std::{borrow::Cow, io::Read, path::Path};
 
 mod chat;
 mod export;
@@ -426,9 +426,26 @@ fn citation(
     selection: Selection,
     action: crate::workbench::CitationCommand,
 ) -> u8 {
-    use crate::workbench::CitationCommand::{Open, Verify};
+    use crate::workbench::CitationCommand::{Open, Snapshot, Verify};
     use serde_json::json;
     let (source, tool, mut args) = match action {
+        Snapshot { path, known_hash } => {
+            if !selection.root_explicit {
+                return usage(cx, "citation snapshot requires an explicit source --root");
+            }
+            return match citation_snapshot(&selection.root, &path, known_hash) {
+                Ok(content) => json_line(cx, &json!({"content": content})),
+                Err(error) => fail(
+                    cx,
+                    &ErrorLine::new(
+                        ExitClass::Refused,
+                        "citation_snapshot_unavailable",
+                        false,
+                        &error.to_string(),
+                    ),
+                ),
+            };
+        }
         Open {
             source,
             start_line,
@@ -485,6 +502,40 @@ fn citation(
             hash: source.known_hash,
         },
     )
+}
+
+fn citation_snapshot(
+    root: &Path,
+    relative: &str,
+    expected: airk_core::identity::Sha256Digest,
+) -> anyhow::Result<String> {
+    use anyhow::{Context, ensure};
+    use sha2::{Digest, Sha256};
+    const MAX_BYTES: u64 = 1024 * 1024;
+    airk_core::index_catalog::relative_path(relative, false)?;
+    ensure!(
+        !relative.chars().any(char::is_control),
+        "invalid source locator"
+    );
+    let relative = Path::new(relative);
+    let parent = relative.parent().context("missing source parent")?;
+    let name = relative.file_name().context("missing source file")?;
+    let directory = airk_process::directory::OpenedDirectory::open(&root.join(parent))
+        .context("could not pin the cited source directories")?;
+    let file = directory
+        .open_regular_file(name)
+        .context("could not pin the cited source file")?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        (bytes.len() as u64) <= MAX_BYTES,
+        "cited source exceeds the snapshot limit"
+    );
+    ensure!(
+        airk_core::identity::Sha256Digest::from_bytes(Sha256::digest(&bytes).into()) == expected,
+        "saved source differs from the recorded citation"
+    );
+    String::from_utf8(bytes).context("cited source is not UTF-8 text")
 }
 
 pub(super) fn citation_response(
@@ -743,11 +794,7 @@ pub(super) fn scoped_read(
     let require_root = tool == "airk_help" && selection.root_explicit;
     if no_open_selectors && !require_root {
         match super::scope_selection::implicit_catalog(cx, &selection) {
-            Ok(Some(scope)) => {
-                return super::scope_selection::catalog_read(
-                    cx, scope, tool, arguments, projection,
-                );
-            }
+            Ok(Some(scope)) => return scope.read(cx, tool, arguments, projection),
             Ok(None) => {}
             Err(code) => return code,
         }

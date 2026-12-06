@@ -272,8 +272,10 @@ export interface SearchScopeSummary {
  * the index is in no index set, so reads need "Make readable" in AIRK Admin; `cleared`: the user
  * cleared the scope; `failed`: the catalog could not be read (code kept). */
 export interface ReadRouteView {
-    readonly state: 'checking' | 'scope' | 'binding' | 'not_readable' | 'cleared' | 'failed';
+    readonly state: 'checking' | 'scope' | 'workspace' | 'binding' | 'not_readable' | 'cleared' | 'failed';
     readonly automatic?: boolean;
+    readonly workspace?: string;
+    readonly workspaceDefault?: string;
     readonly indexId?: string;
     readonly indexName?: string;
     readonly code?: string;

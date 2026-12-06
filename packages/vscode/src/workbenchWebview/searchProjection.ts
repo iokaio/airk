@@ -11,8 +11,9 @@ import type { SearchLocation, SearchState } from '../workbench/contracts';
 function indexedSources(input: PassageIndex): SearchIndex {
     const roots = new Map<string,SourceFolder>(), projects = new Map<string,SourceScope[]>();
     for (const row of input.sources) {
-        const project = string(row.project_id), root = string(row.source_root_id), path = absoluteRoot(row.original_root);
-        if (row.index_id !== input.id || !path || !/^prj_[0-9a-f]{32}$/.test(project)
+        const project = string(row.project_id), root = string(input.open ? row.id : row.source_root_id);
+        const path = absoluteRoot(input.open ? row.canonical_path : row.original_root);
+        if (row.index_id !== input.id || !path || (!input.open && !/^prj_[0-9a-f]{32}$/.test(project))
                 || !/^src_[0-9a-f]{32}$/.test(root) || !Array.isArray(row.aliases)
                 || !row.aliases.every(alias=>typeof alias === 'string' && /^[a-z0-9_-]{1,32}$/.test(alias))) {
             throw Error('The scoped catalog returned an invalid source.');
@@ -21,6 +22,7 @@ function indexedSources(input: PassageIndex): SearchIndex {
         const prior = roots.get(root);
         if (prior && JSON.stringify(prior)!==JSON.stringify(folder)) throw Error('The catalog returned two paths for the same source root.');
         roots.set(root,folder);
+        if (input.open) continue;
         const scope = projects.get(project) ?? [];
         for (const atom of array(row.scope).map(fields)) {
             const path = atom.path === '' && atom.kind === 'subtree' ? '' : relativePath(atom.path);
@@ -31,7 +33,7 @@ function indexedSources(input: PassageIndex): SearchIndex {
         }
         projects.set(project,scope);
     }
-    return {id:input.id,name:input.name,collection:input.collection,roots,projects};
+    return {id:input.id,name:input.name,collection:input.collection,roots,projects,open:input.open};
 }
 
 export async function projectEditorPassages(payload: Record<string,unknown>, indexes: readonly PassageIndex[], query: string,

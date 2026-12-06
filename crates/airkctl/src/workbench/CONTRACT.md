@@ -21,6 +21,14 @@ configuration revision and profile digest. The client has no model loader
 or cache access and reports native refusals. I2 refuses this command group
 and raw scoring control requests. [Scoring contract](../../../../docs/Workbench-v2/scoring-contract.md)
 
+## Opening a saved citation
+
+`airk --root <source-root> citation snapshot --known-hash <sha256> --path=<path>`
+opens the source-relative path through pinned, no-follow directory and file
+handles. It reads up to 1 MiB of UTF-8 text and returns a JSON `content`
+field only if the bytes match the recorded citation hash. The editor opens
+those verified bytes in a read-only document at the cited line.
+
 ## Identity and send
 
 | Identity | Scope and use |

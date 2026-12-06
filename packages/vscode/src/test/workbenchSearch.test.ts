@@ -208,6 +208,82 @@ test('Workbench 2 commands open the editor panel and carry the selected query th
     owned.dispose();
 });
 
+test('Workbench selection search reads the stored workspace scope without an active window grant', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const workspace = path.resolve('/workspace');
+    const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
+    const scope = { workspace, workspaceDefault: 'stored' };
+    Object.assign(f.host.windowScope, {
+        readRoute: () => ({ state: 'workspace', ...scope }),
+        retryScope: () => scope,
+        searchScopeSummary: () => ({ active: false }),
+        openIndexRoots: async (ids: string[], revision: number) => {
+            assert.deepEqual(ids, indexIds);
+            assert.equal(revision, 1);
+            return roots;
+        },
+    });
+    f.session.invoke = async argv => {
+        f.invocations.push([...argv]);
+        const payload = combinedPayload();
+        payload.selection = openScope;
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        const [command] = f.invocations;
+        assert.deepEqual(command.slice(0, 4), ['tools', 'call', 'airk_find_code', '--args']);
+        assert.deepEqual(command.slice(5), ['--workspace', workspace, '--output', 'json']);
+        assert.deepEqual(JSON.parse(command[4]), { query: 'settlement date', limit: 32, max_bytes: 65536, detail: true,
+            project_ids: [], member_availability: 'report', response_mode: 'full' });
+        assert.equal(panel.snapshot().error, undefined);
+        assert.equal(panel.snapshot().results.length, 2);
+    } finally { panel.dispose(); }
+});
+
+test('opening a saved review citation shows the native snapshot bytes and never opens the file URI', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const root = roots[0].root, rootId = 'src_' + '03'.repeat(16), hash = 'ab'.repeat(32);
+    const locator = { index_id: indexIds[0], source_root_id: rootId, source_relative_path: 'src/probe.rs',
+        content_sha256: hash, lines: { first: 2, last: 2 } };
+    let provide: ((uri: { toString(): string }) => string | undefined) | undefined;
+    const originalPath = path.join(root, 'src', 'probe.rs');
+    const original = 'saved bytes\nsecond line\n';
+    const doc = { content: original };
+    const calls: string[][] = [];
+    let captured: object = { content: original };
+    const session = { json: async (argv: string[]) => { calls.push(argv); return captured; } };
+    const makeUri = (fsPath: string, scheme: string, query = '') => ({ fsPath, scheme, toString: () => scheme + ':' + fsPath + '?' + query });
+    Object.assign(f.stub.Uri, { file: (fsPath: string) => ({
+        ...makeUri(fsPath, 'file'),
+        with: (parts: { scheme: string; query: string }) => makeUri(fsPath, parts.scheme, parts.query),
+    }) });
+    Object.assign(f.stub.workspace, {
+        registerTextDocumentContentProvider: (_scheme: string, provider: { provideTextDocumentContent: typeof provide }) => {
+            provide = provider.provideTextDocumentContent;
+            return new Disposable();
+        },
+        openTextDocument: async (uri: ReturnType<typeof makeUri>) => {
+            assert.equal(uri.fsPath, originalPath);
+            assert.equal(uri.scheme, 'airk-citation-snapshot');
+            assert.equal(provide?.(uri), original);
+            return doc;
+        },
+    });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session, output: { appendLine() {} } });
+    panel.tree.reviewProjects = () => [{ id: originProject, members: [{ id: indexIds[0], roots: [{ id: rootId, path: root }] }] }];
+    try {
+        await panel.openReviewSource(locator, originProject, () => true);
+        assert.deepEqual(calls, [['--root', root, 'citation', 'snapshot', '--known-hash', hash, '--path=src/probe.rs']]);
+        assert.equal(f.posted[0].opened, doc);
+        assert.equal(f.posted[0].options.selection.start, 1);
+        captured = {};
+        await assert.rejects(panel.openReviewSource(locator, originProject, () => true), /could not be verified/);
+        assert.equal(f.posted.length, 1);
+    } finally { panel.dispose(); }
+});
+
 test('editor search discloses unverified and unpublished members and excludes their retained locations', () => {
     const { projectSearch } = require('../workbench/model') as typeof import('../workbench/model');
     for (const [state,reason] of [['unobserved','could not verify'],['unpublished','unpublished']]) {

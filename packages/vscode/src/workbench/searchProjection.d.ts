@@ -14,6 +14,7 @@ import type { IndexedRoot, SearchState } from './contracts';
 export interface PassageIndex extends IndexedRoot {
     readonly collection: string;
     readonly sources: readonly Record<string, unknown>[];
+    readonly open?: true;
 }
 export type ReadOutline = (index:string, projects:readonly string[], path:string, revision:string) => Promise<Record<string,unknown>>;
 export function projectEditorPassages(payload: Record<string, unknown>, indexes: readonly PassageIndex[],

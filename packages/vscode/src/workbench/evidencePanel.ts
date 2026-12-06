@@ -90,7 +90,7 @@ export async function readEditorEvidence(
     timeoutMs = 90000,
 ): Promise<VerifiedRead> {
     const { index_ids: admitted } = scope;
-    const indexIds = Array.isArray(admitted) ? selectedEvidenceIndexes(input, admitted) : undefined;
+    const indexIds = Array.isArray(admitted) ? selectedEvidenceIndexes(input, admitted) : input.arguments.index_ids;
     const { index_ids: _selected, ...native } = input.arguments;
     const args = input.tool === 'airk_query_scope' ? native : { ...native, ...scope, index_ids: indexIds };
     const request = { name: input.tool, arguments: input.tool === 'airk_query_scope' ? args : { ...args, response_mode: 'full' } };

@@ -136,24 +136,31 @@ Restart keeps its existing intentional lifecycle owner. Root selected-index
 by nonstarting observations; online helpers never replace its ownership or
 explicit runtime-directory rules.
 
-Implicit CLI, standalone Workbench and editor evidence reads count the live
-indexes with an enabled source root containing the canonical folder. For a
-unique index, the folder selects that index and the memberships whose scope
-covers the folder. The revision-fenced window reads the configured scope of
-those memberships. A read from `api/feature` under an `api` subtree membership
-can return other files under `api`. Implicit CLI evidence reads that used a
-single-collection body now return the canonical combined window body, with
-the selected index as its only member. An explicit `--workspace` still
-selects the service-stored default through the native open-read contract.
+Implicit CLI, standalone Workbench and editor evidence reads first check the
+most specific stored workspace default that covers the canonical folder.
+A matching stored default uses the native Open admission, as an explicit
+`--workspace` does. Open admission may select indexes outside the folder
+and applies even when several indexes cover the folder.
 
-`airk --root <folder> scope resolve --output json` serves the covering
-selection to an editor session. It returns `selection` (the native window
-selection at the observed catalog revision), `index_name` and `index_root`.
-The editor submits that exact selection through its existing `scope_select`
-frame. Resolution writes no default and grants no lease. The combined Session Map retains the original member map document and records its exact publication in the vector.
+Without a stored default the read counts live indexes with an enabled
+source root containing the canonical folder. For a unique index, the folder
+selects that index and the memberships whose scope covers the folder. The
+revision-fenced window reads the configured scope of those memberships. A
+read from `api/feature` under an `api` subtree membership can return other
+files under `api`. The inferred read returns the canonical combined window
+body, with the selected index as its only member.
 
-Zero or several covering indexes, or a unique index without a covering
-membership, returns `scoped_read_unavailable`. For ambiguity, the CLI error
+`airk --root <folder> scope resolve --output json` serves the default route
+to the editor session. A stored default returns `workspace` and `default`.
+The editor passes `workspace` to the native Open admission. An inferred
+route returns `selection` at the observed catalog revision, `index_name`
+and `index_root`. The editor submits that selection through its existing
+`scope_select` frame. Resolution writes no default and grants no lease.
+The combined Session Map retains the original member map document and
+records its exact publication in the vector.
+
+With no stored default, zero or several covering indexes or a unique index
+without a covering membership returns `scoped_read_unavailable`. For ambiguity, the CLI error
 line's `native.covering_indexes` diagnostic holds every covering index in
 catalog order as an object with `id` and `name`. If the names and IDs exceed
 the message budget, the message points to `--output json` for the complete list.

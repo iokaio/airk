@@ -278,7 +278,7 @@ test('applying an index set alone grants its members but checks only the set; in
 
 // U103: the window's own index without a chosen scope.
 const workspace = '/src/w';
-function autoSession(options: { sets: boolean; revision?: () => number; listed?: boolean }) {
+function autoSession(options: { sets: boolean; revision?: () => number; listed?: boolean; workspaceDefault?: () => object | undefined }) {
     const controls: any[] = [], selects: any[] = [], releases: number[] = [];
     const indexRow = { kind: 'index', value: { id: idx(4), name: 'Workspace index', tombstone: false, definition_revision: 1, source_revision: 1,
         backing: { binding: workspace, root: '/src/w', data_root: '/data/w', collection: 'w' } } };
@@ -301,6 +301,8 @@ function autoSession(options: { sets: boolean; revision?: () => number; listed?:
     const resolutions: string[][] = [];
     const library = libraryCommands({ invoke: async argv => {
         resolutions.push([...argv]);
+        const stored = options.workspaceDefault?.();
+        if (stored) return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ workspace, default: stored }) };
         const reason = options.listed === false ? { covering_indexes: [] } : { uncovered_index: { id: idx(4), name: 'Workspace index' } };
         if (!options.sets || options.listed === false) return { exitCode: 1, class: 'refused', stdout: '', stderr: '', error: {
             airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', retryable: false,
@@ -330,6 +332,24 @@ test('without a chosen scope the workspace index is granted once through the ind
     revision = 8;
     await scope.ensureDefault(workspace);
     assert.deepEqual(s.selects.at(-1), { namespace, expected_catalog_revision: 8, index_ids: [idx(4)], project_ids: [prj(5)] });
+});
+
+test('the native workspace default releases an inferred grant and routes reads through Open', async () => {
+    const stored = { folder: '/src', index_ids: [idx(1)], index_set_ids: [], applied_unix_ms: 120 };
+    let workspaceDefault: object | undefined;
+    const s = autoSession({ sets: true, workspaceDefault: () => workspaceDefault });
+    const scope = new WindowScope(s.fake, ready, memento(), base, undefined, s.library);
+    const changes: unknown[] = [];
+    scope.onDidChangeAgentScope(change => changes.push(change));
+    await scope.ensureDefault(workspace);
+    workspaceDefault = stored;
+    await scope.ensureDefault(workspace);
+    assert.equal(s.selects.length, 1, 'the stored default does not grant a second window scope');
+    assert.equal(s.releases.length, 1);
+    assert.equal(changes.length, 1, 'observing a stored default never writes another default');
+    assert.equal(scope.active, false);
+    assert.deepEqual(scope.readRoute(), { state: 'workspace', workspace, workspaceDefault: JSON.stringify(stored) });
+    assert.deepEqual(scope.retryScope(), { workspace, default: JSON.stringify(stored) });
 });
 
 test('the automatic scope never replaces a scope the user applied or cleared, also in a later window', async () => {

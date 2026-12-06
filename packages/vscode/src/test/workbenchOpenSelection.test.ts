@@ -50,6 +50,22 @@ test('an explicit selection sends --index/--set through the session invoke; the 
     assert.equal(requestFrameValid(body), true);
 });
 
+test('stored workspace defaults send the same Open selector from Explorer and Workbench', async () => {
+    const sent: string[][] = [];
+    const fake = { closed: false, invoke: async (argv: string[]) => { sent.push(argv); return success({}); } };
+    const project: LaunchSpec = { command: base.command, root: base.root, dataDir: '/data', collection: 'app', name: 'app',
+        service: { installDir: base.installDir, project: 'ab'.repeat(32) } };
+    const route = { state: 'workspace', workspace: '/src/app', workspaceDefault: 'stored' } as const;
+    for (const client of ['airk-explorer', 'airk-workbench'] as const) {
+        const tools = new AirkctlToolSession(fake as never, () => evidenceSelection(project, client, false, route));
+        await tools.request('tools/call', { name: 'search', arguments: { query: 'retry' } }, 60000);
+    }
+    const expected = ['tools', 'call', 'search', '--args', '{"query":"retry"}', '--workspace', '/src/app', '--output', 'json'];
+    assert.deepEqual(sent, [expected, expected]);
+    const named = openSelectionSpec(base, { indexes: [idx(1)], sets: [] }, 'Selected');
+    assert.deepEqual(selectionArguments(evidenceSelection(named, 'airk-workbench', false, route)), ['--index', idx(1)]);
+});
+
 test('explicit selections are validated before they are sent', () => {
     assert.deepEqual(validateOpenSelection({ indexes: [' Docs '], sets: [] }), { indexes: ['Docs'], sets: [] });
     assert.deepEqual(openSelectionLines('Docs\r\n\n  ' + prj(1) + '  \n'), ['Docs', prj(1)]);

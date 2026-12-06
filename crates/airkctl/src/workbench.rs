@@ -221,6 +221,14 @@ pub(crate) enum ExportFormat {
 
 #[derive(Subcommand)]
 pub(crate) enum CitationCommand {
+    /// Capture a local cited file through pinned directories and verify its saved hash.
+    Snapshot {
+        /// Source-relative indexed path under --root.
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        known_hash: airk_core::identity::Sha256Digest,
+    },
     /// Open retained lines at the cited pathname and publication, with saved-source verification.
     Open {
         #[command(flatten)]
