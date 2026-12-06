@@ -325,6 +325,7 @@ COPY fixtures/split/i1/workbench_recording_proposal.json ./fixtures/split/i1/wor
 COPY fixtures/split/i2/workbench_lifecycle/agent_permissions.json ./fixtures/split/i2/workbench_lifecycle/agent_permissions.json
 COPY fixtures/split/i2/workbench_lifecycle/cases.json ./fixtures/split/i2/workbench_lifecycle/cases.json
 COPY fixtures/split/i2/workbench_lifecycle/child-supervision-wire.json ./fixtures/split/i2/workbench_lifecycle/child-supervision-wire.json
+COPY fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json ./fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json
 COPY fixtures/split/i2/workbench_lifecycle/native-admission-claim.json ./fixtures/split/i2/workbench_lifecycle/native-admission-claim.json
 COPY fixtures/split/i3/browser_access_cases.json ./fixtures/split/i3/browser_access_cases.json
 COPY fixtures/split/i3/browser_feedback_cases.json ./fixtures/split/i3/browser_feedback_cases.json
@@ -366,6 +367,7 @@ COPY fixtures/workbench-v2/workspace/qa-exports/runs/qa-18.md ./fixtures/workben
 COPY fixtures/workbench-v2/workspace/qa-exports/runs/receipt-cited-earlier-output.md ./fixtures/workbench-v2/workspace/qa-exports/runs/receipt-cited-earlier-output.md
 COPY fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md ./fixtures/workbench-v2/workspace/qa-exports/runs/retest-exit-zero.md
 COPY packages/admin/src/AgentProfiles.tsx ./packages/admin/src/AgentProfiles.tsx
+COPY packages/admin/src/AgentRecovery.tsx ./packages/admin/src/AgentRecovery.tsx
 COPY packages/admin/src/AgentTrailSessions.tsx ./packages/admin/src/AgentTrailSessions.tsx
 COPY packages/admin/src/BrowserComposer.tsx ./packages/admin/src/BrowserComposer.tsx
 COPY packages/admin/src/BrowserFeedback.tsx ./packages/admin/src/BrowserFeedback.tsx
