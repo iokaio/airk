@@ -153,6 +153,29 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
             ],
         ),
         (
+            "workbench-run-activity",
+            vec![
+                "turn credential or verified recording service generation is gone",
+                "a copied locator fails at transport",
+                "returns no data and leaves no trail row",
+            ],
+        ),
+        (
+            "workbench-terminal-chat",
+            vec![
+                "copied AIRK locator from an ended turn or recording service generation",
+                "fails at transport and returns no data",
+                "leaves no trail row",
+            ],
+        ),
+        (
+            "workbench-mcp",
+            vec![
+                "copied locator fails at transport once the turn credential or recording service generation is gone",
+                "returns no data and leaves no trail row",
+            ],
+        ),
+        (
             "workbench-local-scoring",
             vec![
                 "works offline with no download",
