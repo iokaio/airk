@@ -74,27 +74,54 @@ Run every command from inside `D:\code\github\munarium`. Run them again with `--
 | 4.7 | Combined reads: create a second small index (`airk-smoke` under `%TEMP%`) and search across both with an index set. | Per-member results, coverage and publication vector for each index. |
 | 4.8 | Read the same items through the CLI, Admin's HTTP API (I3) and the MCP `tools call` route. | Equivalent full results. Only documented transport fields differ. |
 
-## 5. Admin in Edge
+## 5. Admin web UI (automated)
 
-Drive Admin through `airk open`, and capture a screenshot of each page.
+User decision, 6 December 2026: sections 5 and 6 are automated, and they are 1.9.0 gate requirements.
+
+**How the browser suite runs.**
+
+- **Browser.** A runner, `scripts/integrated-suite/Invoke-BrowserSuite.ps1`, drives a private Microsoft Edge instance with Playwright over CDP. That instance has its own `--user-data-dir` under `temp/integrated-suite/` and a loopback-only debugging port. The user's own Edge profile is never used, and the debugging port is never opened on it.
+- **Sign-in.**
+  - `airk open` launches the default browser, so the suite instead obtains a one-time Admin or Workbench sign-in URL from a test-only `airk` output and opens it in the private instance.
+  - That output exists only in builds compiled with the existing test gating, and needs Copilot security review.
+  - The shipping CLI keeps no such option.
+  - If the existing sign-in design already supports binding a session to a chosen browser, the suite uses that instead.
+- **Evidence.**
+  - Every page check records a screenshot, the page's visible text, the browser console log and failed network requests.
+  - Any uncaught console error or failed same-origin request fails the case.
+  - Values are compared with `airk … --output json` taken in the same service lifetime, normalized with `scripts/integrated-suite/compare-reads.py`.
+- **Viewports.** Each page is checked at 1440 × 900 and at 390 × 844 (phone width). No horizontal page scroll is allowed, and no control may be clipped.
+- **Themes.** Light and dark themes both render with readable text, with a contrast check on the main text.
+- **Restrictions.** No paid model calls and no agent turns. Mutations are limited to the reversible ones listed below.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 5.1 | Overview, Service, Storage, Logs, Recovery. | Values match `airk service status`, `airk service health` and `airk service inventory`. |
-| 5.2 | Index library: munarium and airk-smoke are listed. Open the setup review for a new folder, then cancel it. | The list is correct. Cancelling writes nothing. |
-| 5.3 | Search page: two munarium queries. | Same hits as the CLI, with citations that open. |
-| 5.4 | Scoring page: switch search scoring off and back on. | State persists, and `airk scoring status` agrees. |
-| 5.5 | Help page: search a topic. | Results appear before any project is selected. |
-| 5.6 | Records, Usage, Agents. | Pages load with correct empty or populated states. No console errors. |
+| 5.1 | Overview, Service, Storage, Logs and Recovery. | Version, instance, health, the build verification, locations and sizes match `airk version`, `airk service health` and `airk service inventory`. The Logs page shows recent entries without source text. |
+| 5.2 | Index library: list, open munarium's detail, open a setup review for a fresh temporary folder, then cancel it. | munarium and the second index are listed, with readiness and file counts that match `airk index status`. Cancelling leaves the catalog revision unchanged. |
+| 5.3 | Index library: create, then retire, a temporary index from a small fixture folder through the UI. | The index becomes ready and searchable, then retires cleanly. The catalog matches the CLI before and after. Duplicate-name and occupied-storage refusals show their typed reason. |
+| 5.4 | Search page: three queries from `munarium-queries.json`, with scoring on. | The hits, order and citations match `airk search` for the same scope. The scored-order disclosure is shown. Opening a citation shows the cited lines. |
+| 5.5 | Scoring page. | The status matches `airk scoring status`: model, revision, verification and route. Where the page only shows status, record that and switch through the CLI, then confirm the page updates. |
+| 5.6 | Help page: search two topics with no project selected. | Results appear, and the guide pages render. |
+| 5.7 | Records, Usage and Agents pages. | They load with correct empty or populated states. Agents lists the installed agent CLIs without starting one. |
+| 5.8 | Service actions: stop and start from Admin, if offered; otherwise through the CLI, while a page is open. | The page shows the stopped state, then recovers without a manual reload. |
+| 5.9 | Session security: open an Admin page URL without signing in, and with a reused or expired sign-in link. | The page shows the "Open AIRK" sign-in page. No data is exposed. A reused link is refused. |
+| 5.10 | Parity (formerly 4.8): one read through the CLI, Admin's I3 API and MCP `tools call`. | Equivalent full bodies after documented normalization. |
 
-## 6. Workbench
+## 6. Workbench web UI and console (automated)
+
+The web cases use the same private Edge instance, sign-in method and evidence rules as section 5. The console cases use the console's existing test driver (Win32 and ConPTY text capture) against the installed `airk`.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 6.1 | `airk workbench` (console) at 120 and 80 columns. | The console opens and shows the project rail with munarium and the search view. |
-| 6.2 | `airk workbench --web`: search munarium, open a citation, save a note, reopen it. | The note persists and reopens with its citation. |
-| 6.3 | `airk workbench clients`. | The installed agent CLIs are listed with their sign-in status. No agent starts. |
-| 6.4 | The four role flows (architect, developer, QA, writer) on munarium, using fictional questions and **no paid model calls**: compose and preview only, never send. | Each flow reaches its preview with scoped evidence. |
+| 6.1 | Console: `airk workbench` at 120 and 80 columns, in light and dark themes. | The console opens and shows the project rail with munarium, the search view and the status line. A search returns the same hits as the CLI. Text frames and PNGs are captured. |
+| 6.2 | Web Workbench: open it, then search munarium with three queries. | The results and citations match the CLI for the same scope. The scored-order disclosure appears. |
+| 6.3 | Open a citation in the web Workbench. | The cited lines are shown with path and revision. |
+| 6.4 | Save a note with a citation, reload the browser, then close and reopen Workbench. | The note persists, and its citation still opens. History lists the earlier searches. |
+| 6.5 | The four role flows (architect, developer, QA, writer) on munarium with fictional questions: compose and preview only, never send. | Each flow reaches its preview with evidence limited to the selected scope. Send stays unavailable without an explicit user action, and no agent process starts. |
+| 6.6 | Scope selection: switch between munarium alone and an index set containing it. | The results follow the selected scope. The default scope from the munarium folder is the single covering index, matching the CLI. |
+| 6.7 | `airk workbench clients`. | The installed agent CLIs are listed with their sign-in status. No agent starts. |
+| 6.8 | Service restart while a web search runs. | A typed retryable state appears, and the page recovers after the restart without stale results. |
+| 6.9 | Phone-width layout (390 × 844), and light and dark themes, for the search, note and role views. | No horizontal page scroll and no clipped controls. Text is readable. |
 
 ## 7. VS Code extension
 
@@ -150,6 +177,7 @@ User decision, 6 December 2026. No 1.9.0 build or publication until three things
 - The current fix work has landed.
 - Sections 12 and 13 pass as automated runs on a real installed service on this workstation.
 - Section 15 passes: keep-data uninstall and copy-only setup, with and without existing index data (decision 77).
+- Sections 5 and 6 pass as automated runs: the Admin web UI, the Workbench web UI and the Workbench console.
 - The remaining sections of this suite pass, or their failures are recorded as accepted known issues.
 
 Until then, every candidate is a 1.8.x build, with one patch bump per installer build.
