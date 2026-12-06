@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Verify a same-build Linux static ORT aggregate and consume Rust's native product projection."""
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -67,30 +66,18 @@ def complete(command):
 
 
 def verify_handoff(path, expected_sha256, repo_root, *, deadline=None):
+    """Reopen a provision_linux.py static-core.json receipt and its exact archives."""
     del repo_root
     check(os.getuid() != 0 and os.getuid() == os.geteuid(), "non-root build owner required")
     deadline = time.monotonic() + 600 if deadline is None else deadline
-    core = read_file(Path(path).absolute(), expected_sha256, 4 << 20, deadline, metadata=True)
-    check(core["success"] is True and core["target"] == TARGET and set(core["symbols"]) == SYMBOLS
-          and len(core["symbols"]) == len(SYMBOLS)
-          and all(complete(core[name]) for name in ("command", "aggregate_command", "symbol_command")),
+    receipt = Path(path).absolute()
+    core = read_file(receipt, expected_sha256, 4 << 20, deadline, metadata=True)
+    check(core["target"] == TARGET and set(core["symbols"]) == SYMBOLS and len(core["symbols"]) == len(SYMBOLS)
+          and complete(core["build"]) and complete(core["aggregate"]),
           "genuine settled GNU static aggregate required")
-    root = Path(core["build_root"])
-    check(root.is_absolute() and root.resolve(strict=True) == root and root.stat().st_uid == os.getuid(),
-          "invalid native build root")
-    for name, receipt_key in (("configure", "configure_input"), ("core_receipt", "component_build_input")):
-        pin = core[receipt_key]
-        check(pin["sha256"] == core[name], "static producer input pin differs")
-        source = read_file(Path(pin["path"]), pin["sha256"], 8 << 20, deadline, metadata=True)
-        if name == "configure":
-            check(source["configured"] is True and source["root"] == str(root)
-                  and source["ninja_sha256"] == core["graph"], "Linux configure lineage differs")
-        else:
-            check(source["configure"] == core["configure"] and source["built"] is True
-                  and source["rules_unchanged"] is True and source["before"] == source["after"]
-                  and source["authenticated_inputs_before"] == source["authenticated_inputs_after"]
-                  and source["command"] == core["command"], "static component compilation lineage differs")
-    read_file(root / "b/Release/build.ninja", core["graph"], 64 << 20, deadline)
+    root = receipt.parent
+    check(root.resolve(strict=True) == root and root.stat().st_uid == os.getuid(), "invalid native build root")
+    read_file(root / "b/Release/build.ninja", core["ninja_sha256"], 64 << 20, deadline)
     rows = core["inputs"]
     check(10 <= len(rows) <= 256 and len({r["path"] for r in rows}) == len(rows)
           and sum(r["bytes"] for r in rows) <= 2 << 30, "invalid GNU static component inventory")
@@ -98,55 +85,68 @@ def verify_handoff(path, expected_sha256, repo_root, *, deadline=None):
         name = relative(row["path"])
         check(name.parts[:2] == ("b", "Release") and name.suffix == ".a", "unexpected static component")
         read_file(root / name, row["sha256"], 2 << 30, deadline, expected_bytes=row["bytes"])
-    image = core["static"]
+    image = core["library"]
     check(image["path"] == "aggregate/libonnxruntime.a", "unexpected static ORT aggregate name")
     read_file(root / image["path"], image["sha256"], 2 << 30, deadline, expected_bytes=image["bytes"])
-    closure = hashlib.sha256(json.dumps({"components":rows,"archive":image},sort_keys=True,
-                                        separators=(",",":")).encode()).hexdigest()
-    return {"static_ort":{"build_receipt_sha256":expected_sha256,"target":TARGET,"static_link_closure_sha256":closure,
-                          "static_link_supplement_sha256":None,"static_link_recovery_sha256":None,
-                          "verified_inputs_sha256":expected_sha256},
-            "aggregate_sha256":image["sha256"], "activation_pins_available":False,
-            "environment":{"LIBONNXRUNTIME_NO_PKG_CONFIG":"1","ORT_SKIP_DOWNLOAD":"1","ORT_PREFER_DYNAMIC_LINK":"0",
-                           "ORT_LIB_PROFILE":"Release","ORT_LIB_LOCATION":str(root / "aggregate")}}
+    closure = hashlib.sha256(json.dumps({"components": rows, "archive": image}, sort_keys=True,
+                                        separators=(",", ":")).encode()).hexdigest()
+    return {"static_ort": {"build_receipt_sha256": expected_sha256, "target": TARGET,
+                           "static_link_closure_sha256": closure, "static_link_supplement_sha256": None,
+                           "static_link_recovery_sha256": None, "verified_inputs_sha256": expected_sha256},
+            "aggregate_sha256": image["sha256"], "activation_pins_available": False,
+            "environment": {"LIBONNXRUNTIME_NO_PKG_CONFIG": "1", "ORT_SKIP_DOWNLOAD": "1",
+                            "ORT_PREFER_DYNAMIC_LINK": "0", "ORT_LIB_PROFILE": "Release",
+                            "ORT_LIB_LOCATION": str(root / "aggregate")}}
 
 
-def execution_owner():
-    path = Path(__file__).parent / "cuda-native-execution/linux_package_projection.py"
-    spec = importlib.util.spec_from_file_location("airk_linux_cuda_projection_owner", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def verify_execution(receipt_path, receipt_sha256, projection_path, projection_sha256, deadline):
+    """Bind the linux_cuda_product.py execution receipt to its projection and staged runtime root."""
+    execution = read_file(Path(receipt_path).absolute(), receipt_sha256, 1 << 20, deadline, metadata=True)
+    check(execution["schema"] == "airk.native.linux-cuda-product-execution/1"
+          and execution["projection"] == {"path": str(Path(projection_path).absolute()), "sha256": projection_sha256},
+          "Linux product execution receipt does not bind this projection")
+    read_file(Path(execution["request"]["path"]), execution["request"]["sha256"], 4 << 20, deadline)
+    read_file(Path(execution["producer"]["path"]), execution["producer"]["sha256"], 1 << 30, deadline)
+    root = Path(execution["runtime_root"])
+    check(root.is_absolute() and root.resolve(strict=True) == root and root.stat().st_uid == os.getuid(),
+          "invalid Linux product runtime root")
+    return {"runtime_root": str(root), "descriptor": execution["descriptor"], "files": execution["files"],
+            "static_core": execution["static_core"],
+            "execution": {"path": str(Path(receipt_path).absolute()), "sha256": receipt_sha256},
+            "projection": {"path": str(Path(projection_path).absolute()), "sha256": projection_sha256}}
 
 
 def require_native_activation_projection(projection_path, projection_sha256, verified_handoff, *,
                                          native_execution_receipt, repo_root, source_root=None):
     del repo_root
     receipt_path, receipt_sha = native_execution_receipt
-    result = execution_owner().verify_execution(receipt_path, receipt_sha, projection_path, projection_sha256)
+    deadline = time.monotonic() + 600
+    result = verify_execution(receipt_path, receipt_sha, projection_path, projection_sha256, deadline)
     root = Path(result["runtime_root"])
     check(source_root is None or root == Path(source_root), "Linux package source root differs")
-    deadline = time.monotonic() + 120
     native = read_file(Path(projection_path).absolute(), projection_sha256, 1 << 20, deadline, metadata=True)
+    static_core = verified_handoff["static_ort"]["build_receipt_sha256"]
     check(native["schema"] == "airk.native.cuda-package-projection/1" and native["activation"] is False
-          and native["qualification"] is False and native["static_core_build"] == verified_handoff["static_ort"]["build_receipt_sha256"]
+          and native["qualification"] is False and native["target"] == TARGET
+          and native["static_core_build"] == static_core and result["static_core"]["sha256"] == static_core
           and native["descriptor"] == result["descriptor"] and native["descriptor"]["name"] == "airk-cuda-runtime.json",
-          "Linux native projection differs from its held product observation or static producer")
+          "Linux native projection differs from its product execution or static producer")
     rows = native["files"]
-    check(4 <= len(rows) <= 128 and sum(r["bytes"] for r in rows) <= 4 << 30, "Linux product inventory cap")
+    check(4 <= len(rows) <= 512 and sum(r["bytes"] for r in rows) <= 4 << 30, "Linux product inventory cap")
     files = {}
     for row in rows:
         name = str(relative(row["name"]))
         check("/" not in name and name not in files, "invalid native Linux product basename")
+        check(not re.match(r"lib(cuda|cudart|cublas|cufft|curand|cudnn|nvrtc|nvJitLink|nvidia)", name),
+              "NVIDIA libraries are machine prerequisites and never ship")
         read_file(root / name, row["sha256"], 2 << 30, deadline, expected_bytes=row["bytes"])
         files[name] = row["sha256"]
     check(files == result["files"] and files.get("airk-cuda-runtime.json") == native["descriptor"]["sha256"]
-          and result["execution"]["sha256"] == receipt_sha and result["projection"]["sha256"] == projection_sha256,
+          and {"libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"} <= set(files),
           "native product custody differs from original complete projection")
-    return {"files":files,"source_root":root,"native_projection":result["projection"],
-            "native_execution_receipt":result["execution"],"static_core_build":native["static_core_build"],
-            "descriptor":native["descriptor"],"activation":False,"qualification":False}
-
+    return {"files": files, "source_root": root, "native_projection": result["projection"],
+            "native_execution_receipt": result["execution"], "static_core_build": native["static_core_build"],
+            "descriptor": native["descriptor"], "activation": False, "qualification": False}
 
 def reverify_native_projection(value, verified_handoff):
     projection = value["native_projection"]

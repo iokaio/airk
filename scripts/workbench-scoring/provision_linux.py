@@ -283,11 +283,15 @@ def seal(core, lock, output, build, tools, env):
 
 
 def widen(core, lock, output, config, env, tools, cache, ninja):
-    """Reconfigure a finished core graph for the lock's provider architectures and patch provider loaders."""
+    """Reconfigure a projected core graph for the lock's provider architectures and patch provider loaders.
+
+    CUDA architectures do not enter the C++ core objects, so the core and the
+    providers then finish in one graph.
+    """
     previous = output / "frozen.json"
     kept = output / "frozen-core.json"
-    if not (output / "static-core.json").is_file() or kept.exists():
-        raise ValueError("widen needs a completed static core and runs once")
+    if not (output / "core-projection.json").is_file() or kept.exists():
+        raise ValueError("widen needs a projected core source and runs once")
     if core.read_json(previous)["command"] == config:
         raise ValueError("lock recipe did not change; nothing to widen")
     previous.rename(kept)
@@ -307,9 +311,14 @@ def static_core(core, lock, output, build, tools, env, command):
     projection = load_projection()
     receipt = output / "core-projection.json"
     if receipt.exists():
-        raise ValueError("core source was already projected; use a fresh configured output")
-    projected = projection.project_core(output / "source")
-    core.write_json(receipt, projected)
+        # Resume an interrupted core stage only over the exact projected source.
+        projected = core.read_json(receipt)
+        observed = {name: core.digest(output / "source" / name) for name in projected["projected"]}
+        if observed != projected["projected"]:
+            raise ValueError("projected core source changed since its receipt")
+    else:
+        projected = projection.project_core(output / "source")
+        core.write_json(receipt, projected)
     ninja = build / "build.ninja"
     graph_sha256 = core.digest(ninja)
     targets = ag.runtime_closure(ninja.read_text(), core.STATIC_COMPONENTS, False, core.relative_name)
@@ -329,11 +338,14 @@ def static_core(core, lock, output, build, tools, env, command):
                 raise ValueError(f"static ORT input is not an archive: {path}")
         archives.append(row | {"path": path.relative_to(output).as_posix()})
     aggregate = output / "aggregate"
-    aggregate.mkdir()
+    if aggregate.exists() and any(aggregate.iterdir()):
+        raise ValueError("static core aggregate output is not empty")
+    aggregate.mkdir(exist_ok=True)
     owned(aggregate)
-    argv, response, text = ag.invocation(output, TARGET, {}, {"inputs": archives}, core)
+    request = ag.invocation(output, TARGET, {}, {"inputs": archives}, core)
+    argv, response = request["argv"], request["response"]
     with response.open("x") as file:
-        file.write(text)
+        file.write(request["text"])
     archive_result = run(core, output, "core-aggregate", argv, env, 300)
     library = aggregate / "libonnxruntime.a"
     native = ag.output_row(output, TARGET, core)
