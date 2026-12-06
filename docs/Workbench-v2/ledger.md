@@ -3316,3 +3316,70 @@ Cargo, compiler and fixture processes have exited. Guarded receipts are in
 
 Copilot recheck and the signed-candidate disposable Section 9 replay remain
 pending. No installer ran against the real service location.
+
+### 6 December 2026 — Installed VS Code suite, sections 12 and 13
+
+Windows validation used VS Code 1.149.0 and the running, verified AIRK Service
+1.8.218, installation ID `2820b48919da557d45fa255f8462409c`. The account,
+token default owner and interactive Explorer matched `TYAI	dotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The installed runtime
+digest was `2a670fb3e8dec02082d57180314d61c9221a30892d6e54e0f0cbd5e5d4b2e839`.
+The installer executable and 1.8.218 VSIX were unavailable in the inspected
+artifact directories. The local 1.8.216 VSIX digest was
+`bfa67085cc929db68b4b412edc9fb1cb100ad77fc9131fa45c5ba67290b96ac0`. The
+retained 1.8.213 predecessor digest was
+`29490a838b0723a62cbc6922b69e0da271713f64783806a820b7cdd8236b48b9`.
+The source baseline was `3e04d868a`. C: had 341,970,419,712 free bytes
+before the first launch, with a 2 GiB allowance for serial editor profiles,
+dependency cache and receipts and a 175 GiB free-space floor.
+
+The initial run was stopped after repeated harness failures. Corrections
+accounted for VS Code's copied registry manifest, used the installed folder
+instead of a nonexistent public extension mode field, and accepted the native
+Stop observation. The later corrections preserved canonical pointer bytes,
+matched the CLI control to the editor's covering memberships, disabled the
+unrelated Git extension and used a persistent development window for Reload
+Window. Runs 3 and 4 audited 2,143 and 1,651 output entries respectively. The
+second run's blanket audit stopped at a same-user Git askpass directory with
+restricted inheritance. A separate check verified same-human ownership of all
+8,764 entries and the checked output parents for 271 direct evidence files.
+The suite retained its private profiles and did not apply an index-set default
+to munarium. The catalog revision remained 4.
+
+Receipt folders under `temp/integrated-suite/` retain actual argv, inputs,
+native replies, screenshots, timing, and each case's original verdict:
+
+- `editor-20261206T112051.3104176Z` contains the stopped harness diagnostic.
+- `editor-20261206T112359.7754241Z` contains the full live run.
+- `editor-20261206T113312.0711236Z` contains the corrected digest, readiness and search checks.
+- `editor-20261206T113610.1365487Z` contains the cited-note, reload diagnostic and completed scoring checks.
+- `editor-20261206T114049.3028754Z` contains the full installed program inventory comparison and the persistent Reload Window and reopen journey.
+
+| Case | Result | Elapsed (s) | Evidence and next step |
+| --- | --- | ---: | --- |
+| 12.1 | Pass | 1.142 | VS Code listed the exact version. The installed payload, registration manifest, Help and notices matched the verified VSIX inventory. |
+| 12.2 | Pass | 13.533 | The isolated extension activated against the verified live installation with no bootstrap prompt. |
+| 12.3 | Product failure | 29.123 | The editor offered Start, but still showed Service stopped after the CLI started a healthy new instance. Extension lifecycle owner should observe external Start and reconcile the window without a reload. |
+| 12.4 | Skipped | — | Service removal was outside live validation. The gated offline bootstrap driver needs security review and a disposable-installation run. |
+| 12.5 | Product failure | 7.031 | The isolated, canonical pointer with a corrupt record digest produced the expected refusal and still offered Install AIRK Service. Bootstrap guidance owner should restrict this state to recovery. |
+| 12.6 | Product failure | 19.421 | The 1.8.213 predecessor refused the current record with `install_file_unknown_schema` before upgrade history could be seeded. Installer and extension owners should use the exact direct predecessor package or settle its record compatibility. |
+| 12.7 | Pass | 19.324 | The extension disappeared from the isolated installation. The service stayed healthy with the same instance, the program inventory and PATH matched, and the editor helpers exited. |
+| 12.8 | Known issue | 12.337 | The old-layout shim remained first on the isolated PATH. Migration remains open. [Known issues](known-issues.md) |
+| 13.1 | Blocked | 15.873 | The single-folder view showed munarium ready. The installed catalog had no second index for the multi-root case. Qualification needs a second ready index. |
+| 13.2 | Pass | 22.842 | All three Explorer bodies matched the same CLI scope after normalization. Citations retained paths, lines and revisions, and the scored order was disclosed. |
+| 13.3 | Pass | 20.577 | VS Code opened the cited munarium file at the cited line. |
+| 13.4 | Product failure | 12.338 | After selection and the shipped command, Workbench reported no indexed folders for munarium. The Workbench scope owner can compare the recognized Explorer covering index with the selection command's workspace admission. |
+| 13.5 | Product failure | 43.587 | Explorer resolved the implicit scope. Workbench still asked for a current workspace scope and produced no settled search, so the cited note could not be saved. The Workbench owner can start from the private renderer evidence. |
+| 13.6 | Pass | 10.986 | Service Help answered from an empty window. |
+| 13.7 | Product failure | 71.072 | Reload and close/reopen reconnected to the same installation, and the saved search reopened. The Workbench scope failure from 13.5 prevented a cited note from being seeded and checked. |
+| 13.8 | Pass | 28.779 | Both settings matched the CLI, and the revised order matched. Search reranking was restored to enabled. |
+| 13.9 | Product failure | 23.379 | The interrupted Explorer search cleared previous results and returned typed `service_start_failed` with `retryable: false`. The service restarted. The transport and Explorer owners should check restart refusal classification and the recovery transition. |
+| 13.10 | Pass | 17.932 | The editor and implicit CLI selected the same covering index and their complete bodies matched. |
+
+The dry run, JavaScript syntax checks, repository and whitespace checks and 56
+existing editor-helper tests passed. The last run audited 1,188 output entries
+and recorded 328,210,915,328 free bytes. The verified install pointer was
+unchanged and no suite editor process remained. The service stayed installed
+and finished healthy. No paid call or agent turn was sent. The exact 1.8.218 VSIX, the
+destructive absence case and the recorded failed or blocked cases still
+prevent the 1.9.0 release gate from passing.

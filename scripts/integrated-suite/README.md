@@ -80,6 +80,26 @@ Save the script's stdout, stderr and exit code with its PNGs. A changed service 
 
 **Section 7.** Use the [VS Code runbook](vscode-extension.md) for the private extension profile and the installed service checks.
 
+## Automated VSIX bootstrap and extension tests
+
+Run sections 12 and 13 using the installed Windows VS Code build and the active, verified AIRK service. Pass the candidate and predecessor VSIX paths and the SHA-256 values from their packaging receipts. Use a ready munarium index that belongs to an index set. For the second half of 13.1, pass a second ready indexed folder with `-SecondIndexedFolder` or let the runner select another ready index from the installed catalog.
+
+Use PowerShell 7, Node 22 or newer, and Python 3.12 or newer. Install the pinned test driver once from this checkout with the checked Windows execution procedure. [CONTRIBUTING.md](../../CONTRIBUTING.md#checked-windows-execution)
+
+```powershell
+npm ci --prefix scripts/integrated-suite --ignore-scripts
+pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -WhatIf
+pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $candidate -VsixSha256 $candidateDigest -PreviousVsix $predecessor -PreviousVsixSha256 $predecessorDigest
+```
+
+The runner uses `@vscode/test-electron` for test windows. The Reload Window step uses the private driver in a persistent development window because VS Code exits when its test host shuts down for reload.
+
+Each case creates a private profile below `temp/integrated-suite/editor-<time>/` and installs the VSIX with the selected editor's CLI. `-Case` selects particular case IDs. The runner captures each case's commands, native and editor observations, duration and available screenshots. `summary.md` and `summary.json` record verdicts. `output-audit.json` records the final output-owner audit and free space. Keep these receipts private. Supply the exact 1.8.218 VSIX to qualify that package.
+
+Sections 12.3 and 13.9 stop and start the installed service. Run during a quiet service window. Section 13.8 changes the Search reranking setting and restores its original value. The note cases use uniquely identified, local Workbench review notes and preserve their receipts. The editor profiles disable AIRK's automatic MCP registration. The suite submits local reads and record operations, with no agent turn or paid call.
+
+Case 12.4 requires `-Case 12.4 -AllowServiceRemoval` and an already empty AIRK installation slot. Run it before creating real indexes or on a disposable Windows installation after separately removing the service there. The runner checks that the account pointer is absent before opening the editor. The empty release catalog and manual URL observers belong to the external test driver. Security review should confirm that only its isolated Test window can activate the bootstrap probes and that the production VSIX has no added test API.
+
 ## Removal and fresh reinstall
 
 Run section 9 last. The default performs the CLI and silent Inno consent refusals. Installer-managed removal requires purge consent. The keep-data journey applies to portable installs and is skipped here.

@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: Apache-2.0
+[CmdletBinding(SupportsShouldProcess)]
+param(
+    [string]$Vsix,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$VsixSha256,
+    [string]$PreviousVsix,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PreviousVsixSha256,
+    [string]$Editor = (Join-Path $env:LOCALAPPDATA 'Programs/Microsoft VS Code/Code.exe'),
+    [string]$Munarium = 'D:/code/Github/munarium',
+    [string]$SecondIndexedFolder,
+    [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
+    [string]$ExpectedServiceVersion = '1.8.218',
+    [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002',
+    [string[]]$Case,
+    [switch]$AllowServiceRemoval
+)
+$ErrorActionPreference = 'Stop'
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..10 | ForEach-Object {"13.$_"}))
+if ($Case) {
+    foreach ($id in $Case) {
+        if ($id -notin $cases) { throw "Unknown case $id." }
+    }
+    $cases = @($cases | Where-Object { $_ -in $Case })
+}
+if ($AllowServiceRemoval -and ($cases.Count -ne 1 -or $cases[0] -ne '12.4')) {
+    throw 'Select case 12.4 alone for the disposable, service-absent journey.'
+}
+$plan = $cases -join ', '
+if (!$PSCmdlet.ShouldProcess($plan, 'Install the input VSIX in private editor profiles and observe the selected journeys')) {
+    if ('12.4' -in $cases -and !$AllowServiceRemoval) { Write-Host '12.4 will be skipped without -AllowServiceRemoval.' }
+    return
+}
+if (!$Vsix -or !$VsixSha256) { throw 'Supply -Vsix and -VsixSha256 from the candidate receipt.' }
+if ([bool]$PreviousVsix -ne [bool]$PreviousVsixSha256) {
+    throw 'Supply the previous VSIX and its reviewed SHA-256 together.'
+}
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+. (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
+$identity = Assert-AirkHumanExecution $ExpectedSid
+function Resolve-Input([string]$File) { (Resolve-Path -LiteralPath $File).Path }
+function Add-OwnedDirectory([string]$Directory) {
+    Assert-AirkOutputPathObservation $Directory $root $identity | Out-Null
+    [IO.Directory]::CreateDirectory($Directory) | Out-Null
+    if ((Get-Acl -LiteralPath $Directory).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $ExpectedSid) {
+        throw "Created directory has a foreign owner: $Directory"
+    }
+}
+function Write-OwnedJson([string]$File, $Value) {
+    Assert-AirkOutputPathObservation $File $root $identity | Out-Null
+    [IO.File]::WriteAllText($File, (ConvertTo-Json -InputObject $Value -Depth 8), [Text.UTF8Encoding]::new($false))
+    Assert-AirkCreatedOutput $File $root $ExpectedSid | Out-Null
+}
+$Vsix = Resolve-Input $Vsix
+$Editor = Resolve-Input $Editor
+if ($PreviousVsix) { $PreviousVsix = Resolve-Input $PreviousVsix }
+if (!$AllowServiceRemoval) {
+    $Airk = Resolve-Input $Airk
+    $Munarium = Resolve-Input $Munarium
+}
+if ($SecondIndexedFolder) { $SecondIndexedFolder = Resolve-Input $SecondIndexedFolder }
+
+$run = Join-Path $root ('temp/integrated-suite/editor-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
+Add-OwnedDirectory (Join-Path $root 'temp')
+Add-OwnedDirectory (Join-Path $root 'temp/integrated-suite')
+Add-OwnedDirectory $run
+Add-OwnedDirectory (Join-Path $run 'tmp')
+foreach ($id in $cases) {
+    if ($id -eq '12.4' -and !$AllowServiceRemoval) { continue }
+    $folder = Join-Path $run $id
+    Add-OwnedDirectory $folder
+    foreach ($relative in @('profile', 'profile/User', 'extensions', 'shared', 'home', 'home/AppData',
+            'home/AppData/Local', 'home/AppData/Roaming')) {
+        Add-OwnedDirectory (Join-Path $folder $relative)
+    }
+    if ($id -eq '12.5') {
+        foreach ($relative in @('home/AppData/Local/AIRK', 'home/AppData/Local/AIRK/install-pointer')) {
+            Add-OwnedDirectory (Join-Path $folder $relative)
+        }
+    }
+    if ($id -eq '12.8') {
+        foreach ($relative in @('profile/User/globalStorage', 'profile/User/globalStorage/iokaio.airk',
+                'profile/User/globalStorage/iokaio.airk/service-cli', 'profile/User/globalStorage/iokaio.airk/service-cli/bin')) {
+            Add-OwnedDirectory (Join-Path $folder $relative)
+        }
+    }
+}
+$config = Join-Path $run 'inputs.json'
+$volume = [IO.Path]::GetPathRoot($run)
+$startFree = [IO.DriveInfo]::new($volume).AvailableFreeSpace
+$pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Local/AIRK/install-pointer/current.json'
+Write-OwnedJson $config @{
+    root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
+    previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
+    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder
+    expectedServiceVersion = $ExpectedServiceVersion; allowServiceRemoval = [bool]$AllowServiceRemoval
+    pointer = $pointer; identity = ($identity | Select-Object UserName, UserSid, OwnerSid, SessionId)
+    source = (git -C $root rev-parse HEAD); startFreeBytes = $startFree
+}
+$env:TEMP = Join-Path $run 'tmp'
+$env:TMP = $env:TEMP
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:NODE_DISABLE_COMPILE_CACHE = '1'
+& node (Join-Path $PSScriptRoot 'extension-suite.cjs') $config
+$result = $LASTEXITCODE
+$entries = @(Get-ChildItem -LiteralPath $run -Recurse -Force -ErrorAction Stop)
+foreach ($entry in $entries) {
+    try {
+        Assert-AirkOutputPathObservation $entry.FullName $root $identity | Out-Null
+    } catch {
+        throw "Output audit failed at $($entry.FullName). $($_.Exception.Message)"
+    }
+}
+Write-OwnedJson (Join-Path $run 'output-audit.json') @{
+    owner = $ExpectedSid; entries = $entries.Count; endFreeBytes = [IO.DriveInfo]::new($volume).AvailableFreeSpace
+}
+Write-Host "Extension suite receipts: $run"
+exit $result
