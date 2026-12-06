@@ -508,6 +508,10 @@ fn removal_admission_and_inno_sealing_are_exclusive_private_setup_modes() {
     for (flag, expected) in [
         ("--seal-inno", crate::setup_role::SetupMode::SealInno),
         (
+            "--retire-predecessor",
+            crate::setup_role::SetupMode::RetirePredecessor,
+        ),
+        (
             "--admit-removal",
             crate::setup_role::SetupMode::AdmitRemoval,
         ),

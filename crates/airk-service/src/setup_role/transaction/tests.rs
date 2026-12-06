@@ -1224,3 +1224,286 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
     assert_eq!(std::fs::read(source)?, b"original source");
     Ok(())
 }
+
+#[cfg(windows)]
+fn predecessor_record_fixture(schema: &str) -> Result<Fixture> {
+    let mut f = fixture(false)?;
+    let base = f._owner.path().canonicalize()?;
+    let base = PathBuf::from(base.to_str().unwrap().trim_start_matches(r"\\?\"));
+    let service = base.join("AIRK Service");
+    let arm = |name: &str| -> Result<String> {
+        let path = service.join(name);
+        airk_ipc::endpoint::prepare_root(&path)?;
+        Ok(path.to_string_lossy().into_owned())
+    };
+    let locations = Locations {
+        program: arm("program")?,
+        data: arm("data/indexes")?,
+        state: arm("state/service")?,
+        cache: arm("cache/service")?,
+        logs: arm("logs/service")?,
+    };
+    let pointer_parent = base.join("AIRK").join("install-pointer");
+    airk_ipc::endpoint::prepare_root(&pointer_parent)?;
+    f.pointer = pointer_parent.join("current.json");
+    f.operation.locations = locations.clone();
+    f.original.pointer.program = locations.program.clone();
+    f.original.record.locations = locations;
+    f.original.record.schema = schema.into();
+    f.original.record.version = "1.8.213".into();
+    f.original.record.executables.airk.path = "service/airk.exe".into();
+    f.original.record.executables.airkctl.path = "bin/airkctl.exe".into();
+    f.original.pointer.version = f.original.record.version.clone();
+    f.original.pointer.record_sha256 = files::digest_bytes(&canonical(&f.original.record));
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    write(
+        &Path::new(&f.original.record.locations.program).join(RECORD_FILE),
+        &canonical(&f.original.record),
+    )?;
+    Ok(f)
+}
+
+#[cfg(windows)]
+#[test]
+fn predecessor_reset_requires_consent_and_preserves_live_record_until_original_uninstall()
+-> Result<()> {
+    use super::super::predecessor_reset;
+    let mut f = predecessor_record_fixture("airk-install-record/1")?;
+    let predecessor = predecessor_reset::inspect(&f.pointer)?.context("schema-1 predecessor")?;
+    assert!(predecessor.disclosure().contains("1.8.213"));
+    f.operation.acknowledgements.index_reset = false;
+    let error = predecessor
+        .require_consent(&f.operation)
+        .unwrap_err()
+        .to_string();
+    assert!(error.starts_with("predecessor_acknowledgement_required:"));
+    assert!(error.contains("/ACKNOWLEDGE-RESET=1"));
+    f.operation.acknowledgements.index_reset = true;
+    f.operation.acknowledgements.predecessor_removal = true;
+    predecessor.require_consent(&f.operation)?;
+    assert!(predecessor.require_token(&"0".repeat(64)).is_err());
+    assert!(
+        predecessor
+            .reset(&f.pointer, &f.operation)
+            .unwrap_err()
+            .to_string()
+            .contains("original uninstall is incomplete")
+    );
+    assert_eq!(std::fs::read(&f.pointer)?, canonical(&f.original.pointer));
+    assert_eq!(
+        std::fs::read(Path::new(&f.original.record.locations.program).join(RECORD_FILE))?,
+        canonical(&f.original.record),
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority() -> Result<()> {
+    use super::super::predecessor_reset;
+    use airk_core::install_record::inno_handoff::{
+        HANDOFF_FILE, HANDOFF_SCHEMA, InnoHandoff, ORIGINAL_OPERATION,
+    };
+
+    let mut f = predecessor_record_fixture("airk-install-record/1")?;
+    let mut removal = f.operation.clone();
+    removal.kind = OperationKind::Uninstall;
+    removal.operation_id = Incarnation::from_bytes([0x52; 16]);
+    removal.options.delete_indexes = IndexDeletion::Keep;
+    // Capture the fixture directory IDs through the native owner. The old
+    // record and its digest then replace the current-format setup authority.
+    let mut installed_at_fixture = Installed {
+        pointer: f.original.pointer.clone(),
+        record: f.original.record.clone(),
+    };
+    installed_at_fixture.record.schema = airk_core::install_record::RECORD_SCHEMA.into();
+    installed_at_fixture.record.executables.airk.path = "service/airksvc.exe".into();
+    installed_at_fixture.record.executables.airkctl.path = "bin/airk.exe".into();
+    installed_at_fixture.pointer.record_sha256 =
+        files::digest_bytes(&canonical(&installed_at_fixture.record));
+    let owner = Owner::admit(
+        &f.pointer,
+        &removal,
+        removal.created_unix_ms,
+        Some(&installed_at_fixture),
+        None,
+        None,
+    )?;
+    let mut active = owner.active.clone();
+    drop(owner);
+    active.stage = Stage::Settled;
+    active.sequence = 4;
+    active.target = Target::Remove {
+        installation: Box::new(f.original.clone()),
+    };
+    let active_bytes = canonical(&active);
+    let authority = f.pointer.parent().unwrap();
+    write(&authority.join(ACTIVE_FILE), &active_bytes)?;
+    std::fs::remove_file(&f.pointer)?;
+    let program = Path::new(&f.original.record.locations.program);
+    std::fs::remove_file(program.join(RECORD_FILE))?;
+    let receipt = SetupReceipt {
+        schema: SETUP_RECEIPT_SCHEMA.into(),
+        operation_id: removal.operation_id,
+        operation_sha256: files::digest_bytes(&canonical(&removal)),
+        kind: removal.kind,
+        expires_unix_ms: removal.expires_unix_ms,
+        steps: [
+            SetupPhase::PointerRemoved,
+            SetupPhase::RecordRemoved,
+            SetupPhase::Complete,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, phase)| SetupStep {
+            phase,
+            at_unix_ms: removal.created_unix_ms + index as u64,
+            outcome: if phase == SetupPhase::Complete {
+                "closed"
+            } else {
+                "removed"
+            }
+            .into(),
+            detail: String::new(),
+        })
+        .collect(),
+        retired: vec![],
+        leftovers: vec![],
+        failure: None,
+        closed: true,
+    };
+    let state = Path::new(&removal.locations.state);
+    files::write_receipt(&OpenedDirectory::open(state)?, &receipt)?;
+    let handoff = InnoHandoff {
+        schema: HANDOFF_SCHEMA.into(),
+        install_id: f.original.record.install_id,
+        operation_id: f.original.record.installed_by.operation_id,
+        version: f.original.record.version.clone(),
+        capability: ORIGINAL_OPERATION.into(),
+        uninstaller: airk_core::install_record::Executable {
+            path: "unins000.exe".into(),
+            sha256: files::digest_bytes(b"original signed uninstaller"),
+            bytes: 27,
+        },
+        data: airk_core::install_record::Executable {
+            path: "unins000.dat".into(),
+            sha256: files::digest_bytes(b"original tracked file list"),
+            bytes: 26,
+        },
+    };
+    write(&program.join(HANDOFF_FILE), &canonical(&handoff))?;
+    let log = Path::new(&removal.locations.logs).join("old.log");
+    let state_file = state.join("old-owned-state.json");
+    let source = f._owner.path().join("original-source.txt");
+    std::fs::write(&log, b"old log")?;
+    std::fs::write(&state_file, b"old private state")?;
+    std::fs::write(&source, b"original source")?;
+    for folder in ["retained", "setup-history"] {
+        airk_ipc::endpoint::prepare_root(&authority.join(folder))?;
+        write(
+            &authority.join(folder).join("earlier.json"),
+            b"original history",
+        )?;
+    }
+    let strict = admission_time(
+        &f.pointer,
+        &f.operation,
+        files::digest_bytes(&canonical(&f.operation)),
+    )
+    .unwrap_err();
+    assert!(strict.to_string().contains("install_file_unknown_schema"));
+    f.operation.acknowledgements.index_reset = false;
+    let predecessor =
+        predecessor_reset::inspect(&f.pointer)?.context("settled schema-1 removal")?;
+    assert!(
+        predecessor
+            .reset(&f.pointer, &f.operation)
+            .unwrap_err()
+            .to_string()
+            .starts_with("predecessor_acknowledgement_required:")
+    );
+    assert_eq!(std::fs::read(&state_file)?, b"old private state");
+    assert!(program.join(HANDOFF_FILE).exists());
+
+    f.operation.acknowledgements.index_reset = true;
+    f.operation.acknowledgements.predecessor_removal = true;
+    let predecessor =
+        predecessor_reset::inspect(&f.pointer)?.context("settled schema-1 removal")?;
+    predecessor.reset(&f.pointer, &f.operation)?;
+    assert!(!state_file.exists());
+    assert!(!log.exists());
+    assert!(!program.join(HANDOFF_FILE).exists());
+    assert_eq!(std::fs::read(&source)?, b"original source");
+    assert_eq!(
+        files::read_receipt(state, &removal.operation_id)?,
+        Some(receipt)
+    );
+    assert!(!authority.join(ACTIVE_FILE).exists());
+    assert_eq!(
+        std::fs::read(
+            authority
+                .join("setup-history")
+                .join(format!("{}.json", removal.operation_id))
+        )?,
+        active_bytes,
+    );
+    for folder in ["retained", "setup-history"] {
+        assert_eq!(
+            std::fs::read(authority.join(folder).join("earlier.json"))?,
+            b"original history"
+        );
+    }
+    assert!(predecessor_reset::inspect(&f.pointer)?.is_none());
+    assert!(pending_removal(&f.pointer)?.is_none());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn predecessor_reset_refuses_unknown_record_even_with_reset_consent() -> Result<()> {
+    use super::super::predecessor_reset;
+    let mut f = predecessor_record_fixture("airk-install-record/unknown")?;
+    f.operation.acknowledgements.index_reset = true;
+    f.operation.acknowledgements.predecessor_removal = true;
+    let Err(error) = predecessor_reset::inspect(&f.pointer) else {
+        panic!("unknown record must refuse");
+    };
+    assert!(error.to_string().contains("install_file_unknown_schema"));
+    assert!(error.to_string().contains("original AIRK uninstaller"));
+    assert_eq!(std::fs::read(&f.pointer)?, canonical(&f.original.pointer));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn predecessor_reset_does_not_select_schema_two_even_with_consent() -> Result<()> {
+    use super::super::predecessor_reset;
+
+    let mut f = fixture(false)?;
+    let owner = admit(&f, false)?;
+    let mut active = owner.active.clone();
+    drop(owner);
+    active.stage = Stage::Settled;
+    active.sequence = 4;
+    let active_bytes = canonical(&active);
+    let active_path = f.pointer.with_file_name(ACTIVE_FILE);
+    let record_path = Path::new(&f.candidate.record.locations.program).join(RECORD_FILE);
+    let pointer_bytes = canonical(&f.candidate.pointer);
+    let record_bytes = canonical(&f.candidate.record);
+    write(&active_path, &active_bytes)?;
+    write(&f.pointer, &pointer_bytes)?;
+    write(&record_path, &record_bytes)?;
+    let index = Path::new(&f.candidate.record.locations.data).join("index-canary");
+    write(&index, b"current-format index")?;
+
+    f.operation.acknowledgements.predecessor_removal = true;
+    f.operation.acknowledgements.index_reset = true;
+    super::super::plan::acknowledged(&f.operation, 1).map_err(anyhow::Error::msg)?;
+    assert!(predecessor_reset::inspect(&f.pointer)?.is_none());
+
+    assert_eq!(std::fs::read(active_path)?, active_bytes);
+    assert_eq!(std::fs::read(&f.pointer)?, pointer_bytes);
+    assert_eq!(std::fs::read(record_path)?, record_bytes);
+    assert_eq!(std::fs::read(index)?, b"current-format index");
+    Ok(())
+}

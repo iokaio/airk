@@ -132,6 +132,10 @@ STARTS = {
         "one-shot: verified placed airk service-login-control status/register/"
         "unregister helper; original active setup/installation fences bind the "
         "request, parent retains install.lock, bounded awaited SMAppService result",
+    ("crates/airk-service/src/setup_role/predecessor_reset.rs", "launch_uninstaller"):
+        "external: the matching signed schema-1 Inno uninstaller and its sealed DAT, "
+        "after Windows reset acknowledgement; the bounded Job waits for the wrapper "
+        "tree and native setup rechecks the original removal custody before purge",
     ("crates/airk-service/src/setup_role/predecessor_roster.rs", "native_os"):
         "external: bounded awaited read-only native OS roster: fixed PowerShell "
         "task/registry/PATH observation, systemctl --user list queries or launchctl "

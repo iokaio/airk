@@ -75,15 +75,18 @@ discriminator. `airk-install-record/2` binds the service under
 `service/airksvc` on standalone Linux or `AIRK.app/Contents/MacOS/airksvc`
 on macOS. The client under `executables.airkctl` is `bin/airk.exe`,
 `bin/airk` or `AIRK.app/Contents/MacOS/airk` respectively. A portable
-Windows or Linux payload puts the matching pair at its root. The pointer
-and setup-operation schemas retain their current values.
+Windows or Linux payload puts the matching pair under `runtime/`. The
+pointer and setup-operation schemas retain their current values.
 
-Normal discovery and execution admit the current layout. A
-`airk-install-record/1` record with the earlier executable names belongs
-to the predecessor and is used only for detection in the existing clean-break
-path. Complete the predecessor's owned uninstall after consent and explicitly
-start a fresh catalog. Preserve the original pointer binding, bytes and
-digest meanings for that uninstall. A basename alone establishes no role.
+Normal discovery and execution admit the current layout. The Windows Inno
+clean-break reader recognizes `airk-install-record/1` with the original
+`service/airk.exe` and `bin/airkctl.exe` pair. It validates the original
+pointer digest and identities, then uses the matching Inno handoff and
+settled active setup custody for retirement. An active removal receipt
+can prove the predecessor after its pointer and program record are gone.
+The original bytes remain authoritative throughout removal. Fresh setup
+publishes a schema-2 record and a fresh catalog. Other schemas refuse with
+`install_file_unknown_schema`.
 
 ## Separate private setup recovery metadata
 
@@ -96,6 +99,8 @@ digest meanings for that uninstall. A basename alone establishes no role.
 file-fact shapes (`path`, `sha256`, `bytes`): `uninstaller` and `data`.
 Their exact relative names are `unins###.exe` and matching `unins###.dat`.
 It is valid only for that exact validated I4 image with Installer::Inno.
+The scoped predecessor reader applies the same handoff identity checks to
+the schema-1 layout during retirement.
 Unknown fields/capabilities, noncanonical bytes, alternate streams/traversal,
 zero-sized files, another basename or mismatched I4 identities refuse.
 

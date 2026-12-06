@@ -39,6 +39,20 @@ impl InnoHandoff {
 
     pub fn validate_for(&self, image: &InstallationImage) -> Result<(), Refusal> {
         image.validate()?;
+        self.check_binding(image)
+    }
+
+    /// Read an original sealed handoff only for its predecessor retirement.
+    pub fn decode_predecessor(bytes: &[u8], image: &InstallationImage) -> Result<Self, Refusal> {
+        let handoff: Self = decode(bytes, MAX_HANDOFF_BYTES, HANDOFF_SCHEMA, |r: &Self| {
+            &r.schema
+        })?;
+        image.validate_inno_predecessor()?;
+        handoff.check_binding(image)?;
+        Ok(handoff)
+    }
+
+    fn check_binding(&self, image: &InstallationImage) -> Result<(), Refusal> {
         if self.schema != HANDOFF_SCHEMA {
             return Err(Refusal::UnknownSchema);
         }

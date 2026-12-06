@@ -254,6 +254,21 @@ impl ActiveSetup {
         Ok(())
     }
     pub fn validate(&self) -> Result<(), Refusal> {
+        self.validate_with(InstallationImage::validate)
+    }
+
+    /// Validate only settled custody for an original Windows Inno retirement.
+    pub fn validate_inno_predecessor(&self) -> Result<(), Refusal> {
+        if self.stage != Stage::Settled {
+            return Err(Refusal::Malformed);
+        }
+        self.validate_with(InstallationImage::validate_inno_predecessor)
+    }
+
+    fn validate_with(
+        &self,
+        validate_image: fn(&InstallationImage) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
         if self.schema != ACTIVE_SCHEMA {
             return Err(Refusal::UnknownSchema);
         }
@@ -264,14 +279,14 @@ impl ActiveSetup {
         }
         let (image, prior) = match &self.target {
             Target::Place { publication } => {
-                publication.validate_for(&self.operation)?;
+                publication.validate_for_with(&self.operation, validate_image)?;
                 if self.stage == Stage::RemovalApplied {
                     return Err(Refusal::Malformed);
                 }
                 (&publication.candidate, publication.prior.as_ref())
             }
             Target::Remove { installation } => {
-                installation.validate()?;
+                validate_image(installation)?;
                 if !matches!(
                     self.operation.kind,
                     OperationKind::Uninstall | OperationKind::Purge
@@ -395,6 +410,27 @@ impl ActiveSetup {
         displaced_program: Option<&RootObservation>,
     ) -> Result<(), Refusal> {
         self.validate()?;
+        self.check_live_roots(authority, selected, prior, displaced_program)
+    }
+
+    /// Same root binding checks, scoped to verified settled predecessor custody.
+    pub fn validate_inno_predecessor_roots(
+        &self,
+        authority: &RootIdentity,
+        selected: &RootSnapshot,
+        prior: Option<&RootSnapshot>,
+    ) -> Result<(), Refusal> {
+        self.validate_inno_predecessor()?;
+        self.check_live_roots(authority, selected, prior, None)
+    }
+
+    fn check_live_roots(
+        &self,
+        authority: &RootIdentity,
+        selected: &RootSnapshot,
+        prior: Option<&RootSnapshot>,
+        displaced_program: Option<&RootObservation>,
+    ) -> Result<(), Refusal> {
         if authority != &self.authority_root {
             return Err(Refusal::Malformed);
         }
@@ -474,6 +510,18 @@ impl ActiveSetup {
     /// the full current pair/removal and rooted filesystem state before clearing.
     pub fn validate_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
         self.validate()?;
+        self.check_settlement(receipt)
+    }
+
+    pub fn validate_inno_predecessor_settlement(
+        &self,
+        receipt: &SetupReceipt,
+    ) -> Result<(), Refusal> {
+        self.validate_inno_predecessor()?;
+        self.check_settlement(receipt)
+    }
+
+    fn check_settlement(&self, receipt: &SetupReceipt) -> Result<(), Refusal> {
         SetupReceipt::decode(&canonical(receipt))?;
         if self.stage != Stage::Settled
             || receipt.operation_id != self.operation.operation_id

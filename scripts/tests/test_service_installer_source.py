@@ -118,10 +118,38 @@ class ServiceInstallerSource(unittest.TestCase):
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("Result := RegKeyExists(HKCU, AppKey);", text)
-        self.assertIn("if Result and OriginalUninstallRegistrationPresent then begin", text)
+        self.assertIn("if Result and (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin", text)
         start = text.index("function PrepareToInstall")
         prepare = text[start:text.index("\nend;", start)]
-        self.assertLess(prepare.index("if OriginalUninstallRegistrationPresent"), prepare.index("WriteOperation('install'"))
+        ordinary = prepare.index("if (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent")
+        reset = prepare.index("if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent")
+        self.assertLess(ordinary, prepare.index("WriteOperation('install'"))
+        self.assertLess(prepare.index("'--retire-predecessor'"), reset)
+        self.assertLess(reset, prepare.index("'--prepare' + AliasArguments"))
+
+    def test_predecessor_reset_discloses_gui_choice_and_requires_exact_silent_consent(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        plan = text[text.index("function LoadPlan"):text.index("function UserPathEntry")]
+        self.assertIn(r"PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');", plan)
+        self.assertIn("NeedsAcknowledgement := (PredecessorResetToken <> '')", plan)
+        wizard = text[text.index("function NextButtonClick"):text.index("procedure CurPageChanged")]
+        self.assertIn("Result := LoadPlan(Text);", wizard)
+        self.assertIn("AcknowledgeBox.Checked := False;", wizard)
+        self.assertIn("AcknowledgeBox.Visible := NeedsAcknowledgement;", wizard)
+        self.assertIn("WizardForm.NextButton.Enabled := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", text)
+        acknowledgement = text[text.index("function Acknowledged"):text.index("function PrepareToInstall")]
+        self.assertIn("ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') = '1'", acknowledgement)
+        self.assertIn("Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;", acknowledgement)
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        consent = prepare.index("if NeedsAcknowledgement and not Acknowledged")
+        retirement = prepare.index("'--retire-predecessor'")
+        self.assertLess(prepare.index("if not LoadPlan(Text)"), consent)
+        self.assertLess(consent, retirement)
+        self.assertIn("predecessor_acknowledgement_required:", prepare)
+        self.assertIn("Acknowledged, True, True", prepare)
+        self.assertLess(retirement, prepare.index("AcquireWrapperLease", retirement))
+        self.assertLess(retirement, prepare.index("'--prepare' + AliasArguments"))
+        self.assertIn("SetupFailure(SetupOperation);\n        Exit;", prepare)
 
     def test_silent_setup_leaves_interactive_plan_dialogs_to_interactive_runs(self):
         text = SCRIPT.read_text(encoding="utf-8")

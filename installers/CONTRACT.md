@@ -45,7 +45,9 @@ All wrappers require both empty native location-problem and blocker lists before
 
 ## Workbench installation boundary
 
-Fresh setup requires the installed predecessor's owned uninstall to settle first. The wrapper displays the native blocker and the current locations. The user reviews and confirms reset through the original uninstaller. Its original request and recovery path remain authoritative until removal settles. A keep-data uninstall leaves retired locations for review and fresh setup requires empty locations. The state root may contain the original private setup receipts. The Windows wrapper also requires the original uninstall registration to clear before fresh placement.
+Fresh setup requires the installed predecessor's owned uninstall to settle first. For a verified Windows Inno schema-1 predecessor, the wizard discloses the version and reset scope and waits for the acknowledgement checkbox. Silent setup requires exactly `/ACKNOWLEDGE-RESET=1`. Without consent it returns `predecessor_acknowledgement_required`. The wrapper passes the disclosed record digest to the native retirement mode before acquiring the placement lease and rechecks the uninstall registration before placement. Native setup also recognizes the settled schema-1 keep-data removal and resets the verified leftover roots. Unknown or malformed ownership records require the original uninstaller or support.
+
+This reset applies only to schema-1 Inno predecessors. The original request and recovery path remain authoritative until removal settles. Fresh setup requires empty locations and permits the original private setup receipts in the state root.
 
 Fresh setup publishes its own install ID. The service starts with empty catalog Genesis and waits for explicit indexing. Wrapper finalization leaves agent reconnection to the user once an index exists. [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
 

@@ -42,6 +42,35 @@ and remove an AIRK Service installation (U33: no third executable):
 
 Removal kinds (`uninstall`, `purge`) take no `--prepare`.
 
+### Windows schema-1 clean break
+
+Windows Inno setup reads a verified `airk-install-record/1` predecessor and
+its settled placement or removal custody for the reset disclosure. A
+settled original uninstall can still own the old roots when the pointer
+and program record are absent. `--plan` reports the original version and
+locations and writes a private `predecessor-reset.txt` containing the
+disclosed record digest. An unknown schema returns
+`install_file_unknown_schema` and directs users to their original
+uninstaller or support.
+
+`--retire-predecessor` takes the candidate install operation and the
+disclosed digest. It requires both existing acknowledgement flags and
+rejects changed ownership. Missing consent returns
+`predecessor_acknowledgement_required`. The native role verifies the
+original signed Inno EXE and its bound DAT before launching the
+original uninstall. The old wrapper owns drain, login unregistration,
+pointer and record removal, and registry and program cleanup. It runs
+before the installer acquires the successor's placement lease.
+
+After the original uninstall settles, the native role checks the source
+roster and storage scope before applying the existing rooted purge to the
+predecessor's index data, service state, cache and logs. It removes the
+remaining bound Inno handoff and archives `active-setup.json` with the
+original setup and retained receipts. It keeps existing archives as
+history. The normal installation path then requires empty roots, with
+the usual exception for private setup receipts, and creates a fresh
+installation and catalog.
+
 The payload inventory `payload-inventory.json` (`airk-service-payload/1`,
 written by `scripts/build-local-service-installer.py` for Windows and by the
 split modes of `scripts/package-standalone-linux.py` and

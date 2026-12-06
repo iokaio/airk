@@ -335,6 +335,9 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                     Some("--plan") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Plan);
                     }
+                    Some("--retire-predecessor") if mode.is_none() => {
+                        mode = Some(crate::setup_role::SetupMode::RetirePredecessor);
+                    }
                     Some("--prepare") if mode.is_none() => {
                         mode = Some(crate::setup_role::SetupMode::Prepare);
                     }

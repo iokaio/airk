@@ -1,12 +1,12 @@
 # Offline service installation and lifecycle
 
-Complete the owned predecessor's uninstall before installing AIRK, even for a
-reinstall of the same build. The replacement starts with a fresh installation
-identity, empty catalog and fresh data, state and cache. Setup proves ownership
-and process exit before cleanup. Confirm the removal scope and resume an
-interruption with the original operation receipt. Original source files and
-unrelated folders stay in place. Add the sources to a new index before connecting
-agents. [Workbench clean reinstall](#workbench-clean-reinstall)
+When replacing a schema-1 Inno installation, Windows Setup completes the
+verified predecessor's uninstall after you confirm the reset. The replacement
+starts with a fresh installation identity, empty catalog and fresh data, state
+and cache. Setup proves ownership and process exit before cleanup. Confirm the
+removal scope and resume an interruption with the original operation receipt.
+Original source files and unrelated folders stay in place. Add the sources to
+a new index before connecting agents. [Workbench clean reinstall](#workbench-clean-reinstall)
 
 AIRK's first compatibility baseline is 1.9. Compatibility work starts after
 that release.
@@ -769,10 +769,13 @@ still needs the installed process-topology check.
 
 ## Workbench clean reinstall
 
-Run the original owned uninstall to completion before installing the Workbench
-service again. Confirm deletion of the previous installation's owned index data,
-state, cache and logs. On Windows, a silent uninstall started directly uses
-`/ACKNOWLEDGE-RESET=1`. Resume an interrupted removal with its original request.
+Windows Setup offers to remove a verified earlier Inno installation that uses
+`airk-install-record/1`. Review the reset in the wizard or pass
+`/ACKNOWLEDGE-RESET=1` to silent Setup. It completes the original uninstall and
+resets the previous installation's owned index data, state, cache and logs.
+The installer reset applies to schema-1 Inno predecessors. The current Windows
+uninstaller uses `/ACKNOWLEDGE-RESET=1` in silent mode. Resume an interrupted
+removal with its original request.
 After installation, add and index the desired source folders, then connect the agent. [Workbench installer inventory](Workbench-v2/install-clean-break.md)
 
 ## Replacing an installation through 1.9.0

@@ -131,6 +131,7 @@ var
   { Shown while setup --plan runs, so a slow check does not look like a hang. }
   PlanProgressPage: TOutputMarqueeProgressWizardPage;
   NeedsAcknowledgement: Boolean;
+  PredecessorResetToken: String;
   SetupOperation: String;
   PrivateFolder: String;
   ProjectionOperation: String;
@@ -506,9 +507,10 @@ begin
     RaiseException(SetupFailure(Operation));
   Text := ReadText(ExtractFileDir(Operation) + '\plan.txt');
   Json := ReadText(ExtractFileDir(Operation) + '\plan.json');
-  NeedsAcknowledgement := Pos('"removed":true', Json) > 0;
+  PredecessorResetToken := ReadText(ExtractFileDir(Operation) + '\predecessor-reset.txt');
+  NeedsAcknowledgement := (PredecessorResetToken <> '') or (Pos('"removed":true', Json) > 0);
   Result := (Pos('"location_problems":[]', Json) > 0) and (Pos('"blockers":[]', Json) > 0);
-  if Result and OriginalUninstallRegistrationPresent then begin
+  if Result and (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin
     Text := Text + #13#10 + 'Finish the original Windows uninstall and its registration cleanup before installing again.';
     Result := False;
   end;
@@ -1019,13 +1021,13 @@ begin
 end;
 
 { Unattended installs take the same choices as arguments (section 9.1):
-  /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET when an earlier AIRK
+  /DIR=, /DATA=, /CACHE=, and /ACKNOWLEDGE-RESET=1 when an earlier AIRK
   installation will be removed. The local service is plain HTTP on
   127.0.0.1, so there is no certificate trust to ask for. }
 function Acknowledged: Boolean;
 begin
   if WizardSilent then
-    Result := ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') <> '0'
+    Result := ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') = '1'
   else
     Result := (not NeedsAcknowledgement) or AcknowledgeBox.Checked;
 end;
@@ -1049,18 +1051,34 @@ begin
         Result := Text;
         Exit;
       end;
-      if NeedsAcknowledgement and not Acknowledged then begin
-        Result := Text + #13#10 + 'Pass /ACKNOWLEDGE-RESET to confirm this unattended install.';
-        Exit;
-      end;
     end;
-    if OriginalUninstallRegistrationPresent then begin
+    if NeedsAcknowledgement and not Acknowledged then begin
+      Result := 'predecessor_acknowledgement_required: confirm the earlier AIRK reset in Setup or pass /ACKNOWLEDGE-RESET=1.';
+      if WizardSilent then Result := Text + #13#10 + Result;
+      Exit;
+    end;
+    if (PredecessorResetToken = '') and OriginalUninstallRegistrationPresent then begin
       Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
       Exit;
     end;
     SetupOperation := WriteOperation('install', InstallLocations, '{#AirkInventorySHA}', 'keep',
       Acknowledged, True, True);
+    if PredecessorResetToken <> '' then begin
+      if not SaveStringToFile(ExtractFileDir(SetupOperation) + '\predecessor-reset.txt',
+        Utf8Encode(PredecessorResetToken), False) then
+        RaiseException('AIRK could not retain the disclosed predecessor identity.');
+      { The original uninstaller needs the same wrapper lease. It must finish
+        before the successor acquires the lease for placement. }
+      if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--retire-predecessor') <> 0 then begin
+        Result := SetupFailure(SetupOperation);
+        Exit;
+      end;
+    end;
     AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
+    if (PredecessorResetToken <> '') and OriginalUninstallRegistrationPresent then begin
+      Result := 'Finish the original Windows uninstall and its registration cleanup before installing again.';
+      Exit;
+    end;
     { Retirement and the drain run before any file is replaced (section 9.6). }
     AliasArguments := AliasFlags;
     if AliasArguments <> '' then AliasArguments := ' ' + AliasArguments;

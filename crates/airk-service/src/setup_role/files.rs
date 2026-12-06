@@ -191,20 +191,24 @@ pub(crate) fn lock() -> Result<PrivateLock> {
 /// verifies it (pointer, record and their relation); executables are not
 /// hashed here. `None` when no pointer exists.
 pub(crate) fn read_installation() -> Result<Option<Installed>> {
-    read_installation_at_pointer(false)
+    read_installation_at_pointer(&pointer_path()?, false)
 }
 
 pub(super) fn read_installation_for_placement() -> Result<Option<Installed>> {
-    read_installation_at_pointer(true)
+    read_installation_at_pointer(&pointer_path()?, true)
 }
 
-fn read_installation_at_pointer(detect_predecessor: bool) -> Result<Option<Installed>> {
-    let path = pointer_path()?;
-    if std::fs::symlink_metadata(&path).is_err() {
-        return Ok(None);
+pub(super) fn read_installation_at_pointer(
+    path: &Path,
+    detect_predecessor: bool,
+) -> Result<Option<Installed>> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+        Ok(_) => {}
     }
-    let folder = pointer_folder()?;
-    let bytes = private_record::read_private(&folder, POINTER_FILE, MAX_POINTER_BYTES)?
+    let folder = path.parent().context("install pointer parent")?;
+    let bytes = private_record::read_private(folder, POINTER_FILE, MAX_POINTER_BYTES)?
         .context("install pointer disappeared")?;
     let pointer = InstallPointer::decode(&bytes)
         .map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))?;
@@ -231,7 +235,10 @@ fn read_record(pointer: &InstallPointer, detect_predecessor: bool) -> Result<Ins
         }
     });
     let record =
-        record.map_err(|refusal| anyhow::anyhow!("installation_unverified: {}", refusal.code()))?;
+        record.map_err(|refusal| anyhow::anyhow!(
+            "installation_unverified: {}. Use the original AIRK uninstaller or preserve the installation files for support.",
+            refusal.code()
+        ))?;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         fixture.require_record(&record)?;

@@ -28,6 +28,21 @@ impl InstallationImage {
         InstallRecord::decode(&canonical(&self.record), &self.pointer)?;
         Ok(())
     }
+
+    /// Verify an original Windows Inno image for acknowledged retirement only.
+    pub(crate) fn validate_inno_predecessor(&self) -> Result<(), Refusal> {
+        InstallPointer::decode(&canonical(&self.pointer))?;
+        InstallRecord::decode_predecessor(&canonical(&self.record), &self.pointer)?;
+        if self.record.installed_by.installer != super::Installer::Inno
+            || !matches!(self.record.signing, super::Signing::Windows { .. })
+            || self.record.executables.airk.path != "service/airk.exe"
+            || self.record.executables.airkctl.path != "bin/airkctl.exe"
+            || self.record.executables.airk.sha256 == self.record.executables.airkctl.sha256
+        {
+            return Err(Refusal::Malformed);
+        }
+        Ok(())
+    }
 }
 
 /// Prepared durably before either publication write. Candidate timestamps and
@@ -64,6 +79,14 @@ impl PublicationReceipt {
     }
 
     pub fn validate_for(&self, operation: &SetupOperation) -> Result<(), Refusal> {
+        self.validate_for_with(operation, InstallationImage::validate)
+    }
+
+    fn validate_for_with(
+        &self,
+        operation: &SetupOperation,
+        validate_image: fn(&InstallationImage) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
         SetupOperation::decode(&canonical(operation), operation.created_unix_ms)?;
         if self.schema != PUBLICATION_SCHEMA {
             return Err(Refusal::UnknownSchema);
@@ -79,9 +102,9 @@ impl PublicationReceipt {
         {
             return Err(Refusal::Malformed);
         }
-        self.candidate.validate()?;
+        validate_image(&self.candidate)?;
         if let Some(prior) = &self.prior {
-            prior.validate()?;
+            validate_image(prior)?;
         }
         let expected_install_id = self
             .prior

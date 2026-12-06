@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ACTIVE_FILE: &str = "active-setup.json";
+pub(super) const ACTIVE_FILE: &str = "active-setup.json";
 
 fn validate_active(active: &ActiveSetup) -> Result<()> {
     active.validate().map_err(refusal)?;
@@ -309,7 +309,7 @@ fn image(installed: &Installed) -> InstallationImage {
     }
 }
 
-fn native(directory: &OpenedDirectory) -> Result<RootIdentity> {
+pub(super) fn native(directory: &OpenedDirectory) -> Result<RootIdentity> {
     Ok(match directory.identity()? {
         ObjectIdentity::Windows {
             volume_serial,
@@ -338,7 +338,10 @@ fn root(path: &Path, held: &mut Vec<OpenedDirectory>) -> Result<RootObservation>
     }
 }
 
-fn snapshot(locations: &Locations, held: &mut Vec<OpenedDirectory>) -> Result<RootSnapshot> {
+pub(super) fn snapshot(
+    locations: &Locations,
+    held: &mut Vec<OpenedDirectory>,
+) -> Result<RootSnapshot> {
     Ok(RootSnapshot {
         program: root(Path::new(&locations.program), held)?,
         retained: RetainedRoots {
@@ -394,12 +397,46 @@ fn bindings(roots: &RootSnapshot) -> RootBindings {
     }
 }
 
-fn optional(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+pub(super) fn optional(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
         Ok(_) => files::read_bounded(path, limit, true).map(Some),
     }
+}
+
+pub(super) fn archive_settled(
+    authority: &OpenedDirectory,
+    active: &ActiveSetup,
+    bytes: &[u8],
+) -> Result<()> {
+    ensure!(
+        active.stage == Stage::Settled,
+        "setup owner has not settled"
+    );
+    let history = private_child(authority, "setup-history")?;
+    airk_ipc::endpoint::require_private_directory_handle(history.as_file())?;
+    let name = format!("{}.json", active.operation.operation_id);
+    if let Some(previous) =
+        airk_ipc::private_record::read_private_at(&history, &name, MAX_RECOVERY_BYTES)?
+    {
+        ensure!(
+            previous == bytes,
+            "setup_owner_refused: completed history changed"
+        );
+    } else {
+        airk_ipc::private_record::write_private_at(
+            &history,
+            &name,
+            bytes,
+            MAX_RECOVERY_BYTES,
+            false,
+        )?;
+        history.sync_all()?;
+    }
+    airk_ipc::private_record::remove_private_at(authority, ACTIVE_FILE, bytes)?;
+    authority.sync_all()?;
+    Ok(())
 }
 
 pub(super) struct Owner {
@@ -439,8 +476,8 @@ impl Owner {
         let Some(owner) = Self::observe(pointer)? else {
             return Ok(None);
         };
-        let bytes = canonical(&owner.active);
         if owner.active.stage == Stage::Settled {
+            let bytes = canonical(&owner.active);
             let receipt = files::read_receipt(
                 Path::new(&owner.active.operation.locations.state),
                 &owner.active.operation.operation_id,
@@ -451,27 +488,7 @@ impl Owner {
                 .validate_settlement(&receipt)
                 .map_err(refusal)?;
             owner.existing(pointer)?;
-            let history = owner.folder.join("setup-history");
-            let history_pin = private_child(&owner.authority, "setup-history")?;
-            airk_ipc::endpoint::require_private_directory_handle(history_pin.as_file())?;
-            let name = format!("{}.json", owner.active.operation.operation_id);
-            if let Some(previous) = optional(&history.join(&name), MAX_RECOVERY_BYTES)? {
-                ensure!(
-                    previous == bytes,
-                    "setup_owner_refused: completed history changed"
-                );
-            } else {
-                airk_ipc::private_record::write_private_at(
-                    &history_pin,
-                    &name,
-                    &bytes,
-                    MAX_RECOVERY_BYTES,
-                    false,
-                )?;
-                history_pin.sync_all()?;
-            }
-            airk_ipc::private_record::remove_private_at(&owner.authority, ACTIVE_FILE, &bytes)?;
-            owner.authority.sync_all()?;
+            archive_settled(&owner.authority, &owner.active, &bytes)?;
             return Ok(None);
         }
         owner.active.admit_same_operation(operation).map_err(|_| {

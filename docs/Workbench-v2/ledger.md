@@ -2836,3 +2836,57 @@ Loopback MCP Help admits explicit indexes, sets and workspace defaults through t
 On changes based on `2b809a286`, one CI-profile Nextest run passed all 28 selected cases across seven binaries, with 1,988 skipped and no retries. The batch covered all 26 original Help cases, the new loopback Help case in 7.681 seconds, and all 60 folder observations plus the negative grant assertion in 17.494 seconds. The batch took 87.225 seconds to run and 219.63 seconds including compilation. Scoped Clippy passed with warnings denied in 58.88 seconds for Core, CLI, CLI integration fixtures and Service. Cargo formatting, the private CLI companion build and repository checks passed. Exact commands, build timings and observations are in `temp/help-no-project-receipts/review-fixes-*.log`.
 
 The Windows runs used `TYAI\tdotn` with SID and output owner `S-1-5-21-3678370870-3858642417-826968105-1002`, the warm worktree target, incremental compilation, a 25 GiB reservation and a 175 GiB free-space floor. After the writers exited, 2,733 touched target entries and one Cargo cache entry matched the verified owner. The private scratch was empty and C: had 512,062,578,688 bytes free at the final audit. The installed AIRK was untouched. Copilot recheck follows.
+
+## 5 December 2026 — Windows schema-1 predecessor reset
+
+On `prep/predecessor-reset` from `84349bfe4`, the two integrated-suite
+receipts at `20261206T035639.2623516Z` and `20261206T035906.5872350Z` show
+Inno exit 7 and `setup_owner_refused: install_file_unknown_schema`.
+`setup_role::transaction::admission_time` validated the settled
+`active-setup.json` with the current-format decoder before discovering the
+live pointer. After the original silent uninstall removed the pointer and
+program record, its settled removal still embedded the old schema-1 record.
+The old wrapper recorded `delete_indexes: keep`. In the GUI, the same native
+plan failed on the location page before the reset disclosure.
+
+Windows Setup now checks original Inno custody for schema-1 predecessors.
+The acknowledged path completes the original uninstall, verifies its
+settlement and resets the proven leftover roots. The successor archives the
+settled active operation and keeps earlier receipts as history. The schema-2
+preservation test verifies the current pointer, record, active owner and an
+index canary with both acknowledgement flags set. The separate in-place
+upgrade assignment owns schema-2 installation behavior.
+
+The Windows shell, default owner and interactive desktop matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK
+MCP was unavailable. Validation used private fixtures and Windows Rust
+1.100.1 with incremental compilation at `temp/cargo-gte-decision76`.
+C: started at 465,413,120,000 free bytes. The warm target measured 70,662,836,646
+bytes before the batch. The largest build reservation was 75 GiB and observed
+free space stayed above the campaign's 175 GiB floor.
+
+One scoped Clippy invocation stopped on import errors after 105.661 s
+(`cargo-timing-20261206T041219169Z-b7647e9b03e637ee.html`). The imports were
+corrected and the affected Rust code then compiled in Nextest. The dispatch
+allowed one Clippy invocation. CI-profile Nextest passed 136 selected cases
+across Core, Service and CLI, filtered 1,424 and completed in 189.519 s
+including build (`64244baa-fb4f-400f-bdf2-a735412bc9f1`,
+`cargo-timing-20261206T041519230Z-b7647e9b03e637ee.html`). The separately
+requested schema-2 preservation case passed in its own selection, with 1,560
+filtered and 32.129 s including build
+(`d16f86ec-7e7e-4a13-964a-933d88083899`,
+`cargo-timing-20261206T042024231Z-b7647e9b03e637ee.html`).
+
+The installer source suite passed 24 checks and skipped one compiled notice
+fixture. Both touched wrapper assertions passed again after the schema-1
+registration branch was isolated. A compile-only attempt refused the installed
+Inno compiler path before compilation because its authenticated toolchain
+closure was unavailable in that location. Formatting, repository and whitespace
+checks passed. Exact commands and logs are in
+`temp/predecessor-reset-receipts/`. Security review and a signed installer
+replay against a disposable 1.8.213 installation remain pending.
+
+After Cargo and linker exit, the owner audit covered 6,656 touched target
+entries, 403 output parents, nine receipt entries and one Cargo cache entry.
+Fixture scratch was empty. The warm target and small receipts were retained.
+C: had 458,066,931,712 free bytes at the audit.
