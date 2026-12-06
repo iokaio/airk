@@ -1519,9 +1519,9 @@ words: mcp, discover the active Workbench MCP catalog
 
 ### Check the live MCP catalog
 
-Use tools/list to see find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its current schema. Project reads need an admitted scope. Guide search is release-only.
+Use tools/list for find_code, related_code, airk_help, trail_query, read_work and read_document. Use airk_help with an exact tool name for its schema and publication version. Project reads need an admitted scope. Guide search is release-only.
 
-The catalog supplies exact names and schemas and Help gives the publication version. In a Workbench agent turn, requests use the private connection and cannot choose a different project or index set. The service records calls it receives from the attested turn, including refusals, before returning the tool result. When Activity recording is off or the write fails, the call is refused. A copied locator fails at transport once the turn credential or recording service generation is gone. That attempt returns no data and leaves no trail row.
+The private connection is pinned to the approved projects and indexes. AIRK records attested calls, including refusals, before returning results. It refuses the call when Activity recording is off or the write fails. A copied locator fails at transport once the turn credential or recording service generation is gone. That attempt returns no data and leaves no trail row.
 
 ### AIRK tools during a project turn
 
@@ -1533,9 +1533,11 @@ Grok and Antigravity require Windows Full access and the risk acknowledgement.
 - Grok's first Stop ended uncertain and left listing and a cited read open.
   The Windows follow-up listed tools, returned a cited read, cancelled an
   active turn on Stop, and observed the bridge pipe close.
-- Antigravity's earlier AIRK read turn failed. A Windows discovery replay
-  opened the actual AIRK bridge and listed tools. A cited read and
-  revocation remain unqualified.
+- Antigravity started the guarded AIRK bridge and listed tools in the Windows
+  discovery replay. The empty-list control timed out. The next live attempt
+  timed out at session setup with the AIRK descriptor, before the prompt.
+  The process tree drained and Trail reopened. A cited AIRK read and
+  copied-locator revocation remain unqualified.
 
 The connection serves the scope and revisions approved at Send. Review a new
 turn to read changed publications. Trail records the tool, outcome, scope,

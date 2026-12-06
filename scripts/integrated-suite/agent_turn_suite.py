@@ -195,6 +195,12 @@ def project_acp_observations(rows):
                     "session_new_reply", "startup_timed_out", "prompt_held",
                     "bridge_entered", "bridge_served_list"):
             projected.append({"kind": kind})
+        elif kind == "frame":
+            direction, method, elapsed = row.get("direction"), row.get("method"), row.get("elapsed_ms")
+            if (direction in ("sent", "received") and method in ("initialize", "session/new", "session/prompt")
+                    and type(elapsed) is int and 0 <= elapsed < 2 ** 64):
+                projected.append({"kind": kind, "direction": direction,
+                                  "method": method, "elapsed_ms": elapsed})
         elif kind == "prompt_stop":
             reason = row.get("reason")
             if reason in ("end_turn", "cancelled", "max_tokens", "max_turn_requests", "refusal"):

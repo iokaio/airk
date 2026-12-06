@@ -25,8 +25,11 @@ without asking. The AIRK MCP grant remains limited to the approved turn scope.
   recorded exit. An earlier AIRK read turn failed. In the paired no-prompt
   replay, the empty MCP server list timed out before the session reply.
   The actual AIRK descriptor opened an authenticated session, started the
-  guarded bridge and listed tools. A cited read and revocation remain
-  unqualified.
+  guarded bridge and listed tools. In the subsequent single live attempt,
+  Antigravity replied to initialize and timed out after Workbench sent
+  session/new with that descriptor. Workbench drained the process tree and
+  reopened Trail. The attempt ended before the model prompt. A cited read
+  and copied-locator revocation remain unqualified.
 - **Both.** Workbench-managed child start and limits, vendor resume and
   read-only Help chat are unavailable. Isolated Full-access sessions drained
   and reopened the retained Trail.

@@ -317,8 +317,14 @@ impl Session {
             return Update::Ignore;
         }
         #[cfg(all(windows, debug_assertions, feature = "test-support"))]
-        if self.stage == Stage::Session {
-            super::claude::observe_i4_acp(super::claude::I4AcpObservation::SessionNewReply);
+        match self.stage {
+            Stage::Initialize => super::claude::observe_i4_acp_frame("received", "initialize"),
+            Stage::Session => {
+                super::claude::observe_i4_acp_frame("received", "session/new");
+                super::claude::observe_i4_acp(super::claude::I4AcpObservation::SessionNewReply);
+            }
+            Stage::Prompt => super::claude::observe_i4_acp_frame("received", "session/prompt"),
+            Stage::Mode { .. } | Stage::ModeConfig => {}
         }
         if matches!(self.stage, Stage::Initialize | Stage::Session) && frame.get("result").is_none()
         {

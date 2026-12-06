@@ -22,6 +22,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+use std::time::Instant;
+
 const MAX_LINE: usize = 256 * 1024;
 const OUTPUT_WINDOW: usize = 16;
 
@@ -58,6 +61,7 @@ struct ConsoleFixture {
     executable: PathBuf,
     environment: BTreeMap<String, String>,
     live_acp: Option<I4ConsoleLiveAcp>,
+    started: Instant,
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -161,6 +165,7 @@ pub fn bind_i4_console_fixture_vendor(live_acp: Option<I4ConsoleLiveAcp>) -> any
             executable: exe,
             environment,
             live_acp,
+            started: Instant::now(),
         })
         .map_err(|_| anyhow::anyhow!("fixture already bound"))?;
     if i4_acp_discovery_only() {
@@ -206,6 +211,11 @@ pub(super) enum I4AcpObservation {
     PromptHeld,
     BridgeEntered,
     BridgeServedList,
+    Frame {
+        direction: &'static str,
+        method: &'static str,
+        elapsed_ms: u64,
+    },
     PromptStop {
         reason: &'static str,
     },
@@ -213,6 +223,20 @@ pub(super) enum I4AcpObservation {
         code: Option<i32>,
         class: &'static str,
     },
+}
+
+#[cfg(all(windows, debug_assertions, feature = "test-support"))]
+pub(super) fn observe_i4_acp_frame(direction: &'static str, method: &'static str) {
+    if let Some(fixture) = CONSOLE_FIXTURE.get()
+        && fixture.live_acp.is_some()
+        && let Ok(elapsed_ms) = u64::try_from(fixture.started.elapsed().as_millis())
+    {
+        observe_i4_acp(I4AcpObservation::Frame {
+            direction,
+            method,
+            elapsed_ms,
+        });
+    }
 }
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -948,14 +972,21 @@ fn write_loop(
         }
         #[cfg(all(windows, debug_assertions, feature = "test-support"))]
         match pending.frame["method"].as_str() {
-            Some("session/new") => match pending.frame["params"]["mcpServers"].as_array() {
-                Some(servers) if servers.is_empty() => {
-                    observe_i4_acp(I4AcpObservation::EmptyMcpSent);
+            Some("initialize") => observe_i4_acp_frame("sent", "initialize"),
+            Some("session/new") => {
+                observe_i4_acp_frame("sent", "session/new");
+                match pending.frame["params"]["mcpServers"].as_array() {
+                    Some(servers) if servers.is_empty() => {
+                        observe_i4_acp(I4AcpObservation::EmptyMcpSent);
+                    }
+                    Some(_) => observe_i4_acp(I4AcpObservation::DescriptorSent),
+                    None => {}
                 }
-                Some(_) => observe_i4_acp(I4AcpObservation::DescriptorSent),
-                None => {}
-            },
-            Some("session/prompt") => observe_i4_acp(I4AcpObservation::PromptSent),
+            }
+            Some("session/prompt") => {
+                observe_i4_acp_frame("sent", "session/prompt");
+                observe_i4_acp(I4AcpObservation::PromptSent);
+            }
             _ => {}
         }
         #[cfg(any(test, feature = "test-support"))]

@@ -5110,3 +5110,95 @@ bytes after compiler settlement. C: had 1,351,060,324,352 bytes free
 after the last cleanup. The output audit verified 271 recent target
 files, 122 parents and the Cargo cache database. No new live agent
 prompts ran on the rebased branch.
+
+### 6 December 2026 — Antigravity single live read attempt
+
+The paired discovery replay above qualified the Antigravity 1.5.21 ACP
+setup and guarded tools/list route with the exact AIRK stdio descriptor.
+The empty-list control independently reproduced a setup timeout. The
+underlying cause of either startup timeout remains unknown.
+
+The follow-up used Windows x64 and the verified TYAI\tdotn desktop and
+default owner SID S-1-5-21-3678370870-3858642417-826968105-1002.
+The worktree was wb-agent-qual on a9280071333cba2270641887157dcb44b95ad864
+with the new debug projection and replay fixture. agy --version returned
+1.5.21. The run used the existing sign-in and an isolated I4 installation,
+fixture index, and source. It made no vendor profile configuration edits.
+The operator had authorized one live attempt.
+
+With AIRK_TEST_D80_ADAPTER=agy, AIRK_TEST_D80_SCENARIO=read-revoke, and
+AIRK_TEST_I4_CONSOLE set to target/debug/examples/i4_console.exe, the test
+ran target/debug/build/airk-cli/130b892f1201e05e/out/combined_reads-130b892f1201e05e.exe
+with --ignored --exact combined_reads::ui_review::decision_80_real_full_access_acp
+--nocapture. The preflight independently located the fictional API definition.
+The configured prompt requested one find_code call and its fixture citation.
+The intended revocation check would have replayed that call with the exact
+copied locator while the console owner remained open.
+
+| Image | SHA-256 |
+| --- | --- |
+| Native test | 02cf7bd8b28aa5329c8ba8401e59da92154ab715a0931cbd1d0c29164d73e225 |
+| Debug console | 02ec0e29a34312425ab9f1b5fd830c53c1306d6927fcc0fa644340d92df95102 |
+| Private service | b87850a1dca916ee232a0451e37a61497102af30530418601307af482f4ce3ec |
+
+| Correlated ACP frame | Elapsed from fixture bind |
+| --- | --- |
+| initialize sent | 6,827 ms |
+| initialize reply received | 7,138 ms |
+| session/new with the AIRK descriptor sent | 7,139 ms |
+
+The startup watchdog elapsed before a correlated session/new reply. The
+console capture lasted 27,719 ms and recorded terminal failed with stopped
+process status. Workbench stopped at ACP setup, before sending a model
+prompt, with zero operator Stop requests. The guarded bridge, listing,
+cited read, natural turn end and
+transport revocation were unobserved in this attempt. There was no locator to
+copy. The vendor process tree drained, the retained Trail reopened, and the
+fixture source was unchanged. The native case failed in 48.52 s with 103
+filtered. The single attempt was not retried. The earlier active Stop and
+discovery listing passes stand.
+
+The configuration-free projected receipt is
+temp/d80/agy-live-read-revoke-projected.json. The native execution log is
+temp/d80/agy-live-agy-read-revoke.log. The output retains frame kinds,
+directions and times, along with the typed outcomes. It contains no ACP
+payload or copied locator values.
+
+Formatting passed. The first Clippy invocation found a missing test-only
+Instant import. The corrected warnings-denied airkctl and airk-cli check
+passed in 57.773 s. The example built in 73.520 s and Cargo produced the
+combined_reads test and matching service in 95.484 s. The 12 harness tests
+and two receipt tests passed. Commands are in temp/d80/agy-live-build-corrected.log
+and temp/d80/agy-live-harness.log.
+
+The corrected batch started with 1,344,178,769,920 free bytes on C:,
+reserved 21,474,836,480 bytes above a 161,061,273,600-byte floor, and
+observed a 6,787,506,176-byte decrease across its timed Cargo steps. The
+target used Rust 1.100.1 with incremental compilation. The recursive cleanup
+command was declined by the execution tool. After compilation settled, the
+guarded per-entry cleanup reclaimed 3,558,350,681 bytes from 4,288 audited
+owned incremental entries. Free space afterward was 1,339,878,916,096 bytes.
+The build output audit verified 278 target files, 128 parents, and the Cargo
+cache database.
+
+All 17 selected Workbench ACP, evidence MCP and adapter tests passed in the
+initial Help batch. That batch ran 34 cases with 591 filtered, and two Help
+checks rejected the 2,156-byte workbench-mcp topic. The revised topic is
+1,967 bytes. After the edit, Help generation passed two tests with 207
+filtered and the drift and native Help suite passed 17 tests with 192
+filtered. The I2 and I3 projection generators each passed their one test,
+with 415 and 149 filtered respectively. The pilot payloads matched their
+prior bytes. The shared Help catalog and sealed Admin assets were
+regenerated, and the Admin asset drift check passed. The Help commands and
+timings are in temp/d80/agy-live-help-checks.log and
+temp/d80/agy-live-help-final.log. The repository and whitespace checks use
+temp/d80/agy-live-repo-check.log and git diff --cached --check.
+
+The Help batches used the same target, incremental setting and 150 GiB
+floor. Their C: admission readings were 1,336,579,342,336 and
+1,337,533,517,824 bytes free, each with a 21,474,836,480-byte reservation.
+The greatest logged decreases were 1,895,067,648 and 3,362,406,400 bytes
+respectively. The verified per-entry cleanups reclaimed 2,014,406,285 and
+2,427,175,148 bytes. The final audit verified 4,223 target outputs,
+113 parents and the Cargo cache database. C: had 1,336,658,485,248 bytes
+free after the final cleanup.

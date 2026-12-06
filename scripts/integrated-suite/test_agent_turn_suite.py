@@ -164,6 +164,10 @@ class AgentTurnSuiteTests(unittest.TestCase):
              "message": "private vendor text"},
             {"kind": "prompt_error", "code": "profile", "class": {"profile": "private"}},
             {"kind": "unrecognized", "config": "private"},
+            {"kind": "frame", "direction": "received", "method": "session/new",
+             "elapsed_ms": 917, "result": {"vendor_configuration": "private"}},
+            {"kind": "frame", "direction": "received", "method": "private", "elapsed_ms": 922},
+            {"kind": "frame", "direction": "sent", "method": "initialize", "elapsed_ms": True},
             {"kind": "prompt_stop", "reason": "refusal", "config": "private"},
             {"kind": "prompt_stop", "reason": "vendor message"},
         ]), [
@@ -172,6 +176,7 @@ class AgentTurnSuiteTests(unittest.TestCase):
             {"kind": "prompt_sent"},
             {"kind": "prompt_error", "code": -32603, "class": "quota"},
             {"kind": "prompt_error", "code": None, "class": "unknown"},
+            {"kind": "frame", "direction": "received", "method": "session/new", "elapsed_ms": 917},
             {"kind": "prompt_stop", "reason": "refusal"},
         ])
 

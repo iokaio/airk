@@ -5,6 +5,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
+
+import winerror
 
 from agent_turn_console import capture, normalized
 from agent_turn_suite import cited_mcp_tools, file_tree, project_acp_observations, trail_events
@@ -24,7 +27,8 @@ def qualify(args):
         return json.loads(reply.stdout)
 
     scenario = os.environ.get("AIRK_TEST_D80_SCENARIO", "separate")
-    require(scenario in {"separate", "read", "stop", "read-stop", "discovery", "discovery-compare"},
+    require(scenario in {"separate", "read", "stop", "read-stop", "read-revoke",
+                         "discovery", "discovery-compare"},
             "Unknown qualification scenario")
     discovery = scenario in {"discovery", "discovery-compare"}
     require(scenario != "discovery-compare" or args.adapter == "agy",
@@ -53,7 +57,8 @@ def qualify(args):
         require({"kind": "discovery_enabled"} in markers,
                 "The fixture did not attest that model submission is disabled")
 
-    def turn(name, action, prompt, *, stop_after_text=None, stop_after_bridge=False):
+    def turn(name, action, prompt, *, stop_after_text=None, stop_after_bridge=False,
+             replay_bridge_read=None):
         config = {
             "command": [*base, "workbench", "--console", "--root", str(args.source),
                         "--index", args.index, "--project", args.project,
@@ -63,10 +68,13 @@ def qualify(args):
             "mode": "full-access", "bridge": str(args.client),
             "stop_after_text": stop_after_text, "stop_after_bridge": stop_after_bridge,
             "stop_after_acknowledgement": action == "stop" and not discovery,
+            "replay_bridge_read": replay_bridge_read,
         }
         offset = observations.stat().st_size
         before = file_tree(args.source)
+        start = time.monotonic()
         result = capture(config, args.scratch / name)
+        elapsed_ms = round((time.monotonic() - start) * 1_000)
         with observations.open("rb") as witness:
             witness.seek(offset)
             observed = witness.read(16_385)
@@ -80,7 +88,10 @@ def qualify(args):
             "phase": turn_state.get("phase"), "terminal": turn_state.get("terminal_kind"),
             "stop": turn_state.get("stop_status"), "uncertain": turn_state.get("uncertain_reason"),
             "stop_submitted": bool(result.get("requested_stop")),
-            "acp_observations": result["acp_observations"],
+            "elapsed_ms": elapsed_ms,
+            "last_acp_frames": [row for row in result["acp_observations"] if row["kind"] == "frame"][-8:],
+            "acp_observations": [row for row in result["acp_observations"] if row["kind"] != "frame"],
+            "copied_locator_probe": result.get("copied_locator_probe"),
             "harness_error": str(result.get("harness_error") or "").partition(":")[0],
             "refusal": refusal.get("code") if isinstance(refusal, dict) else None,
         }), flush=True)
@@ -173,7 +184,8 @@ def qualify(args):
                 stop_after_text="D80 READ FINISHED", stop_after_bridge=True,
             )
         else:
-            read = turn("read", "answer", read_prompt)
+            read = turn("read", "answer", read_prompt,
+                        replay_bridge_read=query if scenario == "read-revoke" else None)
     if scenario in {"stop", "separate"}:
         stopped = turn("stop", "stop", "Begin your answer with READY. Then describe thirty "
                        "fictional payout examples. Do not edit.")
@@ -204,6 +216,17 @@ def qualify(args):
             "cited_find_code_observed": expected_citation and "find_code" in cited_mcp_tools(read_trail),
             "retained_trail_reopened": bool(trail_events(read_trail)) and read_trail == trail(read),
             "bridge_closed_after_read": read_closed,
+        })
+    if scenario == "read-revoke":
+        turn_state = read["turn"]
+        report.update({
+            "natural_turn_end": (turn_state["terminal_kind"] == "completed"
+                                 and turn_state["stop_status"] == "stopped"
+                                 and not read.get("requested_stop")),
+            "copied_locator_failed_at_transport": read.get("copied_locator_probe") == {
+                "locator_copied": True, "pipe_open_error": winerror.ERROR_FILE_NOT_FOUND,
+                "mcp_exit": 1, "mcp_stdout_bytes": 0,
+            },
         })
     if stopped:
         turn_state = stopped["turn"]

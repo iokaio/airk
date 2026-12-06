@@ -13,6 +13,7 @@ import time
 import psutil
 import win32api
 import win32con
+import win32file
 import win32job
 import win32pipe
 import winerror
@@ -56,7 +57,7 @@ class ProcessWitness:
         self.client = child
         self.expected = normalized(executable)
         self.bridge = normalized(bridge) if bridge else None
-        self.bridge_pipes = set()
+        self.bridge_pipes = {}
         self.seen = {}
         self.match = threading.Event()
         self.done = threading.Event()
@@ -102,9 +103,11 @@ class ProcessWitness:
             locator = process.environ().get("AIRK_WORKBENCH_EVIDENCE_PIPE", "")
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             return
-        path = locator.split(":", 2)[-1]
-        if re.fullmatch(r"\\\\\.\\pipe\\airk-1\.4-wb-child-[0-9a-f]{32}", path):
-            self.bridge_pipes.add(path)
+        parts = locator.split(":", 2)
+        if (len(parts) == 3 and parts[0] == str(self.client)
+                and re.fullmatch(r"[0-9]{1,20}", parts[1])
+                and re.fullmatch(r"\\\\\.\\pipe\\airk-1\.4-wb-child-[0-9a-f]{32}", parts[2])):
+            self.bridge_pipes[parts[2]] = locator
 
     def bridge_closed(self):
         if not self.bridge_pipes:
@@ -117,6 +120,40 @@ class ProcessWitness:
                     continue
             return False
         return True
+
+    def replay_bridge_locator(self, config):
+        if len(self.bridge_pipes) != 1:
+            return {"locator_copied": False}
+        path, locator = next(iter(self.bridge_pipes.items()))
+        result = {"locator_copied": True}
+        # Probe the named pipe itself so an early bridge error cannot masquerade
+        # as transport revocation. The owning console is still running here.
+        try:
+            handle = win32file.CreateFile(
+                path, win32con.GENERIC_READ | win32con.GENERIC_WRITE, 0, None,
+                win32con.OPEN_EXISTING, 0, None,
+            )
+        except win32file.error as error:
+            result["pipe_open_error"] = error.winerror
+        else:
+            handle.Close()
+            result["pipe_open_error"] = None
+        # Keep the locator in the replay child's environment only. Retain no
+        # request, response bytes or vendor diagnostic text.
+        frame = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                 "params": {"name": "find_code", "arguments": config["replay_bridge_read"]}}
+        try:
+            reply = subprocess.run(
+                [config["bridge"], "workbench", "evidence-mcp"],
+                input=(json.dumps(frame) + "\n").encode("utf-8"), capture_output=True,
+                env=dict(os.environ, AIRK_WORKBENCH_EVIDENCE_PIPE=locator),
+                cwd=config["root"], timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except subprocess.TimeoutExpired:
+            result["mcp_timeout"] = True
+        else:
+            result.update({"mcp_exit": reply.returncode, "mcp_stdout_bytes": len(reply.stdout)})
+        return result
 
     def evidence(self, after):
         observed = list(self.seen.values())
@@ -411,6 +448,9 @@ def inner(job_file):
             witness.done.set()
             witness.thread.join(timeout=2)
             result["processes"] = witness.evidence(witness.sample())
+            if (config.get("replay_bridge_read") and terminal(result.get("turn"))
+                    and not result["processes"]["survivors"] and child.poll() is None):
+                result["copied_locator_probe"] = witness.replay_bridge_locator(config)
             dump(directory / "processes.json", result["processes"])
             key(win32con.VK_F10)
             child.wait(timeout=10)

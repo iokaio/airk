@@ -247,9 +247,13 @@ Build the debug i4_console example via airkctl test-support and select it with
 AIRK_TEST_I4_CONSOLE. Run the ignored decision_80_real_full_access_acp case
 from airk-cli combined_reads with test-i4-fixture. Set AIRK_TEST_D80_ADAPTER
 to grok or agy. AIRK_TEST_D80_SCENARIO selects separate, read, stop,
-read-stop or discovery. The separate scenario submits up to two subscription
-prompts. Read, stop and read-stop submit at most one. Discovery holds the
-prompt in the verified debug fixture and exercises only the real ACP setup.
+read-stop, read-revoke, discovery or discovery-compare. The separate scenario
+submits up to two subscription prompts. Each read or Stop scenario submits at
+most one. Read-revoke waits for natural completion, checks the cited Trail
+read and replays it with the copied locator while the console owner is still
+open. It requires a missing Windows pipe and zero response bytes from the
+relay. Discovery holds the prompt in the verified debug fixture and exercises
+the real ACP setup without submitting a provider prompt.
 For Antigravity, discovery-compare holds both prompts and compares an empty
 MCP server list with the real AIRK stdio descriptor in the same I4 fixture.
 It records the actual stdin write, session reply, setup timeout and bridge
@@ -260,5 +264,7 @@ installation and uses the selected vendor's existing Windows sign-in.
 The retained native test log reports the guarded bridge, catalog listing,
 read, Trail and typed Stop outcome. The debug fixture records a fixed
 observation when the actual bridge relays tools/list. For a correlated ACP
-prompt error, it reports the numeric code and a fixed error class.
-The console exchange and observation file live inside the disposable fixture.
+prompt error, it reports the numeric code and a fixed error class. It also
+retains timing and the method and direction of the most recent correlated
+initialize, session/new and session/prompt frames. The console exchange and
+observation file live inside the disposable fixture.
