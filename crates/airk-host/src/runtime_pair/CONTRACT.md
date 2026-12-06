@@ -20,6 +20,12 @@ helper omission rule. Strict predecessor decoding still rejects unknown keys,
 null/extra helper values and missing helper identity. Strict Core schema 3
 decoding refuses missing, duplicate or unknown keys and invalid claims.
 
+Standalone Windows and Linux resolve the program root from the exact
+Core-owned service path and the co-located installer inventory. Portable and
+native pairs use their runtime root. macOS resolves the root beside the sealed
+`AIRK.app`. The native pair's original receipt and inventory describe identical
+image bytes across these placements. The CLI resolves through the same layout.
+
 `read_installed_pair` is structural only. It validates metadata and explicit
 approved version/host target, but performs no hidden executable hashes and
 does not authorize execution. Installer inventory passes retain their own

@@ -65,6 +65,26 @@ fn bare_unknown_and_pending_roles_are_refused() {
 }
 
 #[test]
+fn runtime_build_observation_accepts_only_the_fixed_selector() {
+    assert_eq!(
+        parse(&args(&["airksvc", SELECTOR, "observe-runtime-build"]))
+            .unwrap()
+            .unwrap(),
+        RoleRequest::ObserveRuntimeBuild
+    );
+    assert!(
+        parse(&args(&[
+            "airksvc",
+            SELECTOR,
+            "observe-runtime-build",
+            "extra"
+        ]))
+        .unwrap()
+        .is_err()
+    );
+}
+
+#[test]
 fn service_detached_requires_its_authority_arguments() {
     let root = std::env::temp_dir().join("airk-role-fixture");
     let root = root.to_str().unwrap();
@@ -268,6 +288,10 @@ fn listed_roles_match_the_reviewed_table() {
         let name = role["name"].as_str().unwrap();
         let outcome = parse(&args(&["airk", SELECTOR, name])).unwrap();
         match role["status"].as_str().unwrap() {
+            "served" if name == "observe-runtime-build" => assert_eq!(
+                parse(&args(&["airk", SELECTOR, name])).unwrap().unwrap(),
+                RoleRequest::ObserveRuntimeBuild
+            ),
             "served" if name == "service-login-current" => assert_eq!(
                 outcome.expect("the reviewed fixed Mac login role has no syntax arguments"),
                 RoleRequest::ServiceLoginCurrent,

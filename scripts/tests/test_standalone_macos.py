@@ -210,7 +210,10 @@ class SplitServiceMacInstaller(unittest.TestCase):
             bundle = {name for name in files if name.startswith("AIRK.app/")}
             legal = {"notices/" + name for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")}
             notices = {name for name in files if name.startswith("notices/")}
-            self.assertEqual(set(inventory["files"]), bundle | legal | notices)
+            receipts = {"airk-install.json", "airk-runtime.json", "airk-build.json"}
+            self.assertEqual(set(inventory["files"]), bundle | legal | notices | receipts)
+            for name in receipts:
+                self.assertEqual((contents / "payload" / name).read_bytes(), (runtime / name).read_bytes())
             self.assertEqual(inventory["executables"], {"airk": "AIRK.app/Contents/MacOS/airksvc",
                                                         "airkctl": "AIRK.app/Contents/MacOS/airk"})
             self.assertEqual(inventory["signing"], {"platform": "macos", "team_id": "5PX7D99PXA"})

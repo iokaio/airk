@@ -85,7 +85,7 @@ def split_installer_files(version, target, inventory_sha256, roster_sha256, airk
 
 def service_layout(runtime, files, layout):
     """The section 9.5 macOS program layout from a validated (signed) split runtime: AIRK.app
-    as signed, the root legal files and notices/ beside it; pair metadata stays out."""
+    as signed, with the original C7 receipts and notices/ beside it."""
     mapping = module("standalone_macos_layout", "package-standalone-linux.py").layout_names(files, "macos")
     layout.mkdir(parents=True, exist_ok=False)
     placed = {}

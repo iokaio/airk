@@ -121,8 +121,9 @@ native_tests = importlib.util.module_from_spec(NATIVE_TESTS_SPEC)
 NATIVE_TESTS_SPEC.loader.exec_module(native_tests)
 SOURCE = {"sha256": "1" * 64, "files": 4}
 # The section 9.5 Linux program layout: the two images by reviewed path, the root legal files under
-# notices/, and the runtime's notices/ tree as it is; pair metadata never enters the program folder.
-SPLIT_FIXED = {"bin/airk", "service/airksvc", "notices/LICENSE", "notices/NOTICE", "notices/THIRD_PARTY_NOTICES.md"}
+# notices/, the runtime's notices/ tree and the unmodified C7 receipts at the program root.
+C7_NAMES = {"airk-install.json", "airk-runtime.json", "airk-build.json"}
+SPLIT_FIXED = {"bin/airk", "service/airksvc", "notices/LICENSE", "notices/NOTICE", "notices/THIRD_PARTY_NOTICES.md"} | C7_NAMES
 
 
 def split_layout(payload):
@@ -201,7 +202,7 @@ class ServiceLayoutNames(unittest.TestCase):
     NOTICES = {"notices/LICENSE": "LICENSE", "notices/NOTICE": "NOTICE",
                "notices/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md", "notices/inventory.json": "notices/inventory.json"}
 
-    def test_each_platform_places_both_images_and_notices_and_keeps_pair_metadata_out(self):
+    def test_each_platform_places_both_images_notices_and_original_c7_receipts(self):
         cases = {"linux": ({"airksvc": "8" * 64, "airk": "9" * 64}, {"service/airksvc": "airksvc", "bin/airk": "airk"}),
                  "windows": ({"airksvc.exe": "8" * 64, "airk.exe": "9" * 64},
                              {"service/airksvc.exe": "airksvc.exe", "bin/airk.exe": "airk.exe"}),
@@ -212,7 +213,7 @@ class ServiceLayoutNames(unittest.TestCase):
                             "AIRK.app/Contents/Info.plist": "AIRK.app/Contents/Info.plist"})}
         for os_name, (images, placed) in cases.items():
             with self.subTest(os_name=os_name):
-                self.assertEqual(package.layout_names({**self.COMMON, **images}, os_name), {**self.NOTICES, **placed})
+                self.assertEqual(package.layout_names({**self.COMMON, **images}, os_name), {**self.NOTICES, **{name: name for name in C7_NAMES}, **placed})
         with self.assertRaisesRegex(ValueError, "outside the service layout"):
             package.layout_names({"AIRK.app/Contents/MacOS/airksvc": "8" * 64}, "windows")
 
@@ -221,7 +222,7 @@ class ServiceLayoutNames(unittest.TestCase):
         native = {"airk-cuda-runtime.json": "c" * 64, "libonnxruntime_providers_cuda.so": "d" * 64}
         files = {**self.COMMON, **image, **native}
         self.assertEqual(package.layout_names(files, cuda_files=native),
-                         {**self.NOTICES, "service/airksvc": "airksvc", "bin/airk": "airk",
+                         {**self.NOTICES, **{name: name for name in C7_NAMES}, "service/airksvc": "airksvc", "bin/airk": "airk",
                           "service/airk-cuda-runtime.json": "airk-cuda-runtime.json",
                           "service/libonnxruntime_providers_cuda.so": "libonnxruntime_providers_cuda.so"})
         for roster in ({"airk-cuda-runtime.json": native["airk-cuda-runtime.json"]},

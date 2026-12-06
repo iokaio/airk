@@ -77,7 +77,12 @@ fn validate_split_build(
         "build receipt pair differs from running payload"
     );
     ensure!(
-        declared.airk_sha256.to_string() == executable,
+        declared.airk_sha256.to_string() == executable
+            && inventory
+                .files
+                .get(declared.service_relative_path()?)
+                .map(String::as_str)
+                == Some(executable),
         "split build service image differs"
     );
     let metadata = bounded(&root.join("airk-runtime.json"), 4096)?;
@@ -92,7 +97,7 @@ fn validate_split_build(
         inventory.files.get(cli_name) == Some(&cli_hash),
         "split CLI differs from runtime inventory"
     );
-    let cli = root.join(cli_name);
+    let cli = airk_host::runtime_pair::split_cli_path(main, declared)?;
     airk_host::install_files::safe_file(&cli)?;
     ensure!(
         airk_host::runtime_pair::digest_file(&cli)? == cli_hash,
@@ -111,20 +116,11 @@ fn build(
     let bytes = bounded(&root.join("airk-install.json"), 512 * 1024)?;
     let payload = format!("{:x}", Sha256::digest(&bytes)).parse()?;
     let inventory: Inventory = serde_json::from_slice(&bytes)?;
-    let name = main
-        .strip_prefix(root)?
-        .to_str()
-        .context("runtime image name unavailable")?
-        .replace('\\', "/");
     ensure!(
         matches!(
             inventory.schema,
             1 | airk_core::runtime_metadata::SPLIT_INSTALL_MANIFEST_SCHEMA
-        ) && inventory.version == env!("CARGO_PKG_VERSION")
-            && inventory
-                .files
-                .get(&name)
-                .is_some_and(|hash| hash == executable),
+        ) && inventory.version == env!("CARGO_PKG_VERSION"),
         "runtime inventory differs from this image"
     );
     let receipt_bytes = bounded(&root.join("airk-build.json"), 16384)?;
@@ -136,6 +132,15 @@ fn build(
     let receipt: Receipt = serde_json::from_slice(&receipt_bytes)?;
     let observed = match receipt.schema {
         1 => {
+            let name = main
+                .strip_prefix(root)?
+                .to_str()
+                .context("runtime image name unavailable")?
+                .replace('\\', "/");
+            ensure!(
+                inventory.files.get(&name).map(String::as_str) == Some(executable),
+                "runtime inventory differs from this image"
+            );
             ensure!(
                 receipt.profile.len() <= 32 && receipt.rustc.len() <= 2048,
                 "invalid build receipt"

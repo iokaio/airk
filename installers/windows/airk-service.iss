@@ -62,6 +62,11 @@ Source: "{#AirkPayload}\{#AirkModelDirectory}\config.json"; DestDir: "{app}\{#Ai
 Source: "{#AirkPayload}\{#AirkModelDirectory}\LICENSE-Apache-2.0.txt"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\{#AirkModelDirectory}\NOTICE.md"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
 #endif
+#ifdef AirkBuildMetadata
+Source: "{#AirkPayload}\airk-install.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\airk-runtime.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
+Source: "{#AirkPayload}\airk-build.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
+#endif
 Source: "{#AirkPayload}\payload-inventory.json"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldPlacePayload
 ; The same bytes, extracted to {tmp} for the plan and preflight that run
 ; before any file is placed.

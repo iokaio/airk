@@ -101,8 +101,6 @@ def split_installer_payload(files, target, version, artifact, admin=None, layout
     images = SPLIT_LAYOUT_IMAGES.get(target, {})
     layout = {}
     for name, data in files.items():
-        if name in ("airk-install.json", "airk-runtime.json", "airk-build.json"):
-            continue
         if name in cuda_names:
             layout["service/" + name] = data
         else:

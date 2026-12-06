@@ -15,6 +15,9 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Native process helpers](cuda-native-execution/README.md): maintained owned
   execution primitives used by CUDA and model checks.
 - [Local build workflow](local-build-README.md): application build and packaging.
+  The Windows standalone packager extracts the compiled installer and checks
+  its placed model, images and C7 receipts. The extracted service image reports
+  build health through `observe-runtime-build` without running Setup.
 - `python -B scripts/package-workbench-model.py` provisions or verifies build
   inputs for the built-in gte reranker. It keeps the publisher INT8 and FP16
   graphs, tokenizer and config in `temp/gte-embedded/` by default. Set

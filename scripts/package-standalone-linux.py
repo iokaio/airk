@@ -196,7 +196,7 @@ LAYOUT_IMAGES = {"linux": {"airksvc": "service/airksvc", "airk": "bin/airk"},
 
 def layout_names(files, os_name="linux", *, cuda_files=None):
     """The section 9.5 program layout of a validated split runtime roster, without touching files:
-    layout path -> runtime name. Pair metadata stays out of the program folder; the root legal
+    layout path -> runtime name. The original C7 receipts stay at the program root. The root legal
     files move under notices/; any other file is refused. One owner for the three packagers and
     release assembly (github-release.py)."""
     images = LAYOUT_IMAGES[os_name]
@@ -215,8 +215,8 @@ def layout_names(files, os_name="linux", *, cuda_files=None):
     mapping = {}
     for name in files:
         if name in PAIR_METADATA:
-            continue
-        if name in images:
+            placed = name
+        elif name in images:
             placed = images[name]
         elif cuda_files is not None and name in cuda_files:
             placed = "service/" + name
@@ -232,7 +232,7 @@ def layout_names(files, os_name="linux", *, cuda_files=None):
 
 def service_layout(runtime, files, layout, *, cuda_files=None):
     """The section 9.5 program layout from a validated split runtime; returns layout path -> runtime name.
-    Pair metadata stays out of the program folder (as on Windows); any other file is refused."""
+    The original C7 receipts stay outside the service/ directory."""
     mapping = layout_names(files, cuda_files=cuda_files)
     layout.mkdir(parents=True, exist_ok=False)
     for placed, name in sorted(mapping.items()):

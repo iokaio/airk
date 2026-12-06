@@ -506,6 +506,19 @@ impl InstallPointer {
     }
 }
 
+/// The service and client paths inside a standalone install's program root.
+pub fn standalone_executables(os: &str) -> Option<(&'static str, &'static str)> {
+    match os {
+        "windows" => Some(("service/airksvc.exe", "bin/airk.exe")),
+        "linux" => Some(("service/airksvc", "bin/airk")),
+        "macos" => Some((
+            "AIRK.app/Contents/MacOS/airksvc",
+            "AIRK.app/Contents/MacOS/airk",
+        )),
+        _ => None,
+    }
+}
+
 impl Signing {
     /// The service and client paths inside the sealed portable archive root.
     pub const fn portable_executables(&self) -> (&'static str, &'static str) {
@@ -526,12 +539,12 @@ impl InstallRecord {
         let record = Self::decode_layout(bytes, pointer, RECORD_SCHEMA)?;
         let (service, client) = match (&record.signing, record.installed_by.installer) {
             (signing, Installer::Portable) => signing.portable_executables(),
-            (Signing::Windows { .. }, _) => ("service/airksvc.exe", "bin/airk.exe"),
-            (Signing::Linux { .. }, _) => ("service/airksvc", "bin/airk"),
-            (Signing::Macos { .. }, _) => (
-                "AIRK.app/Contents/MacOS/airksvc",
-                "AIRK.app/Contents/MacOS/airk",
-            ),
+            (signing, _) => standalone_executables(match signing {
+                Signing::Windows { .. } => "windows",
+                Signing::Linux { .. } => "linux",
+                Signing::Macos { .. } => "macos",
+            })
+            .ok_or(Refusal::Malformed)?,
         };
         if record.executables.airk.path != service
             || record.executables.airkctl.path != client

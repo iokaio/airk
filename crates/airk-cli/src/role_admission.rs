@@ -25,9 +25,10 @@ pub const SELECTOR: &str = "__airk_role";
 /// or developer owners; the `airk` binary parses its arguments.
 pub const INTERIM: &str = "setup-interim";
 /// Roles named by the contract, in the order of `fixtures/split/i4/role_admission.json`.
-pub const ROLES: [&str; 9] = [
+pub const ROLES: [&str; 10] = [
     "service-detached",
     "service-foreground",
+    "observe-runtime-build",
     "setup-interim",
     "service-login",
     "service-login-current",
@@ -50,6 +51,7 @@ pub enum RoleRequest {
         nonce: Incarnation,
         root: PathBuf,
     },
+    ObserveRuntimeBuild,
     /// Phase 4: the service in the foreground on an explicit control root,
     /// for development, tests and an external supervisor (was `airk serve`).
     ServiceForeground {
@@ -152,6 +154,13 @@ fn parse_role(arguments: &[OsString]) -> Result<RoleRequest> {
                 });
             }
             Ok(RoleRequest::ServiceDetached { runtime_dir, nonce })
+        }
+        "observe-runtime-build" => {
+            ensure!(
+                arguments.len() == 1,
+                "role_admission_refused: unexpected role argument"
+            );
+            Ok(RoleRequest::ObserveRuntimeBuild)
         }
         "service-foreground" => {
             let mut runtime_dir = None;
@@ -545,6 +554,11 @@ pub async fn run(request: RoleRequest) -> Result<()> {
         } => {
             crate::setup_role::portable_fixture::admit_runtime(&root, &runtime_dir)?;
             run_detached(&runtime_dir, nonce).await
+        }
+        RoleRequest::ObserveRuntimeBuild => {
+            let observation = crate::runtime_metadata::process();
+            serde_json::to_writer(std::io::stdout().lock(), &observation)?;
+            Ok(())
         }
         RoleRequest::ServiceForeground {
             runtime_dir,

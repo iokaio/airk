@@ -197,8 +197,10 @@ class WindowsInstallerContracts(unittest.TestCase):
             with (output / context["artifact"]).open("ab") as stream:
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
-            with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature):
+            with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
+                    patch.object(windows, "verify_compiled_model") as verify:
                 windows.record(output)
+            self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())
             self.assertEqual(receipt["installer_kind"], "windows_inno")
             self.assertEqual(receipt["runtime_install_sha256"], native["runtime_install_sha256"])
@@ -325,7 +327,8 @@ class SplitWindowsInstaller(unittest.TestCase):
     # Reviewed, checked-in expectations (split plan §9.5; scripts/signing-identity.json).
     LAYOUT = {"bin/airk.exe", "service/airksvc.exe", "notices/LICENSE", "notices/NOTICE",
               "notices/THIRD_PARTY_NOTICES.md", "notices/inventory.json", "notices/dep-1.0/LICENSE",
-              "notices/inno-setup/LICENSE.txt", "payload-inventory.json"}
+              "notices/inno-setup/LICENSE.txt", "payload-inventory.json",
+              "airk-install.json", "airk-runtime.json", "airk-build.json"}
     SIGNING = {"platform": "windows", "publisher": "CN=Ioka LLC, O=Ioka LLC, L=Mapleton, S=Utah, C=US",
                "identity_eku": "1.3.6.1.4.1.311.97.88309284.513035131.587831003.613935669"}
     ADMIN = SERVICE_ADMIN
@@ -424,7 +427,8 @@ class SplitWindowsInstaller(unittest.TestCase):
             self.assertEqual(command[1], "/Qp")
             self.assertEqual(Path(command[-1]).name, "airk-service.iss")
             self.assertEqual(set(command[2:-1]), {
-                "/DAirkVersion=1.8.24", "/DAirkLegacyLayout=1", f"/DAirkOutput={output / 'work/compiled'}",
+                "/DAirkVersion=1.8.24", "/DAirkLegacyLayout=1", "/DAirkBuildMetadata=1",
+                f"/DAirkOutput={output / 'work/compiled'}",
                 "/DAirkArtifact=airk-1.8.24-x86_64-pc-windows-msvc-installer",
                 f"/DAirkUninstallers={output / 'work/uninstallers'}", f"/DAirkPayload={context['layout']}",
                 f"/DAirkInventorySHA={files['payload-inventory.json']}",
@@ -481,6 +485,55 @@ class SplitWindowsInstaller(unittest.TestCase):
                     verified_extractor.assert_called_once_with(
                         base / "innounp.exe", windows.inno.EXTRACTOR_BYTES, windows.inno.EXTRACTOR_SHA256)
 
+    def test_compiled_installer_refuses_absent_or_mismatched_native_build_health(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            artifact = base / "installer.exe"
+            artifact.write_bytes(b"MZ fixture")
+            iscc = base / "toolchain/ISCC.exe"
+            iscc.parent.mkdir()
+            iscc.touch()
+            receipt = {"source": {"sha256": "a" * 64, "files": 7}, "profile": "release", "rustc": "rustc fixture"}
+            service = "service/airksvc.exe"
+            payload = {"payload-inventory.json": b"{}", "airk-install.json": b"{}", "airk-runtime.json": b"{}",
+                       "airk-build.json": json.dumps(receipt).encode(), service: b"MZ service", "bin/airk.exe": b"MZ CLI"}
+            expected = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
+            build = {"source_sha256": "a" * 64, "source_files": 7, "profile": "release", "rustc": "rustc fixture"}
+            healthy = {"version": "1.8.24", "executable_sha256": expected[service],
+                       "payload_sha256": expected["airk-install.json"], "metadata_error": None, "build": build}
+
+            for mutation in (None, "lost_receipt", "null_build", "wrong_inventory", "wrong_source"):
+                with self.subTest(mutation=mutation):
+                    def run(command, *, cwd, **options):
+                        self.assertTrue(options["check"])
+                        if command[0] == base / "innounp.exe":
+                            for name, data in payload.items():
+                                self.assertIn("{app}\\" + name.replace("/", "\\"), command)
+                                if mutation != "lost_receipt" or name != "airk-build.json":
+                                    path = cwd / "{app}" / name
+                                    path.parent.mkdir(parents=True, exist_ok=True)
+                                    path.write_bytes(data)
+                            return
+                        self.assertEqual(command, [cwd / service, "__airk_role", "observe-runtime-build"])
+                        observed = dict(healthy)
+                        if mutation == "null_build":
+                            observed["build"] = None
+                        elif mutation == "wrong_inventory":
+                            observed["payload_sha256"] = "0" * 64
+                        elif mutation == "wrong_source":
+                            observed["build"] = {**build, "source_files": 99}
+                        return windows.subprocess.CompletedProcess(command, 0, stdout=json.dumps(observed).encode())
+
+                    with patch.object(windows.inno, "read_exact"), patch.object(windows.subprocess, "run", side_effect=run):
+                        if mutation == "lost_receipt":
+                            with self.assertRaises(FileNotFoundError):
+                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                        elif mutation:
+                            with self.assertRaisesRegex(ValueError, "service build health differs"):
+                                windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+                        else:
+                            windows.verify_compiled_model(artifact, iscc, "1.8.24", expected=expected)
+
     @unittest.skipUnless(os.environ.get("AIRK_TEST_ISCC"), "reviewed Inno compiler fixture is unavailable")
     def test_real_iss_compiles_and_extracts_all_model_files(self):
         iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
@@ -500,7 +553,7 @@ class SplitWindowsInstaller(unittest.TestCase):
             model_root.mkdir(parents=True)
             for name, data in fake.items():
                 (model_root / name).write_bytes(data)
-            command = [iscc, "/Qp", "/DAirkVersion=1.8.213", f"/DAirkPayload={layout}",
+            command = [iscc, "/Qp", "/DAirkVersion=1.8.213", "/DAirkBuildMetadata=1", f"/DAirkPayload={layout}",
                        f"/DAirkOutput={root}", f"/DAirkInventorySHA={files['payload-inventory.json']}",
                        f"/DAirkBinarySHA={files['service/airksvc.exe']}",
                        f"/DAirkCtlBinarySHA={files['bin/airk.exe']}"]
@@ -512,8 +565,10 @@ class SplitWindowsInstaller(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             with patch.object(windows.package, "runtime_builder", return_value=builder), \
                  patch.object(builder, "load_script", return_value=model), \
-                 patch.object(model, "read_catalog", return_value=pins):
-                windows.verify_compiled_model(artifact, iscc, "1.8.213")
+                 patch.object(model, "read_catalog", return_value=pins), \
+                 patch.object(windows, "verify_compiled_build") as observe:
+                windows.verify_compiled_model(artifact, iscc, "1.8.213", expected=files)
+            observe.assert_called_once()
             (model_root / "NOTICE.md").unlink()
             refused = windows.subprocess.run(
                 [*command, "/DAirkArtifact=missing-notice", windows.SERVICE_SCRIPT],
@@ -530,8 +585,10 @@ class SplitWindowsInstaller(unittest.TestCase):
             with (output / context["artifact"]).open("ab") as stream:
                 stream.write(b" fictional outer signature")
             p1, p2 = self.context_patches(runtime, native, compiler)
-            with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature):
+            with p1, p2, patch.object(windows, "verified_signature", side_effect=self.signature), \
+                    patch.object(windows, "verify_compiled_model") as verify:
                 windows.record(output)
+            self.assertEqual(verify.call_args.kwargs["expected"], context["layout_files"])
             receipt = json.loads((output / "publish/installer.json").read_text())
             self.assertEqual(set(receipt["payload"]), {"payload/" + name for name in self.LAYOUT})
             self.assertEqual(receipt["payload_schema"], "airk-service-payload/1")

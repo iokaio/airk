@@ -9,9 +9,14 @@ not executable, installation, signing, publication or qualification authority.
 Missing or invalid evidence stays build=None with the existing metadata error.
 
 The inventory reader accepts schema 1 and the current C7 split install
-manifest. For a portable installation it reads the inventory and build receipt
-from `runtime/` under the archive root. The actual image hash and complete
-build receipt bytes must match the native-version inventory. The legacy
+manifest. It reads the original C7 inventory, pair declaration and build receipt
+from `runtime/` under a portable archive root or from the standalone program
+root. Standalone packagers place the three original documents beside the
+platform layout and include them in `payload-inventory.json`. Host resolves the
+running service and CLI using the same standalone image paths as the install
+record. The C7 inventory keeps its original native-relative keys when Windows
+and Linux relocate the images into `service/` and `bin/`. The actual service
+image hash and complete build receipt bytes must match that inventory. The legacy
 observation bounds the inventory at 512 KiB, receipt at 16 KiB, profile at 32
 bytes, and rustc at 2,048 bytes. The reader refuses unknown inventory and
 receipt schemas.
@@ -23,7 +28,7 @@ profile. Current C7 rustc must be nonempty and at most4096 Unicode characters,
 with C0 controls refused except CR/LF/TAB, matching the existing writer.
 All five report blocks are required JSON objects; their contents are opaque
 sealed reports, never model/build/release qualification. The original receipt's full pair declaration must equal the actual
-native Host-validated schema3 pair metadata. Both pair metadata and CLI digest
+native Host-validated split pair metadata. Both pair metadata and CLI digest
 must be inventory-bound; actual CLI must be an ordinary unlinked file and its
 hash must equal that declaration. The actual running main hash is already
 observed by the trusted process caller/cache and must equal the same pair;
@@ -44,9 +49,8 @@ The existing historical U93schema2 adapter remains byte-for-byte default. The
 opt-in first bounds raw pair metadata4096/manifest512KiB/build16384 bytes before
 its initial classifier, parsing or hashing. The schema3 fixture verifies the complete original pair and genuine C7build
 receipt through the C7 owner and stages that ORIGINAL source directory. Its
-inventory/runtime/build bytes are unchanged. Native U93 stage already admits
-Host schema3: manifest_metadata -> RuntimePair.validate_target, final image
-hashes and read_installed_pair. This fixture does not become modern I4 setup.
+inventory/runtime/build bytes are unchanged. Native U93 stage admits split metadata through `RuntimePair::validate_target`,
+the final image digests and `read_installed_pair`. This fixture does not become modern I4 setup.
 
 Strict native public control Health.source admission remains unchanged.
 Null Health.build is retained and refused explicitly, never dereferenced or
@@ -54,7 +58,14 @@ accepted as a source match. A failed run retains StopComplete separately from
 original process-handle exit observation; empty Job proof cannot invent a
 missing handle wait. Failed historical records remain failed and immutable.
 
-Regression scope: existing schema1 metadata/refusal tests unchanged; new C7
-full-pair positive and unknown/missing/target/receipt/metadata/CLI/wrapper
-refusals, plus opt-in original-byte fixture selection and default preservation.
-No wire, digest input, persisted record or release-policy shape changes.
+Regression scope includes the portable and standalone service/CLI placements
+and the original C7 receipt hashes. Tampering with the service, CLI, inventory,
+pair metadata or build receipt fails the observation.
+
+Windows packaging extracts the placed model, images and receipts from the
+compiled installer. It checks the extracted image and receipt hashes against
+staging before calling the argument-free `observe-runtime-build` private role.
+The role returns the same cached observation used by Health. Packaging compares
+the full build projection and both the service and inventory identities. This
+check uses the compiled standalone layout and requires no install operation,
+existing control root or running service.

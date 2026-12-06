@@ -17,6 +17,12 @@
       "authority": "--runtime-dir <absolute control root> [--idle-exit-seconds 1..3600]: the service's own admission, as `serve` had it: the control root is created or verified owner-only for the current user and the single-instance lease refuses a second resident; no installation is read"
     },
     {
+      "name": "observe-runtime-build",
+      "status": "served",
+      "started_by": "standalone package verification against the extracted service image",
+      "authority": "No arguments. Reads the running image and adjacent receipts through Supervisor's path-free process observation. Reads no installation pointer or service state and starts no resident."
+    },
+    {
       "name": "setup-interim",
       "status": "served",
       "started_by": "tests, harnesses and pre-split installer flows until Phase 7 (U93); not a user interface",

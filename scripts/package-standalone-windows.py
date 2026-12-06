@@ -102,22 +102,53 @@ def stage_service(runtime, native, license_file, layout, *, cuda=None):
     return package.inventory(layout)
 
 
-def verify_compiled_model(artifact, iscc, version):
-    """Extract compiled model members without running the installer, then verify the catalog."""
+def verify_compiled_model(artifact, iscc, version, *, expected=None):
+    """Verify the catalog and run the extracted service's read-only build observation."""
     model = package.runtime_builder().load_script("package-workbench-model")
-    if not model.required(version):
+    masks = []
+    if model.required(version):
+        masks.append("{app}\\" + model.payload_directory("windows").replace("/", "\\") + "\\*.*")
+    health_files = {"payload-inventory.json", *layouts.PAIR_METADATA, *SERVICE_EXECUTABLES.values()}
+    if expected is not None:
+        health_files.update(name for name in expected if name.startswith("service/"))
+        if not health_files <= expected.keys():
+            raise ValueError("Installer inputs omit native build health files")
+        masks.extend("{app}\\" + name.replace("/", "\\") for name in sorted(health_files))
+    if not masks:
         return
     extractor = Path(iscc).resolve(strict=True).parent.parent / "innounp.exe"
     inno.read_exact(extractor, inno.EXTRACTOR_BYTES, inno.EXTRACTOR_SHA256)
-    mask = "{app}\\" + model.payload_directory("windows").replace("/", "\\") + "\\*.*"
     before = signer.digest(plain(artifact))
     with tempfile.TemporaryDirectory(prefix="inno-model-", dir=artifact.parent) as temporary:
         extracted = Path(temporary)
-        subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), mask],
+        subprocess.run([extractor, "-x", "-a", "-b", "-q", f"-d{extracted}", artifact.resolve(strict=True), *masks],
                        cwd=extracted, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=120)
-        model.verify_payload(extracted / "{app}", "windows")
+        program = extracted / "{app}"
         if signer.digest(plain(artifact)) != before:
             raise ValueError("Compiled installer changed during its model audit")
+        if model.required(version):
+            model.verify_payload(program, "windows")
+        if expected is not None:
+            for name in sorted(health_files):
+                if signer.digest(plain(program / name)) != expected[name]:
+                    raise ValueError("Compiled native build health file differs: " + name)
+            verify_compiled_build(program, version, expected)
+
+
+def verify_compiled_build(program, version, expected):
+    """Use the running-image observer shared with service health, without setup or a control root."""
+    service = SERVICE_EXECUTABLES["airk"]
+    receipt = package.bounded_json(program / "airk-build.json", 16_384)
+    observed = json.loads(subprocess.run(
+        [program / service, "__airk_role", "observe-runtime-build"], cwd=program,
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60,
+    ).stdout)
+    build = {"source_sha256": receipt["source"]["sha256"], "source_files": receipt["source"]["files"],
+             "profile": receipt["profile"], "rustc": receipt["rustc"]}
+    if (observed.get("version") != version or observed.get("executable_sha256") != expected[service]
+            or observed.get("payload_sha256") != expected["airk-install.json"]
+            or observed.get("metadata_error", "missing") is not None or observed.get("build") != build):
+        raise ValueError("Compiled installer service build health differs from the staged C7 receipt")
 
 
 def compile_installer(context, work, *, first):
@@ -127,7 +158,7 @@ def compile_installer(context, work, *, first):
     if not package.runtime_builder().load_script("package-workbench-model").required(version):
         common["AirkLegacyLayout"] = "1"
     files = context["layout_files"]
-    definitions = {**common, "AirkPayload": context["layout"],
+    definitions = {**common, "AirkPayload": context["layout"], "AirkBuildMetadata": "1",
                    "AirkInventorySHA": files["payload-inventory.json"],
                    "AirkBinarySHA": files["service/airksvc.exe"], "AirkCtlBinarySHA": files["bin/airk.exe"]}
     if any(any(char in str(value) for char in ('\r', '\n', '"')) for value in definitions.values()):
@@ -249,7 +280,7 @@ def record(output, *, cuda=None):
     signing = verified_signature(artifact)
     if signing["binary_sha256"] == built["unsigned_sha256"]:
         raise ValueError("Installer has not acquired its outer signature")
-    verify_compiled_model(artifact, context["iscc"], context["native"]["version"])
+    verify_compiled_model(artifact, context["iscc"], context["native"]["version"], expected=context["layout_files"])
     publish = output / "publish"
     publish.mkdir(exist_ok=False)
     shutil.copyfile(artifact, publish / artifact.name)

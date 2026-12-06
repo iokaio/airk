@@ -2575,3 +2575,68 @@ Validation on the review correction used Rust 1.100.1, Nextest 0.9.148 and compi
 - Changed-file rustfmt, `git diff --check` and `pwsh -NoProfile -File scripts/check-repo.ps1` passed. The repository check covered 5,126 files and verified AGENTS/CLAUDE equality.
 
 The ownership audit verified 11,518 files and 3,070 directories in the warm target totaling 7,437,532,900 bytes, and 25 files in the review lane totaling 2,351,013 bytes. C: had 566,540,673,024 free bytes after validation. The installed dialog at real monitor DPI still needs platform qualification. Next action is the Copilot recheck.
+
+### 5 December 2026 — Standalone build health
+
+The reported Windows installer matches SHA-256
+`7680559d2ae7abebaab72f512c2b0b13fdf721000021fca1e051574549109dbe`.
+The pinned Inno extractor listed `{app}\service\airksvc.exe`,
+`{app}\bin\airk.exe` and `{app}\payload-inventory.json`. Its compiled
+roster lacked all three C7 receipts. The installer receipt gives the service
+image SHA-256 `8cfaefbdd2d1a7ebac83ee5263936c872386e45829738c4d402738b5fbc4994e`,
+which matches Health's report. On `2bd9bdebd`, `main_image` keeps that
+service path, `payload_root` returns its `service` directory, and
+`build()` fails on the first bounded read of `airk-install.json`.
+`installed_identity` also finds no inventory there, yielding the null
+runtime digest reported by Health.
+
+The signed private I4 journey observed healthy build metadata on a different
+signed pair under the decision 75 portable layout. The Windows compiled
+installer check extracted only the model members. Neither exercised the
+standalone service's build reader on the placed release pair. Linux and macOS
+standalone staging also omitted the three C7 receipts.
+
+The patch on `prep/health-inno-layout` places the original C7 receipts under
+the standalone program root. The reader resolves the native image paths from
+Core's install layout and checks the service and CLI against the original
+C7 inventory. The compiled Windows installer audit verifies the extracted
+images and receipts before invoking the service's read-only build observer.
+The audit exercises the Health build reader from the compiled Inno layout.
+
+Windows execution used Rust 1.100.1, the active interactive account
+`TYAI\tdotn` and matching SID and default owner
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable,
+so diagnosis used local source, compiler listing and retained receipts.
+The Cargo target was `temp/health-inno-layout/target` with offline inputs
+and incremental compilation on. C: had 566,006,677,504 free bytes at
+admission. The seat reserved 25 GiB above a 175 GiB floor for its isolated
+target, scratch and cache activity.
+
+- `python -B scripts/dev-check.py -p airk-core -p airk-host -p airk-supervisor -p airk-cli --offline`
+  passed formatting. Its single Clippy invocation exited 101 after 190.998 s
+  including formatting. Existing Windows integration-test code at
+  `crates/airk-cli/tests/common/mod.rs:440–453` emits unreachable-code and
+  unused-variable warnings with `--all-targets --no-default-features`.
+  The affected fixture code matches the base. No Clippy retry ran.
+- `python -B -m unittest -v scripts.tests.test_standalone_windows scripts.tests.test_package_standalone_linux scripts.tests.test_standalone_macos scripts.tests.test_local_wrappers scripts.tests.test_github_release scripts.tests.test_package_portable scripts.tests.test_service_installer_source.ServiceInstallerSource`
+  passed 114 tests with six platform skips in 97.936 s. This included the
+  reviewed Inno compiler and extractor on inert members. The script tests mock
+  the extracted native build response. The next release installer build will
+  exercise it with the reviewed candidate image.
+- `cargo nextest run --profile ci -p airk-core -p airk-host -p airk-supervisor -p airk-cli --no-default-features --lib --locked --offline --timings --retries 0 --no-tests fail -E 'test(install_record::) | test(runtime_pair::) | test(runtime_metadata::) | test(role_admission::)'`
+  passed 70 Windows tests with 568 skipped by the selection. Run
+  `670f2353-602e-4ce9-884c-adf3eb55b09e` took 1.891 s after compilation.
+  The checked batch took 224.623 s. The regression uses each host's native
+  standalone paths when run on that host. Linux and macOS were covered by
+  package layout tests on Windows in this batch.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 5,125 public
+  files. The initial whitespace check caught a trailing blank line in this
+  entry, which was removed before committing.
+
+The logs, original compiled file roster and both Cargo timing copies are
+under `temp/health-inno-layout/`. The ownership audit verified 15,882 target
+and scratch entries and one updated Cargo cache entry. The shell approval
+policy blocked recursive cleanup, so the idle target remains in the
+worktree with 9,218,959,699 bytes of audited outputs. C: had 547,718,180,864
+free bytes after the audit. Security review and the rebuilt candidate's
+installed Windows, macOS and Linux journeys remain pending.

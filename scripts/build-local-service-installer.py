@@ -97,11 +97,14 @@ def prerequisites(iscc, *, consume=False):
         raise SystemExit("Missing prerequisites: " + ", ".join(missing))
 
 
-def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None, gte_cache=None):
+def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None, gte_cache=None, qualified_runtime=None):
     (layout / "bin").mkdir(parents=True)
     (layout / "service").mkdir()
     shutil.copy2(airkctl, layout / "bin/airk.exe")
     shutil.copy2(airk, layout / "service/airksvc.exe")
+    if qualified_runtime is not None:
+        for name in ("airk-install.json", "airk-runtime.json", "airk-build.json"):
+            shutil.copyfile(qualified_runtime / name, layout / name)
     notices = layout / "notices"
     notices.mkdir()
     for name in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"):
@@ -159,6 +162,8 @@ def compile_installer(steps, iscc, layout, output, artifact, uninstallers=None, 
                    "AirkCtlBinarySHA": digest(layout / "bin/airk.exe")}
     if not load_script("package-workbench-model").required(version):
         definitions["AirkLegacyLayout"] = "1"
+    if (layout / "airk-install.json").is_file():
+        definitions["AirkBuildMetadata"] = "1"
     if uninstallers is not None:
         definitions["AirkUninstallers"] = uninstallers
     if any(any(char in str(value) for char in ("\r", "\n", '"')) for value in definitions.values()):
@@ -323,7 +328,7 @@ def main():
         airk, airkctl = qualified / "airksvc.exe", qualified / "airk.exe"
         inventory = steps.call("stage", lambda: stage(layout, airk, airkctl, version, signing,
                                                        verified_notices=qualified / "notices",
-                                                       gte_cache=qualified / model_layout,
+                                                       gte_cache=qualified / model_layout, qualified_runtime=qualified,
                                                        **({"cuda": cuda} if cuda is not None else {})))
         if (inventory["files"]["service/airksvc.exe"]["sha256"] != build["runtime"]["airk_sha256"]
                 or inventory["files"]["bin/airk.exe"]["sha256"] != build["runtime"]["airkctl_sha256"]
@@ -343,7 +348,9 @@ def main():
             receipt["signing"] = {"provenance": "local", "claim": signing, "artifacts": signer.receipts,
                                   "uninstaller_unsigned_sha256": unsigned_uninstaller}
         steps.call("verify-compiled-model", lambda: load_script("package-standalone-windows").verify_compiled_model(
-            installer, args.iscc, version))
+            installer, args.iscc, version,
+            expected={name: row["sha256"] for name, row in inventory["files"].items()}
+            | {"payload-inventory.json": digest(layout / "payload-inventory.json")}))
         if inno.compiler_identity(args.iscc) != compiler:
             raise RuntimeError("Inno Setup compiler changed during installer packaging")
         if (runtime.source_identity() != source or (runtime.verify_static_inputs(cuda) if cuda is not None else runtime.verify_static_inputs()) != static_inputs

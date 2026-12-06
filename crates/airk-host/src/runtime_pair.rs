@@ -48,7 +48,7 @@ pub fn engine_identity() -> Result<airk_core::identity::Sha256Digest> {
             let main = std::env::current_exe()?.canonicalize()?;
             let digest = current_executable_sha256()?;
             let manifest = payload_root(&main)?.join("airk-runtime.json");
-            engine_identity_from_receipt(&manifest, digest)
+            engine_identity_from_receipt(&main, &manifest, digest)
         })()
         .map_err(|error| error.to_string())
     });
@@ -73,6 +73,7 @@ pub fn engine_identity_at_version(
 ) -> Result<airk_core::identity::Sha256Digest> {
     let main = main.canonicalize()?;
     engine_identity_from_receipt_version(
+        &main,
         &payload_root(&main)?.join("airk-runtime.json"),
         digest_file(&main)?,
         approved_version,
@@ -80,13 +81,15 @@ pub fn engine_identity_at_version(
 }
 
 fn engine_identity_from_receipt(
+    main: &Path,
     manifest: &Path,
     digest: String,
 ) -> Result<airk_core::identity::Sha256Digest> {
-    engine_identity_from_receipt_version(manifest, digest, env!("CARGO_PKG_VERSION"))
+    engine_identity_from_receipt_version(main, manifest, digest, env!("CARGO_PKG_VERSION"))
 }
 
 fn engine_identity_from_receipt_version(
+    main: &Path,
     manifest: &Path,
     digest: String,
     approved_version: &str,
@@ -113,7 +116,7 @@ fn engine_identity_from_receipt_version(
             let pair: RuntimePair = serde_json::from_slice(&bytes)?;
             ensure!(pair.airk_sha256 == digest, "engine pair identity mismatch");
             pair.validate_target(approved_version)?;
-            pair.verify_split_cli(manifest.parent().context("runtime directory missing")?)?;
+            pair.verify_split_cli(main)?;
             serde_json::to_vec(&pair)?
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => digest.into_bytes(),
@@ -284,12 +287,11 @@ impl RuntimePair {
         Ok(split)
     }
 
-    fn verify_split_cli(&self, root: &Path) -> Result<()> {
+    fn verify_split_cli(&self, main: &Path) -> Result<()> {
         if self.schema == SPLIT_RUNTIME_SCHEMA || self.split.is_some() {
             let split = self.split_metadata()?;
             ensure!(
-                digest_file(&root.join(split.cli_relative_path()?))?
-                    == split.airkctl_sha256.to_string(),
+                digest_file(&split_cli_path(main, split)?)? == split.airkctl_sha256.to_string(),
                 "split runtime CLI identity mismatch"
             );
         }
@@ -456,7 +458,47 @@ pub fn verify_helper(main: &Path) -> Result<PathBuf> {
 }
 
 pub fn payload_root(main: &Path) -> Result<&Path> {
+    use airk_core::install_record::{payload_inventory::INVENTORY_FILE, standalone_executables};
+    if let Some((service, _)) = standalone_executables(std::env::consts::OS)
+        && !cfg!(target_os = "macos")
+        && main.ends_with(service)
+    {
+        let mut root = main;
+        for _ in Path::new(service).components() {
+            root = root
+                .parent()
+                .context("standalone program directory missing")?;
+        }
+        // A native staging directory can also be named "service".
+        match fs::symlink_metadata(root.join(INVENTORY_FILE)) {
+            Ok(_) => {
+                crate::install_files::safe_file(&root.join(INVENTORY_FILE))?;
+                return Ok(root);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     payload_root_for_layout(main, cfg!(target_os = "macos"))
+}
+
+/// Resolve the service's CLI through the same layout as its pair metadata.
+pub fn split_cli_path(main: &Path, split: &SplitRuntimeMetadata) -> Result<PathBuf> {
+    let root = payload_root(main)?;
+    let cli = if let Some((service, cli)) =
+        airk_core::install_record::standalone_executables(&split.os)
+        && main == root.join(service)
+    {
+        root.join(cli)
+    } else {
+        ensure!(
+            main == root.join(split.service_relative_path()?),
+            "wrong service role for the split runtime layout"
+        );
+        root.join(split.cli_relative_path()?)
+    };
+    require_plain_directories(cli.parent().context("split CLI directory missing")?)?;
+    Ok(cli)
 }
 
 fn payload_root_for_layout(main: &Path, app_layout: bool) -> Result<&Path> {
@@ -482,7 +524,7 @@ pub fn verify_installed_pair(main: &Path, expected_version: &str) -> Result<Path
             && (pair.is_single_executable() || digest_file(&helper)? == pair.embed_sha256),
         "runtime executable pair digest mismatch"
     );
-    pair.verify_split_cli(payload_root(&main)?)?;
+    pair.verify_split_cli(&main)?;
     Ok(helper)
 }
 
@@ -496,21 +538,7 @@ pub fn read_installed_pair(
     let image = crate::process_roles::main_image(main)?;
     let main = image.as_path();
     let parent = main.parent().context("runtime directory missing")?;
-    for ancestor in parent.ancestors() {
-        let metadata = fs::symlink_metadata(ancestor)?;
-        ensure!(
-            metadata.is_dir() && !metadata.file_type().is_symlink(),
-            "redirected runtime directory"
-        );
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            ensure!(
-                metadata.file_attributes() & 0x400 == 0,
-                "redirected runtime directory"
-            );
-        }
-    }
+    require_plain_directories(parent)?;
     let manifest = payload_root(main)?.join("airk-runtime.json");
     let metadata =
         fs::symlink_metadata(&manifest).context("verified runtime pair manifest is missing")?;
@@ -526,10 +554,7 @@ pub fn read_installed_pair(
     let pair: RuntimePair = serde_json::from_slice(&bytes)?;
     pair.validate_target(expected_version)?;
     if let Some(split) = &pair.split {
-        ensure!(
-            main == payload_root(main)?.join(split.service_relative_path()?),
-            "wrong service role for the split runtime layout"
-        );
+        split_cli_path(main, split)?;
     }
     let helper = if pair.is_single_executable() {
         main.to_path_buf()
@@ -541,6 +566,25 @@ pub fn read_installed_pair(
         })
     };
     Ok((main.to_path_buf(), helper, pair))
+}
+
+fn require_plain_directories(parent: &Path) -> Result<()> {
+    for ancestor in parent.ancestors() {
+        let metadata = fs::symlink_metadata(ancestor)?;
+        ensure!(
+            metadata.is_dir() && !metadata.file_type().is_symlink(),
+            "redirected runtime directory"
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            ensure!(
+                metadata.file_attributes() & 0x400 == 0,
+                "redirected runtime directory"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -573,14 +617,14 @@ mod tests {
                 split: None,
             };
             fs::write(&manifest, serde_json::to_vec(&pair)?)?;
-            let before = engine_identity_from_receipt(&manifest, pair.airk_sha256.clone())?;
+            let before = engine_identity_from_receipt(&main, &manifest, pair.airk_sha256.clone())?;
             pair.embed_sha256 = "c".repeat(64);
             fs::write(&manifest, serde_json::to_vec(&pair)?)?;
             assert_ne!(
                 before,
-                engine_identity_from_receipt(&manifest, pair.airk_sha256.clone())?
+                engine_identity_from_receipt(&main, &manifest, pair.airk_sha256.clone())?
             );
-            assert!(engine_identity_from_receipt(&manifest, "d".repeat(64)).is_err());
+            assert!(engine_identity_from_receipt(&main, &manifest, "d".repeat(64)).is_err());
         }
         assert!(
             payload_root_for_layout(Path::new("unknown.app/Contents/MacOS/airk"), true).is_err()
