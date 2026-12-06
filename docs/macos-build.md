@@ -1,5 +1,82 @@
 # Building and checking AIRK for macOS
 
+## 1.9 Mac Neo readiness build
+
+Start from a clean checkout of the intended source revision. For an unpublished
+revision, verify and fetch a Git bundle into a separate checkout on the Neo.
+Compare `id -u` with `stat -f %u /dev/console` over SSH before each batch. Reserve
+space for the Cargo target, package staging and receipts after checking `df -kP`
+on the destination volume. Use the pinned Rust toolchain, Xcode Command Line
+Tools, Node 24.15.0, Python 3.11 or later and cargo-nextest 0.9.148. Run the
+following from the source root on Apple Silicon. For Intel, use an Intel host,
+`x86_64-apple-darwin` and its matching static ORT receipt.
+
+Set `lane` to an empty, human-owned directory on the audited volume outside the checkout, `ort_env`
+to the matching verified static ORT environment JSON, `minilm` to the retained
+model profile parent, and `gte` to the verified Workbench model cache. The
+[CI build order](ci-and-builds.md#split-products-admin-bundle-service-pair-and-universal-vsix-unreleased) and
+[static ORT provisioning](../scripts/provision-static-onnx-runtime.py) describe
+how to prepare these inputs.
+
+```sh
+set -eu
+umask 077
+test "$(id -u)" = "$(stat -f %u /dev/console)"
+export MACOSX_DEPLOYMENT_TARGET=13.3 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2
+export CARGO_TARGET_DIR="$lane/cargo" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+export AIRK_BUNDLED_MODEL_DIR="$minilm" AIRK_TEST_MODEL_DIR="$minilm/minilm-l6-v2-fp16-v1"
+export AIRK_GTE_MODEL_CACHE="$gte" AIRK_PROCESS_DIAGNOSTICS=1 PYTHONDONTWRITEBYTECODE=1
+export TMPDIR="$lane/tmp" AIRK_PRIVATE_CENSUS_BASE="$lane/census"
+mkdir "$lane/evidence" "$lane/staging" "$TMPDIR" "$AIRK_PRIVATE_CENSUS_BASE"
+mkdir -p artifacts
+ulimit -Sn 4096
+target=aarch64-apple-darwin
+
+with_ort() {
+  python3 -B scripts/static-runtime-environment.py --environment-file "$ort_env" --target "$target" -- "$@"
+}
+
+python3 -B scripts/provision-local-model.py --destination "$minilm"
+python3 -B scripts/package-workbench-model.py --cache "$gte"
+python3 -B scripts/build-admin-assets.py --output "$lane/evidence/admin.json"
+with_ort python3 -B scripts/build-service-runtime.py --profile release \
+  --destination "$lane/runtime" --staging-parent "$lane/staging" --admin-inventory "$lane/evidence/admin.json"
+python3 -B scripts/package-native.py --target "$target" --runtime-dir "$lane/runtime" \
+  --output artifacts/macos-readiness-native
+python3 -B scripts/workbench-scoring/gte-mac/package-unsigned.py dmg --target "$target" \
+  --runtime-dir "$lane/runtime" --native-dir artifacts/macos-readiness-native/publish \
+  --output artifacts/macos-readiness-dmg
+```
+
+The runtime builder applies its normal ad hoc app seal for native execution.
+The DMG is an unsigned readiness artifact. Run the native client and install
+smokes against the exact runtime, then the platform regressions selected by CI.
+
+```sh
+python3 -B scripts/check-service-clients.py --runtime-dir "$lane/runtime" --files 16 --model \
+  --report "$lane/evidence/clients.json"
+python3 -B scripts/check-service-install.py --runtime "$lane/runtime"
+with_ort cargo clippy -p airk-cli --no-default-features --all-targets --locked --timings --target "$target" -- -D warnings
+cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -D warnings
+cargo nextest run --profile ci --test-threads 2 -p airk-process -p airkctl --locked --timings --target "$target"
+with_ort cargo nextest run --profile ci --test-threads 2 -p airk-cli --no-default-features \
+  --features local-inference --lib --test native_read_retry --test legacy_native --test pdf_worker \
+  --test unix_guardian --test native_worker_storage --test combined_reads --test explorer_assistance \
+  --locked --timings --target "$target"
+with_ort cargo nextest run --profile ci --test-threads 2 -p airk-host -p airk-endpoint -p airk-inference \
+  -p airk-catalog-control -p airk-installer -p airk-supervisor -p airk-frontend -p airk-https -p airk-service \
+  --no-default-features --features local-inference --lib --locked --timings --target "$target"
+```
+
+Save the commit and tree, tool versions, disk readings, command logs, test counts,
+package manifests and checksums outside the target. Copy the Cargo timing reports
+and available Nextest receipts out of the target. Once all workers have exited
+and ownership is verified, run `cargo clean --target-dir "$CARGO_TARGET_DIR"`
+on the Neo even if a check failed. Record the reclaimed space. Release signing,
+notarization and installed acceptance use the [release workflow](release-workflow.md).
+
+## Historical 1.8.14 build
+
 **1.8.14 source implementation; unpublished and not yet Mac-qualified.** Build
 and exercise the single-executable runtime on the intended architecture. Apple
 Silicon preparation, portable tests or signing alone do not qualify Intel,
