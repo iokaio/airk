@@ -531,8 +531,9 @@ function Set-Up-Index([string]$Id, [string]$Name, [string]$Root, [switch]$Review
     $draft = Air "$Id-draft" $command $empty {
         param($d)
         $request = $d.draft.request
-        $draftRoot = [string]$request.registration.root
-        $data = [string]$request.registration.data_root
+        # The service reports canonical verbatim paths (\\?\D:\...) with on-disk letter case.
+        $draftRoot = ([string]$request.registration.root) -replace '^\\\\\?\\', ''
+        $data = ([string]$request.registration.data_root) -replace '^\\\\\?\\', ''
         Require ($draftRoot.TrimEnd('\','/') -ieq $Root.TrimEnd('\','/') -and [IO.Path]::IsPathFullyQualified($data) -and $request.setup_watch -eq $true) 'The draft must disclose the exact root, separate data location and enabled watch.'
         Require (!(Contains-Path $Root $data) -and !(Contains-Path $data $Root) -and !(Contains-Path $repo $data) -and !(Contains-Path $data $repo)) 'The draft data directory overlaps a source root.'
         Assert-AirkOutputPathObservation -Path $data -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
