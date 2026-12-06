@@ -75,16 +75,30 @@ pub(super) fn version(id: &str, executable: &Path) -> Option<String> {
     if !output.success {
         return None;
     }
-    output.stdout.split_ascii_whitespace().find_map(|word| {
-        let version = word.strip_prefix('v').unwrap_or(word);
-        let mut parts = version.split('.');
-        let mut digits = || {
-            parts.next().is_some_and(|p| {
-                !p.is_empty() && p.len() <= 8 && p.bytes().all(|b| b.is_ascii_digit())
-            })
-        };
-        (digits() && digits() && digits() && parts.next().is_none()).then(|| version.to_owned())
-    })
+    reported_version(id, &output.stdout)
+}
+
+fn reported_version(id: &str, stdout: &str) -> Option<String> {
+    let copilot_banner_version = if id == "copilot" {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("GitHub Copilot CLI ")?.strip_suffix('.'))
+    } else {
+        None
+    };
+    copilot_banner_version
+        .into_iter()
+        .chain(stdout.split_ascii_whitespace())
+        .find_map(|word| {
+            let version = word.strip_prefix('v').unwrap_or(word);
+            let mut parts = version.split('.');
+            let mut digits = || {
+                parts.next().is_some_and(|p| {
+                    !p.is_empty() && p.len() <= 8 && p.bytes().all(|b| b.is_ascii_digit())
+                })
+            };
+            (digits() && digits() && digits() && parts.next().is_none()).then(|| version.to_owned())
+        })
 }
 
 fn observe(id: &str, run: impl FnOnce(&[&str]) -> Option<Captured>) -> Status {
@@ -237,6 +251,23 @@ mod tests {
                 observe(id, |_| panic!("unexpected status subprocess")),
                 Status::Unavailable
             );
+        }
+    }
+
+    #[test]
+    fn workbench_picker_accepts_the_copilot_version_banner_period() {
+        for (id, stdout, expected) in [
+            (
+                "copilot",
+                "GitHub Copilot CLI 1.0.121.\nRun 'copilot update' to check for updates.\n",
+                Some("1.0.121"),
+            ),
+            ("copilot", "GitHub Copilot CLI 1.0.119\n", Some("1.0.119")),
+            ("grok", "grok 1.0.100 (stable)\n", Some("1.0.100")),
+            ("copilot", "GitHub Copilot CLI 1.0.121-preview.\n", None),
+            ("copilot", "Unexpected diagnostic 1.0.121.\n", None),
+        ] {
+            assert_eq!(reported_version(id, stdout).as_deref(), expected);
         }
     }
 

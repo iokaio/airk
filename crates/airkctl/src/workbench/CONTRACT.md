@@ -208,10 +208,11 @@ verify sign-in before sending the frozen input.
 Grok, Antigravity and Copilot have no documented equivalent standalone
 status command in the versions inspected. Show their status as unverified.
 For an installed adapter, an unverified status leaves qualified edit modes
-available. An explicit signed-out result shows the vendor login command in
-the picker. Sign-in by subscription or API key is accepted. The picker shows
-the billing route reported by the status command, or says it is unreported.
-It discards raw output, account identifiers and credential values.
+available. An unqualified adapter reports its qualification gap. The picker
+shows a vendor login command only after an explicit signed-out result.
+Sign-in by subscription or API key is accepted. The picker shows the billing
+route reported by the status command, or says it is unreported. It discards
+raw output, account identifiers and credential values.
 
 The standalone Windows lifecycle fixture uses private temporary folders for
 client discovery and account probe working directories. Its debug-only

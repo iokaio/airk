@@ -8,10 +8,9 @@ use std::path::PathBuf;
 pub(super) const DESTINATION: &str = "Google Antigravity subscription";
 pub(super) const SIGN_IN: &str = "Sign in with agy acp --login in a terminal.";
 #[cfg(windows)]
-pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limits are unverified. Sign in with agy acp --login in a terminal.";
+pub(super) const UNAVAILABLE: &str = "Antigravity's Windows tool and child limits are unverified.";
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(super) const UNAVAILABLE: &str =
-    "Antigravity tool and child limits are unverified. Sign in with agy acp --login in a terminal.";
+pub(super) const UNAVAILABLE: &str = "Antigravity tool and child limits are unverified.";
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]

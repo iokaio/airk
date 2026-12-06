@@ -3586,3 +3586,65 @@ compilation on. C: had 276,868,378,624 bytes free before Clippy and
   Formatting, whitespace and repository checks passed.
 
 Copilot recheck and the signed disposable Section 15 run remain pending.
+
+### 6 December 2026 — Workbench picker sign-in diagnosis
+
+The AIRK 1.8.219 section 6A inventory reported sign-in unverified for
+Copilot, Grok and Antigravity because the picker has account commands for
+Claude and Codex only. Copilot was available with Full, Ask and read-only
+modes. The 6A runner skipped it on the unverified account label. Grok and
+Antigravity had no qualified Workbench mode. This patch makes the picker
+report those qualification gaps and keeps login instructions tied to
+explicit authentication refusals. Copilot's native executable and npm
+launcher both reported 1.0.121 with a trailing period. The picker now
+recognizes that banner as a numeric release.
+
+The Windows shell, interactive Explorer and default owner verified as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The three native `--version` commands exited zero. Grok reported
+1.0.100 (`a43f92cc35ed`) and Antigravity reported 1.5.21. AIRK MCP
+was unavailable. The diagnosis used the local source and the retained 6A
+receipt `20261206T131023.9522228Z-7ac148`.
+
+`grok --no-auto-update models` exited zero in 962 ms and listed
+Grok 4.7, while reporting that the normal Windows shell profile was
+unauthenticated. The command rewrote existing `auth.json`, its lock,
+three cache files and a log. All six files passed the same-user ownership
+audit. The result applies to that shell. Orca and ACP authentication remain
+unverified. The command is unsuitable as a read-only picker check. No
+login command, agent turn or paid model call ran.
+
+A Copilot account-only probe still needs validation on the installed CLI
+before the 6A suite can treat its sign-in as verified. Grok still needs a
+witnessed effective ACP edit policy, tool restrictions and permission
+relay. Antigravity still needs Windows proof of native tool restrictions,
+child limits and the Ask relay. Retain the bounded process-lifetime checks
+when qualifying either adapter.
+
+Windows self-review and scoped validation completed on `prep/agent-signin`
+from `c1b2e21cebe76c426c0ed778700b464a865c46bc`. `cargo fmt --all -- --check`
+passed in 14.198 s. `pwsh -NoProfile -File scripts/check-repo.ps1` passed in
+53.658 s. The diff and repository checks include AGENTS.md and CLAUDE.md
+equality.
+
+Cargo used Windows MSVC Rust 1.100.1, the dedicated `wb-agent-signin/target`
+directory and `CARGO_INCREMENTAL=1`. The scoped commands were
+
+```powershell
+cargo clippy --locked --all-targets --timings --offline -p airkctl --no-default-features -- -D warnings
+cargo nextest run --profile ci -p airkctl --lib --no-default-features --locked --offline --timings -E 'test(workbench_picker) | test(workbench_acp_keeps_login_guidance_for_explicit_authentication_refusal) | test(vendor_unqualified_modes_refuse_before_launch) | test(copilot_rechecks_permissions_and_model_after_mode_configuration)'
+```
+
+Clippy passed in 68.108 s. Nextest passed all 10 selected tests in 96.289 s,
+with 391 filtered out. Run ID `e1eacd5a-94de-49ed-ae03-7b02132b9ebb`.
+The logs are in `temp/agent-signin`. The Clippy and Nextest timings in
+`target/cargo-timings` are `cargo-timing-20261206T133552890Z-67b6cb845c23f42b.html`
+and `cargo-timing-20261206T133703400Z-67b6cb845c23f42b.html`, respectively.
+
+C: had 267,454,791,680 bytes free before Clippy and 259,570,417,664 after
+the batch. The worker reserved 12 GiB with 24 GiB of headroom for concurrent
+writers above a 179 GiB floor. The worker audited 2,880 output entries and
+one recently changed Cargo cache entry. The child temporary directory was
+empty and compilation descendants had exited. The dedicated 2,276,497,332-byte
+target is retained as the warm target for this worktree. The next step is
+coordinator review of the signed-off patch.

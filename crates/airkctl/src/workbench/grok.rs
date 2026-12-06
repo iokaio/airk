@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 pub(super) const DESTINATION: &str = "Grok subscription";
 pub(super) const SIGN_IN: &str = "Sign in with grok login in a terminal.";
-pub(super) const UNAVAILABLE: &str =
-    "Grok has no verified ACP edit mode. Sign in with grok login in a terminal.";
+pub(super) const UNAVAILABLE: &str = "Grok has no verified ACP edit mode.";
 pub(super) const EDIT_MODES: &[EditMode] = &[];
 
 #[cfg(windows)]

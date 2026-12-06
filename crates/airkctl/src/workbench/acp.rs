@@ -641,6 +641,52 @@ mod tests {
     }
 
     #[test]
+    fn workbench_picker_explains_unsupported_modes_without_a_login_instruction() {
+        let antigravity = if cfg!(windows) {
+            "Sign-in unverified. Antigravity's Windows tool and child limits are unverified."
+        } else {
+            "Sign-in unverified. Antigravity tool and child limits are unverified."
+        };
+        for (id, label) in [
+            (
+                "grok",
+                "Sign-in unverified. Grok has no verified ACP edit mode.",
+            ),
+            ("agy", antigravity),
+        ] {
+            let entry = picker_client(
+                id,
+                Some("C:/fixture/client.exe".to_owned()),
+                Some(auth::Status::Unavailable),
+            );
+            assert!(!entry.available);
+            assert_eq!(entry.status_label.as_deref(), Some(label));
+        }
+    }
+
+    #[test]
+    fn workbench_acp_keeps_login_guidance_for_explicit_authentication_refusal() {
+        for (client, hint) in [
+            (Client::Grok, "Sign in with grok login in a terminal."),
+            (
+                Client::Antigravity,
+                "Sign in with agy acp --login in a terminal.",
+            ),
+        ] {
+            let mut session = Session::new(client);
+            let frame = json!({
+                "jsonrpc": "2.0",
+                "id": INITIALIZE,
+                "error": {"code": -32000, "message": "Authentication required"}
+            });
+            assert!(matches!(
+                session.update(&frame, EditMode::ReadOnly, Path::new(".")),
+                Update::SignInRequired(actual) if actual == hint
+            ));
+        }
+    }
+
+    #[test]
     fn workbench_picker_preserves_signed_out_and_unsupported_states() {
         let executable = Some("C:/fixture/client.exe".to_owned());
         for id in ["claude", "copilot", "grok", "agy", "codex"] {
