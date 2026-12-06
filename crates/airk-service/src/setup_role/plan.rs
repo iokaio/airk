@@ -177,10 +177,10 @@ pub(super) fn reset_admission(
     options: &SetupOptions,
     acknowledged: bool,
     resuming: bool,
-    portable_uninstall: bool,
+    keep_data_supported: bool,
 ) -> Result<(), &'static str> {
     let purge = purges(kind, options);
-    let keep = portable_uninstall
+    let keep = keep_data_supported
         && kind == OperationKind::Uninstall
         && options.delete_indexes == IndexDeletion::Keep;
     if removes(kind) && !resuming && !purge && !keep {

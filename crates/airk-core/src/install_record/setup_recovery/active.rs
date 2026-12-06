@@ -389,6 +389,32 @@ impl ActiveSetup {
         }
         Ok(())
     }
+    /// Project the kept installation from its settled owner. The caller must
+    /// still prove removal completion and the live custody of all four roots.
+    pub fn kept_installation(&self) -> Option<super::RetainedInstallation> {
+        let Target::Remove { installation } = &self.target else {
+            return None;
+        };
+        if self.stage != Stage::Settled
+            || self.operation.kind != OperationKind::Uninstall
+            || self.operation.options.delete_indexes != IndexDeletion::Keep
+        {
+            return None;
+        }
+        Some(super::RetainedInstallation {
+            schema: super::RETAINED_SCHEMA.into(),
+            operation_sha256: self.operation_sha256,
+            operation: self.operation.clone(),
+            installation: (**installation).clone(),
+            roots: RetainedRoots {
+                data: self.selected_roots.data.initial.clone(),
+                state: self.selected_roots.state.initial.clone(),
+                cache: self.selected_roots.cache.initial.clone(),
+                logs: self.selected_roots.logs.initial.clone(),
+            },
+        })
+    }
+
     /// Expiry never releases the logical placement fence. Only the bound
     /// candidate may be considered for startup, after full pair publication;
     /// adapters must still prove actual images, root continuity and admission.

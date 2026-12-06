@@ -10,6 +10,7 @@ use airk_core::{
         Acknowledgements, IndexDeletion, Locations, MAX_SETUP_OPERATION_LIFETIME_MS, OperationKind,
         PORTABLE_RUNTIME_DIR, SETUP_OPERATION_SCHEMA, SetupOperation, SetupOptions, canonical,
         payload_inventory::{INVENTORY_FILE, MAX_INVENTORY_BYTES, PayloadInventory},
+        setup_recovery::{MAX_RECOVERY_BYTES, active::ActiveSetup},
     },
     runtime_metadata::{MAX_RUNTIME_METADATA_BYTES, SplitRuntimeMetadata},
 };
@@ -64,10 +65,7 @@ fn file_digest(path: &Path, expected: u64) -> Result<Sha256Digest> {
     Ok(Sha256Digest::from_bytes(hash.finalize().into()))
 }
 
-fn locations(
-    options: &Options,
-    existing: Option<&airk_core::install_record::setup_recovery::InstallationImage>,
-) -> Result<Locations> {
+fn locations(options: &Options, existing: Option<&Locations>) -> Result<Locations> {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     if let Some(fixture) = airk_ipc::portable_fixture::selected() {
         return Ok(fixture.locations());
@@ -83,7 +81,7 @@ fn locations(
     let base = home.join("Library/Application Support/AIRK");
     #[cfg(all(unix, not(target_os = "macos")))]
     let base = home.join(".local/share/airk");
-    let current = existing.map(|existing| &existing.record.locations);
+    let current = existing;
     let path =
         |provided: &Option<PathBuf>, old: Option<&String>, fallback: PathBuf| -> Result<String> {
             let value = provided
@@ -383,6 +381,32 @@ fn invoke_plan(airk: &Path, operation: &Path) -> Result<()> {
     Ok(())
 }
 
+// This is a location and startup hint for the operation request. The setup
+// role independently checks the receipt, live roots and formats under its lock.
+fn kept_locations(pointer: &Path) -> Result<Option<Locations>> {
+    let authority = pointer.parent().context("pointer parent missing")?;
+    let name = "active-setup.json";
+    if !authority.join(name).try_exists()? {
+        return Ok(None);
+    }
+    let Some(bytes) = airk_ipc::private_record::read_private(authority, name, MAX_RECOVERY_BYTES)?
+    else {
+        return Ok(None);
+    };
+    let active: ActiveSetup = serde_json::from_slice(&bytes)
+        .context("cannot read the airk-active-setup/1 kept installation metadata")?;
+    let active = ActiveSetup::decode(&bytes, &active.operation)
+        .map_err(|error| anyhow::anyhow!("airk-active-setup/1: {}", error.code()))?;
+    Ok(active.kept_installation().and_then(|kept| {
+        use airk_core::install_record::Installer;
+        matches!(
+            kept.installation.record.installed_by.installer,
+            Installer::Inno | Installer::Portable
+        )
+        .then_some(kept.installation.record.locations)
+    }))
+}
+
 pub(crate) fn setup(
     options: Options,
 ) -> Result<(SetupReceiptObservation, Option<String>), ErrorLine> {
@@ -409,7 +433,7 @@ pub(crate) fn setup(
             ensure!(
                 current.record.installed_by.installer
                     == airk_core::install_record::Installer::Portable,
-                "an existing nonportable installation requires its own repair/removal flow"
+                "AIRK Service is already installed. Uninstall it first, then run portable setup again."
             );
         }
         let same_program = existing.as_ref().filter(|current| {
@@ -423,7 +447,13 @@ pub(crate) fn setup(
             &allowed,
             &inventory_path,
         )?;
-        let locations = locations(&options, existing.as_ref())?;
+        let kept = if existing.is_none() {
+            kept_locations(&pointer)?
+        } else {
+            None
+        };
+        let selected = existing.as_ref().map(|image| &image.record.locations);
+        let locations = locations(&options, selected.or(kept.as_ref()))?;
         if let Some(current) = &existing {
             ensure!(
                 locations.data == current.record.locations.data
@@ -438,13 +468,14 @@ pub(crate) fn setup(
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_millis() as u64;
-        let request = operation(
+        let mut request = operation(
             locations,
             Incarnation::from_bytes(nonce),
             digest(&inventory_bytes),
             now,
             options.skip_path_alias_check,
         );
+        request.options.start = kept.is_some();
         original = Some(request.clone());
         SetupOperation::decode(&canonical(&request), now)
             .map_err(|error| anyhow::anyhow!("{}", error.code()))?;
@@ -507,7 +538,8 @@ pub(crate) fn setup(
                 && plan["predecessors"].as_array().is_some_and(|rows| rows
                     .iter()
                     .all(|row| row["removed"] == false && row.get("refused").is_none())),
-            "portable setup cannot continue; review the retained plan and use the supported installer for predecessor/reset decisions"
+            "portable setup cannot continue: {}",
+            String::from_utf8_lossy(&bounded(&folder.join("plan.txt"), 256 * 1024)?).trim()
         );
         effects_possible = true;
         complete(&airk, &path, &mut process_id)?;

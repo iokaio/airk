@@ -631,7 +631,7 @@ impl SetupOperation {
         if operation.requested_by == "airkctl-portable"
             && (!placing
                 || operation.options.login_startup
-                || operation.options.start
+                || operation.options.start && operation.kind != OperationKind::Install
                 || operation.options.delete_indexes != IndexDeletion::Keep)
         {
             return Err(Refusal::Malformed);

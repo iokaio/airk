@@ -636,7 +636,7 @@ enum RequestsCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ServiceCommand {
-    /// Register this extracted portable archive without login startup or automatic start.
+    /// Register this extracted portable archive and start the service if kept data is adopted.
     Setup {
         #[arg(long, required_unless_present = "resume")]
         portable: bool,
@@ -681,8 +681,8 @@ enum ServiceCommand {
     /// Remove this AIRK Service installation through its signed setup step: stop the service,
     /// remove login startup, the certificate trust an older HTTPS build added, and the install pointer and record.
     ///
-    /// Portable uninstall keeps local data by default. Pass --purge-indexes to delete owned index
-    /// data, service state, cache and logs. Installer-managed removal requires purge consent.
+    /// Windows installer-managed and portable uninstall keep local data by default.
+    /// Pass --purge-indexes to delete owned indexes, service state, cache and logs.
     /// Native setup records the outcome in its receipt.
     Uninstall {
         /// Confirm the uninstall without an interactive prompt.
@@ -3626,7 +3626,9 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             };
             let deletion = if purge_indexes {
                 IndexDeletion::Purge
-            } else if verified.record.installed_by.installer == Installer::Portable {
+            } else if verified.record.installed_by.installer == Installer::Portable
+                || cfg!(windows) && verified.record.installed_by.installer == Installer::Inno
+            {
                 IndexDeletion::Keep
             } else {
                 return usage(

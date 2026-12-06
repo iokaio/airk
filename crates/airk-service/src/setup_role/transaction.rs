@@ -410,6 +410,13 @@ pub(super) fn archive_settled(
     active: &ActiveSetup,
     bytes: &[u8],
 ) -> Result<()> {
+    retain_settled(authority, active, bytes)?;
+    airk_ipc::private_record::remove_private_at(authority, ACTIVE_FILE, bytes)?;
+    authority.sync_all()?;
+    Ok(())
+}
+
+fn retain_settled(authority: &OpenedDirectory, active: &ActiveSetup, bytes: &[u8]) -> Result<()> {
     ensure!(
         active.stage == Stage::Settled,
         "setup owner has not settled"
@@ -434,8 +441,6 @@ pub(super) fn archive_settled(
         )?;
         history.sync_all()?;
     }
-    airk_ipc::private_record::remove_private_at(authority, ACTIVE_FILE, bytes)?;
-    authority.sync_all()?;
     Ok(())
 }
 
@@ -465,6 +470,78 @@ impl Owner {
         .with_context(|| format!(
             "retired_installation_unverified: the original uninstall locations or custody for {program} changed. Restore the original state location and its setup receipts before retrying"
         ))
+    }
+
+    pub fn kept_removal(pointer: &Path, operation: &SetupOperation) -> Result<Option<Self>> {
+        use airk_core::install_record::{IndexDeletion, Installer, OperationKind, RECORD_SCHEMA};
+        if operation.kind != OperationKind::Install
+            || operation.options.delete_indexes != IndexDeletion::Keep
+            || !matches!(operation.requested_by.as_str(), "airkctl-portable" | "inno")
+            || optional(pointer, MAX_POINTER_BYTES)?.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(owner) = Self::observe_where(pointer, |active| {
+            active.kept_installation().is_some_and(|kept| {
+                matches!(
+                    kept.installation.record.installed_by.installer,
+                    Installer::Inno | Installer::Portable
+                )
+            })
+        })
+        .context("kept_data_unverified: the settled uninstall or its original roots changed")?
+        else {
+            return Ok(None);
+        };
+        let kept = owner
+            .active
+            .kept_installation()
+            .context("keep-data owner missing")?;
+        let receipt = owner.settled_receipt(pointer)?;
+        kept.validate_completion(&receipt)
+            .map_err(refusal)
+            .context("kept_data_unverified: the kept uninstall receipt is inconsistent")?;
+        let old = &kept.installation.record;
+        ensure!(
+            old.schema == RECORD_SCHEMA && old.contracts.state == super::STATE_CONTRACT,
+            "kept_data_format_unsupported: record {} and state {}; this build requires {RECORD_SCHEMA} and {}",
+            old.schema,
+            old.contracts.state,
+            super::STATE_CONTRACT
+        );
+        let selected = &operation.locations;
+        ensure!(
+            [
+                &selected.data,
+                &selected.state,
+                &selected.cache,
+                &selected.logs
+            ] == [
+                &old.locations.data,
+                &old.locations.state,
+                &old.locations.cache,
+                &old.locations.logs
+            ],
+            "kept_data_locations_mismatch: use the kept data {}, state {}, cache {} and logs {} locations",
+            old.locations.data,
+            old.locations.state,
+            old.locations.cache,
+            old.locations.logs
+        );
+        #[cfg(windows)]
+        if old.installed_by.installer == Installer::Inno && owner.pinned_root("program")?.is_some()
+        {
+            let (files, _) = files::list_program(Path::new(&old.locations.program))?;
+            ensure!(
+                !files.iter().any(|name| {
+                    let name = name.to_ascii_lowercase();
+                    name.starts_with("unins") && (name.ends_with(".exe") || name.ends_with(".dat"))
+                }),
+                "clean_break_uninstall_required: finish the original Windows uninstall first"
+            );
+        }
+        super::in_place::verify_kept_state(Path::new(&selected.state))?;
+        Ok(Some(owner))
     }
 
     fn observe_where(
@@ -522,6 +599,7 @@ impl Owner {
         prior: Option<&Installed>,
         candidate: Option<InstallationImage>,
         expected_roots: Option<&RootSnapshot>,
+        kept: Option<&Self>,
     ) -> Result<Self> {
         let folder = pointer
             .parent()
@@ -579,7 +657,22 @@ impl Owner {
             folder,
             held,
         };
-        owner.save(false)?;
+        if let Some(kept) = kept {
+            let retained = kept
+                .active
+                .kept_installation()
+                .context("keep-data owner missing")?;
+            ensure!(
+                kept.active.authority_root == owner.active.authority_root
+                    && retained.roots == selected.retained
+                    && optional(&owner.folder.join(ACTIVE_FILE), MAX_RECOVERY_BYTES)?.as_deref()
+                        == Some(canonical(&kept.active).as_slice()),
+                "kept_data_unverified: the original removal or its roots changed before admission"
+            );
+            kept.settled_receipt(pointer)?;
+            retain_settled(&owner.authority, &kept.active, &canonical(&kept.active))?;
+        }
+        owner.save(kept.is_some())?;
         Ok(owner)
     }
 

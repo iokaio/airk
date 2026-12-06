@@ -117,6 +117,7 @@ fn admit(f: &Fixture, fresh: bool) -> Result<Owner> {
         if fresh { None } else { Some(&installed) },
         Some(f.candidate.clone()),
         None,
+        None,
     )
 }
 
@@ -261,6 +262,7 @@ fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
         Some(&installed),
         Some(candidate),
         None,
+        None,
     )?;
     assert_eq!(
         Owner::load(&f.pointer, &upgrade)?.unwrap().active.operation,
@@ -388,6 +390,7 @@ fn fresh_setup_alias_opt_out(installer: Installer, requested_by: &str, switch: &
         setup.operation.created_unix_ms,
         setup.existing.as_ref(),
         Some(candidate),
+        None,
         None,
     )?);
     setup.lock()?;
@@ -637,7 +640,8 @@ fn a_root_appearing_during_admission_cannot_be_bound_as_original_ownership() -> 
             f.operation.created_unix_ms,
             None,
             Some(f.candidate.clone()),
-            Some(&before)
+            Some(&before),
+            None,
         )
         .is_err()
     );
@@ -677,6 +681,7 @@ fn removal_keeps_other_root_ids_and_uses_only_a_qualified_program_root_dispositi
         &f.operation,
         f.operation.created_unix_ms,
         Some(&installed),
+        None,
         None,
         None,
     )?;
@@ -1071,6 +1076,7 @@ fn windows_purge_admits_a_record_with_noncanonical_control_path() -> Result<()> 
         Some(&installed),
         None,
         None,
+        None,
     )?;
     let mut setup = Setup {
         receipt: SetupReceipt {
@@ -1138,6 +1144,7 @@ fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
         &removing,
         removing.created_unix_ms,
         Some(&installed),
+        None,
         None,
         None,
     )?;
@@ -1326,6 +1333,7 @@ fn predecessor_reset_finishes_settled_keep_uninstall_and_archives_old_authority(
         &removal,
         removal.created_unix_ms,
         Some(&installed_at_fixture),
+        None,
         None,
         None,
     )?;

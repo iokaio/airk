@@ -317,7 +317,23 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         (retired_removal.is_some(), retired_program.is_some());
     #[cfg(not(windows))]
     let (has_retired_removal, reusable_program) = (false, false);
-    let owner = if read_only || has_retired_removal {
+    let kept = if predecessor.is_none() {
+        transaction::Owner::kept_removal(&pointer_path, &operation)?
+    } else {
+        None
+    };
+    if !read_only
+        && active_admission.is_none()
+        && !plan::removes(operation.kind)
+        && let Ok(Some(installed)) = files::read_installation_for_placement()
+        && ((operation.requested_by == "inno"
+            && installed.record.installed_by.installer == Installer::Portable)
+            || (operation.requested_by == "airkctl-portable"
+                && installed.record.installed_by.installer == Installer::Inno))
+    {
+        bail!("{}", uninstall_first(&installed));
+    }
+    let owner = if read_only || has_retired_removal || kept.is_some() {
         None
     } else {
         transaction::Owner::load(&pointer_path, &operation)?
@@ -422,9 +438,18 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         if setup.operation.requested_by == "airkctl-portable" {
             setup.verify_payload()?;
         }
-        return setup.plan_report(predecessor.as_ref(), reusable_program);
+        return setup.plan_report(predecessor.as_ref(), reusable_program, kept.is_some());
     }
     if setup.owner.is_none() && !plan::removes(setup.operation.kind) {
+        if setup.operation.requested_by == "airkctl-portable" {
+            ensure!(
+                setup.operation.options.start == kept.is_some(),
+                "portable_start_refused: rerun portable setup after verifying the kept uninstall"
+            );
+        }
+        if kept.is_some() {
+            effects::require_no_service(&setup.state()).await?;
+        }
         let placement = setup.placement_kind()?;
         if in_place::is_replacement(&setup.operation) || setup.existing.is_some() {
             ensure!(
@@ -485,7 +510,8 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         setup.verify_payload()?;
     }
     if setup.owner.is_none() {
-        let (problems, set_aside) = setup.review_locations(None, reusable_program)?;
+        let (problems, set_aside) =
+            setup.review_locations(None, reusable_program, kept.is_some())?;
         ensure!(
             problems.is_empty(),
             "location_refused: {}",
@@ -499,7 +525,9 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
                     .context("location_refused: the retired program folder could not be cleared")?;
             }
             drop(retired);
-            transaction::Owner::load(&pointer_path, &setup.operation)?;
+            if kept.is_none() {
+                transaction::Owner::load(&pointer_path, &setup.operation)?;
+            }
         }
         if request.mode == SetupMode::Prepare && !plan::removes(setup.operation.kind) {
             // Unowned AIRK folders disclosed on the review page are renamed
@@ -517,7 +545,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             }
         }
         let admission_roots = transaction::admission_roots(&setup.operation.locations)?;
-        let problems = setup.location_problems()?;
+        let problems = setup.review_locations(None, false, kept.is_some())?.0;
         ensure!(
             problems.is_empty(),
             "location_refused: {}",
@@ -544,8 +572,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             setup.existing.as_ref(),
             candidate,
             Some(&admission_roots),
+            kept.as_ref(),
         )?);
     }
+    drop(kept);
     setup
         .owner
         .as_mut()
@@ -738,6 +768,13 @@ fn verify_existing(pointer: &Path) -> Result<()> {
     }
 }
 
+fn uninstall_first(installed: &Installed) -> String {
+    format!(
+        "clean_break_uninstall_required: AIRK Service {} is installed in {}. Uninstall it first, then run Setup again.",
+        installed.record.version, installed.record.locations.program
+    )
+}
+
 /// Location problems, and unowned AIRK folders to set aside (role, path).
 type LocationReview = (Vec<String>, Vec<(&'static str, PathBuf)>);
 
@@ -914,13 +951,14 @@ impl Setup {
     /// U39/U50 location checks (placing kinds) or the installation match
     /// (removing kinds); problems are returned, not raised.
     fn location_problems(&self) -> Result<Vec<String>> {
-        Ok(self.review_locations(None, false)?.0)
+        Ok(self.review_locations(None, false, false)?.0)
     }
 
     fn review_locations(
         &self,
         reset_locations: Option<&airk_core::install_record::Locations>,
         reusable_program: bool,
+        adopting_kept_data: bool,
     ) -> Result<LocationReview> {
         let mut set_aside = Vec::new();
         let locations = &self.operation.locations;
@@ -974,6 +1012,7 @@ impl Setup {
                 continue;
             }
             let acceptable = match role {
+                "data" | "state" | "cache" | "logs" if adopting_kept_data => true,
                 "program" if reusable_program => true,
                 // Placed files are this payload's; nothing else may be there.
                 "program"
@@ -1099,6 +1138,13 @@ impl Setup {
             );
             return Ok(self.operation.kind);
         };
+        if (self.operation.requested_by == "inno"
+            && installed.record.installed_by.installer == Installer::Portable)
+            || (self.operation.requested_by == "airkctl-portable"
+                && installed.record.installed_by.installer == Installer::Inno)
+        {
+            bail!("{}", uninstall_first(installed));
+        }
         if (self.operation.requested_by != "inno"
             || installed.record.schema != RECORD_SCHEMA
             || installed.record.installed_by.installer != Installer::Inno)
@@ -1128,10 +1174,13 @@ impl Setup {
             &self.operation.options,
             self.operation.acknowledgements.index_reset,
             self.owner.is_some(),
-            self.operation.requested_by == "airkctl"
-                && self.existing.as_ref().is_some_and(|installed| {
-                    installed.record.installed_by.installer == Installer::Portable
-                }),
+            self.existing.as_ref().is_some_and(|installed| {
+                let installer = installed.record.installed_by.installer;
+                (self.operation.requested_by == "airkctl" && installer == Installer::Portable)
+                    || (self.host == Host::Windows
+                        && matches!(self.operation.requested_by.as_str(), "inno" | "airkctl")
+                        && installer == Installer::Inno)
+            }),
         )
         .map_err(|reason| anyhow::anyhow!("state_reset_required: {reason}"))
     }
@@ -2314,6 +2363,7 @@ impl Setup {
         &self,
         reset: Option<&predecessor_reset::Predecessor>,
         reusable_program: bool,
+        adopting_kept_data: bool,
     ) -> Result<()> {
         let candidate = self.operation.payload_inventory_sha256.to_string();
         let operation = effects::retirement_operation(self.operation.operation_id);
@@ -2338,6 +2388,7 @@ impl Setup {
         let (problems, set_aside) = self.review_locations(
             reset.map(predecessor_reset::Predecessor::locations),
             reusable_program,
+            adopting_kept_data,
         )?;
         let mut blockers: Vec<String> = if plan::removes(self.operation.kind) {
             Vec::new()
@@ -2398,8 +2449,15 @@ impl Setup {
             text.push_str("\r\n");
             found.push(json!({"install": reset.locations().program, "removed": true}));
         }
+        if adopting_kept_data {
+            text.push_str("Setup will use the kept indexes and settings without reindexing.\r\n");
+        }
         if removed.is_empty() {
-            if self.existing.is_none() && reset.is_none() && problems.is_empty() {
+            if self.existing.is_none()
+                && reset.is_none()
+                && problems.is_empty()
+                && !adopting_kept_data
+            {
                 text.push_str("No earlier AIRK installation was found.\r\n");
             }
         } else {

@@ -53,13 +53,19 @@ pub(super) fn replacement_kind(
     })
 }
 
+fn verify_persisted_state(control: &Path) -> Result<()> {
+    runtime_contract::required_capabilities(control)?.require_supported(&catalog::capabilities())?;
+    checkpoint::verify_retained_publication_formats(control)
+}
+
 pub(super) fn verify_state(control: &Path) -> Result<()> {
-    (|| {
-        runtime_contract::required_capabilities(control)?
-            .require_supported(&catalog::capabilities())?;
-        checkpoint::verify_retained_publication_formats(control)
-    })()
-    .context("in_place_state_incompatible: cannot read the retained catalog or index format")
+    verify_persisted_state(control)
+        .context("in_place_state_incompatible: cannot read the retained catalog or index format")
+}
+
+pub(super) fn verify_kept_state(control: &Path) -> Result<()> {
+    verify_persisted_state(control)
+        .context("kept_data_format_unsupported: cannot read the airk-state/1 service registry, catalog or index format")
 }
 
 pub(super) fn verify_installation(setup: &Setup, installed: &Installed) -> Result<()> {

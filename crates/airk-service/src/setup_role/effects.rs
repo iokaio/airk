@@ -238,6 +238,19 @@ async fn exchange(
         .map(Some)
 }
 
+/// A kept installation has already drained. An answering service is a
+/// conflict to resolve through its owning uninstall, never a drain target.
+pub(super) async fn require_no_service(control: &Path) -> Result<()> {
+    ensure!(
+        exchange(control, ControlMethod::Health, None)
+            .await?
+            .is_none(),
+        "clean_break_uninstall_required: a service is still present at {}; uninstall it first",
+        control.display()
+    );
+    Ok(())
+}
+
 /// Stop the service owning `control`, if one answers, with exact-image
 /// evidence: it must be this user's service running one of `images` (the
 /// SHA-256 it reports of its own executable); then `Shutdown` fenced to its
