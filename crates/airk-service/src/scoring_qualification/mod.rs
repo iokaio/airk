@@ -9,9 +9,11 @@ pub(crate) const CATALOG: &[u8] =
 
 /// Verify the installed build-bound model and evaluate a frozen reference pair.
 #[cfg(feature = "local-inference")]
-pub fn verify_runtime(gpu: bool) -> anyhow::Result<serde_json::Value> {
+/// `timing` adds cold-open and warm batch timings at the route's shared
+/// four-pair, near-512-token shape, within a longer one-minute deadline.
+pub fn verify_runtime(gpu: bool, timing: bool) -> anyhow::Result<serde_json::Value> {
     GteCatalog::decode(CATALOG)?;
-    let mut report = crate::service_runtime::verify_workbench_runtime(gpu)?;
+    let mut report = crate::service_runtime::verify_workbench_runtime(gpu, timing)?;
     report["catalog_sha256"] = serde_json::json!(raw_digest(CATALOG));
     report["model"] = serde_json::json!(GTE_MODEL);
     report["revision"] = serde_json::json!(GTE_REVISION);

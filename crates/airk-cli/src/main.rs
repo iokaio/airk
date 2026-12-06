@@ -171,15 +171,17 @@ fn run_cli() -> Result<()> {
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--verify-workbench-scoring-runtime"))
     {
-        let mut args = std::env::args_os().skip(2);
-        let gpu = match args.next().as_deref() {
-            None => false,
-            Some(value) if value == "--gpu" && args.next().is_none() => true,
-            _ => anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu]"),
-        };
+        let (mut gpu, mut timing) = (false, false);
+        for value in std::env::args_os().skip(2) {
+            match value.to_str() {
+                Some("--gpu") if !gpu => gpu = true,
+                Some("--timing") if !timing => timing = true,
+                _ => anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu] [--timing]"),
+            }
+        }
         println!(
             "{}",
-            airk_service::scoring_qualification::verify_runtime(gpu)?
+            airk_service::scoring_qualification::verify_runtime(gpu, timing)?
         );
         return Ok(());
     }

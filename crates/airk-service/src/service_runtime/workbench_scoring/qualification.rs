@@ -74,14 +74,21 @@ pub(super) fn darwin_arm64_int8_witness() -> Result<[f32; 30]> {
     Ok(witness.scores_in_panel_order)
 }
 
-pub(crate) fn run(gpu: bool) -> Result<serde_json::Value> {
+const TIMING_PAIRS: usize = 4;
+const TIMING_RUNS: usize = 7;
+
+pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
     let route = if gpu {
         model::configured_gpu_route()
             .context("gte GPU qualification refused: ProviderUnavailable")?
     } else {
         GteRoute::Cpu
     };
-    let budget = Duration::from_millis(GTE_COLD_MS);
+    let budget = if timing {
+        Duration::from_secs(60)
+    } else {
+        Duration::from_millis(GTE_COLD_MS)
+    };
     let deadline = Instant::now() + budget;
     let (finished, wait) = std::sync::mpsc::channel::<()>();
     // Session creation cannot be interrupted through RunOptions. This is
@@ -109,8 +116,10 @@ pub(crate) fn run(gpu: bool) -> Result<serde_json::Value> {
             })
             .transpose()?;
         let options = RunOptions::new()?;
+        let opening = Instant::now();
         let mut resident = Resident::open(bundle, route, lease, &options, deadline)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
+        let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let int8_reference = darwin_arm64_int8_witness()?[0];
@@ -139,6 +148,38 @@ pub(crate) fn run(gpu: bool) -> Result<serde_json::Value> {
             "tolerance_passed": true,
             "peak_resident_bytes": peak,
         });
+        if timing {
+            // Same shape on both routes: four pairs of about 440 tokens each.
+            let passage = "The service loads the scoring graph once and returns one logit for each pair. "
+                .repeat(28);
+            let inputs = vec![passage; TIMING_PAIRS];
+            let mut samples = Vec::with_capacity(TIMING_RUNS);
+            for _ in 0..=TIMING_RUNS {
+                let started = Instant::now();
+                let logits = resident
+                    .score(QUERY, &inputs, &options, deadline)
+                    .map_err(|reason| anyhow::anyhow!("gte timing batch refused: {reason:?}"))?;
+                ensure!(
+                    logits.len() == TIMING_PAIRS && logits.iter().all(|v| v.is_finite()),
+                    "gte timing batch returned invalid logits"
+                );
+                samples.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            let first = samples.remove(0);
+            samples.sort_by(f64::total_cmp);
+            report["timing"] = serde_json::json!({
+                "session_open_ms": open_ms,
+                "pairs": TIMING_PAIRS,
+                "first_batch_ms": first,
+                "warm_batch_ms": {
+                    "runs": samples.len(),
+                    "min": samples[0],
+                    "p50": samples[samples.len() / 2],
+                    "max": samples[samples.len() - 1],
+                },
+                "peak_resident_bytes_after": peak_rss_bytes(),
+            });
+        }
         if gpu {
             report["placement"] = resident
                 .placement_report()
