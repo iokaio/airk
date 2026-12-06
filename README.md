@@ -1,5 +1,96 @@
 # AIRK: Local Search for Coding Agents
 
+AIRK (Artifact Indexing and Retrieval Kernel) builds a searchable index of your code and documents on your own machine. You, your coding agents and the AIRK Workbench use it to find definitions, uses, passages and document facts. Each result keeps its source location and indexed revision. Indexing, search and scoring run locally with bundled models, so AIRK needs no cloud service or API key.
+
+**Current source version: 1.8.219, a Workbench v2 candidate.** Version 1.9 is the planned release. It is not released or qualified yet. Features marked as candidates below may change before it ships. [1.8.219 notes](docs/releases/release-1.8.219.md) · [Installer notes](docs/releases/workbench-v2-installer.md) · [Release notes index](docs/releases/README.md)
+
+## What AIRK includes
+
+- **The AIRK service and the `airk` CLI.** One per-user service, `airksvc`, owns indexing, storage and reads. It runs in the background and is the only AIRK process that stays resident. The `airk` command-line client, installed with the default shortcut `rk`, covers indexing, search, scope, records, scoring, agent setup and the Workbench. [CLI guide](docs/cli.md) · [CLI reference](docs/cli-reference.md) · [Running AIRK headless](docs/headless-cli.md) · [Process ownership](docs/process-model.md)
+- **Admin and Workbench in the browser.** `airk open` opens the Admin pages: Overview, Index library, Activity, Agents, Storage, Recovery, Service, Logs, Usage, Records, Scoring, Search and Help. `airk workbench --web` opens the browser Workbench for the current project. Both are served only on the loopback address.
+- **The Workbench console.** `airk workbench` with no subcommand opens the Workbench in the terminal. One-shot subcommands such as `airk workbench preview` and `airk workbench send` run the same steps from a script.
+- **The VS Code extension (optional).** The extension adds the Workbench and Management views to VS Code 1.140 or later. It contains no service and reaches the service through `airk`, so install the service first.
+- **MCP tools for coding agents.** Claude Code, Codex and GitHub Copilot in VS Code connect to the service over MCP and read the indexes you assign. See [Connect a coding agent](#connect-a-coding-agent).
+
+## AIRK Workbench (candidate)
+
+The Workbench is where you check agent work against evidence. It has four starting points, one for each role:
+
+- **Architect.** Find which behavior governs when a contract and its implementation disagree. Record a recommendation that names the owner who must decide.
+- **Developer.** Find the definition behind a field, even in a workbook outside the repository. Send the selected evidence to an agent, then review the patch with any remaining consumer check named.
+- **QA.** Compare an agent's report with what was actually observed on a build. Hold sign-off until a receipt covers the case, then accept that case.
+- **Writer.** Check which sentence the sources support. Accept wording with a citation for that claim.
+
+Searching, indexing, editing evidence and reopening a record start no agent. An agent runs only when you click Send. Workbench then launches the one agent CLI you selected under its normal signed-in profile: Claude Code, Codex, GitHub Copilot, Grok or Antigravity. It starts sub-agents only while **Allow sub-agents** is on. Before you send, Workbench shows the destination and the exact evidence that will travel, with secrets filtered out. AIRK writes nothing to your workspace. The agent's permission level decides what it can change. Full access is the default after you acknowledge the risk, and you can lower any agent to Auto or Ask before editing. For 1.9, Grok and Antigravity are offered only in Full access.
+
+When an agent asks about folder trust, a permission or sign-in, or stops with a reason, Workbench shows you the agent's own message. It relays only the option you pick and never answers for you. Each turn gets its own AIRK tool connection, limited to the indexes approved for that turn, and the turn's trail records every AIRK tool call.
+
+[Four ways to review agent work](docs/Workbench-v2/design-recommendations-v2.md) · [Workbench decisions](docs/Workbench-v2/decisions.md) · [Known issues](docs/Workbench-v2/known-issues.md)
+
+## Install
+
+1. Install the AIRK service. Windows has a Setup installer, macOS has `Install AIRK.command`, and Linux has its own installer. Portable archives are available for all three. Setup offers `rk` as a shortcut for `airk`. [Installation](docs/service-installation.md) · [Run commands with rk](docs/cli.md#run-commands-with-rk)
+2. Optionally install the VS Code extension. Unreleased Workbench changes need the matching candidate VSIX.
+3. Create an index. Use **Index library** in Admin (`airk open --page index-library`) or `airk library setup`. Opening a folder does not index it.
+4. Open the Workbench with `airk workbench`, `airk workbench --web` or **AIRK: Open Workbench** in VS Code.
+5. Connect a coding agent, as described below.
+
+Windows Setup upgrades a current-format installation in place and keeps its indexes. Windows uninstall keeps indexes and settings unless you choose **Remove everything**; silent uninstall keeps them too. A later setup under the same account picks up the kept data after it checks the format. [Keep indexes when uninstalling](docs/service-installation.md#keep-indexes-and-settings-when-uninstalling-on-windows)
+
+## Connect a coding agent
+
+Agents connect to the service at `http://127.0.0.1:<port>/mcp` over plain HTTP, with no token and no certificate step. AIRK ignores any `Authorization` header. Because there is no token, any local process that can reach that endpoint can read the indexes this installation serves.
+
+- `rk agents endpoint` prints the URL. Regenerate a client's entry if the service port changes.
+- `rk agents connect --client claude|codex|vscode` writes the client's MCP entry. The Admin **Agents** page offers the same connection.
+- `rk --output json agents manual --client codex --project-folder "<absolute project folder>"` prints the exact file and entry for manual setup. Replace `codex` with `claude` or `vscode` for those clients.
+- An agent does not choose its own scope. Its calls read the scope configured in its entry, or else the workspace default for the folder its client has open. `rk scope defaults` lists the saved defaults.
+
+[Agent setup](docs/agent-integration.md)
+
+**Agent tools in the 1.9 candidate.** The agent-facing catalog has six tools. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
+
+| Tool | What it does |
+| --- | --- |
+| `find_code` | Finds a definition, its uses or a text passage in the connected index. |
+| `related_code` | Takes a symbol, a path or a proposed change and returns relevant locations for the change or a trace. |
+| `read_document` | Returns indexed Word, Excel and PDF text with original locators such as page, sheet and cell, or paragraph. |
+| `airk_help` | Answers questions about AIRK from the bundled help. |
+| `trail_query` | Reads the Workbench trail. |
+| `read_work` | Reads saved Workbench records. Over the tokenless agent connection it returns titles only by default. |
+
+Locations that `find_code` and `related_code` return are checked against the file itself. AIRK keeps no change history, so use Git to see what changed.
+
+**Hooks.** Connecting Claude Code, Codex or GitHub Copilot also tries to install user-level hooks. In the Workbench v2 source, hooks only record activity. They add nothing to the agent's prompt and exit silently. The session map, covering tests and related locations remain available as tools that you turn on in settings.
+
+- `rk agents hooks status --client codex` shows the hook file, the installed command and each event's status. Use `claude` or `copilot` for those clients.
+- AIRK can create a missing hook file. An existing ordinary profile needs a manual edit: follow the [manual setup, repair and removal steps](crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal).
+- In Codex, open `/hooks` to review and trust new or changed entries.
+
+## Bundled models and scoring
+
+The service bundles two models and runs them offline. MiniLM builds the semantic index used for retrieval. gte-reranker-modernbert-base reranks Search results and selects suggested Screen context. Both scoring settings are on by default, and each can be turned off on its own with `airk scoring off` or `airk scoring off --screen-context`. `airk scoring status` shows the model, its verification and the active route.
+
+The INT8 scoring graph runs on CPU on every platform. Builds with CUDA support can run the bundled FP16 graph on an NVIDIA GPU on Windows and Linux, using the CUDA and cuDNN libraries you installed; AIRK ships no vendor libraries. macOS, AMD Radeon and Intel systems use CPU. The 1.8.219 candidate uses CPU on every platform. If scoring cannot run or misses its deadline, AIRK says why and falls back to ordinary order. Reranked results can vary with the query and the indexed content. [Scoring contract](docs/Workbench-v2/scoring-contract.md)
+
+## Where to go next
+
+- [Documentation index](docs/README.md) for every guide.
+- [CLI guide](docs/cli.md) and [Running AIRK headless](docs/headless-cli.md) to work without VS Code.
+- [Agent setup](docs/agent-integration.md) for coding-agent connections.
+- [Workbench decisions](docs/Workbench-v2/decisions.md) and [known issues](docs/Workbench-v2/known-issues.md) for the current candidate.
+- [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture](docs/architecture/airk-architecture.md) to build or change AIRK.
+- [Release notes](docs/releases/README.md) for published releases and candidates.
+
+Earlier campaigns are history. Bearing closed as a failure on 1 December 2026; see its [closure record](docs/Bearing/FAILURE.md). The dated notices below describe their original builds and do not override this section.
+
+<details>
+<summary>Historical source checkpoints and predecessor candidate notices</summary>
+
+These dated notices describe their original inputs and may name retired commands, layouts or setup behavior. They do not override the current split contract above.
+
+**README opening before the Workbench v2 rewrite (moved 6 December 2026).** These paragraphs led this README until the rewrite above. They are kept verbatim and describe their original sources; the Arbiter research credits moved to [Development and records](#development-and-records).
+
 **Current source version: 1.8.219.** This Workbench candidate bundles the gte scorer for offline Search and Screen context ranking. Both settings default on. This candidate uses CPU on every platform. [Source candidate](docs/releases/release-1.8.219.md)
 
 **Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. Use `read_document` for indexed Word, Excel and PDF text with original locators. `trail_query` and `read_work` read the Workbench trail and saved records. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
@@ -24,14 +115,7 @@ Browser and editor share Overview, Search, Indexes, Activity, Agents, Service an
 
 The service bundles MiniLM for indexed retrieval and gte-reranker-modernbert-base for offline Search reranking and Screen context selection. The INT8 graph runs on CPU on all platforms. On Windows and Linux, optional NVIDIA CUDA acceleration uses the built-in FP16 graph. macOS uses CPU. Both scoring settings default on. Run `airk scoring status` to inspect the model, verification and active route. Product Help shares a generated catalog across interfaces and stays available where bundled.
 
-Arbiter research credits include [CoSQA (Huang et al., 2021)](https://aclanthology.org/2021.acl-long.442/), [CodeSearchNet (Husain et al., 2019)](https://arxiv.org/abs/1909.09436), ContextBench, [TechQA (Castelli et al., 2020)](https://aclanthology.org/2020.acl-main.117/), QASPER, HotpotQA and Requests contributors. The [Arbiter README](docs/arbiter/README.md) records full authors, separate code/data terms and historical versus candidate use; [research notices](third_party/research/ARBITER-RESEARCH-NOTICES.md) preserve original attribution in the installer legal bundle. No raw research corpus is bundled, and acknowledgement of a candidate dataset does not assert training admission or qualified models.
-
 **Agents need no token (U110, 15 November 2026).** Coding agents connect to the service's `http://127.0.0.1:<port>/mcp` endpoint with no credential; any `Authorization` header is ignored, and any local process that can reach 127.0.0.1 can read every index. Since local trust plan C (23 November 2026) loopback is plain HTTP: there is no AIRK CA or certificate trust step, and `rk agents endpoint` prints the URL. `rk agents connect --client claude|codex|vscode` (or Explorer **Agents** → **Connect**) writes the endpoint URL and `X-AIRK-Response-Mode` in the MCP entry and reports hook setup separately; `rk agents repair` strips tokens and credential helpers from older entries. Each read names its scope (`index_ids`, `index_set_ids` or `workspace`); Explorer shows indexes and index sets, and `rk scope defaults` shows saved workspace defaults. See [agent setup](docs/agent-integration.md). In the current source, `rk --output json agents manual --client codex --project-folder "<absolute project folder>"` returns the exact target file, format and complete entry; replace `codex` with `claude` or `vscode` for those clients. Merge that entry into the named file while preserving other settings. Automatic editing can refuse a folder whose complete file and recovery copy cannot be protected. The UI exposes the same entry under **Set up manually**. Sealed Windows R3 assets, packages and signed client/model checks pass under their recorded candidate identity; installed qualification remains open. Regenerate the entry after a service port change. Older notices below that mention agent tokens, credential helpers or open connections are historical.
-
-<details>
-<summary>Historical source checkpoints and predecessor candidate notices</summary>
-
-These dated notices describe their original inputs and may name retired commands, layouts or setup behavior. They do not override the current split contract above.
 
 **Advanced split source checkpoint (13 November 2026).** P0 restores extracted
 component test ownership and the `airk` one-shot command stack. The first P1
@@ -414,5 +498,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md), [architecture and dependency boundaries
 smaller weight assets, offline delivery, CPU selection and semantic-only rebuilding.
 
 The [1.3.2](docs/releases/release-1.3.2.md), [1.3.1](docs/releases/release-1.3.1.md), [1.3.0](docs/releases/release-1.3.0.md) and earlier release notes are historical records. Their direct-helper/window-scheduler instructions do not describe 1.4 defaults. Existing public releases are separate from this source candidate; publication requires successful exact-main CI and the release workflows.
+
+Arbiter research credits include [CoSQA (Huang et al., 2021)](https://aclanthology.org/2021.acl-long.442/), [CodeSearchNet (Husain et al., 2019)](https://arxiv.org/abs/1909.09436), ContextBench, [TechQA (Castelli et al., 2020)](https://aclanthology.org/2020.acl-main.117/), QASPER, HotpotQA and Requests contributors. The [Arbiter README](docs/arbiter/README.md) records full authors, separate code/data terms and historical versus candidate use; [research notices](third_party/research/ARBITER-RESEARCH-NOTICES.md) preserve original attribution in the installer legal bundle. No raw research corpus is bundled, and acknowledgement of a candidate dataset does not assert training admission or qualified models.
 
 AIRK is [Apache-2.0 licensed](LICENSE). Preserve [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.md), original SPDX headers and dependency license bundles. Commits use the authorized human contributor's DCO sign-off.
