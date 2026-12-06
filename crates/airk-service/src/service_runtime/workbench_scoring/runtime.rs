@@ -386,6 +386,8 @@ impl<T: Send + 'static> Owner<T> {
                     reason @ (ReadRefusal::ProviderUnavailable
                     | ReadRefusal::ProviderPlacement
                     | ReadRefusal::UntrustedLibraryLocation
+                    | ReadRefusal::PrerequisiteMissing
+                    | ReadRefusal::PrerequisiteMismatch
                     | ReadRefusal::DriverMismatch
                     | ReadRefusal::InsufficientDiscreteMemory
                     | ReadRefusal::InsufficientSharedMemory
@@ -516,6 +518,8 @@ mod tests {
             ReadRefusal::ProviderUnavailable,
             ReadRefusal::ProviderPlacement,
             ReadRefusal::UntrustedLibraryLocation,
+            ReadRefusal::PrerequisiteMissing,
+            ReadRefusal::PrerequisiteMismatch,
             ReadRefusal::DriverMismatch,
             ReadRefusal::InsufficientDiscreteMemory,
             ReadRefusal::Runtime,

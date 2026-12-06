@@ -251,6 +251,32 @@ impl std::fmt::Display for UntrustedLibraryLocation {
 
 impl std::error::Error for UntrustedLibraryLocation {}
 
+/// A pinned GPU prerequisite (CUDA, cuDNN, the driver or a host library) is
+/// absent from every admitted location. Scoring reports `prerequisite_missing`.
+#[derive(Debug)]
+pub struct PrerequisiteMissing;
+
+impl std::fmt::Display for PrerequisiteMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GPU prerequisite is not installed in an admitted location")
+    }
+}
+
+impl std::error::Error for PrerequisiteMissing {}
+
+/// A GPU prerequisite exists in an admitted location but its bytes, size,
+/// SONAME or imports differ from the approved build. Scoring reports
+/// `prerequisite_mismatch`.
+#[derive(Debug)]
+pub struct PrerequisiteMismatch;
+
+impl std::fmt::Display for PrerequisiteMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GPU prerequisite differs from the approved version")
+    }
+}
+
+impl std::error::Error for PrerequisiteMismatch {}
 #[derive(Debug)]
 pub struct DriverMismatch;
 

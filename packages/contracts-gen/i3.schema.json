@@ -3084,6 +3084,8 @@
         "provider_unavailable",
         "provider_placement",
         "untrusted_library_location",
+        "prerequisite_missing",
+        "prerequisite_mismatch",
         "driver_mismatch",
         "insufficient_host_memory",
         "insufficient_discrete_memory",

@@ -538,7 +538,7 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "provider_unavailable" | "provider_placement" | "untrusted_library_location" | "driver_mismatch" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
+export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "provider_unavailable" | "provider_placement" | "untrusted_library_location" | "prerequisite_missing" | "prerequisite_mismatch" | "driver_mismatch" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
 
 export type RecordClass = "conversation" | "brief" | "decision" | "selected_evidence" | "change_report" | "review_note" | "activity" | "saved_query" | "reusable_read_plan";
 

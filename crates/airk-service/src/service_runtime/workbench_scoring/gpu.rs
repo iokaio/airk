@@ -4,7 +4,8 @@
 use airk_core::workbench_scoring::{GteRoute, ReadRefusal};
 use airk_retrieval::{
     cuda::{
-        CudaDevice, DriverMismatch, PlacementObservation, UntrustedLibraryLocation,
+        CudaDevice, DriverMismatch, PlacementObservation, PrerequisiteMismatch,
+        PrerequisiteMissing, UntrustedLibraryLocation,
         is_device_capacity_failure,
     },
     native_inference::ServiceComputeScope,
@@ -40,7 +41,11 @@ pub(super) struct GpuSession {
 }
 
 fn library_refusal(error: anyhow::Error) -> ReadRefusal {
-    if error.is::<UntrustedLibraryLocation>() {
+    if error.is::<PrerequisiteMissing>() {
+        ReadRefusal::PrerequisiteMissing
+    } else if error.is::<PrerequisiteMismatch>() {
+        ReadRefusal::PrerequisiteMismatch
+    } else if error.is::<UntrustedLibraryLocation>() {
         ReadRefusal::UntrustedLibraryLocation
     } else if error.is::<DriverMismatch>() {
         ReadRefusal::DriverMismatch

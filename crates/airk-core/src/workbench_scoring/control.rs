@@ -203,6 +203,8 @@ pub enum ReadRefusal {
     ProviderUnavailable,
     ProviderPlacement,
     UntrustedLibraryLocation,
+    PrerequisiteMissing,
+    PrerequisiteMismatch,
     DriverMismatch,
     InsufficientHostMemory,
     InsufficientDiscreteMemory,
