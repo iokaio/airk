@@ -81,6 +81,54 @@ and ownership is verified, run `cargo clean --target-dir "$CARGO_TARGET_DIR"`
 on the Neo even if a check failed. Record the reclaimed space. Release signing,
 notarization and installed acceptance use the [release workflow](release-workflow.md).
 
+## Recheck the 6 December readiness failures
+
+When the coordinator schedules the Neo, transfer the reviewed
+`prep/macos-readiness` revision by Git bundle into a clean checkout. Use the
+identity, disk and environment setup above through `with_ort`. Use a fresh
+`lane` and a fresh `native_lane` for the test target and private fixture paths.
+Retain the exact source identities for the rerun checkout and the runtime.
+
+Run the focused Nextest and the two smokes as separate checks, with Clippy
+before the native tests. For the two runtime smokes, reuse the retained arm64
+runtime at `~/airk-builds/macos-readiness-f8ed0a236/runtime` once its manifest
+matches the recorded digest. The patches change tests and harnesses. The
+runtime remains the frozen `f8ed0a236` build.
+
+```sh
+runtime="$HOME/airk-builds/macos-readiness-f8ed0a236/runtime"
+printf '%s  %s\n' \
+  '9e8dd76e7a9c62f67bfbc3baf66ebc130eae329bf77a520f5c314db26db996c7' \
+  "$runtime/airk-install.json" | shasum -a 256 -c
+cargo clippy -p airkctl --all-targets --locked --timings --target "$target" -- -D warnings
+
+cases='test(=cli::tests::library_json::library_json_catalog_apply_commands_keep_every_step) |
+       test(=workbench_picker_status_job_supplies_eof_on_stdin) |
+       test(=exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention) |
+       test(=hook_install_refuses_existing_private_profiles_without_retention_eligibility)'
+cargo nextest run --profile ci -p airkctl --locked --timings --target "$target" \
+  --test-threads 2 -E "$cases" >"$lane/evidence/airkctl-recheck.log" 2>&1
+
+python3 -B scripts/check-service-clients.py --runtime-dir "$runtime" --files 16 --model \
+  --preserve-pair-metadata --report "$lane/evidence/clients.json" >"$lane/evidence/clients.log" 2>&1
+
+python3 -B scripts/check-service-install.py --runtime "$runtime" >"$lane/evidence/install.log" 2>&1
+```
+
+The Nextest selection must run four cases, including the picker case from
+`workbench_posix`. Record each exit status. If the client smoke receives
+`scoped_connection_unavailable`, retain the original envelope and the
+same-instance `resources` observation it logs. Compare resident limit and
+count, memory reservation and RSS, pressure and pending provider drains.
+Retain the corresponding native `connection_failed` log record. The harness
+leaves that read failed and makes one bounded metadata observation.
+
+For the routine native packaging checks left open at handoff, run the
+lightweight CLI Clippy, native CLI Nextest and component Nextest selections
+above. Retain timings and clean the Neo test target using the procedure
+above after the batch. The [validation ledger](Workbench-v2/ledger.md#6-december-2026--mac-neo-pre-19-readiness)
+records the original frozen inputs and failures.
+
 ## Historical 1.8.14 build
 
 **1.8.14 source implementation; unpublished and not yet Mac-qualified.** Build

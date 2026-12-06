@@ -6122,3 +6122,50 @@ Cargo timing reports remain at `~/airk-builds/macos-readiness-f8ed0a236/evidence
 The result covers the unsigned arm64 rehearsal of the frozen 1.8.219 source.
 The outstanding native smokes and regressions, the bumped source, Intel,
 Developer ID signing, notarization and installed acceptance remain release work.
+
+### 6 December 2026 — Classification of the Mac Neo readiness failures
+
+Classify the frozen `f8ed0a236db0fbfee422a02abfb185696c853c66` results before
+requalifying the Apple Silicon lane. The follow-up used the retained Neo
+transcript and Windows probes on the exact frozen source. The coordinator
+owns scheduling the [Neo reruns](../macos-build.md#recheck-the-6-december-readiness-failures).
+
+| Failure | Classification and Windows comparison at `f8ed0a236` | Signed follow-up |
+| --- | --- | --- |
+| `library_json_catalog_apply_commands_keep_every_step` | Cross-platform stale test. Windows reproduced the same null preview digest. The fake peer expected `catalog_preview` and `catalog_apply` even though explicit retirement first calls the source-mutation draft owner. | `b6f6b8449` checks the draft selection, builds the approved retirement independently and checks exact replay of its request and digest. Patched Windows passed. |
+| `workbench_picker_status_job_supplies_eof_on_stdin` | Stale POSIX test. The libtest executable became the reaper image, but the private reaper role belongs to the real `airk` entry point. Windows uses a Job Object and its original test passed. | `d04e21131` tests the real POSIX picker with a fake Codex whose sign-in response requires EOF. The existing Windows check still passed. The POSIX path awaits the Neo rerun. |
+| `exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention` | The fixture used Windows refusal text for both platforms and passed a temporary path without canonicalizing on Unix. The retained Mac summary establishes the failure, with no complete refusal available to settle its cause. Windows passed when the test executable ran under approved ancestry. The first Windows paths failed earlier with foreign mutation grants. | `840a6ba94` corrects the Unix fixture path and platform-specific refusal expectation. Patched Windows passed. The complete Mac refusal remains a rerun requirement. |
+| `hook_install_refuses_existing_private_profiles_without_retention_eligibility` | The Mac test stopped while decoding a refusal as JSON and the retained excerpt lacks the raw error. The evidence establishes a fixture diagnostic gap. It leaves the underlying Mac cause open. Windows passed under approved ancestry. | `840a6ba94` isolates the error-format override and reports the client and raw parse failure. It retains the typed refusal and original-file assertions. Patched Windows passed. |
+| Full client smoke reached `project_capacity_busy` | Native resource-admission refusal. On the Neo, the 8 GiB default Balanced calculation gives a 2 GiB service budget and one resident slot, consistent with the two-index fixture hitting capacity. The retained log does not distinguish a full slot, budgets, pressure or a provider block. No matching Windows full-client receipt was located for comparison. | `fc7bc32df` records the original envelope and a bounded same-instance resource observation for the refusal. The case remains open until that observation is captured. No policy or retry was changed. |
+| Install lifecycle requested `catalog_grant_draft` | Cross-platform stale fixture. The frozen Windows CLI also rejected the retired variant before transport, with exit 1. The current split-pair smoke already selects a named index for its tokenless HTTPS clients. | `4f592e751` keeps the grant in the predecessor case and exercises the current split path without one. The mock verifies that choice while retaining the byte, two-client, transport-parity and Stop assertions. The installed runtime rerun remains open. |
+
+The worker self-reviewed the changes. Windows validation matched the shell,
+current-session Explorer and default owner `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable.
+The baseline Nextest selected four cases and skipped 453. The picker passed,
+the catalog test reproduced the Mac failure and the two agent tests refused
+scratch ancestry before running the cases. A second target under native
+Windows Temp also inherited foreign mutation grants. The byte-authenticated
+baseline and patched agent test executables each ran both cases under a
+verified `.cargo` scratch descendant with the actual matched CLI. Each run
+passed two and filtered seven. The original Windows `catalog_grant_draft`
+parser check created no control directory.
+
+On the patched branch, `cargo +1.100.1 clippy -p airkctl --all-targets
+--locked --offline --timings -- -D warnings` passed in 54.10 s. Nextest
+`85bb6631-c1f0-4b2d-9bd1-e0c420e425e5` passed four catalog and picker cases,
+with 453 skipped, in 34.53 s including compilation. The smoke harness and
+native script authority suites passed 103 Python tests in 9.264 s. Scoped
+Rust formatting, repository and whitespace checks passed. The POSIX rerun
+command block passed local POSIX-mode shell syntax validation.
+
+The Windows batches ran 12 Cargo jobs with incremental off. They used the
+isolated `temp/rdy-target` on D: and one temporary same-user C: Cargo target.
+Admission observations, scope, source and commands are recorded under
+`temp/rdy-evidence`. That directory includes the before and after free-space
+readings, protected baseline and patched probe logs, and preserved Cargo
+timing reports. The 150 GiB C: floor remained available. `cargo clean`
+reclaimed 1,145,176,913 logical target bytes on D: and 879,835,585 on C:.
+Automatic command review blocked the separate `Remove-Item` cleanup of the
+small C: scratch directories and copied test images. The Cargo targets were
+already absent. The retained Neo package and fixtures remain on the Neo.
