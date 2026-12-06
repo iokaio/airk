@@ -70,12 +70,22 @@ handoff and empty directories identified by the original verified inventory,
 without reset consent. Foreign content or missing custody blocks reuse, and
 both installer modes lead with the location or custody problem.
 Original private setup receipts remain in the state root. The original
-uninstall registration must clear before placement. A keep-data uninstall
-preserves its retained roots, and fresh setup refuses those that still
-contain data.
-Fresh setup publishes a new install ID and starts the service with an empty
-catalog Genesis. The service waits for explicit indexing, and the user
-reconnects agents once an index exists.
+uninstall registration must clear before placement.
+
+Windows uninstall offers **Keep my indexes and settings (recommended)** and
+**Remove everything**. Silent uninstall keeps local data by default. Pass
+both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1` to delete it. Either flag alone
+refuses before native removal or changes to PATH or tracked program files.
+The exact admitted recovery request carries its original deletion scope.
+
+Setup publishes a fresh install ID. Setup started after a purge uses an empty
+catalog. After a keep-data uninstall, Windows Setup and portable setup can
+reuse the selected kept data, state, cache and logs roots. Native setup
+validates the removal receipt, existing native formats and root identities
+before using the stored catalog and index publications without reindexing.
+Choose the original data and cache locations if you previously customized
+them. A live installation of the other kind blocks setup until it is
+uninstalled.
 [Native setup contract](../crates/airk-service/src/setup_role/CONTRACT.md) · [Workbench install inventory](../docs/Workbench-v2/install-clean-break.md)
 
 ## Original-operation wrapper recovery

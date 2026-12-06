@@ -3502,3 +3502,49 @@ installed service and VS Code profile were outside this run.
 The focused command `pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1` passed 27 checks in 362 ms excluding shell startup. The full `Invoke-KeepDataSuite.ps1 -Section 9,15 -DisplaceWorkingInstall -WhatIf` enumerated all 14 journeys in 9 ms in the verified shell. Python AST parsing, repository checks and `git diff --check` passed. C: had 292,799,057,920 bytes free during validation. The worker ran source checks and dry runs only. No installer, uninstaller, build or paid request ran, and the installed AIRK was not accessed.
 
 Installed qualification remains open. The next action is to review and integrate the tooling with the decision 77 product branch, then use the runbook with the reviewed candidate artifacts, a working build already qualified for default keep, its original signed reinstall artifact and the registered uninstall DAT digest. Record the operator's actual free-space reservation and native receipts before claiming sections 9 or 15.
+
+### 6 December 2026 — Decision 77 keep-data uninstall and adoption
+
+Prepared on `prep/keep-data-adoption` from `4c9834005` for independent
+security review. Windows uninstall keeps data by default and requires both
+silent flags to purge. Native setup authenticates the settled keep-data
+removal, original I4 image, root identities and current readable formats
+before reusing the catalog and indexes. Portable adoption starts the
+published candidate. Both cross-installation directions refuse a live
+installation, and the previous purge, reinstall, in-place and predecessor
+paths remain covered.
+
+The shell, default owner and session Explorer verified as `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were
+unavailable in the worker session. The Windows Cargo owner used pinned
+Rust 1.100.1, the warm `temp/health-inno-layout/target` and incremental
+compilation. The batch reserved 64 GiB above a 175 GiB floor. C: had
+303,796,015,104 bytes before Clippy and 295,051,554,816 after Nextest.
+The exact commands, timing and ownership audits are in
+`temp/keep-data-adoption` within the worker worktree.
+
+- Warnings-denied Clippy passed across Core, Service, CLI and airkctl in
+  114.763 seconds. Nextest passed 118 cases, with 1,865 filtered, in
+  11.571 seconds, or 181.636 seconds including compilation. The real
+  native setup-role journeys used disposable I4 authority and a seeded
+  registry and index. They preserved catalog revision, index bytes and
+  lexical search on all four adoption paths. The process and signing
+  fixture seam modeled Windows startup and custody.
+- The installer suite passed 51 tests. The five compiled inert wrapper
+  journeys passed in 49.945 seconds, including all four silent flag
+  combinations, recovery and reinstall after purge. ISCC 6.7.1 also
+  compiled the unmodified product script with the inert legacy-layout
+  payload. The wrapper receipt SHA-256 is
+  `dc4808dd0d65c219b85740bd6f2ed0ca756c5b1e79432d4207ae771a96c845c8`.
+- Both native Help content checks passed, with 206 filtered. The CLI
+  reference and embedded Help followed the native emitters. The generated
+  Admin assets reproduced byte for byte. Rust formatting, whitespace and
+  repository checks passed for the final source and generated Help, with
+  5,153 public files inspected.
+
+Windows Setup adoption uses roots expressible by its existing data and cache
+location choices. Portable setup can use the kept four locations with a
+fresh archive folder. Installed execution of section 15, including the copied
+munarium index and GUI path, remains for a signed disposable candidate after
+security review. The workstation's installed service and real data roots
+were outside the checks.

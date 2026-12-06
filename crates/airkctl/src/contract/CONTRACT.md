@@ -89,8 +89,9 @@ fences pending opens and stale deliveries; unknown close keeps the cache closed
 until a verified new context. Recovery handles remain limited to the current
 native cookie: process death/expiry cannot pretend to resume that authority.
 
-`service uninstall --yes --purge-indexes --output json` confirms the owned
-local-data purge and returns a pending launch observation with `started`, original `operation_id`/`kind`/`delete_indexes`,
+`service uninstall --yes --output json` keeps local data for Windows Inno
+and portable installations. Add `--purge-indexes` to confirm the owned
+local-data purge. The command returns a pending launch observation with `started`, original `operation_id`/`kind`/`delete_indexes`,
 `process_id`, native `receipt`, plus `operation` (the exact retained private
 request) and `recovery_program` (the verified runtime retained outside tracked
 program files). The caller preserves those paths after failure and resumes
@@ -774,16 +775,18 @@ setup operation. Optional `--data`, `--state`, `--cache`, and `--logs` select th
 native operation locations. A portable repair or upgrade retains the four
 existing data roots and accepts `--skip-path-alias-check` on a new request.
 Decision 75 locates the native pair under the archive's `runtime/` directory.
-The native receipt records the explicit choice. The CLI requires an existing
-predecessor to have portable ownership.
+The native receipt records the explicit choice. An installer-managed
+installation must be uninstalled before portable setup.
 The front door validates the full C7 candidate, current I1/I2 versions, the raw
 outer payload inventory, actual listed files and C10 before running native setup.
 Unlisted program files are refused. Existing canonical I4 metadata can identify a
 damaged installation for repair without manufacturing a `Verified` discovery.
 The native owner admits the exact inventory/root proofs and publishes its copy of
-the inventory under the setup lock. The source is `airkctl-portable`; login
-startup and automatic start are disabled (there is no trust option since local
-trust plan C). Predecessor removal and
+the inventory under the setup lock. The source is `airkctl-portable`. The CLI
+can default to the four kept roots from the latest settled removal owner and
+request a start after adoption. The setup role independently verifies that
+proof and the native formats. Fresh portable setup requires an explicit service
+start. Portable setup grants no OS login registration. Predecessor removal and
 index reset require their separate supported review flow. Success returns the
 existing generated `SetupReceiptObservation` for the exact operation after full
 I4 discovery and successful receipt observation. Failure retains and reports the

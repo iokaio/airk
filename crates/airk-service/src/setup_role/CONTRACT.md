@@ -148,7 +148,7 @@ is never adopted. The candidate record/pointer, including timestamps, are
 fixed in the active owner before publication. Every resumed candidate must
 still match the exact operation and approved payload inventory.
 
-New removal requires explicit acknowledgement of the purge. The active
+Removing owned data requires explicit purge acknowledgement. The active
 removal owner binds the original operation, original I4 pair and four native
 root observations. A resumed removal stays within that original operation's
 deletion scope. Purge uses the held root object on Unix and a name-pinned
@@ -260,9 +260,20 @@ Recorded in docs/split/split-plan.md ("self-healing setup").
   reuse. The plan used by both installer modes leads with the location or
   custody problem. Program cleanup needs no reset acknowledgement.
   The private receipts in the state root stay available for custody and do
-  not block a fresh install. A keep-data removal can leave nonempty data,
-  state, cache or log roots. Fresh setup still refuses those retained roots
-  and preserves their contents.
+  not block a fresh install. Decision 77 lets Windows Setup and portable setup
+  adopt roots from a settled current-format Inno or portable keep-data removal.
+  The latest settled owner projects Core's retained installation proof. Setup
+  checks the closed uninstall receipt, exact original I4 image, absence of its
+  pointer and record, and the original private data, state, cache and logs
+  identities. On Windows, remaining Inno uninstaller files require the original
+  uninstall to finish. Prepare or complete checks under the installation lock
+  and refuses an answering service at the kept state location.
+  The selected roots must match the kept paths. Setup checks the record's state
+  contract and uses the store's read-only service registry, catalog and index
+  format checks. Unreadable or incompatible formats refuse before admission,
+  with root and receipt ownership kept intact. Admission archives the old owner
+  before atomically replacing its fixed record. The new install ID reuses the
+  kept catalog and publications without reindexing.
 - **Legacy repair/upgrade handling of unowned AIRK folders** (`plan::recognizably_airk`, `files::set_aside`). For
   a fresh admission (`--plan`/`--prepare`, no owner), a non-empty location that
   is not adopted (existing, retained or owner) and whose names show AIRK made it
@@ -461,8 +472,8 @@ at the same path is never adopted as the original root.
   foreign file is left and listed as a leftover (`plan::program_removal`,
   `plan::owned_link`, `plan::link_action`). An interruption after the running
   image is deleted cannot resume; its receipt stays open. Windows leaves the
-  files to the Inno uninstaller. New removals purge owned index data, state,
-  cache and logs. The state folder keeps setup receipts, and locations
+  Inno-tracked files to the Inno uninstaller. A purge removes owned index data,
+  state, cache and logs. The state folder keeps setup receipts, and locations
   containing the program or pointer folder are refused. A purge requires
   explicit reset consent, registered source separation and native ownership
   of the selected index storage. External or unproved index storage and
@@ -824,13 +835,13 @@ record takes both executable paths relative to the archive root, starting
 with `runtime/`. A former flat portable record is refused with
 `install_file_malformed` before resolving its executable paths.
 
-A portable uninstall with `--yes` removes the program and pointer and
-keeps local data, state, cache and logs. `--purge-indexes` adds explicit
-consent before removal touches those locations. The canonical removal plan
-admits Keep only for an existing Portable installation and uses the same
-signed operation and ownership checks for either deletion scope. A fresh
-setup refuses occupied data roots and reports them in its plan. Source
-files remain read-only.
+Portable and Windows installer-managed uninstall with `--yes` keep local
+data, settings, cache and logs. `--purge-indexes` explicitly requests removal
+of those locations. Both scopes use the same signed operation and ownership
+checks. Windows Setup and portable setup require the other installation to be
+uninstalled first. Portable setup requests a service start only when adopting
+kept data. The native owner checks its adoption proof before admitting that
+start. Source files remain read-only.
 [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
 
 ## Disposable runtime replacement tests

@@ -130,22 +130,22 @@ An interrupted or failed setup keeps recovery evidence. Do not delete installati
 title: How do I uninstall AIRK?
 words: uninstall, remove airk, delete airk, purge, remove service, clean removal, purge indexes
 
-Run airk service uninstall --yes --purge-indexes. It stops the service, removes login startup, any certificate trust an older HTTPS build added, and the install pointer and record, then hands the work to setup. airk service status and the printed receipt report the outcome. On Windows, Settings > Apps > AIRK Service also removes the program files.
+On Windows, uninstall AIRK Service from Settings > Apps. Choose **Keep my indexes and settings (recommended)** or **Remove everything**. Silent uninstall keeps data unless you pass both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Either flag alone refuses.
 
-Uninstall deletes owned index data, service state, cache and logs. It leaves your source files intact. Before removing, airk service uninstall and the Windows installer take AIRK's own hook entries out of Claude Code's settings. Agent entries in files such as .mcp.json stay until you run airk agents remove.
+For a Windows installer-managed or portable installation, `airk service uninstall --yes` keeps your indexes, settings, cache and logs. Add `--purge-indexes` to delete that local data. Uninstall removes the program and its owned login and PATH entries. Your source files stay in place. Check the native receipt for the outcome.
+
+Run Windows Setup or portable setup under the same user account and choose the kept locations to reuse verified current-format indexes with no reindex. Setup refuses unreadable formats and preserves the files. Use `airk agents remove` to remove an agent entry that remains in its configuration.
 
 ## portable-setup
 title: How do I run AIRK without the installer?
 words: portable, zip, manual zip, no installer, portable setup, extract, service setup, resume setup, no vs code
 
-The manual ZIP is a verified native payload, not an installed service.
-1. Extract the complete matching pair of airksvc and airk with its inventory, and verify the release identity.
-2. Run the extracted airk service setup --portable --program ABSOLUTE_EXTRACTED_RUNTIME_FOLDER. Optional --data, --state, --cache and --logs paths are in airk service setup --help.
-3. Check with airk version and airk service status, then start the service with airk service start.
+1. Verify the release identity and extract the full portable archive.
+2. Uninstall any current installer-managed AIRK Service. You can keep its indexes and settings for adoption.
+3. Run the extracted `airk service setup --portable --program ABSOLUTE_EXTRACTED_ARCHIVE_FOLDER`. Setup uses verified kept locations when available. The location options are `--data`, `--state`, `--cache` and `--logs`.
+4. Check `airk service status`. Setup starts the service after adopting kept data. For a fresh setup, run `airk service start`.
 
-Portable setup adds no PATH entry and no login startup, so call airk by its path. Never copy only one executable. To resume an interrupted setup run airk service setup --resume ABSOLUTE_ORIGINAL_PRIVATE_REQUEST; do not supply replacement paths. VS Code is not needed.
-
-Portable setup uses the native transaction without adding PATH or OS login startup.
+Call the portable `airk` by its path. Setup registers the archive without adding PATH or login startup. To resume an interrupted setup, run `airk service setup --resume ABSOLUTE_ORIGINAL_PRIVATE_REQUEST` with the original request.
 
 ## service-what
 title: What is the AIRK service?

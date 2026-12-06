@@ -78,9 +78,10 @@ pre-split installer flow described in the rest of this page
   [`setup_role/CONTRACT.md`](../crates/airk-service/src/setup_role/CONTRACT.md).
 - **Login startup** runs `airksvc __airk_role service-login --install-id <id>`,
   admitted only for the pointer's installation and the record's exact image.
-- **`airk service uninstall --yes --purge-indexes`** confirms deletion of owned
-  index data, service state, cache and logs. It writes an uninstall operation,
-  starts the setup role and exits. The operation's receipt reports completion.
+- **`airk service uninstall --yes`** keeps indexes and settings for Windows
+  installer-managed and portable installations. Add `--purge-indexes` to
+  delete owned index data, service state, cache and logs. The command starts
+  the setup role and exits. The operation's receipt reports completion.
 - **Windows installer** `installers/windows/airk-service.iss`: per user, no
   elevation, default `%LOCALAPPDATA%\AIRK Service\program` (`bin\airk.exe`,
   `service\airksvc.exe`, `notices\`), a data-location page (index data and state;
@@ -772,10 +773,29 @@ Windows Setup reports `predecessor_uninstall_required` while an earlier
 Inno installation using `airk-install-record/1` is present. Uninstall it
 through Windows Settings or its original uninstaller, then run Setup again.
 Confirm the cleanup of its remaining owned index data, state, cache and logs
-in the wizard, or pass `/ACKNOWLEDGE-RESET=1` to silent Setup. The current
-Windows uninstaller also uses `/ACKNOWLEDGE-RESET=1` in silent mode. Resume
-an interrupted removal with its original request.
-After installation, add and index the desired source folders, then connect the agent. [Workbench installer inventory](Workbench-v2/install-clean-break.md)
+in the wizard, or pass `/ACKNOWLEDGE-RESET=1` to silent Setup. After this
+reset, add and index the desired source folders and reconnect your agent.
+Resume an interrupted removal with its original request.
+[Workbench installer inventory](Workbench-v2/install-clean-break.md)
+
+## Keep indexes and settings when uninstalling on Windows
+
+Open Windows Settings, find **AIRK Service** under **Installed apps**, and
+uninstall it. Choose **Keep my indexes and settings (recommended)** to remove
+the program, its login registration and its PATH entry while keeping local
+data. Choose **Remove everything** to delete the service's indexes, settings,
+cache and logs as well. Both choices preserve your source files.
+
+Silent uninstall keeps data by default. To delete local data, pass both
+`/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Uninstall stops before removal if
+only one of those flags is present.
+
+Run Windows Setup or set up a portable archive under the same user account to
+reuse the kept indexes. Use the same data, state, cache and logs locations.
+For portable setup, extract the archive to a new program folder. Setup checks the kept formats and starts the service with the existing
+catalog and indexes. If a format is unreadable, Setup names it and preserves
+the files. Uninstall a current installer-managed or portable installation
+before switching to the other kind.
 
 ## Replacing an installation through 1.9.0
 

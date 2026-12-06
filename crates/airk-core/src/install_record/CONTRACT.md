@@ -185,6 +185,10 @@ has a 256 KiB raw-byte bound before parsing.
   permissions alone do not establish continuity. This supports keep-data
   reinstall without adopting arbitrary nonempty folders. Its fresh install ID
   does not change retained index/catalog identities or persisted state bytes.
+  Decision 77 also lets the native setup adapter project the same proof from a
+  settled `ActiveSetup` with a keep-data uninstall target. That projection
+  changes no persisted bytes. Native validates the matching closed receipt,
+  original image and live root identities before adoption.
 - Adapters verify owner-private, unlinked files/directories, native root
   identities, current permissions, platform signatures and installation-lock
   ownership before consuming either record. No receipt permits source writes,
