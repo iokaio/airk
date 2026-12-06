@@ -396,6 +396,58 @@ fn setup_apply_refusals_at_the_native_boundary() -> Result<()> {
 }
 
 #[test]
+fn setup_apply_unrecognized_reservation_failure_keeps_outcome_unknown() -> Result<()> {
+    use crate::catalog_index_setup_control::execute;
+    use airk_core::service::{ControlMethod, ControlResponse};
+    use airk_store::service::registry::catalog::setup::IndexSetupReservationRejected;
+    use rusqlite::Connection;
+
+    let (_temp, control, mut registry) = control_setup_fixture()?;
+    let draft = control_setup_draft(&mut registry, &control, 23)?;
+    let request = draft.request.clone();
+
+    // A pending authority fence blocks the reservation without changing the
+    // catalog revision, filesystem review, or receipt for this setup key.
+    let fence = Incarnation::from_bytes([79; 16]);
+    Connection::open(control.join("service-1.4.sqlite3"))?.execute(
+        "INSERT INTO index_operation_receipts VALUES(?1,'catalog_management_fenced','prepared',1,x'7b7d')",
+        [fence.to_string()],
+    )?;
+    let review = review(&control, &request)?;
+    assert_eq!(review.review_digest()?, draft.review_digest);
+    assert_eq!(review.storage_action(), draft.storage_action);
+    drop(review);
+    let error = registry
+        .reserve_index_setup(&request)
+        .expect_err("a pending authority fence must block a fresh reservation");
+    assert!(error.is::<IndexSetupReservationRejected>(), "{error:#}");
+    assert!(error.to_string().contains("pending native authority fence"));
+
+    let response = execute(
+        &mut registry,
+        &control,
+        &ControlMethod::CatalogIndexSetupApply { draft },
+    )?;
+    assert!(matches!(
+        response,
+        Some(ControlResponse::CatalogOutcomeUnknown { code, caller, key, request_digest, observation: None })
+            if code == "catalog_index_setup_outcome_unknown" && caller == request.caller
+                && key == request.key && request_digest == request.identity()?
+    ));
+    assert!(
+        registry
+            .index_setup_receipt(request.caller, &request.key)?
+            .is_none()
+    );
+    assert_eq!(
+        registry.catalog_state()?.context("no catalog")?.revision,
+        request.expected_catalog_revision
+    );
+    assert!(!Path::new(&request.registration.data_root).exists());
+    Ok(())
+}
+
+#[test]
 fn setup_apply_commit_failure_keeps_outcome_unknown() -> Result<()> {
     use crate::catalog_index_setup_control::execute;
     use airk_core::service::{ControlMethod, ControlResponse};

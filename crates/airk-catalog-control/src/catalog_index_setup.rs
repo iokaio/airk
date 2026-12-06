@@ -442,7 +442,7 @@ fn validate_destination(
     }
     ensure!(
         reserved && data_scope::recoverable_setup_binding(data, control, namespace)?,
-        "custom index storage is occupied without matching native ownership"
+        IndexSetupConflict::OccupiedStorage
     );
     Ok(SetupStorageAction::ResumeReservedStorageClaim)
 }

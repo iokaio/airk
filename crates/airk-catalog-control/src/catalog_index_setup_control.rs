@@ -26,17 +26,20 @@ impl std::fmt::Display for IndexSetupRefused {
     }
 }
 
-/// Pure: the refusal code of a setup review error, when it is one the user
-/// can act on (a missing folder, overlapping folders, occupied or redirected
-/// storage); `None` keeps the generic code.
+fn apply_refusal(error: &anyhow::Error) -> Option<&'static str> {
+    Some(match error.downcast_ref::<IndexSetupConflict>()? {
+        IndexSetupConflict::StaleRevision => "catalog_revision_changed",
+        IndexSetupConflict::ExistingIndex | IndexSetupConflict::ExistingRegistration => {
+            "index_setup_already_registered"
+        }
+        IndexSetupConflict::OccupiedStorage => "index_setup_storage_occupied",
+    })
+}
+
+/// Pure: the refusal code of a setup draft error, when the user can act on it.
 pub fn setup_refusal(error: &anyhow::Error) -> Option<&'static str> {
-    if let Some(conflict) = error.downcast_ref::<IndexSetupConflict>() {
-        return Some(match conflict {
-            IndexSetupConflict::StaleRevision => "catalog_revision_changed",
-            IndexSetupConflict::ExistingIndex | IndexSetupConflict::ExistingRegistration => {
-                "index_setup_already_registered"
-            }
-        });
+    if let Some(code) = apply_refusal(error) {
+        return Some(code);
     }
     if error.is::<SourceBoundary>() {
         return Some("index_setup_paths_overlap");
@@ -105,9 +108,11 @@ pub fn execute(
         Err(failure) => {
             let saved = registry.index_setup_receipt(draft.request.caller, &draft.request.key);
             // A failed lookup or commit can hide an accepted operation. A
-            // refusal needs both a pre-commit failure and confirmed absence.
-            if let (ApplyFailure::BeforeReservation(error), Ok(None)) = (failure, &saved) {
-                return Err(refused(error));
+            // refusal needs a recognized pre-commit failure and confirmed absence.
+            if let (ApplyFailure::BeforeReservation(error), Ok(None)) = (failure, &saved)
+                && let Some(code) = apply_refusal(&error)
+            {
+                return Err(error.context(IndexSetupRefused(code)));
             }
             let observation = saved
                 .ok()

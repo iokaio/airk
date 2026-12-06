@@ -428,10 +428,12 @@ impl AgentParitySession {
         )
     }
 
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     fn start_at(control: &Path) -> Result<Self> {
         Self::spawn(control, false, airkctl::cli::session::serve_streams)
     }
 
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     fn spawn(
         control: &Path,
         full_responses: bool,

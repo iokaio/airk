@@ -437,19 +437,20 @@ impl Service {
         Arc::new(|| airkctl::install::Discovery::NotFound)
     }
 
+    #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub fn configure_reviewed_foreground(&self, command: &mut Command) -> anyhow::Result<()> {
-        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
-        {
-            let managed = self
-                .reviewed
-                .as_ref()
-                .context("missing reviewed service fixture")?;
-            reviewed::configure_i4_foreground(managed, command)?;
-        }
-        #[cfg(all(windows, not(all(debug_assertions, feature = "test-i4-fixture"))))]
+        let managed = self
+            .reviewed
+            .as_ref()
+            .context("missing reviewed service fixture")?;
+        reviewed::configure_i4_foreground(managed, command)
+    }
+
+    #[cfg(not(all(windows, debug_assertions, feature = "test-i4-fixture")))]
+    pub fn configure_reviewed_foreground(&self, _command: &mut Command) -> anyhow::Result<()> {
+        #[cfg(windows)]
         anyhow::bail!("reviewed foreground requires a debug test-i4-fixture build");
         #[cfg(not(windows))]
-        let _ = command;
         Ok(())
     }
 

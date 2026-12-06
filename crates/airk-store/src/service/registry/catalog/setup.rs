@@ -36,6 +36,7 @@ pub enum IndexSetupConflict {
     StaleRevision,
     ExistingIndex,
     ExistingRegistration,
+    OccupiedStorage,
 }
 
 impl std::fmt::Display for IndexSetupConflict {
@@ -47,6 +48,9 @@ impl std::fmt::Display for IndexSetupConflict {
             }
             Self::ExistingRegistration => {
                 "existing native registration requires reviewed metadata completion"
+            }
+            Self::OccupiedStorage => {
+                "custom index storage is occupied without matching native ownership"
             }
         })
     }

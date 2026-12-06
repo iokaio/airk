@@ -4,25 +4,25 @@ Owner: `airk-store::service::registry`.
 
 ## Reviewed index setup Apply
 
-A fresh Apply may report a definitive refusal when read-only review or the
-reservation transaction stops before commit and the service confirms that the
-original caller and key have no saved setup receipt. The reservation transaction
-checks for an exact replay before testing the catalog revision or storage
-binding. It commits the reservation and receipt together, then native setup
-prepares the storage and records completion.
+A fresh Apply may report one of the three definitive refusals below when
+read-only review or reservation proves that reason before commit and the service
+confirms that the original caller and key have no saved setup receipt. The
+reservation transaction checks for an exact replay before testing the catalog
+revision or storage binding. It commits the reservation and receipt together,
+then native setup prepares the storage and records completion.
 
 Apply returns the existing `ControlResponse::Failure` shape with
 `catalog_revision_changed` for a stale catalog revision and
 `index_setup_storage_occupied` for occupied storage. The code
 `index_setup_already_registered` identifies an existing catalog identity or
 native registration for the requested binding. Two independent indexes can
-share a display name. Other reviewed path and alias refusals retain their
-existing setup codes.
+share a display name. Draft retains its path and alias refusal codes.
 
-A failed receipt lookup, attempted commit with an error, or failed continuation
-of a saved reservation can leave the outcome unproven. Apply returns
+After validating the request and caller, Apply reports every other error as
 `catalog_index_setup_outcome_unknown` with the original caller, key and request
-digest. It includes an observed receipt only when both the saved request and
+digest. This includes unrecognized errors before reservation, failed receipt
+lookups, commit errors and failures while continuing a saved reservation.
+The response includes an observed receipt only when both the saved request and
 digest match. An exact replay of a ready operation returns its saved receipt.
 For an unknown outcome, reconcile with `CatalogIndexSetupReceipt` using the
 original identity. The index list can show whether the index is present.
