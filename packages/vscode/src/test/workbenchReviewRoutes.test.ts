@@ -91,6 +91,21 @@ test('a saved note reveals details only after reopen, and a stale native reply c
     await assert.rejects(f.port.perform(detail),/changed/);
 });
 
+test('opening a saved citation reads its native detail only from the reopened note', async () => {
+    const f = fixture(), open = msg({action:'open_source', record:source});
+    assert.deepEqual(parseReviewMessage({...open}), open);
+    assert.equal(parseReviewMessage({...open, intent:{...open.intent, locator}}), undefined);
+    await assert.rejects(f.port.perform(open), /Reopen/);
+    f.controls.call = async () => ({
+        status:'found', id:record, citations:[{status:'available', id:source, locator}],
+    } as ProjectDispositionOutcome);
+    await f.port.perform(msg({action:'reopen'}));
+    await assert.rejects(f.port.perform(msg({action:'open_source', record})), /Choose a source citation/);
+    f.controls.call = async () => ({status:'evidence_detail', id:source, locator, excerpt_state:'location_only'});
+    assert.deepEqual(await f.port.perform(open), {status:'evidence_detail', id:source, locator, excerpt_state:'location_only'});
+    assert.deepEqual(f.writes.at(-1)?.request, {action:'read_detail', record_id:source});
+});
+
 test('case acceptance binds the exact witnessed run and fixture publication to the checked inputs',async()=>{
     const f=fixture();
     const inputs={source,build:digest,fixture:digest,present:digest,absent:'c'.repeat(64)};

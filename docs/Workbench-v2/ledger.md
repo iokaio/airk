@@ -4083,3 +4083,83 @@ The active Windows desktop, effective user and default file owner matched TYAI\t
 C: had 621194625024 free bytes before the first prune and 1297562611712 after the last. The operating floor was 161,061,273,600 bytes. The directory figures use logical file lengths. Shared volume activity and linked Cargo files affect the observed change in physical free space.
 
 The seat removed all of its debug incremental state and only entries older than 24 hours in the other three directories. A directory with a newer descendant was retained. Cargo timings and receipts were preserved. The rebased disk rule records standing preflight and post-batch cleanup requirements. Per-directory cutoffs and observed bytes are in the prune receipts under temp/UI-gte-1819-admin-parity-landing/.
+### 6 December 2026 — VS Code covering-scope parity and record controls
+
+Dispatch `task_e4518b0cec23` started from `tylerje/wb-integ` at
+`0542f920d`, which contains the rebased covering-index resolver. In the
+retained 1.8.219 suite run `editor-20261206T121441.0003605Z`, the CLI bodies
+for 13.2, 13.8 and 13.10 reported an agent selection. The editor bodies
+reported a window selection containing the same index and its set. The
+installed CLI consulted the saved workspace default, and the previous
+ordinary CLI route could also project a direct body from a one-member window.
+
+The coordinator chose one combined window body for default folder reads in
+the CLI, Workbench CLI, Explorer and VS Code Workbench. The shared resolver
+uses the unique covering index and only its covering memberships. Explicit
+workspace selection still uses the stored default. MCP keeps its existing
+open-scope contract. Selection search awaits the same editor grant and uses
+the admitted index even when the first catalog page omits it.
+
+13.1 reached successful set deletion, then the retirement preview refused
+the generated CLI caller. `library retire` now obtains the service's reviewed
+draft under its authenticated caller and applies that exact draft after the
+existing name confirmation. In 13.5 and 13.7 both Workbench searches had
+32 results. The private profile inherited VS Code's native modal, which is
+outside the harness's renderer target. The timeout consumed the history
+seed budget in 13.7. The suite now uses custom dialogs in the private
+profile and verifies the exact citation before confirmation. A reopened
+review exposes **Open source** through a native citation-detail read and
+a workspace path and saved-content check. The harness also sends the full
+Find arguments as JSON in 13.4 and checks the one-member window in 13.10.
+
+**1.8.220 release-note entry.** Default folder searches in the CLI and
+VS Code use the same covering index and combined result. Workbench resolves
+search selections from indexed folders and can open verified source
+citations from reopened review notes.
+
+Windows execution matched the effective account, default owner and active
+Explorer as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The AIRK MCP connector was
+unavailable for navigation. No paid calls or installed-service mutations
+ran. Validation receipts are in `temp/scope-parity`. npm passed 1,138 tests
+with two opt-in native editor cases skipped. The repository check and its I2,
+I3, Workbench packet and reads drift checks passed. The harness unit suite
+passed eight tests. The initial local-inference Clippy preflight lacked
+bundled inputs. Native validation uses the owned
+`temp/cargo-gte-decision76` target with incremental compilation on. The
+first Nextest batch refused the inherited ACL on the AppData temporary
+directory. The retry uses the preexisting checked source-scratch parent.
+
+The private native runs passed five selected regressions. Nextest
+`ed7ee330-83d9-46d4-951e-0ad8c077d0c0` passed ambiguity and explicit
+registration and exposed the broader combined-read input differences.
+The corrected CLI omits absent continuation cursors. The combined window
+retains the original Session Map body and carries its exact publication
+in the vector. Nextest `9006a0a5-baef-4d18-8950-72a4a45c9c62` passed the
+map composition case with 273 skipped. Nextest
+`6545898c-49b2-41fb-a61e-48d45f2c00dc` passed the full default-root case
+including set deletion and retirement, plus the open-read admission
+control, with 334 skipped. The final Clippy run passed with warnings denied
+in 19.89 s. The final native test batch took 184.01 s including builds.
+
+```text
+npm test --prefix packages/vscode
+node --test scripts/integrated-suite/extension-suite.test.cjs
+pwsh -NoProfile -File scripts/check-repo.ps1
+cargo clippy --locked --offline --timings --no-default-features -p airkctl -p airk-cli -p airk-mcp -p airk-frontend -p airk-kernel --features airkctl/test-i4-fixture,airk-cli/test-i4-fixture --lib --bins --test combined_reads -- -D warnings
+cargo nextest run --profile ci --locked --offline --timings --no-default-features -p airk-kernel --lib -E 'test(=combined_reads::tests::combined_session_map_preserves_legacy_body_and_proves_publication)'
+cargo build --no-default-features -p airkctl --bin airk --features test-support --locked --offline --timings
+cargo nextest run --profile ci --test-threads 1 --locked --offline --timings --no-default-features -p airk-cli -p airk-mcp --features airk-cli/test-i4-fixture --test combined_reads --lib -E 'test(=combined_reads::catalog_cli_scope::catalog_cli_reads_use_the_same_default_root) | test(=combined::tests::local_assistance_admission_preserves_the_open_read_contract)'
+```
+
+The private client SHA-256 was
+`34d106ddfc91c79e6959151a04680cf604a585e01a5fd1a733115f78098b0f6c`.
+C: had 295,049,437,184 free bytes before provisioning npm dependencies,
+with up to 45 GiB reserved for the native target, cache and fixtures above
+a 175 GiB floor. The fixture exited and removed its owned payloads.
+The separate AppData scratch used by the refused preflight is empty.
+Automatic approval review rejected the command to remove that empty
+directory. The existing development targets retain their warm caches.
+
+Security review and an installed VSIX rerun on the next matching
+candidate remain pending.

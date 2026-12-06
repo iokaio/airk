@@ -61,11 +61,12 @@ export class ScopedReviewOperations {
             case 'save': return {action:'save',disposition:intent.disposition,author:intent.author,text:intent.text,
                 evidence:intent.items.map(id=>this.citation(context,id))};
             case 'reopen': case 'reopen_case': return {action:intent.action};
-            case 'read_detail': case 'read_case_detail': {
+            case 'read_detail': case 'read_case_detail': case 'open_source': {
                 const prior=this.summary;
                 if (!prior || prior.id!==message.id || prior.index!==message.index || !prior.details.has(intent.record)
                     || prior.case!==(intent.action==='read_case_detail')) throw Error('Reopen the saved record before reading its details.');
-                return {action:intent.action,record_id:intent.record};
+                if (intent.action === 'open_source' && intent.record === message.id) throw Error('Choose a source citation.');
+                return {action:intent.action === 'open_source' ? 'read_detail' : intent.action, record_id:intent.record};
             }
             case 'read_case_run':
                 if (message.id!==intent.run) throw Error('The run address changed.');

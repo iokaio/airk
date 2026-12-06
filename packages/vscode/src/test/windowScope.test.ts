@@ -6,7 +6,7 @@
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
+import { SCOPE_PAGE_BYTES, WINDOW_SCOPE_CLEARED_KEY, WINDOW_SCOPE_KEY, WindowScope, WindowScopeError, libraryCommands, windowScopeKey, type ScopeSession } from '../airkctl/features/windowScope';
 import { WindowAssistance, WindowHandoffs } from '../airkctl/features/windowAssistance';
 import { AirkctlToolSession, readFailureCode, selectionArguments, ToolCallError } from '../airkctl/tools';
 import { EvidenceClient } from '../explorerEvidence';
@@ -277,7 +277,7 @@ test('applying an index set alone grants its members but checks only the set; in
 });
 
 // U103: the window's own index without a chosen scope.
-const workspace = 'be'.repeat(32);
+const workspace = '/src/w';
 function autoSession(options: { sets: boolean; revision?: () => number; listed?: boolean }) {
     const controls: any[] = [], selects: any[] = [], releases: number[] = [];
     const indexRow = { kind: 'index', value: { id: idx(4), name: 'Workspace index', tombstone: false, definition_revision: 1, source_revision: 1,
@@ -298,15 +298,29 @@ function autoSession(options: { sets: boolean; revision?: () => number; listed?:
         scopeSelect: async selection => { selects.push(structuredClone(selection)); return { status: 'scope', scope_identity: 'cd'.repeat(32), catalog_revision: selection.expected_catalog_revision, expires_at_ms: 99 } as any; },
         scopeRelease: async () => { releases.push(1); return { status: 'scope_released' } as any; },
     };
-    return { fake, controls, selects, releases };
+    const resolutions: string[][] = [];
+    const library = libraryCommands({ invoke: async argv => {
+        resolutions.push([...argv]);
+        const reason = options.listed === false ? { covering_indexes: [] } : { uncovered_index: { id: idx(4), name: 'Workspace index' } };
+        if (!options.sets || options.listed === false) return { exitCode: 1, class: 'refused', stdout: '', stderr: '', error: {
+            airkctl_error: 1, class: 'refused', code: 'scoped_read_unavailable', retryable: false,
+            message: options.listed === false ? 'This folder is outside the catalog indexes.' : 'No project membership covers this folder.', native: reason,
+        } };
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({
+            selection: { namespace, expected_catalog_revision: options.revision?.() ?? 7, index_ids: [idx(4)], project_ids: [prj(5)] },
+            index_name: 'Workspace index', index_root: '/src/w',
+        }) };
+    } });
+    return { fake, controls, selects, releases, resolutions, library };
 }
-const requested = (controls: any[]) => controls.map(method => { const request = method.catalog_page.request; return [request.kind, request.index_id, request.project_id, request.expected_catalog_revision]; });
 
 test('without a chosen scope the workspace index is granted once through the index sets that hold it, and again only after the catalog changed', async () => {
     let revision = 7;
-    const store = memento(), s = autoSession({ sets: true, revision: () => revision }), scope = new WindowScope(s.fake, ready, store, base);
+    const store = memento(), s = autoSession({ sets: true, revision: () => revision }), scope = new WindowScope(s.fake, ready, store, base, undefined, s.library);
     await scope.ensureDefault(workspace);
-    assert.deepEqual(requested(s.controls), [['indexes', null, null, null], ['memberships', idx(4), null, 7], ['memberships', null, prj(5), 7]]);
+    assert.deepEqual(s.resolutions, [['--root', '/src/w', 'scope', 'resolve', '--output', 'json']]);
+    assert.deepEqual(s.controls, [], 'the editor does not infer memberships from catalog pages');
+    assert.deepEqual(scope.automaticIndex(), { id: idx(4), name: 'Workspace index', root: '/src/w' });
     assert.deepEqual(s.selects, [{ namespace, expected_catalog_revision: 7, index_ids: [idx(4)], project_ids: [prj(5)] }]);
     assert.deepEqual(scope.readRoute(), { state: 'scope', automatic: true, indexId: idx(4), indexName: 'Workspace index' });
     assert.equal(scope.active, true);
@@ -319,7 +333,7 @@ test('without a chosen scope the workspace index is granted once through the ind
 });
 
 test('the automatic scope never replaces a scope the user applied or cleared, also in a later window', async () => {
-    const store = memento(), s = autoSession({ sets: true }), scope = new WindowScope(s.fake, ready, store, base);
+    const store = memento(), s = autoSession({ sets: true }), scope = new WindowScope(s.fake, ready, store, base, undefined, s.library);
     await scope.readSearchScope();
     await scope.applySearchScope({ project_ids: [prj(5)], index_ids: [] });
     assert.equal(s.selects.length, 1);
@@ -332,7 +346,7 @@ test('the automatic scope never replaces a scope the user applied or cleared, al
     await scope.ensureDefault(workspace);
     assert.equal(s.selects.length, 1, 'a cleared scope stays cleared');
     assert.deepEqual(scope.readRoute(), { state: 'cleared' });
-    const later = autoSession({ sets: true }), reopened = new WindowScope(later.fake, ready, store, base);
+    const later = autoSession({ sets: true }), reopened = new WindowScope(later.fake, ready, store, base, undefined, later.library);
     await reopened.ensureDefault(workspace);
     assert.deepEqual([later.selects.length, later.controls.length], [0, 0], 'the cleared choice is remembered for the workspace');
     assert.deepEqual(reopened.readRoute(), { state: 'cleared' });
@@ -341,27 +355,27 @@ test('the automatic scope never replaces a scope the user applied or cleared, al
     assert.equal(store.values.has(WINDOW_SCOPE_CLEARED_KEY), false);
 });
 
-test('an index in no index set is not readable: nothing is granted and the route names the cause; a project the catalog does not list keeps the binding route', async () => {
-    const s = autoSession({ sets: false }), scope = new WindowScope(s.fake, ready, memento(), base);
+test('a folder outside the index sets or catalog receives the native refusal without a fallback grant', async () => {
+    const s = autoSession({ sets: false }), scope = new WindowScope(s.fake, ready, memento(), base, undefined, s.library);
     let changes = 0; scope.onDidChange(() => { changes++; });
     await scope.ensureDefault(workspace);
     assert.equal(s.selects.length, 0);
     assert.equal(scope.active, false);
     const route = scope.readRoute()!;
-    assert.equal(route.state, 'not_readable'); assert.equal(route.code, 'index_read_unavailable'); assert.equal(route.indexId, idx(4));
-    assert.match(route.message!, /Workspace index is in no index set/);
+    assert.equal(route.state, 'not_readable'); assert.equal(route.code, 'scoped_read_unavailable'); assert.equal(route.indexId, idx(4));
+    assert.match(route.message!, /No project membership/);
     assert.deepEqual(scope.searchScopeSummary().route, route, 'the Explorer header and Overview read the same route');
     assert.ok(changes >= 1);
-    const legacy = autoSession({ sets: true, listed: false }), unlisted = new WindowScope(legacy.fake, ready, memento(), base);
+    const legacy = autoSession({ sets: true, listed: false }), unlisted = new WindowScope(legacy.fake, ready, memento(), base, undefined, legacy.library);
     await unlisted.ensureDefault(workspace);
-    assert.deepEqual(unlisted.readRoute(), { state: 'binding' });
+    assert.deepEqual(unlisted.readRoute(), { state: 'failed', code: 'scoped_read_unavailable', message: 'This folder is outside the catalog indexes.' });
     assert.equal(legacy.selects.length, 0);
     const none = new WindowScope(legacy.fake, () => ['session/2'], memento(), base);
     await none.ensureDefault(workspace);
     assert.equal(none.readRoute(), undefined, 'without window-scope/1 nothing is resolved');
 });
 
-type AutomaticStage = 'indexes' | 'index_sets' | 'set_members' | 'grant';
+type AutomaticStage = 'resolve' | 'grant';
 function automaticGate() {
     let resolve!: () => void, reject!: (error: Error) => void;
     const work = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
@@ -370,8 +384,8 @@ function automaticGate() {
 /** A/B/C catalog with an observed asynchronous boundary, never a timed pause. */
 function switchingAutomatic(stage: AutomaticStage) {
     const entered = automaticGate(), resume = automaticGate();
-    const binding = (n: number) => n.toString(16).padStart(2, '0').repeat(32);
-    let requested = 1, held = false, failThird = false;
+    const folder = (n: number) => `/src/${n}`;
+    let held = false, failThird = false;
     const selects: any[] = [], agentChanges: any[] = [];
     const pause = async (at: AutomaticStage, n: number) => {
         if (!held && n === 2 && at === stage) { held = true; entered.resolve(); await resume.work; }
@@ -379,17 +393,11 @@ function switchingAutomatic(stage: AutomaticStage) {
     const fake: ScopeSession = {
         control: async (method: any) => {
             const request = method.catalog_page.request;
-            if (request.kind === 'indexes') {
-                const target = requested;
-                await pause('indexes', target);
-                if (target === 3 && failThird) { throw new Error('C catalog unavailable'); }
-                return page(7, [1, 2, 3].map(n => ({ ...index(n), value: { ...index(n).value, backing: { binding: binding(n) } } })));
-            }
+            if (request.kind === 'indexes') { return page(7, [1, 2, 3].map(index)); }
             if (request.kind === 'projects') { return page(7, [project(1), project(2), project(3)]); }
             if (request.kind === 'memberships') {
                 const byIndex = request.index_id !== null;
                 const n = [1, 2, 3].find(value => (byIndex ? idx(value) : prj(value)) === (byIndex ? request.index_id : request.project_id))!;
-                await pause(byIndex ? 'index_sets' : 'set_members', n);
                 return page(7, [membership(n, n)]);
             }
             throw new Error('unexpected automatic catalog request');
@@ -401,13 +409,22 @@ function switchingAutomatic(stage: AutomaticStage) {
         },
         scopeRelease: async () => ({ status: 'scope_released' }),
     };
-    const scope = new WindowScope(fake, ready, memento(), base);
+    const scope = new WindowScope(fake, ready, memento(), base, undefined, {
+        createSet: async () => ({}),
+        resolveFolder: async target => {
+            const n = Number(target.split('/').at(-1));
+            await pause('resolve', n);
+            if (n === 3 && failThird) throw new WindowScopeError('scoped_read_unavailable', 'C catalog unavailable');
+            return { selection: { namespace, expected_catalog_revision: 7, index_ids: [idx(n)], project_ids: [prj(n)] },
+                index: { id: idx(n), name: `Index ${n}`, root: target } };
+        },
+    });
     scope.onDidChangeAgentScope(change => agentChanges.push(structuredClone(change)));
     return { scope, selects, agentChanges, entered, resume,
-        follow: (n: number, fail = false) => { requested = n; failThird = fail; return scope.ensureDefault(binding(n)); } };
+        follow: (n: number, fail = false) => { failThird = fail; return scope.ensureDefault(folder(n)); } };
 }
 
-for (const stage of ['indexes', 'index_sets', 'set_members', 'grant'] as const) {
+for (const stage of ['resolve', 'grant'] as const) {
     test(`R02 switching automatic A to B suspends reads while ${stage} is pending and after failure`, async () => {
         const f = switchingAutomatic(stage);
         await f.follow(1);
@@ -429,7 +446,7 @@ for (const stage of ['indexes', 'index_sets', 'set_members', 'grant'] as const) 
     });
 }
 
-for (const stage of ['indexes', 'index_sets', 'set_members', 'grant'] as const) {
+for (const stage of ['resolve', 'grant'] as const) {
     test(`R02 superseding B at ${stage} cannot publish B after C resolution fails`, async () => {
         const f = switchingAutomatic(stage);
         await f.follow(1);
@@ -462,7 +479,7 @@ test('R02 session loss invalidates an automatic grant acknowledgment still in fl
 });
 
 test('R02 successful automatic switch grants B and explicit multi-index scope survives backing changes', async () => {
-    const f = switchingAutomatic('indexes');
+    const f = switchingAutomatic('resolve');
     await f.follow(1);
     const pending = f.follow(2);
     await f.entered.work;

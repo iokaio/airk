@@ -28,7 +28,7 @@ export function registerWorkbenchVscode(context: vscode.ExtensionContext, host: 
             await vscode.window.showWarningMessage('Select a search query of up to 4,096 UTF-8 bytes.');
             return;
         }
-        await panel.open(query);
+        await panel.open(query, editor?.document.uri);
     };
     const runRecordRequest = async () => {
         const request = vscode.window.activeTextEditor?.document.getText();

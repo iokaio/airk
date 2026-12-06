@@ -743,7 +743,11 @@ pub(super) fn scoped_read(
     let require_root = tool == "airk_help" && selection.root_explicit;
     if no_open_selectors && !require_root {
         match super::scope_selection::implicit_catalog(cx, &selection) {
-            Ok(Some(scope)) => return scope.read(cx, tool.into(), arguments, projection, true),
+            Ok(Some(scope)) => {
+                return super::scope_selection::catalog_read(
+                    cx, scope, tool, arguments, projection,
+                );
+            }
             Ok(None) => {}
             Err(code) => return code,
         }

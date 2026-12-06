@@ -285,6 +285,35 @@ fn input(i: u8, hits: Vec<Value>) -> Result<MemberInput> {
 }
 
 #[test]
+fn combined_session_map_preserves_legacy_body_and_proves_publication() -> Result<()> {
+    let mut composition = request()?;
+    composition.selection.members.truncate(1);
+    let mut member = input(1, vec![])?;
+    let incarnation = Incarnation::from_bytes([1; 16]);
+    let digest = Sha256Digest::from_bytes([2; 32]);
+    let legacy = json!({
+        "schema":"airk.agent.map/1", "focus":"full", "text":"Indexed outline",
+        "publication":json!({"incarnation":incarnation,"sequence":7,"digest":digest}).to_string()
+    });
+    member.result = legacy.clone();
+    let result = compose_session_map(&composition, vec![member], "fictional")?;
+    assert_eq!(result.members[0].result, legacy);
+    assert_eq!(
+        result.publication_vector.members[0].publication,
+        Some(RevisionEnvelope::new(
+            "fictional".into(),
+            RevisionToken {
+                incarnation,
+                generation: 7,
+                revision: digest
+            },
+        ))
+    );
+    assert!(result.ranking.is_empty());
+    Ok(())
+}
+
+#[test]
 fn single_required_member_failure_exposes_exact_safe_read_retry_without_losing_native_data()
 -> Result<()> {
     use airk_core::combined_reads::read_retry::validated_retry;

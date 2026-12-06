@@ -1795,7 +1795,9 @@ impl<S: Session> Backend<S> {
             ..
         } = admission;
         use airk_core::verification::VerificationControls;
-        use airk_kernel::combined_reads::{CompositionRequest, compose, compose_capabilities};
+        use airk_kernel::combined_reads::{
+            CompositionRequest, compose, compose_capabilities, compose_session_map,
+        };
         let origin = match args
             .remove("origin_publication")
             .map(serde_json::from_value::<String>)
@@ -1872,7 +1874,14 @@ impl<S: Session> Backend<S> {
         // U107: a control of the combined owner; it stays in `args` so the
         // continuation identity binds it.
         native_validation.remove("limit_per_index");
-        if airk_mcp::combined::validate_native_arguments(tool, &native_validation).is_err() {
+        let validator = if before.resolved.selection.owner
+            == airk_core::scoped_reads::SelectionOwnerKind::Window
+        {
+            airk_mcp::combined::validate_window_arguments
+        } else {
+            airk_mcp::combined::validate_native_arguments
+        };
+        if validator(tool, &native_validation).is_err() {
             return Ok(failure(
                 if node_search {
                     "invalid_input"
@@ -2134,10 +2143,14 @@ impl<S: Session> Backend<S> {
             observed_to_unix_ms: now_ms().max(observed_to_unix_ms),
             index_names,
         };
-        let response = if tool == "airk_capabilities" {
-            compose_capabilities(&request, results)?
-        } else {
-            compose(&request, results)?
+        let response = match tool {
+            "airk_capabilities" => compose_capabilities(&request, results)?,
+            "airk_session_map" => compose_session_map(
+                &request,
+                results,
+                &before.members[0].index.backing.collection,
+            )?,
+            _ => compose(&request, results)?,
         };
         let mut value = serde_json::to_value(&response)?;
         if matches!(tool, "airk_status" | "airk_diagnostics") {

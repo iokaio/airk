@@ -825,6 +825,8 @@ enum ServiceCommand {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum ScopeCommand {
+    /// Resolve the covering index and memberships of --root (default: current directory).
+    Resolve,
     /// Apply an exact catalog selection for this invocation, optionally running one scoped read.
     Select {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -2311,7 +2313,11 @@ mod scope_selection;
 
 /// Apply a one-shot window grant or manage service-stored workspace defaults.
 fn scope_command(cx: &mut Context, selection: Selection, action: ScopeCommand) -> u8 {
+    if matches!(action, ScopeCommand::Resolve) {
+        return scope_selection::resolve_folder(cx, &selection);
+    }
     let runtime_dir = match &action {
+        ScopeCommand::Resolve => unreachable!(),
         ScopeCommand::Select { runtime_dir, .. }
         | ScopeCommand::Default { runtime_dir, .. }
         | ScopeCommand::Defaults { runtime_dir } => runtime_dir.clone(),
@@ -2324,6 +2330,7 @@ fn scope_command(cx: &mut Context, selection: Selection, action: ScopeCommand) -
         },
     };
     let result = match action {
+        ScopeCommand::Resolve => unreachable!(),
         ScopeCommand::Select { request, .. } => {
             if selection.project.is_some() || cx.io.window.is_some() {
                 return usage(
@@ -2717,7 +2724,7 @@ fn call(
     if airk_core::tool_names::allows_implicit_cli_catalog(&tool) {
         match scope_selection::implicit_catalog(cx, selection) {
             Ok(Some(scope)) => {
-                return scope.read(cx, tool, arguments, projection, false);
+                return scope_selection::catalog_read(cx, scope, &tool, arguments, projection);
             }
             Ok(None) => {}
             Err(code) => return code,
@@ -2798,26 +2805,6 @@ fn call_resolved(
         .as_deref()
         .filter(|_| matches!(selection, ToolSelection::Window { .. }))
         .map(|route| route.instance);
-    call_resolved_at(
-        cx,
-        control,
-        selection,
-        tool,
-        arguments,
-        projection,
-        expected_instance,
-    )
-}
-
-fn call_resolved_at(
-    cx: &mut Context,
-    control: PathBuf,
-    selection: ToolSelection,
-    tool: String,
-    arguments: Map<String, Value>,
-    projection: ReadProjection<'_>,
-    expected_instance: Option<airk_core::identity::Incarnation>,
-) -> u8 {
     let read_attempt = match read_budget(cx) {
         Ok(budget) => budget,
         Err(error) => return fail(cx, &error),

@@ -17,7 +17,7 @@ export type CaseInputs = {
 export type ReviewIntent =
     | { action: 'save'; disposition: Disposition; author: string; text: string; items: string[] }
     | { action: 'reopen' | 'reopen_case' }
-    | { action: 'read_detail' | 'read_case_detail'; record: string }
+    | { action: 'read_detail' | 'read_case_detail' | 'open_source'; record: string }
     | { action: 'read_case_run'; run: string }
     | { action: 'qualify_case'; run: string; inputs: CaseInputs }
     | { action: 'accept_case'; run: string; inputs: CaseInputs; author: string; text: string };
@@ -57,7 +57,7 @@ function reviewIntent(value: unknown): ReviewIntent | undefined {
         case 'reopen': case 'reopen_case':
             if (keys(row,['action'])) return {action:row.action};
             return;
-        case 'read_detail': case 'read_case_detail':
+        case 'read_detail': case 'read_case_detail': case 'open_source':
             if (keys(row,['action','record']) && id(row.record)) return {action:row.action, record:row.record};
             return;
         case 'read_case_run':

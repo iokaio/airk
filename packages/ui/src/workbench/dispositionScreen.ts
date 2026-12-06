@@ -186,7 +186,13 @@ export function createProjectDispositions<N, Project extends {
                         " \u00B7 ",
                         citation.locator.publication,
                         snapshotNotice(citation.snapshot_status) && h("span", { role: "status" }, snapshotNotice(citation.snapshot_status)),
-                        component(CitationDetail, { id: citation.id, label: "Show citation details", read: read }))
+                        component(CitationDetail, { id: citation.id, label: "Show citation details", read: read }),
+                        host.openCitation && h("button", { type: "button", onClick: () => {
+                            const ticket = generation.current;
+                            void host.openCitation!(index, summary.id, citation.id).catch(error => {
+                                if (ticket === generation.current) setMessage(problem(error));
+                            });
+                        } }, "Open source"))
                     : fragment("Unavailable citation \u00B7 ",
                         citation.reason.replaceAll('_', ' ')))))),
             message && h("p", { role: "status" }, message));

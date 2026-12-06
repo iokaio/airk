@@ -891,5 +891,20 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
                 .collect(),
         ))?;
     controls.resolve()?;
+    // A combined continuation is sent only when the caller supplies a cursor.
+    if matches!(
+        tool,
+        "airk_list_files"
+            | "airk_outline"
+            | "airk_symbols"
+            | "airk_imports"
+            | "airk_document_facts"
+            | "airk_code_facts"
+            | "airk_references"
+    ) && let Some(args) = value.as_object_mut()
+        && args.get("cursor").is_some_and(Value::is_null)
+    {
+        args.remove("cursor");
+    }
     Ok((tool, value))
 }

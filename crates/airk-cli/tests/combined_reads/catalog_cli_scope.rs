@@ -237,11 +237,48 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
     assert_scope_refusal(&fixture, &parent_private, &[0], "no project membership").await?;
     assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
 
-    // The stored choice can name an index outside both covering indexes.
+    // A stored agent default does not change the covering human read.
     apply_default(&fixture, indexed, fixture.indexes[1]).await?;
-    assert_scoped_passages(&fixture, indexed, 1).await?;
-    apply_default(&fixture, indexed, fixture.indexes[2]).await?;
+    assert_scope_refusal(&fixture, indexed, &[0, 2], "several indexes").await?;
+    apply_default(&fixture, &parent_api, fixture.indexes[1]).await?;
+    assert_scoped_passages(&fixture, &parent_api, 0).await?;
 
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "--root",
+            feature.to_str().context("feature path")?,
+            "--output=json",
+            "scope",
+            "resolve",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    let doc: Value = serde_json::from_str(&stdout)?;
+    assert_eq!(doc["selection"]["index_ids"], json!([fixture.indexes[0]]));
+    let mut projects = [fixture.projects[0], fixture.projects[1]];
+    projects.sort();
+    assert_eq!(doc["selection"]["project_ids"], json!(projects));
+
+    // Retiring the outer index leaves the inner folder with exactly one covering index
+    // and the whole-source membership used by the record and index controls.
+    let outer = fixture.indexes[0].to_string();
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "library",
+            "retire",
+            "--index",
+            &outer,
+            "--yes",
+            "--confirm",
+            "combined0",
+            "--output=json",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
     let observed = [
         run_from(indexed, installation)?,
         run_from(&unindexed, installation)?,
@@ -285,6 +322,47 @@ async fn catalog_cli_reads_use_the_same_default_root() -> Result<()> {
         "default-root expectations:\n{}",
         failures.join("\n")
     );
+
+    let delete = json!({
+        "operation": "delete_project",
+        "id": fixture.projects[2],
+        "expected_definition_revision": 1,
+        "expected_scope_revision": 1,
+        "expected_defaults_revision": 1
+    });
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "library",
+            "change",
+            "--operation",
+            &delete.to_string(),
+            "--yes",
+            "--confirm",
+            "Fictional Project 2",
+            "--output=json",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "library",
+            "retire",
+            "--index",
+            &fixture.indexes[2].to_string(),
+            "--yes",
+            "--confirm",
+            "combined2",
+            "--output=json",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stdout}\n{stderr}");
+    let changes: Value = serde_json::from_str(&stdout)?;
+    assert_eq!(changes["steps"][0]["status"], "catalog_preview");
+    assert_eq!(changes["steps"][1]["status"], "catalog_applied");
     Ok(())
 }
 
@@ -331,6 +409,18 @@ async fn assert_scoped_passages(fixture: &Fixture, folder: &Path, expected: usiz
         let args = [&["--root", root, "--output=json"][..], command].concat();
         let (code, stdout, stderr) = airkctl_full(fixture, &args).await?;
         assert_eq!(code, 0, "{command:?}: {stdout}\n{stderr}");
+        let reply: Value = serde_json::from_str(&stdout)?;
+        let body = &reply["structuredContent"];
+        assert_eq!(body["schema"], "airk.combined-read/1", "{stdout}");
+        assert_eq!(
+            body["selection"]["selection"]["owner"], "window",
+            "{stdout}"
+        );
+        assert_eq!(
+            body["selection"]["index_ids"],
+            json!([fixture.indexes[expected]]),
+            "{stdout}"
+        );
         assert!(
             stdout.contains(&format!("boundaryneedle {expected} api")),
             "{stdout}"

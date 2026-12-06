@@ -12,7 +12,7 @@ import { WindowAgents } from '../airkctl/features/windowAgents';
 const namespace = 'ab'.repeat(16);
 const idx = (n: number) => 'idx_' + n.toString(16).padStart(2, '0').repeat(16);
 const prj = (n: number) => 'prj_' + n.toString(16).padStart(2, '0').repeat(16);
-const workspace = 'be'.repeat(32);
+const workspace = '/src/w';
 const atom = { source_root_id: 'src_' + '0f'.repeat(16), kind: 'subtree', path: '' };
 const page = (revision: number, items: unknown[]) => ({ status: 'catalog_page', page: { namespace, revision, items, continuation: null } });
 const index = (n: number, extra: Record<string, unknown> = {}) => ({ kind: 'index', value: { id: idx(n), name: `Index ${n}`, tombstone: false, definition_revision: 1, source_revision: 1, backing: { root: `/src/${n}` }, ...extra } });
@@ -51,6 +51,8 @@ function session() {
     const described: unknown[][] = [];
     const library = {
         createSet: async () => ({}),
+        resolveFolder: async () => ({ selection: { namespace, expected_catalog_revision: revision, index_ids: [idx(4)], project_ids: [prj(2)] },
+            index: { id: idx(4), name: 'Workspace index', root: workspace } }),
         describe: async (kind: string, id: string, text: string | undefined) => { described.push([kind, id, text]); revision++; return { argv: describeArgv(kind as 'index', id, text), class: 'success', steps: [{ status: 'catalog_applied' }] }; },
     };
     return { fake, library, events, described };

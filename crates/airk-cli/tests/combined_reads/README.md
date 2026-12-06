@@ -48,12 +48,14 @@ and Read against an index shared by two sets, a folder covered by two indexes,
 and a folder outside all covering memberships. A read from `api/feature`
 can reach siblings in the `api` membership. The companion ambiguity case
 checks complete structured identities for 20 covering indexes whose names
-exceed the error message budget. The default-root case applies an explicit
-workspace default to an index outside the covered pair and verifies its
-passages. Two fixture child processes then exercise the full command roster
-from distinct current directories. One has a stored workspace default and
-the other has no covering index. The `open` row sends an invalid bookmark to
-exercise launch admission without opening a desktop window.
+exceed the error message budget. The default-root case verifies that a
+persisted agent default leaves implicit human reads under the covering
+window. It compares the single member and the covering sets with the native
+folder resolution used by the editor. Two fixture child processes exercise
+the full command roster from an indexed folder and a folder outside the
+catalog. The `open` row sends an invalid bookmark to exercise launch
+admission without opening a desktop window. The case also deletes one
+fixture set and retires its index through the reviewed CLI path.
 
 The Windows recording case uses the debug-only I4 fixture. It checks the
 silent CLI callbacks for three vendor event shapes with disposable cwd

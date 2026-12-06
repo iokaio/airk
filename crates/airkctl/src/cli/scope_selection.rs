@@ -181,7 +181,6 @@ pub(super) struct CatalogScope {
     pub(super) indexes: Vec<IndexDefinition>,
     pub(super) grant: WindowScopeSelection,
     pub(super) instance: Incarnation,
-    project_defaults: bool,
 }
 
 struct Catalog<'a> {
@@ -387,7 +386,6 @@ impl Catalog<'_> {
             },
             indexes,
             instance: self.instance,
-            project_defaults: true,
         }
     }
 
@@ -448,57 +446,11 @@ struct CoveringIndex {
     roots: Vec<(SourceRootId, String)>,
 }
 
-pub(super) enum ImplicitScope {
-    Window(CatalogScope),
-    Workspace {
-        control: PathBuf,
-        instance: Incarnation,
-        workspace: String,
-    },
-}
-
-impl ImplicitScope {
-    pub(super) fn read(
-        self,
-        cx: &mut Context,
-        tool: String,
-        arguments: Map<String, Value>,
-        projection: ReadProjection<'_>,
-        project_defaults: bool,
-    ) -> u8 {
-        match self {
-            Self::Window(mut scope) => {
-                scope.project_defaults = project_defaults;
-                catalog_read(cx, scope, &tool, arguments, projection)
-            }
-            Self::Workspace {
-                control,
-                instance,
-                workspace,
-            } => super::call_resolved_at(
-                cx,
-                control,
-                ToolSelection::Open {
-                    index_ids: vec![],
-                    index_set_ids: vec![],
-                    workspace: Some(workspace),
-                },
-                tool,
-                arguments,
-                projection,
-                Some(instance),
-            ),
-        }
-    }
-}
-
-/// CLI evidence and standalone Workbench reads share this folder selection.
-/// A stored default uses native workspace admission. Folder inference grants
-/// a window at one catalog revision and only for the unique covering index.
+/// CLI evidence and standalone Workbench reads share the same covering grant.
 pub(super) fn implicit_catalog(
     cx: &mut Context,
     selection: &Selection,
-) -> Result<Option<ImplicitScope>, u8> {
+) -> Result<Option<CatalogScope>, u8> {
     if cx.io.window.is_some()
         || selection.catalog_project.is_some()
         || selection.explicit_registration()
@@ -506,34 +458,57 @@ pub(super) fn implicit_catalog(
         return Ok(None);
     }
     let control = super::control(cx, selection)?;
-    implicit_at(&control, selection).map_err(|error| fail(cx, &error))
+    folder_scope(&control, selection).map_err(|error| fail(cx, &error))
 }
 
-fn implicit_at(control: &Path, selection: &Selection) -> Result<Option<ImplicitScope>, ErrorLine> {
+fn folder_scope(control: &Path, selection: &Selection) -> Result<Option<CatalogScope>, ErrorLine> {
     let Some(catalog) = catalog_clock(control)? else {
         return Ok(None);
     };
     let folder = canonical_folder(selection)?;
-    let defaults = catalog.workspace_defaults()?;
-    let plain = super::plain(folder.clone());
-    let workspace = [folder.as_path(), plain.as_path()]
-        .into_iter()
-        .filter_map(Path::to_str)
-        .filter_map(|path| defaults.matching(path).map(|entry| (path, entry)))
-        .max_by_key(|(_, entry)| super::plain(PathBuf::from(&entry.folder)).as_os_str().len());
-    if let Some((workspace, _)) = workspace {
-        return Ok(Some(ImplicitScope::Workspace {
-            control: control.to_owned(),
-            instance: catalog.instance,
-            workspace: workspace.to_owned(),
-        }));
-    }
+    covering_scope(&catalog, selection, &folder).map(Some)
+}
 
-    let mut covering = catalog.covering_indexes(selection, &folder)?;
+/// Resolve the exact covering grant for an editor window without creating a grant or default.
+pub(super) fn resolve_folder(cx: &mut Context, selection: &Selection) -> u8 {
+    if selection.catalog_project.is_some() || selection.explicit_registration() {
+        return usage(
+            cx,
+            "scope resolve accepts a folder, not an explicit index or project",
+        );
+    }
+    let control = match super::control(cx, selection) {
+        Ok(control) => control,
+        Err(code) => return code,
+    };
+    match folder_scope(&control, selection).and_then(|scope| scope.ok_or_else(catalog_scope_error))
+    {
+        Ok(scope) => {
+            let index = &scope.indexes[0];
+            json_line(
+                cx,
+                &serde_json::json!({
+                    "selection": scope.grant,
+                    "index_name": index.name,
+                    "index_root": index.backing.root,
+                }),
+            )
+        }
+        Err(error) => fail(cx, &error),
+    }
+}
+
+fn covering_scope(
+    catalog: &Catalog<'_>,
+    selection: &Selection,
+    folder: &Path,
+) -> Result<CatalogScope, ErrorLine> {
+    let mut covering = catalog.covering_indexes(selection, folder)?;
     let mut error = catalog_scope_error();
     match covering.len() {
         0 => {
             error.message = "This folder is outside the catalog indexes. Choose an indexed folder or pass --index.".into();
+            error.native = Some(serde_json::json!({"covering_indexes": []}));
             return Err(error);
         }
         1 => {}
@@ -543,20 +518,20 @@ fn implicit_at(control: &Path, selection: &Selection) -> Result<Option<ImplicitS
     let projects = catalog.covering_projects(&covering)?;
     if projects.is_empty() {
         error.message = format!(
-            "Index \"{}\" ({}) covers this folder, but no project membership covers it. Pass --index or set an airk scope default.",
+            "Index \"{}\" ({}) covers this folder, but no project membership covers it. Pass --index or choose an explicit workspace scope.",
             covering.index.name, covering.index.id
         );
+        error.native = Some(serde_json::json!({
+            "uncovered_index": {"id": covering.index.id, "name": covering.index.name}
+        }));
         return Err(error);
     }
-    Ok(Some(ImplicitScope::Window(
-        catalog.grant(vec![covering.index], projects),
-    )))
+    Ok(catalog.grant(vec![covering.index], projects))
 }
 
 fn ambiguous_folder_scope(covering: &[CoveringIndex]) -> ErrorLine {
     let mut error = catalog_scope_error();
-    let summary =
-        "This folder is covered by several indexes. Pass --index or set an airk scope default.";
+    let summary = "This folder is covered by several indexes. Pass --index or choose an explicit workspace scope.";
     let labels = covering
         .iter()
         .map(|covering| format!(" \"{}\" ({})", covering.index.name, covering.index.id))
@@ -692,13 +667,9 @@ pub(super) fn catalog_read(
             if let Err(error) = result {
                 return fail(cx, &error);
             }
-            // The grant already carries the inferred project. Only a
-            // combined projection or an explicit subset needs argument defaults.
-            if !scope.grant.project_ids.is_empty()
-                && (scope.project_defaults
-                    || arguments.contains_key("index_ids")
-                    || arguments.contains_key("member_availability"))
-            {
+            // Project arguments select the canonical combined window read,
+            // even when the grant covers a single index.
+            if !scope.grant.project_ids.is_empty() {
                 arguments
                     .entry("project_ids")
                     .or_insert_with(|| serde_json::json!(scope.grant.project_ids));

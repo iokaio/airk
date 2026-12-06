@@ -439,7 +439,7 @@ pub fn compose(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, false, None)
+    compose_inner(request, inputs, false, None, None)
 }
 
 /// The actual capabilities route may share exactly equal native field groups.
@@ -448,7 +448,21 @@ pub fn compose_capabilities(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, true, None)
+    compose_inner(request, inputs, true, None, None)
+}
+
+/// The original map body keeps its serialized CurrentToken. The window's
+/// admitted collection supplies the missing name for the publication vector.
+pub fn compose_session_map(
+    request: &CompositionRequest,
+    inputs: Vec<MemberInput>,
+    collection: &str,
+) -> Result<CombinedReadResult> {
+    ensure!(
+        request.selection.members.len() == 1,
+        "session map requires one index"
+    );
+    compose_inner(request, inputs, false, None, Some(collection))
 }
 
 fn compose_inner(
@@ -456,6 +470,7 @@ fn compose_inner(
     inputs: Vec<MemberInput>,
     capabilities: bool,
     agent: Option<agent::AgentComposition>,
+    map_collection: Option<&str>,
 ) -> Result<CombinedReadResult> {
     request.selection.validate()?;
     let allocations = request.budgets.allocate(&request.selection)?;
@@ -540,6 +555,20 @@ fn compose_inner(
         let publication = if let Some(agent) = &agent {
             agent_sources[offset] = input.sources.clone();
             agent.publication(allocation.index_id, Some(body))?
+        } else if let Some(collection) = map_collection.filter(|_| !member_failed) {
+            ensure!(
+                body["schema"] == airk_core::agent_assist::map::MAP_SCHEMA,
+                "invalid native session map schema"
+            );
+            let token: airk_store::current::CurrentToken = serde_json::from_str(
+                body["publication"]
+                    .as_str()
+                    .context("session map has no exact publication")?,
+            )?;
+            Some(RevisionEnvelope::new(
+                collection.into(),
+                crate::current::runtime::revision(token),
+            ))
         } else {
             publication(body)?
         };

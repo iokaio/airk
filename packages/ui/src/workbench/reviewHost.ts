@@ -37,6 +37,7 @@ export interface ReviewHost<N, Project extends {id: string}> {
   composerIndexes(project: Project): readonly {id: string; name: string}[];
   projectSelection(project: Project, indexes: string[]): WindowScopeSelection;
   projectDisposition: ReviewOperation;
+  openCitation?(index: string, note: string, citation: string): Promise<void>;
   onSessionChange(clear: () => void): () => void;
 }
 

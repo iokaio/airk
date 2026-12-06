@@ -136,18 +136,21 @@ Restart keeps its existing intentional lifecycle owner. Root selected-index
 by nonstarting observations; online helpers never replace its ownership or
 explicit runtime-directory rules.
 
-One-shot CLI and standalone Workbench evidence reads without a scope selector
-first use the most specific stored workspace default containing the canonical
-folder. Native workspace admission resolves the chosen indexes or index sets,
-including selections outside the folder. A stale stored default returns the
-native refusal.
+Implicit CLI, standalone Workbench and editor evidence reads count the live
+indexes with an enabled source root containing the canonical folder. For a
+unique index, the folder selects that index and the memberships whose scope
+covers the folder. The revision-fenced window reads the configured scope of
+those memberships. A read from `api/feature` under an `api` subtree membership
+can return other files under `api`. Implicit CLI evidence reads that used a
+single-collection body now return the canonical combined window body, with
+the selected index as its only member. An explicit `--workspace` still
+selects the service-stored default through the native open-read contract.
 
-Without a stored default, the CLI counts live indexes with an enabled source
-root containing the folder. For a unique index, the folder selects that index
-and the memberships whose scope covers the folder. A revision-fenced window
-gives the owner CLI the full configured scope of those memberships. A read
-from `api/feature` under an `api` subtree membership can return other files
-under `api`.
+`airk --root <folder> scope resolve --output json` serves the covering
+selection to an editor session. It returns `selection` (the native window
+selection at the observed catalog revision), `index_name` and `index_root`.
+The editor submits that exact selection through its existing `scope_select`
+frame. Resolution writes no default and grants no lease. The combined Session Map retains the original member map document and records its exact publication in the vector.
 
 Zero or several covering indexes, or a unique index without a covering
 membership, returns `scoped_read_unavailable`. For ambiguity, the CLI error

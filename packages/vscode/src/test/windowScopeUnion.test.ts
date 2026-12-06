@@ -22,7 +22,7 @@ function memento(initial: Record<string, unknown> = {}) {
 }
 const ready = () => ['session/2', 'tools/1', 'window-scope/1'];
 const base = () => ({ command: '/install/airk', installDir: '/install', root: '/src/demo' });
-const workspace = 'be'.repeat(32);
+const workspace = '/src/w';
 
 /** Set 1 holds idx 1 and 2, set 2 holds idx 5; idx 6 is in no set until `createSet` gives it set 9.
  * idx 4 is the workspace index (binding `workspace`), held by set 2 as well. Each created set bumps the revision. */
@@ -48,7 +48,10 @@ function unionSession() {
         scopeSelect: async selection => { events.push('select'); selects.push(structuredClone(selection)); return { status: 'scope', scope_identity: 'cd'.repeat(32), catalog_revision: selection.expected_catalog_revision, expires_at_ms: 99 } as any; },
         scopeRelease: async () => ({ status: 'scope_released' }) as any,
     };
-    const library = { createSet: async (name: string, ids: readonly string[]) => {
+    const library = {
+        resolveFolder: async () => ({ selection: { namespace, expected_catalog_revision: revision, index_ids: [idx(4)], project_ids: [prj(2)] },
+            index: { id: idx(4), name: 'Workspace index', root: workspace } }),
+        createSet: async (name: string, ids: readonly string[]) => {
         events.push('createSet'); created.push([name, [...ids]]);
         if (ids.length === 1 && ids[0] === idx(6)) { holds[prj(9)] = [6]; } else { holds[prj(8)] = ids.map(id => parseInt(id.slice(4, 6), 16)); }
         revision++;

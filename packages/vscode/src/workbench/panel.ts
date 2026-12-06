@@ -13,7 +13,7 @@ import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages } from './searchProjection';
 import { combinedRows, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
-import { displayPath } from '../explorerSource';
+import { displayPath, liveCheck, sourceFile } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
 import {
@@ -83,6 +83,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     });
     private disposed = false;
     private generation = 0;
+    private searchRequest = 0;
     private activeTransport?: AirkctlToolSession;
     private scoringObservation = 0;
     private permissionTimer?: ReturnType<typeof setTimeout>;
@@ -99,13 +100,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
 
     snapshot(): SearchState { return structuredClone(this.state); }
 
-    async open(query?: string): Promise<void> {
+    async open(query?: string, source?: vscode.Uri): Promise<void> {
         if (this.disposed) throw new Error('AIRK Workbench is closed.');
         if (!this.panel) this.create();
         else this.panel.reveal(vscode.ViewColumn.Active, false);
         if (query) this.state = withQuery(this.state, query);
         this.send();
-        if (query) await this.search(query);
+        if (query) await this.search(query, source);
     }
 
     async addScreenEvidence(origin: import('../generated/i2').ScreenContextOrigin, text: string, label: string): Promise<void> {
@@ -174,10 +175,13 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }));
     }
 
-    async search(queryInput: string): Promise<void> {
+    async search(queryInput: string, source?: vscode.Uri): Promise<void> {
         const query = queryInput.trim();
         if (!query) { this.error('Enter a search query.'); return; }
         this.cancelRead();
+        const request = ++this.searchRequest, panel = this.panel;
+        await this.deps.host.ensureWorkspaceScope(source);
+        if (request !== this.searchRequest || this.disposed || panel !== this.panel) return;
         const generation = ++this.generation;
 
         this.cancelPreview();
@@ -187,7 +191,11 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const { indexes, missing } = await this.workspaceIndexes();
             if (generation !== this.generation || this.disposed) return;
             if (!indexes.length) {
-                this.state = { ...this.state, busy: false, initialized: true, error: missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.' : 'No AIRK index belongs to the active workspace.', results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
+                const route = this.deps.host.windowScope.readRoute();
+                const error = route?.state === 'failed' || route?.state === 'not_readable' ? route.message
+                    : missing.length ? 'No indexed folders are available yet. Index a listed workspace folder, then retry; the query is retained.'
+                        : 'Choose a search scope for the active workspace.';
+                this.state = { ...this.state, busy: false, initialized: true, error, results: [], coverage: [], partial: true, missing, roots: [] }; this.send(); return;
             }
             transport = this.evidenceTransport();
             this.activeTransport = transport;
@@ -311,18 +319,22 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         });
     }
 
-    async workspaceIndexes(): Promise<{ indexes: IndexedRoot[]; sets: string[]; missing: MissingRoot[] }> {
-        await this.deps.host.windowScope.loadChoices();
-        await this.deps.host.windowScope.readIndexSets();
-        const choices = this.deps.host.windowScope.searchScopeChoices();
+    async workspaceIndexes(): Promise<{ indexes: IndexedRoot[]; missing: MissingRoot[] }> {
+        const owner = this.deps.host.windowScope;
+        const automatic = owner.automaticIndex();
+        await owner.loadChoices();
+        const choices = owner.searchScopeChoices();
+        const selected = new Set(owner.searchScopeSummary().indexIds ?? []);
         const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file' || folder.uri.scheme === 'vscode-remote');
-        const indexes = (choices?.indexes ?? []).flatMap(value => {
-            const item = record(value), backing = record(item.backing), id = item.id, root = backing.root;
-            if (typeof id !== 'string' || typeof root !== 'string' || item.tombstone === true) return [];
-            if (!folders.some(folder => inside(root, folder.uri.fsPath) || inside(folder.uri.fsPath, root))) return [];
+        const catalogIndexes = (choices?.indexes ?? []).flatMap(value => {
+            const item = record(value), backing = record(item.backing), id = item.id;
+            if (typeof id !== 'string' || typeof backing.root !== 'string' || item.tombstone === true) return [];
+            const root = displayPath(backing.root);
             return [{ id, root, name: typeof item.name === 'string' ? item.name : path.basename(root) }];
-        }).slice(0, MAX_SELECTION);
-        const indexedRoots = indexes.map(index => path.resolve(index.root));
+        });
+        const indexes = automatic ? [{ ...automatic, root: displayPath(automatic.root) }]
+            : catalogIndexes.filter(index => selected.has(index.id)).slice(0, MAX_SELECTION);
+        const indexedRoots = [...catalogIndexes, ...indexes].map(index => path.resolve(index.root));
         const missing: MissingRoot[] = [];
         for (const folder of folders) {
             let entries: [string, vscode.FileType][] = [];
@@ -335,9 +347,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             }
         }
         const unique = [...new Map(missing.map(row => [path.resolve(row.root), row])).values()];
-        const sets = [...new Set(indexes.flatMap(index => choices?.indexSets?.[index.id] ?? []))].slice(0, MAX_SELECTION);
-        if (indexes.length && !sets.length) throw new Error('The indexed workspace roots are not in a readable index set. Choose an index set in AIRK Indexing.');
-        return { indexes, sets, missing: unique };
+        return { indexes, missing: unique };
     }
 
     private location(id: string) {
@@ -408,17 +418,46 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         this.deps.output.appendLine(`AIRK Workbench opened ${result.relative}:${result.startLine}${dirty ? ' (unsaved editor content retained)' : ''}.`);
     }
 
+    private async openReviewSource(locator: import('../generated/i2').SourceLocator, projectId: string, current: () => boolean): Promise<void> {
+        const project = this.tree.reviewProjects().find(row => row.id === projectId);
+        const root = project?.members.find(member => member.id === locator.index_id)?.roots
+            .find(candidate => candidate.id === locator.source_root_id && !candidate.missing);
+        const relative = indexedRelativePath(locator.source_relative_path);
+        if (!root || !relative || !locator.content_sha256 || !current()) throw new Error('The saved citation has no verifiable source in this scope.');
+        const file = await sourceFile(root.path, relative);
+        const folder = (vscode.workspace.workspaceFolders ?? []).find(item =>
+            item.uri.scheme === 'file' && inside(file, path.resolve(item.uri.fsPath)));
+        if (!folder) throw new Error('The cited source is outside this workspace.');
+        if (await liveCheck(file, locator.content_sha256, false) !== 'matches_index' || !current()) {
+            throw new Error('The saved source no longer matches the cited content or the scope changed.');
+        }
+        const uri = vscode.Uri.joinPath(folder.uri, path.relative(path.resolve(folder.uri.fsPath), file));
+        const line = locator.lines ? locator.lines.first - 1 : 0;
+        await vscode.window.showTextDocument(uri, { viewColumn: vscode.ViewColumn.Active, preview: true,
+            selection: new vscode.Range(line, 0, line, 0) });
+    }
+
     private async receive(message: WebviewMessage): Promise<void> {
         if (message.type==='turn.activity') { await this.readTurnActivity(); return; }
         if (message.type==='review.call') {
             const panel=this.panel, scope=this.deps.host.windowScope.identity();
             if (!panel || !scope) return;
+            const current = () => this.panel === panel && vscode.workspace.isTrusted && scope === this.deps.host.windowScope.identity();
             const deliver=(value:object)=>{
-                if (this.panel===panel && vscode.workspace.isTrusted && scope===this.deps.host.windowScope.identity()) {
+                if (current()) {
                     void panel.webview.postMessage({type:'review.result',ticket:message.ticket,scope:message.scope,...value});
                 }
             };
-            try { deliver({result:await this.reviews.perform(message)}); }
+            try {
+                const result = await this.reviews.perform(message);
+                if (message.intent.action === 'open_source') {
+                    if (result.status !== 'evidence_detail' || result.id !== message.intent.record) {
+                        throw new Error('The saved citation is unavailable.');
+                    }
+                    await this.openReviewSource(result.locator, message.project, current);
+                }
+                deliver({result});
+            }
             catch (error) { deliver({error:error instanceof Error?error.message:'The record request failed.'}); }
             return;
         }

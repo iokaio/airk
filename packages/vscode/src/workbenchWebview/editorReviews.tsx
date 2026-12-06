@@ -49,6 +49,13 @@ const element=(tag:string,props:Record<string,unknown>|null,...children:Componen
 function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem[], send:Send) {
     const pending=new Map<string,{resolve(value:ProjectDispositionOutcome):void;reject(reason:Error):void}>();
     const listeners=new Set<()=>void>();
+    const call = (index: string, id: string, intent: ReviewIntent) => {
+        const ticket = browserId();
+        return new Promise<ProjectDispositionOutcome>((resolve, reject) => {
+            pending.set(ticket, {resolve, reject});
+            send({type:'review.call', ticket, scope:project.binding, project:project.id, index, id, intent});
+        });
+    };
     const host:ReviewHost<JSX.Element,ReviewProject>={
         h:element, fragment:(...children)=>h(Fragment,null,...children), component:(view,props)=>h(view,props),
         hooks:{useState,useRef,useLayoutEffect},workbench:reviewPresentation<JSX.Element>(element),
@@ -57,12 +64,9 @@ function editorReviewHost(project: ReviewProject, items:()=>readonly ContextItem
         onSessionChange:listener=>{listeners.add(listener);return ()=>listeners.delete(listener);},
         projectDisposition:(id,request)=>{
             if (id!==project.id) throw Error('The project changed.');
-            const ticket=browserId(), intent=intentFor(request.request,items());
-            return new Promise((resolve,reject)=>{
-                pending.set(ticket,{resolve,reject});
-                send({type:'review.call',ticket,scope:project.binding,project:id,index:request.index_id,id:request.id,intent});
-            });
+            return call(request.index_id, request.id, intentFor(request.request, items()));
         },
+        openCitation: async (index, note, citation) => { await call(index, note, {action:'open_source', record:citation}); },
     };
     function receive(event:MessageEvent) {
         const row=event.data;

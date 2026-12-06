@@ -196,6 +196,22 @@ pub fn validate_native_arguments(
     tool: &str,
     args: &serde_json::Map<String, Value>,
 ) -> anyhow::Result<()> {
+    validate_arguments(tool, args, false)
+}
+
+/// Window callers can combine the two local assistance reads over one member.
+pub fn validate_window_arguments(
+    tool: &str,
+    args: &serde_json::Map<String, Value>,
+) -> anyhow::Result<()> {
+    validate_arguments(tool, args, true)
+}
+
+fn validate_arguments(
+    tool: &str,
+    args: &serde_json::Map<String, Value>,
+    window: bool,
+) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     let name = tool.strip_prefix("airk_").unwrap_or(tool);
     let catalog = crate::local::tools();
@@ -327,6 +343,12 @@ pub fn validate_native_arguments(
         "find_code" | "related_code" => {
             agent_code_arguments(tool, args)?;
         }
+        "session_map" if window => {
+            typed!(crate::SessionMapArgs);
+        }
+        "covering_tests" if window => {
+            typed!(crate::CoveringTestsArgs);
+        }
         "status" | "diagnostics" => {
             typed!(crate::StatusArgs);
         }
@@ -374,6 +396,18 @@ mod tests {
         assert_eq!(refusal.to_string(), case["expected"]["error"]);
         assert!(args.remove("cursor").is_some());
         agent_code_arguments(tool, &args).unwrap();
+    }
+
+    #[test]
+    fn local_assistance_admission_preserves_the_open_read_contract() {
+        for (tool, args) in [
+            ("airk_session_map", json!({"focus":"components"})),
+            ("airk_covering_tests", json!({"path":"src/lib.rs"})),
+        ] {
+            let args = args.as_object().unwrap();
+            validate_window_arguments(tool, args).unwrap();
+            assert!(validate_native_arguments(tool, args).is_err());
+        }
     }
 
     #[test]

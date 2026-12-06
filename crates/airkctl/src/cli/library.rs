@@ -30,6 +30,7 @@ use airk_core::{
     },
     catalog_setup::{IndexSetupDraft, IndexSetupSelection, SetupAdditionalRoot},
     catalog_source_change::IndexRetirementReason,
+    catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
     index_catalog::{
         CatalogRevision, IndexDefinition, IndexId, MAX_SELECTION, Membership, PathScope,
         QueryProject, QueryProjectId, ScopeAtom,
@@ -863,25 +864,70 @@ fn reviewed(
     let expected_catalog_revision = current_revision(cx, control, output)?;
     let (namespace, epoch) =
         crate::journal::epoch(control, VERSION).map_err(|line| fail(cx, &line))?;
-    let caller = crate::journal::mint().map_err(|line| fail(cx, &line))?;
-    let nonce = crate::journal::mint().map_err(|line| fail(cx, &line))?;
-    let request = CatalogRequest {
-        caller,
-        key: RequestKey {
-            namespace,
-            epoch,
-            nonce,
-        },
-        expected_catalog_revision,
-        operation,
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: crate::journal::mint().map_err(|line| fail(cx, &line))?,
     };
-    let response = self::request(
-        cx,
-        control,
-        ControlMethod::CatalogPreview {
-            request: request.clone(),
-        },
-    )?;
+    let (request, response) = if let CatalogOperation::RetireIndex {
+        id,
+        reason: IndexRetirementReason::Explicit,
+        ..
+    } = &operation
+    {
+        // Source mutations are bound to the service-authenticated caller.
+        // Obtain that identity and preview from the native draft owner.
+        let selection = SourceMutationDraftSelection {
+            key: key.clone(),
+            expected_catalog_revision,
+            index_id: *id,
+            change: SourceMutationSelection::RetireIndex,
+        };
+        match self::request(
+            cx,
+            control,
+            ControlMethod::CatalogSourceMutationDraft { selection },
+        )? {
+            ControlResponse::CatalogSourceMutationDraft { draft } => {
+                if draft.validate().is_err()
+                    || draft.request.key != key
+                    || draft.request.expected_catalog_revision != expected_catalog_revision
+                    || draft.request.operation != operation
+                {
+                    return Err(fail(
+                        cx,
+                        &refused(
+                            "catalog_changed",
+                            "the reviewed retirement differs from the selected index; run the command again",
+                        ),
+                    ));
+                }
+                (
+                    draft.request,
+                    ControlResponse::CatalogPreview {
+                        preview: draft.preview,
+                        preview_digest: draft.preview_digest,
+                    },
+                )
+            }
+            other => return Ok((output.response(cx, other).max(1), false)),
+        }
+    } else {
+        let request = CatalogRequest {
+            caller: crate::journal::mint().map_err(|line| fail(cx, &line))?,
+            key,
+            expected_catalog_revision,
+            operation,
+        };
+        let response = self::request(
+            cx,
+            control,
+            ControlMethod::CatalogPreview {
+                request: request.clone(),
+            },
+        )?;
+        (request, response)
+    };
     let preview_digest = match &response {
         ControlResponse::CatalogPreview { preview_digest, .. } => Some(*preview_digest),
         _ => None,

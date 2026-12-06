@@ -24,6 +24,7 @@ import type { ControlSource } from '../../explorerControl';
 import { SuggestionStore } from '../../explorerSuggestions';
 import { describe, waitingForService } from '../states';
 import type { LaunchSpec } from '../../model';
+import { displayPath } from '../../explorerSource';
 import type { ConsolePage, RecordValue } from '../../serviceClient';
 import type { ConsoleObservation, ServiceConsoleState } from '../../serviceConsoleView';
 import { AirkctlUnavailable, type Airkctl, type AirkctlState } from '../index';
@@ -59,6 +60,8 @@ export function projectRows(value: unknown): ProjectRow[] {
     });
 }
 const within = (child: string, parent: string) => {
+    parent = displayPath(parent);
+    child = displayPath(child);
     const relative = path.relative(process.platform === 'win32' ? parent.toLowerCase() : parent, process.platform === 'win32' ? child.toLowerCase() : child);
     return relative === '' || !relative.startsWith('..') && !path.isAbsolute(relative);
 };
@@ -145,8 +148,8 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         });
         const capabilities = () => airkctl.state.kind === 'ready' ? airkctl.state.capabilities : undefined;
         this.windowScope = new WindowScope(airkctl.session, capabilities, context.workspaceState, () => {
-            const installation = airkctl.installation, first = this.specs()[0];
-            return installation && first ? { command: installation.airkctl, installDir: installation.record.locations.program, root: first.root } : undefined;
+            const installation = airkctl.installation, root = this.workspaceFolder() ?? this.specs()[0]?.root;
+            return installation && root ? { command: installation.airkctl, installDir: installation.record.locations.program, root } : undefined;
         }, line => output.appendLine(line), libraryCommands(airkctl.session), () => this.installationIdentity());
         this.agents = new WindowAgents(airkctl, () => (vscode.workspace.workspaceFolders ?? []).filter(folder => folder.uri.scheme === 'file').map(folder => folder.uri.fsPath),
             () => this.requireReadyState(), line => output.appendLine(line), { scope: this.windowScope });
@@ -176,7 +179,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
             if (event.kind === 'session_lost') { this.windowScope.lost(); this.reacquire(); }
             if (event.kind === 'resync' && event.reason === 'service_restarted') {
                 this.windowScope.lost();
-                void this.windowScope.restore().then(() => this.windowScope.ensureDefault(this.workspaceBinding()));
+                void this.windowScope.restore().then(() => this.ensureWorkspaceScope());
             }
         }), { dispose: () => this.live.dispose() },
         // U110: every applied or automatically granted scope becomes the workspace default of this window's folders.
@@ -250,14 +253,20 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
     log(line: string): void { this.output.appendLine(line); }
     setStatusBar(text: string, tooltip: string): void { this.status.text = text; this.status.tooltip = tooltip; }
 
-    /** The project whose index the window reads without a chosen scope: the Explorer's selection,
-     * else the active editor's project among this window's folders. */
-    private workspaceBinding(): string | undefined {
-        const specs = this.specs(), folders = (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath);
-        const related = specs.filter(spec => folders.some(folder => within(spec.root, folder) || within(folder, spec.root)));
-        if (this.followed && specs.some(spec => spec.service?.project === this.followed)) { return this.followed; }
-        const active = this.activeProject();
-        return related.find(spec => spec.service?.project === active)?.service?.project ?? related[0]?.service?.project;
+    private workspaceFolder(source?: vscode.Uri): string | undefined {
+        const folders = (vscode.workspace.workspaceFolders ?? []).filter(folder =>
+            folder.uri.scheme === 'file' || folder.uri.scheme === 'vscode-remote');
+        const editor = source ?? vscode.window.activeTextEditor?.document.uri;
+        const followed = this.specs().find(spec => spec.service?.project === this.followed)?.root;
+        return (source && folders.find(folder => within(source.fsPath, folder.uri.fsPath))
+            || followed && folders.find(folder => within(followed, folder.uri.fsPath) || within(folder.uri.fsPath, followed))
+            || editor && folders.find(folder => within(editor.fsPath, folder.uri.fsPath))
+            || folders[0])?.uri.fsPath;
+    }
+    /** Explorer and Workbench resolve the folder through the same held window. */
+    async ensureWorkspaceScope(source?: vscode.Uri): Promise<void> {
+        if (this.airkctl.state.kind === 'checking') await this.airkctl.check();
+        await this.windowScope.ensureDefault(this.workspaceFolder(source));
     }
     private reacquiredAt = 0;
     /** After the session child ended, subscribe again and re-apply the remembered or automatic
@@ -267,7 +276,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         if (this.airkctl.state.kind !== 'ready' || now - this.reacquiredAt < 5000) { return; }
         this.reacquiredAt = now;
         void Promise.all([this.assistance.start(), this.windowScope.restore()])
-            .then(() => this.windowScope.ensureDefault(this.workspaceBinding()))
+            .then(() => this.ensureWorkspaceScope())
             .catch(error => this.output.appendLine(`AIRK: the window scope was not re-applied: ${error instanceof Error ? error.message : String(error)}`));
     }
     /** The Explorer selected `binding`: read its index under the automatic scope (U103). */
@@ -277,7 +286,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
             this.live.track(this.specs().flatMap(spec => spec.service ? [spec.service.project] : []), binding);
             this.publishLive();
             void this.live.read();
-            void this.windowScope.ensureDefault(this.workspaceBinding());
+            void this.ensureWorkspaceScope();
         }
     }
     /** How the selected index is read without a chosen scope (scope, binding or not readable). */
@@ -333,7 +342,7 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         if (ready) {
             // Each starts nothing without its capability; the scope is re-applied only after a fresh catalog read.
             await Promise.all([this.assistance.start(), this.windowScope.restore(), this.live.read()]);
-            if (current()) { await this.windowScope.ensureDefault(this.workspaceBinding()); }
+            if (current()) { await this.ensureWorkspaceScope(); }
         } else { this.windowScope.lost(); }
     }
 

@@ -130,7 +130,8 @@ function vscodeFixture(savedSourceState: 'matched' | 'mismatch' = 'matched') {
     } };
     const choices = { indexes: roots.map((root: { id: string; name: string; root: string }) => ({ id: root.id, name: root.name, tombstone: false, backing: { root: root.root } })) };
     let observedScope: any = structuredClone(selectedScope);
-    const host = { windowScope: { loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, searchScopeSummary: () => ({ active: true, scopeIdentity: selectedScope.selection.scope_identity, catalogRevision: 1, indexIds, projectIds: selectedScope.project_ids }), retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
+    const host = { ensureWorkspaceScope: async (_source?: { fsPath: string }) => {}, windowScope: {
+        automaticIndex: (): { id: string; name: string; root: string } | undefined => undefined, readRoute: () => undefined, loadChoices: async () => {}, readIndexSets: async () => {}, refused: () => {}, searchScopeSummary: () => ({ active: true, scopeIdentity: selectedScope.selection.scope_identity, catalogRevision: 1, indexIds, projectIds: selectedScope.project_ids }), retryScope: () => ({ window_scope_selection: { index_ids: [...indexIds], project_ids: [...selectedScope.project_ids] }, scope_identity: selectedScope.selection.scope_identity }), observeSelectedScope: (value: unknown) => { if (value) observedScope = structuredClone(value); }, selectedScopeObservation: () => structuredClone(observedScope), searchScopeChoices: () => ({ ...choices, indexSets: Object.fromEntries(roots.map((root: { id: string }) => [root.id, ['prj_' + root.id.slice(-32)]])) }) } };
     const context = { extensionUri: uri('/extension'), subscriptions: [] };
     return { stub, commands, posted, panels, invocations, signals, session, host, context, send: (value: unknown) => receive?.(value),
         disposePanel: () => disposePanel?.() };
@@ -438,6 +439,25 @@ test('a whole indexed workspace is not reported as missing and dot metadata fold
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
     const scope = await panel.workspaceIndexes();
     assert.equal(scope.missing.length, 0);
+    panel.dispose();
+});
+
+test('selection search uses the admitted index even when the first catalog page omits it', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const workspaceRoot = f.stub.workspace.workspaceFolders[0].uri.fsPath;
+    const source = f.stub.Uri.file(path.join(workspaceRoot, 'query.rs'));
+    let resolved = false;
+    f.host.ensureWorkspaceScope = async requested => {
+        assert.equal(requested, source);
+        resolved = true;
+    };
+    f.host.windowScope.automaticIndex = () => resolved ? { id: roots[0].id, name: 'Covering index', root: workspaceRoot } : undefined;
+    f.host.windowScope.searchScopeChoices = () => ({ indexes: [], indexSets: {} });
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { session: f.session, host: f.host, output: { appendLine: () => {} } });
+    await panel.open('settlement date', source);
+    assert.equal(panel.snapshot().error, undefined);
+    assert.equal(panel.snapshot().roots[0].id, roots[0].id);
+    assert.ok(panel.snapshot().results.length > 0);
     panel.dispose();
 });
 
