@@ -3,6 +3,10 @@
 [CmdletBinding()]
 param(
     [ValidateSet(1, 2, 3, 4, 8, 9)][int[]]$Section = @(1, 2, 3, 4, 8),
+    [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
+        '2','2.1','2.2','2.3','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
+        '8','8.1','8.2','8.3','8.4','9')]
+    [string[]]$Skip = @(),
     [string]$InstallerPath,
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InstallerSha256,
     [string]$RepoRoot = 'D:\code\github\munarium',
@@ -18,6 +22,10 @@ param(
     [switch]$AllowDestructive,
     [switch]$WhatIf
 )
+
+class SuiteDependencyException : Exception {
+    SuiteDependencyException([string]$Message) : base($Message) {}
+}
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
@@ -43,6 +51,7 @@ $utf8 = [Text.UTF8Encoding]::new($false)
 $cli = 'airk'
 $startSpace = $null
 $identity = $null
+$originalPath = $env:Path
 
 function Require([bool]$Condition, [string]$Reason) {
     if (!$Condition) { throw $Reason }
@@ -100,6 +109,16 @@ function New-Step([string]$Id, [string]$Command, [string]$Directory, [string[]]$
     }
 }
 
+function Test-OperatorSkip([string]$Id) {
+    foreach ($selection in $Skip) {
+        if ($Id -eq $selection -or ($selection -notmatch '-' -and
+                ($Id.StartsWith("$selection.") -or $Id.StartsWith("$selection-")))) {
+            return $true
+        }
+    }
+    return $false
+}
+
 function Skip-Step([string]$Id, [string]$Reason, [string]$Command = '') {
     if ($WhatIf) { Write-Host "$Id [conditional] $Command ($Reason)"; return }
     Record-Step (New-Step $Id $Command $empty @()) SKIPPED $Reason | Out-Null
@@ -108,6 +127,10 @@ function Skip-Step([string]$Id, [string]$Reason, [string]$Command = '') {
 function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory) {
     $words = @($Exe) + $Arguments
     $step = New-Step $Id (Format-Command $words) $Directory $words
+    if (Test-OperatorSkip $Id) {
+        if ($WhatIf) { Skip-Step $Id 'Omitted by -Skip.' $step.command }
+        return @{ step = $step; skipped = $true }
+    }
     if ($WhatIf) {
         Write-Host "$Id [$Directory] $($step.command)"
         return $null
@@ -137,9 +160,10 @@ function Start-Logged([string]$Id, [string]$Exe, [string[]]$Arguments, [string]$
     }
 }
 
-function Complete-Logged($Run, [scriptblock]$Check, [int]$Seconds) {
+function Complete-Logged($Run, [scriptblock]$ResultCheck, [int]$Seconds) {
     if ($WhatIf) { return $null }
     $step = $Run.step
+    if ($Run.skipped) { return (Record-Step $step SKIPPED 'Omitted by -Skip.') }
     try {
         Require ($null -ne $Run.child) "Process could not start. See stderr."
         $left = [Math]::Max(0, 1000 * $Seconds - [int]$Run.clock.ElapsedMilliseconds)
@@ -153,7 +177,7 @@ function Complete-Logged($Run, [scriptblock]$Check, [int]$Seconds) {
         if ($Run.out.Wait(2000)) { $step.stdout = $Run.out.Result }
         if ($Run.err.Wait(2000)) { $step.stderr = $Run.err.Result }
         Require $finished "Command exceeded its $Seconds second wall deadline."
-        $step.data = & $Check $step
+        $step.data = & $ResultCheck $step
         Record-Step $step PASS 'Observed the expected result.'
     } catch {
         $step.elapsed_ms = $Run.clock.ElapsedMilliseconds
@@ -165,12 +189,13 @@ function Complete-Logged($Run, [scriptblock]$Check, [int]$Seconds) {
 
 function Run-Native(
     [string]$Id, [string]$Exe, [string[]]$Arguments, [string]$Directory,
-    [scriptblock]$Check = { param($s) Assert-Exit $s }, [int]$Seconds = 120
+    [scriptblock]$ResultCheck = { param($nativeResult) Assert-Exit $nativeResult }, [int]$Seconds = 120
 ) {
-    Complete-Logged (Start-Logged $Id $Exe $Arguments $Directory) $Check $Seconds
+    Complete-Logged (Start-Logged $Id $Exe $Arguments $Directory) $ResultCheck $Seconds
 }
 
 function Assert-Exit($Step, [int]$Code = 0) {
+    Require ($null -ne $Step.exit_code) 'No native exit code was observed. See stdout and stderr.'
     Require ($Step.exit_code -eq $Code) "Expected exit $Code, got $($Step.exit_code). See stdout and stderr."
 }
 
@@ -186,24 +211,44 @@ function Native-Body($Value) {
 
 function Air(
     [string]$Id, [string[]]$Arguments, [string]$Directory = $empty,
-    [scriptblock]$Check = { param($body) }, [int]$Seconds = 120
+    [scriptblock]$BodyCheck = { param($body) }, [int]$Seconds = 120
 ) {
     Run-Native $Id $cli ($Arguments + @('--output', 'json')) $Directory {
-        param($s)
-        Assert-Exit $s
-        $body = Native-Body (Read-Json $s.stdout)
-        & $Check $body
-        $body
+        param($nativeResult)
+        Assert-Exit $nativeResult
+        $nativeBody = Native-Body (Read-Json $nativeResult.stdout)
+        $nativeResult.data = $nativeBody
+        & $BodyCheck $nativeBody
+        $nativeBody
     } $Seconds
 }
 
 function Need-Pass($Step) {
-    if (!$WhatIf) { Require ($Step.verdict -eq 'PASS') "Dependency $($Step.id) failed. Inspect the receipts before resuming." }
+    if (!$WhatIf -and $Step.verdict -ne 'PASS') {
+        throw [SuiteDependencyException]::new("Dependency $($Step.id) is $($Step.verdict). See its receipt.")
+    }
+}
+
+function Invoke-SuiteGroup([string]$GroupId, [scriptblock]$GroupAction) {
+    if (Test-OperatorSkip $GroupId) {
+        Skip-Step $GroupId 'Omitted by -Skip.'
+        return
+    }
+    try {
+        & $GroupAction
+    } catch [SuiteDependencyException] {
+        Skip-Step "$GroupId-blocked" $_.Exception.Message
+    }
 }
 
 function Observe([string]$Id, [string]$Command, [scriptblock]$Action) {
-    if ($WhatIf) { Write-Host "$Id [$empty] $Command"; return }
+    if ($WhatIf) {
+        if (Test-OperatorSkip $Id) { Skip-Step $Id 'Omitted by -Skip.' $Command }
+        else { Write-Host "$Id [$empty] $Command" }
+        return
+    }
     $s = New-Step $Id $Command $empty @()
+    if (Test-OperatorSkip $Id) { return (Record-Step $s SKIPPED 'Omitted by -Skip.') }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     try {
         $s.data = & $Action
@@ -222,6 +267,7 @@ function Observe([string]$Id, [string]$Command, [scriptblock]$Action) {
 }
 
 function Operator([string]$Id, [string]$Instruction) {
+    if (Test-OperatorSkip $Id) { Skip-Step $Id 'Omitted by -Skip.' $Instruction; return }
     if (!$Interactive -and !$WhatIf) { Skip-Step $Id 'Operator evidence requires -Interactive.' $Instruction; return }
     if ($WhatIf) { Write-Host "$Id [operator] $Instruction"; return }
     Write-Host $Instruction
@@ -245,18 +291,27 @@ function Disk-Space {
     }
 }
 
-function Resolve-Airk {
-    if ($WhatIf) { return 'airk' }
-    if (!(Get-Command airk -ErrorAction SilentlyContinue)) {
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
+function Refresh-UserPath {
+    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
+                [Environment]::GetEnvironmentVariable('Path', 'Machine')
+}
+
+function Select-Airk([string]$ResolutionId) {
+    $resolution = Observe $ResolutionId 'Resolve airk from the refreshed User and Machine PATH' {
+        $fallback = $false
+        $resolved = Get-Command airk -ErrorAction SilentlyContinue
+        if (!$resolved -and (Test-Path -LiteralPath $expectedCli -PathType Leaf)) {
+            $env:Path = "$defaultBin;$env:Path"
+            $resolved = Get-Command airk -ErrorAction SilentlyContinue
+            $fallback = $true
+        }
+        Require ($null -ne $resolved) "No airk was found on the refreshed PATH or at $expectedCli."
+        Write-Host "Resolved airk: $($resolved.Source) [$($resolved.CommandType)]"
+        Require ($resolved.CommandType -eq 'Application' -and $resolved.Source -ieq $expectedCli) "Resolved airk to '$($resolved.Source)' [$($resolved.CommandType)]. Expected $expectedCli."
+        @{ path = $resolved.Source; used_default_bin_fallback = $fallback }
     }
-    if (!(Get-Command airk -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath $expectedCli)) {
-        $env:Path = "$defaultBin;$env:Path"
-    }
-    $resolved = Get-Command airk -ErrorAction Stop
-    Require ($resolved.CommandType -eq 'Application' -and $resolved.Source -ieq $expectedCli) 'The selected airk is not the canonical installed executable. Use a fresh terminal and correct PATH before proceeding.'
-    $resolved.Source
+    Need-Pass $resolution
+    if (!$WhatIf) { $script:cli = $resolution.data.path }
 }
 
 function Check-Installer([string]$Id = '1.2') {
@@ -293,10 +348,15 @@ function Check-Inventory($Response) {
     }
 }
 
-function Check-Scoring($Body, [bool]$Enabled) {
-    Require ($Body.model -eq $gte.model -and $Body.model_revision -eq $gte.revision -and $Body.verification -eq 'verified') 'The scoring model or its pinned verification differs.'
-    Require ($Body.active_route.backend -eq 'cpu' -and $Body.active_route.availability -eq 'verified') 'Scoring does not report a verified CPU route.'
+function Check-ScoringSettings($Body, [bool]$Enabled) {
+    Require ($Body.model -eq $gte.model -and $Body.model_revision -eq $gte.revision) 'The configured scoring model or revision differs from the pin.'
     Require ($Body.search_enabled -eq $Enabled -and $Body.screen_context_enabled -eq $true) 'The Search or Screen context setting differs.'
+}
+
+function Check-Scoring($Body) {
+    Check-ScoringSettings $Body $true
+    Require ($Body.verification -eq 'verified') "Expected loaded scorer verification 'verified', got '$($Body.verification)'. The cold status read does not load the scorer."
+    Require ($Body.active_route.backend -eq 'cpu' -and $Body.active_route.availability -eq 'verified') 'Scoring does not report a verified CPU route.'
 }
 
 function Refusal($Step, [string]$Expected) {
@@ -359,12 +419,13 @@ function Install-Candidate([string]$Id) {
         Operator "$Id-display" 'Capture the completion dialog at current scaling. If leftovers are reported, check the notice at 150% and 175%, including the OK button and full report path.' | Out-Null
     }
     Need-Pass $setup
-    if (!$WhatIf) {
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
-        $script:cli = Resolve-Airk
-    }
-    Air "$Id-receipt" @('service','setup-receipt') $empty {
+    if (!$WhatIf) { Refresh-UserPath }
+    Select-Airk "$Id-cli-resolution"
+    Check-SetupReceipt "$Id-receipt"
+}
+
+function Check-SetupReceipt([string]$Id) {
+    Air $Id @('service','setup-receipt') $empty {
         param($d)
         Require ($d.closed -eq $true -and $d.successful -eq $true -and $d.receipt) 'No closed, successful setup receipt.'
     } | Out-Null
@@ -391,35 +452,41 @@ function Check-StartState([bool]$PreInstall) {
 }
 
 function Check-Installed {
-    $pathProbe = Run-Native '1.4-path' 'where.exe' @('airk') $empty {
+    Run-Native '1.4-path' 'where.exe' @('airk') $empty {
         param($s)
         Assert-Exit $s
         $paths = @($s.stdout.Trim() -split '\r?\n')
         Require ($paths.Count -eq 1 -and $paths[0] -ieq $expectedCli) 'PATH must contain only the installed airk.exe.'
-    }
-    Need-Pass $pathProbe
-    $v = Run-Native '1.4-version-flag' $cli @('--version') $empty {
+    } | Out-Null
+    Run-Native '1.4-version-flag' $cli @('--version') $empty {
         param($s)
         Assert-Exit $s
         Require ($s.stdout.Trim() -eq "airk $version") "Expected airk $version."
-    }
-    Need-Pass $v
-    $v = Air '1.4-version' @('version') $empty {
+    } | Out-Null
+    Air '1.4-version' @('version') $empty {
         param($d)
         Require ($d.version -eq $version -and $d.installation.state -eq 'complete' -and $d.installation.pair -eq 'exact') 'The installed pair differs from the candidate.'
-    }
-    Need-Pass $v
-    Air '1.5-status' @('service','status') $empty {
-        param($d) Require ($d.service.state -eq 'running') 'The service is not running.'
     } | Out-Null
+    $serviceStatus = Air '1.5-status' @('service','status') $empty {
+        param($d) Require ($d.service.state -eq 'running') 'The service is not running.'
+    }
     $health = Air '1.5-health' @('service','health') $empty { param($d) Check-Health $d }
-    $inventory = Air '1.5-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
-    Air '1.6' @('scoring','status') $empty { param($d) Check-Scoring $d $true } | Out-Null
+    if ($WhatIf -or !$VerifyInstalledOnly -or $serviceStatus.data.service.state -eq 'running') {
+        $inventory = Air '1.5-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
+        Air '1.6' @('scoring','status') $empty { param($d) Check-Scoring $d } | Out-Null
+    } else {
+        Skip-Step '1.5-inventory' 'Read-only verification requires a running service for inventory.'
+        Skip-Step '1.6' 'Read-only verification requires a running service for scoring status.'
+    }
     Air '1.7-login' @('service','login','status') $empty {
         param($d) Require ($d.startup.registered -eq $true -or $d.login.registered -eq $true -or $d.registered -eq $true) 'No registered login startup.'
     } | Out-Null
+    $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
+    if (!$WhatIf -and (!$program -or !$health.data.observation.process_id)) {
+        Skip-Step '1.7-processes' 'Process verification requires the program location and service PID.'
+        return
+    }
     Observe '1.7-processes' 'Get-CimInstance Win32_Process; Invoke-CimMethod GetOwnerSid; Get-ScheduledTask' {
-        $program = ($inventory.data.inventory.locations | Where-Object kind -eq 'program').path
         $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'airksvc.exe' OR Name = 'airk.exe'")
         $process = @($processes | Where-Object ProcessId -eq $health.data.observation.process_id)
         Require ($process.Count -eq 1 -and $process[0].ExecutablePath -and (Contains-Path $program $process[0].ExecutablePath)) 'The health process is not the installed service image.'
@@ -581,7 +648,7 @@ function Comparable-Read([string]$Id, [string[]]$Arguments, [scriptblock]$Check,
     $machine = Air "$Id-json" $Arguments $repo $Check $Seconds
     if ($WhatIf) { Write-Host "$Id Compare complete text and JSON result fields."; return }
     if ($human.verdict -ne 'PASS' -or $machine.verdict -ne 'PASS') {
-        Skip-Step "$Id-fields" 'A read form failed. See the two raw receipts.'
+        Skip-Step "$Id-fields" 'One of the two read forms did not pass. See its receipt.'
         return $machine
     }
     Run-Native "$Id-fields" 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),
@@ -761,34 +828,56 @@ function Read-Munarium {
     Comparable-Read '4.5-lexical-and' @('search',("$name " + $cases.search[-1].query),'--mode','lexical') {
         param($d) Require ($d.execution.served_mode -eq 'lexical' -and @($d.hits).Count -eq 0) 'Lexical search matched a query containing an absent term.'
     } $SearchDeadlineSeconds | Out-Null
+    Invoke-SuiteGroup '4.6' { Compare-ScoringOrders }
+    Invoke-SuiteGroup '4.7' { Review-IndexSet }
+    Invoke-SuiteGroup '4.8' { Read-Parity }
+}
+
+function Compare-ScoringOrders {
     $initial = Air '4.6-initial' @('scoring','status')
     Need-Pass $initial
     $changed = $false
     try {
-        Need-Pass (Air '4.6-enable' @('scoring','on') $empty { param($d) Check-Scoring $d $true })
+        Need-Pass (Air '4.6-enable' @('scoring','on') $empty { param($d) Check-ScoringSettings $d $true })
         $changed = $true
         Search-Cases '4.6-on' 'on'
-        Need-Pass (Air '4.6-disable' @('scoring','off') $empty { param($d) Check-Scoring $d $false })
+        Air '4.6-loaded-status' @('scoring','status') $empty { param($d) Check-Scoring $d } | Out-Null
+        Need-Pass (Air '4.6-disable' @('scoring','off') $empty { param($d) Check-ScoringSettings $d $false })
         Search-Cases '4.6-off' 'off'
     } finally {
         if ($WhatIf -or ($changed -and $initial.data.search_enabled -eq $true -and ($results | Where-Object { $_.id -eq '4.6-disable' -and $_.verdict -eq 'PASS' }))) {
-            Air '4.6-restore' @('scoring','on') $empty { param($d) Check-Scoring $d $true } | Out-Null
+            Air '4.6-restore' @('scoring','on') $empty { param($d) Check-ScoringSettings $d $true } | Out-Null
         }
     }
-    Review-IndexSet
-    Read-Parity
 }
 
-
 function Service-Lifecycle {
-    Need-Pass (Air '8.1-stop' @('service','stop'))
-    $stopped = Air '8.1-status' @('service','status') $empty {
-        param($d) Require ($d.service.state -eq 'not_running' -and !$d.service.pending_lifecycle) 'The service did not stop cleanly.'
+    Invoke-SuiteGroup '8.1' { Check-ServiceStopStart }
+    Invoke-SuiteGroup '8.2' {
+        if ($results | Where-Object { $_.id -in '8.1-stop','8.1-start','8.1-health' -and $_.verdict -eq 'FAIL' }) {
+            Skip-Step '8.2-blocked' 'The prior lifecycle check did not restore a verified running service.'
+        } else { Check-SearchDuringRestart }
     }
+    Invoke-SuiteGroup '8.3' { Check-LoginStartup }
+    Air '8.4-logs' @('service','logs','--limit','32') $empty {
+        param($d)
+        $raw = ConvertTo-Json $d -Depth 100 -Compress
+        Require ($raw.Length -lt 1MB -and $raw -notmatch '(?i)Bearer\s+[a-f0-9]{32,}|AKIA[A-Z0-9]{16}|-----BEGIN .*PRIVATE KEY-----|def pin_matrix_root\(') 'Log output was unbounded or contained a secret/source canary.'
+        Require ($raw -match 'start|stop|restart|lifecycle') 'No lifecycle evidence was found in recent logs.'
+    } | Out-Null
+}
+
+function Check-ServiceStopStart {
+    Need-Pass (Air '8.1-stop' @('service','stop'))
+    Air '8.1-status' @('service','status') $empty {
+        param($d) Require ($d.service.state -eq 'not_running' -and !$d.service.pending_lifecycle) 'The service did not stop cleanly.'
+    } | Out-Null
     $startedService = Air '8.1-start' @('service','start')
-    Need-Pass $stopped
     Need-Pass $startedService
-    Need-Pass (Air '8.1-health' @('service','health') $empty { param($d) Check-Health $d })
+    Air '8.1-health' @('service','health') $empty { param($d) Check-Health $d } | Out-Null
+}
+
+function Check-SearchDuringRestart {
     $lookup = Start-Logged '8.2-search' $cli @('search',$cases.search[1].query,'--mode','hybrid','--output','json') $repo
     $searchClock = [Diagnostics.Stopwatch]::StartNew()
     try {
@@ -808,6 +897,9 @@ function Service-Lifecycle {
             throw "No successful overlapping restart at $($searchClock.ElapsedMilliseconds) ms."
         } | Out-Null
     }
+}
+
+function Check-LoginStartup {
     $before = Air '8.3-before' @('service','health') $empty { param($d) Check-Health $d }
     $status = Air '8.3-registration' @('service','login','status')
     $taskName = '<verified AIRK login task>'
@@ -824,14 +916,7 @@ function Service-Lifecycle {
             Operator '8.3' "Capture health and task details for $taskPath$taskName. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.observation.instance)." | Out-Null
         }
     }
-    Air '8.4-logs' @('service','logs','--limit','32') $empty {
-        param($d)
-        $raw = ConvertTo-Json $d -Depth 100 -Compress
-        Require ($raw.Length -lt 1MB -and $raw -notmatch '(?i)Bearer\s+[a-f0-9]{32,}|AKIA[A-Z0-9]{16}|-----BEGIN .*PRIVATE KEY-----|def pin_matrix_root\(') 'Log output was unbounded or contained a secret/source canary.'
-        Require ($raw -match 'start|stop|restart|lifecycle') 'No lifecycle evidence was found in recent logs.'
-    } | Out-Null
 }
-
 
 function Source-Census([string]$Id) {
     $list = Run-Native "$Id-paths" 'git' @('--no-optional-locks','ls-files','--cached','--others','--exclude-standard','-z') $repo
@@ -947,10 +1032,7 @@ function Uninstall-Tests {
     }
     Need-Pass $removed
     Need-Pass $effects
-    if (!$WhatIf) {
-        $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-                    [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    }
+    if (!$WhatIf) { Refresh-UserPath }
     Need-Pass (Run-Native '9.3-path' 'where.exe' @('airk') $empty { param($s) Assert-Exit $s 1 })
     Install-Candidate '9.4'
     Need-Pass (Air '9.4-health' @('service','health') $empty { param($d) Check-Health $d })
@@ -967,7 +1049,7 @@ function Write-Summary {
     $finished = [DateTime]::UtcNow
     $summary = [ordered]@{
         started_utc = $started.ToString('o'); finished_utc = $finished.ToString('o')
-        selected_sections = $Section; candidate = $version; installer_sha256 = $InstallerSha256
+        selected_sections = $Section; skipped_groups = $Skip; candidate = $version; installer_sha256 = $InstallerSha256
         identity = $identity | Select-Object UserName, UserSid, OwnerSid, SessionId, InteractiveOwnerSids
         source_root = $repo; unindexed_cwd = $empty; smoke_root = $smoke
         elapsed_ms = [int64]($finished - $started).TotalMilliseconds
@@ -987,13 +1069,15 @@ function Write-Summary {
     Write-Host "Receipts: $receipt"
 }
 
+Require (!($BeforeInstall -or $VerifyInstalledOnly) -or ($Section.Count -eq 1 -and $Section[0] -eq 1)) '-BeforeInstall and -VerifyInstalledOnly require -Section 1.'
+Require (!($BeforeInstall -and $VerifyInstalledOnly)) 'Select one of -BeforeInstall and -VerifyInstalledOnly.'
 if ($WhatIf) {
     Write-Host "Dry run for AIRK $version. No process launch or file creation."
+    Write-Host 'Startup reloads the process PATH from the User and Machine registry values.'
 } else {
     . (Join-Path $checkout 'scripts/dev/assert-human-execution.ps1')
     $identity = Assert-AirkHumanExecution $sid
-    Require (!$BeforeInstall -or ($Section.Count -eq 1 -and $Section[0] -eq 1)) '-BeforeInstall requires -Section 1.'
-    if ($Section | Where-Object { $_ -in 3, 4, 8, 9 }) {
+    if ($Section | Where-Object { $_ -in 3, 4, 8, 9 -and [string]$_ -notin $Skip }) {
         Require ([IO.Directory]::Exists($repo)) "Source repository does not exist: $repo"
         Get-AirkCheckedPath $repo $repo | Out-Null
     }
@@ -1006,43 +1090,55 @@ if ($WhatIf) {
     $startSpace = @(Disk-Space)
 }
 try {
+    if (!$WhatIf) { Refresh-UserPath }
     if (1 -in $Section) {
-        if ($BeforeInstall) {
-            $cli = Resolve-Airk
-            Check-StartState $true
+        if (Test-OperatorSkip '1') { Skip-Step '1' 'Omitted by -Skip.' }
+        elseif ($BeforeInstall) {
+            if (!(Test-OperatorSkip '1.1')) {
+                Select-Airk 'cli-resolution'
+                Check-StartState $true
+            } else { Skip-Step '1.1' 'Omitted by -Skip.' }
             Check-Installer | Out-Null
         } else {
-            $canInstall = $WhatIf -or ($InstallerPath -and $InstallerSha256 -and !$VerifyInstalledOnly)
-            if ($canInstall -and !$VerifyInstalledOnly) {
-                if ($WhatIf -or (Test-Path -LiteralPath $expectedCli)) {
-                    $cli = Resolve-Airk
-                    Check-StartState $true
-                } else { Skip-Step '1.1-install' 'No default pre-existing CLI; capture any predecessor in the separate pre-install run.' }
-                $installerCheck = Check-Installer
-                Need-Pass $installerCheck
+            $canInstall = !$VerifyInstalledOnly -and ($WhatIf -or ($InstallerPath -and $InstallerSha256))
+            if ($canInstall -and !(Test-OperatorSkip '1.3')) {
+                if (!(Test-OperatorSkip '1.1')) {
+                    if ($WhatIf -or (Test-Path -LiteralPath $expectedCli)) {
+                        Select-Airk 'preinstall-cli-resolution'
+                        Check-StartState $true
+                    } else { Skip-Step '1.1-install' 'No existing default CLI was available.' }
+                } else { Skip-Step '1.1' 'Omitted by -Skip.' }
+                Need-Pass (Check-Installer)
                 Install-Candidate '1.3'
             } else {
                 Skip-Step '1.1-preinstall' 'Use the separate -BeforeInstall run before replacement.'
                 Check-Installer | Out-Null
-                Skip-Step '1.3' 'Setup was performed separately or installer inputs were omitted.'
-                $cli = Resolve-Airk
+                $setupSkipReason = if (Test-OperatorSkip '1.3') { 'Omitted by -Skip.' } else { 'Setup runs separately in installed-only verification.' }
+                Skip-Step '1.3' $setupSkipReason
+                Select-Airk 'cli-resolution'
+                Check-SetupReceipt '1.3-receipt'
             }
             Check-Installed
         }
     }
-    if (!$BeforeInstall -and (2 -in $Section -or 3 -in $Section -or 4 -in $Section -or 8 -in $Section -or 9 -in $Section)) {
-        $cli = Resolve-Airk
-        if (1 -notin $Section) {
-            Need-Pass (Air 'installed-version' @('version') $empty {
-                param($d) Require ($d.version -eq $version -and $d.installation.pair -eq 'exact') 'The selected sections require installed AIRK 1.8.217.'
-            })
+    $laterSections = @($Section | Where-Object { $_ -ne 1 })
+    if ($laterSections | Where-Object { [string]$_ -notin $Skip }) {
+        if ($cli -eq 'airk') { Select-Airk 'cli-resolution' }
+        $versionEvidence = $results | Where-Object id -eq '1.4-version'
+        if (!$versionEvidence -or $versionEvidence.verdict -eq 'SKIPPED') {
+            $versionEvidence = Air 'installed-version' @('version') $empty {
+                param($d)
+                Require ($d.version -eq $version -and $d.installation.state -eq 'complete' -and
+                    $d.installation.pair -eq 'exact') 'The selected sections require the verified AIRK 1.8.217 pair.'
+            }
         }
-        if (2 -in $Section) { No-Project }
-        if (3 -in $Section) { Index-Munarium }
-        if (4 -in $Section) { Read-Munarium }
-        if (8 -in $Section) { Service-Lifecycle }
-        if (9 -in $Section) { Uninstall-Tests }
+        Need-Pass $versionEvidence
     }
+    if (2 -in $laterSections) { Invoke-SuiteGroup '2' { No-Project } }
+    if (3 -in $laterSections) { Invoke-SuiteGroup '3' { Index-Munarium } }
+    if (4 -in $laterSections) { Invoke-SuiteGroup '4' { Read-Munarium } }
+    if (8 -in $laterSections) { Invoke-SuiteGroup '8' { Service-Lifecycle } }
+    if (9 -in $laterSections) { Invoke-SuiteGroup '9' { Uninstall-Tests } }
 } catch {
     if ($WhatIf) { throw }
     $failureReason = $_.Exception.Message
@@ -1050,6 +1146,9 @@ try {
         throw $failureReason
     } | Out-Null
 } finally {
-    if (!$WhatIf) { Write-Summary }
+    if (!$WhatIf) {
+        $env:Path = $originalPath
+        Write-Summary
+    }
 }
 if ($results | Where-Object verdict -eq 'FAIL') { exit 1 }
