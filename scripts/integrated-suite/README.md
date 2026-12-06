@@ -3,7 +3,7 @@
 
 Use this suite to qualify signed Windows AIRK 1.8.217 against the actual installation and an index of munarium. It reads the source repository, uses the installed local service, and retains evidence for the [integrated test plan](../../docs/testing/integrated-suite.md).
 
-The suite never writes to the source repository, makes a paid model call, or sends a Workbench turn. It creates indexes and fixtures, changes and restores Search scoring, and stops and starts the service in the selected sections. Only section 9 with explicit consent removes installed AIRK data.
+The suite never writes to the source repository, makes a paid model call, or sends a Workbench turn. It creates indexes and fixtures, changes and restores Search scoring, and stops and starts the service in the selected sections. Sections 9 and 15 use the separate [keep-data runner](#keep-data-removal-reinstall-and-copy-only-setup) with a disposable install for each fixture journey.
 
 ## Before running
 
@@ -16,7 +16,7 @@ The suite never writes to the source repository, makes a paid model call, or sen
 Start from the AIRK checkout. Preview the complete plan without launching any process from the runner or writing receipts.
 
 ```powershell
-pwsh -NoProfile -Command '& ./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 1,2,3,4,8,9 -WhatIf'
+pwsh -NoProfile -Command '& ./scripts/integrated-suite/Invoke-IntegratedSuite.ps1 -Section 1,2,3,4,8 -WhatIf'
 ```
 
 ## CLI sections
@@ -28,7 +28,7 @@ The commands below assume you have set `$installer` and `$sha256` to the path an
 .\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 1 -InstallerPath $installer -InstallerSha256 $sha256
 ```
 
-Use `-Skip` to omit a section or a supported test group when resuming. For example, `-Section 2,3,4 -Skip 2,4.7` uses the existing section 2 evidence and leaves the smoke index untouched. The summary keeps failed checks and continues independent groups. A failed prerequisite skips the group that consumes it. The verified installed pair is required for sections 2–9.
+Use `-Skip` to omit a section or a supported test group when resuming. For example, `-Section 2,3,4 -Skip 2,4.7` uses the existing section 2 evidence and leaves the smoke index untouched. The summary keeps failed checks and continues independent groups. A failed prerequisite skips the group that consumes it. The verified installed pair is required for sections 2–8.
 
 Run the next sections in order. Section 2 expects a clean catalog. Section 3 verifies an existing munarium catalog entry against the requested root before resuming. On a fresh catalog it previews the index and checks that storage is separate from the source before applying. The duplicate-setup check still requires a typed refusal. With `-Interactive` the operator reviews the draft and types `APPLY`. The default source is `D:\code\github\munarium`. If that checkout has moved, pass `-RepoRoot` and confirm the queries and file locations still apply. Section 4.7 reuses the owned `airk-smoke` root if it still exists. If its catalog name is taken and its source is gone, the runner checks the typed refusal and creates a uniquely named smoke index. Each run uses its own two-member index set. Keep the root reported as `smoke_root` for the Admin and VS Code checks. Use `-Section 4 -ReadOnly` to repeat the read checks with the existing settings and indexes. To repeat only 4.1 and 4.2, add `-Skip 4.3,4.4,4.5,4.8`. A writable run verifies the typed Related refusal when the setting starts disabled, enables Related for the read and restores the original setting. A read-only run records the refusal and skips the enabled read.
 
@@ -88,10 +88,11 @@ For 12.6, supply `-PreviousVsix` and `-PreviousVsixSha256` from the previous can
 
 Use a ready munarium index that belongs to an index set. Case 13.1 uses the ready index specified by `-SecondIndexedFolder` or selects a ready index from the installed catalog. When no second ready index exists, it creates one from a fictional Markdown file beneath `temp/integrated-suite/` and waits for its publication. The runner removes the temporary index and its setup-created index set through AIRK, then removes the source and data after auditing ownership. If setup or retirement cannot be verified, the runner retains the fixture with its native receipts.
 
-Use PowerShell 7, Node 22 or newer, and Python 3.12 or newer. Install the pinned test driver once from this checkout with the checked Windows execution procedure. [CONTRIBUTING.md](../../CONTRIBUTING.md#checked-windows-execution)
+Use PowerShell 7, Node 22 or newer, and Python 3.12 or newer. Run `npm ci` in `scripts/integrated-suite` before running the extension suite. Use the checked Windows execution procedure for the dependency install. [CONTRIBUTING.md](../../CONTRIBUTING.md#checked-windows-execution)
 
 ```powershell
-npm ci --prefix scripts/integrated-suite --ignore-scripts
+Push-Location scripts/integrated-suite
+try { npm ci --ignore-scripts } finally { Pop-Location }
 pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $candidate -WhatIf
 pwsh -NoProfile -File scripts/integrated-suite/Invoke-ExtensionSuite.ps1 -Vsix $candidate -VsixSha256 $candidateDigest -PreviousVsix $predecessor -PreviousVsixSha256 $predecessorDigest
 ```
@@ -104,16 +105,50 @@ Sections 12.3 and 13.9 stop and start the installed service. Run during a quiet 
 
 Case 12.4 requires `-Case 12.4 -AllowServiceRemoval` and an already empty AIRK installation slot. Run it before creating real indexes or on a disposable Windows installation after separately removing the service there. The runner checks that the account pointer is absent before opening the editor. The empty release catalog and manual URL observers belong to the external test driver. Security review should confirm that only its isolated Test window can activate the bootstrap probes and that the production VSIX has no added test API.
 
-## Removal and fresh reinstall
+## Keep-data removal, reinstall and copy-only setup
 
-Run section 9 last. The default performs the CLI and silent Inno consent refusals. Installer-managed removal requires purge consent. The keep-data journey applies to portable installs and is skipped here.
+Run sections 9 and 15 after the non-removal checks. Reserve the per-user AIRK slot for the entire run. Close clients and quiesce source and service writers. The working AIRK must be a signed default-location Inno installation with a ready munarium index and a build already qualified for silent default keep under decision 77. Use its exact signed reinstall artifact and the registered uninstall DAT digest recorded during that qualification. The runner checks the DAT before it stops the service. Supply the reviewed signed Inno EXE and Windows portable ZIP for the candidate, along with their SHA-256 hashes and version. [Decision 77](../../docs/Workbench-v2/decisions.md) · [Test plan](../../docs/testing/integrated-suite.md#15-keep-data-uninstall-and-copy-only-setup-decision-77)
+
+Budget the stopped working data and state copy, the candidate install, up to two extracted portable payloads in one case, retained roots from the preceding fixture until their native owner is archived, native recovery payloads, service scratch and caches, and retained receipts. Set `$reservedGiB` from that peak budget. Set `$floorGiB` from the approved free-space floor for the workstation. Record both in the Workbench ledger before running.
+
+From the repository root, preview the cases and run the focused harness checks.
 
 ```powershell
-.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 9
-.\scripts\integrated-suite\Invoke-IntegratedSuite.ps1 -Section 9 -AllowDestructive -InstallerPath $installer -InstallerSha256 $sha256
+pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1
+./scripts/integrated-suite/Invoke-KeepDataSuite.ps1 -Section 9,15 -DisplaceWorkingInstall -WhatIf | ConvertTo-Json -Depth 10
 ```
 
-Use one invocation per live journey. The second form captures refusals first, then passes `/ACKNOWLEDGE-RESET=1` to the verified registered uninstaller, checks removal and source hashes, and reinstalls and reindexes. With `-Interactive`, confirm removal in the GUI and keep the prefilled locations on reinstall. Keep screenshots, installation receipts and the uninstall log in the run's receipt directory.
+Run the suite in the same interactive PowerShell 7 session after setting the variables from the reviewed receipts and disk reservation.
+
+```powershell
+$inputs = @{
+    Section = @(9, 15)
+    DisplaceWorkingInstall = $true
+    InstallerPath = $candidateInstaller
+    InstallerSha256 = $candidateInstallerDigest
+    CandidateVersion = $candidateVersion
+    PortableZip = $candidatePortableZip
+    PortableSha256 = $candidatePortableDigest
+    WorkingInstallerPath = $workingInstaller
+    WorkingInstallerSha256 = $workingInstallerDigest
+    WorkingUninstallerDatSha256 = $qualifiedWorkingUninstallDatDigest
+    Munarium = 'D:\code\github\munarium'
+    ReserveGiB = $reservedGiB
+    FreeFloorGiB = $floorGiB
+}
+./scripts/integrated-suite/Invoke-KeepDataSuite.ps1 @inputs
+```
+
+1. The runner records the working installation, captures the munarium catalog and search state, stops the service, and makes a byte-verified copy of the stopped index and state below a unique LocalAppData run root.
+2. It runs the working uninstaller silently with default keep. It checks that the program, login registration and PATH entry are gone and that the stopped index data still matches the copy.
+3. It runs the selected cases serially. Each seeds its own disposable install root or portable folder and indexes two invented source files below `temp/integrated-suite/`. For GUI uninstall choose **Keep my indexes and settings (recommended)**. For GUI setup keep the supplied locations and continue without reset consent. The runner applies both purge flags only to disposable fixture data.
+4. It reinstalls the exact working artifact in the original locations. It reads the adopted index immediately and compares the catalog revision, publication, file count, generation, vectors, saved settings and the ordered results of two lexical queries. It also verifies the working binary hashes, PATH and login registration.
+
+Use `-Case` for an individual journey, for example `-Section 15 -Case 15.3`. Selecting 9.2 or 9.4 includes the preceding uninstall. Selecting 15.4 or 15.10 runs both variants. Live selections still require `-DisplaceWorkingInstall` and restore the working build.
+
+`summary.json` and the case snapshots are under `temp/integrated-suite/keep-data-<id>/`. When the service is absent, the receipt gives the offline data census or purge observation and marks the live counters and search unavailable. Save screenshots from the GUI rows in that run directory. The successful run reclaims its disposable LocalAppData copies after the owning operations settle. Retain native recovery receipts and the test evidence.
+
+A case failure stops new cases. The runner attempts restoration once the slot is clear, including a keep-only removal of a verified settled fixture if needed. If setup or removal is unresolved, follow the logged original native recovery operation first. Keep the working data at its original roots and retain the backup named in `working-copy.json`. After the slot settles, use the exact working installer and original roots from `working-installation.json`. The `working-restore` command receipt gives the attempted arguments when available. Confirm the recovered working index against `working-before.json` before disposing of the copy.
 
 ## In-place upgrade
 

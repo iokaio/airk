@@ -38,6 +38,10 @@ if ([bool]$PreviousVsix -ne [bool]$PreviousVsixSha256) {
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
 $identity = Assert-AirkHumanExecution $ExpectedSid
+$testElectron = Join-Path $PSScriptRoot 'node_modules/@vscode/test-electron/package.json'
+if (!(Test-Path -LiteralPath $testElectron -PathType Leaf)) {
+    throw 'Missing scripts/integrated-suite/node_modules/@vscode/test-electron. Run npm ci --ignore-scripts in scripts/integrated-suite before running this suite.'
+}
 function Resolve-Input([string]$File) { (Resolve-Path -LiteralPath $File).Path }
 function Add-OwnedDirectory([string]$Directory) {
     Assert-AirkOutputPathObservation $Directory $root $identity | Out-Null

@@ -3494,3 +3494,11 @@ dispatch-local fixture files total 270 bytes.
 
 Copilot recheck and disposable VSIX verification remain pending. The
 installed service and VS Code profile were outside this run.
+
+### 6 December 2026 — Decision 77 installed-suite tooling
+
+`prep/keep-data-suite` starts at `4c98340058f3cf2d6c7aae9deae117129bf31012`. The [runbook](../../scripts/integrated-suite/README.md#keep-data-removal-reinstall-and-copy-only-setup) covers section 9 and the 14 disposable fixture journeys across sections 9 and 15. The Windows shell, default owner and interactive Explorer matched `TYAI\tdotn` and SID `S-1-5-21-3678370870-3858642417-826968105-1002`. No AIRK MCP tool was available in the worker session. Source inspection used the checkout.
+
+The focused command `pwsh -NoProfile -File scripts/integrated-suite/Test-KeepDataSuite.ps1` passed 27 checks in 362 ms excluding shell startup. The full `Invoke-KeepDataSuite.ps1 -Section 9,15 -DisplaceWorkingInstall -WhatIf` enumerated all 14 journeys in 9 ms in the verified shell. Python AST parsing, repository checks and `git diff --check` passed. C: had 292,799,057,920 bytes free during validation. The worker ran source checks and dry runs only. No installer, uninstaller, build or paid request ran, and the installed AIRK was not accessed.
+
+Installed qualification remains open. The next action is to review and integrate the tooling with the decision 77 product branch, then use the runbook with the reviewed candidate artifacts, a working build already qualified for default keep, its original signed reinstall artifact and the registered uninstall DAT digest. Record the operator's actual free-space reservation and native receipts before claiming sections 9 or 15.

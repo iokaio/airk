@@ -22,9 +22,10 @@ param(
     [switch]$ReadOnly,
     [switch]$AcknowledgeInstallReset,
     [switch]$Interactive,
-    [switch]$AllowDestructive,
     [switch]$WhatIf
 )
+
+if (9 -in $Section) { throw 'Decision 77 moved section 9 to Invoke-KeepDataSuite.ps1. Use that runner with -Section 9 -DisplaceWorkingInstall.' }
 
 class SuiteDependencyException : Exception {
     SuiteDependencyException([string]$Message) : base($Message) {}
@@ -1273,133 +1274,6 @@ function Check-LoginStartup {
     }
 }
 
-function Source-Census([string]$Id) {
-    $list = Run-Native "$Id-paths" 'git' @('--no-optional-locks','ls-files','--cached','--others','--exclude-standard','-z') $repo
-    Need-Pass $list
-    Observe $Id 'Hash every tracked and nonignored source path reported by git ls-files' {
-        $files = [ordered]@{}
-        $names = @($list.stdout -split [char]0 | Where-Object { $_ } | Sort-Object -Unique -CaseSensitive)
-        Require ($names.Count -gt 0) 'The source census is empty.'
-        foreach ($name in $names) {
-            $file = Get-AirkCheckedPath (Join-Path $repo $name) $repo
-            $files[$name] = if ([IO.File]::Exists($file)) { (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash } else { $null }
-        }
-        $json = ConvertTo-Json $files -Depth 2 -Compress
-        @{
-            paths = $files.Count
-            sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($utf8.GetBytes($json)))
-        }
-    }
-}
-
-function Uninstall-Tests {
-    $verify = Air '9-installed' @('version') $empty {
-        param($d) Require ($d.version -eq $version -and $d.installation.pair -eq 'exact') 'Uninstall checks require the verified 1.8.217 pair.'
-    }
-    Need-Pass $verify
-    $locations = Air '9-inventory' @('service','inventory') $empty { param($d) Check-Inventory $d }
-    Need-Pass $locations
-    $before = Air '9-before-indexes' @('library','list','--all')
-    Need-Pass $before
-    $beforeRecords = Air '9-before-records' @('records','list','--index','munarium')
-    Need-Pass $beforeRecords
-    $uninstaller = '<signed registered AIRK uninstaller.exe>'
-    if (!$WhatIf) {
-        $app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{1A421FBD-1C33-47AD-9770-AE490F2737CF}_is1'
-        $program = ($locations.data.inventory.locations | Where-Object kind -eq 'program').path
-        $registered = Get-ItemPropertyValue -LiteralPath $app -Name UninstallString
-        Require ($registered -match '^"([^"]+\\unins[0-9]+\.exe)"$') 'Unexpected uninstall registry command.'
-        $uninstaller = Get-AirkCheckedPath $Matches[1] $program
-        Assert-AirkOutputPathObservation -Path $uninstaller -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
-        $signature = Get-AuthenticodeSignature -LiteralPath $uninstaller
-        Require ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match '(?:^|,\s*)(?:CN|O)=Ioka LLC(?:,|$)') 'The registered uninstaller signature is unverified.'
-    }
-    Skip-Step '9.1-keep' 'by design: installer-managed removal purges with consent; keep-data applies to portable installs'
-    $cliRefusal = Run-Native '9.1-cli-consent' $cli @('service','uninstall','--output','json') $empty {
-        param($s)
-        Assert-Exit $s 2
-        Require ($s.stderr -match 'requires --yes.*confirm removal') 'The CLI did not refuse removal without --yes.'
-    }
-    Need-Pass $cliRefusal
-    $silentFlags = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART')
-    $refusalLog = Join-Path $receipt '9.1-uninstall-refused.log'
-    if (!$WhatIf) { Assert-AirkOutputPathObservation -Path $refusalLog -Root $checkout -Identity $identity | Out-Null }
-    $refused = Run-Native '9.1-inno-consent' $uninstaller ($silentFlags + "/LOG=$refusalLog") $empty {
-        param($s)
-        Assert-AirkCreatedOutput -Path $refusalLog -Root $checkout -ExpectedSid $sid | Out-Null
-        Require ($s.exit_code -ne 0 -and [IO.File]::ReadAllText($refusalLog).Contains('Pass /ACKNOWLEDGE-RESET=1')) 'Missing the silent uninstall consent refusal.'
-    } 1800
-    Need-Pass $refused
-    $same = Air '9.1-same-install' @('version') $empty {
-        param($d) Require ($d.installation.install_id -eq $verify.data.installation.install_id) 'The unconsented uninstall changed the installation.'
-    }
-    Need-Pass $same
-    $sameIndexes = Air '9.1-same-indexes' @('library','list','--all') $empty {
-        param($d)
-        Require ($d.pages[0].page.namespace -eq $before.data.pages[0].page.namespace -and $d.pages[0].page.revision -eq $before.data.pages[0].page.revision) 'The unconsented uninstall changed the catalog.'
-    }
-    Need-Pass $sameIndexes
-    $sameRecords = Air '9.1-same-records' @('records','list','--index','munarium') $empty {
-        param($d)
-        $observed = ConvertTo-Json -InputObject $d.result -Depth 100 -Compress
-        $original = ConvertTo-Json -InputObject $beforeRecords.data.result -Depth 100 -Compress
-        Require ($d.Contains('result') -and $observed -ceq $original) 'The unconsented uninstall changed the record list.'
-    }
-    Need-Pass $sameRecords
-    Skip-Step '9.2' 'The keep-data predecessor is inapplicable for an Inno installation. Check fresh reinstall in 9.4.'
-    if (!$AllowDestructive) {
-        Skip-Step '9.3' 'Pass -AllowDestructive to consent to removal of AIRK-owned data, state, cache and logs.'
-        Skip-Step '9.4' 'Depends on the consented purge.'
-        if (!$WhatIf) { return }
-    }
-    $installerCheck = Check-Installer '9-installer'
-    Need-Pass $installerCheck
-    if (!$WhatIf) { Require (!!$approvedInstaller) 'Provide the 1.8.217 signed installer and digest before purge.' }
-    $sourceBefore = Source-Census '9.3-source-before'
-    Need-Pass $sourceBefore
-    $purgeLog = Join-Path $receipt '9.3-uninstall.log'
-    if (!$WhatIf) {
-        Assert-AirkOutputPathObservation -Path $purgeLog -Root $checkout -Identity $identity | Out-Null
-        foreach ($location in $locations.data.inventory.locations) {
-            Require (!(Contains-Path $location.path $repo) -and !(Contains-Path $repo $location.path) -and
-                !(Contains-Path $location.path $receipt) -and !(Contains-Path $location.path $scratch)) 'The proposed purge overlaps protected source or suite output.'
-            Assert-AirkOutputPathObservation -Path $location.path -Root $env:LOCALAPPDATA -Identity $identity | Out-Null
-        }
-    }
-    $purgeArgs = $silentFlags + @('/ACKNOWLEDGE-RESET=1', "/LOG=$purgeLog")
-    if ($Interactive) { $purgeArgs = @("/LOG=$purgeLog") }
-    $removed = Run-Native '9.3-purge' $uninstaller $purgeArgs $empty {
-        param($s)
-        Assert-AirkCreatedOutput -Path $purgeLog -Root $checkout -ExpectedSid $sid | Out-Null
-        Assert-Exit $s
-    } 1800
-    $sourceAfter = Source-Census '9.3-source-after'
-    Need-Pass $sourceAfter
-    $effects = Observe '9.3-effects' 'Verify owned data/state/cache/logs, program binary, installation pointer and registry removal; compare the source census' {
-        Require ($sourceBefore.data.sha256 -eq $sourceAfter.data.sha256 -and $sourceBefore.data.paths -eq $sourceAfter.data.paths) 'The indexed source census changed.'
-        foreach ($location in $locations.data.inventory.locations | Where-Object kind -ne 'program') {
-            Require (!(Test-Path -LiteralPath $location.path)) "Uninstall retained $($location.kind): $($location.path)"
-        }
-        Require (!(Test-Path -LiteralPath $expectedCli) -and !(Test-Path -LiteralPath $app)) 'The program or uninstall registration remains.'
-        $pointer = Join-Path $env:LOCALAPPDATA 'AIRK/install-pointer/current.json'
-        Require (!(Test-Path -LiteralPath $pointer)) 'The installation pointer remains.'
-        @{ source_sha256 = $sourceAfter.data.sha256; checked_locations = $locations.data.inventory.locations }
-    }
-    Need-Pass $removed
-    Need-Pass $effects
-    if (!$WhatIf) { Refresh-UserPath }
-    Need-Pass (Run-Native '9.3-path' 'where.exe' @('airk') $empty { param($s) Assert-Exit $s 1 })
-    Install-Candidate '9.4'
-    Need-Pass (Air '9.4-health' @('service','health') $empty { param($d) Check-Health $d })
-    Need-Pass (Air '9.4-empty' @('library','list','--all') $empty {
-        param($d) Require ($d.status -eq 'catalog_list' -and $d.pages.Count -eq 1 -and @($d.pages[0].page.items).Count -eq 0 -and $d.pages[0].page.namespace -ne $before.data.pages[0].page.namespace) 'Reinstall did not publish an empty, fresh catalog.'
-    })
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $setup = Set-Up-Index '9.4-index' 'munarium' $repo -Review
-    Wait-Index '9.4-index' $repo $clock $setup.data.receipt.index_id
-}
-
-
 function In-Place-Upgrade {
     $before = Air '10-before-version' @('version') $empty {
         param($d)
@@ -1505,7 +1379,7 @@ Require (!($BeforeInstall -or $VerifyInstalledOnly) -or ($Section.Count -eq 1 -a
 Require (!($BeforeInstall -and $VerifyInstalledOnly)) 'Select one of -BeforeInstall and -VerifyInstalledOnly.'
 Require (!$ReadOnly -or ($Section.Count -eq 1 -and $Section[0] -eq 4)) '-ReadOnly requires -Section 4.'
 if (10 -in $Section) {
-    Require ($Section.Count -eq 1 -and !$Interactive -and !$AcknowledgeInstallReset -and !$AllowDestructive) 'Run section 10 by itself in silent keep-data mode.'
+    Require ($Section.Count -eq 1 -and !$Interactive -and !$AcknowledgeInstallReset) 'Run section 10 by itself in silent keep-data mode.'
     if (!$WhatIf) {
         Require ($UpgradeFixtureRoot -and $UpgradeVersion -and [version]$UpgradeVersion -gt [version]$version -and
             $InstallerPath -and $InstallerSha256) 'Provide a disposable -UpgradeFixtureRoot, -UpgradeVersion newer than 1.8.217, and the reviewed installer and digest.'
@@ -1521,7 +1395,7 @@ if ($WhatIf) {
 } else {
     . (Join-Path $checkout 'scripts/dev/assert-human-execution.ps1')
     $identity = Assert-AirkHumanExecution $sid
-    if ($Section | Where-Object { $_ -in 3, 4, 8, 9 -and [string]$_ -notin $Skip }) {
+    if ($Section | Where-Object { $_ -in 3, 4, 8 -and [string]$_ -notin $Skip }) {
         Require ([IO.Directory]::Exists($repo)) "Source repository does not exist: $repo"
         Get-AirkCheckedPath $repo $repo | Out-Null
     }
@@ -1582,7 +1456,6 @@ try {
     if (3 -in $laterSections) { Invoke-SuiteGroup '3' { Index-Munarium } }
     if (4 -in $laterSections) { Invoke-SuiteGroup '4' { Read-Munarium } }
     if (8 -in $laterSections) { Invoke-SuiteGroup '8' { Service-Lifecycle } }
-    if (9 -in $laterSections) { Invoke-SuiteGroup '9' { Uninstall-Tests } }
     if (10 -in $laterSections) { Invoke-SuiteGroup '10' { In-Place-Upgrade } }
 } catch {
     if ($WhatIf) { throw }

@@ -170,16 +170,14 @@ Run these in an isolated profile created with `--user-data-dir` and `--extension
 
 ## 9. Uninstall and reinstall
 
-Run removal after the non-removal checks for this installation. Capture the index and record state before removal. Inno
-installs require consent to purge. The keep-data choice applies to portable
-installs.
+Run removal after the non-removal checks. Use the [keep-data runner](../../scripts/integrated-suite/README.md#keep-data-removal-reinstall-and-copy-only-setup) with a disposable indexed fixture for each journey.
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 9.1 | Run `airk service uninstall` without `--yes`, then run the registered signed Inno uninstaller with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` and a private `/LOG` path. Omit `/ACKNOWLEDGE-RESET=1`. | The CLI prompts or refuses. Silent Inno refuses and records the required acknowledgement. The installation, catalog and records remain available. Mark the keep-data choice SKIPPED: by design: installer-managed removal purges with consent; keep-data applies to portable installs. |
-| 9.2 | Reinstall after keep-data removal. | SKIPPED for installer-managed AIRK because the predecessor step is inapplicable. Check the fresh reinstall in 9.4. |
-| 9.3 | With the destructive switch, add `/ACKNOWLEDGE-RESET=1` to the silent Inno command or confirm purge in the GUI. Capture the data, state, cache and log locations and a source census before removal. | AIRK's own data, state, cache, logs, program, installation pointer and registration are removed. The same source paths and hashes remain, and AIRK is absent from a refreshed PATH. |
-| 9.4 | Install the same signed 1.8.217 artifact for continued use and index munarium again. | A clean installation with an empty successor catalog before indexing, verified service health and a ready index. |
+| 9.1 | Run `airk service uninstall` without `--yes`, then run the registered signed Inno uninstaller with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` and a private `/LOG` path. Supply neither purge flag. | The CLI refuses and leaves the installed index available. Silent Inno keeps index data and settings while removing the program, login registration and PATH entry. |
+| 9.2 | Reinstall after the keep-data removal. | The kept catalog, publication, file count, generation, vectors, settings and ordered search results match the baseline on the first read. |
+| 9.3 | Run silent Inno with both `/PURGE=1` and `/ACKNOWLEDGE-RESET=1`. Capture all five locations and a source census. | AIRK's own data, operational state, cache, logs, program, installation pointer and registration are removed. Native setup receipts remain available for custody. The same source paths and hashes remain and the owned PATH entry is gone. |
+| 9.4 | Install the same signed candidate and explicitly index the fixture. | Service health is verified. The successor has an empty catalog in a fresh namespace before indexing, then produces a ready, searchable publication. |
 
 ## 10. In-place upgrade
 
@@ -240,7 +238,7 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 
 ## 15. Keep-data uninstall and copy-only setup (decision 77)
 
-User decision, 6 December 2026. Installer-managed uninstall can keep index data. Both installer and copy-only (portable) setups adopt kept current-format data. Run these cases on a disposable location with its own fixture index, plus a copy of an index taken from munarium. The workstation's working installation and its munarium index stay untouched. Each case records the catalog revision, the file count, generation and vectors, and the search results before and after.
+User decision, 6 December 2026. Installer-managed uninstall can keep index data. Both installer and copy-only (portable) setups adopt kept current-format data. Run these cases in disposable install roots with invented source files. The [keep-data runner](../../scripts/integrated-suite/README.md#keep-data-removal-reinstall-and-copy-only-setup) uses the per-user slot with `-DisplaceWorkingInstall`. It copies the stopped working index and state for recovery, keeps the originals at their locations during fixture runs, then reinstalls the working build and verifies native adoption of munarium. Each case records the catalog revision, file count, generation, vectors and search results before and after. When removal leaves the service offline, record preserved data or verified absence and mark live reads unavailable.
 
 | # | Starting state | Steps | Pass condition |
 | --- | --- | --- | --- |
@@ -254,8 +252,6 @@ User decision, 6 December 2026. Installer-managed uninstall can keep index data.
 | 15.8 | Data kept by a portable keep-data uninstall | Installer setup. | The kept index is adopted with identical results. |
 | 15.9 | A live installer installation is present | Copy-only setup in another folder. | A clear refusal asking you to uninstall first. Nothing changes. |
 | 15.10 | Kept data in a format this build cannot read (fixture) | Installer setup and copy-only setup. | A clear refusal naming the format. Nothing is deleted or reset without reset consent. |
-
-Section 9 changes to match: the installer keep-data uninstall and reinstall cases now apply, and silent uninstall's default is keep.
 
 ## 16. Reporting
 
