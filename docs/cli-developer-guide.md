@@ -126,13 +126,13 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk model-catalog](#airk-model-catalog)
 - [airk outline](#airk-outline)
 - [airk parse](#airk-parse)
-- [airk pause](#airk-pause)
+- [airk index pause](#airk-index-pause)
 - [airk progress](#airk-progress)
 - [airk projects](#airk-projects)
 - [airk read](#airk-read)
 - [airk refs](#airk-refs)
 - [airk relationships](#airk-relationships)
-- [airk resume](#airk-resume)
+- [airk index resume](#airk-index-resume)
 - [airk scope](#airk-scope)
 - [airk scope default](#airk-scope-default)
 - [airk scope defaults](#airk-scope-defaults)
@@ -161,7 +161,7 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk session](#airk-session)
 - [airk settings](#airk-settings)
 - [airk setup-model](#airk-setup-model)
-- [airk status](#airk-status)
+- [airk index status](#airk-index-status)
 - [airk symbol](#airk-symbol)
 - [airk tools](#airk-tools)
 - [airk tools call](#airk-tools-call)
@@ -177,7 +177,7 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airk usage policy](#airk-usage-policy)
 - [airk usage report](#airk-usage-report)
 - [airk version](#airk-version)
-- [airk watch](#airk-watch)
+- [airk index watch](#airk-index-watch)
 - [The `airksvc` executable](#the-airksvc-executable)
 
 ## airk
@@ -559,14 +559,14 @@ Usage: airk parse [OPTIONS] [TEXT]
 
 **Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airk-parse).
 
-## airk pause
+## airk index pause
 
 **Purpose:** Pause automatic and queued work for the project; existing evidence stays queryable
 
 **Behavior and developer use:** Pauses project work while published evidence remains readable. It does not stop the shared service or other registered projects.
 
 ```text
-Usage: airk pause [OPTIONS]
+Usage: airk index pause [OPTIONS]
 ```
 
 **Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-pause).
@@ -631,14 +631,14 @@ Usage: airk relationships [OPTIONS] <SYMBOL>
 
 **Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airk-relationships).
 
-## airk resume
+## airk index resume
 
-**Purpose:** Resume work paused with `pause`
+**Purpose:** Resume work paused with `index pause`
 
 **Behavior and developer use:** Explicitly resumes the selected project, preserving shared-service and other-project isolation.
 
 ```text
-Usage: airk resume [OPTIONS]
+Usage: airk index resume [OPTIONS]
 ```
 
 **Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-resume).
@@ -981,7 +981,7 @@ Usage: airk setup-model [OPTIONS]
 
 **Implementation:** [journal.rs](../crates/airkctl/src/journal.rs). Full options: [parser reference](cli-reference.md#airk-setup-model).
 
-## airk status
+## airk index status
 
 A completed status query that overlaps ordinary scalar-cache invalidation returns its original snapshot successfully with `status_observation.superseded: true`, `reason: scalar_invalidation` and an explanatory message. Original publication and observation age are retained. The superseded snapshot does not repopulate the current cache or acknowledge an obsolete status receipt; the query is not replayed. Project/namespace changes, authenticated worker replacement, expired source authorization and shutdown retain their existing rejection behavior. Cached reuse has its five-second limit; configured evidence capacity has one additional reserved status slot.
 
@@ -990,7 +990,7 @@ A completed status query that overlaps ordinary scalar-cache invalidation return
 **Behavior and developer use:** Reads project publication/coverage and job observations. It differs from lightweight MCP status, whose scope excludes detailed job and process probes.
 
 ```text
-Usage: airk status [OPTIONS]
+Usage: airk index status [OPTIONS]
 ```
 
 **Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airk-index-status).
@@ -1175,14 +1175,14 @@ Usage: airk version [OPTIONS]
 
 **Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). **Tests:** [cli/tests.rs](../crates/airkctl/src/cli/tests.rs). Full options: [parser reference](cli-reference.md#airk-version).
 
-## airk watch
+## airk index watch
 
 **Purpose:** Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status.
 
 **Behavior and developer use:** `on`/`off` change native source watching for this project. On keeps watching independently of editor lifetime; it does not register OS login startup. `status` prints the service's `Watch` observation unchanged.
 
 ```text
-Usage: airk watch [OPTIONS] <MODE>
+Usage: airk index watch [OPTIONS] <MODE>
 ```
 
 **Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-watch).
