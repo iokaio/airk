@@ -134,23 +134,30 @@ class ServiceInstallerSource(unittest.TestCase):
 
     def test_leftovers_use_a_scrollable_summary_and_reachable_ok(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        start = text.index("procedure ShowSetupLeftovers")
+        start = text.index("function ShowSetupNotice")
         dialog = text[start:text.index("\nend;", start)]
-        self.assertIn(r"Summary := ReadText(Folder + '\leftovers-summary.txt');", dialog)
-        self.assertIn("CreateCustomForm(480, 300, True, True)", dialog)
         self.assertIn("Form.BorderStyle := bsSizeable;", dialog)
+        self.assertIn("Form.CenterOnShow := False;", dialog)
+        self.assertIn("GetNoticeBounds(Info.Work, Form.Width, Form.Height", dialog)
+        self.assertIn("Form.SetBounds(Left, Top, Width, Height);", dialog)
         self.assertIn("Memo.ReadOnly := True;", dialog)
         self.assertIn("Memo.ScrollBars := ssVertical;", dialog)
-        self.assertIn("Memo.Text := Summary;", dialog)
+        self.assertIn("Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);", dialog)
         self.assertIn("OKButton.Anchors := [akRight, akBottom];", dialog)
         self.assertIn("OKButton.ModalResult := mrOk;", dialog)
-        self.assertIn(r"ReportPath := Folder + '\leftovers.txt';", dialog)
+        self.assertIn("ReportButton.Anchors := [akLeft, akBottom];", dialog)
         self.assertIn("ReportButton.OnClick := @OpenLeftoverReport;", dialog)
         self.assertNotIn("MsgBox(", dialog)
+        start = text.index("procedure ShowSetupLeftovers")
+        caller = text[start:text.index("\nend;", start)]
+        self.assertIn(r"SummaryPath := Folder + '\leftovers-summary.txt';", caller)
+        self.assertIn(r"ReportPath := Folder + '\leftovers.txt';", caller)
+        self.assertIn("Summary := ReadSetupNotice(SummaryPath);", caller)
+        self.assertIn("The AIRK leftover summary is unavailable.", caller)
         start = text.index("procedure CurStepChanged")
         post_install = text[start:text.index("\nend;", start)]
         self.assertRegex(post_install, r"if not WizardSilent then begin\s+try\s+ShowSetupLeftovers\(SetupOperation\);")
-        self.assertNotIn("leftovers.txt", post_install)
+        self.assertNotIn("MsgBox(FinalizationError", post_install)
 
     def test_unix_wrappers_display_the_native_summary_on_completion(self):
         for path in ("installers/linux/install.sh.in", "installers/macos/Install AIRK.command.in"):
@@ -335,6 +342,77 @@ class WindowsInstallerFixtureIsolation(unittest.TestCase):
         )
         cls.harness = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.harness)
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("AIRK_TEST_ISCC"),
+                         "requires the pinned Windows fixture compiler")
+    def test_notice_geometry_and_text_limits_in_compiled_pascal(self):
+        iscc = Path(os.environ["AIRK_TEST_ISCC"]).resolve(strict=True)
+        self.harness.inno_setup.compiler_identity(iscc)
+        text = SCRIPT.read_text(encoding="utf-8")
+        limits = "\n".join(line for line in text.splitlines() if re.match(r"  SetupNotice\w+Limit =", line))
+        types = text[text.index("  TNoticeRect = record"):text.index("  TNoticeMonitorInfo = record")]
+        helpers = text[text.index("function ReadSetupNotice"):text.index("procedure OpenLeftoverReport")]
+        with tempfile.TemporaryDirectory() as directory, self.harness.private_desktop() as desktop:
+            root = Path(directory)
+            script = root / "notice-probe.iss"
+            report = root / "result.txt"
+            (root / "valid.txt").write_bytes("folder é\n".encode())
+            (root / "oversized.txt").write_bytes(b"x" * 16385)
+            (root / "wide.txt").write_bytes(b"x" * 8193)
+            (root / "wrap.txt").write_bytes(b"\n" * 4097)
+            script.write_text(f"""
+[Setup]
+AppName=AIRK inert notice probe
+AppVersion=1
+CreateAppDir=no
+Uninstallable=no
+CreateUninstallRegKey=no
+PrivilegesRequired=lowest
+OutputDir={root}
+OutputBaseFilename=notice-probe
+[Code]
+const
+{limits}
+type
+{types}
+{helpers}
+function InitializeSetup: Boolean;
+var
+  Work: TNoticeRect;
+  Dpi, Left, Top, Width, Height: Integer;
+begin
+  Result := False;
+  Work.Left := -1920;
+  Work.Top := 48;
+  Work.Right := -80;
+  Work.Bottom := 1040;
+  for Dpi := 4 to 7 do begin
+    GetNoticeBounds(Work, 480 * Dpi div 4 + 32, 300 * Dpi div 4 + 64,
+      Left, Top, Width, Height);
+    if (Left < Work.Left) or (Top < Work.Top) or (Left + Width > Work.Right) or
+      (Top + Height > Work.Bottom) or (Width < 300 * Dpi div 4 + 32) or
+      (Height < 140 * Dpi div 4 + 64) then Exit;
+  end;
+  GetNoticeBounds(Work, 5000, 5000, Left, Top, Width, Height);
+  if (Left <> -1920) or (Top <> 48) or (Width <> 1840) or (Height <> 992) then Exit;
+
+  if ReadSetupNotice('{root}\\valid.txt') <> 'folder é' + #13#10 then Exit;
+  if ReadSetupNotice('{root}\\oversized.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\wide.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\wrap.txt') <> '' then Exit;
+  if ReadSetupNotice('{root}\\missing.txt') <> '' then Exit;
+  SaveStringToFile('{report}', 'passed', False);
+end;
+""", encoding="utf-8-sig")
+            compiled = subprocess.run([iscc, "/Qp", script], capture_output=True, timeout=60)
+            self.assertEqual(compiled.returncode, 0, (compiled.stdout + compiled.stderr).decode(errors="replace"))
+            image = root / "notice-probe.exe"
+            environment = {**os.environ, "TEMP": str(root), "TMP": str(root)}
+            command = self.harness.fixture_command(root, image, [])
+            result = self.harness.run_on_desktop(command, desktop, root, 20, environment)
+            self.assertNotEqual(result.returncode, 0, "probe should stop before setup")
+            self.assertTrue(report.is_file(), "compiled geometry or text check failed")
+            self.assertEqual(report.read_text(encoding="utf-8"), "passed")
 
     def test_fresh_and_recovery_launches_require_silent_flags_and_refuse_ambient_paths(self):
         with tempfile.TemporaryDirectory() as directory:

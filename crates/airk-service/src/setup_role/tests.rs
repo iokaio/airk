@@ -552,7 +552,7 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
         temporary.path(),
         &items,
         &temporary.path().join("receipt.json"),
-    );
+    )?;
     let summary = std::fs::read_to_string(temporary.path().join("leftovers-summary.txt"))?;
     assert_eq!(
         summary,
@@ -577,6 +577,54 @@ fn receipts_share_one_safe_folder_summary_and_keep_all_report_rows() -> anyhow::
         );
         assert_eq!(pair[1], "  restarts_old_service: false");
     }
+    Ok(())
+}
+
+#[test]
+fn unavailable_leftover_outputs_point_to_the_surviving_record() -> anyhow::Result<()> {
+    use super::{Leftover, leftovers};
+
+    let directory = tempfile::tempdir()?;
+    let folder = directory.path();
+    let receipt = folder.join("receipt.json");
+    let report = folder.join("leftovers.txt");
+    let summary = folder.join("leftovers-summary.txt");
+    let rows = [Leftover {
+        item: "startup registration".to_string(),
+        reason: "ownership unproven".to_string(),
+        restarts_old_service: true,
+    }];
+
+    std::fs::create_dir(&report)?;
+    leftovers::publish(folder, &rows, &receipt)?;
+    let fallback = std::fs::read_to_string(&summary)?;
+    assert!(fallback.starts_with("AIRK could not write leftovers.txt.\n"));
+    assert!(fallback.contains(&format!("Full details: {}", receipt.display())));
+
+    std::fs::remove_file(&summary)?;
+    std::fs::remove_dir(&report)?;
+    std::fs::create_dir(&summary)?;
+    let error = leftovers::publish(folder, &rows, &receipt).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("setup_leftover_notice_unavailable:")
+    );
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("Full details: {}", report.display()))
+    );
+    assert!(std::fs::read_to_string(&report)?.contains("startup registration: ownership unproven"));
+
+    std::fs::remove_file(&report)?;
+    std::fs::create_dir(&report)?;
+    let error = leftovers::publish(folder, &rows, &receipt).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("Full details: {}", receipt.display()))
+    );
     Ok(())
 }
 

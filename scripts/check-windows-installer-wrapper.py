@@ -448,7 +448,7 @@ def populated_reinstall(work, program, install_args, original):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(contents)
     cli = program / "bin/airk.exe"
-    service = program / "service/airk.exe"
+    service = program / "service/airksvc.exe"
     installed_images = (cli.read_bytes(), service.read_bytes())
     before_prepare = set((work / "private").rglob("observed-prepare.json"))
     before_plans = set((work / "private").rglob("plan.json"))
@@ -533,9 +533,9 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         (payload / item).mkdir(parents=True, exist_ok=True)
     code = work / "stub.cs"
     code.write_text(STUB.replace("FIXTURE_ROOT", json.dumps(str(work / "private"))).replace("MARK_PLACED", "true" if name=="resume-native-completion" else "false").replace("MUTEX_NAME", "AIRK.InertWrapper."+uuid.uuid4().hex).replace("FINAL_EXIT", str(native_exit)).replace("SEAL_EXIT", "8" if name=="seal-failure" else "0").replace("SCENARIO_ROOT", json.dumps(str(work))), encoding="utf-8")
-    result = run([CSC, "/nologo", "/r:System.Web.Extensions.dll", "/target:exe", "/out:" + str(payload / "service/airk.exe"), code])
+    result = run([CSC, "/nologo", "/r:System.Web.Extensions.dll", "/target:exe", "/out:" + str(payload / "service/airksvc.exe"), code])
     if result.returncode: raise RuntimeError(result.stdout.decode(errors="replace"))
-    (payload / "bin/airk.exe").write_bytes((payload / "service/airk.exe").read_bytes())
+    (payload / "bin/airk.exe").write_bytes((payload / "service/airksvc.exe").read_bytes())
     (payload / "notices/LICENSE").write_text("Inert test fixture", encoding="utf-8")
     (payload / "payload-inventory.json").write_text("{}", encoding="utf-8")
     source = source_bytes.decode("utf-8").replace("\r\n", "\n")
@@ -561,7 +561,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     command = [iscc, "/Qp", "/DAirkVersion=1.8.35", "/DAirkLegacyLayout=1", "/DAirkPayload="+str(payload),
                "/DAirkOutput="+str(work), "/DAirkArtifact=fixture",
                "/DAirkInventorySHA="+digest(payload / "payload-inventory.json"),
-               "/DAirkBinarySHA="+digest(payload / "service/airk.exe"),
+               "/DAirkBinarySHA="+digest(payload / "service/airksvc.exe"),
                "/DAirkCtlBinarySHA="+digest(payload / "bin/airk.exe"), script]
     result = run(command)
     (work / "compile.log").write_bytes(result.stdout + result.stderr)
@@ -577,7 +577,7 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
                "/DATA="+str(work / "data \u00e9"), "/CACHE="+str(work / "cache \u65e5\u672c\u8a9e"), "/LOG="+str(work / "setup.log")]
     if name == "predecessor-removal-required":
         canaries = {
-            program / "service/airk.exe": b"predecessor image",
+            program / "service/airksvc.exe": b"predecessor image",
             work / "data \u00e9/data/indexes/old-index": b"predecessor index",
             work / "source.txt": b"original source",
         }
@@ -679,22 +679,22 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
         if len(uninstallers)!=1: raise AssertionError("ambiguous fixture uninstaller")
         removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/LOG="+str(work / "uninstall.log"))
         if name=="uninstall-resume":
-            if removed.returncode==0 or not (program / "service/airk.exe").exists(): raise AssertionError("failed outer removal was not preserved")
+            if removed.returncode==0 or not (program / "service/airksvc.exe").exists(): raise AssertionError("failed outer removal was not preserved")
             retained_images=list((work / "private").rglob("airk-setup.exe"))
             retained_image=next(path for path in retained_images if path.parent.name not in {original.parent.parent.name})
             operation.with_name("wrapper-removal-allowed").write_text("finish original outer removal")
             before=operation.with_name("phase-events.txt").read_bytes()
-            (program / "service/airk.exe").unlink()
+            (program / "service/airksvc.exe").unlink()
             removed=run_installer(work, uninstallers[0], "/AIRKOPERATION="+str(operation), "/AIRKRECOVERYIMAGE="+str(retained_image), "/LOG="+str(work / "uninstall-resume.log"))
             if operation.with_name("phase-events.txt").read_bytes()!=before: raise AssertionError("successful original native removal was replayed")
-        if removed.returncode!=0 or (program / "service/airk.exe").exists(): raise AssertionError("fixture uninstall did not remove its payload")
+        if removed.returncode!=0 or (program / "service/airksvc.exe").exists(): raise AssertionError("fixture uninstall did not remove its payload")
         if operation.with_name("observed-complete.json").read_bytes()!=raw: raise AssertionError("uninstaller recreated the handed-off operation")
     journey = {}
     if name == "populated-reinstall":
         original, = (work / "private").rglob("observed-complete.json")
         journey = populated_reinstall(work, program, command, original)
     images = list((work / "private").rglob("airk-setup.exe"))
-    if not images or any(digest(image) != digest(payload / "service/airk.exe") for image in images):
+    if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
     if source_path.read_bytes()!=source_bytes: raise AssertionError("wrapper source changed during fixture execution")
     logs = [work / "setup.log"]

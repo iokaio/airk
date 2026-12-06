@@ -97,7 +97,10 @@ class WindowsInstallerContracts(unittest.TestCase):
         script = windows.SERVICE_SCRIPT.read_text()
         self.assertIn("ChangesEnvironment=yes", script)
         setup = script[script.index("procedure CurStepChanged"):script.index("function InitializeUninstall")]
-        self.assertLess(setup.index("SetupFailure(SetupOperation));"), setup.index("AddOwnedUserPath;"))
+        completion = setup.index("(RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then")
+        failure = setup.index("SetupCompletionFailure(SetupOperation));")
+        self.assertLess(completion, failure)
+        self.assertLess(failure, setup.index("AddOwnedUserPath;"))
         uninstall = script[script.index("procedure CurUninstallStepChanged"):]
         self.assertLess(uninstall.index("SetupFailure(Operation));"), uninstall.index("RemoveOwnedUserPath;"))
         self.assertIn("Abort;", uninstall[uninstall.index("except"):])

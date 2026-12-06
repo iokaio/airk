@@ -78,11 +78,24 @@ const
   { The default root for every location: separate from the pre-split
     %LOCALAPPDATA%\AIRK root and created private (RestrictToUser). }
   DefaultRootName = 'AIRK Service';
+  SetupNoticeByteLimit = 16384;
+  SetupNoticeTextLimit = 8192;
+  MONITOR_DEFAULTTONEAREST = 2;
 
 type
   TAirkFileTime = record
     Low: Cardinal;
     High: Cardinal;
+  end;
+
+  TNoticeRect = record
+    Left, Top, Right, Bottom: Integer;
+  end;
+
+  TNoticeMonitorInfo = record
+    Size: Cardinal;
+    Monitor, Work: TNoticeRect;
+    Flags: Cardinal;
   end;
 
 procedure GetSystemTimeAsFileTime(var Time: TAirkFileTime);
@@ -94,6 +107,11 @@ function ReleaseMutex(Handle: THandle): Boolean;
   external 'ReleaseMutex@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+
+function MonitorFromWindow(Window: HWND; Flags: Cardinal): THandle;
+  external 'MonitorFromWindow@user32.dll stdcall';
+function GetMonitorInfoW(Monitor: THandle; var Info: TNoticeMonitorInfo): Boolean;
+  external 'GetMonitorInfoW@user32.dll stdcall';
 
 var
   DataPage: TInputDirWizardPage;
@@ -1090,33 +1108,82 @@ begin
     RaiseException('The retained original uninstall inventory changed.');
 end;
 
+function ReadSetupNotice(const Path: String): String;
+var
+  Stream: TFileStream;
+  Bytes: AnsiString;
+  Count: Integer;
+begin
+  Result := '';
+  try
+    Stream := TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite);
+    try
+      SetLength(Bytes, SetupNoticeByteLimit + 1);
+      Count := Stream.Read(Bytes, SetupNoticeByteLimit + 1);
+      if (Count <= 0) or (Count > SetupNoticeByteLimit) then Exit;
+      SetLength(Bytes, Count);
+      Result := Utf8Decode(Bytes);
+      StringChangeEx(Result, #13#10, #10, True);
+      StringChangeEx(Result, #10, #13#10, True);
+      if Length(Result) > SetupNoticeTextLimit then Result := '';
+    finally
+      Stream.Free;
+    end;
+  except
+    Result := '';
+  end;
+end;
+
+procedure GetNoticeBounds(const Work: TNoticeRect; DesiredWidth, DesiredHeight: Integer;
+  var Left, Top, Width, Height: Integer);
+begin
+  Width := DesiredWidth;
+  Height := DesiredHeight;
+  if Width > Work.Right - Work.Left then Width := Work.Right - Work.Left;
+  if Height > Work.Bottom - Work.Top then Height := Work.Bottom - Work.Top;
+  Left := Work.Left + (Work.Right - Work.Left - Width) div 2;
+  Top := Work.Top + (Work.Bottom - Work.Top - Height) div 2;
+end;
+
 procedure OpenLeftoverReport(Sender: TObject);
 var
   Code: Integer;
 begin
   if not ShellExec('open', TNewButton(Sender).Hint, '', '', SW_SHOWNORMAL, ewNoWait, Code) then
-    MsgBox('Windows could not open the AIRK setup report. ' + SysErrorMessage(Code),
+    MsgBox('Windows could not open leftovers.txt beside the retained setup request.',
       mbInformation, MB_OK);
 end;
 
-procedure ShowSetupLeftovers(const Operation: String);
+function ShowSetupNotice(const Caption, Notice, ReportPath: String): Boolean;
 var
-  Folder, Summary, ReportPath: String;
+  Info: TNoticeMonitorInfo;
+  Left, Top, Width, Height, MinWidth, MinHeight: Integer;
   Form: TSetupForm;
   Memo: TNewMemo;
   OKButton, ReportButton: TNewButton;
 begin
-  Folder := ExtractFileDir(Operation);
-  Summary := ReadText(Folder + '\leftovers-summary.txt');
-  if Summary = '' then Exit;
-  ReportPath := Folder + '\leftovers.txt';
+  Result := False;
+  { MONITORINFO is 40 bytes on both Windows architectures. }
+  Info.Size := 40;
+  if not GetMonitorInfoW(MonitorFromWindow(WizardForm.Handle, MONITOR_DEFAULTTONEAREST), Info) then Exit;
 
+  { ISCC 6.7.1 takes the initial client size, then initializes font scaling. }
   Form := CreateCustomForm(480, 300, True, True);
   try
-    Form.Caption := 'AIRK setup leftovers';
+    Form.Caption := Caption;
     Form.BorderStyle := bsSizeable;
-    Form.Constraints.MinWidth := ScaleX(300);
-    Form.Constraints.MinHeight := ScaleY(180);
+    Form.BorderIcons := [biSystemMenu];
+    Form.Position := poDesigned;
+    Form.CenterOnShow := False;
+    GetNoticeBounds(Info.Work, Form.Width, Form.Height, Left, Top, Width, Height);
+    MinWidth := Form.Width - Form.ClientWidth + ScaleX(300);
+    MinHeight := Form.Height - Form.ClientHeight + ScaleY(140);
+    if (Width < MinWidth) or (Height < MinHeight) then Exit;
+    Form.Constraints.MinWidth := MinWidth;
+    Form.Constraints.MinHeight := MinHeight;
+    Form.Constraints.MaxWidth := Info.Work.Right - Info.Work.Left;
+    Form.Constraints.MaxHeight := Info.Work.Bottom - Info.Work.Top;
+    Form.SetBounds(Left, Top, Width, Height);
 
     Memo := TNewMemo.Create(Form);
     Memo.Parent := Form;
@@ -1126,8 +1193,7 @@ begin
     Memo.ReadOnly := True;
     Memo.ScrollBars := ssVertical;
     Memo.WordWrap := True;
-    StringChangeEx(Summary, #10, #13#10, True);
-    Memo.Text := Summary;
+    Memo.Text := Copy(Notice, 1, SetupNoticeTextLimit);
 
     OKButton := TNewButton.Create(Form);
     OKButton.Parent := Form;
@@ -1139,21 +1205,49 @@ begin
     OKButton.Cancel := True;
     OKButton.ModalResult := mrOk;
 
-    if FileExists(ReportPath) then begin
+    if Caption = 'AIRK setup leftovers' then begin
       ReportButton := TNewButton.Create(Form);
       ReportButton.Parent := Form;
       ReportButton.Caption := 'Open full report';
       ReportButton.SetBounds(ScaleX(12), OKButton.Top, ScaleX(136), ScaleY(24));
       ReportButton.Anchors := [akLeft, akBottom];
+      ReportButton.Enabled := ReportPath <> '';
       ReportButton.Hint := ReportPath;
       ReportButton.OnClick := @OpenLeftoverReport;
     end;
 
     Form.ActiveControl := Memo;
     Form.ShowModal;
+    Result := True;
   finally
     Form.Free;
   end;
+end;
+
+procedure ShowSetupLeftovers(const Operation: String);
+var
+  Folder, Summary, SummaryPath, ReportPath: String;
+begin
+  Folder := ExtractFileDir(Operation);
+  SummaryPath := Folder + '\leftovers-summary.txt';
+  ReportPath := Folder + '\leftovers.txt';
+  if not FileExists(ReportPath) then ReportPath := '';
+  Summary := ReadSetupNotice(SummaryPath);
+  if Summary = '' then begin
+    if (ReportPath = '') and (not FileExists(SummaryPath)) then Exit;
+    Summary := 'The AIRK leftover summary is unavailable. See leftovers.txt beside the retained setup request if the report is available.';
+  end;
+  if Pos('AIRK could not write leftovers.txt.', Summary) = 1 then ReportPath := '';
+  if not ShowSetupNotice('AIRK setup leftovers', Summary, ReportPath) then
+    MsgBox('The AIRK leftover summary could not be displayed. See leftovers.txt beside the retained setup request if the report is available.',
+      mbInformation, MB_OK);
+end;
+
+function SetupCompletionFailure(const Operation: String): String;
+begin
+  Result := Trim(ReadSetupNotice(ExtractFileDir(Operation) + '\error.txt'));
+  if Result = '' then
+    Result := 'Setup details are unavailable. See leftovers.txt beside the retained setup request if the report is available.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1166,7 +1260,7 @@ begin
       if ((RecoveryOperation = '') or RecoveryCompletion) and
         (RunSetup(PreflightImage(SetupOperation), SetupOperation, '') <> 0) then
         RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
-          SetupFailure(SetupOperation));
+          SetupCompletionFailure(SetupOperation));
       AddOwnedUserPath;
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
       if RunSetup(PreflightImage(SetupOperation),
@@ -1181,6 +1275,8 @@ begin
           ShowSetupLeftovers(SetupOperation);
         except
           Log('AIRK could not show its setup leftovers: ' + GetExceptionMessage);
+          MsgBox('The AIRK leftover summary could not be displayed. See leftovers.txt beside the retained setup request if the report is available.',
+            mbInformation, MB_OK);
         end;
       end;
     except
@@ -1191,7 +1287,16 @@ begin
       SaveStringToFile(SetupPrivateFolder + '\wrapper-outcome.txt',
         Utf8Encode('failed' + #10 + FinalizationError + #10), False);
       Log(FinalizationError);
-      if not WizardSilent then MsgBox(FinalizationError, mbError, MB_OK);
+      if not WizardSilent then begin
+        try
+          if not ShowSetupNotice('AIRK setup needs attention', FinalizationError, '') then
+            MsgBox('AIRK setup did not finish. See the setup log for details and the retained request.',
+              mbError, MB_OK);
+        except
+          MsgBox('AIRK setup did not finish. See the setup log for details and the retained request.',
+            mbError, MB_OK);
+        end;
+      end;
     end;
   end;
 end;

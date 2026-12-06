@@ -265,12 +265,19 @@ at the same path is never adopted as the original root.
   On successful close, native setup writes the complete receipt rows to the
   owner-private `leftovers.txt` beside the operation and the human notice to
   `leftovers-summary.txt`. If the text report cannot be written, the notice
-  points to the setup receipt. The notice lists possible restart risks,
+  identifies that failure and points to the setup receipt. If summary
+  publication fails, the native transaction stays settled and the setup role
+  returns `setup_leftover_notice_unavailable` with the surviving report
+  location. The notice lists possible restart risks,
   programs and registrations first, with at most five entries, then recovery
   actions and counts of preserved files by folder. It discloses the summary
   and names the full report. Preflight uses the same summary and points to
   `plan.json`. The Windows installer shows the completion summary in a
-  resizable, scrollable dialog. The macOS and Linux wrappers and portable setup
+  resizable, scrollable dialog bounded to the wizard's monitor work area.
+  Windows reads at most 16,385 bytes and accepts at most 8,192 UTF-16 code
+  units of display text. It shows a short fallback when the summary is
+  unavailable and a report or publication failure is known. The macOS and
+  Linux wrappers and portable setup
   display the native summary on the terminal. Structured setup output retains
   all receipt rows, including the original reasons and restart flags.
 - `drain`: for the operation's and the existing record's control roots, a

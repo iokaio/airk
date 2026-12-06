@@ -504,6 +504,19 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         // Kept through placement (`awaiting_placement`); withdrawn once the
         // operation is closed. A failed removal expires on its own.
         let _ = files::remove_replacement_notice();
+        // Report publication follows settlement so a diagnostic failure cannot
+        // rewrite the completed native transaction as a failed one.
+        if setup.receipt.failure.is_none() {
+            let folder = setup
+                .operation_path
+                .parent()
+                .context("operation parent missing")?;
+            leftovers::publish(
+                folder,
+                &setup.receipt.leftovers,
+                Path::new(&files_receipt_path(&state, setup.operation.operation_id)),
+            )?;
+        }
     }
     let status = if setup.receipt.closed {
         "complete"
@@ -2114,16 +2127,7 @@ impl Setup {
             .as_mut()
             .context("setup owner missing")?
             .settle(&self.receipt)?;
-        if let Some(folder) = self.operation_path.parent() {
-            leftovers::publish(
-                folder,
-                &self.receipt.leftovers,
-                Path::new(&files_receipt_path(
-                    &self.state(),
-                    self.operation.operation_id,
-                )),
-            );
-        }
+
         // Consume the ordinary admission filename. Retain the exact backup and
         // raw inventory for outer cleanup reconciliation under the same key.
         if self.operation_path.file_name() != Some(std::ffi::OsStr::new("operation-request.json")) {

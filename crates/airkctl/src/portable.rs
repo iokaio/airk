@@ -537,6 +537,12 @@ pub(crate) fn setup(
                 .flatten()
                 .and_then(|bytes| String::from_utf8(bytes).ok())
         });
+        let notice = notice.or_else(|| {
+            observation.receipt["leftovers"].as_array().filter(|rows| !rows.is_empty())?;
+            Some(
+                "The AIRK leftover summary is unavailable. Run airk service setup-receipt --output json for the full details.\n".into(),
+            )
+        });
         (observation, notice)
     }).map_err(|error|{
         let mut line=ErrorLine::new(if effects_possible{ExitClass::OutcomeUnknown}else{ExitClass::Refused},

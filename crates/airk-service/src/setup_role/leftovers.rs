@@ -2,10 +2,12 @@
 //! Human-facing setup disclosures. The receipt and setup JSON keep their full rows.
 
 use super::{Leftover, files};
+use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 const FULL_REPORT: &str = "leftovers.txt";
 const SUMMARY: &str = "leftovers-summary.txt";
+const REPORT_UNAVAILABLE: &str = "AIRK could not write leftovers.txt.";
 const PROGRAM_LIMIT: usize = 5;
 const RECOVERY_LIMIT: usize = 2;
 const FOLDER_LIMIT: usize = 3;
@@ -152,9 +154,18 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         }
     }
 
+    let _ = writeln!(
+        text,
+        "Summary only. Full details: {}",
+        report_location(report_path)
+    );
+    Some(text)
+}
+
+fn report_location(report_path: &Path) -> String {
     let path = report_path.to_string_lossy();
     if path.chars().count() <= REPORT_PATH_CHARS && !path.chars().any(is_layout_control) {
-        let _ = writeln!(text, "Summary only. Full details: {path}");
+        path.into_owned()
     } else {
         let name = report_path
             .file_name()
@@ -165,18 +176,13 @@ pub(super) fn leftover_notice(leftovers: &[Leftover], report_path: &Path) -> Opt
         } else {
             "the setup folder inside the service state directory"
         };
-        let _ = writeln!(
-            text,
-            "Summary only. Full details: {} in {folder}.",
-            one_line(&name, ITEM_CHARS)
-        );
+        format!("{} in {folder}", one_line(&name, ITEM_CHARS))
     }
-    Some(text)
 }
 
-pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) {
+pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path) -> Result<()> {
     if leftovers.is_empty() {
-        return;
+        return Ok(());
     }
     let mut report = String::new();
     for item in leftovers {
@@ -187,12 +193,24 @@ pub(super) fn publish(folder: &Path, leftovers: &[Leftover], receipt_path: &Path
             item.restarts_old_service
         );
     }
-    let report_path = match files::write_owner_file(folder, FULL_REPORT, report.as_bytes()) {
-        Ok(()) => folder.join(FULL_REPORT),
-        Err(_) => receipt_path.to_path_buf(),
+    let report_written = files::write_owner_file(folder, FULL_REPORT, report.as_bytes()).is_ok();
+    let full_report = folder.join(FULL_REPORT);
+    let report_path = if report_written {
+        &full_report
+    } else {
+        receipt_path
     };
-    if let Some(notice) = leftover_notice(leftovers, &report_path) {
-        let _ = files::write_owner_file(folder, SUMMARY, notice.as_bytes());
-        eprint!("{notice}");
+    let mut notice = leftover_notice(leftovers, report_path).context("setup leftovers missing")?;
+    if !report_written {
+        notice.insert_str(0, &format!("{REPORT_UNAVAILABLE}\n"));
     }
+    // An unavailable diagnostic stream must not change the setup outcome.
+    let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), notice.as_bytes());
+    if files::write_owner_file(folder, SUMMARY, notice.as_bytes()).is_err() {
+        anyhow::bail!(
+            "setup_leftover_notice_unavailable: AIRK could not write the leftover summary. Full details: {}",
+            report_location(report_path)
+        );
+    }
+    Ok(())
 }
