@@ -228,11 +228,32 @@ fn system_candidates(name: &str) -> Result<Vec<PathBuf>> {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || byte == b'.')
         {
-            candidates.push(version.path().join("bin"));
+            let bin = version.path().join("bin");
+            // NVIDIA's cuDNN 9 Windows installer places the CUDA 12 images in
+            // bin\12.<minor>; archive layouts use bin directly.
+            if let Ok(children) = std::fs::read_dir(&bin) {
+                for (index, child) in children.enumerate() {
+                    ensure!(index < 32, UntrustedLibraryLocation);
+                    let child = child?;
+                    if child
+                        .file_name()
+                        .to_str()
+                        .and_then(|name| name.strip_prefix("12."))
+                        .is_some_and(cuda_minor)
+                    {
+                        candidates.push(child.path());
+                    }
+                }
+            }
+            candidates.push(bin);
         }
     }
     ensure!(candidates.len() <= 32, UntrustedLibraryLocation);
     Ok(candidates)
+}
+
+fn cuda_minor(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4 && value.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn hold_vendor(
