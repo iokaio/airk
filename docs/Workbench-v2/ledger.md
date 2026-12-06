@@ -3407,3 +3407,17 @@ confirmed that the retained 1.8.213 artifact declares `airk-install-record/1`
 and the 1.8.216 artifact declares `airk-install-record/2`. JavaScript syntax,
 PowerShell parsing, repository and whitespace checks passed. The installed
 suite was left for the coordinator's 1.8.219 run.
+
+Case 13.9 now follows the editor lifecycle contract in `ef480535b`. It
+compares the full retained result with the baseline while the session reports
+a retryable failure, and writes the original native refusal to
+`native-failure.json`. After Start, it waits for **Retry search** and
+requires a new busy-to-settled search that replaces the result and clears
+the failure.
+
+Self-review, syntax checks for both changed scripts, `git diff --check` and
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed.
+`node --test scripts/integrated-suite/extension-suite.test.cjs` passed all
+eight harness tests, including the stale-session regression. The verified
+shell and default owner matched the desktop SID above. Installed execution
+remains for the coordinator's run with the lifecycle fix.

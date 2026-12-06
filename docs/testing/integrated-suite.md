@@ -182,7 +182,7 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 | 13.6 | Help view: search a topic with no folder open. | Help answers without a project. |
 | 13.7 | Reload the window, then close and reopen it. | It reconnects to the same installation. The search history and the saved note are still there. |
 | 13.8 | Scoring off and on through the extension's settings. | The state matches `airk scoring status`, and the search order changes as it does in the CLI. |
-| 13.9 | Run a search while the service restarts. | A typed, retryable state appears and recovers after the restart. No hang and no stale results. |
+| 13.9 | Complete a baseline search. Stop AIRK Service, run a different search, then Start and choose **Retry search** when it becomes available. | The editor marks the failure retryable and retains the complete baseline result while it waits. The receipt preserves the original native diagnostic. A fresh search completes after Start, replaces the baseline result and clears the failure. |
 | 13.10 | Scope inside an index set: munarium belongs to a set. | Extension searches from munarium use its covering index, the same as the CLI rule landed in `06e04abef`. |
 
 ## 14. Reporting

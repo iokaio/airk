@@ -112,6 +112,12 @@ async function search(c, query, timeout = 30_000) {
         '?.filter(e=>e.session?.form?.query===' + JSON.stringify(query) + ' && !e.session.busy && (e.session.result || e.session.error)).at(-1)?.session',
         'settled search for ' + query, timeout);
 }
+function settledSearchAfterBusy(events, query) {
+    const sessions = (events ?? []).map(event => event.session).filter(session => session?.form?.query === query);
+    const busy = sessions.findLastIndex(session => session.busy);
+    return busy >= 0 && busy < sessions.length - 1 ? sessions.at(-1) : undefined;
+}
+
 async function searchParity(c, query, label) {
     const view = await search(c, query);
     await c.record(label + '-view', view);
@@ -633,24 +639,32 @@ const cases = {
         await watchSearch(c);
         const query = c.input.queries.search[0].query;
         const prior = await search(c, query);
-        expect(prior.result, 'Baseline search failed before restart');
+        await c.record('prior-search', prior);
+        expect(prior.result?.query === query && !prior.error, 'Baseline search failed before restart');
         await withStoppedService(c, async start => {
             const next = c.input.queries.search[2].query;
-            let interrupted;
             try {
-                interrupted = await search(c, next, 9000);
+                const interrupted = await search(c, next, 9000);
                 await c.record('interrupted', interrupted);
+                await c.record('native-failure', interrupted.nativeFailure ?? null);
                 await c.takeScreenshot('interrupted');
+                expect(interrupted.failure?.retryable === true,
+                    'Editor search was not marked retryable: ' + JSON.stringify(interrupted.failure ?? interrupted.error ?? null));
+                expect(interrupted.nativeFailure?.error?.code, 'Editor dropped the native Stop refusal diagnostic');
+                expect(isDeepStrictEqual(interrupted.result, prior.result), 'Retryable search changed the retained result');
             } finally {
                 await start();
             }
-            const recovered = await search(c, next);
+            // Start a new observation before clicking Retry. Recovery can republish the interrupted session.
+            await listen(c, EXPLORER, 'search.session', '__airkSuiteSearch');
+            await click(c, EXPLORER, '.search-form button[type="submit"]', 'Retry search');
+            const recovered = await readView(c, EXPLORER,
+                '(' + settledSearchAfterBusy.toString() + ')(' + observations('__airkSuiteSearch') + ', ' + JSON.stringify(next) + ')',
+                'fresh search completion after Start for ' + next, 30_000);
             await c.record('recovered', recovered);
             await c.takeScreenshot('recovered');
-            const failure = interrupted.nativeFailure?.error;
-            expect(failure?.code && failure.retryable === true && !interrupted.result,
-                'Restart search did not return a retryable typed failure: ' + JSON.stringify(failure));
-            expect(recovered.result && !recovered.error, 'Editor did not recover search for the new query');
+            expect(recovered.result?.query === next && !recovered.error && !recovered.failure && !recovered.nativeFailure,
+                'Fresh search after Start did not replace the retained result and clear the failure');
         });
     },
     async '13.10'(c) {
@@ -666,4 +680,4 @@ const cases = {
     },
 };
 
-module.exports = { cases };
+module.exports = { cases, settledSearchAfterBusy };
