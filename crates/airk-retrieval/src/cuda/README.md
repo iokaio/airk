@@ -18,6 +18,17 @@ machine locations. Linux rejects loader interposition settings, verifies each
 ELF input and reconciles the actual mappings. The dependency rows cover file
 sizes, hashes, imports and preload order.
 
+On Linux the descriptor's NVIDIA rows are held only from
+`/usr/local/cuda-12.8/targets/x86_64-linux/lib` and `/usr/lib/x86_64-linux-gnu`.
+Host libraries (glibc, libstdc++, `libcuda.so.1` and the WSL and PTX JIT
+companions) are a SONAME allow-list. They are admitted by trusted root-owned
+location and SONAME, following DT_NEEDED from the payload and the driver, so
+driver and OS updates keep the route. An absent prerequisite raises
+`PrerequisiteMissing`. Different bytes, size, SONAME or imports raise
+`PrerequisiteMismatch`. `linux_cuda_provenance --product` emits the
+descriptor from the actual ELF images (see
+`docs/Workbench-v2/linux-cuda-release-runbook.md`).
+
 With debug assertions and the I4 fixture feature, the native Windows and
 Linux loaders can hold one explicitly selected developer directory. Each
 library in that directory must match an NVIDIA row in the compiled approved
