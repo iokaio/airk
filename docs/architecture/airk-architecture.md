@@ -144,8 +144,8 @@ owned. Killing a UI does not make those resources available for reuse.
 
 The protocol planes solve different problems. I1 authenticates the local OS
 peer and frames native control. I2 binds the CLI/session caller contract,
-request identities, events and exit/error conventions. I3 authenticates the
-browser management session and enforces its operation/confirmation rules.
+request identities, events and exit/error conventions. I3 authenticates
+browser management requests and enforces its operation/confirmation rules.
 MCP exposes evidence tools to compatible clients. An adapter may carry the
 same canonical result across a boundary without creating another query owner.
 
@@ -269,6 +269,10 @@ contract](../../crates/airk-store/src/store_fs/CONTRACT.md),
 
 ## 5. Canonical queries and delivery
 
+![One admitted read feeds canonical per-index retrieval, optional built-in gte scoring of a bounded candidate prefix, whole-selection composition, source verification and guarded delivery.](images/05-query-and-answer.png)
+
+[Open full-size PNG](images/05-query-and-answer.png)
+
 CLI/session, MCP, Admin and Workbench read paths converge on canonical native
 handlers. Their adapters preserve supported arguments and full outputs:
 publication identity, original citations, provenance, readiness, coverage,
@@ -295,7 +299,7 @@ Owners: [canonical reads](../../crates/airk-mcp/src/lib.rs),
 
 ## 6. Scope, trust and isolation
 
-![AI connection defaults, editor W4 grants and Admin A2 session grants remain separate authority owners; native enforcement preserves installation and immutable-index isolation.](images/06-scope-and-trust.png)
+![Agent per-call scope, editor W4 grants and Admin A2 grants remain separate authority owners; native enforcement preserves installation and immutable-index isolation.](images/06-scope-and-trust.png)
 
 [Open full-size PNG](images/06-scope-and-trust.png)
 
@@ -307,11 +311,14 @@ workspace default of the most specific containing folder; otherwise the read is
 refused `scope_required`. Any local process that can reach 127.0.0.1 may read
 **any index of the installation**, subject to native admission; the user
 accepted this. Workspace defaults are a convenience, not an access-control
-boundary. Selecting an existing index does not create one. (The diagram above
-predates U110 and still shows per-connection defaults.)
+boundary. Selecting an existing index does not create one.
 
 The editor's W4 grant binds its live window lease and checked catalog
-selection. Admin's A2 grant binds the actual browser/native Admin session.
+selection. Browser Admin checks its A2 grant on each request against the
+request's explicit selection at the current catalog revision and holds it
+through delivery; an issued cursor keeps it and is reauthorized before reuse.
+Decisions 20 and 25 removed browser sessions, leases and expiry. Native Admin
+through the editor bridge binds A2 to its own session.
 Lease/session end, replacement, service restart and revocation have explicit
 native consequences. The service checks namespace, immutable index, actual
 worker authority, publication and source policy. Combined replies retain the
@@ -343,17 +350,24 @@ ownership: readers also verify exact paths, image bytes, links and applicable
 platform signing/permission facts. Startup uses the installed service image;
 the optional VS Code extension is a client distributed separately.
 
-For installation/replacement through 1.9.0 inclusive, the recorded policy is a
-full owned-predecessor uninstall followed by an empty catalog, including a
-same-version reinstall. Original user sources remain untouched. Old index
-selections, grants, pending indexing jobs and watching are not automatically
-replayed. Ordinary editor reopening reconnects; it does not reinstall or
+A newer or same release over a verified current-format installation upgrades
+or repairs it in place. Setup first checks the recorded state, catalog and
+index formats, then keeps data, state, catalog, indexes, Workbench records and
+settings. Uninstall keeps data by default; removing it needs explicit purge
+acknowledgement. A later installer or portable setup in the same user account
+adopts kept current-format data after its native format checks pass, with no
+reindex; an unreadable format is refused and never reset without consent
+(Workbench decision 77, [setup role
+contract](../../crates/airk-service/src/setup_role/CONTRACT.md)). Older-format
+predecessors keep the clean break: a full owned-predecessor uninstall followed
+by an empty catalog. Original user sources remain untouched. In-memory
+selections, grants and pending jobs are not replayed across a replacement. Ordinary editor reopening reconnects; it does not reinstall or
 recreate indexes. An interrupted transaction resumes its original request and
 receipt rather than manufacturing a successful cleanup or successor identity.
 Unproven or incomplete owned retirement blocks completion and reports preserved
 leftovers. An ordinary explicit uninstall follows its requested native
-retention/purge rules; retained bytes are not permission to adopt an old catalog
-across the stated replacement boundary.
+retention/purge rules; retained bytes are not permission to adopt an
+older-format catalog.
 
 Portable setup uses the same native verification/receipt owners for an
 explicitly selected extracted payload. Its defaults disable login startup,
@@ -363,10 +377,10 @@ separate ownership receipts. Consent, unsupported OS facilities and actual
 failures remain visible. No diagram claims all of those installed paths are
 qualified on every target.
 
-Bundled Help and bundled model assets support offline use where included and
-verified. Ordinary reads/startup do not silently download missing optional
-models. Explicit optional-model provisioning verifies its approved asset
-identity and eligibility; offline absence is reported. A new asset or runtime
+Bundled Help and bundled model assets support offline use. AIRK makes no
+runtime model download: MiniLM and the gte scorer ship in the installer and
+portable archives and are checked against fingerprints pinned in the build; a
+missing or mismatched file is reported. A new asset or runtime
 profile is not trusted because a matching filename exists. Runtime/package
 checks, operating-system trust, signing and publication remain distinct from
 source implementation.
@@ -385,8 +399,10 @@ in arbitrary source files will be detected.
 The service serves plain HTTP on 127.0.0.1 with no TLS (local trust plan C,
 23 November 2026); Host, Origin and same-account peer checks guard it.
 Agents are not authenticated (U110);
-scope resolution selects what a read covers. Browser cookie and anti-forgery
-admission authorize its management session. These are separate checks. Agent
+scope resolution selects what a read covers. Browser pages and Admin API calls
+need the decision 25 access token, as a Bearer header or the cookie derived
+from it; the editor's native Admin bridge uses its own session proofs. These
+are separate checks. Agent
 access is intentionally broad; a workspace default is not a confidentiality
 boundary.
 Unknown outcomes, credential errors and expired grants are explicit results,

@@ -569,7 +569,7 @@ Usage: airk parse [OPTIONS] [TEXT]
 Usage: airk pause [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-pause).
+**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-pause).
 
 ## airk progress
 
@@ -641,7 +641,7 @@ Usage: airk relationships [OPTIONS] <SYMBOL>
 Usage: airk resume [OPTIONS]
 ```
 
-**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-resume).
+**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-resume).
 
 ## airk scope
 
@@ -993,7 +993,7 @@ A completed status query that overlaps ordinary scalar-cache invalidation return
 Usage: airk status [OPTIONS]
 ```
 
-**Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airk-status).
+**Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airk-index-status).
 
 ## airk symbol
 
@@ -1185,7 +1185,7 @@ Usage: airk version [OPTIONS]
 Usage: airk watch [OPTIONS] <MODE>
 ```
 
-**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-watch).
+**Implementation:** [cli.rs](../crates/airkctl/src/cli.rs). Full options: [parser reference](cli-reference.md#airk-index-watch).
 
 ## The `airksvc` executable
 
