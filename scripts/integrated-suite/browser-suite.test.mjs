@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { adminCases } from './browser-admin.mjs';
 import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
-import { isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
+import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
 
 const origin = 'http://127.0.0.1:18080';
@@ -15,6 +15,16 @@ const entry = origin + '/admin/enter?l=' + proof;
 test('selector IDs exactly cover the two release-gate sections', () => {
   assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));
   assert.deepEqual(Object.keys(workbenchCases), Array.from({length:9},(_,index)=>'6.'+(index+1)));
+});
+test('the installed Workbench helper uses an explicit project and runtime', () => {
+  const project = 'prj_' + '7'.repeat(32);
+  const runtimeDir = 'C:/AIRK Service/state/service';
+  assert.deepEqual(browserEntryArgs('workbench',{project,runtimeDir}),
+    ['workbench','--web','--project',project,'--service-runtime-dir',runtimeDir]);
+  assert.deepEqual(browserEntryArgs('admin',{project,runtimeDir}),['open','--page','overview']);
+  assert.throws(() => browserEntryArgs('workbench',{runtimeDir}), /requires a project/);
+  assert.throws(() => browserEntryArgs('workbench',{project,runtimeDir:'relative/state'}), /absolute/);
+  assert.throws(() => browserEntryArgs('workbench',{project:'munarium',runtimeDir}), /fixture project/);
 });
 test('only a canonical loopback entry is admitted and error messages omit it', async () => {
   assert.equal(isEntry(entry,origin),true);

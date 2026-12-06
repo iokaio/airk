@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { adminCases } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
-import { command, caseIO, catalogRows, HarnessFailure, MissingInput, visit } from './browser-common.mjs';
+import { command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
 import { openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
@@ -74,9 +74,18 @@ async function runCase(id) {
   c.captureOn = (page,name,options) => monitors.get(page).capture(name,options);
   c.capture = (name,options) => c.captureOn(c.page,name,options);
   c.mint = async (kind, project) => {
-    c.action({client:input.signInAirk, action:'mint one-time ' + kind + ' entry through private stdout'});
+    let runtimeDir;
+    if (kind === 'workbench') {
+      const inventory = await c.cli(['service','inventory'],{name:'helper-runtime-inventory'});
+      const state = inventory.inventory?.locations?.filter(row => row.kind === 'state');
+      if (state?.length !== 1 || typeof state[0].path !== 'string' || !win32.isAbsolute(state[0].path)) {
+        throw new MissingInput('The installed CLI did not report one absolute service state path');
+      }
+      runtimeDir = state[0].path;
+    }
+    c.action({client:input.signInAirk, action:'mint one-time ' + kind + ' entry through private stdout', project, runtimeDir});
     try {
-      const ticket = await mintBrowserEntry({signInAirk:input.signInAirk,origin:c.origin,cwd:input.munarium,project},kind);
+      const ticket = await mintBrowserEntry({signInAirk:input.signInAirk,origin:c.origin,cwd:input.munarium,project,runtimeDir},kind);
       entries.push(ticket);
       return ticket;
     } catch (cause) { throw new HarnessFailure(cause.message); }
@@ -97,7 +106,7 @@ async function runCase(id) {
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
         const projectRead = id.startsWith('6.');
-        const needsHelper = id === '6.5';
+        const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
           const projects = await c.cli(['library','list','--kind','projects','--all']);
@@ -107,7 +116,17 @@ async function runCase(id) {
         const ticket = await c.mint(needsHelper ? 'workbench' : 'admin',project);
         await navigateEntry(c.page,ticket.entry,c.origin);
         if (!needsHelper) assert.equal(new URL(c.page.url()).pathname,url.pathname);
-        else assert.match(new URL(c.page.url()).pathname,/\/workbench\//);
+        else {
+          const path = '/admin/spaces/' + project + '/workbench/compose';
+          assert.equal(new URL(c.page.url()).pathname,path);
+          const capabilities = await i3(c.page,'workbench.capabilities',{},project);
+          assert.equal(capabilities.status,200,'The signed-in Workbench page could not reach its registered helper');
+          assert.equal(capabilities.body.ok,true,capabilities.body.error?.code);
+          const {status,owner_generation:owner} = capabilities.body.result;
+          assert.equal(status,'capabilities');
+          assert.match(owner,/^[a-f0-9]{32}$/);
+          await c.record('workbench-helper-entry',{project,path,status});
+        }
         if (projectRead && !needsHelper) {
           await visit(c.page,c.origin,'/admin/spaces/' + project + '/workbench/search');
         }

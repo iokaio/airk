@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const pendingSecrets = new Set();
@@ -25,12 +26,20 @@ export function withoutEntry(value) {
   return safe;
 }
 
-export async function mintBrowserEntry({ signInAirk, origin, cwd, project }, kind) {
-  if (!signInAirk) throw Error('A Windows debug test-support client is required for browser sign-in');
-  if (kind !== 'admin' && kind !== 'workbench') throw Error('Unknown browser entry kind');
+export function browserEntryArgs(kind, {project, runtimeDir} = {}) {
+  if (kind === 'admin') return ['open', '--page', 'overview'];
+  if (kind !== 'workbench') throw Error('Unknown browser entry kind');
   if (project && !/^prj_[a-f0-9]{32}$/.test(project)) throw Error('Invalid Workbench fixture project');
-  const args = kind === 'admin' ? ['open', '--page', 'overview'] :
-    ['workbench', '--web', ...(project ? ['--project', project] : [])];
+  if (runtimeDir && (!project || !win32.isAbsolute(runtimeDir))) {
+    throw Error('A Workbench fixture runtime requires a project and an absolute service state path');
+  }
+  return ['workbench', '--web', ...(project ? ['--project', project] : []),
+    ...(runtimeDir ? ['--service-runtime-dir', runtimeDir] : [])];
+}
+
+export async function mintBrowserEntry({ signInAirk, origin, cwd, project, runtimeDir }, kind) {
+  if (!signInAirk) throw Error('A Windows debug test-support client is required for browser sign-in');
+  const args = browserEntryArgs(kind, {project,runtimeDir});
   const child = spawn(signInAirk, ['--test-browser-entry', ...args], {
     cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
   });
