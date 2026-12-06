@@ -103,17 +103,24 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("MaintainHookEntries('remove');", text)
         self.assertNotIn("MaintainHookEntries('repair');", text)
 
-    def test_new_removal_requires_purge_consent_before_native_setup(self):
+    def test_uninstall_choice_defaults_to_keep_and_precedes_native_setup(self):
         text = SCRIPT.read_text(encoding="utf-8")
+        chooser = text[text.index("function ChooseUninstallData"):text.index("procedure CurUninstallStepChanged")]
+        self.assertIn("Keep my indexes and settings (recommended)", chooser)
+        self.assertIn("Remove everything", chooser)
+        self.assertIn("KeepChoice.Checked := True;", chooser)
+        self.assertIn("CancelButton.ModalResult := mrCancel;", chooser)
+        self.assertIn("Purge := Result and PurgeChoice.Checked;", chooser)
         uninstall = text[text.index("procedure CurUninstallStepChanged"):]
-        acknowledgement = uninstall.index("'{param:ACKNOWLEDGE-RESET|0}'")
-        cancellation = uninstall.index("mbConfirmation, MB_OKCANCEL or MB_DEFBUTTON2) <> IDOK")
         create = uninstall.index("Operation := WriteOperation('uninstall'")
-        self.assertLess(acknowledgement, create)
-        self.assertLess(cancellation, uninstall.index("Abort;", cancellation))
-        self.assertLess(uninstall.index("Abort;", cancellation), create)
-        self.assertIn("'{#AirkInventorySHA}', 'purge', True, False, False);", uninstall)
-        self.assertNotIn("'keep'", uninstall)
+        for guard in ("Purge := UninstallFlag('/PURGE')",
+                      "if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')",
+                      "if not ChooseUninstallData(Purge) then Abort;"):
+            self.assertLess(uninstall.index(guard), create)
+        self.assertIn("if Purge then Deletion := 'purge' else Deletion := 'keep';", uninstall)
+        self.assertIn("'{#AirkInventorySHA}', Deletion, Purge, False, False);", uninstall)
+        flags = text[text.index("function UninstallFlag"):text.index("function ChooseUninstallData")]
+        self.assertIn("if Result or (CompareText(Arg, Name + '=1') <> 0) then", flags)
 
     def test_fresh_setup_waits_for_windows_registration_cleanup(self):
         text = SCRIPT.read_text(encoding="utf-8")

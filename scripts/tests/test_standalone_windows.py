@@ -135,7 +135,7 @@ class WindowsInstallerContracts(unittest.TestCase):
         hook = "procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);"
         confirmed = script[script.index(hook):]
         self.assertIn("if CurUninstallStep = usUninstall then begin", confirmed)
-        for guard in ("{param:ACKNOWLEDGE-RESET|0}", "mbConfirmation, MB_OKCANCEL"):
+        for guard in ("if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET')", "if not ChooseUninstallData(Purge) then Abort;"):
             for action in ("WriteOperation('uninstall'", "AcquireWrapperLease(", "MaintainHookEntries('remove')",
                            "RunSetup(Image, Operation", "RemoveOwnedUserPath;"):
                 self.assertLess(confirmed.index(guard), confirmed.index(action))

@@ -211,7 +211,9 @@ JOB_OBJECT_UI_RESTRICTIONS = (
     JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS
 )
 PATH_ARGUMENTS = frozenset({"DIR", "DATA", "CACHE", "LOG", "AIRKOPERATION", "AIRKRECOVERYIMAGE"})
-FLAG_ARGUMENTS = frozenset({"/ACKNOWLEDGE-RESET", "/SKIPPATHALIASCHECK"})
+FLAG_ARGUMENTS = frozenset({
+    "/ACKNOWLEDGE-RESET", "/ACKNOWLEDGE-RESET=1", "/PURGE=1", "/SKIPPATHALIASCHECK",
+})
 
 
 def fixture_command(root, image, arguments):
@@ -425,7 +427,7 @@ def isolate_source(source, work, name):
         raise ValueError("fixture path cannot be encoded as an Inno constant")
     predecessor_app_id = "1A421FBD-1C33-47AD-9770-AE490F2737CF"
     source = source.replace(predecessor_app_id, str(uuid.uuid4()).upper())
-    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall") else "no")+"\nCreateUninstallRegKey=no")
+    source = source.replace("[Setup]", "[Setup]\nUninstallable="+("yes" if name in ("uninstall-handoff", "uninstall-resume", "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags") else "no")+"\nCreateUninstallRegKey=no")
     source = source[:source.index("[Icons]")] + source[source.index("[Code]"):]
     source = source.replace("{localappdata}", str(work / "private"))
     source = source.replace("UsePreviousAppDir=yes", "UsePreviousAppDir=no").replace("ChangesEnvironment=yes", "ChangesEnvironment=no")
@@ -545,6 +547,49 @@ def populated_reinstall(work, program, install_args, original):
     return {"predecessor_operation": previous["operation_id"], "removal_operation": removal["operation_id"],
             "successor_operation": successor["operation_id"], "same_payload": True,
             "source_and_foreign_sha256": [hashlib.sha256(value).hexdigest() for value in canaries.values()]}
+
+
+def uninstall_flag_journey(work, program, purge):
+    uninstaller, = program.glob("unins*.exe")
+    roots = work / "private/AIRK Service"
+    index = roots / "data/indexes/old-index"
+    state = roots / "state/service/old-record"
+    source = work / "source.txt"
+    canaries = {index: "predecessor index", state: "predecessor record", source: "source"}
+    for path, contents in canaries.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8")
+    flag_pairs = []
+    if not purge:
+        for flag in ("/PURGE=1", "/ACKNOWLEDGE-RESET=1"):
+            log = work / (flag[1:].split("=")[0] + ".log")
+            result = run_installer(work, uninstaller, flag, f"/LOG={log}")
+            if result.returncode == 0 or not uninstaller.is_file():
+                raise AssertionError(f"uninstall accepted {flag} without its other flag")
+            if "Pass both /PURGE=1 and /ACKNOWLEDGE-RESET=1" not in log.read_text(encoding="utf-8"):
+                raise AssertionError(f"uninstall did not explain why it refused {flag}")
+            if any(path.read_text(encoding="utf-8") != contents for path, contents in canaries.items()):
+                raise AssertionError(f"uninstall changed fixture data with {flag} alone")
+            flag_pairs.append({"flags": [flag], "outcome": "refused"})
+    flags = ["/PURGE=1", "/ACKNOWLEDGE-RESET=1"] if purge else []
+    result = run_installer(work, uninstaller, *flags, f"/LOG={work / 'uninstall-flags.log'}")
+    if result.returncode != 0 or (program / "service/airksvc.exe").exists():
+        raise AssertionError("consistent uninstall flags did not remove the fixture program")
+    observed = [
+        request for path in (work / "private").rglob("observed-complete.json")
+        if (request := json.loads(path.read_bytes()))["kind"] == "uninstall"
+    ]
+    request, = observed
+    deletion = "purge" if purge else "keep"
+    if request["options"]["delete_indexes"] != deletion or request["acknowledgements"]["index_reset"] != purge:
+        raise AssertionError("uninstall did not bind the selected deletion scope to the native request")
+    for path, contents in canaries.items():
+        if purge and path != source:
+            if path.exists():
+                raise AssertionError("confirmed purge preserved fixture state")
+        elif path.read_text(encoding="utf-8") != contents:
+            raise AssertionError("uninstall changed kept data or the source")
+    return {"silent_uninstall_cases": flag_pairs + [{"flags": flags, "outcome": deletion}]}
 
 
 def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
@@ -737,6 +782,8 @@ def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, c
     if name == "populated-reinstall":
         original, = (work / "private").rglob("observed-complete.json")
         journey = populated_reinstall(work, program, command, original)
+    if name in ("uninstall-keep-flags", "uninstall-purge-flags"):
+        journey = uninstall_flag_journey(work, program, name == "uninstall-purge-flags")
     images = list((work / "private").rglob("airk-setup.exe"))
     if not images or any(digest(image) != digest(payload / "service/airksvc.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
@@ -781,7 +828,8 @@ def main():
     parser.add_argument("--compile-only", action="store_true", help="Compile fixtures without executing setup")
     scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
-                 "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required", "populated-reinstall")
+                 "resume-native-completion", "skip-path-alias-check", "predecessor-removal-required",
+                 "populated-reinstall", "uninstall-keep-flags", "uninstall-purge-flags")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()

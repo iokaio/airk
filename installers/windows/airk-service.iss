@@ -1398,29 +1398,99 @@ begin
     Result := ExtractFileDir(Operation) + '\operation-request.json';
 end;
 
+function UninstallFlag(const Name: String): Boolean;
+var
+  I: Integer;
+  Arg: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do begin
+    Arg := ParamStr(I);
+    if (CompareText(Arg, Name) = 0) or
+      (CompareText(Copy(Arg, 1, Length(Name) + 1), Name + '=') = 0) then begin
+      if Result or (CompareText(Arg, Name + '=1') <> 0) then
+        RaiseException('Use ' + Name + '=1 exactly once to request deletion.');
+      Result := True;
+    end;
+  end;
+end;
+
+function ChooseUninstallData(var Purge: Boolean): Boolean;
+var
+  Form: TSetupForm;
+  KeepChoice, PurgeChoice: TNewRadioButton;
+  RemoveButton, CancelButton: TNewButton;
+  Explanation: TNewStaticText;
+begin
+  Form := CreateCustomForm(420, 152, True, True);
+  try
+    Form.Caption := 'Uninstall AIRK Service';
+    Form.BorderStyle := bsDialog;
+    Form.BorderIcons := [biSystemMenu];
+    KeepChoice := TNewRadioButton.Create(Form);
+    KeepChoice.Parent := Form;
+    KeepChoice.SetBounds(ScaleX(12), ScaleY(12), Form.ClientWidth - ScaleX(24), ScaleY(20));
+    KeepChoice.Caption := 'Keep my indexes and settings (recommended)';
+    KeepChoice.Checked := True;
+
+    PurgeChoice := TNewRadioButton.Create(Form);
+    PurgeChoice.Parent := Form;
+    PurgeChoice.SetBounds(KeepChoice.Left, ScaleY(38), KeepChoice.Width, ScaleY(20));
+    PurgeChoice.Caption := 'Remove everything';
+
+    Explanation := TNewStaticText.Create(Form);
+    Explanation.Parent := Form;
+    Explanation.AutoSize := False;
+    Explanation.WordWrap := True;
+    Explanation.SetBounds(KeepChoice.Left, ScaleY(66), KeepChoice.Width, ScaleY(38));
+    Explanation.Caption := 'Remove everything deletes AIRK indexes, state, cache and logs. Your source files stay in place.';
+
+    RemoveButton := TNewButton.Create(Form);
+    RemoveButton.Parent := Form;
+    RemoveButton.Caption := 'Uninstall';
+    RemoveButton.SetBounds(Form.ClientWidth - ScaleX(184), ScaleY(114), ScaleX(80), ScaleY(24));
+    RemoveButton.Default := True;
+    RemoveButton.ModalResult := mrOk;
+
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.Caption := 'Cancel';
+    CancelButton.SetBounds(Form.ClientWidth - ScaleX(92), RemoveButton.Top, RemoveButton.Width, RemoveButton.Height);
+    CancelButton.Cancel := True;
+    CancelButton.ModalResult := mrCancel;
+
+    Form.ActiveControl := KeepChoice;
+    Result := Form.ShowModal = mrOk;
+    Purge := Result and PurgeChoice.Checked;
+  finally
+    Form.Free;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Operation, Image, CompletionRequired, Projection, Backup: String;
-  Handoff: Boolean;
+  Operation, Image, CompletionRequired, Projection, Backup, Deletion: String;
+  Handoff, Purge: Boolean;
 begin
   if CurUninstallStep = usUninstall then begin
     Operation := ExpandConstant('{param:AIRKOPERATION|}');
     Handoff := Operation <> '';
-    if not Handoff then begin
-      if UninstallSilent then begin
-        if ExpandConstant('{param:ACKNOWLEDGE-RESET|0}') <> '1' then
-          RaiseException('Pass /ACKNOWLEDGE-RESET=1 to confirm deletion of AIRK index data, service state, cache and logs.');
-      end else if MsgBox('Remove AIRK and delete its index data, service state, cache and logs?' + #13#10#13#10 +
-        'Source files are preserved.',
-        mbConfirmation, MB_OKCANCEL or MB_DEFBUTTON2) <> IDOK then
-        Abort;
-    end;
+    Purge := False;
+    if (not UninstallSilent) and (not Handoff) then
+      if not ChooseUninstallData(Purge) then Abort;
     try
+      if UninstallSilent then begin
+        Purge := UninstallFlag('/PURGE');
+        if Purge <> UninstallFlag('/ACKNOWLEDGE-RESET') then
+          RaiseException('Pass both /PURGE=1 and /ACKNOWLEDGE-RESET=1 to delete AIRK indexes, state, cache and logs.');
+      end;
+      { A recovery handoff carries its already admitted original deletion scope. }
       if not Handoff then begin
+        if Purge then Deletion := 'purge' else Deletion := 'keep';
         Operation := WriteOperation('uninstall',
           LocationsJson(RemoveBackslashUnlessRoot(ExpandConstant('{app}')),
             PreviousRoot('DataRoot'), PreviousRoot('CacheRoot')),
-          '{#AirkInventorySHA}', 'purge', True, False, False);
+          '{#AirkInventorySHA}', Deletion, Purge, False, False);
       end;
       if not FileExists(Operation) then RaiseException('The original uninstall operation is missing.');
       UninstallOperationSHA := GetSHA256OfFile(Operation);
