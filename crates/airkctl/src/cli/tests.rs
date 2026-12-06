@@ -1072,3 +1072,21 @@ mod library_json {
         Ok(())
     }
 }
+
+#[test]
+fn service_logs_refuses_page_sizes_outside_the_native_bound_as_usage() {
+    // The native recent page holds 1 to 32 records. 1.8.220 sent 33 to the
+    // service and reported `diagnostic_logs_unavailable` for readable logs.
+    // clap reads `-1` as an unknown flag; that is also a usage refusal.
+    assert!(Cli::try_parse_from(["airk", "service", "logs", "--limit", "-1"]).is_err());
+    for limit in ["0", "33", "200", "many"] {
+        let error = Cli::try_parse_from(["airk", "service", "logs", "--limit", limit])
+            .err()
+            .unwrap_or_else(|| panic!("--limit {limit} was accepted"));
+        assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+    }
+    for limit in ["1", "32"] {
+        assert!(Cli::try_parse_from(["airk", "service", "logs", "--limit", limit]).is_ok());
+    }
+    assert!(Cli::try_parse_from(["airk", "service", "logs"]).is_ok());
+}

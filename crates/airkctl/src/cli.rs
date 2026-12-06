@@ -698,7 +698,8 @@ enum ServiceCommand {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
-        #[arg(long, default_value_t = 32)]
+        /// Recent records to return, 1 to 32 (the native recent-page bound).
+        #[arg(long, default_value_t = 32, value_parser = parse_log_limit)]
         limit: usize,
         /// Read only this registered service project from the live service.
         #[arg(long, conflicts_with_all = ["all", "raw", "output_file"])]
@@ -2040,6 +2041,17 @@ fn admin_command(cx: &mut Context, selection: Selection, action: AdminCommand) -
             }
         },
         Err(line) => fail(cx, &line),
+    }
+}
+
+/// The service and local readers accept recent pages of 1 to 32 records. A
+/// value outside that bound is a usage error, not unavailable logs.
+fn parse_log_limit(value: &str) -> Result<usize, String> {
+    match value.parse::<usize>() {
+        Ok(limit) if (1..=32).contains(&limit) => Ok(limit),
+        _ => Err(format!(
+            "`{value}` is not a recent log page size from 1 to 32"
+        )),
     }
 }
 
