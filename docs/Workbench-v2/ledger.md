@@ -3942,3 +3942,58 @@ and rerunning 5.7 and 5.8 on the next installed candidate remain pending.
 | `admin-assets.txt` | `93fee536a22b38da79a60a638443819dd28cfbd9a6c45da4355c8ae3b28ed00d` |
 | `edge-job-verification.txt` | `c03ffddb34f1b2b7380bfde13469f3ba3bfb71f204b08dfba719a685651432cb` |
 | `repository-validation.txt` | `01a713456f26e2c62084927a7c397d6da0e5193a2d4c0c06a87942aebd6af8e9` |
+
+### 6 December 2026 — Admin recovery security review follow-up
+
+Dispatch `task_801b26a08479` applies the Copilot P1 decision to reviewed commit
+`fe8d07e149aa91a6a8492caed5e59826dd4db99c` on `prep/admin-ui-fixes`. The browser
+retains an unknown Stop result and can observe its original service at the
+same address. When Start brings up a different instance, authenticated health
+now ends the old page session and prompts for a fresh `airk open` sign-in.
+A health 401 also ends the page session. Browser cases witnessed the same
+cookie on the final health call and the session transition from the original
+instance to null. They verified that the old page issued neither a resource
+read for the replacement nor a replay of the original Stop.
+The reviewed `http-1` token and cookie design remains in its native owner.
+
+The checked Windows shell, Explorer and default owner matched `TYAI\tdotn`
+and SID `S-1-5-21-3678370870-3858642417-826968105-1002`. Node was 24.21.0 and
+Edge was 158.0.4370.45. The work used checkout builds and disposable loopback
+fixtures. Installed AIRK and paid calls were outside this run.
+
+- The focused Admin lifecycle run passed 8 of 8. The first serialized
+  `npm test` run selected 291 tests and finished in 103.94 s with 288 passes,
+  one failure and two opt-in skips. The direct-project bookmark case passed.
+  The Evidence test hit a DevTools deadline after it opened the index and
+  root without waiting for the watch observation. Its receipt showed a pending
+  watch result and no file-list request at the deadline. The fixture now waits for the expected
+  watch refusal or acceptance before opening the root, and logs the stage and
+  recent local request types if the tree stalls. Assertions and deadlines
+  retain their original expectations. The Evidence-only diagnostic passed.
+- The corrected full serialized `npm test` run selected 291 tests and finished
+  in 88.19 s with 289 passes, zero failures and two opt-in skips. The
+  direct-project bookmark case passed in the full run again.
+- After `npm run compile --prefix packages/vscode`, the full serialized
+  shared UI run selected 253 tests and finished in 56.20 s with 252 passes,
+  zero failures and one opt-in skip. The editor compile emitted the existing
+  scoped CSS `@import` warning. The tests and diagnostic runs drained all 60
+  audited Edge jobs and removed their owned profiles.
+- Admin TypeScript and sealed asset checks passed with bundle SHA-256
+  `ef09868b404f7588976909837d0ba556edf8214a9f08a1c815026a25b0e2ae9f`.
+  The receipts are under `temp/admin-security-review`.
+
+C: had 200,111,505,408 bytes free at admission and 193,055,793,152 bytes at the
+ledger check. The batch reserved 1 GiB above a 20 GiB operating floor.
+Independent re-review and installed validation remain pending.
+
+| Worktree receipt | SHA-256 |
+| --- | --- |
+| `assets.txt` | `8768985984109f481298337ce5a9a0fea39be9cc2fe3f092672d02d6758f5cc6` |
+| `admin-assets.json` | `474660ce6746261d40e34613dd07fde0ce04c9c587733546f5fdd9b9d8be5f43` |
+| `editor-compile.txt` | `713d1745c7d924941c7e943a618423925ac7618d2c1b902882a2b9de489036eb` |
+| `admin-focused.txt` | `318bb487342a4b325b451b4918888eb96d8b1ecdc3a49ba5c02e56d230adef2b` |
+| `admin-edge.txt` | `b053d573abbde836983c2956e4acc1c556ccf10cb3fa475f425724f69138836c` |
+| `evidence-fixture-focused.txt` | `6be17e84e59914e94c3e7136bc254e1743c2966df813904def932a6f40338dd5` |
+| `admin-edge-corrected.txt` | `19ce7d68cf50289d9a512d26d9b2e32e5a6dd001123a0bb94e7f092772836aaf` |
+| `shared-ui-edge.txt` | `e9432a928b5964c99061d8dba30b1f25d5cf23661e4cb6e45485709e27e1820c` |
+| `edge-job-verification.txt` | `8536792b68d384964db7c04bf10df1a7cff65cb6392bf3c5064a6ddaaa96c3b3` |

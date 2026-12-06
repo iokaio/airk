@@ -10,7 +10,7 @@ import { AgentSettings } from './settings';
 import { AdminAgentProfiles } from './AgentProfiles';
 import { Help } from './help';
 import { BrowserScoringStatus, Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
-import { adoptBrowserSpace, currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
+import { currentSession, dropSession, logout, onSessionChange, type BrowserSession, type Session } from './session';
 import { Usage } from './usage';
 import { BundledHelp } from './bundledHelp';
 import { BrowserServiceHelp } from './browserServiceHelp';
@@ -140,7 +140,7 @@ type BrowserLifecycle = {
   result: CallResult;
   unknown: boolean;
   at: number;
-  service: 'checking' | 'unavailable' | 'original' | 'replacement' | 'sign_in';
+  service: 'checking' | 'unavailable' | 'original' | 'restarted' | 'sign_in';
 };
 
 function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle }): JSX.Element {
@@ -151,7 +151,7 @@ function BrowserLifecycleStatus({ observation }: { observation: BrowserLifecycle
     checking: 'Checking service status.',
     unavailable: 'Service unavailable at this address. Start it with airk service start.',
     original: 'The original service still answers.',
-    replacement: 'Service running. This page reconnected.',
+    restarted: 'Service restarted. Sign in again.',
     sign_in: 'Service reachable. Sign-in required.',
   }[observation.service];
   const prepared = preparationOf(observation.result);
@@ -189,9 +189,9 @@ export function App(props: { initialGate: Gate; browserView?: ManageView }): JSX
         return;
       }
       const nextInstance = observedInstance(result);
-      if (nextInstance && previousInstance && nextInstance !== previousInstance) {
-        update('replacement');
-        adoptBrowserSpace(lifecycleSession.space, nextInstance);
+      if (nextInstance && nextInstance !== previousInstance) {
+        update(previousInstance ? 'restarted' : 'sign_in');
+        dropSession();
         return;
       }
       update(nextInstance ? 'original' : result.kind === 'transport' ? 'unavailable' : 'checking');

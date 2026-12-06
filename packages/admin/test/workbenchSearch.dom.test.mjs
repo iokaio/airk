@@ -432,7 +432,7 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   skip: browserAvailable ? false : 'Edge is unavailable.',
 }, async t => {
   const path = projectBase + '/workbench/search';
-  const reads = [], watchReads=[];
+  const reads = [], watchReads = [], recentRequests = [];
   let refuseWatch = true, foreignPublication = false;
   let currentRevision = revision;
   let refuseCapture = false;
@@ -448,6 +448,8 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
     for await (const chunk of req) chunks.push(chunk);
     const args = JSON.parse(Buffer.concat(chunks).toString());
     const operation = req.url.split('/').at(-1);
+    if (recentRequests.length === 24) recentRequests.shift();
+    recentRequests.push({ operation, tool: args.method?.tools_call?.tool, at: Math.round(performance.now()) });
     const data = respond(operation, args);
     if (operation === 'project.describe') {
       data.name = 'Evidence revision ' + currentRevision;
@@ -568,17 +570,24 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.deepEqual(reads.at(-1).selection.index_ids, indexes.slice(0, 2).map(index => index.id));
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor, undefined);
   assert.equal(reads.length, 6);
-  await browser.evaluate('document.querySelector(".wk-project-tree > .wk-tree-node > summary").click()');
-  await browser.observed('document.querySelector(".wk-tree-node .wk-tree-node > summary")');
-  await browser.evaluate('document.querySelector(".wk-tree-node .wk-tree-node > summary").click()');
   const tree = 'document.querySelector(".wk-project-tree")';
-  try {
-    await browser.observed(tree+'.innerText.includes("Truncated · more available")');
-  } catch (error) {
-    t.diagnostic(JSON.stringify({ tree: await browser.evaluate(tree + '.innerText'),
-      tools: reads.map(input => input.method.tools_call.tool) }));
-    throw error;
-  }
+  const observeTree = async (stage, condition) => {
+    try {
+      await browser.observed(condition);
+    } catch (error) {
+      const snapshot = await browser.evaluate(tree + '?.innerText').catch(() => undefined);
+      t.diagnostic(JSON.stringify({ stage, recentRequests, tree: snapshot }));
+      throw error;
+    }
+  };
+  const watchProblem = 'document.querySelector("[data-tree-watch-problem]")';
+  const indexNode = 'document.querySelector(".wk-project-tree > .wk-tree-node > summary")';
+  const rootNode = 'document.querySelector(".wk-tree-node .wk-tree-node > summary")';
+  await browser.evaluate(indexNode + '.click()');
+  await observeTree('refused watch observation', watchProblem);
+  await browser.observed(rootNode);
+  await browser.evaluate(rootNode + '.click()');
+  await observeTree('first file-list page', tree + '.innerText.includes("Truncated · more available")');
   assert.match(await browser.evaluate(tree+'.innerText'),/first\.rs/);
   await browser.evaluate(button('Truncated · load more')+'.click()');
   await browser.observed(tree+'.innerText.includes("Partial listing · continuation unavailable")');
@@ -587,21 +596,18 @@ test('Evidence drops captures, cursors and late pages when its index or bookmark
   assert.equal(watchReads[0].method.tools_call.arguments.include_watch,true);
   assert.equal(reads.at(-1).method.tools_call.arguments.cursor,'fixture-cursor-7');
   assert.deepEqual(reads.at(-1).selection.index_ids,[indexes[0].id]);
-  await browser.observed('document.querySelector("[data-tree-watch-problem]")');
   refuseWatch = false;
   await browser.evaluate(button('Refresh project') + '.click()');
   await browser.observed('!document.querySelector("[data-tree-watch-problem]")');
 
   foreignPublication = true;
   await browser.call('Page.navigate', { url: origin + path });
-  const indexNode = 'document.querySelector(".wk-project-tree > .wk-tree-node > summary")';
   await browser.observed(indexNode);
   await browser.evaluate(indexNode + '.click()');
-  const rootNode = 'document.querySelector(".wk-tree-node .wk-tree-node > summary")';
+  await observeTree('accepted watch observation', tree + '.innerText.includes("Not watching")');
   await browser.observed(rootNode);
   await browser.evaluate(rootNode + '.click()');
-  await browser.observed(tree + '.innerText.includes("An indexed file has a different origin")');
-  await browser.observed(tree + '.innerText.includes("Not watching")');
+  await observeTree('foreign file origin', tree + '.innerText.includes("An indexed file has a different origin")');
   assert.ok(!(await browser.evaluate(tree + '.innerText')).includes('first.rs'));
 });
 

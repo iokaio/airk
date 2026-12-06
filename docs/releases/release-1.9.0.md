@@ -4,8 +4,8 @@
 
 The Agents page shows the installed Workbench CLI roster. After Stop, the
 Service page reports missing confirmation and checks for recovery at the saved
-address. It reconnects when the replacement service accepts the existing
-browser sign-in.
+address. When it observes a replacement service, it closes the old session
+and prompts the user to open Admin again with `airk open` to sign in.
 
 ## Workbench source, 3 December 2026
 

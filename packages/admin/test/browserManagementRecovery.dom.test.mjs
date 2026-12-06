@@ -9,18 +9,34 @@ import { browserAvailable, browserHarness } from '../../ui/test/browserHarness.m
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = await build({
-  absWorkingDir: root, entryPoints: ['src/main.tsx'], bundle: true,
+  absWorkingDir: root, bundle: true,
+  stdin: { resolveDir: root, contents: `
+    import { currentSession, onSessionChange } from './src/session';
+    import './src/main';
+    const sessions = [];
+    onSessionChange(session => sessions.push(session));
+    window.sessionWitness = { currentSession, sessions };
+  ` },
   write: false, platform: 'browser', format: 'iife',
 });
 const edge = { skip: browserAvailable ? false : 'Chromium unavailable.' };
 const prefix = '/admin/api/v1/call/';
+
+class Refusal {
+  constructor(status, code) {
+    this.status = status;
+    this.envelope = { schema: 'airk-admin/1', ok: false,
+      error: { class: 'unauthenticated', code, retryable: false } };
+  }
+}
 
 async function withPage(t, view, answer, exercise) {
   const route = '/admin/spaces/service/manage/' + view;
   const calls = [];
   const server = createServer(async (request, response) => {
     if (request.url === route) {
-      response.writeHead(200, { 'Content-Type': 'text/html' });
+      response.writeHead(200, { 'Content-Type': 'text/html',
+        'Set-Cookie': 'airk_admin=fixture; HttpOnly; SameSite=Strict; Path=/admin' });
       response.end('<!doctype html><div id="app"></div>');
       return;
     }
@@ -38,7 +54,7 @@ async function withPage(t, view, answer, exercise) {
     for await (const chunk of request) input += chunk;
     const body = JSON.parse(input);
     calls.push({ operation, body, method: request.method, intent: request.headers['x-airk-request'] });
-    const result = answer(operation, body);
+    const result = answer(operation, body, request.headers.cookie);
     if (result === undefined) {
       // Deliver headers before dropping the body so Chromium cannot retry a
       // request on a connection it considers stale.
@@ -46,8 +62,11 @@ async function withPage(t, view, answer, exercise) {
       response.write('{', () => request.socket.end());
       return;
     }
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify({ schema: 'airk-admin/1', ok: true, operation, result }));
+    const { status, envelope } = result instanceof Refusal ? result : {
+      status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation, result },
+    };
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(envelope));
   });
   let browser;
   try {
@@ -92,42 +111,71 @@ test('browser Admin Agents shows every installed CLI in native roster order', ed
   });
 });
 
-test('browser Admin keeps a lost Stop reply unknown and rebinds after authenticated health shows a new instance', edge, async t => {
-  const preparation = '37'.repeat(16);
-  let service = 'original';
-  await withPage(t, 'service', (operation, body) => {
-    if (operation === 'service.health') {
-      if (service === 'unavailable') return;
-      return { observation: { instance: (service === 'original' ? '11' : '22').repeat(16) } };
-    }
-    if (operation === 'service.stop') {
-      if (body.prepared === preparation) {
-        service = 'unavailable';
-        return;
-      }
-      return { preparation, receipt_operation: null };
-    }
-    return {};
-  }, async (browser, calls, url) => {
-    const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('button')?.textContent === 'Stop')";
-    const status = "document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent";
-    await browser.observed('!!' + stopForm);
-    await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
-    await browser.observed('!' + stopForm + ".querySelector('button').disabled");
-    await browser.evaluate(stopForm + ".querySelector('button').click()");
-    await browser.observed(status + "?.includes('Stop outcome unknown. Check service status. Service unavailable')");
-    assert.equal(await browser.evaluate(stopForm + ".querySelector('button').disabled"), true);
-    const originalCallCount = calls.filter(call => call.operation === 'service.resources').length;
+const replacementCases = [
+  {
+    title: 'drops the original session when health reports a different instance after Start',
+    reply: { observation: { instance: '22222222222222222222222222222222' } },
+    status: 'Service restarted. Sign in again.',
+  },
+  {
+    title: 'drops the original session when the replacement rejects the cookie after Start',
+    reply: new Refusal(401, 'admin_session_invalid'),
+    status: 'Service reachable. Sign-in required.',
+  },
+];
 
-    service = 'replacement';
-    await browser.observed(status + "?.includes('Stop outcome unknown. Check service status. Service running. This page reconnected.')");
-    assert.equal(await browser.evaluate('location.href'), url);
-    await browser.observed("document.querySelector('main').textContent.includes('Last observed')");
-    assert.ok(calls.filter(call => call.operation === 'service.resources').length > originalCallCount);
-    const actions = calls.filter(call => ['service.stop', 'service.restart'].includes(call.operation));
-    assert.deepEqual(actions, [
-      { operation: 'service.stop', body: { lifecycle: { action: 'stop' } }, method: 'POST', intent: '1' },
-      { operation: 'service.stop', body: { prepared: preparation }, method: 'POST', intent: '1' },
-    ]);
+for (const replacement of replacementCases) {
+  test('browser Admin ' + replacement.title, edge, async t => {
+    const original = '11111111111111111111111111111111';
+    const preparation = '37373737373737373737373737373737';
+    let service = 'original';
+    let replacementCookie;
+    await withPage(t, 'service', (operation, body, cookie) => {
+      if (operation === 'service.health') {
+        if (service === 'unavailable') return;
+        if (service === 'original') return { observation: { instance: original } };
+        replacementCookie = cookie;
+        return replacement.reply;
+      }
+      if (operation === 'service.stop') {
+        if (body.prepared === preparation) {
+          service = 'unavailable';
+          return;
+        }
+        return { preparation, receipt_operation: null };
+      }
+      return {};
+    }, async (browser, calls, url) => {
+      const stopForm = "[...document.querySelectorAll('form.confirm')].find(form => form.querySelector('button')?.textContent === 'Stop')";
+      const status = "document.querySelector('[aria-label=\"Service lifecycle\"] [role=\"status\"]')?.textContent";
+      const sessions = "window.sessionWitness.sessions.map(session => session?.serviceInstance ?? null)";
+      await browser.observed("document.querySelector('main')?.textContent.includes('Last observed') && !!" + stopForm);
+      assert.deepEqual(await browser.evaluate(sessions), [original]);
+
+      await browser.evaluate("(() => { const form = " + stopForm + "; form.closest('details').open = true; const input = form.querySelector('input'); input.value = 'stop service'; input.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      await browser.observed('!' + stopForm + ".querySelector('button').disabled");
+      await browser.evaluate(stopForm + ".querySelector('button').click()");
+      await browser.observed(status + "?.includes('Stop outcome unknown. Check service status. Service unavailable')");
+
+      service = 'original';
+      await browser.observed(status + "?.includes('The original service still answers.')");
+      assert.equal(await browser.evaluate('window.sessionWitness.currentSession() === window.sessionWitness.sessions[0]'), true);
+      assert.equal(await browser.evaluate(stopForm + ".querySelector('button').disabled"), true);
+      const originalCallCount = calls.filter(call => call.operation === 'service.resources').length;
+
+      service = 'replacement';
+      await browser.observed(status + ' === ' + JSON.stringify('Stop outcome unknown. Check service status. ' + replacement.status));
+      assert.equal(replacementCookie, 'airk_admin=fixture');
+      assert.equal(await browser.evaluate('window.sessionWitness.currentSession()'), null);
+      assert.deepEqual(await browser.evaluate(sessions), [original, null]);
+      assert.equal(await browser.evaluate("!!document.querySelector('.gate') && !document.querySelector('main.admin-workspace, main[aria-label=\"Admin workspace\"]')"), true);
+      assert.equal(await browser.evaluate("document.querySelector('.gate p code')?.textContent"), 'airk open');
+      assert.equal(await browser.evaluate('location.href'), url);
+      assert.equal(calls.filter(call => call.operation === 'service.resources').length, originalCallCount);
+      assert.deepEqual(calls.filter(call => ['service.stop', 'service.restart'].includes(call.operation)), [
+        { operation: 'service.stop', body: { lifecycle: { action: 'stop' } }, method: 'POST', intent: '1' },
+        { operation: 'service.stop', body: { prepared: preparation }, method: 'POST', intent: '1' },
+      ]);
+    });
   });
-});
+}

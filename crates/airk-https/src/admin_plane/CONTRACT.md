@@ -390,15 +390,13 @@ runtime contract.
   `Lifecycle` method. The answer is the complete `LifecycleAccepted`
   record (state `accepted`); the service then drains and exits, which ends
   every admin session. A browser that loses the reply reports the original
-  outcome as unknown. It may observe health at the same address with its
-  existing cookie and rebind after a different service incarnation answers.
-  That observation does not settle the original request, resume its old
-  preparation, or grant authority when sign-in fails.
-  The service cannot start itself again: a restart is
-  completed by the client that starts the service (`airk service start`
-  or the login start-up entry), and the page needs a new launch code from
-  `airk open`. No note is added to the result, which stays the
-  complete native record.
+  outcome as unknown and retains its original result. Health can confirm
+  that the original incarnation still answers at the same address. A
+  different incarnation or a health authentication refusal ends the page
+  session and prompts the user to sign in with a fresh `airk open` launch.
+  An external start (`airk service start` or login start-up) supplies the
+  replacement service. The original outcome and preparation remain bound
+  to the original incarnation. The native result keeps its complete record.
 - **Destructive rows** (`confirm`; U98): `catalog.apply`,
   `catalog.split_apply` and `recovery.plan_execute` are served after the typed
   confirmation; `storage.purge` (U100) after typing the location's path as
