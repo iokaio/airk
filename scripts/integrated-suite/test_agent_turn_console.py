@@ -9,6 +9,35 @@ from unittest.mock import patch
 
 @unittest.skipUnless(sys.platform == "win32", "requires the Windows console harness")
 class ProcessWitnessTests(unittest.TestCase):
+    def test_counts_direct_selected_identity_and_tracks_its_descendants(self):
+        from agent_turn_console import ProcessWitness, normalized
+
+        airk = r"C:\fixture\airk.exe"
+        adapter = r"C:\fixture\copilot.exe"
+        rows = [
+            {"pid": 44, "parent": 33, "created": 5, "image": adapter},
+            {"pid": 55, "parent": 44, "created": 6, "image": r"C:\fixture\pwsh.exe"},
+            {"pid": 66, "parent": 20, "created": 4, "image": r"C:\other\copilot.exe"},
+            {"pid": 22, "parent": 11, "created": 2, "image": airk},
+            {"pid": 77, "parent": 22, "created": 3, "image": adapter},
+            {"pid": 33, "parent": 20, "created": 3, "image": adapter},
+            {"pid": 20, "parent": 11, "created": 2, "image": airk, "owner_stdio": True},
+        ]
+        witness = ProcessWitness.__new__(ProcessWitness)
+        witness.client = 11
+        witness.expected = normalized(adapter)
+        witness.before = []
+        witness.seen = {(row["pid"], row["created"]): row for row in rows}
+        witness.bridge_pipes = {}
+        witness.alive = lambda row: row["pid"] in {44, 55, 66, 77}
+        evidence = witness.evidence([])
+        self.assertEqual([row["pid"] for row in evidence["turn_roots"]], [33])
+        self.assertEqual([row["pid"] for row in evidence["survivors"]], [44, 55])
+
+        second = {"pid": 88, "parent": 20, "created": 5, "image": adapter}
+        witness.seen[(88, 5)] = second
+        self.assertEqual([row["pid"] for row in witness.evidence([])["turn_roots"]], [33, 88])
+
     def test_copies_from_private_owner_child_and_rejects_the_console_pid(self):
         from agent_turn_console import ProcessWitness, normalized
 

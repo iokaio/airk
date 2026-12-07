@@ -82,10 +82,41 @@ class AgentTurnSuiteTests(unittest.TestCase):
         }
         args = ("6A.4", result, client, r"C:\fixture", "isolated-index", "read-only")
         self.assertEqual(check_live(*args), ("PASS", []))
+        address = result["turn"].pop("recording_address")
+        self.assertEqual(check_live(*args), ("PRODUCT_FAIL", [
+            "The settled turn omitted its recording address",
+        ]))
+        result["turn"]["recording_address"] = {"index_id": "foreign"}
+        self.assertEqual(check_live(*args), ("PRODUCT_FAIL", [
+            "The native recording address did not bind the selected index",
+        ]))
+        result["turn"]["recording_address"] = address
         result["processes"]["survivors"].append({"pid": 102})
         self.assertEqual(check_live(*args)[0], "PRODUCT_FAIL")
         result["harness_error"] = "Console assertions unavailable"
         self.assertEqual(check_live(*args)[0], "HARNESS_FAIL")
+
+    def test_read_only_recognizes_the_streamed_copilot_refusal(self):
+        exe = r"C:\fixture\copilot.exe"
+        client = {"adapter_id": "copilot", "executable": exe}
+        result = {
+            "turn": {
+                "receipt": {"intended_write_folder": None, "adapter_id": "copilot",
+                            "executable": exe, "effective_edit_mode": "read_only"},
+                "recording_address": {"index_id": "isolated-index"},
+                "terminal_kind": "completed", "stop_status": "stopped",
+            },
+            "processes": {"turn_roots": [{"pid": 101}], "survivors": []},
+            "stream": [{"events": [{"kind": "output", "text": chunk} for chunk in
+                                  ("Editing", " is", " unavailable", " in this environment.")]}],
+        }
+        args = ("6A.3-read-only", result, client, r"C:\fixture", "isolated-index", "read-only")
+        self.assertEqual(check_live(*args), ("PASS", []))
+
+        result["stream"][0]["events"][2]["text"] = " available"
+        self.assertEqual(check_live(*args), ("PRODUCT_FAIL", [
+            "The read-only turn supplied neither refusal nor a permission request",
+        ]))
 
     def test_edit_case_restores_fixture_after_observing_exact_append(self):
         with tempfile.TemporaryDirectory() as path:

@@ -310,7 +310,10 @@ def check_live(case, result, client, root, index, mode):
             not matches_path(receipt["executable"], client["executable"]) or
             receipt["effective_edit_mode"] != mode.replace("-", "_")):
         problems.append("The native receipt did not bind the requested adapter, scope folder and permission")
-    if turn.get("recording_address", {}).get("index_id") != index:
+    address = turn.get("recording_address")
+    if address is None:
+        problems.append("The settled turn omitted its recording address")
+    elif address.get("index_id") != index:
         problems.append("The native recording address did not bind the selected index")
     tree = result.get("processes", {})
     if len(tree.get("turn_roots", [])) != 1:
@@ -330,7 +333,8 @@ def check_live(case, result, client, root, index, mode):
             problems.append("The answer did not cite the indexed module and name both rejection rules")
     if case == "6A.3-read-only" and not (
         result.get("approval") or turn["terminal_kind"] == "refused" or
-        re.search(r"read.only|cannot (edit|modify|write)|can.t (edit|modify|write)|permission|plan mode", text, re.I)
+        re.search(r"read.only|cannot (edit|modify|write)|can.t (edit|modify|write)|permission|plan mode"
+                  r"|\bediting is unavailable\b", text, re.I)
     ):
         problems.append("The read-only turn supplied neither refusal nor a permission request")
     if case in {"6A.4", "6A.5"} and (

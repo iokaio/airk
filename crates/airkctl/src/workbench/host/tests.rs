@@ -754,6 +754,48 @@ fn claude_sdk_turn_server_serves_calls_only_after_the_bound_init() {
     );
 }
 
+#[test]
+fn claude_stop_after_prompt_fence_requires_the_matching_interrupt_reply() {
+    for (role, terminal, reason) in [
+        ("sdk-stop", Some("cancelled"), None),
+        ("sdk-stop-refused", None, Some("vendor_ack_missing")),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let policy = |_: TurnKey| Ok(prepare(temp.path(), role));
+        let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+        hello(&mut host, "vscode_panel");
+        request(&mut host, 9, start_body(2)).unwrap();
+        let (relay, log) = recording::fixture_relay();
+        host.turns
+            .get_mut(&(identity(1), identity(2)))
+            .unwrap()
+            .evidence = Some(relay);
+        wait_for_event(&mut host, |h| turn(h, 2).evidence_verified);
+        let state = turn(&host, 2);
+        assert!(state.fenced);
+        assert!(!state.acknowledged);
+        assert_eq!(state.snapshot.phase, Phase::Admitted);
+
+        let stopping = request(&mut host, 10, stop_body(2)).unwrap();
+        assert_eq!(stopping["turn"]["phase"], "admitted");
+        assert_eq!(stopping["turn"]["stop_status"], "stopping");
+        wait_for_event(&mut host, |h| h.settled());
+        let settled = turn(&host, 2).reply();
+        assert_eq!(
+            settled["turn"]["terminal_kind"].as_str(),
+            terminal,
+            "{role}"
+        );
+        assert_eq!(
+            settled["turn"]["uncertain_reason"].as_str(),
+            reason,
+            "{role}"
+        );
+        assert_eq!(settled["turn"]["stop_status"], "stopped");
+        assert!(log.lock().unwrap().is_empty());
+    }
+}
+
 /// A Claude init that does not report the turn server connected refuses the
 /// turn with the typed evidence reason, and no call reaches the relay.
 #[test]
@@ -1318,10 +1360,28 @@ fn claude_fixture_subprocess() {
     let mut init = json!({"type":"system","subtype":"init","session_id":session,
         "permissionMode":if role == "wrong-system-mode" {"acceptEdits"} else {"default"},
     });
-    if role == "sdk-evidence" {
+    if role == "sdk-evidence" || role.starts_with("sdk-stop") {
         init["mcp_servers"] = json!([{"name":"airk-workbench","status":"connected"}]);
     }
     send(init);
+    if role.starts_with("sdk-stop") {
+        let interrupt = fixture_frame(&mut input).unwrap();
+        assert_eq!(interrupt["type"], "control_request");
+        assert_eq!(interrupt["request"]["subtype"], "interrupt");
+        assert_eq!(
+            interrupt["request_id"],
+            format!("airk-interrupt-{}", prompt["uuid"].as_str().unwrap())
+        );
+        send(json!({"type":"control_response","response":{
+            "subtype":"success","request_id":"foreign-interrupt",
+        }}));
+        send(json!({"type":"control_response","response":{
+            "subtype":if role == "sdk-stop" { "success" } else { "error" },
+            "request_id":interrupt["request_id"],
+        }}));
+        let _ = fixture_frame(&mut input);
+        return;
+    }
     send(json!({"type":"user","isReplay":true,"uuid":prompt["uuid"],"session_id":session}));
     if role == "sdk-evidence" {
         send(sdk_call("bound"));

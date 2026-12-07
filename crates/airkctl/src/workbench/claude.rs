@@ -55,6 +55,7 @@ pub(super) struct Launch {
 
 pub(super) const NATIVE_DESTINATION: &str = "Claude Code configured account";
 pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
+pub(super) const INTERRUPT_LIMIT: Duration = Duration::from_secs(2);
 
 // The debug I4 companion normally installs itself as the local vendor stand-in.
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
@@ -1104,6 +1105,10 @@ pub(super) fn reported_permission_mode(mode: EditMode) -> &'static str {
 
 pub(super) fn initialize(id: &str) -> Value {
     json!({"type":"control_request","request_id":id,"request":{"subtype":"initialize"}})
+}
+
+pub(super) fn interrupt(id: &str) -> Value {
+    json!({"type":"control_request","request_id":id,"request":{"subtype":"interrupt"}})
 }
 
 pub(super) fn turn_content(packet: &airk_core::workbench_packet::TurnRequest) -> Vec<String> {

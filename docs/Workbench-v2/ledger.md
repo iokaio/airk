@@ -7969,3 +7969,61 @@ The checked Windows user, default owner and interactive Explorer matched
 `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
 AIRK MCP was unavailable. The runs used Node 24.21.0, private temp roots and a
 1 GiB C: reservation with free-space floors of 150 GiB on C: and 200 GiB on D:.
+
+## 7 December 2026 · Section 6A Stop and process receipts
+
+On `fix/agent-turns-gate` from `88b73ac99`, the Workbench host sends a bounded
+Claude SDK interrupt when the owner stops after the prompt fence and before
+acknowledgment. In 1.8.220 the sampled Stop preceded the fence. In 1.8.221 the
+SDK startup route added in `309a38972` left the turn fenced with a vendor
+session and no prompt acknowledgment at Stop. The process drained and the
+trail recorded exit code 1, while the turn correctly reported the missing
+acknowledgment under the old path. The new path requires a matching successful
+interrupt reply for typed cancellation and tracks process settlement
+separately. `c03e241d5` changed the Claude child case, `3e6e228b8` changed the
+I4 fixture init, and `9182f6405` reformatted the environment predicate.
+[Claude SDK interrupt implementation](https://github.com/anthropics/claude-agent-sdk-python/blob/main/src/claude_agent_sdk/_internal/query.py)
+
+The six affected process receipts across Copilot, Codex and Antigravity each
+showed one selected executable directly below the console's temporary owner.
+The observer had counted two or three same-image processes by including vendor
+descendants. The corrected observer looks for the selected executable's path
+directly below the console's `owner-stdio` child. It checks surviving processes
+throughout the selected adapter tree. Copilot's read-only stream contained
+“Editing is unavailable in this environment.” The fixture tree stayed
+unchanged. The runner now recognizes that refusal in its streamed chunks.
+
+The standalone Antigravity edit receipt at 14:46:52 UTC showed the correct
+index and session during the turn, then omitted `recording_address` in the
+settled native read. The runner skipped Trail because the final address was
+absent. The full-suite edit retained its address after settlement. The
+retained receipts cannot distinguish a recorder lookup failure from a
+read-time scope or policy refusal. The runner now distinguishes omission from
+an index mismatch and still requires the settled address. The installed
+Antigravity omission remains open for a fresh read-time trace. The approved
+edit-recording gap still applies where it is the sole finding.
+
+Windows execution used the account and default owner `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, verified against Explorer in
+session 1. AIRK MCP was unavailable. Validation used native subprocess
+fixtures and retained receipts with zero paid calls. Cargo used Rust 1.100.1,
+eight build jobs, incremental compilation enabled and the isolated warm
+target `temp/agent-turns-gate/target`. This seat reserved 20 GiB on C: above
+the 150 GiB floor and allowed 100 GiB for concurrent writers. C: had
+663,742,607,360 bytes free at the first Clippy launch and 641,937,625,088 bytes
+at the post-test audit. D: retained more than 1.95 trillion free bytes against
+its 200 GiB floor. The post-test audit covered 4,025 entries in the Cargo
+target and found the fixture scratch empty. The target remains available for
+the next local check after Cargo ownership is transferred.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Passed. |
+| `python -B scripts/dev-check.py -p airkctl --features test-support --offline --skip-fmt` | Passed in 19.237 s. The first run caught an invalid comparison in the new test and exited 101. Timing `cargo-timing-20261207T151351305Z-164005ddee9dbd4c.html`. |
+| `cargo nextest run --profile ci -p airkctl --locked --offline --timings --build-jobs 8 --features test-support` | 457 passed, 20 skipped across 10 binaries. Nextest 0.9.148 run `9a694442-0514-4fa1-b317-bfaef3259b36` took 82.953 s after a 92 s build, 181.585 s end to end. Timing `cargo-timing-20261207T151528574Z-164005ddee9dbd4c.html`. |
+| `python -B -m unittest discover -s scripts/integrated-suite -p 'test_agent_turn*.py' -v` | 19 passed using the gate's owner-verified Python environment. |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check` | Passed. |
+
+Local logs are under `temp/agent-turns-gate/`; Cargo timing reports are under
+its target's `cargo-timings/`. Copilot review and installed qualification of
+the Claude Stop change remain pending.

@@ -1702,6 +1702,10 @@ impl Turn {
         format!("airk-init-{}", self.input.click_id)
     }
 
+    fn claude_interrupt_id(&self) -> String {
+        format!("airk-interrupt-{}", self.prompt_id)
+    }
+
     fn observe_recording(&mut self, recorder: Option<&Recorder>) {
         let recording_live = self.active_recording();
         if let Some(recorder) = recorder
@@ -2012,6 +2016,7 @@ impl Turn {
         let calls_open = self.fenced
             && self.evidence_verified
             && self.snapshot.vendor_session_id.is_some()
+            && self.interrupt_deadline.is_none()
             && self.drain_deadline.is_none();
         if self
             .link
@@ -2030,6 +2035,23 @@ impl Turn {
         let session_verified =
             self.input.history == History::Fresh || self.snapshot.vendor_session_id.is_some();
         match frame["type"].as_str() {
+            Some("control_response")
+                if self.interrupt_deadline.is_some()
+                    && frame["response"]["request_id"].as_str()
+                        == Some(&self.claude_interrupt_id()) =>
+            {
+                if frame["response"]["subtype"] == "success"
+                    && self
+                        .interrupt_deadline
+                        .is_some_and(|deadline| now < deadline)
+                {
+                    self.snapshot.phase = Phase::Terminal;
+                    self.snapshot.terminal_kind = Some(Terminal::Cancelled);
+                    self.begin_drain(now, outcomes);
+                } else {
+                    self.lost(now, outcomes);
+                }
+            }
             Some("control_response")
                 if frame["response"]["request_id"].as_str() == Some(&self.init_id()) =>
             {
@@ -2099,6 +2121,7 @@ impl Turn {
             Some("control_request")
                 if self.fenced
                     && !self.waiting_for_replay
+                    && self.interrupt_deadline.is_none()
                     && frame["request"]["subtype"] == "can_use_tool" =>
             {
                 if session_verified {
@@ -2794,23 +2817,37 @@ impl Turn {
         if self.drain_deadline.is_some() || (self.interrupt_deadline.is_some() && !owner_lost) {
             return;
         }
-        if !owner_lost
-            && !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal)
-            && let Some(interrupt) = self.codex.as_ref().and_then(codex::Session::interrupt)
-        {
-            if !self
-                .link
-                .as_ref()
-                .is_some_and(|link| link.enqueue(interrupt, None))
+        if !owner_lost && !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
+            let interrupt = if let Some(codex) = &self.codex {
+                codex
+                    .interrupt()
+                    .map(|frame| (frame, codex::INTERRUPT_LIMIT))
+            } else if self.acp.is_none() && self.help.is_none() && self.fenced && !self.acknowledged
             {
-                self.lost(now, outcomes);
+                // The prompt is already queued, but Claude may still be initializing its
+                // SDK tools. Ask the same stream to interrupt before tearing it down.
+                Some((
+                    claude::interrupt(&self.claude_interrupt_id()),
+                    claude::INTERRUPT_LIMIT,
+                ))
+            } else {
+                None
+            };
+            if let Some((frame, limit)) = interrupt {
+                if !self
+                    .link
+                    .as_ref()
+                    .is_some_and(|link| link.enqueue(frame, None))
+                {
+                    self.lost(now, outcomes);
+                    return;
+                }
+                self.retire_permissions(outcomes);
+                self.interrupt_deadline = Some(now + limit);
+                self.snapshot.stop_status = StopStatus::Stopping;
+                self.changed();
                 return;
             }
-            self.retire_permissions(outcomes);
-            self.interrupt_deadline = Some(now + codex::INTERRUPT_LIMIT);
-            self.snapshot.stop_status = StopStatus::Stopping;
-            self.changed();
-            return;
         }
         if !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
             if self.fenced && (owner_lost || !self.acknowledged) {

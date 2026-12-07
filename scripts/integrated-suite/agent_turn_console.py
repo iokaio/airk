@@ -52,9 +52,10 @@ def process_identity(process):
 class ProcessWitness:
     """Retain transient descendants by PID and creation time, including before Stop."""
 
-    def __init__(self, root, child, executable, bridge=None):
-        self.root = psutil.Process(root)
+    def __init__(self, child, executable, bridge=None):
         self.client = child
+        self.console = psutil.Process(child)
+        self.console_image = normalized(self.console.exe())
         self.expected = normalized(executable)
         self.bridge = normalized(bridge) if bridge else None
         self.bridge_pipes = {}
@@ -66,11 +67,17 @@ class ProcessWitness:
 
     def snapshot(self):
         rows = []
-        for process in self.root.children(recursive=True):
+        if not self.console.is_running():
+            return rows
+        for process in [self.console, *self.console.children(recursive=True)]:
             try:
                 with process.oneshot():
-                    rows.append({"pid": process.pid, "parent": process.ppid(),
-                                 "created": process.create_time(), "image": process.exe()})
+                    row = {"pid": process.pid, "parent": process.ppid(),
+                           "created": process.create_time(), "image": process.exe()}
+                    if (row["parent"] == self.client and normalized(row["image"]) == self.console_image
+                            and process.cmdline()[1:] == ["workbench", "owner-stdio"]):
+                        row["owner_stdio"] = True
+                    rows.append(row)
             except psutil.NoSuchProcess:
                 continue
             except psutil.AccessDenied:
@@ -87,10 +94,10 @@ class ProcessWitness:
         for row in rows:
             self.seen[(row["pid"], row.get("created"))] = row
             image = normalized(row.get("image", ""))
-            if image == self.expected:
-                self.match.set()
             if self.bridge and image == self.bridge:
                 self.observe_bridge(row)
+        if self.turn_roots(rows, self.process_history(rows)):
+            self.match.set()
         return rows
 
     def observe_bridge(self, row):
@@ -162,14 +169,44 @@ class ProcessWitness:
             result.update({"mcp_exit": reply.returncode, "mcp_stdout_bytes": len(reply.stdout)})
         return result
 
+    @staticmethod
+    def parent_in(row, histories):
+        created = row.get("created")
+        if created is None:
+            return None
+        return next((parent for parent in histories.get(row.get("parent"), ())
+                     if parent["created"] <= created), None)
+
+    @staticmethod
+    def process_history(rows):
+        histories = {}
+        for row in sorted((row for row in rows if "created" in row),
+                          key=lambda row: row["created"], reverse=True):
+            histories.setdefault(row["pid"], []).append(row)
+        return histories
+
+    def turn_roots(self, rows, histories):
+        return [row for row in rows
+                if normalized(row.get("image", "")) == self.expected
+                and (self.parent_in(row, histories) or {}).get("owner_stdio")]
+
     def evidence(self, after):
         observed = list(self.seen.values())
-        roots = [row for row in observed if normalized(row.get("image", "")) == self.expected]
-        owned = list(roots)
+        histories = self.process_history(observed)
+        roots = self.turn_roots(observed, histories)
+        children = {}
         for row in observed:
-            if any(row.get("parent") == parent["pid"] and row.get("created", 0) >= parent.get("created", 0)
-                   for parent in owned) and row not in owned:
-                owned.append(row)
+            parent = self.parent_in(row, histories)
+            if parent is not None:
+                children.setdefault((parent["pid"], parent["created"]), []).append(row)
+        owned = list(roots)
+        identities = {(row["pid"], row["created"]) for row in owned}
+        for row in owned:
+            for child in children.get((row["pid"], row["created"]), ()):
+                identity = (child["pid"], child["created"])
+                if identity not in identities:
+                    owned.append(child)
+                    identities.add(identity)
         return {"console_pid": self.client, "before": self.before, "during": observed, "after": after,
                 "turn_roots": roots, "survivors": [row for row in owned if self.alive(row)],
                 "bridge_observed": bool(self.bridge_pipes), "bridge_closed": self.bridge_closed()}
@@ -451,7 +488,7 @@ def inner(job_file):
         finally:
             handle.Close()
         console = Console(child, lane, config["width"], directory)
-        witness = ProcessWitness(os.getpid(), child.pid, config["executable"], config.get("bridge"))
+        witness = ProcessWitness(child.pid, config["executable"], config.get("bridge"))
         witness.thread.start()
         try:
             intro = wait_for(child, config["width"], start_marker(config["mode"]))
