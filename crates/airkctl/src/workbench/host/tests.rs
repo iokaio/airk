@@ -718,6 +718,67 @@ fn lost_acknowledgment_and_reader_reconnect_do_not_resend() {
     assert_eq!(host.turns.len(), 1);
 }
 
+/// Review P1 for `7ba424022`: the Claude in-process turn server serves calls
+/// only from the launched child's own stdio, after its init binds the vendor
+/// session and reports the server connected. An earlier call returns no data
+/// and never reaches the recording relay.
+#[test]
+fn claude_sdk_turn_server_serves_calls_only_after_the_bound_init() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = |_: TurnKey| Ok(prepare(temp.path(), "sdk-evidence"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    request(&mut host, 9, start_body(2)).unwrap();
+    let (relay, log) = recording::fixture_relay();
+    host.turns
+        .get_mut(&(identity(1), identity(2)))
+        .unwrap()
+        .evidence = Some(relay);
+    wait_for_event(&mut host, |h| {
+        text_seen(h, 2, "sdk read") && turn(h, 2).snapshot.phase == Phase::Terminal
+    });
+    let turn = turn(&host, 2);
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Completed)
+    ));
+    assert_eq!(turn.startup_refusal, None);
+    let seen = log.lock().unwrap().clone();
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [(recording::FixtureKind::Call, false, Some(params))]
+                if params.contains("\"pin\"")
+        ),
+        "{seen:?}"
+    );
+}
+
+/// A Claude init that does not report the turn server connected refuses the
+/// turn with the typed evidence reason, and no call reaches the relay.
+#[test]
+fn claude_init_without_the_turn_server_refuses_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    let policy = |_: TurnKey| Ok(prepare(temp.path(), "streaming"));
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    request(&mut host, 9, start_body(2)).unwrap();
+    let (relay, log) = recording::fixture_relay();
+    host.turns
+        .get_mut(&(identity(1), identity(2)))
+        .unwrap()
+        .evidence = Some(relay);
+    wait_for_event(&mut host, |h| turn(h, 2).snapshot.phase == Phase::Terminal);
+    let turn = turn(&host, 2);
+    assert_eq!(turn.startup_refusal, Some(evidence_mcp::UNAVAILABLE));
+    assert!(matches!(
+        turn.snapshot.terminal_kind,
+        Some(Terminal::Refused)
+    ));
+    assert!(log.lock().unwrap().is_empty());
+    wait_for_event(&mut host, |h| h.settled());
+}
+
 #[test]
 fn declined_permission_is_forwarded_once_and_stale_reply_is_refused() {
     let temp = tempfile::tempdir().unwrap();
@@ -948,12 +1009,44 @@ fn phase_two_children_are_refused_before_packet_preparation() {
     let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
     hello(&mut host, "vscode_panel");
     let mut send = start_body(2);
+    send["send"]["adapter_id"] = json!("copilot");
     send["send"]["allow_subagents"] = json!(true);
     assert_eq!(
         request(&mut host, 9, send).unwrap(),
         refusal("workbench_subagents_off")
     );
     assert!(host.turns.is_empty());
+}
+
+/// Approved 1.9 known issue: Claude safe mode drops the `airk-child` server,
+/// so a Claude turn that asks for children is refused with its own reason,
+/// before any packet preparation or launch, in every edit mode.
+#[test]
+fn claude_children_are_refused_with_a_typed_reason_before_launch() {
+    let policy = |_: TurnKey| panic!("a refused Claude child turn reached packet preparation");
+    let mut host = Host::new(OwnerKind::VscodePanel, &policy).unwrap();
+    hello(&mut host, "vscode_panel");
+    for (click, mode) in [
+        (2, "full_access"),
+        (3, "automatic"),
+        (4, "ask_before_editing"),
+    ] {
+        let mut send = start_body(click);
+        send["send"]["edit_mode"] = json!(mode);
+        send["send"]["allow_subagents"] = json!(true);
+        assert_eq!(
+            request(&mut host, 9, send).unwrap(),
+            refusal("workbench_claude_children_unavailable"),
+            "{mode}"
+        );
+    }
+    assert!(host.turns.is_empty());
+    assert_eq!(
+        crate::workbench::owner_refusal_message("workbench_claude_children_unavailable"),
+        "Claude Code cannot start Workbench sub-agents in this release. Turn off Allow sub-agents, or use Copilot."
+    );
+    assert!(!acp::children_available("claude"));
+    assert!(acp::children_available("copilot"));
 }
 
 #[test]
@@ -1208,12 +1301,41 @@ fn claude_fixture_subprocess() {
         let _ = fixture_frame(&mut input);
         return;
     }
-    send(
-        json!({"type":"system","subtype":"init","session_id":session,
-            "permissionMode":if role == "wrong-system-mode" {"acceptEdits"} else {"default"},
-        }),
-    );
+    let sdk_call = |id: &str| {
+        json!({"type":"control_request","request_id":id,"request":{"subtype":"mcp_message",
+            "server_name":"airk-workbench","message":{"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"find_code","arguments":{"query":"pin"}}}}})
+    };
+    if role == "sdk-evidence" {
+        // A call before the bound init must come back without data.
+        send(sdk_call("early"));
+        let reply = fixture_frame(&mut input).unwrap();
+        assert_eq!(reply["response"]["request_id"], "early");
+        let mcp = &reply["response"]["response"]["mcp_response"];
+        assert_eq!(mcp["error"]["code"], -32000);
+        assert!(mcp.get("result").is_none());
+    }
+    let mut init = json!({"type":"system","subtype":"init","session_id":session,
+        "permissionMode":if role == "wrong-system-mode" {"acceptEdits"} else {"default"},
+    });
+    if role == "sdk-evidence" {
+        init["mcp_servers"] = json!([{"name":"airk-workbench","status":"connected"}]);
+    }
+    send(init);
     send(json!({"type":"user","isReplay":true,"uuid":prompt["uuid"],"session_id":session}));
+    if role == "sdk-evidence" {
+        send(sdk_call("bound"));
+        let reply = fixture_frame(&mut input).unwrap();
+        assert_eq!(reply["response"]["request_id"], "bound");
+        assert_eq!(
+            reply["response"]["response"]["mcp_response"]["result"]["structuredContent"]["fixture"],
+            "fixture read"
+        );
+        send(json!({"type":"stream_event","session_id":session,"event":{
+            "type":"content_block_delta","delta":{"type":"text_delta","text":"sdk read"}}}));
+        send(json!({"type":"result","session_id":session,"is_error":false}));
+        return;
+    }
     let delta = |text: &str| {
         json!({"type":"stream_event","session_id":session,"event":{
             "type":"content_block_delta","delta":{"type":"text_delta","text":text},

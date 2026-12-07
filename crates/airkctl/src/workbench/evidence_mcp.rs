@@ -133,6 +133,7 @@ pub(super) fn bind(job: Arc<ChildJob>, relay: EvidenceRelay) -> anyhow::Result<E
 pub(super) struct SdkServer {
     relay: EvidenceRelay,
     requests: std::sync::mpsc::Sender<(String, Vec<u8>)>,
+    answer: std::sync::mpsc::Sender<Value>,
     replies: std::sync::mpsc::Receiver<Value>,
 }
 
@@ -146,6 +147,7 @@ impl SdkServer {
         let relay = relay.leaf();
         let (requests, queue) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
         let (answer, replies) = std::sync::mpsc::channel();
+        let refusals = answer.clone();
         let worker = relay.clone();
         std::thread::Builder::new()
             .name("workbench-evidence-sdk".into())
@@ -176,12 +178,18 @@ impl SdkServer {
         Ok(Self {
             relay,
             requests,
+            answer: refusals,
             replies,
         })
     }
 
-    /// Returns true when the frame belongs to this server and was queued.
-    pub fn accept(&self, frame: &Value) -> bool {
+    /// Returns true when the frame belongs to this server. The host reads it
+    /// only from the stdout pipe of the exact child it launched for the turn.
+    /// `calls_open` is true only after that child's init frame reported this
+    /// server connected and bound the vendor session, while the turn is live.
+    /// Before then the handshake and catalog are served, but a tool call is
+    /// refused without reaching the relay, so it returns no data.
+    pub fn accept(&self, frame: &Value, calls_open: bool) -> bool {
         let request = &frame["request"];
         if frame["type"] != "control_request"
             || request["subtype"] != "mcp_message"
@@ -198,6 +206,12 @@ impl SdkServer {
         let Ok(message) = serde_json::to_vec(&request["message"]) else {
             return true;
         };
+        if !calls_open && request["message"]["method"] == "tools/call" {
+            let refusal = json!({"jsonrpc":"2.0","id":request["message"]["id"],
+                "error":{"code":-32000,"message":UNAVAILABLE}});
+            let _ = self.answer.send(control_reply(id, refusal));
+            return true;
+        }
         let _ = self.requests.send((id.to_owned(), message));
         true
     }
@@ -231,6 +245,10 @@ fn sdk_reply(
             }
         }
     };
+    control_reply(request_id, mcp)
+}
+
+fn control_reply(request_id: &str, mcp: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success",
         "request_id":request_id,"response":{"mcp_response":mcp}}})
 }

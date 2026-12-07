@@ -772,8 +772,9 @@ pub(super) fn admitted_modes(id: &str) -> &'static [EditMode] {
     }
 }
 
+/// Claude is excluded until its coordinator server survives safe mode (1.9.x).
 pub(super) fn children_available(id: &str) -> bool {
-    matches!(id, "claude" | "copilot")
+    id == "copilot"
 }
 
 pub(super) fn picker_clients(probe: Option<Probe>) -> Vec<WorkbenchClientCapability> {
@@ -1186,10 +1187,7 @@ mod tests {
         for id in ["claude", "copilot", "grok", "agy", "codex"] {
             let entry = picker_client(id, executable.clone(), None);
             assert!(!entry.write_root_enforced);
-            assert_eq!(
-                entry.children_available,
-                entry.available && matches!(id, "claude" | "copilot")
-            );
+            assert_eq!(entry.children_available, entry.available && id == "copilot");
             match id {
                 "grok" | "agy" => {
                     assert_eq!(entry.available, cfg!(windows));

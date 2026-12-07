@@ -1187,6 +1187,12 @@ impl Chat {
     }
 
     fn child_policy(&mut self, cx: &mut Context, enable: bool) -> Result<(), ErrorLine> {
+        if enable && self.adapter == "claude" {
+            return Err(owner_error(
+                "workbench_claude_children_unavailable",
+                crate::workbench::owner_refusal_message("workbench_claude_children_unavailable"),
+            ));
+        }
         if enable
             && (is_help_draft(&self.draft)
                 || self

@@ -971,19 +971,23 @@ fn reviewed(
 const APPLY_REPLAY_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
 const RESPONSE_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
-/// Replays the identical keyed apply while only its outcome is unknown.
+/// Replays the identical keyed apply while only its outcome is unknown. The
+/// first send always happens; a replay starts only while the deadline has not
+/// passed, after a pause that ends before it. The last answer is returned.
 fn replay_unknown_apply<E>(
     mut send: impl FnMut() -> Result<ControlResponse, E>,
     deadline: std::time::Instant,
 ) -> Result<ControlResponse, E> {
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
     loop {
         let response = send()?;
         let unknown =
             matches!(&response, ControlResponse::Failure { code } if code == RESPONSE_UNKNOWN);
-        if !unknown || std::time::Instant::now() >= deadline {
+        let now = std::time::Instant::now();
+        if !unknown || now + PAUSE >= deadline {
             return Ok(response);
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        std::thread::sleep(PAUSE);
     }
 }
 
@@ -1240,6 +1244,21 @@ mod tests {
             assert_eq!(sends, 1, "{code}");
             assert!(matches!(last, ControlResponse::Failure { code: got } if got == code));
         }
+        // A replay never starts at or after the deadline.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);
+        let mut started = Vec::new();
+        let last = super::replay_unknown_apply(
+            || -> Result<_, ()> {
+                started.push(std::time::Instant::now());
+                Ok(failure("registry_response_unknown_retry_with_key"))
+            },
+            deadline,
+        )
+        .unwrap();
+        assert!(matches!(last, ControlResponse::Failure { code }
+            if code == "registry_response_unknown_retry_with_key"));
+        assert!((2..=4).contains(&started.len()), "{}", started.len());
+        assert!(started.iter().all(|at| *at < deadline));
         // The budget bounds an outcome that stays unknown.
         let mut sends = 0;
         let last = super::replay_unknown_apply(

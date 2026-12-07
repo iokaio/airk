@@ -113,7 +113,7 @@ fn help_chat_host_checks_tool_roster_and_refuses_twenty_disallowed_fake_calls() 
         with_child["send"]["allow_subagents"] = json!(true);
         assert_eq!(
             request(&mut host, 9, with_child).unwrap()["code"],
-            "workbench_subagents_off"
+            "workbench_claude_children_unavailable"
         );
 
         let admitted = request(&mut host, 10, body(&packet)).unwrap();

@@ -1262,6 +1262,10 @@ impl<'a> Host<'a> {
             input.turn_kind,
             input.edit_mode,
         )?;
+        if input.allow_subagents && input.adapter_id == "claude" {
+            // Known issue for 1.9: safe mode drops the stdio coordinator server.
+            return Err(claude::CHILDREN_UNAVAILABLE);
+        }
         if input.allow_subagents && matches!(input.adapter_id.as_str(), "grok" | "agy") {
             return Err("workbench_subagents_off");
         }
@@ -1481,6 +1485,8 @@ struct Turn {
     prepared: Option<Launch>,
     help: Option<help_chat::Session>,
     evidence: Option<recording::EvidenceRelay>,
+    /// Claude's init reported the in-process turn server connected.
+    evidence_verified: bool,
     recorded: Result<Option<RecordedTurn>, RecordingRefusal>,
     registered_recording: bool,
     link: Option<Link>,
@@ -1574,6 +1580,7 @@ impl Turn {
             prepared: Some(prepared.launch),
             help: None,
             evidence: None,
+            evidence_verified: false,
             recorded: Ok(None),
             registered_recording: false,
             link: None,
@@ -2002,10 +2009,14 @@ impl Turn {
             }
         }
 
+        let calls_open = self.fenced
+            && self.evidence_verified
+            && self.snapshot.vendor_session_id.is_some()
+            && self.drain_deadline.is_none();
         if self
             .link
             .as_ref()
-            .is_some_and(|link| link.serve_evidence(&frame))
+            .is_some_and(|link| link.serve_evidence(&frame, calls_open))
         {
             return;
         }
@@ -2054,11 +2065,15 @@ impl Turn {
             Some("system") if frame["subtype"] == "init" && self.fenced => {
                 if frame["permissionMode"].as_str() != Some(expected_mode) {
                     self.lost(now, outcomes);
-                } else if self.link.as_ref().is_some_and(Link::serves_sdk_evidence)
-                    && !evidence_mcp::claude_init_connected(&frame)
-                {
-                    // Decision 78: a turn never runs without its AIRK connection.
-                    self.refuse_startup(evidence_mcp::UNAVAILABLE, now, outcomes);
+                } else if self.link.as_ref().is_some_and(Link::serves_sdk_evidence) {
+                    if evidence_mcp::claude_init_connected(&frame)
+                        && self.snapshot.vendor_session_id.is_some()
+                    {
+                        self.evidence_verified = true;
+                    } else {
+                        // Decision 78: a turn never runs without its AIRK connection.
+                        self.refuse_startup(evidence_mcp::UNAVAILABLE, now, outcomes);
+                    }
                 }
             }
             Some("user")

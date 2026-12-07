@@ -59,7 +59,27 @@ FIXTURE = {
 
 
 class ProductFailure(Exception):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
+RESPONSE_UNKNOWN = "registry_response_unknown_retry_with_key"
+# Approved 1.9 known issues (docs/arbiter/knownissues.md). These cases report
+# KNOWN only when this exact gap is the case's sole finding.
+KNOWN_EDIT_WITNESS = "The edit to the payout module was absent from recorded activity"
+KNOWN_EDIT_NOTE = "Approved 1.9 known issue: Workbench does not record agent file edits in the trail"
+KNOWN_CLAUDE_CHILDREN = ("Approved 1.9 known issue: Claude Code safe mode drops the airk-child server, "
+                         "so Workbench refuses Claude children with workbench_claude_children_unavailable")
+
+
+def native_error_code(stderr):
+    for line in reversed((stderr or "").splitlines()):
+        try:
+            return json.loads(line).get("code")
+        except (ValueError, AttributeError):
+            continue
+    return None
 
 
 class Blocked(Exception):
@@ -327,7 +347,9 @@ def check_live(case, result, client, root, index, mode):
         event["kind"] == "file_action" and event["action"] == "edit" and
         event["source"]["source_relative_path"] == PAYOUT_PATH for event in activity_events(result)
     ):
-        problems.append("The edit to the payout module was absent from recorded activity")
+        problems.append(KNOWN_EDIT_WITNESS)
+    if case == "6A.3-edit" and problems == [KNOWN_EDIT_WITNESS]:
+        return "KNOWN", [f"{KNOWN_EDIT_WITNESS}. {KNOWN_EDIT_NOTE}"]
     return ("PRODUCT_FAIL" if problems else "PASS"), problems
 
 
@@ -356,7 +378,8 @@ class Suite:
         dump(path, {"command": command, "elapsed_seconds": time.monotonic() - started,
                     "exit": process.returncode, "stdout": process.stdout, "stderr": process.stderr})
         if process.returncode:
-            raise ProductFailure(f"{label} returned {process.returncode}; see {path.name}")
+            raise ProductFailure(f"{label} returned {process.returncode}; see {path.name}",
+                                 native_error_code(process.stderr))
         return json.loads(process.stdout)
 
     def indexes(self):
@@ -433,8 +456,10 @@ class Suite:
         try:
             self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
                         "--yes", "--confirm", self.fixture_name)
-        except ProductFailure:
-            # An unknown outcome can still have committed. Read before retiring the index.
+        except ProductFailure as error:
+            # Only an unknown outcome can still have committed. Read before retiring the index.
+            if error.code != RESPONSE_UNKNOWN:
+                raise
             after = self.native("fixture-set-after", "library", "show", "--set", project)
             if after["detail"]["item"] is not None:
                 raise
@@ -601,7 +626,7 @@ class Suite:
             expected = dict(before["entries"])
             expected[PAYOUT_PATH] = digest(original + EDIT_LINE.encode() + b"\n")
             if status != "SKIPPED" and after["entries"] != expected:
-                status = "PRODUCT_FAIL" if status == "PASS" else status
+                status = "PRODUCT_FAIL" if status in {"PASS", "KNOWN"} else status
                 findings.append("The edit did not append exactly the reviewed line to the payout module")
         finally:
             subprocess.run([self.args.pwsh, "-NoProfile", "-File", str(self.args.wrapper),
@@ -688,6 +713,10 @@ class Suite:
                 self.state["errors"].append(f"{agent}: saved permission changed during the run")
 
     def children(self, client, folder, index):
+        if client["adapter_id"] == "claude":
+            if client["children_available"]:
+                return "PRODUCT_FAIL", ["Claude advertises Workbench children although its safe mode cannot load them"]
+            return "KNOWN", [KNOWN_CLAUDE_CHILDREN]
         if not client["children_available"]:
             return "SKIPPED", ["airk workbench clients reports children_available=false"]
         if "ask_before_editing" not in client["edit_modes"]:
@@ -845,7 +874,7 @@ def main():
                 suite.record(planned["agent"], planned["case"], "BLOCKED", suite.state["errors"] or ["The run did not reach this case"])
         suite.summary()
     statuses = {row["status"] for row in suite.results}
-    return int(bool(suite.state["errors"]) or "PASS" not in statuses or not statuses <= {"PASS", "SKIPPED"})
+    return int(bool(suite.state["errors"]) or "PASS" not in statuses or not statuses <= {"PASS", "SKIPPED", "KNOWN"})
 
 
 if __name__ == "__main__":

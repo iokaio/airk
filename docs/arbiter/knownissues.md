@@ -1,5 +1,29 @@
 # AIRK candidate known issues
 
+## Workbench does not record agent file edits (1.9 known issue)
+
+Approved by the user on 6 December 2026 for 1.9. A Workbench agent can edit
+files in Automatic, Ask or Full access mode, and the edit lands in the
+working tree, but the turn's trail has no edit row. No Workbench producer
+writes `FileAction { Edit }`. Only hook receipts could, and Workbench runs
+Claude in safe mode, which disables hooks. The trail still records AIRK tool
+calls, the command launch and exit, and the agent's statements. Integrated
+suite 6A.3 reports this gap as KNOWN when it is the only finding. Owner:
+Workbench records. Next action, 1.9.x: design and implement an edit witness
+from the client stream or a host observation.
+
+## Claude Workbench sub-agents are refused (1.9 known issue)
+
+Approved by the user on 6 December 2026 for 1.9. Workbench runs Claude Code
+with `--safe-mode`, which drops the stdio `airk-child` coordinator server, so
+a Claude coordinator could not start Workbench children. In 1.9 the picker
+does not offer children for Claude, and a Claude turn that asks for them is
+refused with `workbench_claude_children_unavailable`: "Claude Code cannot
+start Workbench sub-agents in this release. Turn off Allow sub-agents, or use
+Copilot." Copilot coordinators are unaffected. Integrated suite 6A.5 reports
+Claude as KNOWN while the refusal holds. Owner: Workbench host. Next action,
+1.9.x: [Claude sub-agent connections](../Workbench-v2/claude-subagent-connections.md).
+
 ## Workbench agent answer stream is not redacted (deferred after 1.9)
 
 Recorded 6 December 2026 and agreed by the user. Decision 81 redacts secrets in agent diagnostics and prompt labels. A launched agent's ordinary streamed answer is shown to the user unchanged, as it was before decision 81, because it is the user's own agent answering the same user, and redacting it would corrupt legitimate content such as code. The full-text trail capture of that stream keeps its existing partial secret filter (`crates/airk-service/src/workbench_records/binding/host_activity.rs`), not the shared diagnostic redactor. Owner: Workbench records. Next action, after 1.9: apply stream-aware shared redaction to the retained full-text trail capture only, without changing what is displayed.

@@ -578,6 +578,11 @@ impl Launch {
     }
 }
 
+/// Claude's `--safe-mode` keeps only in-process `sdk` MCP servers, so the
+/// stdio `airk-child` coordinator server never loads. Until the 1.9.x design
+/// lands, a Claude turn refuses Workbench children with this typed reason.
+pub(super) const CHILDREN_UNAVAILABLE: &str = "workbench_claude_children_unavailable";
+
 fn attach_coordinator(
     launch: &Launch,
     args: &mut Vec<String>,
@@ -746,7 +751,17 @@ impl Link {
         let mut sdk_evidence = None;
         let evidence_endpoint = match evidence {
             Some(relay) if !launch.codex && launch.acp.is_none() => {
-                attach_claude_evidence(&mut args, super::evidence_mcp::SdkServer::descriptor())?;
+                // The libtest fixture takes its own fixed arguments.
+                #[cfg(test)]
+                let attach = launch.fixture_args.is_none();
+                #[cfg(not(test))]
+                let attach = true;
+                if attach {
+                    attach_claude_evidence(
+                        &mut args,
+                        super::evidence_mcp::SdkServer::descriptor(),
+                    )?;
+                }
                 sdk_evidence = Some(super::evidence_mcp::SdkServer::start(relay)?);
                 None
             }
@@ -910,10 +925,10 @@ impl Link {
     }
 
     /// Queues a Claude in-process MCP message for the turn connection.
-    pub fn serve_evidence(&self, frame: &Value) -> bool {
+    pub fn serve_evidence(&self, frame: &Value, calls_open: bool) -> bool {
         self.sdk_evidence
             .as_ref()
-            .is_some_and(|server| server.accept(frame))
+            .is_some_and(|server| server.accept(frame, calls_open))
     }
 
     pub fn take_evidence_replies(&self) -> Vec<Value> {

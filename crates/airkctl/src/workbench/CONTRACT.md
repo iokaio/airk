@@ -392,8 +392,15 @@ child, in arrival order, through the same turn recording relay. The control
 frame arrives parsed, so the argument digest covers the re-serialized
 parameters rather than Claude's original bytes. The host
 refuses the turn when Claude's init frame does not report that server
-connected. Claude's coordinator `airk-child` server is still a stdio server
-and is dropped the same way; see the Workbench ledger follow-up. Codex
+connected. Tool calls reach the relay only from that child's own stdout,
+after its init has bound the vendor session and reported the server
+connected, and while the turn is not draining. An earlier call returns a
+JSON-RPC error with no data and is not sent to the service. Claude's
+coordinator `airk-child` server is a stdio server and is dropped the same way.
+For 1.9 a Claude turn that asks for children is refused with
+`workbench_claude_children_unavailable`, and the picker does not offer
+children for Claude ([known issue](../../../../docs/arbiter/knownissues.md),
+[1.9.x design](../../../../docs/Workbench-v2/claude-subagent-connections.md)). Codex
 gets a per-process replacement of the MCP server table. Copilot gets an ACP
 stdio descriptor and explicit AIRK tool names in its launch allowlist. Grok
 and Antigravity use the same ACP stdio descriptor when their route can start.

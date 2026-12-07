@@ -115,6 +115,94 @@ class AgentTurnSuiteTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), original)
             self.assertTrue((receipt / "restored.json").is_file())
 
+    def test_missing_edit_witness_alone_is_the_approved_known_issue(self):
+        exe = r"C:ixture\claude.exe"
+        client = {"adapter_id": "claude", "executable": exe}
+        result = {
+            "turn": {
+                "receipt": {"intended_write_folder": r"C:ixture", "adapter_id": "claude",
+                            "executable": exe, "effective_edit_mode": "automatic"},
+                "recording_address": {"index_id": "isolated-index"},
+                "terminal_kind": "completed", "stop_status": "stopped",
+            },
+            "processes": {"console_pid": 100, "turn_roots": [{"pid": 101, "parent": 100, "image": exe}],
+                          "survivors": []},
+            "activity": {"events": [{"row": {"event": {"kind": "command_exit"}}}]},
+        }
+        args = ("6A.3-edit", result, client, r"C:ixture", "isolated-index", "automatic")
+        status, details = check_live(*args)
+        self.assertEqual(status, "KNOWN")
+        self.assertIn("absent from recorded activity", details[0])
+        self.assertIn("Approved 1.9 known issue", details[0])
+        # Any other finding keeps the case a product failure.
+        result["turn"]["terminal_kind"] = "failed"
+        status, details = check_live(*args)
+        self.assertEqual(status, "PRODUCT_FAIL")
+        self.assertIn("Turn settled as failed", details)
+        # A recorded edit passes outright.
+        result["turn"]["terminal_kind"] = "completed"
+        result["activity"]["events"].append({"row": {"event": {
+            "kind": "file_action", "action": "edit", "source": {"source_relative_path": "payout_export.py"}}}})
+        self.assertEqual(check_live(*args), ("PASS", []))
+
+    def test_claude_children_are_known_only_while_refused(self):
+        with tempfile.TemporaryDirectory() as path:
+            suite = Suite(SimpleNamespace(directory=Path(path)))
+            refused = {"adapter_id": "claude", "children_available": False, "edit_modes": ["automatic"]}
+            status, details = suite.children(refused, Path(path) / "6A.5", "index")
+            self.assertEqual(status, "KNOWN")
+            self.assertIn("workbench_claude_children_unavailable", details[0])
+            offered = dict(refused, children_available=True)
+            self.assertEqual(suite.children(offered, Path(path) / "6A.5", "index")[0], "PRODUCT_FAIL")
+            other = {"adapter_id": "codex", "children_available": False, "edit_modes": ["automatic"]}
+            self.assertEqual(suite.children(other, Path(path) / "6A.5", "index")[0], "SKIPPED")
+
+    def test_fixture_set_delete_accepts_only_an_unknown_outcome_that_committed(self):
+        from agent_turn_suite import ProductFailure
+
+        def run(code, absent):
+            with tempfile.TemporaryDirectory() as path:
+                suite = Suite(SimpleNamespace(directory=Path(path)))
+                suite.fixture_entry = {"id": "idx_1", "backing": "b", "definition_revision": 1}
+                suite.fixture_name = "payout-agent-x"
+                current = {"id": "idx_1", "name": "payout-agent-x", "backing": "b", "definition_revision": 1}
+                link = {"kind": "membership", "value": {"project_id": "prj_1", "index_id": "idx_1"}}
+                calls = []
+
+                def native(label, *args, **_):
+                    calls.append(label)
+                    if label == "fixture-members" or label == "fixture-set-members":
+                        return {"pages": [{"page": {"items": [link]}}]}
+                    if label == "fixture-set":
+                        return {"detail": {"item": {"value": {"name": "payout-agent-x", "definition_revision": 1,
+                                                              "scope_revision": 2, "defaults_revision": 1}}}}
+                    if label == "fixture-set-delete":
+                        raise ProductFailure("fixture-set-delete returned 1", code)
+                    if label == "fixture-set-after":
+                        return {"detail": {"item": None if absent else {"kind": "project"}}}
+                    raise AssertionError(label)
+
+                retired = []
+                indexes = [[current], []]
+                with patch.object(suite, "native", side_effect=native),                         patch.object(suite, "indexes", side_effect=lambda: indexes.pop(0)),                         patch.object(suite, "retire_index", side_effect=lambda *a: retired.append(a)):
+                    try:
+                        suite.retire_fixture()
+                    except ProductFailure as error:
+                        return "raised", error.code, calls, retired
+                return "retired", None, calls, retired
+
+        outcome, _, calls, retired = run("registry_response_unknown_retry_with_key", True)
+        self.assertEqual(outcome, "retired")
+        self.assertEqual(calls[-1], "fixture-set-after")
+        self.assertEqual(len(retired), 1)
+        outcome, code, calls, retired = run("confirmation_mismatch", True)
+        self.assertEqual((outcome, code), ("raised", "confirmation_mismatch"))
+        self.assertNotIn("fixture-set-after", calls)
+        self.assertEqual(retired, [])
+        outcome, _, _, retired = run("registry_response_unknown_retry_with_key", False)
+        self.assertEqual(outcome, "raised")
+        self.assertEqual(retired, [])
+
     def test_empty_painted_trail_is_a_product_failure(self):
         result = {"trail_view": {"status": "no_session", "events": [], "session_id": None}}
         self.assertEqual(check_trail_view(result, "recorded-session"),

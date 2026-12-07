@@ -82,6 +82,9 @@ pub(crate) fn owner_refusal_message(code: &str) -> &str {
         acp::COPILOT_STARTUP_ACCESS_UNVERIFIED => {
             "Run copilot once in the working folder, choose \"Yes, and remember this folder for future sessions\" and sign in if Copilot asks."
         }
+        claude::CHILDREN_UNAVAILABLE => {
+            "Claude Code cannot start Workbench sub-agents in this release. Turn off Allow sub-agents, or use Copilot."
+        }
         evidence_mcp::UNAVAILABLE => {
             "Could not establish the private AIRK tools connection for this turn."
         }

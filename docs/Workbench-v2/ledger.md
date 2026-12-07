@@ -6926,3 +6926,57 @@ bytes. The changed PowerShell script parsed, and its new 4.7 check passed
 against the retained `4.7-set-apply` receipt. The Python harness files
 parsed. No installed journey or agent turn ran, so the Claude SDK route is
 proven only against the native relay fixture.
+
+### 6 December 2026 — Approved 1.9 known issues and review fixes for the 6A diagnosis
+
+The user approved two 1.9 known issues: Workbench does not record agent file
+edits, and Claude Workbench sub-agents are unavailable because safe mode
+drops the stdio `airk-child` server. Both are in
+`docs/arbiter/knownissues.md`. A Claude turn that asks for children is now
+refused before packet preparation with `workbench_claude_children_unavailable`.
+The picker no longer offers Claude children, and the console names the reason.
+The 1.9.x transport and authority design is
+[Claude sub-agent connections](claude-subagent-connections.md). The 6A runner
+reports 6A.3-edit as KNOWN when the missing edit witness is its only finding.
+It reports Claude 6A.5 as KNOWN while Claude children are refused, and as a
+product failure if Claude advertises them. Bundled Help does not yet state the
+Claude child limit, because changing it regenerates the Help and admin
+bundles. It is left for the next Help regeneration.
+
+Copilot's security review of `7ba424022`, `3a2cda991`, `a093a536a` and
+`186600670` found one P1 and three P2s. It confirmed the keyed replay is
+idempotent and contract-consistent, and that the selection retry did not
+widen.
+
+- **P1.** The Claude SDK route accepted tool calls before the turn's init and
+  without a bound vendor session. Calls now reach the relay only after the
+  launched child's own init binds the vendor session and reports the server
+  connected, and while the turn is not draining. Earlier calls return a
+  JSON-RPC error with no data and never reach the service. A session mismatch
+  already ends the turn. The frames are read only from the host-created
+  stdout pipe of the exact child, which replaces the stdio route's leaf
+  membership proof.
+- **P2, replay window.** A replay now starts only while the remaining 15 s
+  budget allows the pause. Each in-flight request keeps the service's own
+  reply window.
+- **P2, harness.** The fixture-set delete fallback now accepts only
+  `registry_response_unknown_retry_with_key`, followed by a re-read showing
+  the set is gone.
+- **P2, tests.** Endpoint and host tests now cover these cases with
+  independent expectations: a call before the bound init returns no data,
+  calls after revocation are witnessed as revoked, a turn whose init lacks
+  the server is refused, and replays never start at or after the deadline.
+
+The 4.6-off-nonsense (`scoped_connect_other`, then `worker_failed`) and 4.1
+(`scoped_read_unavailable`) intermittents remain open. Neither could be
+reproduced cheaply without restarting or loading the installed service.
+
+Validation, self-reviewed. In the worktree `target/` (C:, incremental, 16
+jobs, offline, locked), `cargo clippy -p airkctl --all-targets --features
+test-support -- -D warnings` passed. Nextest profile `ci` selected 46
+`airkctl` evidence, Claude, child, sub-agent, Help, picker and replay tests,
+with 428 skipped. 45 passed. `child_mcp_stop_and_owner_loss_drain_twenty_active_trees`
+missed its 8 s per-event fixture deadline in that parallel batch. Run alone,
+it passed in 16.7 s. It builds its turns without admission or an evidence
+relay, so it does not reach the changed paths. It is recorded as an existing
+timing sensitivity, not retried away. The harness unit tests passed 16 of 16.
