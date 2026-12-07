@@ -1067,6 +1067,47 @@ mod library_json {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn service_register_lost_reply_gives_projects_check_in_text_and_json()
+    -> anyhow::Result<()> {
+        let binding = "05".repeat(32);
+        let check = format!(
+            "airk projects --runtime-dir <control> with the same control directory and look for project {binding}"
+        );
+        let args = [
+            "--data-dir",
+            ".",
+            "service",
+            "register",
+            "--runtime-dir",
+            "<control>",
+        ];
+        for format in ["text", "json"] {
+            let mut registrations = 0;
+            let ((code, stdout, stderr), _) = exchange_format(format, &args, |method| {
+                if method.get("plan_registration").is_some() {
+                    return json!({"status":"registration_plan","registration":registration()});
+                }
+                assert_eq!(method["register"]["project"]["binding"], binding);
+                registrations += 1;
+                // The owner received Register, but its reply cannot be decoded.
+                json!({"status":"lost_reply"})
+            })
+            .await?;
+            assert_eq!(registrations, 1);
+            assert!(stdout.is_empty(), "{stdout}");
+            assert_recovery_check(
+                format,
+                code,
+                &stderr,
+                &check,
+                "service_request_outcome_unknown",
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn init_and_restart_report_read_only_checks_in_text_and_json() -> anyhow::Result<()> {
         let native = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});

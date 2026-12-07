@@ -8719,3 +8719,21 @@ default owner and interactive Explorer matched `TYAI\tdotn` and SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`. Commands, elapsed times,
 timing paths, frozen source hashes and JUnit receipts are retained under
 `temp/registry-recovery-hints/`.
+
+## 7 December 2026 · Lost service registration reply
+
+The review follow-up on `bb21c5dbd` sends the result of
+`ControlMethod::Register` through the shared CLI outcome handler. When
+the registration request was sent but its reply cannot be decoded, the
+CLI returns exit 6 and points to `airk projects --runtime-dir <control>`
+with the original control directory and planned project binding. Planning
+errors keep their existing handling. The native-pipe regression verifies
+one registration submission and the recovery hint in both text and JSON.
+
+Windows Nextest passed all 462 `airkctl` tests, with 21 ignored. Formatting,
+warnings-denied Clippy and whitespace checks passed. The checked Windows
+user, token owner and interactive Explorer matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The run used the warm
+isolated target with six Cargo jobs and incremental compilation. The
+commands, timings, source hashes and JUnit are retained in
+`temp/registry-register-decode/`.

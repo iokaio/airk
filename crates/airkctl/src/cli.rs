@@ -1446,14 +1446,11 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
                 "Run airk projects --runtime-dir <control> with the same control directory and look for project {}.",
                 project.binding
             );
-            match crate::service::request(
-                &runtime_dir,
-                ControlMethod::Register { project },
-                VERSION,
-            ) {
-                Ok(response) => print_control_with_check(cx, &response, Some(&check)),
-                Err(line) => fail_with_outcome_check(cx, line, Some(&check)),
-            }
+            control_reply(
+                cx,
+                crate::service::request(&runtime_dir, ControlMethod::Register { project }, VERSION),
+                Some(&check),
+            )
         }
         ServiceCommand::PrepareRegistration => {
             let Some(data) = selection.data_dir.as_deref() else {
