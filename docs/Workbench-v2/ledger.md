@@ -8457,3 +8457,27 @@ Validation in the checkout on Windows:
 - `python -B scripts/dev/d6_archive_docs.py --check` checked the archive and local links with zero problems in 47.760 s.
 - `python -B -m unittest -v scripts.tests.test_check_repo scripts.tests.test_d6_archive_docs scripts.tests.test_boundary_check scripts.tests.test_simplify_metrics` passed all 38 selected tests in 26.966 s. The owned temporary fixture parent was empty at cleanup.
 - The local commit is gated on `git diff --cached --check`. The next action is Copilot review of the signed-off commit.
+
+## 7 December 2026 · Gate harness rebase after the VS Code and browser fixes
+
+`fix/gate-harness-r2` replays all three harness commits onto
+`5ea2ed88c394e21e1439a7a665e46022004e8dac`. Case 13.1 uses the editor's
+per-case fixture name and always runs the checked fixture setup. It verifies
+set deletion and index retirement before releasing the fixture directory.
+The two Records slots in 13.11 and 13.12 use that same setup and cleanup
+contract and retain their separate paths. The browser imports retain both
+preview process observation and Records fixtures. Comparator usage lists
+both `workbench-search` and the two-version `upgrade-library`.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. The Node 24.15.0 browser and extension
+suites passed all 26 cases with the private Edge fixture enabled, in
+4.621 s. The profile was removed after Edge exited. The pinned console
+Python passed 22 section 6A tests and 14 comparator tests. PowerShell
+parsed five wrappers and previewed integrated sections 2, 4, 8 and 10,
+browser cases 5.2, 5.3, 6.4 and 6.9–6.11, editor cases 13.1, 13.5,
+13.7 and 13.9–13.12, all eight section 6A selectors, and Keep Data
+sections 9 and 15. All 32 Keep Data harness checks passed. Logs are in
+`temp/gate-harness-r2/`. The installed gate remains separate from these
+checks.
