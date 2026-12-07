@@ -30,6 +30,20 @@ def valid_identities(*rows):
 
 
 class HostedSigningContracts(unittest.TestCase):
+    def test_acquires_bundled_model_inputs_before_provisioning(self):
+        workflow = (signing.ROOT / ".github/workflows/macos-signing.yml").read_text(encoding="utf-8")
+        self.assertIn("  workflow_dispatch:\n    inputs:\n      model_inputs_asset_id:\n", workflow)
+        steps = workflow.split("\n      - ")
+        model_step = next(step for step in steps if step.startswith("name: Prepare pinned bundled model build inputs\n"))
+        self.assertIn("GH_TOKEN: ${{ github.token }}", model_step)
+        self.assertIn("MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}", model_step)
+        self.assertIn("shell: bash", model_step)
+        commands = model_step.split("run: |\n", 1)[1].splitlines()
+        self.assertEqual([command.strip() for command in commands], [
+            'python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model',
+            "python scripts/provision-local-model.py --destination target/local-vector-model",
+        ])
+
     def test_shared_ticket_transport_covers_every_hosted_mac_signing_caller(self):
         action_path = ".github/actions/macos-ticket-network/action.yml"
         action = (signing.ROOT / action_path).read_text(encoding="utf-8")

@@ -2,6 +2,11 @@
 name: Signed macOS candidates
 on:
   workflow_dispatch:
+    inputs:
+      model_inputs_asset_id:
+        description: Official authenticated build-only model asset ID (native catalog pins remain authoritative)
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -40,7 +45,13 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix packages/vscode
       - name: Prepare pinned bundled model build inputs
-        run: python scripts/provision-local-model.py --destination target/local-vector-model --download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL_INPUTS_ASSET_ID: ${{ inputs.model_inputs_asset_id || vars.AIRK_MODEL_BUILD_INPUT_ASSET_ID }}
+        shell: bash
+        run: |
+          python scripts/model-build-inputs.py acquire --asset-id "$MODEL_INPUTS_ASSET_ID" --destination target/local-vector-model
+          python scripts/provision-local-model.py --destination target/local-vector-model
       - name: Prepare pinned static CPU inference inputs
         run: python scripts/provision-static-onnx-runtime.py --destination target/static-onnx-runtime/${{ matrix.target }} --target ${{ matrix.target }} --download --download-tools --build --parallel 2 --github-env
       # Build order (split §10.5.3): the admin bundle is checked before native compilation.

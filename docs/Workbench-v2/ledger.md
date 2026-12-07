@@ -8328,3 +8328,21 @@ comment documenting the removal of `packages/vscode/src/test/nativeSmoke.test.ts
 No executable reference in that scan points to a removed script. The
 workflow's SHA-pinned actionlint passed locally across all nine workflows.
 The worker self-reviewed the record. No GitHub writes or workflow runs were made.
+
+### 7 December 2026 — Authenticated MiniLM inputs for hosted macOS signing
+
+The manual Signed macOS candidates workflow now resolves
+`model_inputs_asset_id` before `AIRK_MODEL_BUILD_INPUT_ASSET_ID`. The
+model step acquires the catalog-verified asset with the job's contents-read
+GitHub token, then provisions `target/local-vector-model` from the same
+destination. The hosted job still requires an official uploaded asset ID.
+[Signing workflow](../../.github/workflows/macos-signing.yml)
+
+Windows validation ran as `TYAI\tdotn`, with the desktop, effective user
+and default owner matching SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The workflow regression failed before the correction. The combined
+`python -B -m unittest scripts.tests.test_model_build_inputs scripts.tests.test_ci_macos_signing`
+selection passed all 23 tests. Under WSL Ubuntu UID 1000, the CI-pinned
+actionlint 1.7.12 archive matched the workflow's SHA-256 and
+`actionlint -shellcheck= -pyflakes= .github/workflows/*.yml` passed all nine
+workflows. The worker self-reviewed the change. No hosted workflow ran.
