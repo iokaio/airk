@@ -133,16 +133,26 @@ impl Job {
         {
             return Err(ReadRefusal::InsufficientHostMemory);
         }
-        let policy = model::ThreadPolicy::for_host(
-            observation.logical_cpus,
-            observation.configuration.preset,
-        );
+        // Charge the sessions to the service resource reservation, which
+        // also checks freshly observed free memory, before any graph loads.
+        let runtime = tokio::runtime::Handle::try_current().map_err(|_| ReadRefusal::Runtime)?;
+        let (policy, reservation) = model::admit_sessions(
+            model::ThreadPolicy::for_host(
+                observation.logical_cpus,
+                observation.configuration.preset,
+            ),
+            |bytes| {
+                runtime
+                    .block_on(state.supervisor.reserve_optional(bytes))
+                    .ok()
+            },
+        )?;
         let bundle = Bundle::load(&model::executable()?, GteRoute::Cpu, deadline)?;
         *verified = true;
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
         }
-        Resident::open(bundle, policy)
+        Resident::open(bundle, policy, Some(reservation))
     }
 }
 

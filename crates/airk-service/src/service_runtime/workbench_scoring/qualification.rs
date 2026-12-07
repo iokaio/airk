@@ -103,7 +103,7 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
             std::thread::available_parallelism().map_or(1, usize::from),
             airk_core::service_resources::ResourcePreset::Balanced,
         );
-        let mut resident = Resident::open(bundle, policy)
+        let mut resident = Resident::open(bundle, policy, None)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options)?;
@@ -265,7 +265,7 @@ pub(crate) fn run_threads(args: &[String]) -> Result<serde_json::Value> {
         let bundle = Bundle::load(&executable, GteRoute::Cpu, far())
             .map_err(|reason| anyhow::anyhow!("gte payload refused: {reason:?}"))?;
         let opening = Instant::now();
-        let mut resident = Resident::open(bundle, policy)
+        let mut resident = Resident::open(bundle, policy, None)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
         let mut witness_error = 0.0_f32;

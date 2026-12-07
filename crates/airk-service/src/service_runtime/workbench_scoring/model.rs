@@ -127,6 +127,43 @@ pub(super) struct ThreadPolicy {
     pub(super) spinning: bool,
 }
 
+/// Service memory charged for the first scoring session: the INT8 graph,
+/// its arena use and the tokenizer. The measured peak working set of a whole
+/// diagnostic process with one session was 381 MiB on x64 and 528 MiB on the
+/// Mac Neo.
+pub(super) const FIRST_SESSION_BYTES: u64 = 512 << 20;
+/// Charged for each further session. A second session added 168 MiB on x64
+/// and 236 MiB on the Neo.
+pub(super) const EXTRA_SESSION_BYTES: u64 = 256 << 20;
+
+/// Charge the policy's sessions to the service resource reservation before
+/// any of them opens. `reserve` asks the owning accounting for that many
+/// bytes and returns the held charge, or nothing when the resource policy or
+/// the observed free memory refuses it. When two sessions do not fit, scoring
+/// opens one session with all of the policy's threads; when one does not fit
+/// either, it refuses with the existing memory reason.
+pub(super) fn admit_sessions<R>(
+    policy: ThreadPolicy,
+    mut reserve: impl FnMut(u64) -> Option<R>,
+) -> Result<(ThreadPolicy, R), ReadRefusal> {
+    let sessions = policy.sessions.max(1);
+    let wanted = FIRST_SESSION_BYTES + EXTRA_SESSION_BYTES * (sessions as u64 - 1);
+    if let Some(charge) = reserve(wanted) {
+        return Ok((policy, charge));
+    }
+    if sessions > 1
+        && let Some(charge) = reserve(FIRST_SESSION_BYTES)
+    {
+        let single = ThreadPolicy {
+            sessions: 1,
+            intra_threads: sessions * policy.intra_threads,
+            spinning: policy.spinning,
+        };
+        return Ok((single, charge));
+    }
+    Err(ReadRefusal::InsufficientHostMemory)
+}
+
 impl ThreadPolicy {
     /// The policy before decision 86: one session with four threads.
     pub(super) const DEFAULT: Self = Self {
@@ -169,10 +206,19 @@ pub(in crate::service_runtime) struct Resident {
     sessions: Vec<Session>,
     compiler: GteCompiler,
     _arena: CpuArena,
+    /// The service memory charge for these sessions. Declared last, so it is
+    /// released only after the sessions and the arena are gone.
+    _reservation: Option<airk_kernel::service_resources::OptionalReservation>,
 }
 
 impl Resident {
-    pub(super) fn open(bundle: Bundle, policy: ThreadPolicy) -> Result<Self, ReadRefusal> {
+    /// Open the policy's sessions. The service passes the reservation that
+    /// charges them to its resource policy; diagnostics pass none.
+    pub(super) fn open(
+        bundle: Bundle,
+        policy: ThreadPolicy,
+        reservation: Option<airk_kernel::service_resources::OptionalReservation>,
+    ) -> Result<Self, ReadRefusal> {
         let compiler =
             GteCompiler::from_verified(&bundle.tokenizer).map_err(|_| ReadRefusal::Integrity)?;
         airk_retrieval::ensure_runtime_environment().map_err(|_| ReadRefusal::Runtime)?;
@@ -186,6 +232,7 @@ impl Resident {
             sessions,
             compiler,
             _arena: arena,
+            _reservation: reservation,
         })
     }
 
@@ -520,6 +567,51 @@ mod tests {
         Ok(())
     }
 
+    /// The real service accounting with injected memory observations: a
+    /// 16 GiB machine under the default preset, and `free` bytes observed
+    /// free at the moment of each reservation.
+    #[test]
+    fn two_sessions_open_on_a_large_machine_and_one_on_a_tight_one() -> anyhow::Result<()> {
+        use airk_core::{identity::Incarnation, service_resources::ResourceConfiguration};
+        use airk_kernel::service_resources::Resources;
+
+        let wanted = ThreadPolicy {
+            sessions: 2,
+            intra_threads: 2,
+            spinning: false,
+        };
+        let admit = |free: u64| -> anyhow::Result<_> {
+            let resources = Resources::new(ResourceConfiguration::default(), 8, Some(16 << 30))?;
+            let before = resources.snapshot().memory_reserved_bytes;
+            let mut next = 0_u8;
+            let outcome = admit_sessions(wanted, |bytes| {
+                next += 1;
+                resources
+                    .reserve_optional(Incarnation::from_bytes([next; 16]), bytes, Some(free))
+                    .ok()
+            });
+            let charged = resources.snapshot().memory_reserved_bytes - before;
+            Ok((outcome.map(|(policy, _charge)| policy), charged))
+        };
+        // 8 GiB free: both sessions are charged, 512 MiB and 256 MiB.
+        assert_eq!(admit(8 << 30)?, (Ok(wanted), 768 << 20));
+        // 800 MiB free: two sessions need 768 MiB plus the 256 MiB the
+        // accounting keeps free, so one session opens with all four threads
+        // and only its 512 MiB stay charged.
+        let single = ThreadPolicy {
+            sessions: 1,
+            intra_threads: 4,
+            spinning: false,
+        };
+        assert_eq!(admit(800 << 20)?, (Ok(single), 512 << 20));
+        // 600 MiB free: not even one session fits, and nothing stays charged.
+        assert_eq!(
+            admit(600 << 20)?,
+            (Err(ReadRefusal::InsufficientHostMemory), 0)
+        );
+        Ok(())
+    }
+
     #[test]
     fn the_thread_policy_follows_the_processor_count_and_the_preset() {
         use airk_core::service_resources::ResourcePreset::{Balanced, Responsive, Throughput};
@@ -677,7 +769,7 @@ mod tests {
         let bundle = Bundle::read(&root, route, started + Duration::from_secs(10))
             .map_err(|reason| anyhow::anyhow!("model bundle refused: {reason:?}"))?;
         let options = RunOptions::new()?;
-        let mut resident = Resident::open(bundle, ThreadPolicy::DEFAULT)
+        let mut resident = Resident::open(bundle, ThreadPolicy::DEFAULT, None)
             .map_err(|reason| anyhow::anyhow!("ort session refused: {reason:?}"))?;
         let cold = started.elapsed();
         assert!(
