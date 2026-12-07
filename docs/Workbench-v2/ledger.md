@@ -6620,3 +6620,39 @@ dependencies came from the local cache.
   8 of 8.
 
 The installed rerun of sections 12 and 13 belongs to the gate seat.
+
+## 6 December 2026 — Open-read scoring bound to the captured stored default
+
+The Copilot security review of 38460cd4c
+(`wb-install/temp/extension-gate/REVIEW.md`) found one P1. `openSearchScope`
+derived the expected scoring scope from the reply itself. It accepted a reply
+for a subset of a direct default, any index under a set-based default, and a
+reply under a default changed elsewhere during the read.
+
+The Explorer and both Workbench Open searches now capture the stored-default
+route before sending. When a reply carries scoring,
+`WindowScope.openDefaultSelection` resolves that captured default from the
+catalog at the reply's admitted catalog revision. The result is the direct
+indexes plus the scoped members of each index set, with the sets as Projects,
+and, for each index reached only through sets, the sets that grant it. A
+directly named index reads whole. `openSearchScope` binds scoring only when the
+reply's `agent` selection equals that resolution exactly. A combined reply
+must have the same indexes and the same set Projects. A single-index reply
+must have the one index with exactly its granting sets. A subset, a superset,
+another set expansion or a different Project attribution is refused.
+`WindowScope.confirmWorkspaceDefault` then re-resolves the folder natively. If
+the default changed, scoring is refused with "The stored workspace default
+changed during the read. The results are out of date", the prior Explorer
+result stays marked stale, and the window resolves the new default.
+
+The regressions write their expected selections out independently: exact
+direct, exact mixed direct-plus-set, subset, superset, unrelated set
+expansion, wider set attribution, dropped set Projects, a reply under
+another stamp, and a default changed during the read, in the Explorer and in
+Workbench. `WindowScope` expands a set across two catalog pages, omits
+an empty-scope membership, refuses another catalog revision, and re-resolves
+a replaced default.
+
+The 9c10a3a44 README reorder left the download link at the site root, which
+a682628d9 had shortened. 769bc86fb restores the reviewed page
+`https://airk.ioka.io/index.html` that U59 and the Download action use.

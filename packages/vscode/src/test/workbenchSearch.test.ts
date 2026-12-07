@@ -1261,17 +1261,21 @@ test('editor Send refuses a prepared Full preview without human acknowledgement 
     assert.equal(launches,0); panel.dispose();
 });
 
-test('Workbench search under a stored workspace default binds scoring metadata to its own Open selection', async () => {
+test('Workbench search under a stored workspace default binds scoring only to the captured default selection', async () => {
     const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
     const workspace = path.resolve('/workspace');
     const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
-    const scope = { workspace, workspaceDefault: JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 }) };
-    let scoringScope: object = openScope.selection;
+    const stored = JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 });
+    const scope = { workspace, workspaceDefault: stored };
+    let scoringScope: object = openScope.selection, confirmed = true, catalogIndexes: string[] = [...indexIds];
+    const resolutions: unknown[] = [];
     Object.assign(f.host.windowScope, {
         readRoute: () => ({ state: 'workspace', ...scope }),
         retryScope: () => scope,
         searchScopeSummary: () => ({ active: false }),
         openIndexRoots: async () => roots,
+        openDefaultSelection: async (value: string, revision: number) => { resolutions.push([value, revision]); return { indexes: catalogIndexes, projects: [], via: {} }; },
+        confirmWorkspaceDefault: async (captured: unknown) => { resolutions.push(captured); return confirmed; },
     });
     f.session.invoke = async argv => {
         f.invocations.push([...argv]);
@@ -1283,11 +1287,20 @@ test('Workbench search under a stored workspace default binds scoring metadata t
     const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
     try {
         await panel.open('settlement date');
-        assert.equal(panel.snapshot().error, undefined, 'scoring of the admitted Open selection is not a scope mismatch');
+        assert.equal(panel.snapshot().error, undefined, 'scoring of the exact captured default is not a scope mismatch');
         assert.equal(panel.snapshot().results.length, 2);
         assert.deepEqual(panel.snapshot().codeScoring, { state: 'ordinary', reason: 'timed_out', scope: openScope.selection });
+        assert.deepEqual(resolutions, [[stored, 1], { state: 'workspace', ...scope }]);
         scoringScope = { ...openScope.selection, scope_identity: 'ef'.repeat(32) };
         await panel.open('settlement date');
-        assert.match(String(panel.snapshot().error), /differs from the live search scope/, 'scoring from another selection is still refused');
+        assert.match(String(panel.snapshot().error), /differs from the live search scope/, 'scoring from another selection is refused');
+        scoringScope = openScope.selection;
+        catalogIndexes = [indexIds[0]];
+        await panel.open('settlement date');
+        assert.match(String(panel.snapshot().error), /differs from the stored workspace default/, 'a reply wider than the default is refused');
+        catalogIndexes = [...indexIds]; confirmed = false;
+        await panel.open('settlement date');
+        assert.match(String(panel.snapshot().error), /changed during the read/, 'a default replaced during the read is refused');
+        assert.deepEqual(panel.snapshot().results, []);
     } finally { panel.dispose(); }
 });

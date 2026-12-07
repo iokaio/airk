@@ -562,3 +562,31 @@ test('window retry scope exposes a copied public epoch and disappears when the g
     assert.notDeepEqual(observed.retryScope(),first,'caller cannot mutate the active scope');
     scope.lost();assert.equal(observed.retryScope(),undefined);
 });
+
+test('a stored workspace default resolves to its catalog selection, and a changed default is not confirmed', async () => {
+    const s = session(() => 7);
+    const stored = (index_ids: string[], index_set_ids: string[]) => JSON.stringify({ folder: '/src/demo', index_ids, index_set_ids, applied_unix_ms: 1 });
+    let resolved: any = { workspace: '/src/demo', workspaceDefault: stored([idx(4)], [prj(1)]) }, resolutions = 0;
+    const scope = new WindowScope(s.fake, ready, memento(), base, undefined, { resolveFolder: async () => { resolutions++; return resolved; } } as any);
+    await scope.ensureDefault('/src/demo');
+    assert.deepEqual(scope.readRoute(), { state: 'workspace', ...resolved });
+    // Set 1 grants idx 1 and idx 2 at revision 7 (idx 3's membership has an empty scope); idx 4 is named directly.
+    assert.deepEqual(await scope.openDefaultSelection(resolved.workspaceDefault, 7),
+        { indexes: [idx(4), idx(1), idx(2)], projects: [prj(1)], via: { [idx(1)]: [prj(1)], [idx(2)]: [prj(1)] } });
+    // A directly named index reads whole even when a chosen set also contains it.
+    assert.deepEqual(await scope.openDefaultSelection(stored([idx(1)], [prj(1)]), 7),
+        { indexes: [idx(1), idx(2)], projects: [prj(1)], via: { [idx(2)]: [prj(1)] } });
+    assert.deepEqual(await scope.openDefaultSelection(stored([idx(4)], []), 7), { indexes: [idx(4)], projects: [], via: {} });
+    await assert.rejects(scope.openDefaultSelection(stored([idx(4)], [prj(1)]), 8), (error: any) => error.code === 'catalog_revision_changed');
+    await assert.rejects(scope.openDefaultSelection(stored([], []), 7), (error: any) => error.code === 'window_scope_selection_invalid');
+    const captured = scope.readRoute() as any;
+    assert.equal(await scope.confirmWorkspaceDefault(captured), true);
+    // Another client replaced the default between the request and the reply.
+    resolved = { workspace: '/src/demo', workspaceDefault: stored([idx(4)], []) };
+    const before = resolutions;
+    assert.equal(await scope.confirmWorkspaceDefault(captured), false);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.ok(resolutions > before + 1, 'the changed default is resolved again');
+    assert.deepEqual(scope.readRoute(), { state: 'workspace', ...resolved }, 'the window now reads the new default');
+    assert.equal(await scope.confirmWorkspaceDefault(captured), false, 'the captured default stays unconfirmed');
+});

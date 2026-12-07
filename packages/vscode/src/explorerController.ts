@@ -15,7 +15,8 @@ import { agentFactRequest, sessionsView, type AgentFactInput, type AgentFactView
 import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
-import { openSearchScope, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
+import type { OpenDefaultSelection } from './explorerContracts';
+import { openReplyRevision, openSearchScope, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
 import { displayPath } from './explorerSource';
 import { exportStrategy, importPlan, importRecipe, importStrategy, listWorkspaceFiles, loadWorkspaceFile, dirtyAt, openPlanDraft, openSource, savePlanInWorkspace } from './explorerWorkspaceIO';
@@ -161,6 +162,10 @@ export interface WindowScopeHost {
     describe?(kind: 'index' | 'set', id: string, text: string | undefined): Promise<Record<string, unknown>>;
     clearSearchScope(): Promise<void>;
     onDidChange(listener: () => void): { dispose(): void };
+    /** The catalog-resolved selection of a stored workspace default at a catalog revision. */
+    openDefaultSelection?(workspaceDefault: string, revision: unknown): Promise<OpenDefaultSelection>;
+    /** Re-resolve the folder's stored default after an Open read; false when it changed. */
+    confirmWorkspaceDefault?(route: { readonly workspace?: string; readonly workspaceDefault?: string }): Promise<boolean>;
 }
 
 type CompletedSearch = Readonly<{
@@ -1114,7 +1119,21 @@ export class ExplorerController implements vscode.Disposable {
                     const result = await this.session().call('airk_search', args, { supersede: 'search', timeout: READ_TRANSPORT_DEADLINE_MS });
                     if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const status = this.statusFor === project && this.statusIdentity === this.control.observationIdentity ? this.status : undefined;
-                    const expected = scope ?? (open && result.scoring !== undefined ? openSearchScope(result.payload, open.workspaceDefault) : undefined);
+                    let expected = scope;
+                    if (open && result.scoring !== undefined) {
+                        // Bind scoring only to the exact catalog selection of the default captured before sending,
+                        // and only while that default is still the folder's stored default.
+                        const owner = this.host.windowScope;
+                        if (!owner?.openDefaultSelection || !owner.confirmWorkspaceDefault || !open.workspaceDefault) {
+                            throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The stored workspace default could not be confirmed for this Search reply.'));
+                        }
+                        const selection = await owner.openDefaultSelection(open.workspaceDefault, openReplyRevision(result.payload));
+                        if (!await owner.confirmWorkspaceDefault(open)) {
+                            throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The stored workspace default changed during the read. The results are out of date; search again.'));
+                        }
+                        if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
+                        expected = openSearchScope(result.payload, selection);
+                    }
                     const scoring = scoredSearch(result.scoring, result.payload, expected);
                     const view = searchView(project, typed, result.payload, result.publication, this.refs,
                         { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring, !!open);

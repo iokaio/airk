@@ -12,7 +12,7 @@ import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } fr
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages } from './searchProjection';
-import { combinedRows, openSearchScope, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { combinedRows, openReplyRevision, openSearchScope, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -192,7 +192,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         let transport: AirkctlToolSession | undefined;
         try {
             const owner = this.deps.host.windowScope;
-            const open = owner.readRoute()?.state === 'workspace';
+            const route = owner.readRoute(), open = route?.state === 'workspace';
             const scope = JSON.stringify(owner.retryScope());
             const workspace = await this.workspaceIndexes();
             if (generation !== this.generation || this.disposed) return;
@@ -216,7 +216,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = materializeNativeMetadata(payload);
             const scoring = scoredSearch(metadata, verified,
-                expected ?? (open && metadata !== undefined ? openSearchScope(verified, owner.readRoute()?.workspaceDefault) : undefined));
+                expected ?? (open && metadata !== undefined ? await this.openScoringScope(route, verified) : undefined));
             const selection = record(payload.selection);
             const indexes = open
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
@@ -237,13 +237,23 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         }
     }
 
+    /** Bind Open-route scoring to the stored default captured before the read (see openSearchScope). */
+    private async openScoringScope(captured: { readonly state: string; readonly workspace?: string; readonly workspaceDefault?: string } | undefined,
+        verified: Record<string, unknown>) {
+        const owner = this.deps.host.windowScope;
+        if (captured?.state !== 'workspace' || !captured.workspaceDefault) throw new Error('The stored workspace default could not be confirmed for this Search reply.');
+        const selection = await owner.openDefaultSelection(captured.workspaceDefault, openReplyRevision(verified));
+        if (!await owner.confirmWorkspaceDefault(captured)) throw new Error('The stored workspace default changed during the read. The results are out of date; search again.');
+        return openSearchScope(verified, selection);
+    }
+
     private async searchNode(handle: string | undefined, query: string): Promise<void> {
         const request = ++this.searchRequest;
         if (!handle) await this.deps.host.ensureWorkspaceScope(undefined, true);
         if (this.disposed || request !== this.searchRequest) return;
         const node = handle ? this.tree.selection(handle) : undefined, owner = this.deps.host.windowScope;
         const selection = owner.managementSelection(), summary = windowSearchScope(owner.searchScopeSummary());
-        const open = !node && owner.readRoute()?.state === 'workspace';
+        const route = owner.readRoute(), open = !node && route?.state === 'workspace';
         if (!vscode.workspace.isTrusted || (!open && (!selection || !summary))) throw Error('Select a current workspace scope.');
         this.cancelRead();
         const generation = ++this.generation, binding = JSON.stringify(owner.retryScope());
@@ -281,7 +291,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const verified = materializeNativeMetadata(payload);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const scoring = scoredSearch(metadata, verified, open
-                ? metadata !== undefined ? openSearchScope(verified, owner.readRoute()?.workspaceDefault) : undefined
+                ? metadata !== undefined ? await this.openScoringScope(route, verified) : undefined
                 : summary && {...summary,indexes:[...indexes],projects});
             const byIndex = new Map<string,Set<string>>();
             const openRoots = new Map<string,Set<string>>();

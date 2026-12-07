@@ -271,6 +271,14 @@ export interface SearchScopeSummary {
  * the workspace index); `binding`: a project the catalog does not list (legacy); `not_readable`:
  * the index is in no index set, so reads need "Make readable" in AIRK Admin; `cleared`: the user
  * cleared the scope; `failed`: the catalog could not be read (code kept). */
+/** The catalog-resolved selection a stored workspace default reads (WindowScope.openDefaultSelection):
+ * its direct indexes plus the scoped members of its index sets, the sets as Projects, and for each
+ * index reached only through sets, the sets that grant it. */
+export interface OpenDefaultSelection {
+    readonly indexes: readonly string[];
+    readonly projects: readonly string[];
+    readonly via: Readonly<Record<string, readonly string[]>>;
+}
 export interface ReadRouteView {
     readonly state: 'checking' | 'scope' | 'workspace' | 'binding' | 'not_readable' | 'cleared' | 'failed';
     readonly automatic?: boolean;

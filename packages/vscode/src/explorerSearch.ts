@@ -9,6 +9,7 @@ import { explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './workbenchRender';
 import { readResultBody } from './sourceVerification';
+import type { OpenDefaultSelection } from './explorerContracts';
 
 type Value = Record<string, unknown>;
 const obj = (value: unknown): Value => value && typeof value === 'object' && !Array.isArray(value) ? value as Value : {};
@@ -82,31 +83,43 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     return value as unknown as WorkbenchSearchScoring;
 }
 
+const openRefusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The Search reply differs from the stored workspace default.'));
+const sameIds = (observed: unknown, expected: readonly string[]) => Array.isArray(observed) && observed.length === expected.length
+    && new Set(observed).size === observed.length && observed.every(id => typeof id === 'string' && expected.includes(id));
+function openStamp(payload: Value): { identity: string; revision: number } {
+    const observed = payload.schema === 'airk.combined-read/1' ? obj(payload.selection) : obj(payload.scope_observation);
+    const selection = obj(observed.selection);
+    if (selection.owner !== 'agent' || typeof selection.scope_identity !== 'string' || !/^[0-9a-f]{64}$/.test(selection.scope_identity)
+        || typeof selection.catalog_revision !== 'number' || !Number.isSafeInteger(selection.catalog_revision)) throw openRefusal();
+    return { identity: selection.scope_identity, revision: selection.catalog_revision };
+}
+/** The catalog revision an Open reply was admitted at; the stored default is expanded at exactly this revision. */
+export function openReplyRevision(payload: Value): number { return openStamp(payload).revision; }
+
 /**
  * A stored workspace default reads through native Open admission, which has no window lease.
- * Bind optional scoring to the reply's own `agent` selection only after its indexes match the
- * stored default the window resolved (a default naming index sets relies on the service's
- * membership admission). scoredSearch then requires the scoring scope to equal that selection.
+ * Scoring binds only when the reply's `agent` selection is exactly the default's catalog-resolved
+ * selection captured for this request: the same indexes and the same set Projects (a combined
+ * reply), or the one index with exactly the sets that grant it (a single-index reply). A subset,
+ * a superset or another set expansion is refused. scoredSearch then requires the scoring scope
+ * to carry the reply's own admitted stamp.
  */
-export function openSearchScope(payload: Value, workspaceDefault: string | undefined): SearchReadScope {
-    const refusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The Search reply differs from the stored workspace default.'));
-    let stored: Value;
-    try { stored = obj(JSON.parse(workspaceDefault ?? '')); } catch { throw refusal(); }
-    const direct = Array.isArray(stored.index_ids) ? stored.index_ids : [];
-    const sets = Array.isArray(stored.index_set_ids) ? stored.index_set_ids : [];
+export function openSearchScope(payload: Value, expected: OpenDefaultSelection | undefined): SearchReadScope {
+    if (!expected) throw openRefusal();
+    const { identity, revision } = openStamp(payload);
     const combined = payload.schema === 'airk.combined-read/1';
-    const observed = combined ? obj(payload.selection) : obj(payload.scope_observation);
-    const selection = obj(observed.selection);
-    const indexes: unknown = combined ? observed.index_ids
-        : Array.isArray(observed.members) ? observed.members.map(member => obj(member).index_id) : undefined;
-    const projects: unknown = combined ? observed.project_ids : [];
-    if (selection.owner !== 'agent' || typeof selection.scope_identity !== 'string' || !/^[0-9a-f]{64}$/.test(selection.scope_identity)
-        || typeof selection.catalog_revision !== 'number' || !Number.isSafeInteger(selection.catalog_revision)
-        || !Array.isArray(indexes) || !indexes.length || indexes.some(id => typeof id !== 'string' || !/^idx_[0-9a-f]{32}$/.test(id))
-        || !Array.isArray(projects) || projects.some(id => typeof id !== 'string' || !/^prj_[0-9a-f]{32}$/.test(id))
-        || !direct.length && !sets.length || !sets.length && indexes.some(id => !direct.includes(id))) throw refusal();
-    return { owner: 'agent', identity: selection.scope_identity, revision: selection.catalog_revision,
-        indexes: [...indexes as string[]], projects: [...projects as string[]] };
+    if (combined) {
+        const observed = obj(payload.selection);
+        if (!sameIds(observed.index_ids, expected.indexes) || !sameIds(observed.project_ids, expected.projects)) throw openRefusal();
+    } else {
+        const members = Array.isArray(obj(payload.scope_observation).members) ? (obj(payload.scope_observation).members as unknown[]).map(obj) : [];
+        const [index] = expected.indexes;
+        const memberships = members.length === 1 && Array.isArray(members[0].memberships)
+            ? members[0].memberships.map(item => obj(item).project_id) : undefined;
+        if (expected.indexes.length !== 1 || members.length !== 1 || members[0].index_id !== index
+            || !sameIds(memberships, expected.via[index] ?? [])) throw openRefusal();
+    }
+    return { owner: 'agent', identity, revision, indexes: [...expected.indexes], projects: combined ? [...expected.projects] : [] };
 }
 
 export function projectScoredCode(
