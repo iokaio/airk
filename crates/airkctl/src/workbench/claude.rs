@@ -419,8 +419,8 @@ fn admitted_variable(adapter: &str, upper: &str) -> bool {
                 | "XDG_RUNTIME_DIR"
         );
     // Windows expands system and shared-data folders from the child environment.
-    let windows_profile = cfg!(windows)
-        && matches!(upper, "SYSTEMDRIVE" | "PROGRAMDATA" | "ALLUSERSPROFILE");
+    let windows_profile =
+        cfg!(windows) && matches!(upper, "SYSTEMDRIVE" | "PROGRAMDATA" | "ALLUSERSPROFILE");
     // Copilot falls back to the GitHub CLI sign-in (`gh auth token`) and finds
     // `gh.exe` through the executable extensions in PATHEXT. Without it the
     // signed-in account is invisible and ACP refuses with "Authentication required".
@@ -1186,7 +1186,13 @@ mod tests {
             assert!(!admitted_variable(adapter, "PATHEXT"), "{adapter}");
         }
         // The admission stays narrow: nearby Windows variables remain stripped.
-        for name in ["USERNAME", "PROGRAMFILES", "COMPUTERNAME", "OS", "GH_CONFIG_DIR"] {
+        for name in [
+            "USERNAME",
+            "PROGRAMFILES",
+            "COMPUTERNAME",
+            "OS",
+            "GH_CONFIG_DIR",
+        ] {
             assert!(!admitted_variable("copilot", name), "{name}");
         }
         assert!(admitted_variable("copilot", "PATH"));
