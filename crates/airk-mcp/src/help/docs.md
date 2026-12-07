@@ -921,7 +921,7 @@ Scoring uses only the bounded candidate passages admitted for the current Search
 title: What determines whether the local gte scorer can run?
 words: model requirements, CPU, INT8, provider, memory, offline scoring, verification
 
-Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform, and there is no GPU scoring route. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
+Local scoring status shows the model revision, verification, active provider and configuration revision. INT8 runs on CPU on every platform. Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.
 
 ## workbench-open-help
 title: How do I find a Workbench guide before setup?
@@ -1473,7 +1473,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. There is no GPU scoring route, and nothing extra needs to be installed. Scoring covers up to eight leading results or screen items, in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result names each such item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. Nothing extra needs to be installed. Scoring covers up to eight leading results or screen items, in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result names each such item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 

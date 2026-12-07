@@ -29,7 +29,6 @@ import { currentSession } from './session';
 import { useContext } from 'preact/hooks';
 import { PageVisible } from './pageVisibility';
 import type { CallResult } from './api';
-import type { GpuOptIn, ResourceConfiguration } from '../../contracts-gen/i3';
 
 /** U103: live progress of one registered index, chosen from the catalog names. */
 function OverviewProgress(): JSX.Element {
@@ -271,35 +270,6 @@ function LoginStartup(): JSX.Element {
   );
 }
 
-/** Only a current persisted resource configuration can authorize editing. */
-export function gpuAllowedOf(value: unknown): boolean | null {
-  if (field(value, 'status') !== 'resources' || field(value, 'configuration_error') !== false) return null;
-  const configured = field(field(field(value, 'observation'), 'configuration'), 'allow_gpu');
-  return typeof configured === 'boolean' ? configured : null;
-}
-
-type EmbeddingGpuConfiguration = ResourceConfiguration & { allow_embedding_gpu: boolean };
-
-function embeddingGpuConfigurationOf(value: unknown): EmbeddingGpuConfiguration | null {
-  if (field(value, 'status') !== 'resources' || field(value, 'configuration_error') !== false) return null;
-  const configuration = field(field(value, 'observation'), 'configuration');
-  return typeof field(configuration, 'allow_embedding_gpu') === 'boolean'
-    ? configuration as EmbeddingGpuConfiguration : null;
-}
-
-/** The reset record's wire value, checked against the type generated from the Rust owner. */
-const GPU_DEFAULT_RESET: GpuOptIn = 'default_reset';
-
-/**
- * True while the service reports that GPU use stored as enabled under the earlier default was
- * reset to off and the user has not answered. It reads the same current configuration as
- * `gpuAllowedOf`; any other result shows no notice.
- */
-export function gpuResetPendingOf(value: unknown): boolean {
-  return gpuAllowedOf(value) === false
-    && field(field(field(value, 'observation'), 'configuration'), 'gpu_opt_in') === GPU_DEFAULT_RESET;
-}
-
 /** Presentation-only native field projection; the complete ResourceSnapshot stays in Details. */
 export function resourceSummaryOf(value: unknown): readonly [string, string][] {
   if (field(value, 'status') !== 'resources') return [];
@@ -347,71 +317,13 @@ type LifecycleProps = {
 export function Service(props: LifecycleProps): JSX.Element {
   const visible = useContext(PageVisible);
   const [resources, runResources] = useCall();
-  const [gpuOutcome, runGpu] = useCall();
-  const [outcomeSession, setOutcomeSession] = useState<ReturnType<typeof currentSession>>(null);
-  const [observedSession, setObservedSession] = useState<ReturnType<typeof currentSession>>(null);
-  const [gpuReview, setGpuReview] = useState<{ observation: CallState; desired: boolean } | null>(null);
-  const [embeddingReview, setEmbeddingReview] = useState<CallState | null>(null);
-  const [embeddingNotice, setEmbeddingNotice] = useState<string | null>(null);
-  const readNumber = useRef(0);
-  const gpuBusy = useRef(false);
   const refreshResources = async () => {
-    const origin = currentSession();
-    const ticket = ++readNumber.current;
-    setObservedSession(null);
-    setGpuReview(null);
-    setEmbeddingReview(null);
     await runResources(OPS.resources, body.resources());
-    if (ticket === readNumber.current && origin === currentSession()) setObservedSession(origin);
   };
   const [lifecycle, runLifecycle] = useCall();
   const [, changed] = useState(0);
   const session = currentSession();
   useEffect(() => { if (visible && session !== null) void refreshResources(); }, [visible, session]);
-  const allowed = session && session === observedSession ? gpuAllowedOf(resultOf(resources)) : null;
-  const resetPending = session !== null && session === observedSession && gpuResetPendingOf(resultOf(resources));
-  const embeddingGpu = session && session === observedSession ? embeddingGpuConfigurationOf(resultOf(resources)) : null;
-  // A review belongs to the observation it was opened on. The toggle can only invert the value in
-  // effect. Keeping GPU use off is a request only while the reset notice is pending: the service
-  // takes it as the user's answer and clears the notice without a GPU transition.
-  const reviewedChoice = gpuReview?.observation === resources && allowed !== null
-    && (gpuReview.desired === !allowed || (resetPending && !gpuReview.desired)) ? gpuReview.desired : null;
-  const applyGpu = async () => {
-    if (reviewedChoice === null || !visible || currentSession() !== observedSession || gpuBusy.current) return;
-    gpuBusy.current = true;
-    setOutcomeSession(observedSession);
-    setGpuReview(null);
-    try {
-      await runGpu(OPS.allowGpu, body.allowGpu({ allow_gpu: reviewedChoice }));
-    } finally {
-      gpuBusy.current = false;
-      if (session === currentSession()) await refreshResources();
-    }
-  };
-  const applyEmbeddingGpu = async () => {
-    if (embeddingGpu === null || embeddingReview !== resources || !visible || gpuBusy.current
-        || currentSession() !== observedSession) return;
-    gpuBusy.current = true;
-    setEmbeddingReview(null);
-    setEmbeddingNotice(null);
-    const ticket = ++readNumber.current;
-    try {
-      const fresh = await runResources(OPS.resources, body.resources());
-      if (currentSession() !== session || ticket !== readNumber.current) return;
-      const configuration = embeddingGpuConfigurationOf(fresh.kind === 'ok' ? fresh.envelope.result : null);
-      if (configuration === null || JSON.stringify(configuration) !== JSON.stringify(embeddingGpu)) {
-        setEmbeddingNotice('Resources changed or could not be read. Review the current setting to try again.');
-        return;
-      }
-      setOutcomeSession(observedSession);
-      await runGpu(OPS.configureResources, body.configureResources({
-        ...configuration, allow_embedding_gpu: !configuration.allow_embedding_gpu,
-      }));
-    } finally {
-      gpuBusy.current = false;
-      if (currentSession() === session && ticket === readNumber.current) await refreshResources();
-    }
-  };
   const lifetime = useRef<{ session: unknown; owner: ReturnType<typeof generatedAction> | null } | null>(null);
   if (lifetime.current?.session !== session) {
     lifetime.current?.owner?.dispose();
@@ -448,37 +360,6 @@ export function Service(props: LifecycleProps): JSX.Element {
         </button>
         {resources.phase === 'done' ? <p class="muted">Last observed {new Date(resources.at).toLocaleTimeString()}. Refresh after changing models or service settings.</p> : null}
         <ResourceSummary state={resources} />
-        <p>Service-wide GPU use: <strong>{allowed === null ? 'Unavailable' : allowed ? 'Allowed' : 'Disabled'}</strong></p>
-        {resetPending ? <p role="status">GPU use was reset to off. An earlier AIRK version allowed GPU use by default, and
-          this service stored that setting. GPU use is now opt-in, so it was turned off once. Choose Allow GPU use to
-          turn it on, or Keep GPU off to leave it off. Either answer clears this notice.</p> : null}
-        {allowed !== null && (reviewedChoice !== null ? <div>
-          <p>{reviewedChoice ? 'Allow this service to use an eligible GPU?'
-            : allowed ? 'Disable GPU use for this service?'
-            : 'Keep GPU use off for this service? This records your answer and clears the notice.'}</p>
-          <button type="button" disabled={gpuBusy.current || !visible} onClick={() => void applyGpu()}>Confirm change</button>
-          <button type="button" onClick={() => setGpuReview(null)}>Cancel</button>
-        </div> : <>
-          <button type="button" disabled={gpuBusy.current || !visible}
-            onClick={() => { setEmbeddingReview(null); setGpuReview({ observation: resources, desired: !allowed }); }}>
-            {allowed ? 'Disable GPU use' : 'Allow GPU use'}
-          </button>
-          {resetPending ? <button type="button" disabled={gpuBusy.current || !visible}
-            onClick={() => { setEmbeddingReview(null); setGpuReview({ observation: resources, desired: false }); }}>
-            Keep GPU off
-          </button> : null}
-        </>)}
-        <p>Embedding GPU use: <strong>{embeddingGpu === null ? 'Unavailable' : embeddingGpu.allow_embedding_gpu ? 'Allowed' : 'Disabled'}</strong></p>
-        {embeddingGpu !== null && (embeddingReview === resources ? <div>
-          <p>{embeddingGpu.allow_embedding_gpu ? 'Disable GPU use for embeddings?' : 'Allow embeddings to use an eligible GPU?'}</p>
-          <button type="button" disabled={gpuBusy.current || !visible} onClick={() => void applyEmbeddingGpu()}>Confirm embedding change</button>
-          <button type="button" onClick={() => setEmbeddingReview(null)}>Cancel</button>
-        </div> : <button type="button" disabled={gpuBusy.current || !visible}
-          onClick={() => { setGpuReview(null); setEmbeddingNotice(null); setEmbeddingReview(resources); }}>
-          {embeddingGpu.allow_embedding_gpu ? 'Disable embedding GPU use' : 'Allow embedding GPU use'}
-        </button>)}
-        {embeddingNotice === null ? null : <p role="status">{embeddingNotice}</p>}
-        {outcomeSession === session && gpuOutcome.phase !== 'idle' && <details open><summary>GPU setting result</summary><Outcome state={gpuOutcome} /></details>}
         <details><summary>Details: complete resource result</summary><Outcome state={resources} /></details>
       </Panel>
       <details><summary>Start AIRK when I sign in</summary>

@@ -1020,7 +1020,6 @@ enum Envelope {
     },
     ConfigureResources {
         update: ResourceUpdate,
-        gpu_change: Option<GpuPolicyChange>,
         reply: oneshot::Sender<ControlResponse>,
     },
     Connect {
@@ -1044,12 +1043,15 @@ enum Envelope {
         reply: oneshot::Sender<ControlResponse>,
     },
 }
+/// MiniLM embeddings use a GPU only in an internal `gpu-cuda` build. 1.9
+/// ships without that feature, so embeddings always run on CPU, and there is
+/// no user setting (decision 86).
+#[cfg(feature = "local-inference")]
+const EMBEDDING_GPU: bool = cfg!(feature = "gpu-cuda");
+
 pub enum ResourceUpdate {
     Replace(airk_core::service_resources::ResourceConfiguration),
-    Gpu(airk_core::service_resources::SetGpuAllowed),
 }
-
-pub type GpuPolicyChange = Arc<dyn Fn(bool) -> Result<()> + Send + Sync>;
 
 pub struct Supervisor {
     checkpoint_closed: Arc<std::sync::atomic::AtomicBool>,
@@ -2278,9 +2280,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                         match started {
                             Ok(started) => {
                                 #[cfg(feature = "local-inference")]
-                                started.configure_embedding_gpu(
-                                    !configuration_error && resources.snapshot().configuration.embedding_gpu_allowed(),
-                                );
+                                started.configure_embedding_gpu(EMBEDDING_GPU && !configuration_error);
                                 pool_recovery.started(started.identity());
                                 pool = Some(started);
                                 log.record_code(airk_core::service_logs::LogKind::ModelRecovery, None, None, Some("helper_started"));
@@ -2483,32 +2483,9 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             };
                             let _ = reply.send(result);
                         },
-                        Ok(Envelope::ConfigureResources { update, gpu_change, reply }) => {
+                        Ok(Envelope::ConfigureResources { update, reply }) => {
                             let previous = resources.snapshot().configuration;
-                            // GPU use is opt-in: the service derives the stored record itself.
-                            let configuration = match update {
-                                ResourceUpdate::Replace(configuration) => configuration.replacing(&previous),
-                                ResourceUpdate::Gpu(setting) => {
-                                    if configuration_error {
-                                        let _ = reply.send(ControlResponse::Failure {
-                                            code: "resource_configuration_requires_repair".into(),
-                                        });
-                                        continue;
-                                    }
-                                    let chosen = previous.clone().with_gpu_choice(setting.allow_gpu);
-                                    // Off during a pending reset notice is the user's answer, not a repeat.
-                                    if chosen == previous {
-                                        let _ = reply.send(ControlResponse::Resources {
-                                            observation: Box::new(resources.snapshot().with_effective_embedding_gpu()),
-                                            age_ms: 0,
-                                            configuration_error: false,
-                                        });
-                                        continue;
-                                    }
-                                    chosen
-                                }
-                            };
-                            let mut gpu_transition = false;
+                            let ResourceUpdate::Replace(configuration) = update;
                             let result = (|| -> Result<()> {
                                 configuration.validate()?;
                                 for worker in workers.values_mut() {
@@ -2521,12 +2498,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                 if let Some(pool) = pool.as_mut() {
                                     pool.configure_threads(resources.snapshot().inference_threads_limit)?;
                                 }
-                                if let Some(change) = &gpu_change
-                                    && (configuration.allow_gpu != previous.allow_gpu || configuration_error)
-                                {
-                                    gpu_transition = true;
-                                    change(configuration.allow_gpu)?;
-                                }
                                 airk_host::service_resource_policy::save(&root, &configuration)
                             })();
                             if result.is_err() {
@@ -2538,9 +2509,6 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                                         let _ = policy.configure_queries(identity, previous.query_concurrency, Instant::now());
                                     }
                                 }
-                                if gpu_transition && let Some(change) = &gpu_change {
-                                    let _ = change(previous.allow_gpu && !configuration_error);
-                                }
                                 let _ = resources.reconfigure(previous);
                                 if let Some(pool) = pool.as_mut() {
                                     let _ = pool.configure_threads(resources.snapshot().inference_threads_limit);
@@ -2548,12 +2516,12 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
                             }
                             #[cfg(feature = "local-inference")]
                             if let Some(pool) = &pool {
-                                pool.configure_embedding_gpu(result.is_ok() && configuration.embedding_gpu_allowed());
+                                pool.configure_embedding_gpu(EMBEDDING_GPU && result.is_ok());
                             }
                             let response = if result.is_ok() {
                                 configuration_error = false;
                                 ControlResponse::Resources {
-                                    observation: Box::new(resources.snapshot().with_effective_embedding_gpu()),
+                                    observation: Box::new(resources.snapshot()),
                                     age_ms: 0,
                                     configuration_error: false,
                                 }
@@ -3270,11 +3238,7 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
     pub fn resource_status(&self) -> ControlResponse {
         match self.resources.lock() {
             Ok(cache) => ControlResponse::Resources {
-                observation: Box::new(if cache.configuration_error {
-                    cache.snapshot.clone()
-                } else {
-                    cache.snapshot.clone().with_effective_embedding_gpu()
-                }),
+                observation: Box::new(cache.snapshot.clone()),
                 age_ms: cache.observed.elapsed().as_millis().min(u64::MAX as u128) as u64,
                 configuration_error: cache.configuration_error,
             },
@@ -3298,23 +3262,15 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
         &self,
         configuration: airk_core::service_resources::ResourceConfiguration,
     ) -> ControlResponse {
-        self.update_resources(ResourceUpdate::Replace(configuration), None)
+        self.update_resources(ResourceUpdate::Replace(configuration))
             .await
     }
 
-    pub async fn update_resources(
-        &self,
-        update: ResourceUpdate,
-        gpu_change: Option<GpuPolicyChange>,
-    ) -> ControlResponse {
+    pub async fn update_resources(&self, update: ResourceUpdate) -> ControlResponse {
         let (reply, receiver) = oneshot::channel();
         if self.sender.as_ref().is_none_or(|queue| {
             queue
-                .try_send(Envelope::ConfigureResources {
-                    update,
-                    gpu_change,
-                    reply,
-                })
+                .try_send(Envelope::ConfigureResources { update, reply })
                 .is_err()
         }) {
             return ControlResponse::Failure {

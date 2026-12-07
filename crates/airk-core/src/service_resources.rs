@@ -80,30 +80,9 @@ pub enum ResourcePreset {
     Throughput,
 }
 
-/// Records the service-wide GPU opt-in beside `allow_gpu`. It is absent
-/// when GPU use is off and no notice is pending.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum GpuOptIn {
-    /// The user turned GPU use on through the service-wide setting.
-    UserChoice,
-    /// An enabled value stored under the earlier default was reset to off, and
-    /// the user has not answered yet.
-    DefaultReset,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceConfiguration {
-    /// Off unless the user opted in. `true` is in effect only with
-    /// `gpu_opt_in: user_choice`.
-    #[serde(default)]
-    pub allow_gpu: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gpu_opt_in: Option<GpuOptIn>,
-    /// Embeddings may use a qualified GPU unless the user turns this off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allow_embedding_gpu: Option<bool>,
     #[serde(default = "default_query_concurrency")]
     pub query_concurrency: usize,
     pub preset: ResourcePreset,
@@ -112,19 +91,9 @@ pub struct ResourceConfiguration {
     pub memory_bytes: Option<u64>,
     pub background_io_bytes_per_second: Option<u64>,
 }
-/// Change only the service-wide GPU policy, preserving all other settings.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SetGpuAllowed {
-    pub allow_gpu: bool,
-}
-
 impl Default for ResourceConfiguration {
     fn default() -> Self {
         Self {
-            allow_gpu: false,
-            gpu_opt_in: None,
-            allow_embedding_gpu: None,
             query_concurrency: DEFAULT_QUERY_CONCURRENCY,
             preset: Default::default(),
             extraction_threads: None,
@@ -135,46 +104,6 @@ impl Default for ResourceConfiguration {
     }
 }
 impl ResourceConfiguration {
-    pub fn embedding_gpu_allowed(&self) -> bool {
-        self.allow_embedding_gpu.unwrap_or(true)
-    }
-
-    /// Reads a stored configuration under the opt-in rule. An enabled value
-    /// without the record was written under the earlier default: it becomes off
-    /// with the reset notice pending. Every other configuration is unchanged,
-    /// so applying this twice gives the same result.
-    #[must_use]
-    pub fn stored_under_gpu_opt_in(mut self) -> Self {
-        if self.allow_gpu && self.gpu_opt_in.is_none() {
-            self.allow_gpu = false;
-            self.gpu_opt_in = Some(GpuOptIn::DefaultReset);
-        }
-        self
-    }
-    /// The user's answer through the service-wide setting. Either answer
-    /// clears a pending reset notice.
-    #[must_use]
-    pub fn with_gpu_choice(mut self, allow_gpu: bool) -> Self {
-        self.allow_gpu = allow_gpu;
-        self.gpu_opt_in = allow_gpu.then_some(GpuOptIn::UserChoice);
-        self
-    }
-    /// A whole replacement accepted while `previous` is in effect. It takes
-    /// `allow_gpu` as requested. The record is the service's own: a request
-    /// cannot create a reset notice, and one that leaves GPU use off cannot
-    /// clear it.
-    #[must_use]
-    pub fn replacing(mut self, previous: &Self) -> Self {
-        self.allow_embedding_gpu = self.allow_embedding_gpu.or(previous.allow_embedding_gpu);
-        self.gpu_opt_in = if self.allow_gpu {
-            Some(GpuOptIn::UserChoice)
-        } else {
-            previous
-                .gpu_opt_in
-                .filter(|record| *record == GpuOptIn::DefaultReset)
-        };
-        self
-    }
     pub fn validate(&self) -> Result<()> {
         validate_query_concurrency(self.query_concurrency)?;
         ensure!(
@@ -194,15 +123,6 @@ impl ResourceConfiguration {
             self.background_io_bytes_per_second
                 .is_none_or(|bytes| (1 << 20..=1 << 30).contains(&bytes)),
             "invalid background I/O override"
-        );
-        ensure!(
-            match self.gpu_opt_in {
-                // Off, or enabled under the earlier default and reset when read.
-                None => true,
-                Some(GpuOptIn::UserChoice) => self.allow_gpu,
-                Some(GpuOptIn::DefaultReset) => !self.allow_gpu,
-            },
-            "GPU opt-in record contradicts allow_gpu"
         );
         Ok(())
     }
@@ -258,19 +178,6 @@ pub struct ResourceSnapshot {
     pub running_jobs: usize,
     pub waiting_projects: usize,
 }
-
-impl ResourceSnapshot {
-    /// Expose the effective new policy in observations while retaining omitted
-    /// fields in older stored configurations and requests.
-    #[must_use]
-    pub fn with_effective_embedding_gpu(mut self) -> Self {
-        self.configuration.allow_embedding_gpu = Some(self.configuration.embedding_gpu_allowed());
-        self
-    }
-}
-
-#[cfg(test)]
-mod gpu_opt_in_tests;
 
 #[cfg(test)]
 mod resident_capacity_message_tests {

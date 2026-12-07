@@ -451,12 +451,6 @@ export type FailureEnvelope = {
     schema: "airk-admin/1";
 };
 
-/**
- * Records the service-wide GPU opt-in beside `allow_gpu`. It is absent
- * when GPU use is off and no notice is pending.
- */
-export type GpuOptIn = "user_choice" | "default_reset";
-
 export type History = {
     kind: "fresh";
 } | {
@@ -836,18 +830,8 @@ export type RequestedPermission = {
 };
 
 export type ResourceConfiguration = {
-    /**
-     * Embeddings may use a qualified GPU unless the user turns this off.
-     */
-    allow_embedding_gpu?: boolean | null;
-    /**
-     * Off unless the user opted in. `true` is in effect only with
-     * `gpu_opt_in: user_choice`.
-     */
-    allow_gpu?: boolean;
     background_io_bytes_per_second?: number | null;
     extraction_threads?: number | null;
-    gpu_opt_in?: GpuOptIn | null;
     inference_threads?: number | null;
     memory_bytes?: number | null;
     preset: ResourcePreset;
@@ -1001,13 +985,6 @@ export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_k
  * or a U105 open agent connection).
  */
 export type SelectionOwnerKind = "window" | "admin" | "agent";
-
-/**
- * Change only the service-wide GPU policy, preserving all other settings.
- */
-export type SetGpuAllowed = {
-    allow_gpu: boolean;
-};
 
 /**
  * One change: a key with its new value, or with none to restore its default.

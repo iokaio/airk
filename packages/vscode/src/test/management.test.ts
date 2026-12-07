@@ -30,7 +30,7 @@ test('management destinations expose their reviewed operation groups', () => {
     assert.ok(MANAGEMENT_OPERATIONS.jobs.includes('usage.document'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('recovery.plan_items'));
     assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.configure_resources'));
-    assert.ok(MANAGEMENT_OPERATIONS.service.includes('service.allow_gpu'));
+    assert.ok(!MANAGEMENT_OPERATIONS.service.some(operation => /gpu/i.test(operation)));
     assert.ok(MANAGEMENT_OPERATIONS.agents.includes('agents.settings_apply'));
     assert.deepEqual(MANAGEMENT_OPERATIONS.scoring, []);
 });

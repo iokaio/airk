@@ -32,7 +32,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'catalog.retirement_evidence', 'files.browse',
     ],
     jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
-    service: ['service.health', 'service.resources', 'service.configure_resources', 'service.allow_gpu', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
+    service: ['service.health', 'service.resources', 'service.configure_resources', 'service.workers', 'service.stop', 'service.restart', 'storage.inventory',
         'storage.purge_plan', 'storage.purge', 'recovery.plan', 'recovery.plan_create', 'recovery.plan_items',
         'service.login_startup_status', 'service.login_startup_install', 'service.login_startup_uninstall'],
     workspace: [],
@@ -43,7 +43,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
 
 export const MUTATING_OPERATIONS = new Set<Operation>([
     'indexes.watch', 'indexes.configure', 'jobs.enqueue',
-    'service.configure_resources', 'service.allow_gpu', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
+    'service.configure_resources', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
     'catalog.source_draft', 'catalog.source_resolve',
     'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
     'recovery.plan_create', 'service.login_startup_install', 'service.login_startup_uninstall', 'agents.settings_apply',

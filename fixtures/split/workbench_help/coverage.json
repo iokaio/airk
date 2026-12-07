@@ -303,7 +303,6 @@
     {"kind":"management_operation","id":"service/service.health","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_operation","id":"service/service.resources","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_operation","id":"service/service.configure_resources","topic":"workbench-manage-service","section":"inspect-service-status"},
-    {"kind":"management_operation","id":"service/service.allow_gpu","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_operation","id":"service/service.workers","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_operation","id":"service/service.stop","topic":"workbench-manage-service","section":"inspect-service-status"},
     {"kind":"management_operation","id":"service/service.restart","topic":"workbench-manage-service","section":"inspect-service-status"},

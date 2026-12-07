@@ -8,11 +8,11 @@ and the small CUDA graph view over the same weights. The protected
 MiniLM tokenizer binds a 256-token context to 384-dimensional normalized
 vectors. The embedded graph is 45,469,884 bytes.
 
-The service allows embedding GPU use by default through a setting separate
-from Arbiter GPU use. A compatible admitted CUDA session handles batches of up
-to 32 texts. The CPU pool handles embeddings when CUDA is disabled or
-unavailable, or when admission or safely settled execution fails. The
-inference status reports the observed provider and fallback reason.
+In 1.9 embeddings always run on the CPU pool, and there is no GPU setting
+(decision 86). The CUDA embedding route remains in the source behind the
+internal `gpu-cuda` build feature, which 1.9 does not ship. In such a build
+a compatible admitted CUDA session handles batches of up to 32 texts, and
+the CPU pool takes over when admission or safely settled execution fails.
 Both routes use the same pipeline identity, and earlier INT8 vectors need
 regeneration. See the [indexing plan](indexing/performance-plan.md) and
 [offline exporter and provisioner](../scripts/indexing-plan/README.md).

@@ -60,7 +60,6 @@ Source: "{#AirkPayload}\notices\*"; DestDir: "{app}\notices"; Flags: ignoreversi
 #ifndef AirkLegacyLayout
 #define AirkModelDirectory "models\workbench-scoring\gte-reranker-modernbert-base"
 Source: "{#AirkPayload}\{#AirkModelDirectory}\model_int8.onnx"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
-Source: "{#AirkPayload}\{#AirkModelDirectory}\model_fp16.onnx"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\{#AirkModelDirectory}\tokenizer.json"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\{#AirkModelDirectory}\config.json"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload
 Source: "{#AirkPayload}\{#AirkModelDirectory}\LICENSE-Apache-2.0.txt"; DestDir: "{app}\{#AirkModelDirectory}"; Flags: ignoreversion; Check: ShouldPlacePayload

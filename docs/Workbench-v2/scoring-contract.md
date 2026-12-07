@@ -39,6 +39,8 @@ The CLI, the console, Admin, Workbench and VS Code show the same sentences, from
 
 **Callers.** Neither caller shortens text before scoring. Search passes each hit's whole text, or the name and signature for a code result. Screen context passes each eligible item's whole original text and the whole prompt as the query. Before decision 86, one pair over 512 tokens, or one passage over 8,192 bytes, returned the whole request in ordinary order with `budget`.
 
+**No GPU options.** 1.9 offers and mentions no GPU option. The MiniLM embedding GPU settings and the `service.allow_gpu` operation are removed with the scoring routes, and embeddings always run on CPU ([decision 86](decisions.md), point 7).
+
 **Status.** The status schema is `airk.workbench.scoring-status/3`. The active route is CPU or absent. `fallback_reason`, `active_route.detail` and the `workbench.scoring.gpu` setting are removed, together with the GPU-only read refusal values listed in [decision 86](decisions.md).
 
 **Threads (item 4).** The thread policy is a pure function of the logical processor count and the service resource preset.
@@ -47,6 +49,7 @@ The CLI, the console, Admin, Workbench and VS Code show the same sentences, from
 - From four threads up, the threads are split evenly across two sessions that score pairs side by side. Below four, one session has them all.
 - Thread spinning stays off.
 - A change to the preset or the memory limit resets the resident session, so the next request opens it under the new policy.
+- **Memory.** Before any session opens, scoring charges the sessions to the service resource reservation (`reserve_optional`), which also checks freshly observed free memory: 512 MiB for the first session and 256 MiB for the second. The charge is held until the sessions close. When two sessions do not fit, one session opens with all of the threads. When one does not fit, the request is ordinary with `insufficient_host_memory`.
 
 | Logical processors | Balanced or Throughput | Responsive |
 | ---: | --- | --- |

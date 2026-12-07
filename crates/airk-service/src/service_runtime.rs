@@ -966,13 +966,6 @@ fn canonical_control(
                 )
                 .await
             }
-            ControlMethod::SetGpuAllowed(setting) => {
-                update_resources(
-                    &state,
-                    airk_supervisor::project_supervisor::ResourceUpdate::Gpu(setting),
-                )
-                .await
-            }
             ControlMethod::ToolsCatalog { detail } => {
                 let mut catalog = airk_mcp::unified::tools();
                 catalog.extend(airk_mcp::workbench_reads::tools());
@@ -1403,7 +1396,7 @@ async fn update_resources(
 ) -> ControlResponse {
     #[cfg(feature = "local-inference")]
     let before = workbench_scoring::runtime::resource_policy(state);
-    let response = state.supervisor.update_resources(update, None).await;
+    let response = state.supervisor.update_resources(update).await;
     #[cfg(feature = "local-inference")]
     if before != workbench_scoring::runtime::resource_policy(state) {
         state.scoring_runtime.reset_resources();

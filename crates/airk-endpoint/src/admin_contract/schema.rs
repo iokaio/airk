@@ -88,9 +88,7 @@ pub fn document() -> serde_json::Value {
     root::<airk_core::service_logs::ScopedLogRequest>(&mut generator, &mut roots);
     root::<airk_core::service_logs::ScopedLogPage>(&mut generator, &mut roots);
     root::<airk_core::service::ManagementRetry>(&mut generator, &mut roots);
-    root::<airk_core::service_resources::SetGpuAllowed>(&mut generator, &mut roots);
     root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);
-    root::<airk_core::service_resources::GpuOptIn>(&mut generator, &mut roots);
     root::<ReviewedCall>(&mut generator, &mut roots);
     root::<MutationPreparation>(&mut generator, &mut roots);
     root::<PreparedMutationCall>(&mut generator, &mut roots);

@@ -74,7 +74,7 @@ The **AIRK Management (v2)** view and its commands cover indexes and sources, jo
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
 
-Scoring runs on CPU on every platform, using the built-in INT8 graph. Nothing else needs to be installed, and 1.9 has no GPU scoring route. Search scores up to eight leading results in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result says so for that item. If the time limit ends scoring early, the result says how many results were scored and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
+Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. Nothing else needs to be installed. Search scores up to eight leading results in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result says so for that item. If the time limit ends scoring early, the result says how many results were scored and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

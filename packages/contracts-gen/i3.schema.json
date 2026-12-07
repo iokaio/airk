@@ -1909,21 +1909,6 @@
       ],
       "type": "object"
     },
-    "GpuOptIn": {
-      "description": "Records the service-wide GPU opt-in beside `allow_gpu`. It is absent\nwhen GPU use is off and no notice is pending.",
-      "oneOf": [
-        {
-          "const": "user_choice",
-          "description": "The user turned GPU use on through the service-wide setting.",
-          "type": "string"
-        },
-        {
-          "const": "default_reset",
-          "description": "An enabled value stored under the earlier default was reset to off, and\nthe user has not answered yet.",
-          "type": "string"
-        }
-      ]
-    },
     "History": {
       "oneOf": [
         {
@@ -3431,18 +3416,6 @@
     "ResourceConfiguration": {
       "additionalProperties": false,
       "properties": {
-        "allow_embedding_gpu": {
-          "description": "Embeddings may use a qualified GPU unless the user turns this off.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "allow_gpu": {
-          "default": false,
-          "description": "Off unless the user opted in. `true` is in effect only with\n`gpu_opt_in: user_choice`.",
-          "type": "boolean"
-        },
         "background_io_bytes_per_second": {
           "format": "uint64",
           "minimum": 0,
@@ -3458,16 +3431,6 @@
           "type": [
             "integer",
             "null"
-          ]
-        },
-        "gpu_opt_in": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/GpuOptIn"
-            },
-            {
-              "type": "null"
-            }
           ]
         },
         "inference_threads": {
@@ -3989,19 +3952,6 @@
           "type": "string"
         }
       ]
-    },
-    "SetGpuAllowed": {
-      "additionalProperties": false,
-      "description": "Change only the service-wide GPU policy, preserving all other settings.",
-      "properties": {
-        "allow_gpu": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "allow_gpu"
-      ],
-      "type": "object"
     },
     "SettingChange": {
       "additionalProperties": false,
@@ -6487,9 +6437,7 @@
     "ScopedLogRequest",
     "ScopedLogPage",
     "ManagementRetry",
-    "SetGpuAllowed",
     "ResourceConfiguration",
-    "GpuOptIn",
     "ReviewedCall",
     "MutationPreparation",
     "PreparedMutationCall",

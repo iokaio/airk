@@ -13,7 +13,7 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - **Agent CLIs and permission levels.** Full access, Auto and Ask before editing, mapped to Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Grok and Antigravity are offered in Full access only.
 - **Agent prompts and feedback.** Folder trust, permission, sign-in, usage and configuration prompts reach the user. AIRK relays only the user's choice and never answers for them.
 - **Six-tool MCP catalog.** `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`, over plain HTTP on loopback with no token.
-- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, verified by build-pinned fingerprints. NVIDIA CUDA on Windows and Linux with signed AIRK provider images and user-installed CUDA and cuDNN (decision 76), Core ML on Apple silicon with macOS 15 or later (decision 83), and INT8 CPU with a typed reason everywhere else.
+- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, verified by build-pinned fingerprints. Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. Up to eight results are scored in rank order; a long passage is scored on its first tokens and says so; at the time limit the scored results are kept (decision 86).
 - **Installation.** `airk` and `airksvc` replace `airkctl` with a clean break. Windows upgrades current-format installations in place. Uninstall can keep data, and installer or copy-only setup adopts it.
 - **Records.** Saved dispositions, case acceptance, saved queries and read plans. Portable v3 multi-index transfer with a one-way import-archive upgrade, and record browsing across indexes (TBD: landing of `prep/record-browse`).
 - **Release media.** The downloads page lists only 1.9.0 files, with sizes and SHA-256 values from the release record, and four product screenshots. The release bundle carries the same four PNGs beside `release.json`; the Marketplace README links them.
@@ -54,7 +54,7 @@ All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows t
 | Record browsing and multi-index transfer | 82 |
 | Process | 14, 15, 39, 50 |
 
-Decisions 76 and 83 were approved on 6 December 2026 (`8de482c7d`): 1.9 waits for GPU scoring rather than shipping CPU-only. The [decision 76 producer proposal](../Workbench-v2/decision-76-cuda-provider-production.md) records the packaging and protected-loader rules.
+Decision 86 (user, 7 December 2026) made 1.9 scoring CPU-only with the INT8 model. It supersedes the earlier scoring decisions 74, 76, 83 and 84 where they differ, which the [decisions record](../Workbench-v2/decisions.md) keeps as history.
 
 ## Validation performed
 
@@ -69,7 +69,7 @@ The [Workbench ledger](../Workbench-v2/ledger.md) holds the exact commands, sour
 | Section 15: keep-data uninstall and copy-only setup | TBD |
 | Sections 5 and 6: Admin web UI, Workbench web UI and console | TBD |
 | Section 6A: real agent turns with every signed-in agent CLI | TBD |
-| GPU scoring: CUDA on an approved host, CPU fallback without the prerequisites, Core ML on the Mac Neo, with timings | TBD |
+| CPU scoring on the installed release candidate (decision 86) | TBD |
 | Remaining sections pass or are accepted known issues | TBD |
 
 ### Recorded before the gate
@@ -86,7 +86,7 @@ These receipts are scoped evidence. None of them is a gate pass.
 - **Scorer packaging** ([GTE-S2 packaging and portable phase 1](../Workbench-v2/ledger.md#5-december-2026--gte-s2-packaging-and-portable-phase-1), [macOS CPU decision](../Workbench-v2/ledger.md#5-december-2026--core-ml-diagnostic-and-macos-cpu-decision)).
 - **Native suites** ([CLEAN-TESTS Windows validation](../Workbench-v2/ledger.md#5-december-2026--clean-tests-windows-validation), [1.8.215 native failure triage](../Workbench-v2/ledger.md#5-december-2026--18215-native-failure-triage), [four native scope-landing failures](../Workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)). The remaining failures have owners and are listed in the known issues.
 
-Not performed yet: macOS and Linux installed journeys, GPU scoring qualification (CUDA and Core ML), Intel Mac qualification and macOS signing and notarization.
+Not performed yet: macOS and Linux installed journeys, Intel Mac qualification and macOS signing and notarization.
 
 ## Known issues
 
@@ -95,7 +95,7 @@ The release notes summarize them. The full lists with owners and receipts are:
 - [Workbench known issues](../Workbench-v2/known-issues.md), covering product limits and accepted Windows native test exceptions.
 - [Candidate known issues](../arbiter/knownissues.md), covering the 1.9 agent CLI limits, the two deferred trail redaction items and the native scope-landing failures.
 
-The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, GPU scoring prerequisites and qualification (TBD), unsigned macOS packages, the deferred trail redaction and URL-guidance items, and intermittent combined-read failures under load.
+The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, unsigned macOS packages, the deferred trail redaction and URL-guidance items, and intermittent combined-read failures under load.
 
 ## Reviewer guide
 
@@ -121,7 +121,7 @@ The most significant are MCP `scope_required` without a saved default, Grok and 
 - **Loopback HTTP (decisions 20, 21 and 25).** Token file permissions, launch proof and cookie, Host, Origin, `Sec-Fetch-Site` and `X-AIRK-Request` checks, the peer check on `/mcp`, and titles-only record disclosure in the browser.
 - **Linux peer attestation (decision 46).** Fail-closed behavior without `SO_PEERPIDFD`.
 - **Keep-data adoption (decision 77).** Authentication of the kept removal, root identities and format before reuse, and the two-flag purge.
-- **Scorer verification (decisions 71, 74, 76 and 83).** Pinned lengths and SHA-256 values, the GPU placement refusals, and the protected loader's checks of the signed CUDA provider images, the descriptor seal and the user-installed CUDA and cuDNN bytes before loading.
+- **Scorer verification (decisions 71, 74 and 86).** Pinned lengths and SHA-256 values for the five model files, checked at load against fingerprints compiled into the build.
 - **Record transfer (decision 82).** Omission disclosure, archive marker upgrade and rollback, and witness exclusion.
 
 ### Running the integrated suite

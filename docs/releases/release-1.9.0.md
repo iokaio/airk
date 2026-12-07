@@ -101,7 +101,7 @@ The service installer and the portable archives include `Alibaba-NLP/gte-reranke
 
 Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71).
 
-Scoring runs on CPU on every platform, using the INT8 graph (decision 86, decided by the user on 7 December 2026). Nothing else needs to be installed. 1.9 has no GPU scoring route: the installers carry no FP16 graph and no GPU provider, which is why they are smaller than the earlier candidates.
+Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. The user decided this on 7 December 2026 (decision 86). Nothing else needs to be installed, and the installers are smaller than the earlier candidates because they carry one model file.
 
 - **Up to eight results, in rank order.** Search scores up to eight leading results, and Screen context up to eight eligible items, one after another in their ordinary order.
 - **Long passages are scored on their first tokens.** The model reads 512 tokens for each pair of query and passage. A longer passage is scored on the leading tokens that fit, and a query on its first 256. The result names each item scored this way. Every result keeps its full text, location and ordinary position.
@@ -184,7 +184,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
-- **No GPU scoring.** Scoring uses the CPU on every machine, including those with NVIDIA, AMD Radeon, Intel or Apple GPUs. A long request can reach the time limit before all eight results are scored; the result says how many were. Intel Macs are not qualified.
+- **Scoring speed.** Scoring is CPU-only on every machine. A long request can reach the time limit before all eight results are scored; the result says how many were. Intel Macs are not qualified.
 - **macOS packages.** Packages without a Developer ID signature and notarization are blocked by Gatekeeper until you allow them. Final signing status: **TBD**.
 - **One-way import archive.** The first multi-index import upgrades the private import archive to `airk.workbench.import-store/3`, which an older AIRK build refuses.
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
