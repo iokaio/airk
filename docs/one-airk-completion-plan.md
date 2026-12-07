@@ -826,7 +826,7 @@ A step that fails sends the work back to the component under rule 0.2-6.
    - Reconcile README, the documentation index, release notes, Marketplace text,
      client classifications and the ledger against what was actually qualified.
    - Fix `docs/agent-integration.md:53`.
-   - Keep standing agent rules in `AGENTS.md`.
+   - Keep AGENTS.md and CLAUDE.md byte-identical.
 
 Record the command, scope, target directory, incremental setting, elapsed time,
 result and `--timings` path for every Cargo run.

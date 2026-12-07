@@ -2304,7 +2304,7 @@ contract when it is made.
 **Resources.**
 - One Cargo owner and one GPU owner at a time, with the marker files of the
   one-turn evaluation.
-- Disk is budgeted per `AGENTS.md` before any large write. The Large CUDA
+- Disk is budgeted per CLAUDE.md before any large write. The Large CUDA
   weight copy and the evaluation installation are reused.
 - Builds use the pinned toolchain and the offline Cargo home already in use.
 

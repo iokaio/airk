@@ -1245,7 +1245,7 @@ pending.**
 
 ## 17. Engineering process as a product property
 
-Several practices in the repository’s [standing agent rules](../../AGENTS.md) and the
+Several practices in `CLAUDE.md`/`AGENTS.md` and the
 [completion plan](../one-airk-completion-plan.md) directly shape the product's
 trustworthiness:
 

@@ -190,7 +190,10 @@ contract encodings must be recorded before implementation; see section 11.
 4. Preserve unrelated work, source files, immutable published model releases and
    historical receipts. Current-version index regeneration is allowed when
    needed; it never authorizes deleting unrelated user data.
-5. Follow the standing rules in `AGENTS.md`, including the logged-in-user rule.
+5. Keep AGENTS.md and CLAUDE.md byte-identical, including the logged-in-user
+   rule. The historical intentional-divergence note is superseded by the current
+   standing instruction. Reconcile them during implementation; do not weaken
+   the repository equality check.
 6. The completion gate is at least .75 completion and at most .02 completion
    regression against the selected strongest baseline, plus at least .10 mean
    external-turn reduction on paired common-success tasks. The ".02 gain"
@@ -308,7 +311,7 @@ authorization. Report observed outcomes against the release criteria.
 
 1. Verify logged-in identity, branch, worktree changes and configured contributor.
    Save the starting manifest; do not overwrite the two source documents.
-2. Confirm the standing rules in `AGENTS.md` and run the repository check.
+2. Reconcile AGENTS/CLAUDE using the standing rule, then run the repository check.
    Inventory the current version instead of copying stale 1.9.0 prose.
 3. Verify the persistent Cargo target `target/`, pinned tools,
    static ORT inputs, and `AIRK_BUNDLED_MODEL_DIR` pointing to the verified

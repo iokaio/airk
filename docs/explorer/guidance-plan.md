@@ -44,7 +44,7 @@ AIRK already holds the evidence needed to catch this: the file inventory, outlin
 ### Success criteria
 
 1. On a workspace with no guidance files, `airk guidance draft agents` produces an AGENTS.md whose component list, language list, verification commands and MCP setup block are all derived from indexed evidence, each with a citation.
-2. On AIRK's own repository, `airk guidance evaluate` reports zero defects on a clean checkout and reports the correct finding when a referenced path is deleted or a crate is added without a guidance mention. Use a separate fixture with a configured mirror to test a one-byte disagreement.
+2. On AIRK's own repository, `airk guidance evaluate` reports zero defects on a clean checkout and reports the correct finding when AGENTS.md and CLAUDE.md are made to differ by one byte, when a referenced path is deleted, or when a crate is added without a guidance mention.
 3. A coding agent can call `guidance_evaluate` and `guidance_draft`, apply the draft with its own edit tools, re-run evaluate, and see the finding closed — with no AIRK component having written to the workspace.
 4. The Explorer Guidance tab shows the same findings, previews the same diff, and applies it only after an explicit user click, through the VS Code workspace-edit API.
 5. Same index generation → byte-identical evaluation and draft output (determinism test).
@@ -97,7 +97,7 @@ The repository's own stance on reuse is instructive and is adopted here: it trea
 | Token-cost awareness of instruction files (GD-Q01) | AIRK's own usage-reporting tokenizer calibration (BPE/WordPiece/Unigram/WordLevel pipelines) | `docs/usage-reporting.md` in iokaio/airk | Reused directly | None (internal) |
 | Explorer invariants, evidence classes, proposal admission through the Assistance MCP, Suggestions inbox, Planner | AIRK Explorer plan v1.4 and its review/spec (Ioka) | `docs/explorer/AIRK_Explorer_Codex_Implementation_Plan_v1.4.md`, `AIRK_Explorer_Final_Design.md` and the Explorer implementation spec | §9 and §12 route through these existing contracts | None (internal) |
 | Insert-only, comment-preserving agent configuration merges; guarded workspace saves; Inbox proposal admission | AIRK extension (iokaio/airk) | `packages/vscode/src/agentConfig.ts`, `unifiedAgentConfig.ts`, `agentSetup.ts`, `explorerWorkspaceIO.ts`, `explorerSuggestions.ts` | Skill and settings apply path (§12.3), structured settings edits (§6.8) | None (internal) |
-| Read-only kernel, evidence-or-nothing, honest reporting, no invented approval, "inspiration only — do not copy implementation" | AIRK AGENTS.md (iokaio/airk) | `AGENTS.md` | INV-1, INV-2, INV-8, INV-9; this section's existence | None (internal) |
+| Read-only kernel, evidence-or-nothing, honest reporting, no invented approval, AGENTS.md/CLAUDE.md byte-identical, "inspiration only — do not copy implementation" | AIRK AGENTS.md (iokaio/airk) | `AGENTS.md` | INV-1, INV-2, INV-8, INV-9; rule GD-C01; this section's existence | None (internal) |
 | Orca orchestration (blocking ask/reply, task dispatch, worker_done, worktrees) | **`stablyai/orca`** and its `orchestration` skill | https://github.com/stablyai/orca, `skills/orchestration/SKILL.md` | **Not used.** Named only in §18.1 as something a user may install themselves | None; mention by name in `docs/guidance-peer-recipe.md` with link |
 | MCP tool shape, stdio transport | Model Context Protocol official SDK (already an AIRK dependency) | existing `airk-mcp` | Reused | Already covered in THIRD_PARTY_NOTICES.md |
 
@@ -681,7 +681,7 @@ Each WP ends with the standard increment report: what passed, failed, was not ru
 - **No-process-spawn:** clippy `disallowed-methods` for `std::process::Command` in `airk-guidance`.
 - **No-Node gate:** CI job on all three platforms with Node removed from `PATH` runs the WP4 smoke (INV-10).
 - **Credit presence:** a `check-repo.ps1` step asserts every file under `templates/` and `skills/` carries the §2.4.3 header and that `docs/guidance.md` has a *Credits* heading (INV-11).
-- **Self-check:** AIRK's own repo is a fixture; CI runs `airk guidance evaluate --severity defect` against it and fails on defects.
+- **Self-check:** AIRK's own repo is a fixture; CI runs `airk guidance evaluate --severity defect` against it and fails on defects (this also enforces AIRK's existing "AGENTS.md and CLAUDE.md byte-identical" rule mechanically via GD-C01).
 - **Cross-platform:** paths with backslashes, CRLF guidance files, skill directories on Windows without junctions, case-folded path comparison on Windows and macOS (as `explorerSource.ts` `caseFold` does), and settings files with a BOM.
 - **Routine CI stays lean** per AGENTS.md; full fixture matrix is opt-in.
 

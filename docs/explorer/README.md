@@ -19,7 +19,7 @@ Nothing in this folder is implemented. Every feature, tool name, schema, file pa
 | **Controlling** (design and features) | 1. [AIRK_Explorer_UI_Prototype.html](AIRK_Explorer_UI_Prototype.html)<br>2. [AIRK_Explorer_Local_MCP_Agent_Assistance_Requirements.docx](AIRK_Explorer_Local_MCP_Agent_Assistance_Requirements.docx) |
 | **Commentary and review** (proposals to adopt or reject) | 3. [AIRK_Explorer_Codex_Implementation_Plan_v1.4.md](AIRK_Explorer_Codex_Implementation_Plan_v1.4.md)<br>4. [AIRK_Explorer_Plan_v1.4_Review_and_Recommendations.docx](AIRK_Explorer_Plan_v1.4_Review_and_Recommendations.docx)<br>5. [AIRK_Explorer_Implementation_Spec_from_Claude.md](AIRK_Explorer_Implementation_Spec_from_Claude.md)<br>6. [grok_design_review.md](grok_design_review.md)<br>7. [AIRK_1.4_Competitive_Research.md](AIRK_1.4_Competitive_Research.md) |
 
-Several commentary documents claim precedence over the others. The Codex plan calls itself the "single implementation authority", and the Claude spec ranks itself first. Ignore those claims. When documents disagree, the prototype and the requirements document decide, then this repository's own guidance ([AGENTS.md](../../AGENTS.md), [docs/architecture.md](../architecture.md)), then the code on `main`.
+Several commentary documents claim precedence over the others. The Codex plan calls itself the "single implementation authority", and the Claude spec ranks itself first. Ignore those claims. When documents disagree, the prototype and the requirements document decide, then this repository's own guidance (`CLAUDE.md`/`AGENTS.md`, [docs/architecture.md](../architecture.md)), then the code on `main`.
 
 The documents also cite each other under names that differ from the files here:
 

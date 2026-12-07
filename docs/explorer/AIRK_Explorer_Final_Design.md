@@ -18,7 +18,7 @@
 
 **Code baseline.** The design is checked against `main` at 1.4.4 (commit `217f226`) and supersedes nothing in that code. Where the sources and the code disagree, this document follows the code and records the change.
 
-**Readers.** Maintainers deciding scope, and the implementing agents who will turn each phase into PRs. Repository rules in [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) and [docs/architecture.md](../architecture.md) apply to all of it.
+**Readers.** Maintainers deciding scope, and the implementing agents who will turn each phase into PRs. Repository rules in `CLAUDE.md`/`AGENTS.md`, [CONTRIBUTING.md](../../CONTRIBUTING.md) and [docs/architecture.md](../architecture.md) apply to all of it.
 
 ---
 
@@ -63,7 +63,7 @@ These are the requirements' goals G-01 to G-06, adjusted for 1.4.4:
 
 ### 3.2 Non-goals
 
-These follow the requirements' non-goals (§2.3) and `AGENTS.md`:
+These follow the requirements' non-goals (§2.3) and `CLAUDE.md`:
 - No model calls inside the Explorer, including "explain this file". No generative step.
 - No agent dispatch, task queue execution, worktree management or companion `airk-explorer` CLI.
 - No new native `airk_*` tools or schemas. No retrieval through the control transport. No external database or cloud provider.
@@ -292,7 +292,7 @@ The prototype stays primary for layout, vocabulary and interaction rules. These 
 | 2 | Scheduling tab with debounced, idle, on-save and manual modes | Replace with native **Automatic watching (continues after windows close)** or **Manual**, plus Pause/Resume, pending source changes and sampled wait reasons. | 1.4 retired editor timers (`package.json` walkthrough text; `serviceExtension.watching()`). |
 | 3 | Index Management has no service or runtime area | Add a **Service** tab: start, stop, restart, runtime upgrade, rollback and payload repair; legacy startup review; resource preset; embedding helper; response mode. | These are live operations in `serviceConsoleView.ts` that the prototype never designed. |
 | 4 | Role-grouped ~21-page navigation | Use 8 workspaces with tabs plus role lenses on Overview (§6.1). | Width and scannability in an editor tab. All screens are kept. |
-| 5 | Studio's fourth tab "Task queue" with dispatch policy and concurrency | Remove. The Planner owns ordered tasks, dependencies and handoff. Dispatch mode is fixed to "manual copy / file handoff". | Commentary consensus. `AGENTS.md` excludes orchestration. |
+| 5 | Studio's fourth tab "Task queue" with dispatch policy and concurrency | Remove. The Planner owns ordered tasks, dependencies and handoff. Dispatch mode is fixed to "manual copy / file handoff". | Commentary consensus. `CLAUDE.md` excludes orchestration. |
 | 6 | Studio "Automation scripting" tab and `airk-explorer` CLI commands | Keep **import/export of `strategy.airk.json`** inside Studio › Builder (Advanced). Remove the CLI panel. | The CLI is out of scope. The recipe file is useful and inert. |
 | 7 | Strategy Library: 25 blueprints, all loadable and runnable | Keep all 25. Mark 3 **Runnable** (`bug`, `review`, `test-unit`) and 22 **Preview: export prompt skeleton** until each has a qualified fixture. | Honest availability (review and grok record). |
 | 8 | Search mode default "Lexical, deterministic" | Interactive Search defaults to the **collection's saved policy** and shows the applied mode. Studio steps pin `mode:"lexical"` unless the template says otherwise. | Native default is partial hybrid (`docs/mcp.md`). Developers expect relevance, while strategies need repeatability. **Decision D-06.** |
@@ -728,7 +728,7 @@ Extend the existing suites; add no new CI matrix.
 
 ## 14. Delivery phases
 
-Each phase is a coherent set of PRs. It ends when its exit gate passes locally, with relevant checks recorded per `CONTRIBUTING.md`. Remind the user about the patch/build version bump before each feature PR, per `AGENTS.md`.
+Each phase is a coherent set of PRs. It ends when its exit gate passes locally, with relevant checks recorded per `CONTRIBUTING.md`. Remind the user about the patch/build version bump before each feature PR, per `CLAUDE.md`.
 
 | Phase | Scope | Exit gate |
 |---|---|---|

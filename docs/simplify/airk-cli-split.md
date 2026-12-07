@@ -2,7 +2,7 @@
 
 Status: proposed 12 November 2026 (user request: split `airk-cli` into the
 pieces that make the most sense, before 1.8.31). This is structural work
-(Track S, `docs/simplify-plan.md` §4.1 and the AGENTS.md "Simplification and
+(Track S, `docs/simplify-plan.md` §4.1 and the CLAUDE.md "Simplification and
 structural changes" rules). Every step preserves behavior and is checked
 against the same tests and golden outputs as the step before. The ledger
 records each step.

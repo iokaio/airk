@@ -3,7 +3,7 @@
 **Status:** implemented on branch `feat/simplify`, 9 November 2026, for user
 review. This is the S1 exit gate of the
 [simplification plan](../simplify-plan.md#milestone-s1-prove-the-approach-on-one-bounded-slice-next-milestone).
-**Milestone S2 and later are not planned or started.** AGENTS.md requires the
+**Milestone S2 and later are not planned or started.** CLAUDE.md requires the
 user to review these results first.
 
 Nothing was pushed, merged, packaged or published. The stopped installed-editor

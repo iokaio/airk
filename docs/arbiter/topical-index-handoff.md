@@ -167,7 +167,7 @@ Verify the human identity before shell or file work (`AGENTS.md`,
 "Execution identity"; `scripts/dev/assert-human-execution.ps1`; the human
 is `TYAI\tdotn`). Check the owner of new outputs under the campaign
 folder. Commit with `git commit -s -- <paths>`, the human's identity, no
-agent trailers. Never commit `artifacts/`, `temp/` or `.airk/`. Follow the standing rules in
-`AGENTS.md`. One Cargo owner per target. Judge
+agent trailers. Never commit `artifacts/`, `temp/` or `.airk/`. Keep
+AGENTS.md and CLAUDE.md byte-identical. One Cargo owner per target. Judge
 correctness directly; no judge agents. D: must stay above
 214,748,364,800 bytes free (about 790 GB free at the handoff).

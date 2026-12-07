@@ -384,7 +384,8 @@ separate failures, according to the completion plan.
 - 73 of 85 extension host modules do not import `vscode`.
 - `cli-reference.md` is generated and drift-checked; `release-version.py` is
   the single version command; Strategy output has golden files.
-- Ignored tests are inventoried, and standing agent rules are kept in `AGENTS.md`.
+- Ignored tests are inventoried, and AGENTS.md and CLAUDE.md are kept
+  identical.
 - The CLI HTTP and catalog clusters have strong in-process unit coverage.
 - The run rules (cost tiers, freeze, two strikes, no weakening) are correct,
   and the 1.8.16 stop shows they are followed.
