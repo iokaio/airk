@@ -199,7 +199,7 @@ def native_paths(receipt):
     return layouts.split_receipts().portable_payload_paths(receipt, sibling)
 
 
-def package(native_dir, output, channel="stable", *, vsix_dir=None):
+def package(native_dir, output, channel="stable", *, vsix_dir=None, cuda=None):
     native_dir = Path(native_dir).resolve(strict=True)
     receipt = native.bounded_json(native_dir / "manifest.json", 4 << 20)
     layouts.split_receipts().validate_native_candidate(receipt)
@@ -250,7 +250,8 @@ def package(native_dir, output, channel="stable", *, vsix_dir=None):
             with zipped.open(info) as source, destination.open("xb") as dest:
                 shutil.copyfileobj(source,dest,1 << 20)
             destination.chmod(0o755 if name in images else 0o644)
-    files, actual_images = native.validate_runtime(runtime, version, target, receipt["source"])
+    files, actual_images = native.validate_runtime(runtime, version, target, receipt["source"],
+                                                   **({"cuda": cuda} if cuda is not None else {}))
     if files != receipt["payload"] or tuple(actual_images) != images:
         raise ValueError("Extracted canonical runtime differs")
     projected = native_paths(receipt)
@@ -409,7 +410,10 @@ def main():
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--channel",choices=("stable","preview"),default="stable")
     parser.add_argument("--vsix-dir", type=Path, help="Verified matching universal VSIX directory")
+    # A CUDA native archive carries its optional provider roster instead of CPU static notices.
+    native.add_cuda_arguments(parser)
     args=parser.parse_args()
-    print(json.dumps(package(args.native_dir,args.output,args.channel,vsix_dir=args.vsix_dir),indent=2))
+    cuda = native.cuda_from_args(args, native.runtime_builder())
+    print(json.dumps(package(args.native_dir,args.output,args.channel,vsix_dir=args.vsix_dir,cuda=cuda),indent=2))
 
 if __name__ == "__main__": main()
