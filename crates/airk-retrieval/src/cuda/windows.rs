@@ -196,7 +196,10 @@ fn single_link(file: &File) -> Result<bool> {
 fn hash(file: &File, deadline: Instant) -> Result<Sha256Digest> {
     use std::os::windows::fs::FileExt;
     let mut hasher = Sha256::new();
-    let mut bytes = [0u8; 1 << 20];
+    // Heap buffer: a 1 MiB stack array overflows the 1 MiB Windows main thread
+    // (the packaged `--verify-workbench-scoring-runtime --gpu` command) and
+    // leaves too little headroom on runtime worker threads.
+    let mut bytes = vec![0u8; 1 << 20];
     let mut offset = 0u64;
     loop {
         in_time(deadline)?;
@@ -1191,4 +1194,29 @@ pub(super) fn observe_package_projection(
     ensure!(raw.len() <= 1 << 20, "native package projection output cap");
     in_time(deadline)?;
     Ok(raw)
+}
+
+#[cfg(test)]
+mod stack_tests {
+    use super::*;
+
+    #[test]
+    fn held_file_hash_runs_on_a_small_thread_stack() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("image.dll");
+        let data: Vec<u8> = (0..(3 << 20) + 17).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data)?;
+        let expected = Sha256Digest::from_bytes(Sha256::digest(&data).into());
+        // The packaged command's main thread has 1 MiB; leave a wide margin below it.
+        let observed = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || {
+                let file = File::open(&path)?;
+                hash(&file, Instant::now() + std::time::Duration::from_secs(10))
+            })?
+            .join()
+            .map_err(|_| anyhow::anyhow!("hash thread panicked"))??;
+        assert_eq!(observed, expected);
+        Ok(())
+    }
 }
