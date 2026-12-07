@@ -193,6 +193,7 @@ pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
                 },
                 "peak_resident_bytes_after": peak_rss_bytes(),
             });
+            report["panel"] = panel_against_fp32(&mut resident, &options, deadline)?;
         }
         if gpu {
             report["placement"] = resident
@@ -244,4 +245,67 @@ pub(super) fn peak_rss_bytes() -> Option<u64> {
 #[cfg(not(any(windows, unix)))]
 pub(super) fn peak_rss_bytes() -> Option<u64> {
     None
+}
+
+/// Score the frozen 30-pair, 10-group panel on the resident route and compare it
+/// with the independent FP32 reference: per-pair logit error and, per group of
+/// three passages, whether the ranking order matches.
+fn panel_against_fp32(
+    resident: &mut Resident,
+    options: &RunOptions,
+    deadline: Instant,
+) -> Result<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Reference {
+        scores_in_panel_order: Vec<f32>,
+    }
+    let reference: Reference = serde_json::from_slice(include_bytes!(
+        "../../../../../scripts/workbench-scoring/gte-panel-fp32.json"
+    ))?;
+    let panel = include_str!("../../../../../scripts/workbench-scoring/gte-panel.tsv");
+    let rows: Vec<(&str, String)> = panel
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let mut fields = line.splitn(4, '\t');
+            let query = fields.next().unwrap_or_default();
+            let passage = fields.nth(2).unwrap_or_default().replace("\\n", "\n");
+            (query, passage)
+        })
+        .collect();
+    ensure!(
+        rows.len() == 30 && reference.scores_in_panel_order.len() == 30,
+        "gte panel or FP32 reference roster differs"
+    );
+    let order = |logits: &[f32]| {
+        super::presentation::order(logits.to_vec())
+            .into_iter()
+            .map(|position| position.ordinary_rank)
+            .collect::<Vec<_>>()
+    };
+    let (mut maximum, mut total, mut matching) = (0.0_f32, 0.0_f32, 0);
+    for (group, expected) in reference.scores_in_panel_order.chunks_exact(3).enumerate() {
+        let query = rows[group * 3].0;
+        let passages: Vec<String> = rows[group * 3..group * 3 + 3]
+            .iter()
+            .map(|(_, passage)| passage.clone())
+            .collect();
+        let logits = resident
+            .score(query, &passages, options, deadline)
+            .map_err(|reason| anyhow::anyhow!("gte panel group {group} refused: {reason:?}"))?;
+        ensure!(logits.len() == 3, "gte panel group {group} logit count");
+        for (observed, wanted) in logits.iter().zip(expected) {
+            let error = (observed - wanted).abs();
+            maximum = maximum.max(error);
+            total += error;
+        }
+        matching += usize::from(order(&logits) == order(expected));
+    }
+    Ok(serde_json::json!({
+        "pairs": 30,
+        "groups": 10,
+        "groups_matching_fp32_order": matching,
+        "max_abs_error_vs_fp32": maximum,
+        "mean_abs_error_vs_fp32": total / 30.0,
+    }))
 }
