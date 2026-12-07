@@ -1,5 +1,7 @@
 # CUDA static runtime build tooling
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This folder documents AIRK's Windows CUDA ONNX Runtime build and verification
 workflow. [CONTRACT.md](CONTRACT.md) defines the accepted producer identities,
 archive closure, toolchain and custody requirements. The maintained entry point

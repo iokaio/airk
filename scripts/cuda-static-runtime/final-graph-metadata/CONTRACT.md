@@ -1,5 +1,7 @@
 # Final SessionState graph metadata collector
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 Maintained source; no build, live core replacement, policy admission or
 qualification. Existing placement-v1 export and all strict/log bounds survive.
 The new same-core export is airk_ort_collect_final_graph_metadata_v1. It uses

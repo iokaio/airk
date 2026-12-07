@@ -8,22 +8,17 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 
 - Arbiter research and reproduction (`git show 609d3ae1e:scripts/arbiter/README.md`): training, export,
   evaluation, analysis, versioned recipes and source provenance.
-- [CUDA static runtime](cuda-static-runtime/README.md): native build verification
-  and the final optimized graph collector.
-- [Incremental CUDA producer](cuda-static-incremental/README.md): authenticated
-  single-translation-unit rebuilds and input-freeze generation.
-- [Native process helpers](cuda-native-execution/README.md): maintained owned
-  execution primitives used by CUDA and model checks.
+- [CUDA static runtime](cuda-static-runtime/README.md), [incremental CUDA producer](cuda-static-incremental/README.md) and [native process helpers](cuda-native-execution/README.md): unused by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
 - [Local build workflow](local-build-README.md): application build and packaging.
   The Windows standalone packager extracts the compiled installer and checks
   its placed model, images and C7 receipts. The extracted service image reports
   build health through `observe-runtime-build` without running Setup.
 - `python -B scripts/package-workbench-model.py` provisions or verifies build
-  inputs for the built-in gte reranker. It keeps the publisher INT8 and FP16
-  graphs, tokenizer and config in `temp/gte-embedded/` by default. Set
+  inputs for the built-in gte reranker. It keeps the publisher INT8 graph,
+  tokenizer and config in `temp/gte-embedded/` by default. Set
   `AIRK_GTE_MODEL_CACHE` to use another verified build cache. The producer
   stages those files and the tracked Apache license and attribution against
-  the [scorer catalog](workbench-scoring/gte-catalog.json).
+  the [scorer catalog](workbench-scoring/gte-catalog.json) (decision 86).
 - `python -B scripts/package-portable.py --native-dir <C7 publish dir>
   --vsix-dir <matching VSIX publish dir> --output artifacts/<fresh dir>`
   produces a Windows or macOS ZIP or a Linux tar.gz with the selected
@@ -48,7 +43,7 @@ AIRK 1.9 asset roster and need no network credentials or installed service.
 ## Windows checkout permissions
 
 The [checkout permissions helper](dev/protect-airk-checkout.ps1) shows
-inheritable write grants that would make a checkout unsuitable for held CUDA
+inheritable write grants that would make a checkout unsuitable for held protected
 inputs. Run it as the checkout owner from the repository root.
 
 TICKTICKTICKpowershell

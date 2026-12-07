@@ -1,5 +1,7 @@
 # CUDA parent build source and explicit rebuild inputs
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 ## Fresh Windows CUDA static build
 
 The fresh build uses the pinned Visual Studio 2022 MSVC compiler

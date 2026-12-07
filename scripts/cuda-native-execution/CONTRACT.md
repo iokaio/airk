@@ -1,5 +1,7 @@
 # Narrow package metadata parent custody
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 Decision 72 retired the evidence producer. This contract records the required
 receipt and unchanged checks for optional CUDA package verification. The
 standard installer requires neither the optional payload nor this receipt.

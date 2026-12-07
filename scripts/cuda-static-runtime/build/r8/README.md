@@ -1,5 +1,7 @@
 # Original R8 producer
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 provision_cuda_runtime.py retains the original full acquisition/configure/build
 logic. Its locked loader, offline-helper, frontend-import and placement patches
 are captured with exact source hashes in ../source-map.json. The shared loader

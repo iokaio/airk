@@ -1,5 +1,7 @@
 # Incremental final-graph static-core producer
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 `../cuda-static-incremental.py` owns a fresh, single-translation-unit derivation of the retained CUDA static core. Its verifier supplies build-proof/3 and aggregate-proof/1 to the environment/5 handoff. This is build provenance only, never GPU model, FP16, task or product qualification.
 
 The maintained entrypoint takes `--execute-reviewed-producer --recipe <private recipe.json> --recipe-sha256 <reviewed SHA256> --repo-root <checkout>`. Execution requires a separately reviewed executable recipe; a proposal with `execution_authorized: false` is refused. Do not execute a copy from an artifacts proposal directory after the maintained source has been adopted.

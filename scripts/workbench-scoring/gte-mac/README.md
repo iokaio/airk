@@ -1,5 +1,7 @@
 # gte macOS qualification probe
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 The probe runs the publisher gte graphs against the frozen natural-length
 tensors from the Workbench scorer spike. It captures session-load time,
 per-batch warm latency, logits, process memory and execution-provider

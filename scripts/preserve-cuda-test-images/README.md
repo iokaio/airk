@@ -1,5 +1,7 @@
 # CUDA native image preservation
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 `scripts/preserve-cuda-test-images.py` authenticates actual successful CargoJSON
 build results and copies native test images into fresh reviewed locations. It
 never executes an image or model. CONTRACT.md defines custody, source, runtime

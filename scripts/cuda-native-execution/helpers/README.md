@@ -1,5 +1,7 @@
 # Maintained CUDA execution helpers
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 These three files are byte-identical copies of the reviewed ownership helpers
 previously executed from ignored campaign artifacts. Current CUDA metadata,
 component and producer tooling loads these tracked copies. FP16 preparation

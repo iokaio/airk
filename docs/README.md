@@ -114,9 +114,8 @@ See [process ownership](process-model.md),
 [installation](service-installation.md#replacing-an-installation-through-190).
 
 **Historical concept:** [AIRK Arbiter](arbiter/concept.md)
-is a 10 November 2026 technical plan for an opt-in GPU decision tier. Nothing
-in it is implemented. Its proposed sidecar process is not part of the current
-process model.
+is a 10 November 2026 technical plan. Nothing in it is implemented. Its
+proposed sidecar process is not part of the current process model.
 
 **Simplification, 9 November 2026:** the [simplification plan](simplify-plan.md)
 separates release stabilization (Track R) from restructuring (Track S).
@@ -503,7 +502,7 @@ The [Store test removal audit](Workbench-v2/store-test-removals.md) traces prede
 - [GitHub CI, native artifacts, credentials and spending controls](ci-and-builds.md)
 - [Operations and recovery](operations.md)
 - [Native macOS build and release instructions](macos-build.md)
-- [Core ML gte scoring on Apple silicon: build and check runbook](Workbench-v2/macos-coreml-scoring.md)
+- [Removed Apple silicon scoring runbook, kept as history](Workbench-v2/macos-coreml-scoring.md) (decision 86)
 - [Implementation roadmap](roadmap.md)
 - [Language popularity and remaining native adapter gaps — 27 October 2026 research](history/language-gaps.html)
 - [Observed validation and historical receipts](history/validation.md)

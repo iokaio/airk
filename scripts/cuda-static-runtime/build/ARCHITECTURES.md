@@ -1,5 +1,7 @@
 # Windows CUDA architecture compile candidate
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 The retained cu15 driver and verified source roster have the original
 SM86-only meanings. Their scripts, private inputs and provenance receipts
 stay available under their existing paths and hashes.

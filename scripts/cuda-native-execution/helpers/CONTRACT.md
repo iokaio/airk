@@ -1,5 +1,7 @@
 # Maintained ownership helper source contract
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This structural migration retains exact source bytes and existing callable
 behavior. Original files remain under the private independent-numeric campaign
 root; no receipt, model, label or historical result is rewritten.

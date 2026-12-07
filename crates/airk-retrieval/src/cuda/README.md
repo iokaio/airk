@@ -1,5 +1,7 @@
 # Native CUDA runtime for embeddings
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This module owns the installed CUDA provider and driver, adapter and device
 custody, native allocation accounting, and transfer completion for MiniLM
 embeddings. Admission authenticates the same-build provider files and runtime

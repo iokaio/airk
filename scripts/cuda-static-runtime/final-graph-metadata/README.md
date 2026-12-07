@@ -1,5 +1,7 @@
 # Final ONNX Runtime graph metadata collector
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This folder owns AIRK's application-private C++ diagnostic for observing the
 final optimized graph in an initialized ONNX Runtime session. The
 [collector patch](collector.patch) adds `airk_ort_collect_final_graph_metadata_v1`

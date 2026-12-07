@@ -56,9 +56,9 @@ Preview any step first with its `-WhatIf` form: `-WhatIf` on the integrated runn
 
 Each runner writes `summary.md`, `summary.json` and its case receipts under `temp/integrated-suite/` (`<time>/`, `editor-<time>/`, `browser-<time>/`, `agents/`, `keep-data-<id>/`). Keep them private. Add one Workbench ledger entry with the candidate version and installer digest, the verified identity, C: and D: free space at start and end, and a table of every test with its result, elapsed time and receipt path. Give each new failure an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason. The gate passes only when sections 5, 6 (with 6A), 12, 13 and 15 pass and every other section passes or has an accepted known issue.
 
-## Gate rerun for 1.8.221 (GPU candidate)
+## Gate rerun for 1.8.221
 
-The user decided on 6 December 2026 that the next candidate, expected to be 1.8.221, gets a full installed gate again once Windows CUDA is confirmed on the A6000, to prove it has no regressions against 1.8.220. Do not start until the coordinator sends the candidate's installer, VSIX and digests. The working installation is then 1.8.220 with a ready munarium index. Run from a checkout of the candidate's source commit, with the preparation steps P1–P6 repeated for it. P4 rebuilds the debug sign-in client at the candidate commit, in its own target.
+The user decided on 6 December 2026 that the next candidate, expected to be 1.8.221, gets a full installed gate again, to prove it has no regressions against 1.8.220. Do not start until the coordinator sends the candidate's installer, VSIX and digests. The working installation is then 1.8.220 with a ready munarium index. Run from a checkout of the candidate's source commit, with the preparation steps P1–P6 repeated for it. P4 rebuilds the debug sign-in client at the candidate commit, in its own target.
 
 **Not run.** G9 (sections 9, 15 and extension case 12.4) stays skipped by the user's decision of 6 December 2026. Record it as not run and cite the 1.8.219 receipts, as the 1.8.220 report does.
 

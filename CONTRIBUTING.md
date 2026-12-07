@@ -27,7 +27,7 @@ claiming installed acceptance. Keep native and extension versions and lockfiles
 synchronized for each candidate. Compatibility work begins after 1.9, using 1.9
 as its first baseline. [Installation and recovery](docs/service-installation.md#workbench-clean-reinstall)
 
-**Candidate source prerequisites:** build a matched `airk` service and lightweight `airk` pair. The service uses `local-inference` with one authenticated FP16 MiniLM ONNX asset, its pinned tokenizer and license, and statically linked CPU ORT 1.30.0. CUDA candidates use the matching verified provider closure. The no-feature main/library target remains a lightweight component-check configuration, not the modern distributable. The `embedding-worker` feature and `airk-embed` target have been removed from this tree; schema-1 pair fixtures remain explicit pre-baseline reset/component coverage; no helper, launcher image or dynamic ORT library belongs in a current schema-3 matched-pair payload. Workbench's separate fixed intent scorer still has no ONNX dependency.
+**Candidate source prerequisites:** build a matched `airk` service and lightweight `airk` pair. The service uses `local-inference` with one authenticated FP16 MiniLM ONNX asset, its pinned tokenizer and license, and statically linked CPU ORT 1.30.0. 1.9 scoring and embeddings run on that CPU runtime ([decision 86](docs/Workbench-v2/decisions.md)). The no-feature main/library target remains a lightweight component-check configuration, not the modern distributable. The `embedding-worker` feature and `airk-embed` target have been removed from this tree; schema-1 pair fixtures remain explicit pre-baseline reset/component coverage; no helper, launcher image or dynamic ORT library belongs in a current schema-3 matched-pair payload. Workbench's separate fixed intent scorer still has no ONNX dependency.
 
 Before Cargo inference checks or builds, provision the pinned offline profile with `python scripts/provision-local-model.py --destination target/local-vector-model --profile minilm-l6-v2-fp16-v1 --source-directory <approved-model-inputs>`. `AIRK_BUNDLED_MODEL_DIR` may point to the parent of an already verified profile directory. Provision static ORT with `python scripts/provision-static-onnx-runtime.py --target <native-target> --destination target/static-onnx-runtime/<native-target> --download --download-tools --build --parallel 2`. Supply only its five verified child-environment values: `LIBONNXRUNTIME_NO_PKG_CONFIG`, `ORT_SKIP_DOWNLOAD`, `ORT_PREFER_DYNAMIC_LINK`, `ORT_LIB_LOCATION` and `ORT_LIB_PROFILE`. `--environment-file <path>` writes the verified result for a local runner; `--github-env` is restricted to the real GitHub runner command file. The runtime builder revalidates the archive/build receipt and every value. The old `provision-onnx-runtime.py` dynamic NuGet package cannot satisfy modern static linkage. These are explicit build-time downloads, never Cargo model/network substitution. See [model provisioning](docs/onnx-models.md) and [current build gates](docs/ci-and-builds.md). Source implementation is unpublished; actual native model/import and final package qualification remain required.
 
@@ -159,18 +159,11 @@ git commit -s
 The sign-off belongs to the authorized human contributor. Do not invent author identities or add agent signatures. Disclose borrowed material and review all submitted code. Community participation follows the [code of conduct](CODE_OF_CONDUCT.md); sensitive reports follow [SECURITY.md](SECURITY.md).
 
 
-### Optional Windows CUDA runtime
+### CPU-only runtime in 1.9
 
-The CPU runtime build remains the default. The opt-in Windows x86_64 GPU builder
-requires the genuine maintained static environment, exact Rust-emitted public
-runtime projection and the actual native emission's source/image/input/output
-and settled-process receipt, each caller-pinned by SHA-256. All inputs are
-required; partial/failed/provider-only evidence cannot enable that build.
-See [the explicit CUDA runtime route](docs/ci-and-builds.md#explicit-windows-cuda-runtime-builds).
-It preserves the one static core, lightweight CLI and existing C7 receipt shapes.
-Compilation/sealing does not establish model, device, product, installed or
-release qualification. No system/user installation or global environment change
-is performed by the builder.
+1.9 ships the CPU runtime only. Workbench scoring uses the built-in INT8 gte
+model on CPU on every platform, and embeddings run on the CPU pool
+([decision 86](docs/Workbench-v2/decisions.md)).
 
 
 ## Agent command reference

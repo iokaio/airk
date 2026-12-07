@@ -1,5 +1,7 @@
 # Historical checkpoint verification
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 The maintained validators reopen the original source, recipe, receipt, command,
 Ninja, archive and custody bytes as data. They never import ignored Python,
 launch tools, copy artifacts, mutate inputs or qualify a runtime.

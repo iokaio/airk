@@ -1,5 +1,7 @@
 # CUDA lib-test image preservation
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This maintained successor retains the reviewed c6a6e22a first-FP32 preserver's
 copy and custody checks. It never builds, lists or executes native tests, loads a
 DLL/model, signs, installs, activates or qualifies a model. It changes no ACL or

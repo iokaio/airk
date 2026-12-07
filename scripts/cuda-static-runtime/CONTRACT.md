@@ -1,5 +1,7 @@
 # Additive checkpointed GPU build owner
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This revision implements only the exact source-bound FORMAT65517 checkpointed bridge. CPU verify_build, original GPU/R9/R12 modes and the C7 six-field wire projection remain unchanged. The new CLI mode requires --checkpointed-root, --checkpointed-proposal and an independently reviewed actual raw-composite SHA. It refuses every old or failed producer schema/status as the new form.
 
 The source authority is composer096a69ca/inpute610c60b, plan6bee6b8b, first b382a216/68a5f310 and successor797c6d2e/c118835f. The maintained verifier reconstructs canonical actual target commands/tree/PID/times, section deadlines, source/tool/old44 input/configuration closure, warm/Ninja custody and exact96 static targets. R12 SHA3a4c1893 and all failed diagnostic ancestry remain failed. The new canonical airk.cuda-static-build-proof/2 contains integer/hash metadata only and pins raw timing receipts. Its ninja pin denotes actual build.ninja, not the tool executable.

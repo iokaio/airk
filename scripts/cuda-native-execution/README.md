@@ -1,5 +1,7 @@
 # CUDA provider packaging evidence
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 The optional Windows and Linux CUDA packages have no current evidence
 producer after decision 72. The standard Windows installer does not use these
 receipts. Optional packaging still requires exact environment, projection and

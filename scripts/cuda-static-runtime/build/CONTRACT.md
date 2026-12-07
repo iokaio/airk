@@ -1,5 +1,7 @@
 # Parent rebuild source boundary
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 Historical executable bodies and patch/lock bytes remain attributable through
 source-map.json. SPDX header transitions never rewrite recorded historical hashes.
 The retained original code is source material, not an authorized fresh-run API.

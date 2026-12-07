@@ -43,7 +43,7 @@ Historical Mac loader-contract coverage compiles a tiny helper/library fixture t
 
 The full extension suite's two simultaneous-project scenarios declare their required resident capacity on the disposable service through `configure_resources`, verify admission and stay within detected host memory. An 8 GiB host's default 2 GiB service budget intentionally has one resident slot; waiting longer cannot satisfy a two-live-project test under that budget. Production defaults and low-budget admission checks remain unchanged. Mock onboarding/trust fixtures use canonical temporary roots so the real uninstall-receipt directory guard stays enabled on macOS.
 
-Current native builds embed the single pinned FP16 MiniLM asset. Provision the authenticated offline files under `target/local-vector-model` or the parent named by `AIRK_BUNDLED_MODEL_DIR` before Cargo checks and builds. Use the matching verified static ONNX Runtime and the provider closure for CUDA candidates. Cargo performs no model or runtime download. See [model provisioning](onnx-models.md).
+Current native builds embed the single pinned FP16 MiniLM asset. Provision the authenticated offline files under `target/local-vector-model` or the parent named by `AIRK_BUNDLED_MODEL_DIR` before Cargo checks and builds. Use the matching verified static ONNX Runtime. 1.9 ships the CPU runtime only ([decision 86](Workbench-v2/decisions.md)). Cargo performs no model or runtime download. See [model provisioning](onnx-models.md).
 
 The modern builder compiles only `airk` with `local-inference`, which embeds the approved assets. Its schema-2 `airk-runtime.json` binds that one executable; the separate complete installer inventory still binds every legal/resource/build file. No embedding executable, launcher copy, external model or ORT library belongs in a modern payload. Schema-1 historical pair receipts remain strictly decoded for predecessor qualification. The build inspects actual native imports and runs both embedded inventory verification and `--verify-model-smoke`; the archive packager repeats the real embedded model smoke after extraction. These checks are distinct from client parity, process ancestry, minimum-OS and numerical-oracle qualification.
 
@@ -330,7 +330,7 @@ python scripts/build-service-runtime.py --profile release --destination artifact
 python scripts/package-native.py --target x86_64-pc-windows-msvc --runtime-dir artifacts/runtime/x86_64-pc-windows-msvc
 ```
 
-Use Python 3.11+ locally (the native builder imports standard-library `tomllib`). Output is under ignored `artifacts/native/<target>/`. For CUDA, the packager streams the authenticated payload into the ZIP and tests a separate extraction. Budget for the ZIP and that extraction in addition to the original runtime. Retain or deliberately remove only that generated candidate directory before packaging again. Local uncommitted work is recorded as a dirty checkout.
+Use Python 3.11+ locally (the native builder imports standard-library `tomllib`). Output is under ignored `artifacts/native/<target>/`. Budget for the ZIP and a separate extraction check in addition to the original runtime. Retain or deliberately remove only that generated candidate directory before packaging again. Local uncommitted work is recorded as a dirty checkout.
 
 ## Checks selected by the change
 
@@ -560,6 +560,8 @@ retry or qualification bounds and does not rehabilitate earlier failed runs.
 
 ## Explicit Windows CUDA runtime builds
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 The ordinary runtime builder keeps its CPU feature and static-input route. The
 optional Windows x86_64 route requires all three explicit path/SHA pairs:
 `--cuda-environment` / `--cuda-environment-sha256`, `--cuda-projection` /
@@ -614,6 +616,5 @@ The completed actual checkpoint proof, maintained native execution adapter,
 actual native public projection and exact package consumer must exist before
 that route succeeds. Full model/numeric/placement/resource/coexistence, missing
 optional-library CPU behavior, real transports and signed package/installed
-acceptance retain their own gates. Existing local-installer and container CPU
-commands do not silently switch to GPU; their future GPU consumption must use
-these same owning proof/roster checks.
+acceptance retain their own gates. 1.9 local-installer and container commands
+build the CPU runtime only.

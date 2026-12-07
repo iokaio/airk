@@ -21,8 +21,8 @@ This plan builds on the [Workbench clean break](Workbench-v2/install-clean-break
 - The service and client remain the only native executables: `airksvc` and `airk`. Shell, PowerShell and command launchers do not become native binaries.
 - The existing I4 ownership, transaction, receipt, drain, recovery and clean-break rules remain authoritative. An archive never writes files directly over a running installation.
 - The VSIX remains UI-only and contains no native runtime, as enforced by `scripts/package-extension.py`.
-- No vendor DLLs are distributed. NVIDIA, cuDNN, Windows SDK/DXIL and similar vendor libraries remain outside GitHub Actions and release artifacts; this is decision 35 in [Workbench decisions](Workbench-v2/decisions.md).
-- Decision 74 includes the publisher INT8 and FP16 gte graphs, tokenizer, config, license
+- No vendor runtime libraries are distributed; this is decision 35 in [Workbench decisions](Workbench-v2/decisions.md).
+- Decision 74, as amended by [decision 86](Workbench-v2/decisions.md), includes the publisher INT8 gte graph, tokenizer, config, license
   and attribution in every portable runtime and service installer. The build
   verifies the pinned catalog before staging. AIRK can score offline as soon
   as the service is installed. Platform and scoring qualification remain
@@ -88,7 +88,7 @@ Exclude:
 
 - the Inno EXE, DMG installer, PKG, MSI or their uninstall engines;
 - VS Code;
-- vendor CUDA/cuDNN/DXIL/shared libraries, per decision 35;
+- vendor runtime libraries, per decision 35;
 - tokens, indexes, state, caches, recovery requests, user source and unrelated private data;
 - debug symbols, build tools, source, test fixtures and alternate or stale native images.
 
@@ -357,7 +357,5 @@ Suggested first milestone: one Windows x64 archive, one Linux x64 archive and bo
 - **Clean-break surprise:** replacement can discard an old catalog while a user expects an ordinary package update. Show the native plan and require reset acknowledgement; never silently replay or purge.
 - **Platform policy:** portable files do not work around AppLocker, WDAC, Gatekeeper, execution policy or `noexec`. Qualification and documentation must treat these as explicit, supported refusals.
 - **Archive drift:** adding a VSIX or bootstrap after native verification can invalidate provenance. Build manifests after all members are final and attest the exact final archive.
-- **Scoring payload growth.** The approved INT8 and FP16 bundle adds about
-  454 MB before compression. Verify the six pinned files and keep vendor libraries
-  out of the service payload.
+- **Scoring payload.** The built-in INT8 catalog is the five pinned files in `scripts/workbench-scoring/gte-catalog.json`. Keep vendor libraries out of the service payload ([decision 86](Workbench-v2/decisions.md)).
 - **False qualification:** packaging tests do not prove a service works after extraction. Keep host-installed journeys separate and required for each claim.

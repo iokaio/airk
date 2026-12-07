@@ -1,5 +1,7 @@
 # Reopening historical CUDA checkpoint evidence
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 checkpoint_sections.py validates the three actual checkpoint sections and Ninja
 custody. materialized.py validates their source/tool/configuration closure and
 reconstructs process-tree request JSON. cuda-static-checkpointed.py owns the

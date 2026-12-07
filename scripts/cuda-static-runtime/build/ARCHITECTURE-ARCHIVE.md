@@ -1,5 +1,7 @@
 # Private CUDA architecture archive handoff
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This follows the [Windows architecture compile candidate](ARCHITECTURES.md).
 Aggregate only after the original configure, compile and CUDA code
 inventory all settle. The architecture aggregate recipe uses the existing

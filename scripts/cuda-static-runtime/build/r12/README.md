@@ -1,5 +1,7 @@
 # Original R12 corrected-source continuation
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 continue_cuda_runtime.py, producer_environment.py, process_tree.py and
 wait_process_tree.ps1 retain the corrected CAPI continuation, scrubbed child
 environment and complete process-tree/Job settlement logic. The exact source

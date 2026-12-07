@@ -1,5 +1,7 @@
 # CUDA cu17 direct warm compile continuation
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This compile-only continuation consumes the exact cu17 configure receipt
 and failed session-stage receipt with its observed empty Job. The original
 receipt, request and logs retain their bytes. The existing Ninja objects

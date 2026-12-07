@@ -1,5 +1,7 @@
 # Incremental final-graph producer contract
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 This owner derives a new static core from authenticated historical checkpoint producer f9fac8eb2fe1a1cb5191118124503782792ca6d3aff14d02326167cd7276b178 and aggregate042c970193bf3d2fc7c80f53b055f74130c653d561f7735142fc01b01cebac00. Historical proof/2 and all old source, object, archive, provider and Ninja files remain immutable. The raw fresh producer receives its own identity; old whole-source inventories and Ninja identity are explicitly inherited ancestry, not a new full build claim.
 
 The externally reviewed recipe pins this maintained runner, helper sources, guard and PowerShell, exact MSVC/SDK environment, original command, 482 Ninja dependencies, 324 independently observed toolchain headers, 40 session object inputs and 96 aggregate archive inputs. It pins the source base/after/patch. Only the existing onnxruntime_c_api.cc TU is replaced, retaining its old byte prefix and placement-v1 export while adding final-graph-metadata-v1. No header or API-table change is admitted. The approved full-header contract

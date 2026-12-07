@@ -1,5 +1,7 @@
 # Private cu17 warm archive
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 Use only after [the direct warm continuation](ARCHITECTURE-WARM.md) passes.
 The warm archive consumer reopens the original configure and failed stage,
 the actual direct Ninja and cuobjdump logs and owned results, and the exact

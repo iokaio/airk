@@ -90,7 +90,7 @@ pwsh -NoProfile -File scripts/workbench-scoring/measure-threads.ps1 -Service tar
 
 ## Native Windows provider build
 
-Decision 86 (7 December 2026) removed gte CUDA scoring from the product. The provider build below now serves only the opt-in `gpu-cuda` embedding build, which 1.9 does not ship. Steps that name the gte CUDA route or the FP16 graph are history.
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
 
 
 `provision_windows.py` configures the maintained static ORT source for CUDA
@@ -129,6 +129,8 @@ ephemeral scoring runner were retired by Decision 74. Earlier tool and
 qualification records are available at `36196d255`.
 
 ## Windows CUDA candidate (decision 76)
+
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
 
 These steps build the Windows service pair with the gte CUDA route. They use the verified R7 base environment, a private patched ORT source copy and the user-local cuDNN 9.10.2.21 archive extraction for headers and import libraries. Run them as the verified human, with every output parent checked by `scripts/dev/assert-human-execution.ps1`.
 

@@ -1,5 +1,7 @@
 # Linux Workbench scoring
 
+Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+
 ## Linux CUDA provider build
 
 `provision_linux.py` builds ORT's Linux x86-64 CUDA provider and shared
