@@ -6,6 +6,11 @@ executable. The Windows teardown qualification uses Microsoft Edge. The test
 browser disables browser extensions and component extensions with background
 pages. These DOM tests load the Admin and editor JavaScript bundles directly.
 
+On Windows, the harness disables OneAuth WAM for its isolated Edge process.
+Edge account-change work can occupy the browser workers that handle
+synchronous system font requests. A renderer waiting for a font cannot lay
+out the Admin DOM or run its animation-frame observers.
+
 On Windows, Edge and its descendants enter a private Job Object at process
 creation. After the browser-level CDP close, the harness terminates the job
 and waits for the kernel to report zero active processes before removing the

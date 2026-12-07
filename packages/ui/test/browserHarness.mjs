@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { watch } from 'node:fs';
 import { access, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 import { attachPageCdp, cdpCall } from './browserCdp.mjs';
 import { logBrowserStartup } from './browserWorkerDiagnostics.mjs';
@@ -26,7 +26,13 @@ export async function browserHarness(onProtocolEvent) {
   // background store is unrelated to the page and can outlive Browser.close.
   const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-component-extensions-with-background-pages',
-    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'];
+    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`];
+  if (process.platform === 'win32' && basename(browserPath).toLowerCase() === 'msedge.exe') {
+    // Edge's OneAuth account work can occupy browser workers needed by
+    // synchronous system font lookups during layout in these local DOM tests.
+    args.push('--disable-features=msOneAuthWAM,msForceOneAuthWAM');
+  }
+  args.push('about:blank');
   const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };

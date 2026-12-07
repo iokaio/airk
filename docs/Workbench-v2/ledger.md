@@ -7690,6 +7690,59 @@ and 200 GiB on D:. After test writers exited, cleanup removed 12 owned entries
 and 1,610 bytes from the disposable `artifacts/` tree. Free space after
 cleanup was 710,830,690,304 bytes on C: and 1,952,456,970,240 bytes on D:.
 
+## 7 December 2026 · Windows Edge Admin DOM deadlines
+
+The Windows Edge DOM harness disables `msOneAuthWAM` and `msForceOneAuthWAM`
+for its disposable Edge processes. On Edge 158.0.4370.61, OneAuth
+`TrackAccountChange` jobs occupied browser workers while synchronous font
+requests blocked renderer layout. The fixed batches exercised the original deadlines and assertions.
+
+The focused sign-in trial still queued 390–391 account-change tasks per
+browser. The longest synchronous font requests were 3.069 s in Evidence watch,
+3.065 s in direct bookmarks and 2.932 s in Records and Local scoring. The
+requests used only 1–2 ms of renderer CPU. After disabling the two OneAuth
+features, the trace recorded zero account-change tasks and maximum lookup
+times of 0.760 ms, 0.861 ms and 4.313 ms in those cases. All three passed.
+The traces are in `08-focused-signin-disabled` and `10-focused-wam-disabled`
+under the receipt root. Chromium services font requests on a browser thread-pool
+sequence. [Chromium font service](https://chromium.googlesource.com/chromium/src/+/HEAD/components/services/font_data/font_data_service_impl.cc#74)
+
+The [original qualification issue](known-issues.md#windows-batch-deadline-receipts)
+came from full batches. On this worktree the baseline attempt passed all three
+target cases. Its guided-evidence worker exited before running because the
+fresh checkout lacked the editor's esbuild dependency. After installing the
+locked editor dependencies, the guided-evidence file passed all eight tests
+and the editor build passed with the existing CSS `@import` warning. The baseline
+attempt consumed the first of the three full Admin batch slots.
+
+| Selection | Passed | Failed | Skipped | Elapsed (s) | Receipt directory |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Admin baseline attempt | 289 | 1 | 2 | 84.153 | `01-baseline-admin` |
+| Admin with the fix, first batch | 297 | 0 | 2 | 63.622 | `11-admin-fixed-1` |
+| Admin with the fix, second batch | 297 | 0 | 2 | 64.103 | `12-admin-fixed-2` |
+| Shared UI with the fix | 253 | 0 | 1 | 46.824 | `13-shared-ui-fixed` |
+
+| Case | Baseline attempt | First fixed batch | Second fixed batch |
+| --- | --- | --- | --- |
+| Direct-project bookmarks | Pass | Pass | Pass |
+| Evidence refused watch | Pass | Pass | Pass |
+| Records and Local scoring before project choice | Pass | Pass | Pass |
+
+The three Admin batches each used one Node v24.21.0 test worker at a time, and
+each drained all 24 named jobs with zero remaining profiles. Shared UI drained all 12 named jobs and left zero profiles. The
+fixed batches used harness SHA-256
+`00a2559ddbde591af6e2c23de9d815782da1b3c76cb46a7e13499d7b54eb5917`
+on integration base `88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`. The exact
+commands, TAP, worker-exit journals, traces and disk readings are private
+receipts in `wb-edge-deadlines/temp/admin-edge-batch-deadlines/`.
+
+The active Explorer, effective account and default owner matched
+`TYAI\tdotn` with SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. The browser reservation was 1 GiB on C: above a
+150 GiB floor, with a 200 GiB floor on D:. After shared UI, C: had 710,833,860,608 free bytes and D: had
+1,952,456,970,240. Automatic execution policy rejected removal of the owned
+cache directories. The caches and diagnostic traces remain under the receipt root.
+
 ## 7 December 2026 · CI boundary and archive checks
 
 The quick job in `.github/workflows/ci.yml` runs both checks. The five
