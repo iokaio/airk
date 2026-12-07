@@ -381,11 +381,15 @@ pub(crate) fn run_gpu(args: &[String]) -> Result<serde_json::Value> {
                 // The shipped admission, including the four-row FP32 gate.
                 let admission = load().and_then(|bundle| {
                     let started = Instant::now();
-                    Resident::open(bundle, route, None, &options, deadline)
-                        .map(|_| started.elapsed().as_secs_f64() * 1000.0)
+                    let mut resident = Resident::open(bundle, route, None, &options, deadline)?;
+                    let load_ms = started.elapsed().as_secs_f64() * 1000.0;
+                    let probe = bucket_probe(&mut resident, &options, deadline);
+                    Ok((load_ms, probe))
                 });
                 let admission = match admission {
-                    Ok(load_ms) => serde_json::json!({"admitted": true, "load_ms": load_ms}),
+                    Ok((load_ms, probe)) => serde_json::json!({
+                        "admitted": true, "load_ms": load_ms, "background_bucket": probe,
+                    }),
                     Err(refusal) => serde_json::json!({
                         "admitted": false,
                         "fallback_reason": super::refusal_reason(refusal),
@@ -460,6 +464,64 @@ pub(crate) fn run_gpu(args: &[String]) -> Result<serde_json::Value> {
         .join()
         .map_err(|_| anyhow::anyhow!("gte deadline watcher failed"))?;
     result
+}
+
+/// The shipped request path on a closed bucket: a pair of about 200 tokens
+/// needs the 256 bucket, which admission does not open. The request must
+/// score on CPU and name the bucket; the opener then compiles it on another
+/// thread, it is installed, and the same pair scores on Core ML.
+fn bucket_probe(
+    resident: &mut Resident,
+    options: &RunOptions,
+    deadline: Instant,
+) -> serde_json::Value {
+    let passage =
+        "The service loads the scoring graph once and returns one logit for each pair. ".repeat(12);
+    let inputs = [passage];
+    let score = |resident: &mut Resident| {
+        let started = Instant::now();
+        resident
+            .score_routed(QUERY, &inputs, options, deadline)
+            .map(|scored| (scored, started.elapsed().as_secs_f64() * 1000.0))
+    };
+    let (first, first_ms) = match score(resident) {
+        Ok(scored) => scored,
+        Err(reason) => return serde_json::json!({"error": format!("{reason:?}")}),
+    };
+    let Some(opener) = resident.bucket_opener(&first.pending) else {
+        return serde_json::json!({
+            "request_route": first.route.backend(), "pending": first.pending,
+            "error": "no background opener",
+        });
+    };
+    let started = Instant::now();
+    let opened = std::thread::spawn(move || opener(&tokio_util::sync::CancellationToken::new()))
+        .join()
+        .unwrap_or(Err(ReadRefusal::Runtime));
+    let open_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let install = match opened {
+        Ok(install) => install,
+        Err(reason) => {
+            return serde_json::json!({
+                "request_route": first.route.backend(), "pending": first.pending,
+                "request_ms": first_ms, "open_error": format!("{reason:?}"),
+            });
+        }
+    };
+    install(resident);
+    let second = score(resident);
+    serde_json::json!({
+        "request_route": first.route.backend(),
+        "pending": first.pending,
+        "request_ms": first_ms,
+        "cpu_logit": first.logits.first(),
+        "background_open_ms": open_ms,
+        "after_route": second.as_ref().ok().map(|(scored, _)| scored.route.backend()),
+        "after_pending": second.as_ref().ok().map(|(scored, _)| scored.pending.clone()),
+        "after_ms": second.as_ref().ok().map(|(_, ms)| *ms),
+        "core_ml_logit": second.as_ref().ok().and_then(|(scored, _)| scored.logits.first().copied()),
+        "after_error": second.err().map(|reason| format!("{reason:?}")),
+    })
 }
 
 /// The current resident size of this process, for per-session growth.
