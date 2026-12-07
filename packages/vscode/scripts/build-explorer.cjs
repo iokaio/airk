@@ -17,7 +17,7 @@ const PILOT_RUNTIME_SOURCES = ['packages/ui/src/nativePilot.ts', 'packages/ui/sr
 const SHARED_MANAGEMENT_INPUTS = [
     ...['activity.tsx', 'activityRequests.ts', 'agents.tsx', 'api.ts', 'app.tsx', 'bundledHelp.tsx', 'bundledHelpView.tsx', 'helpMarkdownView.tsx', 'helpText.tsx',
         'browserRoutes.ts', 'CatalogObservation.tsx', 'CatalogProjectSettings.tsx', 'catalogRequests.ts', 'concurrencyNote.tsx', 'dataRootDefault.ts', 'envelope.ts', 'folderPicker.tsx', 'generatedActions.ts', 'help.tsx',
-        'indexLibrary.tsx', 'operations.ts', 'pages.tsx', 'pageVisibility.ts', 'pilotPane.tsx', 'preparedActions.tsx', 'preparedMutations.ts',
+        'indexLibrary.tsx', 'indexStatus.ts', 'operations.ts', 'pages.tsx', 'pageVisibility.ts', 'pilotPane.tsx', 'preparedActions.tsx', 'preparedMutations.ts',
         'progress.tsx', 'render.tsx', 'verificationPlan.tsx', 'SearchScreen.tsx', 'scopeConcurrency.ts', 'session.ts', 'usage.tsx',
         'EvidenceToolsScreen.tsx', 'ReviewScreen.tsx', 'StrategiesScreen.tsx', 'browserEvidenceRoutes.ts', 'browserReview.ts',
         'evidenceExports.ts', 'guidedEvidence.ts', 'strategyRunner.ts', 'strategyWorkspace.ts', 'workflowLifetime.ts', 'WorkbenchExportControls.tsx'].map(file => `../admin/src/${file}`),

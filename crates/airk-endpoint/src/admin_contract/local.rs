@@ -21,6 +21,7 @@ pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
 pub const RESULT_EXPORT_OPERATION: &str = "workbench.result.export";
 pub const CLIENT_INVENTORY_OPERATION: &str = "workbench.client_inventory";
 pub const SCORING_STATUS_OPERATION: &str = "workbench.scoring_status";
+pub const INDEX_STATUS_OPERATION: &str = "indexes.status";
 
 /// The service management scoring read takes an empty object.
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -34,6 +35,23 @@ pub fn decode_scoring_status(body: &[u8]) -> Result<(), AdminCode> {
     serde_json::from_slice::<ScoringStatusRequest>(body)
         .map(|_| ())
         .map_err(|_| AdminCode::AdminMalformedRequest)
+}
+
+/// The Admin index status read names one catalog index. The handler builds
+/// the single-index selection from the current catalog; the browser names no
+/// namespace, revision, tool or arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IndexStatusRequest {
+    #[schemars(schema_with = "index_id_schema")]
+    pub index_id: IndexId,
+}
+
+pub fn decode_index_status(body: &[u8]) -> Result<IndexStatusRequest, AdminCode> {
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(AdminCode::AdminMalformedRequest);
+    }
+    serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)
 }
 
 /// URL identity. A project ID is validated again against the native catalog.

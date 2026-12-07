@@ -1147,6 +1147,24 @@
    ]
   },
   {
+   "operation": "indexes.status",
+   "method": "IndexStatus",
+   "plane": "management",
+   "surfaces": [
+    "admin"
+   ],
+   "authorization": [
+    "admin_local_read"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
    "operation": "workbench.client_inventory",
    "method": "WorkbenchClientInventory",
    "plane": "management",

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { adminCases } from './browser-admin.mjs';
+import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus } from './browser-admin.mjs';
 import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
@@ -90,4 +90,44 @@ test('the native JSON and structured copies must agree', () => {
   const wire = {content:[{type:'text',text:'{"files":1}'}],structuredContent:{files:1}};
   assert.deepEqual(body(wire),{files:1});
   assert.throws(()=>body({...wire,structuredContent:{files:0}}));
+});
+
+const cliStatus = {index_state:'available', files:1441, chunks:20250, indexed_vectors:20250, publication:{token:'p-17'},
+  discovery_readiness:{state:'ready'}, semantic_readiness:{state:'ready', completed_artifacts:1441, selected_artifacts:1441}};
+const renderedReady = {state:'ready', readiness:'Ready', files:{text:'Files: 1,441', value:'1441'},
+  semantic:{text:'Semantic: Semantic coverage ready', value:'ready'}, reason:null};
+
+test('case 5.2 accepts only the rendered readiness and count fields of a ready index', () => {
+  checkRenderedIndexStatus(renderedReady, cliStatus);
+  // The 1.8.220 false pass: 1441 appeared only inside a folder path, and no status field existed.
+  assert.throws(() => checkRenderedIndexStatus({state:'unavailable', readiness:'Status unavailable', files:null, semantic:null,
+    reason:'The status read was refused: scoped_read_unavailable.'}, cliStatus), /Admin rendered unavailable/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:null}, cliStatus), /no file count field/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'Files: 1,440', value:'1440'}}, cliStatus), /different file counts/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, files:{text:'C:/fixture/1441', value:'1441'}}, cliStatus));
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, semantic:{text:'Semantic: Semantic indexing pending', value:'pending'}}, cliStatus), /different semantic states/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, state:'starting', readiness:'Service starting'}, cliStatus), /Admin rendered starting/);
+  assert.throws(() => checkRenderedIndexStatus({...renderedReady, state:'indexing', readiness:'Indexing'}, cliStatus), /Admin rendered indexing/);
+  assert.throws(() => checkRenderedIndexStatus(renderedReady, {...cliStatus, files:0}), /no file count/);
+});
+
+test('case 5.2 compares the I3 status with the CLI status field by field', () => {
+  checkStatusParity(structuredClone(cliStatus), cliStatus);
+  checkStatusParity({...structuredClone(cliStatus), observed_unix_ms:2}, {...cliStatus, observed_unix_ms:1});
+  for (const changed of [{files:1440}, {chunks:1}, {index_state:'unavailable'}, {publication:{token:'p-18'}},
+    {semantic_readiness:{...cliStatus.semantic_readiness, completed_artifacts:9}}, {discovery_readiness:{state:'pending'}}]) {
+    assert.throws(() => checkStatusParity({...structuredClone(cliStatus), ...changed}, cliStatus), JSON.stringify(changed));
+  }
+});
+
+test('the rendered status is read from the one status element of the named index', async () => {
+  const selectors = [];
+  const element = {dataset:{}, getAttribute:name => ({'data-index-status':'ready'})[name],
+    querySelector:selector => ({'[data-field="readiness"]':{textContent:'Ready', getAttribute:() => null},
+      '[data-field="files"]':{textContent:'Files: 58', getAttribute:() => '58'}})[selector] ?? null};
+  const scope = {locator:selector => { selectors.push(selector); return {count:async () => 1,
+    getAttribute:async name => element.getAttribute(name), evaluate:async read => read(element)}; }};
+  assert.deepEqual(await renderedIndexStatus(scope, 'idx_' + 'ab'.repeat(16)), {state:'ready', readiness:'Ready',
+    files:{text:'Files: 58', value:'58'}, semantic:null, reason:null});
+  assert.deepEqual(selectors, ['.index-status[data-index-id="idx_' + 'ab'.repeat(16) + '"]']);
 });

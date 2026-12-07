@@ -22,6 +22,20 @@ owned by Core. It reports an adapter ID and resolved executable for each
 detected Workbench client, including clients with unverified sign-in or edit
 capability. The operation has no project, request key or mutation authority.
 
+## Index status
+
+`POST /admin/api/v1/call/indexes.status` accepts only the `IndexStatusRequest`
+object `{"index_id": "idx_<32 hex>"}` after the standard same-account and
+browser credential checks. Unknown fields and other shapes are refused as
+malformed. The request names no namespace, catalog revision, tool, arguments
+or selection; the handler derives them. The operation row is admin-only with
+`admin_local_read` authorization, no request key and no mutation authority.
+The reply is the native `airk_status` tool result for that one index, as
+`airk index status --index` returns it. The user decided on 6 December 2026
+that the Admin Indexes page shows readiness, file count and semantic status;
+this request type and its row are that contract change. The serving rules are
+in the [admin plane contract](../../../airk-https/src/admin_plane/CONTRACT.md).
+
 ## Service scoring status
 
 `POST /admin/api/v1/call/workbench.scoring_status` accepts the empty

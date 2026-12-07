@@ -12,7 +12,8 @@ import { createCatalogRequests, indexDetailValue, setDetailValue, itemOf, type I
 import { WorkbenchExportControls } from './WorkbenchExportControls';
 import type { ComponentChildren, JSX } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { bindPreparationScope, isUnknownOutcome, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
+import { bindPreparationScope, INDEX_STATUS_OPERATION, isUnknownOutcome, observeBrowserIndexStatus, onPreparationChange, preparationOf, recoverPreparedResult, receiptAcknowledges, recoveryOf, reviewedCall, reviewOf, type CallResult } from './api';
+import { indexStatusView, READINESS_LABEL } from './indexStatus';
 import { currentSession } from './session';
 import {
   body,
@@ -212,7 +213,7 @@ function describe(item: Item): Described {
   }
 }
 
-function ItemView(props: { item: Item; children?: ComponentChildren }): JSX.Element {
+function ItemView(props: { item: Item; status?: ComponentChildren; children?: ComponentChildren }): JSX.Element {
   const d = describe(props.item);
   return (
     <li class={d.retired ? 'item retired' : 'item'}>
@@ -233,8 +234,138 @@ function ItemView(props: { item: Item; children?: ComponentChildren }): JSX.Elem
           </span>
         ))}
       </div>
+      {props.status ?? null}
       {props.children !== undefined && props.children !== null ? <div class="actions">{props.children}</div> : null}
     </li>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Index status: readiness, file count and semantic status of each index.
+//
+// One `indexes.status` read per index, the read `airk index status --index`
+// runs. Reads go one at a time, so a page of 32 indexes never holds more than
+// one of the service's 16 admin request slots. A row shows only what its own
+// reply reported; a refreshed row drops its earlier numbers first.
+
+type StatusEntry = { phase: 'pending' } | { phase: 'done'; result: CallResult; at: number };
+type IndexStatuses = { entries: ReadonlyMap<string, StatusEntry>; check: (id: string) => void };
+
+/** How long a "service starting" row waits before it is read again. */
+const STARTING_RECHECK_MS = 5_000;
+
+function useIndexStatuses(ids: readonly string[], session: unknown, reload: number): IndexStatuses {
+  const [entries, setEntries] = useState<ReadonlyMap<string, StatusEntry>>(() => new Map());
+  const owner = useRef({ epoch: 0, queued: [] as string[], busy: false, requested: new Set<string>() });
+  const pageVisible = useContext(PageVisible);
+  const pump = async (): Promise<void> => {
+    const state = owner.current;
+    if (state.busy) return;
+    state.busy = true;
+    const epoch = state.epoch;
+    try {
+      while (epoch === state.epoch) {
+        const id = state.queued.shift();
+        if (id === undefined) break;
+        const result = await observeBrowserIndexStatus(id);
+        if (epoch !== state.epoch) break;
+        setEntries((previous) => new Map(previous).set(id, { phase: 'done', result, at: Date.now() }));
+      }
+    } finally {
+      state.busy = false;
+      if (epoch !== state.epoch && state.queued.length > 0) void pump();
+    }
+  };
+  const enqueue = (id: string): void => {
+    const state = owner.current;
+    if (!state.queued.includes(id)) state.queued.push(id);
+    void pump();
+  };
+  // Another session, or a reload of the library, discards every earlier reply.
+  useEffect(() => {
+    const state = owner.current;
+    state.epoch += 1;
+    state.queued = [];
+    state.requested = new Set();
+    setEntries(new Map());
+    return () => {
+      state.epoch += 1;
+      state.queued = [];
+    };
+  }, [session, reload]);
+  const key = ids.join(',');
+  useEffect(() => {
+    const state = owner.current;
+    for (const id of ids) {
+      if (state.requested.has(id)) continue;
+      state.requested.add(id);
+      enqueue(id);
+    }
+  }, [key, session, reload]);
+  // A starting service reports no index yet (decision 84): ask again shortly,
+  // keeping the "service starting" row until the next reply arrives.
+  useEffect(() => {
+    if (!pageVisible) return;
+    const starting = [...entries]
+      .filter(([id, entry]) => ids.includes(id) && entry.phase === 'done' && indexStatusView(entry.result).readiness === 'starting')
+      .map(([id]) => id);
+    if (starting.length === 0) return;
+    const timer = window.setTimeout(() => starting.forEach(enqueue), STARTING_RECHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [entries, pageVisible, key]);
+  const check = (id: string): void => {
+    setEntries((previous) => new Map(previous).set(id, { phase: 'pending' }));
+    enqueue(id);
+  };
+  return { entries, check };
+}
+
+function IndexStatusFacts(props: { id: string; statuses: IndexStatuses }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const entry = props.statuses.entries.get(props.id);
+  if (entry === undefined || entry.phase === 'pending') {
+    return (
+      <div class="index-status" data-index-id={props.id} data-index-status="pending">
+        <div class="facts" role="status">
+          <span class="fact" data-field="readiness">Reading status…</span>
+        </div>
+      </div>
+    );
+  }
+  const view = indexStatusView(entry.result);
+  const observed = view.readiness !== 'starting' && view.readiness !== 'unavailable';
+  return (
+    <div class="index-status" data-index-id={props.id} data-index-status={view.readiness}>
+      <div class="facts" role="status">
+        <span class="fact wk-badge" data-field="readiness">{READINESS_LABEL[view.readiness]}</span>
+        {view.files !== null ? (
+          <span class="fact" data-field="files" data-value={String(view.files)}>
+            Files: {view.files.toLocaleString('en-US')}
+          </span>
+        ) : observed ? (
+          <span class="fact" data-field="files" data-value="">Files: not reported</span>
+        ) : null}
+        {view.semantic !== null ? (
+          <span class="fact" data-field="semantic" data-value={view.semanticState ?? ''}>
+            Semantic: <Text value={view.semantic} />
+          </span>
+        ) : null}
+        {view.reason !== null ? (
+          <span class="fact" data-field="reason">
+            <Text value={view.reason} />
+          </span>
+        ) : null}
+      </div>
+      <div class="row">
+        <button type="button" class="small secondary" onClick={() => props.statuses.check(props.id)}>
+          Check status
+        </button>
+      </div>
+      <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>Status (complete result)</summary>
+        {open ? <Outcome state={{ phase: 'done', operation: INDEX_STATUS_OPERATION, result: entry.result, at: entry.at }} /> : null}
+      </details>
+    </div>
   );
 }
 
@@ -250,6 +381,8 @@ function CatalogList(props: {
   /** Every row read so far; `complete` once no continuation remains. */
   onItems?: (items: Item[], complete: boolean, header?: CatalogHeader) => void;
   actions?: (item: Item) => ComponentChildren;
+  /** Shown under a row's catalog facts. */
+  status?: (item: Item) => ComponentChildren;
   empty: string;
 }): JSX.Element {
   const [state, run] = useCall();
@@ -300,7 +433,7 @@ function CatalogList(props: {
       {items.length === 0 && visibleState.phase === 'done' && !failed && problem === null ? <p class="muted">{props.empty}</p> : null}
       <ul class="items">
         {shown.map((item) => (
-          <ItemView key={`${item.kind}:${describe(item).id}`} item={item}>
+          <ItemView key={`${item.kind}:${describe(item).id}`} item={item} status={props.status?.(item)}>
             {props.actions?.(item)}
           </ItemView>
         ))}
@@ -2146,6 +2279,7 @@ function IndexDetail(props: {
   onChanged: () => void;
   startAtProgress?: boolean;
   onUseScope?(id: string): void;
+  statuses: IndexStatuses;
 }): JSX.Element {
   const [detail, runDetail] = useCall();
   const [newName, setNewName] = useState('');
@@ -2186,7 +2320,7 @@ function IndexDetail(props: {
       {d !== null && d.item === null ? <p class="error">This index does not exist at this revision.</p> : null}
       {item !== null && section === 'overview' ? (
         <ul class="items">
-          <ItemView item={item} />
+          <ItemView item={item} status={index !== null && index.tombstone !== true ? <IndexStatusFacts id={props.id} statuses={props.statuses} /> : null} />
         </ul>
       ) : null}
       <Outcome state={detail} />
@@ -2291,6 +2425,17 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
   const [openSet, setOpenSet] = useState<string | null>(null);
   const [view, setView] = useState<'indexes' | 'create' | 'sets'>(() => props.params.has('root') ? 'create' : props.params.has('set') ? 'sets' : 'indexes');
   const concurrency = useQueryConcurrency();
+  const pageVisible = useContext(PageVisible);
+  // Status is read for the active indexes the list shows, and for an index
+  // opened from a link before its list row has loaded.
+  const statusIds = useMemo(() => {
+    if (!pageVisible || view !== 'indexes') return [];
+    const listed = indexItems
+      .filter((item) => item.kind === 'index' && item.value.tombstone !== true)
+      .map((item) => text(item.value.id));
+    return openIndex !== null && !listed.includes(openIndex) ? [...listed, openIndex] : listed;
+  }, [indexItems, openIndex, pageVisible, view]);
+  const statuses = useIndexStatuses(statusIds, session, reload);
 
   useEffect(() => {
     const index = props.params.get('index');
@@ -2335,6 +2480,8 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
           onRevision={onRevision}
           onItems={(items, _complete, header) => setIndexRows({ session, namespace: header?.namespace ?? null, items })}
           empty="No indexes yet. Set one up below."
+          status={(item) => item.kind === 'index' && item.value.tombstone !== true
+            ? <IndexStatusFacts id={text(item.value.id)} statuses={statuses} /> : null}
           actions={(item) => (
             <button type="button" class="small" onClick={() => openItem('index', text(item.value.id))}>
               Open
@@ -2350,7 +2497,8 @@ export function IndexLibrary(props: { params: URLSearchParams; seq: number; onAc
             </button>
           </div>
           <IndexDetail key={`${sessionScope.current.generation}:${openIndex}`} id={openIndex} namespace={namespace}
-            startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} reload={reload} onRevision={onRevision} onChanged={refresh} />
+            startAtProgress={openIndex === progressIndex} onUseScope={props.onUseScope} reload={reload} onRevision={onRevision} onChanged={refresh}
+            statuses={statuses} />
         </>
       ) : null}
       </div>

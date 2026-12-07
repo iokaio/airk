@@ -274,6 +274,11 @@ runtime contract.
   |---|---|---|
   | `logs.export` | `LogsExport` | `Logs` |
   | `workbench.client_inventory` | `WorkbenchClientInventory` | the local roster handler (`Served::ClientInventory`); the generic call path refuses it as malformed |
+  | `indexes.status` | `IndexStatus` | the plane's own handler (`Served::Local`) |
+
+  A `Served::Local` row has its own route and a Rust-owned typed request. Its
+  body is never a `ControlMethod`, so the generic call path, including the
+  private native owner transport, answers 400 `admin_malformed_request`.
 
 - **Workspace defaults** (`scope.defaults` and `scope.default`) are service-wide
   management. The owner pipe and authenticated local Admin use the same native
@@ -387,6 +392,32 @@ runtime contract.
   and typed refusals retain refusal semantics. Full native evidence is kept
   except the original session-owned caller/key fields, including restored
   apply/receipt identities and nested setup observations.
+- **Index status (`indexes.status`; user decision of 6 December 2026, 1.9
+  gate case 5.2).** The Admin Indexes page shows each index's readiness, file
+  count and semantic status. `POST /admin/api/v1/call/indexes.status` takes
+  the `IndexStatusRequest` `{"index_id": "idx_…"}` and nothing else.
+  - The handler reads the current catalog, builds the selection
+    `{namespace, expected_catalog_revision, index_ids: [index_id],
+    project_ids: []}` and runs the `airk_status` tool with no arguments in
+    full response mode through the injected `SelectionReader`. This is the
+    read `airk index status --index <id>` runs; the plane has no second
+    status implementation and adds, removes or renames no field.
+  - The answer is the native `tool_result` envelope with the complete
+    `airk_status` body in `structuredContent`. A "service starting" status
+    (decision 84) arrives as that same success, with unknown readiness and
+    null counts. A refusal keeps its native code.
+  - The selection passes the shared W4/A2 catalog check. It is registered
+    under a fresh nonce for this request only and revoked when the response
+    body is dropped, as for a project `search.call`. It never reads,
+    replaces or outlives a session's `search.select_scope` grant, and no
+    evidence cursor is retained.
+  - A catalog without a revision, a retired or unknown index and a changed
+    catalog answer `scoped_read_unavailable`. A busy registry answers the
+    retryable `registry_busy`. A body with any other field, a malformed id
+    or a `ControlMethod` is 400 `admin_malformed_request`, before any read.
+  - The row is admin-only, `admin_local_read`, read, with no request key.
+    The browser page reads one index at a time, so a page of 32 indexes
+    holds one of the 16 admin request slots.
 - The service Agents page reads `workbench.client_inventory` through the
   authenticated local management plane. The shared Workbench executable
   resolver supplies the roster, including installed adapters unavailable

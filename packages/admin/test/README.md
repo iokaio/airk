@@ -7,3 +7,8 @@ For the live bookmark comparison, set `AIRK_TEST_NATIVE_BOOKMARK_BROWSER=1` in t
 The browser management recovery cases use the production Admin shell and a
 disposable loopback fixture. They compare installed client rows and simulate a
 dropped Stop reply followed by a replacement service at the same address.
+
+The index status cases cover the Indexes page. `indexStatus.test.mjs` checks
+what one `indexes.status` reply shows. `indexStatus.dom.test.mjs` runs the
+production shell against a loopback fixture with ready, indexing, failed,
+service-starting and refused indexes, and checks the rendered fields.

@@ -540,3 +540,237 @@ async fn project_detail_requires_retained_peer_and_binds_non_owner_single_record
     assert!(outcome["result"].get("structuredContent").is_none());
     assert_eq!(scopes.load(Ordering::SeqCst), 0);
 }
+
+const INDEX_STATUS_PATH: &str = "/admin/api/v1/call/indexes.status";
+const LOCAL_ORIGIN: &str = "http://localhost:9332";
+
+/// A plane whose selected read answers `status` and counts live selections.
+fn index_status_plane(
+    status: Value,
+    scope: Result<(), &'static str>,
+    reads: Arc<AtomicUsize>,
+    held: Arc<AtomicUsize>,
+) -> AdminPlane {
+    let registers = held.clone();
+    plane()
+        .with_scope_check(Arc::new(move |selection, _| {
+            assert_eq!(selection.namespace, Incarnation::from_bytes([8; 16]));
+            assert_eq!(
+                selection.expected_catalog_revision,
+                CatalogRevision::INITIAL
+            );
+            assert_eq!(selection.index_ids, vec![INDEX.parse::<IndexId>().unwrap()]);
+            assert!(selection.project_ids.is_empty());
+            Box::pin(async move {
+                scope
+                    .map(|()| (Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL))
+                    .map_err(str::to_owned)
+            })
+        }))
+        .with_selection_authority(SelectionAuthority {
+            register: Arc::new(move |_| {
+                registers.fetch_add(1, Ordering::SeqCst);
+                true
+            }),
+            revoke: Arc::new(move |ids| {
+                assert_eq!(ids.len(), 1);
+                held.fetch_sub(1, Ordering::SeqCst);
+            }),
+        })
+        .with_selection_reader(Arc::new(move |read| {
+            assert_eq!(read.caller, SelectedReadCaller::Browser);
+            assert_eq!(read.tool, "airk_status");
+            assert!(read.arguments.is_empty());
+            assert_eq!(read.mode, airk_core::service::ToolResponseMode::Full);
+            assert_eq!(read.selection.index_ids.len(), 1);
+            assert!(read.read_attempt.is_none());
+            reads.fetch_add(1, Ordering::SeqCst);
+            let result = airk_mcp::unified::success(status.clone());
+            Box::pin(async move { ControlResponse::ToolResult { result } })
+        }))
+}
+
+async fn index_status_reply(plane: &AdminPlane, body: Value) -> (u16, Value) {
+    let response = plane
+        .handle(
+            post(INDEX_STATUS_PATH.into(), LOCAL_ORIGIN, body),
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+        .await;
+    let status = response.status().as_u16();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn index_status_runs_the_status_tool_over_one_index_and_releases_its_selection() {
+    use airk_endpoint::admin_contract::{Authorization, Effect, Surface};
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    let ready = json!({
+        "version": "1.9.0",
+        "health": "ok",
+        "index_state": "available",
+        "publication": {"token": "fixture-publication"},
+        "files": 1441,
+        "chunks": 20250,
+        "indexed_vectors": 20250,
+        "semantic_readiness": {"state": "ready", "completed_artifacts": 1441, "selected_artifacts": 1441},
+        "freshness": {"state": "idle", "live_source_verified": false}
+    });
+    let plane = index_status_plane(ready.clone(), Ok(()), reads.clone(), held.clone());
+    let (status, reply) = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["schema"], "airk-admin/1");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["operation"], "indexes.status");
+    assert_eq!(reply["result"]["status"], "tool_result");
+    assert_eq!(reply["result"]["result"]["isError"], false);
+    // Every field of the native status reaches the browser unchanged.
+    assert_eq!(reply["result"]["result"]["structuredContent"], ready);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        held.load(Ordering::SeqCst),
+        0,
+        "the selection outlived its reply"
+    );
+
+    let table = operations::table().unwrap();
+    let row = table.admin_row("indexes.status").unwrap();
+    assert_eq!(row.method, "IndexStatus");
+    assert_eq!(row.effect, Effect::Read);
+    assert_eq!(row.surfaces, vec![Surface::Admin]);
+    assert_eq!(row.authorization, vec![Authorization::AdminLocalRead]);
+    assert!(row.request_key.is_none() && row.confirmation.is_none());
+}
+
+#[tokio::test]
+async fn index_status_delivers_the_service_starting_status_without_counts() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    // Decision 84: a typed success that observes no index.
+    let starting = json!({
+        "version": "1.9.0",
+        "health": "unknown",
+        "index_state": "unknown",
+        "publication": null,
+        "files": null,
+        "chunks": null,
+        "requested_scope": {"confirmed": false, "selection": {"index_ids": [INDEX]}},
+        "index_error": {
+            "code": "service_starting",
+            "stage": "observation",
+            "retryable": true,
+            "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+            "warm_up": {"uptime_ms": 41000, "startup_window_ms": 300000}
+        }
+    });
+    let plane = index_status_plane(starting.clone(), Ok(()), reads.clone(), held.clone());
+    let (status, reply) = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["ok"], true);
+    let body = &reply["result"]["result"]["structuredContent"];
+    assert_eq!(*body, starting);
+    assert!(body["files"].is_null() && body["chunks"].is_null());
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn index_status_refuses_an_unadmitted_index_and_malformed_requests_before_reading() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    let plane = index_status_plane(
+        json!({"index_state": "available", "files": 7}),
+        Err("scoped_read_unavailable"),
+        reads.clone(),
+        held.clone(),
+    );
+    let (status, reply) = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(reply["ok"], false, "{status} {reply}");
+    assert_eq!(reply["error"]["code"], "scoped_read_unavailable");
+    assert!(reply.get("result").is_none());
+
+    for body in [
+        json!({}),
+        json!({"index_id": "munarium"}),
+        json!({"index_id": PROJECT}),
+        json!({"index_id": INDEX, "tool": "airk_search"}),
+        json!({"index_id": INDEX, "selection": {"index_ids": [INDEX]}}),
+        json!([INDEX]),
+        json!({"tools_call": {"tool": "airk_status", "arguments": {}, "selection": "admin"}}),
+    ] {
+        let (status, reply) = index_status_reply(&plane, body.clone()).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(reply["error"]["code"], "admin_malformed_request", "{body}");
+    }
+
+    let mut unsigned = post(
+        INDEX_STATUS_PATH.into(),
+        LOCAL_ORIGIN,
+        json!({"index_id": INDEX}),
+    );
+    unsigned.headers_mut().remove(http::header::AUTHORIZATION);
+    let same_user = || Some(ConnectionPeer::proven(PeerProof::SameUser));
+    assert_eq!(
+        plane
+            .handle(unsigned, same_user(), PORT, false)
+            .await
+            .status(),
+        401
+    );
+    for (request, peer) in [
+        (
+            post(
+                INDEX_STATUS_PATH.into(),
+                "http://127.0.0.1:9332",
+                json!({"index_id": INDEX}),
+            ),
+            same_user(),
+        ),
+        (
+            post(
+                INDEX_STATUS_PATH.into(),
+                LOCAL_ORIGIN,
+                json!({"index_id": INDEX}),
+            ),
+            Some(ConnectionPeer::proven(PeerProof::Unavailable)),
+        ),
+    ] {
+        assert_eq!(plane.handle(request, peer, PORT, false).await.status(), 403);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn index_status_without_a_catalog_revision_is_a_scope_refusal() {
+    let plane = AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("unexpected original control dispatch") })),
+        Incarnation::from_bytes([9; 16]),
+    )
+    .with_browser_catalog(Arc::new(|| {
+        Box::pin(async {
+            Ok(CatalogListing {
+                revision: None,
+                ..fixture()
+            })
+        })
+    }));
+    let (_, reply) = index_status_reply(&plane, json!({"index_id": INDEX})).await;
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "scoped_read_unavailable");
+
+    let busy = AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("unexpected original control dispatch") })),
+        Incarnation::from_bytes([9; 16]),
+    )
+    .with_browser_catalog(Arc::new(|| Box::pin(async { Err("registry_busy") })));
+    let (_, reply) = index_status_reply(&busy, json!({"index_id": INDEX})).await;
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["error"]["code"], "registry_busy");
+    assert_eq!(reply["error"]["retryable"], true);
+}

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: Apache-2.0
+// Index status on the Indexes page: what one `indexes.status` reply shows.
+// Each expected value is written out here; none is derived from the module.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const bundle = await build({
+  absWorkingDir: root,
+  entryPoints: ['src/indexStatus.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+});
+const { indexStatusView, READINESS_LABEL } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`
+);
+
+const ok = status => ({ kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+  result: { status: 'tool_result', result: { content: [{ type: 'text', text: 'status' }], structuredContent: status, isError: false } } } });
+const published = {
+  version: '1.9.0', health: 'ok', index_state: 'available', publication: { token: 'p-17' },
+  files: 1441, chunks: 20250, indexed_vectors: 20250,
+  semantic_readiness: { state: 'ready', completed_artifacts: 1441, selected_artifacts: 1441 },
+  freshness: { state: 'idle', live_source_verified: false },
+};
+
+test('the six states have the labels the page shows', () => {
+  assert.deepEqual({ ...READINESS_LABEL }, {
+    ready: 'Ready', indexing: 'Indexing', attention: 'Needs attention', failed: 'Failed',
+    starting: 'Service starting', unavailable: 'Status unavailable',
+  });
+});
+
+test('a published, idle index with complete semantic coverage is ready', () => {
+  assert.deepEqual(indexStatusView(ok(published)), {
+    readiness: 'ready', reason: null, files: 1441, semanticState: 'ready',
+    semantic: 'Semantic coverage ready · 1,441 of 1,441 selected files · 20,250 vectors', retryable: false,
+  });
+});
+
+test('running source work is indexing and keeps the published counts', () => {
+  const view = indexStatusView(ok({ ...published, files: 1200, indexed_vectors: 900,
+    semantic_readiness: { state: 'partial', completed_artifacts: 900, selected_artifacts: 1200 },
+    freshness: { state: 'running' } }));
+  assert.deepEqual(view, {
+    readiness: 'indexing', files: 1200, semanticState: 'partial',
+    semantic: 'Semantic coverage is partial · 900 of 1,200 selected files · 900 vectors', retryable: true,
+    reason: 'Saved source changes are being indexed. Counts describe the published snapshot.',
+  });
+});
+
+test('a first build with no publication is indexing without a file count', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'ok', index_state: 'unavailable', publication: null,
+    files: null, chunks: null, semantic_readiness: { state: 'pending' }, freshness: { state: 'pending' } }));
+  assert.equal(view.readiness, 'indexing');
+  assert.equal(view.files, null);
+  assert.equal(view.semanticState, 'pending');
+  assert.equal(view.reason, 'The first publication is not ready yet.');
+});
+
+test('an unreadable index with a reported error is failed and names the error', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'degraded', index_state: 'unavailable', publication: null,
+    files: null, chunks: null, freshness: { state: 'failed' },
+    index_error: { code: 'index_open_failed', retryable: false, message: 'The published snapshot could not be opened.' } }));
+  assert.equal(view.readiness, 'failed');
+  assert.equal(view.files, null);
+  assert.equal(view.reason, 'The index is not readable: index_open_failed — The published snapshot could not be opened.');
+  assert.equal(view.retryable, false);
+});
+
+test('a readable index whose latest update failed needs attention', () => {
+  assert.deepEqual(
+    (({ readiness, files, reason }) => ({ readiness, files, reason }))(indexStatusView(ok({ ...published, freshness: { state: 'failed' } }))),
+    { readiness: 'attention', files: 1441, reason: 'The latest source update failed. The published snapshot is still readable.' },
+  );
+  assert.equal(indexStatusView(ok({ ...published, freshness: { state: 'blocked' } })).readiness, 'attention');
+  assert.equal(indexStatusView(ok({ ...published, semantic_readiness: { state: 'failed' } })).reason,
+    'Semantic indexing failed. Text search is still readable.');
+  assert.equal(indexStatusView(ok({ ...published, work: { project_paused: true } })).reason, 'Indexing is paused.');
+});
+
+test('a starting service shows its own message and no counts or semantic state (decision 84)', () => {
+  const starting = { version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null, chunks: null,
+    requested_scope: { confirmed: false, selection: {} },
+    index_error: { code: 'service_starting', stage: 'observation', retryable: true,
+      message: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
+      warm_up: { uptime_ms: 41000, startup_window_ms: 300000 } } };
+  assert.deepEqual(indexStatusView(ok(starting)), {
+    readiness: 'starting', files: null, semanticState: null, semantic: null, retryable: true,
+    reason: 'The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.',
+  });
+  // Counts beside a starting status would not describe an observed index.
+  assert.equal(indexStatusView(ok({ ...starting, files: 1441 })).readiness, 'starting');
+});
+
+test('a status that observed no index is unavailable with its code', () => {
+  const view = indexStatusView(ok({ version: '1.9.0', health: 'unknown', index_state: 'unknown', publication: null, files: null,
+    chunks: null, index_error: { code: 'status_timeout', stage: 'setup', retryable: true } }));
+  assert.deepEqual(view, { readiness: 'unavailable', files: null, semanticState: null, semantic: null, retryable: true,
+    reason: 'The status did not observe this index: status_timeout' });
+});
+
+test('refused, lost and malformed replies are unavailable with a reason and never a number', () => {
+  const refused = { kind: 'failed', status: 409, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
+    error: { class: 'refused', code: 'scoped_read_unavailable', retryable: false } } };
+  assert.deepEqual(indexStatusView(refused), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: false, reason: 'The status read was refused: scoped_read_unavailable.' });
+  const busy = { kind: 'failed', status: 503, envelope: { schema: 'airk-admin/1', ok: false, operation: 'indexes.status',
+    error: { class: 'unavailable', code: 'registry_busy', retryable: true, retry_after_ms: 100 } } };
+  assert.equal(indexStatusView(busy).reason, 'The status read was refused: registry_busy (retryable).');
+  assert.equal(indexStatusView(busy).retryable, true);
+  assert.equal(indexStatusView({ kind: 'transport', status: null, message: 'unused' }).reason, 'The service did not answer the status read.');
+  assert.equal(indexStatusView({ kind: 'no_session' }).reason, 'This view has no browser session for the status read. Run airk index status.');
+  const toolError = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'tool_result', result: { content: [], isError: true,
+      structuredContent: { files: 1441, error: { code: 'scoped_status_timeout', retryable: true } } } } } };
+  assert.deepEqual(indexStatusView(toolError), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: true, reason: 'The status read was refused: scoped_status_timeout (retryable).' });
+  const other = { kind: 'ok', status: 200, envelope: { schema: 'airk-admin/1', ok: true, operation: 'indexes.status',
+    result: { status: 'projects', page: { projects: [{ files: 1441 }] } } } };
+  assert.deepEqual(indexStatusView(other), { readiness: 'unavailable', files: null, semanticState: null, semantic: null,
+    retryable: false, reason: 'The service answered projects instead of a status.' });
+});

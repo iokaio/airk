@@ -38,6 +38,9 @@ struct BrowserSearch {
     method: ControlMethod,
 }
 
+/// The tool `airk index status` calls (`airkctl::cli::workbench::index`).
+const INDEX_STATUS_TOOL: &str = "airk_status";
+
 struct SelectionHold {
     authority: SelectionAuthority,
     nonce: Incarnation,
@@ -255,6 +258,60 @@ impl AdminPlane {
             SelectedReadCaller::Browser,
         )
         .await
+    }
+
+    /// The Admin Indexes page's status of one catalog index: the canonical
+    /// `airk_status` tool read (the one `airk index status --index` runs)
+    /// over a single-index selection of the current catalog, held for this
+    /// request only. The session's Search grant is neither read nor replaced.
+    pub(super) async fn index_status(&self, body: &[u8]) -> Result<HttpResponse, AdminCode> {
+        use airk_endpoint::admin_contract::Authorization;
+
+        let request = local::decode_index_status(body)?;
+        self.require_native_admission()?;
+        let operation = local::INDEX_STATUS_OPERATION;
+        let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
+        let row = table
+            .admin_row(operation)
+            .ok_or(AdminCode::AdminOperationUnknown)?;
+        if row.method != "IndexStatus"
+            || !row.authorization.contains(&Authorization::AdminLocalRead)
+        {
+            return Err(AdminCode::AdminInternal);
+        }
+        let catalog = self
+            .browser_catalog
+            .as_ref()
+            .ok_or(AdminCode::NotYetServed)?;
+        let listing = match catalog().await {
+            Ok(listing) => listing,
+            Err("registry_busy") => return Ok(native(operation, ControlResponse::registry_busy())),
+            Err(code) => {
+                return Ok(native(
+                    operation,
+                    ControlResponse::Failure { code: code.into() },
+                ));
+            }
+        };
+        let Some(revision) = listing.revision else {
+            return Ok(scope_refusal(operation));
+        };
+        let selection = WindowScopeSelection {
+            namespace: listing.namespace,
+            expected_catalog_revision: revision,
+            index_ids: vec![request.index_id],
+            project_ids: vec![],
+        };
+        let method = ControlMethod::ToolsCall {
+            tool: INDEX_STATUS_TOOL.into(),
+            arguments: serde_json::Map::new(),
+            selection: ToolSelection::Admin,
+            response_mode: airk_core::service::ToolResponseMode::Full,
+            usage_client: airk_core::usage::ClientFamily::Unknown,
+            read_attempt: None,
+        };
+        self.browser_read(operation, selection, method, SelectedReadCaller::Browser)
+            .await
     }
 
     async fn project_call(

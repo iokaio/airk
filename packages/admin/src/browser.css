@@ -88,6 +88,8 @@
 .admin-scoring dd { margin: 0; overflow-wrap: anywhere; }
 .wk-theme .wk-badge { background: var(--wk-lilac); color: var(--wk-purple); }
 .wk-theme .item:not(.retired) .wk-badge { background: var(--wk-mint); color: var(--wk-green); }
+.wk-theme .item .index-status:is([data-index-status="indexing"], [data-index-status="starting"]) .wk-badge { background: #fff2ce; color: #704b00; }
+.wk-theme .item .index-status:is([data-index-status="attention"], [data-index-status="failed"], [data-index-status="unavailable"]) .wk-badge { background: #fde2e1; color: #8a1f17; }
 .wk-theme .facts { align-items: center; margin-block: .35rem; }
 .wk-theme .field { min-width: min(12rem, 100%); }
 .wk-theme .service-help .field.wide { max-width: 34rem; }

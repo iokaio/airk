@@ -25,6 +25,63 @@ const open = async (c, name) => {
 const show = async (page, pattern) => page.getByText(pattern).first().waitFor({state: 'visible'});
 const field = (page, label) => page.getByLabel(label, {exact: true}).first();
 
+/**
+ * The readiness and count fields the Indexes page rendered for one index, read
+ * from that index's own status element inside `scope`. Text elsewhere on the
+ * page, such as a folder path that contains the same digits, is never read.
+ */
+export async function renderedIndexStatus(scope, id) {
+  const status = scope.locator('.index-status[data-index-id="' + id + '"]');
+  await poll(async () => await status.count() === 1 && await status.getAttribute('data-index-status') !== 'pending',
+    'Rendered status of ' + id);
+  return status.evaluate(node => {
+    const field = name => {
+      const found = node.querySelector('[data-field="' + name + '"]');
+      return found ? {text: found.textContent, value: found.getAttribute('data-value')} : null;
+    };
+    return {state: node.getAttribute('data-index-status'), readiness: field('readiness')?.text ?? null,
+      files: field('files'), semantic: field('semantic'), reason: field('reason')?.text ?? null};
+  });
+}
+
+/** The rendered fields must state what `airk index status` reported for a ready index. */
+export function checkRenderedIndexStatus(rendered, status) {
+  assert.equal(rendered.state, 'ready', 'Admin rendered ' + rendered.state + ' (' + (rendered.reason ?? 'no reason') + ')');
+  assert.equal(rendered.readiness, 'Ready');
+  assert.ok(Number.isSafeInteger(status.files) && status.files > 0, 'The CLI status has no file count');
+  assert.ok(rendered.files, 'Admin rendered no file count field');
+  assert.equal(rendered.files.value, String(status.files), 'Admin and the CLI report different file counts');
+  assert.equal(rendered.files.text, 'Files: ' + status.files.toLocaleString('en-US'));
+  assert.ok(rendered.semantic, 'Admin rendered no semantic status field');
+  assert.equal(rendered.semantic.value, status.semantic_readiness?.state ?? 'unknown', 'Admin and the CLI report different semantic states');
+}
+
+/** The I3 status must carry the CLI status's publication, readiness and counts. */
+export function checkStatusParity(observed, status) {
+  for (const key of ['index_state', 'files', 'chunks', 'indexed_vectors', 'vectors_enabled']) {
+    assert.deepEqual(observed[key], status[key], 'I3 and CLI status differ in ' + key);
+  }
+  assert.deepEqual(observed.publication, status.publication, 'I3 and CLI status name different publications');
+  for (const key of ['state', 'completed_artifacts', 'selected_artifacts']) {
+    assert.deepEqual(observed.semantic_readiness?.[key], status.semantic_readiness?.[key], 'I3 and CLI semantic readiness differ in ' + key);
+  }
+  assert.deepEqual(observed.discovery_readiness?.state, status.discovery_readiness?.state);
+}
+
+async function compareIndexStatus(c, scope, index, name) {
+  // Read the row again first, so the page and the CLI describe the same moment.
+  await scope.locator('.index-status[data-index-id="' + index.id + '"]').getByRole('button', {name:'Check status', exact:true}).click();
+  const status = body(await c.cli(['index', 'status', '--index', index.id], {name: name + '-cli-' + index.id}));
+  assert.equal(status.discovery_readiness.state, 'ready');
+  const rendered = await renderedIndexStatus(scope, index.id);
+  await c.record(name + '-rendered-' + index.id, rendered);
+  checkRenderedIndexStatus(rendered, status);
+  const observed = body(successful(await i3(c.page, 'indexes.status', {index_id: index.id})).result);
+  await c.record(name + '-i3-' + index.id, observed);
+  checkStatusParity(observed, status);
+  return status;
+}
+
 async function verifyCatalog(c, expected, name) {
   const actual = successful(await i3(c.page, 'catalog.page', {catalog_page: {request: {
     kind: 'indexes', index_id: null, project_id: null, after: null,
@@ -234,18 +291,17 @@ export const adminCases = {
     const second = entries.find(row => row.id !== main?.id);
     if (!main || !second) throw new MissingInput('Two existing indexes including munarium are required');
     await open(c, 'index-library');
+    const list = c.page.locator('.catalog-list');
     for (const index of [main, second]) {
       await show(c.page, index.name);
-      const status = body(await c.cli(['index', 'status', '--index', index.id], {name: 'status-' + index.id}));
-      assert.equal(status.discovery_readiness.state, 'ready');
-      assert.ok(status.files > 0);
+      await compareIndexStatus(c, list, index, 'status');
     }
     await verifyCatalog(c, before, 'catalog-before');
     await c.capture('index-library');
     const detail = c.page.locator('li.item').filter({hasText:'munarium'}).getByRole('button', {name:'Open',exact:true}).first();
     await detail.click();
-    const status = body(await c.cli(['index', 'status', '--index', main.id]));
-    await show(c.page, new RegExp('(?:' + status.files + '|' + status.files.toLocaleString('en-US') + ')'));
+    const panel = c.page.locator('section.panel').filter({has: c.page.getByRole('heading', {name: 'Index ' + main.name, exact: true})});
+    await compareIndexStatus(c, panel, main, 'detail-status');
     await c.capture('munarium-detail');
     assert.equal((await review(c, c.fixtureName, join(c.input.tmp, 'cancel-root'))).ok, true);
     await button(c.page, 'Create index').waitFor();

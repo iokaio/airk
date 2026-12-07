@@ -64,12 +64,17 @@ pub(super) enum Served {
     /// `workbench.client_inventory`: the passive installed-client roster,
     /// answered by this plane's local handler and never by a `ControlMethod`.
     ClientInventory,
+    /// The plane's own typed handler (`local.rs`). The request body is that
+    /// handler's Rust-owned request, never a `ControlMethod`, so the generic
+    /// call path refuses the row.
+    Local,
 }
 
 /// The reviewed mapping of table methods that name no `ControlMethod`.
 pub(super) const MAPPINGS: &[(&str, Served)] = &[
     ("LogsExport", Served::Equivalent("Logs")),
     ("WorkbenchClientInventory", Served::ClientInventory),
+    ("IndexStatus", Served::Local),
 ];
 
 /// How the row whose table `method` is `method` is served.

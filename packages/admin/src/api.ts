@@ -216,6 +216,20 @@ export async function observeBrowserClientInventory(): Promise<CallResult> {
   return currentSession() === session ? result : { kind: 'no_session' };
 }
 
+/**
+ * The status of one catalog index: the service runs the `airk_status` tool
+ * read that `airk index status --index` runs, over that index alone. The
+ * request is the Rust-owned `IndexStatusRequest`.
+ */
+export const INDEX_STATUS_OPERATION = 'indexes.status';
+export async function observeBrowserIndexStatus(indexId: string): Promise<CallResult> {
+  const session = currentSession();
+  if (session?.kind !== 'browser') return { kind: 'no_session' };
+  const request: import('../../contracts-gen/i3').IndexStatusRequest = { index_id: indexId };
+  const result = await postBrowser(CALL_PREFIX + INDEX_STATUS_OPERATION, request);
+  return currentSession() === session ? result : { kind: 'no_session' };
+}
+
 export const BROWSER_SCORING_STATUS = 'workbench.scoring_status';
 export async function observeBrowserScoring(): Promise<CallResult> {
   const session = currentSession();

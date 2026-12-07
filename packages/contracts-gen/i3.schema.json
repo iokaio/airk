@@ -2026,6 +2026,20 @@
       "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
     },
+    "IndexStatusRequest": {
+      "additionalProperties": false,
+      "description": "The Admin index status read names one catalog index. The handler builds\nthe single-index selection from the current catalog; the browser names no\nnamespace, revision, tool or arguments.",
+      "properties": {
+        "index_id": {
+          "pattern": "^idx_[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index_id"
+      ],
+      "type": "object"
+    },
     "IndexWatchState": {
       "description": "Content-free observation for an admitted Project's index.",
       "enum": [
@@ -6447,6 +6461,7 @@
     "RecordDetailsRequest",
     "WorkbenchExportRequest",
     "ScoringStatusRequest",
+    "IndexStatusRequest",
     "WorkbenchClientInventory",
     "SkillQuery",
     "AgentSkillInventory",

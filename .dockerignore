@@ -255,6 +255,7 @@ packages/vscode/src/test/fixtures/**
 !packages/admin/src/help.tsx
 !packages/admin/src/index.html
 !packages/admin/src/indexLibrary.tsx
+!packages/admin/src/indexStatus.ts
 !packages/admin/src/main.tsx
 !packages/admin/src/operations.ts
 !packages/admin/src/pageVisibility.ts
@@ -372,6 +373,7 @@ scripts/workbench-scoring/**
 !packages/vscode/src/explorerReviewCore.ts
 !packages/vscode/src/explorerRoutes.ts
 !packages/vscode/src/explorerSearch.ts
+!packages/vscode/src/explorerStatus.ts
 !packages/vscode/src/explorerStrategies.ts
 !packages/vscode/src/explorerStrategyDrafts.ts
 !packages/vscode/src/explorerStrategyPlanner.ts

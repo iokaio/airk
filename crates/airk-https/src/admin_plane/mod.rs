@@ -524,6 +524,12 @@ impl AdminPlane {
                     Err(code) => refusal(code),
                 }
             }
+            Route::Call { operation } if operation == contract::local::INDEX_STATUS_OPERATION => {
+                match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                    Ok(body) => self.index_status(&body).await.unwrap_or_else(refusal),
+                    Err(code) => refusal(code),
+                }
+            }
             Route::Call { operation } => {
                 let cookie = Some(secrets::SERVICE_SPACE);
                 match self
@@ -621,6 +627,8 @@ impl AdminPlane {
             Served::Equivalent(method) => method,
             // Only the local route serves the roster; no control body names it.
             Served::ClientInventory => return Err(AdminCode::AdminMalformedRequest),
+            // Served only by its own route and typed request.
+            Served::Local => return Err(AdminCode::AdminMalformedRequest),
         };
         if !operations::names(target, &body) {
             return Err(AdminCode::AdminMalformedRequest);

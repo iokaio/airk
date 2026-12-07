@@ -94,6 +94,7 @@ COPY packages/vscode/src/explorerPlanFiles.ts ./packages/vscode/src/explorerPlan
 COPY packages/vscode/src/explorerReviewCore.ts ./packages/vscode/src/explorerReviewCore.ts
 COPY packages/vscode/src/explorerRoutes.ts ./packages/vscode/src/explorerRoutes.ts
 COPY packages/vscode/src/explorerSearch.ts ./packages/vscode/src/explorerSearch.ts
+COPY packages/vscode/src/explorerStatus.ts ./packages/vscode/src/explorerStatus.ts
 COPY packages/vscode/src/explorerStrategies.ts ./packages/vscode/src/explorerStrategies.ts
 COPY packages/vscode/src/explorerStrategyDrafts.ts ./packages/vscode/src/explorerStrategyDrafts.ts
 COPY packages/vscode/src/explorerStrategyPlanner.ts ./packages/vscode/src/explorerStrategyPlanner.ts
@@ -299,6 +300,7 @@ COPY packages/admin/src/folderPicker.tsx ./packages/admin/src/folderPicker.tsx
 COPY packages/admin/src/help.tsx ./packages/admin/src/help.tsx
 COPY packages/admin/src/index.html ./packages/admin/src/index.html
 COPY packages/admin/src/indexLibrary.tsx ./packages/admin/src/indexLibrary.tsx
+COPY packages/admin/src/indexStatus.ts ./packages/admin/src/indexStatus.ts
 COPY packages/admin/src/main.tsx ./packages/admin/src/main.tsx
 COPY packages/admin/src/operations.ts ./packages/admin/src/operations.ts
 COPY packages/admin/src/pageVisibility.ts ./packages/admin/src/pageVisibility.ts

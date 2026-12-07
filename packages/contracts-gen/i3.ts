@@ -485,6 +485,15 @@ export type Incarnation = string;
 export type IndexId = string;
 
 /**
+ * The Admin index status read names one catalog index. The handler builds
+ * the single-index selection from the current catalog; the browser names no
+ * namespace, revision, tool or arguments.
+ */
+export type IndexStatusRequest = {
+    index_id: string;
+};
+
+/**
  * Content-free observation for an admitted Project's index.
  */
 export type IndexWatchState = "watching" | "paused" | "not_watching" | "unavailable";

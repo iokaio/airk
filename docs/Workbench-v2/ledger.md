@@ -6767,3 +6767,112 @@ and Clippy `-p airk-kernel --all-targets -D warnings` passed. Both tests alone
 passed (run `abf2849e`, 2 run, 594 skipped). The full airk-kernel suite (run `46c0ca21`) with
 `--ignore-default-filter --test-threads 3 --retries 0` ran 587, all passed,
 9 skipped (`#[ignore]`), in 517 s.
+
+### 6 December 2026 — Admin index readiness and file counts (contract change)
+
+**User decision, 6 December 2026.** In 1.9 the Admin Indexes page shows each
+index's readiness (ready, indexing, needs attention or failed), its file count
+and its vector or semantic status. This closes the 5.2 scope decision in the
+table above. Dispatch `task_0c56dbbacab2` did the work on
+`prep/admin-index-readiness`, cut from `prep/web-gate-fixes` at `025068096`
+(which contains `7539642f8` and sits on `tylerje/wb-integ` `0a2a09601`), in the
+child worktree `wb-admin-readiness/temp/air` with its own Cargo target. The
+shell, default owner and every changed or created file matched `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The installed AIRK was
+not touched and no paid call ran.
+
+**Finding.** No I3 reply carried these fields. `indexes.list` returns
+registrations and `indexes.progress` returns one job's work. The read that
+`airk index status` uses is the `airk_status` tool. A browser Admin page in the
+service space had no route to it: `search.select_scope` is refused there, and
+a project `search.call` needs a project space.
+
+**Contract change (I3), under the user decision above.**
+
+- New admin-only read row `indexes.status` (table `method` `IndexStatus`,
+  plane management, `admin_local_read`, no request key) in
+  `fixtures/split/i3/admin_operations.json`.
+- New Rust-owned request `IndexStatusRequest { index_id }` in
+  `airk-endpoint` `admin_contract::local`, added to the I3 schema roots. The
+  schema and both TypeScript copies were regenerated; nothing was handwritten.
+- The reply adds no type. It is the native `tool_result` envelope with the
+  complete `airk_status` body, so every field the CLI prints reaches the page.
+- `AdminPlane::index_status` builds a single-index selection from the current
+  catalog and runs `airk_status` through the existing selected-read path, with
+  a selection held for that request only. There is no second status
+  implementation and no counting in the page.
+- No persisted format, digest input or `airk-state/1` shape changed.
+- Recorded in the [endpoint contract](../../crates/airk-endpoint/src/admin_contract/CONTRACT.md#index-status)
+  and the [admin plane contract](../../crates/airk-https/src/admin_plane/CONTRACT.md).
+
+**Sweep of the same pattern.** The reviewed mapping test
+`rows_without_a_control_method_follow_the_reviewed_mapping` already failed on
+the base for `workbench.client_inventory` (from `503f0e1d9`): a row served by
+the plane's own handler names no `ControlMethod` and had no mapping. The
+mapping now has `Served::Local` for `WorkbenchClientInventory` and
+`IndexStatus`, the generic call path refuses such rows as before with 400
+`admin_malformed_request`, and the test and contract table list all three
+rows.
+
+**Page behavior.**
+
+- Each active index row, and the open index's overview, shows a readiness
+  badge, `Files: N`, `Semantic: …` and a reason where one applies. The complete
+  native result is one click away. A retired index gets no status read.
+- Status is read one index at a time, so a full page holds one of the 16
+  admin request slots.
+- Service starting (decision 84): the row says "Service starting" with the
+  service's message and no file or semantic field. The page reads that index
+  again every five seconds while it is visible.
+- Missing or refused status: "Status unavailable" with the refusal code or
+  the transport reason, and no number. Refreshing a row clears its earlier
+  numbers before the new reply arrives.
+- The fields are read with the editor's `statusSummary` and
+  `semanticExplanation`, so Admin and VS Code interpret the status the same
+  way.
+
+**Gate case 5.2.** The harness now reads the row's own status element
+(`data-index-status`, `data-field`, `data-value`), compares its state, file
+count and semantic state with `airk index status --index`, and compares the
+I3 `indexes.status` body with the CLI body for publication, readiness and
+counts. It no longer matches page text, so a number inside a folder path
+cannot pass.
+
+**Checks, each run once on the final source unless noted.**
+
+| Check | Result |
+| --- | --- |
+| `python scripts/dev-check.py -p airk-https -p airk-endpoint --incremental off` (format, Clippy `--all-targets --no-default-features -D warnings`; target `temp/air/target`, 16 jobs) | Pass. Cold run 2 min 28 s to the first compile error in my test file; final warm run under 1 min |
+| `cargo nextest run --profile ci -p airk-https -p airk-endpoint --no-default-features --locked --timings` | 197 of 197. The first run had 195 of 197: one wrong assertion in a new test, and the mapping test above |
+| Serialized Admin Edge suite, `node --test --test-concurrency=1 test/*.test.mjs` in `packages/admin` | 304 of 306, two opt-in skips, 133 s |
+| Shared UI suite after `npm run compile --prefix packages/vscode`, serialized over `packages/ui/test/*.test.mjs` | 253 of 254, one opt-in skip, 94 s |
+| Admin asset check, `npm run check --prefix packages/admin` | Pass after rebuilding the sealed assets |
+| `python scripts/dev/contract_types.py i3 --check` and `admin_contract_schema_matches_the_checked_in_copy` | Pass |
+| Browser suite harness tests, `node --test scripts/integrated-suite/browser-suite.test.mjs` | 10 of 10 |
+| `python -m unittest scripts.tests.test_container_inputs scripts.tests.test_service_runtime_build scripts.tests.test_contract_types` | 68 run, 3 skipped, pass |
+| VS Code `explorerBoundaries`, `management` and `explorerStatus` tests | 40 of 40 |
+| `scripts/check-repo.ps1` and `git diff --check` | Pass |
+
+New tests: 5 native (`admin_plane::local::tests::index_status_*`), 9 pure
+Admin cases, 1 Admin Edge case covering ready, indexing, failed, service
+starting and status unavailable, and 3 harness cases.
+
+**Limits and follow-ups.**
+
+- Not run: the installed G5 case 5.2. It needs a candidate built from this
+  source. The field comparison with the installed CLI is therefore unproven,
+  including whether the CLI default and the page's full response mode return
+  the same count fields.
+- The "service starting" status itself is produced by the unlanded commits
+  `02266f323`, `bd6aa3db5` and `096125771` on the integration worktree. This
+  branch renders that shape and tests it with literal payloads; it does not
+  contain those commits.
+- The VS Code management view hosts this page without a browser session, so
+  its rows say "Status unavailable" with that reason. Deferred: a native-owner
+  route for the same read.
+- The 1.9.0 release text was not edited; its owner is the release-docs
+  branch.
+- Disk: C: had 1,113,517,039,616 bytes free before the first Cargo batch and
+  1,059,330,928,640 after the last, with other seats building. This target
+  holds 3.7 GiB with incremental compilation off, so no incremental cache was
+  written.
