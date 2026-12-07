@@ -6,7 +6,10 @@ import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexS
 import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
-import { workbenchCases } from './browser-workbench.mjs';
+import { citeWorkbench, fixtureRecipePanel, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const origin = 'http://127.0.0.1:18080';
 const proof = 'a'.repeat(64);
@@ -16,6 +19,67 @@ test('selector IDs exactly cover the two release-gate sections', () => {
   assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));
   assert.deepEqual(Object.keys(workbenchCases), Array.from({length:9},(_,index)=>'6.'+(index+1)));
 });
+test('the AIRK process probe excludes Orca seats, unrelated service instances and reused parent PIDs', () => {
+  const processes = [
+    {pid:100,parent:20,created:4,image:'airksvc.exe'},
+    {pid:120,parent:100,created:8,image:'airksvc.exe'},
+    {pid:40,parent:100,created:2,image:'grok.exe'},
+    {pid:130,parent:120,created:9,image:'claude.exe'},
+    {pid:140,parent:120,created:7,image:'codex.exe'},
+    {pid:42,parent:41,created:9,image:'codex.exe'},
+    {pid:41,parent:20,created:1,image:'orca.exe'},
+    {pid:150,parent:151,created:9,image:'copilot.exe'},
+    {pid:151,parent:20,created:6,image:'airksvc.exe'},
+  ];
+  assert.deepEqual(serviceProcessTree(processes,100).map(row => row.pid), [100,120,130]);
+  assert.throws(() => serviceProcessTree(processes,99), /absent from the snapshot/);
+});
+
+test('the browser runner opens the cited publication and selects the recipe fixture by its accessible name',
+  {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
+  async () => {
+    const {openPrivateEdge, privateContext} = await import('./browser-edge.mjs');
+    const profile = await mkdtemp(join(tmpdir(),'airk-browser-selector-'));
+    let edge;
+    try {
+      edge = await openPrivateEdge({profile});
+      const context = await privateContext(edge.browser,origin);
+      try {
+        const page = await context.newPage();
+        const revision = 'airk-r1:' + '3'.repeat(32) + ':14:' + '4'.repeat(64);
+        const path = 'fixture/payout.py';
+        const index = 'idx_' + '7'.repeat(32);
+        await page.setContent(`<li class="wb-citation"><code class="wb-locator">Fixture · ${path} · Lines 1–2</code>
+          <button data-help-action="open-citation" onclick="document.querySelector('.wk-source').hidden=false">Open citation</button></li>
+          <section class="wk-source" hidden>
+            <p>Fixture · ${path} · Lines 1–2</p>
+            <button onclick="document.querySelector('.wb-viewer').hidden=false">Inspect source →</button>
+            <section class="wb-viewer" hidden><p>Fixture · ${path} · Lines 1–2</p><pre>Indexed payout rules</pre>
+              <details><summary>Indexed publication</summary><code>${revision}</code></details></section>
+          </section>
+          <details><summary>Search options · scope and search tools</summary>
+            <section aria-label="Saved searches and workflow guides">
+              <label>Recipe index<select onchange="document.querySelector('#recipes').hidden=false">
+                <option value="">Select an index</option><option value="${index}">Fixture</option>
+              </select></label>
+              <details id="recipes" hidden><summary>Saved searches and plans</summary><button>List saved recipes</button></details>
+            </section>
+          </details>`);
+        const c = {page,capture:async () => {}};
+        const packet = {ranking:[{origin:{source_relative_path:path,publication_ref:{member:0}}}],
+          publication_vector:{members:[{publication:{token:revision}}]}};
+        const viewer = await citeWorkbench(c,{path},'fixture',{packet});
+        assert.equal(await viewer.locator('details').getAttribute('open'),'');
+        const panel = await fixtureRecipePanel(c,index);
+        assert.equal(await panel.getByRole('combobox').inputValue(),index);
+        assert.equal(await panel.getByRole('button',{name:'List saved recipes',exact:true}).isVisible(),true);
+      } finally { await context.close(); }
+    } finally {
+      await edge?.close();
+      await rm(profile,{recursive:true,force:true});
+    }
+  });
+
 test('the installed Workbench helper uses an explicit project and runtime', () => {
   const project = 'prj_' + '7'.repeat(32);
   const runtimeDir = 'C:/AIRK Service/state/service';

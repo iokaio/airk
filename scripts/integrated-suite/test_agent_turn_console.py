@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Windows fixture controls for the copied Workbench locator witness."""
+"""Windows fixture controls for console paging and the Workbench locator witness."""
 
 import sys
 import unittest
@@ -37,6 +37,27 @@ class ProcessWitnessTests(unittest.TestCase):
         second = {"pid": 88, "parent": 20, "created": 5, "image": adapter}
         witness.seen[(88, 5)] = second
         self.assertEqual([row["pid"] for row in witness.evidence([])["turn_roots"]], [33, 88])
+
+    def test_pages_through_the_trail_and_captures_markers_in_the_active_frame(self):
+        from agent_turn_console import observe_trail_pages
+
+        first = "Rows 1–27 of 61 · PgUp/PgDn\n{"
+        middle = 'Rows 28–54 of 61 · PgUp/PgDn\n"path": "payout_export.py"'
+        last = 'Rows 55–61 of 61 · PgUp/PgDn\n"kind": "agent_statement"\n"kind": "command_exit"'
+        frames = iter((middle, last))
+        captures = []
+
+        def wait(predicate):
+            active = next(frames)
+            self.assertTrue(predicate([], active))
+            return [], active
+
+        console = SimpleNamespace(wait=wait, capture=lambda name, frame: captures.append((name, frame)))
+        with patch("agent_turn_console.key") as page_down:
+            self.assertEqual(observe_trail_pages(console, first), [first, middle, last])
+        self.assertEqual(page_down.call_count, 2)
+        self.assertEqual(captures, [("trail-payout-citation", middle), ("trail-agent-statement", last),
+                                    ("trail-command-exit", last)])
 
     def test_copies_from_private_owner_child_and_rejects_the_console_pid(self):
         from agent_turn_console import ProcessWitness, normalized

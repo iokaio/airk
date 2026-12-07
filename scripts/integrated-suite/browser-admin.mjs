@@ -349,9 +349,9 @@ export const adminCases = {
     c.action({page:path});
     await visit(c.page,c.origin,path);
     for (const query of c.queries) {
-      await searchWorkbench(c, query);
+      const result = await searchWorkbench(c, query);
       await button(c.page, 'Show ordinary order').waitFor();
-      await citeWorkbench(c,query,query.id,false);
+      await citeWorkbench(c,query,query.id,result);
     }
   }),
   '5.5': async c => {
@@ -435,7 +435,14 @@ export const adminCases = {
     const running = (await c.cli(['service', 'health'], {name:'after'})).observation;
     outageEnded();
     assert.notEqual(running.instance, old);
-    await show(c.page, /connected|running/i);
+    await c.page.getByText('Service restarted. Sign in again.', {exact:true}).waitFor();
+    await c.capture('restart-requires-sign-in');
+    const ticket = await c.mint('admin');
+    await navigateEntry(c.page,ticket.entry,c.origin);
+    await open(c, 'service');
+    const health = successful(await i3(c.page,'service.health','health')).observation;
+    assert.equal(health.instance, running.instance, 'Admin did not reconnect to the replacement service');
+    await c.record('recovered-health',health);
     await c.capture('recovered');
   },
   '5.9': async c => {

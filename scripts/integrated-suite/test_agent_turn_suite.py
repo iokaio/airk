@@ -261,6 +261,24 @@ class AgentTurnSuiteTests(unittest.TestCase):
                          ("PRODUCT_FAIL", "Trail rendered status no_session with 0 events"))
         self.assertEqual(check_trail_view({"harness_error": "TimeoutError"}, "recorded-session")[0], "HARNESS_FAIL")
 
+    def test_trail_outline_requires_citation_and_matching_exit_in_the_paged_console(self):
+        events = [
+            {"kind": "command_launch", "execution_id": "launch"},
+            {"kind": "mcp_read", "citations": [{"source_relative_path": "payout_export.py"}]},
+            {"kind": "agent_statement", "statement_text": None},
+            {"kind": "command_exit", "execution_id": "launch", "termination": {"kind": "exit", "code": 1}},
+        ]
+        pages = ["First Trail frame", '"source_relative_path": "payout_export.py"',
+                 '"kind": "agent_statement"', '"kind": "command_exit"']
+        result = {"trail_view": {"status": "found", "session_id": "recorded-session",
+                                 "events": [{"row": {"event": event}} for event in events]},
+                  "trail_frames": pages}
+        self.assertEqual(check_trail_view(result, "recorded-session"), ("PASS", ""))
+        missing_exit_page = {**result, "trail_frames": pages[:-1]}
+        self.assertEqual(check_trail_view(missing_exit_page, "recorded-session")[0], "PRODUCT_FAIL")
+        events[-1]["execution_id"] = "another-launch"
+        self.assertEqual(check_trail_view(result, "recorded-session")[0], "PRODUCT_FAIL")
+
     def test_connection_upper_bound_uses_the_first_witness_for_this_turn(self):
         result = {"send_submitted_at_ms": 1000, "turn": {
             "receipt": {"click_id": "click-a"},

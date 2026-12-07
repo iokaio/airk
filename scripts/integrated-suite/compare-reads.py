@@ -211,6 +211,65 @@ def check_citations(paths):
     print(f"Ordered citation path, lines, hash and revision match ({len(left)} citations).")
 
 
+def workbench_search_copy(envelope, owner):
+    """Compare the canonical Search page before human presentation ordering."""
+    payload = body(envelope)
+    if envelope.get("isError") or payload.get("schema") != "airk.combined-read/1":
+        raise ValueError("Search did not return a successful combined page.")
+    value = deepcopy(envelope)
+    selection = payload["selection"]["selection"]
+    if selection["owner"] != owner:
+        raise ValueError(f"Search did not use its expected {owner} selection.")
+    meta = value.get("_meta", {})
+    if SCORING_META in meta:
+        annotation = meta.pop(SCORING_META)
+        if owner != "admin":
+            raise ValueError("Ordinary agent Search returned human scoring metadata.")
+        if annotation["scope"] != selection:
+            raise ValueError("Browser scoring identifies a different search selection.")
+        if annotation["state"] == "scored":
+            if annotation["ordinary_count"] != len(payload["ranking"]):
+                raise ValueError("Browser scoring counts a different set of ordinary hits.")
+            search_citations(envelope)  # Verify the annotated ranks refer to the canonical page.
+        elif annotation["state"] != "ordinary" or not annotation.get("reason"):
+            raise ValueError("Browser scoring omitted its ordinary retrieval reason.")
+        if not meta:
+            value.pop("_meta")
+    value = parity_envelope(value)
+    bodies = [block["text"] for block in value["content"] if block.get("type") == "text"]
+    if "structuredContent" in value:
+        bodies.append(value["structuredContent"])
+    for raw in bodies:
+        combined = raw["selection"]
+        combined["selection"]["owner"] = "<read-owner-plane>"
+        owner_digest(combined["selection"], "scope_identity")
+        owner_digest(combined, "identity")
+        for member in raw["members"]:
+            member_body = member.get("result") or {}
+            scope = member_body.get("structuredContent", member_body).get("scope_observation")
+            if scope:
+                member_selection = scope["selection"]
+                if member_selection != selection:
+                    raise ValueError("A Search member used a different selection.")
+                member_selection["owner"] = "<read-owner-plane>"
+                owner_digest(member_selection, "scope_identity")
+        normalized = cli_comparison_copy(raw)
+        raw.clear()
+        raw.update(normalized)
+    return value
+
+
+def check_workbench_search(paths):
+    from itertools import islice
+
+    cli, browser = (workbench_search_copy(load(path), owner)
+                    for path, owner in zip(paths, ("agent", "admin"), strict=True))
+    differences = list(islice(difference_paths(cli, browser), 12))
+    if differences:
+        raise ValueError("Complete ordinary Search results differ at: " + ", ".join(differences))
+    print("Complete ordinary Search results match across agent and browser selections.")
+
+
 READ_PLANES = {"agent", "admin", "window"}
 
 
@@ -335,10 +394,15 @@ if __name__ == "__main__":
             check_citations(paths)
         except (IndexError, KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
+    elif mode == "workbench-search" and len(paths) == 2:
+        try:
+            check_workbench_search(paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "parity" and len(paths) == 4:
         try:
             check_parity(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     else:
-        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, health CLI BROWSER, citations CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")

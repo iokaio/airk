@@ -63,16 +63,17 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
     // The CLI opens the index set the browser searched and replays the same
     // member selection; it refuses --index or --set combined with --project.
     const cli = await c.cli(['tools','call','airk_search','--set',sets[0],'--args',JSON.stringify(arguments_)]);
-    await c.compare('citations', await c.record(suffix + '-cli', cli), webReceipt);
+    await c.compare('workbench-search', await c.record(suffix + '-cli', cli), webReceipt);
   }
   return {packet: original, selection: sent.selection};
 }
 
-async function cite(c, query, suffix, runQuery = true) {
-  if (runQuery) await search(c, query, {suffix, compare:false});
+async function cite(c, query, suffix, prior) {
+  const {packet} = prior ?? await search(c, query, {suffix, compare:false});
   const {page} = c;
-  const openers = page.locator('[data-help-action=open-citation]:visible');
-  await openers.first().click();
+  const locator = page.locator('.wb-locator').filter({hasText:' · ' + query.path + ' · '});
+  const result = page.locator('.wb-citation:visible').filter({has:locator});
+  await result.locator('[data-help-action=open-citation]').first().click();
   // The graphical Workbench keeps the cited-revision viewer inside the current
   // source card until Inspect source is chosen (889e03901, 3 December 2026).
   const inspect = page.locator('.wk-source:visible').getByRole('button',{name:'Inspect source →',exact:true});
@@ -84,19 +85,73 @@ async function cite(c, query, suffix, runQuery = true) {
   await viewer.waitFor();
   const contents = await viewer.innerText();
   assert.ok(contents.includes(query.path), 'Viewer did not render the expected cited path');
-  assert.match(contents, /(?:[0-9a-f]{8,}|airk-r1:)/i, 'Viewer omitted the indexed revision');
-  assert.match(await viewer.locator('pre').first().innerText(), /\S/, 'Viewer has no indexed lines');
+  assert.match(await viewer.locator(':scope > pre').innerText(), /\S/, 'Viewer has no indexed lines');
+  const payload = body(packet);
+  const revisions = new Set(payload.ranking.filter(row => row.origin.source_relative_path === query.path)
+    .map(row => payload.publication_vector.members[row.origin.publication_ref.member].publication.token));
+  const summary = viewer.getByText('Indexed publication', {exact:true});
+  await summary.click();
+  const publication = summary.locator('..');
+  const revision = publication.locator(':scope > code');
+  await revision.waitFor({state:'visible'});
+  assert.ok(revisions.has(await revision.innerText()), 'Viewer did not render the cited indexed publication');
   await c.capture('citation-' + suffix);
   return viewer;
 }
 
-async function agentProcesses(c, name) {
-  const command = "$ids = @(Get-Process -Name claude,codex,copilot,grok,agy -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id); ConvertTo-Json -InputObject $ids -Compress";
-  const result = await c.run(c.input.pwsh, ['-NoProfile','-NonInteractive','-Command',command], {name:name + '-read'});
-  if (result.code !== 0) throw new HarnessFailure('Could not observe local agent process IDs');
-  const ids = result.stdout.trim() ? JSON.parse(result.stdout) : [];
-  await c.record(name, ids);
-  return ids;
+export function serviceProcessTree(processes, servicePid) {
+  const byParent = new Map();
+  for (const process of processes) {
+    const siblings = byParent.get(process.parent) ?? [];
+    siblings.push(process);
+    byParent.set(process.parent, siblings);
+  }
+  const service = processes.find(process => process.pid === servicePid);
+  if (!service) throw new HarnessFailure('The service process from native health was absent from the snapshot');
+  const seen = new Set([servicePid]);
+  const tree = [service];
+  for (const parent of tree) {
+    for (const child of byParent.get(parent.pid) ?? []) {
+      // A PID reused by a newer parent cannot establish ancestry.
+      if (seen.has(child.pid) || child.created < parent.created) continue;
+      seen.add(child.pid);
+      tree.push(child);
+    }
+  }
+  return tree;
+}
+
+export async function agentProcesses(c, name) {
+  const health = async () => (await c.cli(['service','health'])).observation;
+  const {instance, process_id:pid} = await health();
+  if (!instance || !Number.isInteger(pid) || pid < 1) throw new HarnessFailure('Native health omitted the service identity');
+  const command = [
+    "$ErrorActionPreference = 'Stop'",
+    "$rows = @(Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object {",
+    "  @{pid=$_.ProcessId; parent=$_.ParentProcessId; image=$_.Name; created=$_.CreationDate.ToUniversalTime().ToString('o')}",
+    "})",
+    "ConvertTo-Json -InputObject $rows -Compress",
+  ].join('\n');
+  const result = await c.run(c.input.pwsh, ['-NoProfile','-NonInteractive','-Command',command]);
+  if (result.code !== 0) throw new HarnessFailure('Could not observe the AIRK service process tree');
+  const after = await health();
+  if (after.instance !== instance || after.process_id !== pid) {
+    throw new HarnessFailure('The AIRK service changed during the process snapshot');
+  }
+  const tree = serviceProcessTree(JSON.parse(result.stdout), pid);
+  const agents = tree.slice(1).filter(({image}) => /^(claude|codex|copilot|grok|agy|antigravity)(?:\.exe)?$/i.test(image));
+  const snapshot = {instance, service:tree[0], descendants:tree.slice(1), agents};
+  await c.record(name, snapshot);
+  return snapshot;
+}
+
+async function checkAgentProcesses(c, before) {
+  const after = await agentProcesses(c,'agent-processes-after');
+  assert.deepEqual(after.service, before.service, 'The AIRK service process changed during the case');
+  assert.equal(after.instance, before.instance, 'The AIRK service instance changed during the case');
+  const added = after.agents.filter(agent => !before.agents.some(old => old.pid === agent.pid && old.created === agent.created));
+  await c.record('new-service-agent-processes',added);
+  assert.deepEqual(added, [], 'A new agent process descended from the AIRK service');
 }
 
 async function fixtureDispositionProject(c, fixture) {
@@ -123,7 +178,7 @@ function dispositionResponse(page, action, interact) {
 
 async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.locator('label').filter({hasText:/^Record index\b/}).locator('select').selectOption(fixture.index);
+  await area.getByRole('combobox',{name:'Record index',exact:true}).selectOption(fixture.index);
   await area.getByLabel('Saved record ID',{exact:true}).fill(saved.id);
   const opened = await dispositionResponse(c.page,'reopen',() => button(area,'Reopen disposition').click());
   assert.equal(opened.status,'found');
@@ -148,11 +203,11 @@ async function reopenFixtureDisposition(c, saved, note, fixture, suffix) {
   await c.capture(suffix);
 }
 
-async function fixtureRecipePanel(c, index) {
+export async function fixtureRecipePanel(c, index) {
   const {page} = c;
   const area = page.getByRole('region',{name:'Saved searches and workflow guides'});
   if (!await area.isVisible()) await page.getByText('Search options · scope and search tools',{exact:true}).click();
-  await area.locator('label').filter({hasText:/^Recipe index\b/}).locator('select').selectOption(index);
+  await area.getByRole('combobox',{name:'Recipe index',exact:true}).selectOption(index);
   if (!await button(area,'List saved recipes').isVisible()) {
     await area.getByText('Saved searches and plans',{exact:true}).click();
   }
@@ -273,7 +328,7 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
   await c.page.waitForURL(c.origin + base + 'records');
   await c.capture('fixture-note-form');
   const area = c.page.getByRole('region',{name:'Project dispositions'});
-  await area.locator('label').filter({hasText:/^Record index\b/}).locator('select').selectOption(fixture.index);
+  await area.getByRole('combobox',{name:'Record index',exact:true}).selectOption(fixture.index);
   await area.getByText(/1 selected citations? from this project/i).waitFor();
   await area.getByLabel('Reviewer',{exact:true}).fill(fixtureNotePrefix);
   await area.getByLabel('Review note',{exact:true}).fill(note);
@@ -391,8 +446,7 @@ export const workbenchCases = {
         await c.capture('preview-' + role.toLowerCase());
       }
     } finally {
-      const after = await agentProcesses(c,'agent-processes-after');
-      assert.deepEqual(after.filter(id => !initial.includes(id)), [], 'An agent process appeared during preview');
+      await checkAgentProcesses(c,initial);
     }
   },
   '6.6': async c => {
@@ -422,8 +476,7 @@ export const workbenchCases = {
       }
       assert.ok(clients.some(client=>client.executable),'No installed client executable was reported');
     } finally {
-      const after = await agentProcesses(c,'agent-processes-after');
-      assert.deepEqual(after.filter(id => !initial.includes(id)),[]);
+      await checkAgentProcesses(c,initial);
     }
   },
   '6.8': async c => {

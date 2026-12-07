@@ -12,6 +12,11 @@ const [project, client, control, folder, catalogRoot] = process.argv.slice(2);
 const entry = new URL(process.env.AIRK_UI_REVIEW_ENTRY);
 assert.equal(entry.hostname, '127.0.0.1');
 assert.match(project, /^prj_[a-f0-9]{32}$/);
+if (process.env.AIRK_UI_REVIEW_BROWSER_GATE === '1') {
+  const { runGateFixture } = await import('../integrated-suite/browser-gate-fixture.mjs');
+  await runGateFixture({project,client,control,folder,entry});
+  process.exit(0);
+}
 const scratch = path.resolve('temp/wb-final-ui-review');
 await mkdir(scratch, { recursive: true });
 const output = await mkdtemp(path.join(scratch, 'captures-'));

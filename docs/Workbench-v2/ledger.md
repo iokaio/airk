@@ -7839,6 +7839,55 @@ failure reproductions and candidate logs are under
 or wire contracts changed. The gate seat owns the installed rerun against
 the corrected candidate. No paid calls ran.
 
+### 7 December 2026 — Workbench 1.8.221 browser and Trail gate fixes
+
+The fixes are in the gate harness on `fix/workbench-browser-gate`, from
+`88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`. The installed candidate was
+observed with read-only commands. Restart, recording and provider settings
+were left to the running gate. No provider calls ran.
+
+| Case | Gate receipt and correction |
+| --- | --- |
+| 6A.6 | Each of five agents had a qualified payout citation, asserted statement and matching host exit in its native Trail. Each of the 20 initial frames showed the first page of the reopened JSON. The renderer check now pages through the complete displayed Trail and checks those three observations. The live payout frame carries the answer and terminal state. Trail withholds unsafe prose under the existing projection contract. The approved deferred issue about stream redaction concerns the full-text capture filter. [Trail disclosure](../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#disclosure-and-comparison) · [Known issue](../arbiter/knownissues.md#workbench-agent-answer-stream-is-not-redacted-deferred-after-19) |
+| 6.3 | The cited revision was inside the closed Indexed publication disclosure. The runner now opens it and compares its token with the publication for the selected search citation. |
+| 6.5 | The original host-wide snapshot went from 18 to 19 named processes. PID 162036 had no retained ancestry. The probe now anchors both snapshots to the native service instance and PID, and checks descendant creation times. Both I4 snapshots found one `conhost.exe` and zero agents. A separate read-only sample of installed 1.8.221 also found only `conhost.exe` below its service. These samples cover their observed process trees. |
+| 5.8 | The Admin tab correctly showed “Service restarted. Sign in again.” The runner now checks that state, redeems a fresh entry and compares the recovered Admin health instance with native CLI health. |
+| 6.4 | The Recipe index label's raw text concatenated with its first option. The text regex therefore timed out. The picker and disposition index controls now use accessible combobox names. Edge exercised the picker on the private I4 service. |
+| N4 | The agent `airk_search` path returns ordinary ranking. Human UI Search adds a scoring annotation over the same body. The comparator checks the annotation's scope and ranks, then compares complete ordinary result envelopes with only the documented owner bindings and timing normalized. It matched the four retained 1.8.221 receipt pairs for 5.4, 6.2, 6.6 and 6.8. The harness retains both wire replies. [Search scoring contract](scoring-contract.md#earlier-native-reads-settings-and-lifetime) |
+
+Node 24.21.0 passed 297 Admin checks with 2 skips and 253 shared UI checks
+with 1 skip, using `node --test --test-concurrency=1` on each package's
+`test/*.test.mjs`. The Admin asset and type check and the extension compile
+passed. The browser runner controls passed 12 with the Windows Edge fixture
+enabled. Python passed 11 comparator and 19 Trail and console controls.
+Repository and whitespace checks passed, including AGENTS and CLAUDE byte
+equality. AIRK MCP tools were unavailable in this dispatch.
+
+I4 used four Cargo jobs, Windows incremental builds, the isolated
+`temp/browser-gate-fix/cargo-target` and the private `-source-scratch` sibling.
+The client build took 117.077 s. Nextest run
+`138d8fd7-dbd2-4851-ac3d-97e43f34f84b` passed scoring fallback and native
+recipe parity with 101 filtered. The code citation test refused before
+service startup because the fixture client environment variable was unset.
+Run `4e894822-2bdf-4858-97cf-f960b26315d7` supplied the verified client and
+passed that test and the live Edge fixture with 102 filtered in 58.046 s
+including build. Edge compared the complete CLI and browser Search pages
+and exercised the viewer, recipe picker and service process probe.
+`temp/browser-gate-fix/` holds the exact commands, logs, artifact hashes
+and timing reports. Installed restart, full browser note and preview
+journeys, and the five live agent runs still need the installed gate.
+
+The effective account, token default owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+C: had 691,978,551,296 bytes free at cold launch, above the 150 GiB floor
+with a 25 GiB reservation and 30 GiB concurrency headroom. The warm batch
+reserved 12 GiB with 658,161,602,560 bytes free. D: stayed above its
+200 GiB floor. After the owned writers exited, the file-owner audit covered
+13,168 entries and 8,972,325,624 logical bytes. Shell policy rejected the
+recursive cleanup, including the explicitly checked Cargo path. The
+idle Cargo target and I4 scratch remain, and the smaller receipts are
+copied under `temp/browser-gate-fix/i4-receipts/`.
+
 ## 7 December 2026 — Index-set gate defects (G3 4.7 and G5 5.2)
 
 Branch `fix/index-set-gate` starts at `88b73ac99`. Windows execution

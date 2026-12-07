@@ -269,10 +269,23 @@ def check_trail_view(render, expected_session):
         return "PRODUCT_FAIL", f"Trail rendered status {evidence['status']} with {len(evidence['events'])} events"
     if not expected_session or evidence["session_id"] != expected_session:
         return "PRODUCT_FAIL", "Trail did not render the confirmed turn's session"
-    frame = render["frame"]
-    for pattern in (r"payout_export\.py", "negative", "settled|completed|command exit|command_exit"):
-        if not re.search(pattern, frame, re.I):
-            return "PRODUCT_FAIL", "Trail omitted the payout answer, citation or terminal status"
+    events = [row["row"]["event"] for row in evidence["events"]]
+    citations = [citation for event in events if event["kind"] == "mcp_read"
+                 for citation in event["citations"]]
+    launches = {event["execution_id"] for event in events if event["kind"] == "command_launch"}
+    if not any(citation["source_relative_path"] == PAYOUT_PATH for citation in citations):
+        return "PRODUCT_FAIL", "Trail retained no qualified payout citation"
+    if not any(event["kind"] == "command_exit" and event["execution_id"] in launches
+               and event.get("termination") for event in events):
+        return "PRODUCT_FAIL", "Trail retained no terminal observation for the recorded launch"
+    if not any(event["kind"] == "agent_statement" for event in events):
+        return "PRODUCT_FAIL", "Trail retained no observation of the agent statement"
+    # Withheld statement prose is permitted by the Trail read contract. The
+    # answer itself is checked in the live payout console before reopening.
+    frame = "\n".join(render.get("trail_frames", []))
+    for marker in (PAYOUT_PATH, '"kind": "agent_statement"', '"kind": "command_exit"'):
+        if marker not in frame:
+            return "PRODUCT_FAIL", f"Trail pages did not render {marker}"
     return "PASS", ""
 
 
@@ -594,6 +607,13 @@ class Suite:
         folder.mkdir()
         variants = []
         address = (result.get("turn") or {}).get("recording_address", {})
+        live_frame = folder.parent / "payout-turn" / "120-dark" / "settled-console-120.txt"
+        if not live_frame.is_file():
+            return "HARNESS_FAIL", ["The settled payout console frame was missing"]
+        live_text = live_frame.read_text(encoding="utf-8")
+        if not all(re.search(pattern, live_text, re.I)
+                   for pattern in (r"payout_export\.py", "negative", "blank|empty|whitespace", "settled|completed")):
+            return "PRODUCT_FAIL", ["The live payout console did not render the answer, citation and terminal status"]
         for width, theme in ((120, "dark"), (120, "light"), (80, "dark"), (80, "light")):
             name = f"{width}-{theme}"
             render = self.launch(client, folder / name, index, "render", width=width, theme=theme,
@@ -602,7 +622,8 @@ class Suite:
             response = render.get("trail_view") or {}
             variants.append({"variant": name, "status": status, "detail": detail,
                              "trail_status": response.get("status"), "session_id": response.get("session_id"),
-                             "event_count": len(response.get("events", []))})
+                             "event_count": len(response.get("events", [])),
+                             "rendered_pages": len(render.get("trail_frames", []))})
         dump(folder / "variants.json", variants)
         statuses = {row["status"] for row in variants}
         verdict = "HARNESS_FAIL" if "HARNESS_FAIL" in statuses else "PRODUCT_FAIL" if "PRODUCT_FAIL" in statuses else "PASS"

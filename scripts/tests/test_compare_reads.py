@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Upgrade comparison in scripts/integrated-suite/compare-reads.py (`same` mode)."""
+"""Comparison controls for the installed suite's retained read envelopes."""
 import importlib.util
 import json
 from pathlib import Path
@@ -118,6 +118,55 @@ class PlaneParityTests(unittest.TestCase):
         read["_meta"][COMPARE.SCORING_META]["scope"]["scope_identity"] = "d" * 64
         with self.assertRaisesRegex(ValueError, "different selection"):
             COMPARE.plane_neutral(read)
+
+
+def combined_search(owner, *, scored=False, cursor="keep-this-position"):
+    identity = ("c" if owner == "admin" else "e") * 64
+    selection = {"owner": owner, "scope_identity": identity, "catalog_revision": 49}
+    index = "idx_fictional"
+    hits = [{"citation": {"path": path, "start_line": 1, "end_line": 2, "content_hash": "8" * 64}}
+            for path in ("first.py", "second.py")]
+    body = {
+        "schema": "airk.combined-read/1",
+        "cursor": cursor,
+        "selection": {"selection": selection, "identity": identity},
+        "publication_vector": {"authority": identity, "members": [{
+            "index_id": index, "publication": {"token": "fictional-publication"}}]},
+        "members": [{"index_id": index, "result": {
+            "hits": hits, "scope_observation": {"schema": 1, "selection": selection,
+                                               "members": [{"index_id": index}], "fingerprint": identity}}}],
+        "ranking": [{"result_pointer": f"/members/0/result/hits/{position}",
+                     "origin": {"publication_ref": {"member": 0}}} for position in range(2)],
+    }
+    reply = {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False, "structuredContent": body}
+    if scored:
+        reply["_meta"] = {COMPARE.SCORING_META: {"state": "scored", "scope": dict(selection),
+                          "ordinary_count": 2, "scored": [{"ordinary_rank": 2, "score": 0.9},
+                                                           {"ordinary_rank": 1, "score": 0.4}]}}
+    return reply
+
+
+class WorkbenchSearchComparisonTests(unittest.TestCase):
+    def test_human_reranking_preserves_complete_ordinary_agent_result(self):
+        agent = combined_search("agent")
+        browser = combined_search("admin", scored=True)
+        self.assertNotEqual(COMPARE.search_citations(agent), COMPARE.search_citations(browser))
+        self.assertEqual(COMPARE.workbench_search_copy(agent, "agent"),
+                         COMPARE.workbench_search_copy(browser, "admin"))
+        self.assertNotEqual(COMPARE.workbench_search_copy(agent, "agent"),
+                            COMPARE.workbench_search_copy(combined_search("admin", cursor="other-position"), "admin"))
+
+    def test_scoring_must_describe_the_exact_browser_selection_and_ranks(self):
+        with self.assertRaisesRegex(ValueError, "returned human scoring"):
+            COMPARE.workbench_search_copy(combined_search("agent", scored=True), "agent")
+        browser = combined_search("admin", scored=True)
+        annotation = browser["_meta"][COMPARE.SCORING_META]
+        annotation["scored"][0]["ordinary_rank"] = 3
+        with self.assertRaisesRegex(ValueError, "retained ordinary ranks"):
+            COMPARE.workbench_search_copy(browser, "admin")
+        annotation["scope"]["catalog_revision"] += 1
+        with self.assertRaisesRegex(ValueError, "different search selection"):
+            COMPARE.workbench_search_copy(browser, "admin")
 
 
 if __name__ == "__main__":

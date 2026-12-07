@@ -449,6 +449,35 @@ def trail_view(events):
     return None
 
 
+def trail_window(frame):
+    match = re.search(r"^Rows (\d+)–(\d+) of (\d+) · PgUp/PgDn", frame, re.M)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def observe_trail_pages(console, frame):
+    pages = []
+    markers = {"payout_export.py": "trail-payout-citation",
+               '"kind": "agent_statement"': "trail-agent-statement",
+               '"kind": "command_exit"': "trail-command-exit"}
+    window = trail_window(frame)
+    if window is None or window[0] != 1:
+        raise ValueError("The displayed Trail did not start at row one")
+    while True:
+        pages.append(frame)
+        for marker, capture in list(markers.items()):
+            if marker in frame:
+                console.capture(capture, frame)
+                del markers[marker]
+        if window[1] == window[2]:
+            return pages
+        key(win32con.VK_NEXT)
+        _, frame = console.wait(lambda _, text: (view := trail_window(text)) and view[1] > window[1])
+        next_window = trail_window(frame)
+        if next_window[2] != window[2] or next_window[0] > window[1] + 1:
+            raise ValueError("Trail paging skipped displayed rows or changed its total")
+        window = next_window
+
+
 def reopen(console, config, result):
     def painted_trail(rows, frame):
         return "Trail" in frame.partition("\n")[0] and trail_view(rows) is not None
@@ -461,6 +490,8 @@ def reopen(console, config, result):
     result["trail_view"] = trail_view(activity)
     if turn_notice(activity):
         keep_failure(result, f"Reopened console trail refused: {turn_notice(activity)}")
+    if config["action"] == "render" and (result["trail_view"] or {}).get("status") == "found":
+        result["trail_frames"] = observe_trail_pages(console, frame)
     result["frame"] = frame
     result["theme"] = config["theme"]
 
