@@ -1,6 +1,6 @@
 # gte macOS qualification probe
 
-Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+probe.mm's CPU mode is still used to reproduce gte-panel-darwin-arm64-int8.json. Only its WebGPU and Core ML modes are unused in 1.9.
 
 The probe runs the publisher gte graphs against the frozen natural-length
 tensors from the Workbench scorer spike. It captures session-load time,

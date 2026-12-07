@@ -1,6 +1,6 @@
 # Native installed CUDA admission adapter
 
-Not used by AIRK 1.9 (decision 86, CPU-only scoring); kept as a record.
+This code sits behind the `gpu-cuda` embedding feature, which no 1.9 build enables.
 
 The adapter derives the optional runtime root from the actual native image
 parent; manifest name is airk-cuda-runtime.json and provider DLLs are siblings.
