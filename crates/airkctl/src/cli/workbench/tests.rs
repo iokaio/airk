@@ -606,7 +606,8 @@ fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
     assert!(text.contains("files differ from this build"));
     assert!(!text.contains("Verified:"));
     assert!(!text.contains("GPU fallback"));
-    status.fallback_reason = Some(airk_core::workbench_scoring::FallbackReason::PrerequisiteMissing);
+    status.fallback_reason =
+        Some(airk_core::workbench_scoring::FallbackReason::PrerequisiteMissing);
     let text = super::scoring_status_text(&status);
     assert!(
         text.lines()

@@ -386,8 +386,7 @@ fn reconcile(files: &[HeldFile], baseline: &Baseline, stage: &str) -> Result<()>
         }
         rows = kept;
     }
-    if let Some(report) = super::modules::refusal_report(stage, &rows, &baseline.rows, &approved)
-    {
+    if let Some(report) = super::modules::refusal_report(stage, &rows, &baseline.rows, &approved) {
         anyhow::bail!("new/unapproved mapped images: {report}");
     }
     Ok(())
@@ -1270,7 +1269,10 @@ mod stack_tests {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("nvapi64.dll");
         std::fs::write(&path, b"not a driver image")?;
-        assert!(!protected_system_image(&identity_of(&path, "nvapi64.dll")?, &root)?);
+        assert!(!protected_system_image(
+            &identity_of(&path, "nvapi64.dll")?,
+            &root
+        )?);
         // A mismatched identity is refused even inside System32.
         let mut swapped = version;
         swapped.id = identity_of(&path, "nvapi64.dll")?.id;

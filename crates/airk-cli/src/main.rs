@@ -176,7 +176,9 @@ fn run_cli() -> Result<()> {
             match value.to_str() {
                 Some("--gpu") if !gpu => gpu = true,
                 Some("--timing") if !timing => timing = true,
-                _ => anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu] [--timing]"),
+                _ => {
+                    anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu] [--timing]")
+                }
             }
         }
         println!(
