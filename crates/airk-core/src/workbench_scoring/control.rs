@@ -166,6 +166,9 @@ pub enum FallbackReason {
     InsufficientMemory,
     /// The GPU session failed to open, or its inference failed.
     SessionFailed,
+    /// The GPU route is loading in the background. CPU carries scoring until
+    /// the GPU session is resident.
+    GpuWarming,
 }
 
 impl FallbackReason {
@@ -181,6 +184,7 @@ impl FallbackReason {
             Self::DeviceUnavailable => "device_unavailable",
             Self::InsufficientMemory => "insufficient_memory",
             Self::SessionFailed => "session_failed",
+            Self::GpuWarming => "gpu_warming",
         }
     }
 }

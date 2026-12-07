@@ -2,7 +2,7 @@
 //! Standalone offline inference gate for a packaged service image.
 
 use super::model::{self, Bundle, Resident};
-use airk_core::workbench_scoring::{GTE_COLD_MS, GteRoute};
+use airk_core::workbench_scoring::{GTE_COLD_MS, GTE_GPU_COLD_MS, GteRoute};
 use anyhow::{Context, Result, ensure};
 use ort::session::RunOptions;
 use std::time::{Duration, Instant};
@@ -86,6 +86,9 @@ pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
     };
     let budget = if timing {
         Duration::from_secs(60)
+    } else if gpu {
+        // The GPU route is admitted off the request path with its own budget.
+        Duration::from_millis(GTE_GPU_COLD_MS)
     } else {
         Duration::from_millis(GTE_COLD_MS)
     };
@@ -117,8 +120,8 @@ pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
             .transpose()?;
         let options = RunOptions::new()?;
         let opening = Instant::now();
-        let mut resident = Resident::open(bundle, route, lease, &options, deadline)
-            .map_err(|reason| {
+        let mut resident =
+            Resident::open(bundle, route, lease, &options, deadline).map_err(|reason| {
                 #[cfg(all(
                     feature = "gte-cuda",
                     target_arch = "x86_64",
@@ -160,8 +163,9 @@ pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
         });
         if timing {
             // Same shape on both routes: four pairs of about 440 tokens each.
-            let passage = "The service loads the scoring graph once and returns one logit for each pair. "
-                .repeat(28);
+            let passage =
+                "The service loads the scoring graph once and returns one logit for each pair. "
+                    .repeat(28);
             let inputs = vec![passage; TIMING_PAIRS];
             let mut samples = Vec::with_capacity(TIMING_RUNS);
             for _ in 0..=TIMING_RUNS {

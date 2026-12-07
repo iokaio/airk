@@ -5,9 +5,9 @@ use airk_core::{
     agent_assist::settings::{SettingsDocument, store},
     service::ControlResponse,
     workbench_scoring::{
-        Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason, GTE_MODEL,
-        GTE_REVISION, GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY, STATUS_SCHEMA,
-        GPU_KEY, ScoringUse, Status, Target, Vendor, Verification, raw_digest,
+        Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason, GPU_KEY,
+        GTE_MODEL, GTE_REVISION, GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY,
+        STATUS_SCHEMA, ScoringUse, Status, Target, Vendor, Verification, raw_digest,
     },
 };
 use std::sync::Arc;
@@ -62,6 +62,7 @@ fn fallback_reason(
     settings: &SettingsDocument,
     active: Option<GteRoute>,
     gpu_refusal: Option<ReadRefusal>,
+    gpu_warming: bool,
 ) -> Option<FallbackReason> {
     if active == Some(GteRoute::Cuda) {
         return None;
@@ -71,6 +72,9 @@ fn fallback_reason(
     }
     if !gpu_setting(settings) {
         return Some(FallbackReason::DisabledBySetting);
+    }
+    if gpu_warming && gpu_refusal.is_none() {
+        return Some(FallbackReason::GpuWarming);
     }
     gpu_refusal.map(refusal_reason)
 }
@@ -127,7 +131,7 @@ pub(super) fn busy(_state: &super::State) -> bool {
 }
 
 fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
-    let (verification, active, gpu_refusal) = {
+    let (verification, active, gpu_refusal, gpu_warming) = {
         #[cfg(feature = "local-inference")]
         {
             let native = _state.scoring_runtime.observe();
@@ -137,10 +141,15 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
                 (false, Some(ReadRefusal::Integrity)) => Verification::IntegrityFailed,
                 (false, _) => Verification::Unchecked,
             };
-            (verification, native.active_route, native.gpu_refusal)
+            (
+                verification,
+                native.active_route,
+                native.gpu_refusal,
+                native.gpu_warming,
+            )
         }
         #[cfg(not(feature = "local-inference"))]
-        (Verification::Unchecked, None, None)
+        (Verification::Unchecked, None, None, false)
     };
     Status {
         schema: STATUS_SCHEMA.into(),
@@ -161,7 +170,7 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
             availability: Availability::Verified,
             detail: (route == GteRoute::Cuda).then(|| "shape helpers on CPU".into()),
         }),
-        fallback_reason: fallback_reason(settings, active, gpu_refusal),
+        fallback_reason: fallback_reason(settings, active, gpu_refusal, gpu_warming),
         ordinary_retrieval: true,
     }
 }
@@ -266,5 +275,28 @@ async fn screen_context(
     #[cfg(not(feature = "local-inference"))]
     ContextScoring::Ordinary {
         reason: ReadRefusal::Unsupported,
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn background_gpu_deadlines_and_prerequisites_map_to_their_reasons() {
+        // Independent literals: a second warm-up deadline hit is a session failure.
+        assert_eq!(
+            refusal_reason(ReadRefusal::TimedOut).as_str(),
+            "session_failed"
+        );
+        assert_eq!(
+            refusal_reason(ReadRefusal::PrerequisiteMissing).as_str(),
+            "prerequisite_missing"
+        );
+        assert_eq!(
+            refusal_reason(ReadRefusal::PrerequisiteMismatch).as_str(),
+            "prerequisite_mismatch"
+        );
+        assert_eq!(FallbackReason::GpuWarming.as_str(), "gpu_warming");
     }
 }

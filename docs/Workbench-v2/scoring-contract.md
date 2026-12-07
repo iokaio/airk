@@ -26,6 +26,7 @@ Coordinator contract decision of 6 December 2026, under decisions 76 and 83. The
 | `device_unavailable` | No admissible GPU device was found. |
 | `insufficient_memory` | The host or device lacks the memory the GPU route needs. It is separate from a device that is absent, because the user's remedy is different. |
 | `session_failed` | The GPU session failed to open, or its inference failed. |
+| `gpu_warming` | The GPU route is loading in the background. CPU carries scoring until the GPU session is resident. |
 
 Apple silicon Core ML reports backend `metal` with vendor `apple`. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
 
@@ -646,3 +647,7 @@ Windows image-identity witness, unverified Radeon disposition, and new native
 wire/digest inputs.
 
 </details>
+
+## GPU warm-up off the request path
+
+Coordinator contract decision of 6 December 2026, under decision 76. Admitting the GPU route hashes every byte of the pinned NVIDIA libraries (about 2.5 GB on Linux) before the session opens. That does not fit the 10 s cold request budget. The route is therefore admitted and warmed off the request path, in the background, when the service starts, when settings change and when resources are reset. Its own budget is `GTE_GPU_COLD_MS` (30 s). Requests keep `GTE_WARM_MS` (2 s) and `GTE_COLD_MS` (10 s). They never cold-open the GPU route, and they score on the built-in INT8 CPU route until the GPU session is resident. While the warm-up runs, status reports `fallback_reason` `gpu_warming`. A deadline hit retries the background admission once. A second deadline hit is recorded as `session_failed`, and any other refusal is recorded at once with its own reason. A recorded refusal keeps CPU until the next settings change or resource reset starts a fresh warm-up. When the GPU session is ready, it replaces the resident CPU session under the scoring lane. The two sessions share one capped gte CPU arena registration. On Linux, the NVIDIA libraries are mapped from their held original descriptors after hashing, not copied into sealed memory. Their roots are root-owned and not user-writable, and the held descriptor pins the inode. The AIRK provider images remain sealed copies. `airksvc --verify-workbench-scoring-runtime --gpu` uses the 30 s budget.

@@ -16,6 +16,10 @@ pub const GTE_MAX_QUERY_BYTES: usize = 16_384;
 pub const GTE_MAX_PASSAGE_BYTES: usize = 8192;
 pub const GTE_WARM_MS: u64 = 2000;
 pub const GTE_COLD_MS: u64 = 10_000;
+/// Background budget for one GPU route admission and warm-up. Requests never
+/// wait for it; they keep the warm and cold budgets above and use CPU until the
+/// GPU session is resident (decision 76 coordinator contract, 6 December 2026).
+pub const GTE_GPU_COLD_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GteRoute {

@@ -5744,6 +5744,11 @@
           "const": "session_failed",
           "description": "The GPU session failed to open, or its inference failed.",
           "type": "string"
+        },
+        {
+          "const": "gpu_warming",
+          "description": "The GPU route is loading in the background. CPU carries scoring until\nthe GPU session is resident.",
+          "type": "string"
         }
       ]
     },

@@ -21,7 +21,7 @@ fn base() -> Value {
     })
 }
 
-const WIRE_VALUES: [&str; 10] = [
+const WIRE_VALUES: [&str; 11] = [
     "no_gpu_route",
     "disabled_by_setting",
     "os_unsupported",
@@ -32,6 +32,7 @@ const WIRE_VALUES: [&str; 10] = [
     "device_unavailable",
     "insufficient_memory",
     "session_failed",
+    "gpu_warming",
 ];
 
 #[test]

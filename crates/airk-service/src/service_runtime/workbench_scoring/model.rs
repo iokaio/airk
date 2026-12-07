@@ -287,48 +287,46 @@ impl Resident {
 }
 
 // ORT sessions elsewhere in AIRK keep their default allocators. The gte
-// session opts into this capped environment arena and owns its registration.
+// sessions opt into this capped environment arena. A resident CPU session and
+// a background GPU warm-up can coexist, so the registration is shared and
+// released when the last gte session drops (decision 76 coordinator contract).
 const CPU_ARENA_BYTES: usize = 1024 << 20;
-static CPU_ARENA_IN_USE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CPU_ARENA_USERS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
 
 struct CpuArena;
 
 impl CpuArena {
     fn register() -> anyhow::Result<Self> {
         use ort::{AsPointer, environment::get_environment, error::status_to_result};
-        use std::sync::atomic::Ordering;
 
+        let mut users = CPU_ARENA_USERS
+            .lock()
+            .map_err(|_| anyhow::anyhow!("gte CPU arena owner poisoned"))?;
+        if *users > 0 {
+            *users = users
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("gte CPU arena users"))?;
+            return Ok(Self);
+        }
         let env = get_environment()?;
         let api = ort::api();
         let info = cpu_memory_info()?;
-        anyhow::ensure!(
-            CPU_ARENA_IN_USE
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok(),
-            "gte CPU arena is already registered"
-        );
-        let register = || {
-            let mut config = std::ptr::null_mut();
-            // SAFETY: The output pointer is valid. ORT owns the arena options
-            // until release, and it copies their values during registration.
-            unsafe {
-                status_to_result((api.CreateArenaCfg)(
-                    CPU_ARENA_BYTES,
-                    1,
-                    -1,
-                    -1,
-                    &mut config,
-                ))?;
-                let status =
-                    (api.CreateAndRegisterAllocator)(env.ptr().cast_mut(), info.ptr(), config);
-                (api.ReleaseArenaCfg)(config);
-                status_to_result(status)
-            }
-        };
-        if let Err(error) = register() {
-            CPU_ARENA_IN_USE.store(false, Ordering::Release);
-            return Err(error.into());
+        let mut config = std::ptr::null_mut();
+        // SAFETY: The output pointer is valid. ORT owns the arena options
+        // until release, and it copies their values during registration.
+        unsafe {
+            status_to_result((api.CreateArenaCfg)(
+                CPU_ARENA_BYTES,
+                1,
+                -1,
+                -1,
+                &mut config,
+            ))?;
+            let status = (api.CreateAndRegisterAllocator)(env.ptr().cast_mut(), info.ptr(), config);
+            (api.ReleaseArenaCfg)(config);
+            status_to_result(status)?;
         }
+        *users = 1;
         Ok(Self)
     }
 }
@@ -336,13 +334,19 @@ impl CpuArena {
 impl Drop for CpuArena {
     fn drop(&mut self) {
         use ort::{AsPointer, environment::get_environment, error::status_to_result};
-        use std::sync::atomic::Ordering;
 
+        let mut users = CPU_ARENA_USERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *users > 1 {
+            *users -= 1;
+            return;
+        }
         let (Ok(env), Ok(info)) = (get_environment(), cpu_memory_info()) else {
             return;
         };
-        // SAFETY: The owning Session dropped first. The registration and
-        // its memory descriptor are live and no other scorer can acquire it.
+        // SAFETY: Every owning Session dropped first and this was the last
+        // registration holder; the registration and its descriptor are live.
         let status = unsafe {
             status_to_result((ort::api().UnregisterAllocator)(
                 env.ptr().cast_mut(),
@@ -350,11 +354,10 @@ impl Drop for CpuArena {
             ))
         };
         if status.is_ok() {
-            CPU_ARENA_IN_USE.store(false, Ordering::Release);
+            *users = 0;
         }
     }
 }
-
 fn cpu_memory_info() -> ort::Result<ort::memory::MemoryInfo> {
     use ort::memory::{AllocationDevice, AllocatorType, MemoryInfo, MemoryType};
     MemoryInfo::new(

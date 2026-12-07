@@ -5,7 +5,9 @@ use super::model::{self, Bundle, Resident};
 use airk_core::{
     agent_assist::settings::SettingsApply,
     service::ControlResponse,
-    workbench_scoring::{GTE_COLD_MS, GTE_WARM_MS, GteRoute, ReadRefusal, ScoringUse},
+    workbench_scoring::{
+        GTE_COLD_MS, GTE_GPU_COLD_MS, GTE_WARM_MS, GteRoute, ReadRefusal, ScoringUse,
+    },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use ort::session::RunOptions;
@@ -40,6 +42,8 @@ pub(super) struct Observation {
     pub(super) verified: bool,
     pub(super) model_refusal: Option<ReadRefusal>,
     pub(super) gpu_refusal: Option<ReadRefusal>,
+    /// A background GPU admission and warm-up is in progress; CPU carries scoring.
+    pub(super) gpu_warming: bool,
 }
 
 struct Custody<T> {
@@ -63,6 +67,7 @@ impl<T> Custody<T> {
         self.ticket.cancel();
         self.observation.active_route = None;
         self.observation.gpu_refusal = None;
+        self.observation.gpu_warming = false;
         self.idle.take()
     }
 
@@ -243,24 +248,34 @@ pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
         return;
     }
     let started = Instant::now();
-    let job = Job {
+    let gpu = preferred_route(state);
+    let job = |route| Job {
         owner: Arc::downgrade(state),
         started,
-        route: preferred_route(state),
+        route,
         purpose,
-        expected_revision: settings.revision,
+        expected_revision: settings.revision.clone(),
         ticket: state.scoring_runtime.ticket(),
         query: "Local ranking".into(),
         inputs: vec!["Rank passages on this device.".into()],
     };
-    let state = Arc::clone(state);
+    let cpu = job(GteRoute::Cpu);
+    let warming = Arc::clone(state);
     tokio::spawn(async move {
         let context = ReadAttemptContext::new(
             started + Duration::from_millis(GTE_COLD_MS),
             CancellationToken::new(),
         );
-        let _ = state.scoring_runtime.score(job, &context).await;
+        let _ = warming.scoring_runtime.score(cpu, &context).await;
     });
+    if gpu != GteRoute::Cpu {
+        // The GPU route warms off the request path with its own budget.
+        let job = job(gpu);
+        let state = Arc::clone(state);
+        tokio::spawn(async move {
+            let _ = state.scoring_runtime.warm_gpu(job, gpu, Instant::now).await;
+        });
+    }
 }
 
 pub(super) struct Score {
@@ -324,6 +339,97 @@ impl<T: Send + 'static> Owner<T> {
         }
     }
 
+    /// Admit and warm the GPU route off the request path with the
+    /// `GTE_GPU_COLD_MS` budget measured on `now`. A deadline hit retries once;
+    /// any other refusal, or a second deadline hit, is recorded so status
+    /// reports it and requests keep CPU. Success parks the GPU session as the
+    /// resident model and retires the CPU one.
+    pub(super) async fn warm_gpu(
+        &self,
+        job: impl ScoreJob<T>,
+        route: GteRoute,
+        now: impl Fn() -> Instant + Send + 'static,
+    ) -> Result<GteRoute, ReadRefusal> {
+        let (_, _, ticket) = job.admission();
+        {
+            let mut custody = self.custody();
+            let resident = custody
+                .idle
+                .as_ref()
+                .is_some_and(|(current, _)| *current == route);
+            if route == GteRoute::Cpu
+                || ticket.is_cancelled()
+                || resident
+                || custody.observation.gpu_warming
+                || custody.observation.gpu_refusal.is_some()
+            {
+                return Err(ReadRefusal::Busy);
+            }
+            custody.observation.gpu_warming = true;
+        }
+        let worker_ticket = ticket.clone();
+        let opened = tokio::task::spawn_blocking(move || {
+            let mut verified = false;
+            for retry in [false, true] {
+                let deadline = now() + Duration::from_millis(GTE_GPU_COLD_MS);
+                let context = ReadAttemptContext::new(deadline, CancellationToken::new());
+                let options = RunOptions::new().map_err(|_| ReadRefusal::Runtime)?;
+                let mut model = None;
+                match job.attempt(
+                    route,
+                    &mut model,
+                    &options,
+                    &context,
+                    deadline,
+                    &mut verified,
+                ) {
+                    Ok(_) => return Ok((model, verified)),
+                    Err(ReadRefusal::TimedOut) if !retry && !worker_ticket.is_cancelled() => {}
+                    Err(reason) => return Err(reason),
+                }
+            }
+            Err(ReadRefusal::TimedOut)
+        })
+        .await
+        .unwrap_or(Err(ReadRefusal::Runtime));
+        let (mut model, verified) = match opened {
+            Ok(opened) => opened,
+            Err(reason) => {
+                let mut custody = self.custody();
+                if !ticket.is_cancelled() {
+                    custody.observation.gpu_warming = false;
+                    if reason != ReadRefusal::ConfigurationChanged {
+                        custody.observation.gpu_refusal = Some(reason);
+                    }
+                }
+                return Err(reason);
+            }
+        };
+        let lane = tokio::select! {
+            biased;
+            () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+            () = ticket.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+            permit = self.lane.clone().acquire_owned() => permit.map_err(|_| ReadRefusal::Busy)?,
+        };
+        let retired = {
+            let mut custody = self.custody();
+            if ticket.is_cancelled() {
+                return Err(ReadRefusal::ConfigurationChanged);
+            }
+            custody.observation.gpu_warming = false;
+            if verified {
+                custody.observation.verified = true;
+                custody.observation.model_refusal = None;
+            }
+            let retired = custody.idle.take();
+            custody.park(&ticket, &mut model)?;
+            retired
+        };
+        drop(retired);
+        drop(lane);
+        Ok(route)
+    }
+
     pub(super) async fn score(
         &self,
         job: impl ScoreJob<T>,
@@ -349,7 +455,13 @@ impl<T: Send + 'static> Owner<T> {
         job.check_live(context)?;
         let (preferred, mut model) = {
             let mut state = self.custody();
-            let preferred = if state.observation.gpu_refusal.is_some() {
+            // Requests never cold-open the GPU route. They use it once the
+            // background warm-up has made it resident, and CPU until then.
+            let gpu_resident = state
+                .idle
+                .as_ref()
+                .is_some_and(|(route, _)| *route == requested);
+            let preferred = if state.observation.gpu_refusal.is_some() || !gpu_resident {
                 GteRoute::Cpu
             } else {
                 requested
@@ -456,7 +568,210 @@ impl<T: Send + 'static> Owner<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    type CudaOpen = Box<dyn Fn(Instant) -> Result<(), ReadRefusal> + Send + Sync>;
+
+    /// GPU opens run `cuda` with the attempt's deadline; CPU opens succeed at once.
+    struct WarmJob {
+        ticket: CancellationToken,
+        cuda: CudaOpen,
+        attempts: Arc<AtomicUsize>,
+        deadlines: Arc<Mutex<Vec<Instant>>>,
+    }
+
+    impl ScoreJob<()> for WarmJob {
+        fn admission(&self) -> (Instant, GteRoute, CancellationToken) {
+            (Instant::now(), GteRoute::Cuda, self.ticket.clone())
+        }
+
+        fn settings_current(&self) -> bool {
+            !self.ticket.is_cancelled()
+        }
+
+        fn check_live(&self, _context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+            self.settings_current()
+                .then_some(())
+                .ok_or(ReadRefusal::ConfigurationChanged)
+        }
+
+        fn attempt(
+            &self,
+            route: GteRoute,
+            model: &mut Option<(GteRoute, ())>,
+            _options: &RunOptions,
+            _context: &ReadAttemptContext,
+            deadline: Instant,
+            verified: &mut bool,
+        ) -> Result<Score, ReadRefusal> {
+            if model.as_ref().is_none_or(|(current, _)| *current != route) {
+                if route == GteRoute::Cuda {
+                    self.attempts.fetch_add(1, Ordering::SeqCst);
+                    self.deadlines.lock().unwrap().push(deadline);
+                    (self.cuda)(deadline)?;
+                }
+                *model = Some((route, ()));
+                *verified = true;
+            }
+            Ok(Score {
+                route,
+                logits: vec![0.5],
+            })
+        }
+    }
+
+    fn warm_job(
+        scorer: &Owner<()>,
+        cuda: CudaOpen,
+    ) -> (WarmJob, Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>) {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let deadlines = Arc::new(Mutex::new(Vec::new()));
+        let job = WarmJob {
+            ticket: scorer.ticket(),
+            cuda,
+            attempts: attempts.clone(),
+            deadlines: deadlines.clone(),
+        };
+        (job, attempts, deadlines)
+    }
+
+    fn request(scorer: &Owner<()>) -> (WarmJob, ReadAttemptContext) {
+        let (job, _, _) = warm_job(scorer, Box::new(|_| Ok(())));
+        let context = ReadAttemptContext::new(
+            Instant::now() + Duration::from_millis(GTE_COLD_MS),
+            CancellationToken::new(),
+        );
+        (job, context)
+    }
+
+    #[tokio::test]
+    async fn requests_score_on_cpu_while_the_gpu_warms_off_the_request_path() {
+        let scorer = Arc::new(Owner::<()>::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let (job, attempts, _) = warm_job(
+            &scorer,
+            Box::new(move |_| {
+                entered_tx.send(()).unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                Ok(())
+            }),
+        );
+        let warming = scorer.clone();
+        let warm =
+            tokio::spawn(async move { warming.warm_gpu(job, GteRoute::Cuda, Instant::now).await });
+        tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(10)))
+            .await
+            .unwrap()
+            .expect("GPU warm-up never started");
+        assert!(scorer.observe().gpu_warming);
+        // A request that prefers CUDA is served on CPU while the GPU warms.
+        let (cpu_request, context) = request(&scorer);
+        let served = scorer.score(cpu_request, &context).await.unwrap();
+        assert_eq!(served.route, GteRoute::Cpu);
+        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+        release_tx.send(()).unwrap();
+        assert_eq!(warm.await.unwrap(), Ok(GteRoute::Cuda));
+        let settled = scorer.observe();
+        assert_eq!(settled.active_route, Some(GteRoute::Cuda));
+        assert!(!settled.gpu_warming);
+        assert_eq!(settled.gpu_refusal, None);
+        // The resident GPU session now carries requests without reopening.
+        let (gpu_request, context) = request(&scorer);
+        assert_eq!(
+            scorer.score(gpu_request, &context).await.unwrap().route,
+            GteRoute::Cuda
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_gpu_deadline_retries_once_on_the_injected_clock_then_records_the_refusal() {
+        let scorer = Owner::<()>::default();
+        let origin = Instant::now();
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let clock = {
+            let ticks = ticks.clone();
+            move || origin + Duration::from_secs(40) * ticks.fetch_add(1, Ordering::SeqCst) as u32
+        };
+        let (job, attempts, deadlines) =
+            warm_job(&scorer, Box::new(|_| Err(ReadRefusal::TimedOut)));
+        assert_eq!(
+            scorer.warm_gpu(job, GteRoute::Cuda, clock).await,
+            Err(ReadRefusal::TimedOut)
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        let budget = Duration::from_millis(30_000);
+        assert_eq!(
+            *deadlines.lock().unwrap(),
+            vec![origin + budget, origin + Duration::from_secs(40) + budget]
+        );
+        let settled = scorer.observe();
+        assert_eq!(settled.gpu_refusal, Some(ReadRefusal::TimedOut));
+        assert!(!settled.gpu_warming);
+        // A recorded refusal keeps later warm-ups from starting until settings change.
+        let (again, attempts, _) = warm_job(&scorer, Box::new(|_| Ok(())));
+        assert_eq!(
+            scorer.warm_gpu(again, GteRoute::Cuda, Instant::now).await,
+            Err(ReadRefusal::Busy)
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_missing_prerequisite_is_recorded_without_a_retry() {
+        let scorer = Owner::<()>::default();
+        let (job, attempts, _) =
+            warm_job(&scorer, Box::new(|_| Err(ReadRefusal::PrerequisiteMissing)));
+        assert_eq!(
+            scorer.warm_gpu(job, GteRoute::Cuda, Instant::now).await,
+            Err(ReadRefusal::PrerequisiteMissing)
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            scorer.observe().gpu_refusal,
+            Some(ReadRefusal::PrerequisiteMissing)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_settings_change_during_the_warm_up_discards_it_without_a_refusal() {
+        let scorer = Arc::new(Owner::<()>::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let (job, _, _) = warm_job(
+            &scorer,
+            Box::new(move |_| {
+                entered_tx.send(()).unwrap();
+                release_rx
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+                Ok(())
+            }),
+        );
+        let warming = scorer.clone();
+        let warm =
+            tokio::spawn(async move { warming.warm_gpu(job, GteRoute::Cuda, Instant::now).await });
+        tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(10)))
+            .await
+            .unwrap()
+            .expect("GPU warm-up never started");
+        scorer.revoke();
+        release_tx.send(()).unwrap();
+        assert_eq!(warm.await.unwrap(), Err(ReadRefusal::ConfigurationChanged));
+        let settled = scorer.observe();
+        assert_eq!(settled.active_route, None);
+        assert_eq!(settled.gpu_refusal, None);
+        assert!(!settled.gpu_warming);
+    }
 
     struct FallbackJob {
         ticket: CancellationToken,
