@@ -179,3 +179,37 @@ fn wsl_graphics_libraries_with_origin_runpath_are_refused() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn mapping_paths_name_the_running_executable() -> Result<()> {
+    let image = ImageId::file(&File::open("/proc/self/exe")?)?;
+    let paths = mappings::executable_paths()?;
+    assert_eq!(
+        paths.get(&image).cloned().flatten(),
+        Some(std::fs::canonicalize("/proc/self/exe")?)
+    );
+    Ok(())
+}
+
+#[test]
+fn driver_companions_need_an_nvidia_name_driver_location_and_exact_identity() -> Result<()> {
+    // libc is root-owned in a driver location but is not a driver companion.
+    let libc = Held::system_path("libc.so.6")?;
+    let libc_id = ImageId::file(&File::open(&libc)?)?;
+    assert!(!driver_companion(&libc, libc_id));
+    // A user-owned file with a companion name is never admitted.
+    let root = tempfile::tempdir_in(airk_process::user_folders::home()?)?;
+    let fake = root.path().join("libnvidia-ptxjitcompiler.so.1");
+    std::fs::write(&fake, b"not a driver")?;
+    assert!(!driver_companion(&fake, ImageId::file(&File::open(&fake)?)?));
+    // On WSL, the real driver-store libcuda is admitted only with its own identity.
+    let store = std::path::Path::new("/usr/lib/wsl/drivers");
+    if let Some(driver) = std::fs::read_dir(store).ok().into_iter().flatten().flatten().find_map(|entry| {
+        let candidate = entry.path().join("libcuda.so.1.1");
+        candidate.exists().then_some(candidate)
+    }) {
+        let id = ImageId::file(&File::open(&driver)?)?;
+        assert!(driver_companion(&driver, id));
+        assert!(!driver_companion(&driver, libc_id));
+    }
+    Ok(())
+}

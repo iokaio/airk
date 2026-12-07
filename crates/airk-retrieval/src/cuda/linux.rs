@@ -37,10 +37,16 @@ struct Assets {
 
 impl Assets {
     fn reconcile(&self) -> Result<()> {
-        ensure!(
-            mappings::executable_images()?.is_subset(&self.permitted),
-            "Linux CUDA executable image outside measured dependency closure"
-        );
+        for (image, path) in mappings::executable_paths()? {
+            if self.permitted.contains(&image) {
+                continue;
+            }
+            ensure!(
+                path.as_deref()
+                    .is_some_and(|path| driver_companion(path, image)),
+                "Linux CUDA executable image outside measured dependency closure"
+            );
+        }
         Ok(())
     }
 
@@ -248,6 +254,37 @@ fn fixture_vendor_files(
 }
 
 const WSL_DRIVER_ROOT: &str = "/usr/lib/wsl/lib";
+const WSL_DRIVER_STORE: &str = "/usr/lib/wsl/drivers";
+/// Images the NVIDIA driver maps itself during cuInit or PTX JIT: the WSL
+/// proxy's driver-store libcuda and DXG bridge, and the JIT compilers.
+const DRIVER_COMPANIONS: &[&str] = &[
+    "libcuda.so.",
+    "libnvdxgdmal.so.",
+    "libnvidia-ptxjitcompiler.so",
+    "libnvidia-nvvm",
+    "libnvidia-gpucomp.so",
+];
+
+/// A driver-loaded image is admitted only from the driver's own root-owned,
+/// non-writable locations, with a fixed NVIDIA name and the exact identity
+/// the kernel reports for the mapping.
+fn driver_companion(path: &Path, image: ImageId) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    let located = parent == Path::new(WSL_DRIVER_ROOT)
+        || parent == Path::new("/usr/lib/x86_64-linux-gnu")
+        || parent.parent() == Some(Path::new(WSL_DRIVER_STORE));
+    let named = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| DRIVER_COMPANIONS.iter().any(|prefix| name.starts_with(prefix)));
+    located
+        && named
+        && Held::open(path, true, 2 << 30)
+            .and_then(|held| ImageId::file(held.image_file()))
+            .is_ok_and(|actual| actual == image)
+}
 const PTX_JIT: &str = "libnvidia-ptxjitcompiler.so.1";
 
 /// Host libraries the descriptor's payload and the driver need, followed transitively.

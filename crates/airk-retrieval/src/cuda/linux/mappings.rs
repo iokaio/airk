@@ -153,3 +153,25 @@ impl Drop for Handle {
         }
     }
 }
+
+/// Executable file-backed images with the path the kernel reports for each.
+/// The path is advisory; callers authenticate it against the image identity.
+pub(super) fn executable_paths() -> Result<BTreeMap<ImageId, Option<std::path::PathBuf>>> {
+    let mut images = BTreeMap::new();
+    for line in BufReader::new(File::open("/proc/self/maps")?).lines() {
+        let line = line?;
+        let row = map_row(&line)?;
+        if row.executable && row.image.2 != 0 {
+            // Fields: extent, access, offset, device, inode, then the path.
+            let path = line
+                .splitn(6, char::is_whitespace)
+                .filter(|field| !field.is_empty())
+                .nth(5)
+                .map(str::trim_start)
+                .filter(|path| path.starts_with('/') && !path.ends_with(" (deleted)"))
+                .map(std::path::PathBuf::from);
+            images.entry(row.image).or_insert(path);
+        }
+    }
+    Ok(images)
+}
