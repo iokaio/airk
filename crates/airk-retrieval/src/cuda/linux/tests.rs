@@ -213,3 +213,25 @@ fn driver_companions_need_an_nvidia_name_driver_location_and_exact_identity() ->
     }
     Ok(())
 }
+#[test]
+fn image_identity_matches_the_kernel_mapping_view_on_overlay_mounts() -> Result<()> {
+    // WSL mounts /usr/lib/wsl/lib as overlayfs; fstat and /proc/self/maps then
+    // disagree on the device. The identity must equal what a mapping reports.
+    for path in ["/usr/lib/wsl/lib/libcuda.so.1", "/usr/lib/x86_64-linux-gnu/libc.so.6"] {
+        let path = std::path::Path::new(path);
+        if !path.exists() {
+            continue;
+        }
+        let file = File::open(path)?;
+        let identity = ImageId::file(&file)?;
+        let canonical = std::fs::canonicalize(path)?;
+        let mapped = mappings::executable_paths()?
+            .into_iter()
+            .find(|(_, mapped)| mapped.as_deref() == Some(canonical.as_path()))
+            .map(|(image, _)| image);
+        if let Some(mapped) = mapped {
+            assert_eq!(identity, mapped, "{}", path.display());
+        }
+    }
+    Ok(())
+}

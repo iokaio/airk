@@ -12,13 +12,40 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct ImageId(u64, u64, u64);
 impl ImageId {
+    /// The identity the kernel reports for mappings of this file. On overlayfs
+    /// (WSL's /usr/lib/wsl/lib) fstat names the overlay device while
+    /// /proc/self/maps names the lower file, so the identity is read from a
+    /// one-page read-only mapping of the same descriptor.
     pub(super) fn file(file: &File) -> Result<Self> {
         let m = file.metadata()?;
-        Ok(Self(
-            libc::major(m.dev()).into(),
-            libc::minor(m.dev()).into(),
-            m.ino(),
-        ))
+        ensure!(m.len() > 0, "Linux image identity needs a non-empty file");
+        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })?;
+        // SAFETY: a private read-only mapping of a valid descriptor; it is
+        // only used as an address for the kernel's mapping table and is unmapped below.
+        let address = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                page,
+                libc::PROT_READ,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        ensure!(
+            address != libc::MAP_FAILED,
+            "Linux image could not be mapped for identity"
+        );
+        let identity = identity_at(address as usize);
+        // SAFETY: unmaps exactly the mapping created above.
+        let status = unsafe { libc::munmap(address, page) };
+        ensure!(status == 0, "Linux identity mapping could not be released");
+        let identity = identity?;
+        ensure!(
+            identity.2 == m.ino(),
+            "Linux mapping identity differs from the opened file"
+        );
+        Ok(identity)
     }
 }
 
