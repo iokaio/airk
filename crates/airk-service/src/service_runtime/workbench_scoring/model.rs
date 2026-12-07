@@ -144,6 +144,9 @@ impl Resident {
     ) -> Result<Self, ReadRefusal> {
         let compiler =
             GteCompiler::from_verified(&bundle.tokenizer).map_err(|_| ReadRefusal::Integrity)?;
+        // AIRK's owner must create the ORT environment before the arena or any
+        // session builder does, or protected CUDA admission refuses later.
+        airk_retrieval::ensure_runtime_environment().map_err(|_| ReadRefusal::Runtime)?;
         let arena = CpuArena::register().map_err(|_| ReadRefusal::InsufficientHostMemory)?;
         let builder = session_builder().map_err(|_| ReadRefusal::Runtime)?;
         let session = match route {

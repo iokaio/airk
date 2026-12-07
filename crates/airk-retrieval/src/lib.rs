@@ -21,6 +21,8 @@ pub mod model_catalog;
 pub mod native_inference;
 #[cfg(feature = "local-inference")]
 mod onnx;
+#[cfg(feature = "local-inference")]
+pub use onnx::ensure_runtime_environment;
 #[cfg(not(feature = "local-inference"))]
 #[path = "remote_onnx.rs"]
 mod onnx;

@@ -523,6 +523,14 @@ fn new_session(bytes: &[u8], manifest: &OnnxManifest) -> Result<Session> {
 /// ambient search path or external ORT image is read.
 pub(crate) fn initialize_runtime() -> Result<()> {
     crate::native_inference::require_service_compute()?;
+    ensure_runtime_environment()
+}
+
+/// Create the process ORT environment through AIRK's owner, once. Callers that
+/// use `ort` directly (the Workbench scorer) call this before any session or
+/// allocator so that a later protected CUDA admission finds AIRK's environment
+/// instead of one created implicitly by `ort`.
+pub fn ensure_runtime_environment() -> Result<()> {
     static READY: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
     READY
         .get_or_init(|| {
@@ -558,6 +566,15 @@ pub(crate) fn initialize_runtime() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airk_owns_the_environment_before_direct_ort_users() -> Result<()> {
+        ensure_runtime_environment()?;
+        // A direct `ort` user afterwards finds AIRK's environment already set.
+        assert!(!ort::init().commit()?);
+        ensure_runtime_environment()?;
+        Ok(())
+    }
     #[test]
     fn raw_tokenization_has_no_processor_and_single_templates_cannot_duplicate_input() -> Result<()>
     {
