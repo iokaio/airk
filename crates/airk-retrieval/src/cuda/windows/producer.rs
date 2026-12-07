@@ -179,12 +179,15 @@ mod tests {
             row(SHARED_PROVIDER, &["kernel32.dll"]),
             row("cublaslt64_12.dll", &[]),
         ];
+        // Each step takes the first eligible row in request order. The shared
+        // provider is ready at once, while cublas waits for cublaslt, so the
+        // shared provider comes first. The CUDA provider is always last.
         assert_eq!(
             load_order(&files)?,
             [
+                SHARED_PROVIDER,
                 "cublaslt64_12.dll",
                 "cublas64_12.dll",
-                SHARED_PROVIDER,
                 CUDA_PROVIDER
             ]
         );
