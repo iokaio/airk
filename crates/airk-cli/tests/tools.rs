@@ -98,28 +98,41 @@ fn assert_native_addition_arguments(tools: &[Value]) {
         "^[0-9a-f]{64}$"
     );
 
+    use airk_core::workbench_records::reads::{NativeReadWorkRequest, NativeReadWorkResponse};
+    common::assert_read_work_catalog_schemas::<NativeReadWorkRequest, NativeReadWorkResponse>(
+        tools,
+    );
     let work = schema("read_work");
-    assert_eq!(work["type"], "object");
-    assert_eq!(work["properties"], json!({}));
     let variants = work["anyOf"]
         .as_array()
-        .expect("record and list argument variants");
+        .expect("owner project list and legacy variants");
     assert_eq!(variants.len(), 2);
-    let list = argument_definition(work, &variants[0]);
-    assert_closed_arguments(
-        list,
-        &[
-            "classes",
-            "cursor",
-            "limit",
-            "max_bytes",
-            "project_id",
-            "retention",
-            "view",
-        ],
-        &["project_id", "view"],
-    );
-    let record = argument_definition(work, &variants[1]);
+    let project_list = argument_definition(work, &variants[0]);
+    let legacy = argument_definition(work, &variants[1])["anyOf"]
+        .as_array()
+        .expect("single-index list and record variants");
+    assert_eq!(legacy.len(), 2);
+    let list = argument_definition(work, &legacy[0]);
+    for (variant, view) in [(project_list, "project_list"), (list, "list")] {
+        assert_closed_arguments(
+            variant,
+            &[
+                "classes",
+                "cursor",
+                "limit",
+                "max_bytes",
+                "project_id",
+                "retention",
+                "view",
+            ],
+            &["project_id", "view"],
+        );
+        assert_eq!(
+            argument_definition(work, &variant["properties"]["view"])["enum"],
+            json!([view])
+        );
+    }
+    let record = argument_definition(work, &legacy[1]);
     assert_closed_arguments(
         record,
         &["cursor", "limit", "max_bytes", "ref", "view"],
@@ -178,28 +191,8 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
             .unwrap(),
     );
     let tools = list["tools"].as_array().unwrap();
-    let native_additions = ["read_document", "read_work", "trail_query"];
-    let mut observed_additions = Vec::new();
-    let original_roster: Vec<_> = tools
-        .iter()
-        .filter(|tool| {
-            let name = tool["name"].as_str().expect("catalog tool name");
-            if native_additions.contains(&name) {
-                observed_additions.push(name);
-                false
-            } else {
-                true
-            }
-        })
-        .cloned()
-        .collect();
-    observed_additions.sort_unstable();
-    assert_eq!(observed_additions, native_additions);
+    common::assert_owner_tool_catalog_names(tools);
     assert_native_addition_arguments(tools);
-    common::assert_unified_mcp_catalog_names(&original_roster);
-    let mut canonical = airk_mcp::unified::tools();
-    canonical.extend(airk_mcp::workbench_reads::tools());
-    assert_eq!(list["tools"], serde_json::to_value(canonical).unwrap());
     assert!(tools.iter().any(|tool| tool["name"] == "help"));
     let query_scope = tools
         .iter()

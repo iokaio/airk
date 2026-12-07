@@ -41,5 +41,9 @@ real MCP, CLI/session, Workbench and Admin for equivalent admission. [Core read 
 The resident open catalog exposes the two Workbench definitions with Core's
 input and result schemas. The existing public aliases are retained. The
 scope comes from the configured connection or the admitted working-folder
-selection, and each Workbench read requires one index. The native owner
-catalog also offers these reads to CLI and window sessions.
+selection, and each public Workbench read requires one index. The native owner
+catalog for CLI and window sessions retains those schemas and also advertises
+`read_work` with `view: "project_list"` and `airk.workbench.read-work-list/2`.
+The public list stays at `airk.workbench.read-work-list/1`. Both catalogs
+use the same canonical service read owner, applying each caller's admission.
+[Cross-index project browsing](../../../airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)

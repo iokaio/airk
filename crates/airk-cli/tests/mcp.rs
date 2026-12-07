@@ -1869,26 +1869,38 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
         .output()?;
     assert!(catalog.status.success());
     let catalog: Value = serde_json::from_slice(&catalog.stdout)?;
-    let workbench_reads = airk_mcp::workbench_reads::tools();
-    assert_eq!(
-        workbench_reads
-            .iter()
-            .map(|tool| tool.name.as_ref())
-            .collect::<Vec<_>>(),
-        ["trail_query", "read_work"]
-    );
-    let mut expected_cli = airk_mcp::unified::tools();
-    expected_cli.extend(workbench_reads);
-    assert_eq!(catalog["tools"], serde_json::to_value(expected_cli)?);
-    assert_query_scope_metadata_tool(catalog["tools"].as_array().unwrap(), "query_scope", true);
-    // Every tokenless HTTPS MCP session is the local agent session, which
-    // lists only the core retrieval tools, without scope arguments.
-    assert_eq!(
-        listed["result"]["tools"],
-        serde_json::to_value(airk_mcp::open::agent_catalog())?,
-        "actual MCP must list exactly the agent catalog"
-    );
+    let cli_tools = catalog["tools"].as_array().expect("owner CLI tools");
+    common::assert_owner_tool_catalog_names(cli_tools);
+    assert_query_scope_metadata_tool(cli_tools, "query_scope", true);
     assert_local_mcp_catalog_names(tools);
+
+    // Decision 82 (Core Workbench READ_CONTRACT.md, Cross-index project
+    // browsing) keeps the MCP list at /1. The owner catalog also offers
+    // project_list with its /2 result through the same native read owner.
+    use airk_core::workbench_records::reads::{
+        NativeReadWorkRequest, NativeReadWorkResponse, ReadWorkRequest, ReadWorkResponse,
+    };
+    common::assert_read_work_catalog_schemas::<NativeReadWorkRequest, NativeReadWorkResponse>(
+        cli_tools,
+    );
+    common::assert_read_work_catalog_schemas::<ReadWorkRequest, ReadWorkResponse>(tools);
+    let owner_results = &common::catalog_tool(cli_tools, "read_work")["outputSchema"]["$defs"];
+    let agent_results = &common::catalog_tool(tools, "read_work")["outputSchema"]["$defs"];
+    for results in [owner_results, agent_results] {
+        assert_eq!(
+            results["WorkListVersion"]["enum"],
+            json!(["airk.workbench.read-work-list/1"])
+        );
+    }
+    assert_eq!(
+        owner_results["ProjectWorkListVersion"]["enum"],
+        json!(["airk.workbench.read-work-list/2"])
+    );
+    assert!(agent_results.get("ProjectWorkListVersion").is_none());
+    assert_eq!(
+        common::catalog_tool(cli_tools, "trail_query"),
+        common::catalog_tool(tools, "trail_query")
+    );
     let names: std::collections::BTreeSet<_> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -1897,9 +1909,7 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
     assert!(!tools.iter().any(|tool| tool["name"] == "query_scope"));
     // MCP lists a subset of the CLI's complete catalog: exactly the tools it
     // offers (27 November 2026). The CLI keeps every other operation.
-    let cli_names: std::collections::BTreeSet<_> = catalog["tools"]
-        .as_array()
-        .unwrap()
+    let cli_names: std::collections::BTreeSet<_> = cli_tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();

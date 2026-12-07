@@ -36,10 +36,9 @@ pub(crate) type FixtureForeground = reviewed::FixtureForeground;
 type Scope = (PathBuf, PathBuf, String);
 static FIXTURES: OnceLock<Mutex<HashMap<Scope, Weak<Service>>>> = OnceLock::new();
 
-/// Independently reviewed ordinary unified catalog, including canonical Answer.
-/// Keep this literal roster separate from producer definitions: exact sorted
-/// list equality rejects missing, extra and duplicate names on real transports.
-pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
+/// Independent owner CLI catalog roster, including native Workbench reads.
+/// Exact sorted equality rejects missing, extra and duplicate tool names.
+pub(crate) fn assert_owner_tool_catalog_names(tools: &[serde_json::Value]) {
     let expected = [
         "capabilities",
         "code_facts",
@@ -66,20 +65,58 @@ pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
         "proposal_status",
         "query_scope",
         "read_around",
+        "read_document",
         "read_indexed_range",
+        "read_work",
         "related_code",
         "relationships",
         "search_passages",
         "session_map",
         "suggest_view",
+        "trail_query",
         "validate_draft",
     ];
     let mut actual = tools
         .iter()
-        .map(|tool| tool["name"].as_str().expect("public native tool name"))
+        .map(|tool| tool["name"].as_str().expect("owner catalog tool name"))
         .collect::<Vec<_>>();
     actual.sort_unstable();
-    assert_eq!(actual, expected, "complete ordinary unified MCP catalog");
+    assert_eq!(actual, expected, "complete owner CLI tool catalog");
+}
+
+pub(crate) fn catalog_tool<'a>(
+    tools: &'a [serde_json::Value],
+    name: &str,
+) -> &'a serde_json::Value {
+    tools
+        .iter()
+        .find(|tool| tool["name"] == name)
+        .unwrap_or_else(|| panic!("missing tool {name}"))
+}
+
+/// Check the advertised wire schema against the Core types for the admitted
+/// surface, without using the catalog constructor as the expectation.
+pub(crate) fn assert_read_work_catalog_schemas<
+    Input: schemars::JsonSchema,
+    Output: schemars::JsonSchema,
+>(
+    tools: &[serde_json::Value],
+) {
+    let read_work = catalog_tool(tools, "read_work");
+    let mut input = serde_json::to_value(schemars::schema_for!(Input)).unwrap();
+    let mut output = serde_json::to_value(schemars::schema_for!(Output)).unwrap();
+    input["type"] = serde_json::json!("object");
+    input["properties"] = serde_json::json!({});
+    output["type"] = serde_json::json!("object");
+    assert_eq!(read_work["inputSchema"], input);
+    assert_eq!(read_work["outputSchema"], output);
+    assert_eq!(
+        read_work["annotations"],
+        serde_json::json!({
+            "readOnlyHint": true, "idempotentHint": true,
+            "destructiveHint": false, "openWorldHint": false
+        })
+    );
 }
 
 /// Independently reviewed canonical native read catalog. Annotation checks
