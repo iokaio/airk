@@ -8,13 +8,8 @@ and the small CUDA graph view over the same weights. The protected
 MiniLM tokenizer binds a 256-token context to 384-dimensional normalized
 vectors. The embedded graph is 45,469,884 bytes.
 
-In 1.9 embeddings always run on the CPU pool, and there is no GPU setting
-(decision 86). The CUDA embedding route remains in the source behind the
-internal `gpu-cuda` build feature, which 1.9 does not ship. In such a build
-a compatible admitted CUDA session handles batches of up to 32 texts, and
-the CPU pool takes over when admission or safely settled execution fails.
-Both routes use the same pipeline identity, and earlier INT8 vectors need
-regeneration. See the [indexing plan](indexing/performance-plan.md) and
+In 1.9 embeddings always run on the CPU pool (decision 86).
+Earlier INT8 vectors need regeneration. See the [indexing plan](indexing/performance-plan.md) and
 [offline exporter and provisioner](../scripts/indexing-plan/README.md).
 
 For the matching Cargo build, set `AIRK_BUNDLED_MODEL_DIR` to the parent of

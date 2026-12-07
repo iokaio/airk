@@ -2,7 +2,7 @@
 
 ## Built-in local scoring
 
-The service installer and portable archives include gte-reranker-modernbert-base. Search reranking and Screen context selection work offline and default on. Use `airk scoring status` to inspect model verification and the active route. To turn off Search reranking, run `airk scoring off`. For Screen context, run `airk scoring off --screen-context`. Scoring is CPU-only, on the built-in INT8 model, and there is no GPU option. AIRK ships no vendor libraries. If scoring cannot finish in time, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../Workbench-v2/scoring-contract.md)
+The service installer and portable archives include gte-reranker-modernbert-base. Search reranking and Screen context selection work offline and default on. Use `airk scoring status` to inspect model verification and the active route. To turn off Search reranking, run `airk scoring off`. For Screen context, run `airk scoring off --screen-context`. Scoring runs the built-in INT8 model on the CPU. AIRK ships no vendor libraries. If scoring cannot finish in time, Workbench explains the fallback to ordinary Search order or unscored Screen context. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 ## Keep indexes when uninstalling on Windows
 

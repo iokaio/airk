@@ -182,7 +182,7 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "off --screen-context",
                 "unscored selection",
                 "INT8 runs on CPU",
-                "there is no GPU option",
+                "Scoring runs the built-in INT8 model on the CPU",
                 "Apache-2.0",
                 "ordinary order",
             ],

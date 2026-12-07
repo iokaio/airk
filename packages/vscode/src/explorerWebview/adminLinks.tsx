@@ -53,7 +53,7 @@ const MANAGE_PAGES: Readonly<Record<string, { title: string; text: string }>> = 
     overview: { title: 'Overview', text: 'Service health, indexes and work in progress.' },
     storage: { title: 'Storage', text: 'Index storage, quotas and cleanup.' },
     repair: { title: 'Recovery', text: 'Recovery plans for indexes that need repair.' },
-    service: { title: 'Service', text: 'Manage service-wide GPU use, review the runtime, and stop or restart the AIRK Service.' },
+    service: { title: 'Service', text: 'Check resources, review the runtime, and stop or restart the AIRK Service.' },
     agents: { title: 'Agents', text: 'Coding-agent connections and their access.' },
     logs: { title: 'Logs', text: 'Service and extension logs.' },
 };
