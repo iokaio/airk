@@ -40,8 +40,11 @@ All commands run in the guest, from the repository checkout, with `/usr/bin/pyth
 - Linux unit tests for the loader and descriptor: `cargo test --locked -p airk-retrieval --features gpu-cuda,test-support --lib --no-run`. Then run the built test binary with a clean environment, for example `env -i HOME=$HOME PATH=/usr/bin:/bin <binary> cuda::`. `cargo test` exports `LD_LIBRARY_PATH`, and the loader's interposition check refuses it by design.
 - Python: `python3 -B -m unittest scripts.tests.test_linux_cuda_package scripts.tests.test_service_runtime_build`.
 - CPU fallback: run the packaged service on a host without the prerequisites. `airk scoring status` reports the CPU route with `fallback_reason` `prerequisite_missing`.
-- GPU: install the prerequisites (next section), restart the service, and confirm the `cuda` route and scored results.
-
+- GPU: install the prerequisites (next section). From an extracted installer, run `env -i HOME=$HOME PATH=/usr/bin:/bin payload/service/airksvc --verify-workbench-scoring-runtime --gpu`, then repeat with `--timing`. With `--timing` it also reports warm batch latency and the 30-pair panel against the FP32 reference. On 6 December 2026 (A6000, WSL2) the result was:
+  - FP16 logit 3.26367 against 3.26584, with 960 GPU nodes and 9 CPU shape helpers;
+  - p50 of 34 to 44 ms against 1,176 to 1,294 ms on INT8 CPU for four pairs;
+  - all 10 panel groups in FP32 order, with maximum error 0.0089.
+- Service: `./install.sh --silent --no-login-startup --no-cli-alias` with private `--program-dir`, `--data-dir`, `--state-dir`, `--cache-dir` and `--logs-dir`. Then `airk scoring status` shows `gpu_warming`, then the CPU route, then `NVIDIA CUDA` within about 5 s. Remove the test service with `airk service uninstall --yes --purge-indexes`.
 ## User prerequisites (Help)
 
 - Ubuntu 24.04 x86_64, or Ubuntu 24.04 in WSL2. The NVIDIA driver must support CUDA 12.8 (version 570 or newer). In WSL2, use the Windows driver.
