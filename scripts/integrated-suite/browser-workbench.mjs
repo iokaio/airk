@@ -60,8 +60,9 @@ async function search(c, query, { suffix = query.id, member, compare = true } = 
     const index = arguments_.index_ids;
     const sets = arguments_.project_ids;
     assert.ok(index.length && sets.length === 1, 'Expected one project and explicit index scope');
-    const cli = await c.cli(['tools','call','airk_search','--project',sets[0],
-      ...index.flatMap(id => ['--index',id]), '--args',JSON.stringify(arguments_)]);
+    // The CLI opens the index set the browser searched and replays the same
+    // member selection; it refuses --index or --set combined with --project.
+    const cli = await c.cli(['tools','call','airk_search','--set',sets[0],'--args',JSON.stringify(arguments_)]);
     await c.compare('citations', await c.record(suffix + '-cli', cli), webReceipt);
   }
   return {packet: original, selection: sent.selection};
@@ -72,7 +73,14 @@ async function cite(c, query, suffix, runQuery = true) {
   const {page} = c;
   const openers = page.locator('[data-help-action=open-citation]:visible');
   await openers.first().click();
-  const viewer = page.locator('.wb-viewer:visible, .wk-source:visible').filter({has:page.locator('pre')}).first();
+  // The graphical Workbench keeps the cited-revision viewer inside the current
+  // source card until Inspect source is chosen (889e03901, 3 December 2026).
+  const inspect = page.locator('.wk-source:visible').getByRole('button',{name:'Inspect source →',exact:true});
+  if (await inspect.count() && !await page.locator('.wb-viewer:visible').count()) {
+    await page.locator('.wk-source:visible').getByText(query.path,{exact:false}).first().waitFor();
+    await inspect.first().click();
+  }
+  const viewer = page.locator('.wb-viewer:visible').filter({has:page.locator('pre')}).first();
   await viewer.waitFor();
   const contents = await viewer.innerText();
   assert.ok(contents.includes(query.path), 'Viewer did not render the expected cited path');
@@ -394,15 +402,13 @@ export const workbenchCases = {
     const cli = await c.cli(['index','status'], {name:'default-folder-scope'});
     assert.deepEqual(body(cli).read_scope.index_ids,[index.id]);
     await openView(c,'search');
-    const setId = new URL(c.page.url()).pathname.split('/')[3];
-    const document = await c.cli(['library','list','--kind','projects','--all']);
-    const scopedProject = catalogRows(document,'project').find(row=>row.id === setId);
-    assert.ok(scopedProject?.default_indexes?.includes(index.id),
-      'Workbench project has no default munarium index while the folder CLI resolves it');
     const single = await search(c,query,{suffix:'single',member:index.id});
     assert.deepEqual(single.selection.index_ids,[index.id]);
+    // The Workbench default is the whole index set ("Entire index set"); the
+    // set's catalog default_indexes field is a member subset, empty when unset.
     const combined = await search(c,query,{suffix:'set',member:''});
-    assert.ok(combined.selection.index_ids.includes(index.id));
+    assert.deepEqual([...combined.selection.index_ids].sort(),[...body(cli).read_scope.index_ids].sort(),
+      'The Workbench default read scope differs from the scope the folder CLI resolves');
     await c.record('compared-scopes', {single:single.selection, set:combined.selection});
   },
   '6.7': async c => {
@@ -428,19 +434,25 @@ export const workbenchCases = {
     const input = queryInput(page);
     await input.fill(query.query);
     const requested = page.waitForRequest(request=>request.url().endsWith('/search.call') && (request.postData() ?? '').includes(JSON.stringify(query.query)));
-    let stopping;
+    let stopping, outageEnded = () => {};
     try {
       await input.press('Enter');
-      await requested;
+      // Only the in-flight search may lose its connection while stopped.
+      outageEnded = c.expectOutage([new URL((await requested).url()).pathname]);
       stopping = c.cli(['service','stop'], {name:'stop'});
       await stopping;
-      await page.getByRole('alert').filter({hasText:/retry|unavailable|interrupted/i}).first().waitFor();
+      // A typed retryable native refusal, or the transport state Admin shows
+      // when the service stops answering (packages/admin/src/api.ts NOT_RUNNING).
+      await page.getByRole('alert')
+        .filter({hasText:/retry|unavailable|interrupted|^The service did not answer\. If it is stopped, start it with airk service start/i})
+        .first().waitFor();
       await c.capture('interrupted');
     } finally {
       if (stopping) await c.restore(() => c.cli(['service','start'], {name:'start'}));
     }
+    outageEnded();
     await search(c,query,{suffix:'recovered'});
-    assert.ok(!(await page.getByRole('alert').filter({hasText:/retry|interrupted/i}).count()));
+    assert.ok(!(await page.getByRole('alert').filter({hasText:/retry|interrupted|The service did not answer/i}).count()));
   },
   '6.9': async c => {
     const base = boundProject(c);

@@ -6,17 +6,31 @@ import { publicUrl, withoutEntry } from './browser-signin.mjs';
 export const viewports = [[1440, 900], [390, 844]];
 const themes = ['light', 'dark'];
 
+// Connection-level failures a stopped listener produces. HTTP status
+// failures are never covered by a declared service outage.
+const outageErrors = ['net::ERR_CONNECTION_REFUSED', 'net::ERR_CONNECTION_RESET',
+  'net::ERR_CONNECTION_CLOSED', 'net::ERR_EMPTY_RESPONSE'];
+
 export function watchPage(page, origin, expectedDenials = []) {
   const console = [], failed = [];
+  // Same-origin POST paths a case expects to lose while it deliberately stops
+  // the service; empty outside that window.
+  let outage = [];
   const allowed = url => URL.parse(url)?.origin === origin;
   const denied = url => allowed(url) && expectedDenials.includes(URL.parse(url).pathname);
+  const lost = url => allowed(url) && outage.includes(URL.parse(url).pathname);
   page.on('console', message => console.push({
     type: message.type(), text: withoutEntry(message.text()), location: publicUrl(message.location().url),
-    expected: denied(message.location().url) && /^Failed to load resource:.*status of 401 \(Unauthorized\)$/.test(message.text()),
+    expected: (denied(message.location().url) && /^Failed to load resource:.*status of 401 \(Unauthorized\)$/.test(message.text())) ||
+      (lost(message.location().url) && outageErrors.some(error => message.text() === 'Failed to load resource: ' + error)),
   }));
   page.on('pageerror', error => console.push({ type: 'pageerror', text: withoutEntry(error.message) }));
   page.on('requestfailed', request => {
-    if (allowed(request.url())) failed.push({ method: request.method(), url: publicUrl(request.url()), error: request.failure()?.errorText });
+    if (!allowed(request.url())) return;
+    const error = request.failure()?.errorText;
+    const row = { method: request.method(), url: publicUrl(request.url()), error };
+    if (request.method() === 'POST' && lost(request.url()) && outageErrors.includes(error)) row.expected = true;
+    failed.push(row);
   });
   page.on('response', response => {
     if (response.status() >= 400 && allowed(response.url())) {
@@ -25,7 +39,13 @@ export function watchPage(page, origin, expectedDenials = []) {
         expected: method === 'GET' && response.status() === 401 && response.request().isNavigationRequest() && denied(response.url()) });
     }
   });
-  return { console, failed };
+  // Declare the exact paths a deliberate stop may disconnect; the returned
+  // function closes the window once the service is running again.
+  const expectOutage = paths => {
+    outage = [...paths];
+    return () => { outage = []; };
+  };
+  return { console, failed, expectOutage };
 }
 
 // Run in the document. Measure foreground against the composited background

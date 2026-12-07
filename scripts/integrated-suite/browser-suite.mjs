@@ -68,7 +68,7 @@ async function runCase(id, fixture) {
     receipt.retained_fixture_recipe_tombstone = {table:'wb_recipe_removed',index_id,id};
   };
   const pages = [], contexts = [], entries = [];
-  const monitors = new Map();
+  const monitors = new Map(), outages = new Map();
   c.restore = async action => {
     try { await action(); }
     catch (cause) {
@@ -81,10 +81,13 @@ async function runCase(id, fixture) {
     contexts.push(context);
     const page = await context.newPage();
     pages.push(page);
-    monitors.set(page,evidence(page,watchPage(page,c.origin,expectedDenials),c.directory,c.paths,receipt.problems));
+    const watched = watchPage(page,c.origin,expectedDenials);
+    outages.set(page,watched.expectOutage);
+    monitors.set(page,evidence(page,watched,c.directory,c.paths,receipt.problems));
     return page;
   };
   c.captureOn = (page,name,options) => monitors.get(page).capture(name,options);
+  c.expectOutage = paths => outages.get(c.page)(paths);
   c.capture = (name,options) => c.captureOn(c.page,name,options);
   c.mint = async (kind, project) => {
     let runtimeDir;

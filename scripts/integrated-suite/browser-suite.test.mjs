@@ -63,6 +63,29 @@ test('only declared unauthorized navigations are recorded as expected', () => {
   assert.deepEqual(data.failed.map(row => row.expected), [true,false,false,false]);
   assert.ok(!JSON.stringify(data).includes(proof));
 });
+test('a declared service outage covers only connection loss on its paths while open', () => {
+  const page = new EventEmitter();
+  const data = watchPage(page, origin);
+  const fail = (path, errorText, method = 'POST') => page.emit('requestfailed',
+    { url:()=>origin+path, method:()=>method, failure:()=>({errorText}) });
+  const log = (path, text) => page.emit('console', {type:()=> 'error', text:()=>text, location:()=>({url:origin+path})});
+  const stop = '/admin/api/v1/call/service.stop', health = '/admin/api/v1/call/service.health';
+  fail(stop, 'net::ERR_CONNECTION_REFUSED');
+  const ended = data.expectOutage([stop, health]);
+  fail(stop, 'net::ERR_CONNECTION_REFUSED');
+  fail(health, 'net::ERR_EMPTY_RESPONSE');
+  fail(health, 'net::ERR_CONNECTION_REFUSED', 'GET');
+  fail(health, 'net::ERR_ABORTED');
+  fail('/admin/api/v1/call/catalog.page', 'net::ERR_CONNECTION_REFUSED');
+  log(stop, 'Failed to load resource: net::ERR_CONNECTION_REFUSED');
+  log(stop, 'Failed to load resource: the server responded with a status of 500 (Internal Server Error)');
+  page.emit('response', {status:()=>503, url:()=>origin+health, request:()=>({method:()=> 'POST', isNavigationRequest:()=>false})});
+  ended();
+  fail(health, 'net::ERR_CONNECTION_REFUSED');
+  log(health, 'Failed to load resource: net::ERR_CONNECTION_REFUSED');
+  assert.deepEqual(data.failed.map(row => row.expected === true), [false,true,true,false,false,false,false,false]);
+  assert.deepEqual(data.console.map(row => row.expected), [true,false,false]);
+});
 test('the native JSON and structured copies must agree', () => {
   const wire = {content:[{type:'text',text:'{"files":1}'}],structuredContent:{files:1}};
   assert.deepEqual(body(wire),{files:1});

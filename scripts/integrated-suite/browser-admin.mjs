@@ -216,8 +216,16 @@ export const adminCases = {
     assert.equal(browserHealth.version, version.version);
     assert.equal(browserHealth.instance, health.observation.instance);
     await c.compare('health', await c.record('cli-health', health.observation), await c.record('i3-health', browserHealth));
-    const storage = successful(await i3(page, 'storage.inventory', {storage_inventory: {}})).inventory;
-    await c.compare('same', await c.record('cli-storage', inventory.inventory), await c.record('i3-storage', storage));
+    // The data location holds live usage databases and their SQLite side files,
+    // so its sizes can change between reads. Compare I3 with CLI reads taken
+    // immediately before and after it that agree with each other.
+    const bracketed = await poll(async () => {
+      const before = (await c.cli(['service', 'inventory'])).inventory;
+      const observed = successful(await i3(page, 'storage.inventory', {storage_inventory: {}})).inventory;
+      const after = (await c.cli(['service', 'inventory'])).inventory;
+      return JSON.stringify(before) === JSON.stringify(after) ? {cli: after, observed} : null;
+    }, 'A storage inventory unchanged across the I3 read');
+    await c.compare('same', await c.record('cli-storage', bracketed.cli), await c.record('i3-storage', bracketed.observed));
   },
   '5.2': async c => {
     const before = await catalog(c);
@@ -333,6 +341,10 @@ export const adminCases = {
       await open(c, name);
       await show(c.page, {records:/records|no saved/i, usage:/usage|no usage/i, agents:/agents|clients/i}[name]);
       if (name === 'agents') {
+        // The installed-client roster is read asynchronously after the page
+        // heading renders; its complete-result disclosure appears only once
+        // the inventory read has settled.
+        await c.page.locator('main').getByText('Complete agent inventory result', {exact:true}).waitFor({state:'visible'});
         const text = (await c.page.locator('main').innerText()).toLowerCase();
         for (const client of clients.filter(row => row.executable || row.installed || row.available)) {
           assert.ok(text.includes((client.adapter_id ?? client.id).toLowerCase()), 'Installed client not rendered');
@@ -345,6 +357,9 @@ export const adminCases = {
     await open(c, 'service');
     const old = (await c.cli(['service', 'health'], {name:'before'})).observation.instance;
     let stopRequested = false;
+    // Stopping drops the Stop reply and the page's health polls until the
+    // replacement instance listens; nothing else may fail.
+    const outageEnded = c.expectOutage(['/admin/api/v1/call/service.stop', '/admin/api/v1/call/service.health']);
     try {
       const actions = c.page.getByText('Restart or stop AIRK', {exact:true});
       if (await actions.isVisible()) {
@@ -362,6 +377,7 @@ export const adminCases = {
       if (stopRequested) await c.restore(() => c.cli(['service', 'start'], {name:'start'}));
     }
     const running = (await c.cli(['service', 'health'], {name:'after'})).observation;
+    outageEnded();
     assert.notEqual(running.instance, old);
     await show(c.page, /connected|running/i);
     await c.capture('recovered');
