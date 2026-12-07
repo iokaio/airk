@@ -8103,3 +8103,32 @@ fixture scratch empty. No Cargo processes remained on this target.
 The logs are under `temp/agent-turns-gate/interrupt-order-*.log` and the Cargo
 timings are retained in the same target. Validation used local fixtures with
 zero paid calls. Installed Claude qualification remains pending.
+
+#### 7 December 2026 — Continuous preview process observation
+
+Copilot review `ctx_972e1dcd71bd` found that 6.5 could miss a process
+that appeared and exited between the two snapshots. The probe now waits 25 ms
+between Windows process-table reads and retains distinct descendants of the
+native service through all four role previews. The Windows regression starts
+a real child after the first snapshot and closes it after the observer sees it.
+The before and after receipts have zero matching children, and the during
+receipt identifies the child that causes the assertion to fail.
+
+The final browser runner selection passed 13 with zero skips, including the
+real Edge selector fixture. The retained I4 client and service binaries
+matched their earlier hashes. The first I4 selection kept 177 complete
+samples and zero agent descendants, then failed cleanup on a transient
+Crashpad metrics file lock. The file later opened exclusively and the
+fixture had no remaining browser writer. The fixture now uses the shared
+bounded Windows profile cleanup after the Edge job drains.
+
+Nextest `3b6d4a6a-ec9b-41a1-9c11-db857e57de1f` passed the live isolated I4
+browser fixture with 103 filtered in 24.547 s including the warm build. It
+recorded 83 complete samples, one `conhost.exe` descendant and zero agents.
+The successful Edge profile was removed. The exact commands, elapsed times,
+binary hashes and receipts are under `temp/browser-gate-fix/`. The warm
+target used four jobs and incremental compilation. C: had 611,479,547,904
+bytes free at launch with a 3 GiB reservation plus 30 GiB of concurrency
+headroom. D: had 1,952,434,774,016 bytes free. The verified human SID and
+owner matched the earlier run. The installed four-role preview remains a
+gate check.

@@ -5,10 +5,11 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentProcesses, citeWorkbench, fixtureRecipePanel, searchWorkbench } from './browser-workbench.mjs';
+import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, searchWorkbench } from './browser-workbench.mjs';
 import { caseIO, catalogRows, visit } from './browser-common.mjs';
 import { openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { navigateEntry } from './browser-signin.mjs';
+import { retryWindowsRemoval } from '../../packages/ui/test/browserProfiles.mjs';
 
 export async function runGateFixture({ project, client, control, folder, entry }) {
   const temporary = await realpath(tmpdir());
@@ -43,26 +44,26 @@ export async function runGateFixture({ project, client, control, folder, entry }
       const [index, ...others] = catalogRows(projects, 'membership').map(row => row.index_id);
       assert.match(index, /^idx_[a-f0-9]{32}$/);
       assert.deepEqual(others, []);
-      const before = await agentProcesses(c,'agent-processes-before');
-      await visit(c.page, c.origin, '/admin/spaces/' + project + '/workbench/search');
-      const query = {id:'i4',query:'wb_probe',path:'api/probe.rs'};
-      const search = await searchWorkbench(c,query,{member:index});
-      await citeWorkbench(c,query,'i4-citation',search);
-      const recipes = await fixtureRecipePanel(c,index);
-      assert.equal(await recipes.getByRole('combobox',{name:'Recipe index',exact:true}).inputValue(),index);
-      const after = await agentProcesses(c,'agent-processes-after');
-      assert.deepEqual(after.service,before.service);
-      assert.equal(after.instance,before.instance);
-      assert.deepEqual(after.agents,[]);
-      console.log('I4 Search parity, citation, recipe picker and service process observations passed.');
+      await observePreviewProcesses(c, async () => {
+        await visit(c.page, c.origin, '/admin/spaces/' + project + '/workbench/search');
+        const query = {id:'i4',query:'wb_probe',path:'api/probe.rs'};
+        const search = await searchWorkbench(c,query,{member:index});
+        await citeWorkbench(c,query,'i4-citation',search);
+        const recipes = await fixtureRecipePanel(c,index);
+        assert.equal(await recipes.getByRole('combobox',{name:'Recipe index',exact:true}).inputValue(),index);
+      });
     } finally {
       await context.close();
     }
   } finally {
-    await edge?.close();
-    assert.equal(await realpath(profile), profile);
-    await rm(profile,{recursive:true,force:true});
-    await c.record('fixture-run',receipt);
-    console.log('Private browser gate fixture receipts: ' + run);
+    try {
+      await edge?.close();
+      assert.equal(await realpath(profile),profile);
+      await retryWindowsRemoval(() => rm(profile,{recursive:true,force:true}));
+    } finally {
+      await c.record('fixture-run',receipt);
+      console.log('Private browser gate fixture receipts: ' + run);
+    }
   }
+  console.log('I4 Search parity, citation, recipe picker and service process observations passed.');
 }

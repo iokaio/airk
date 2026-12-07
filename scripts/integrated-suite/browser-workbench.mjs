@@ -4,6 +4,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { body, catalogRows, exact, HarnessFailure, MissingInput, visit, withScoring } from './browser-common.mjs';
 import { navigateEntry } from './browser-signin.mjs';
+import { startProcessMonitor } from './browser-process-monitor.mjs';
 
 export const fixtureNotePrefix = 'AIRK integrated suite test note';
 
@@ -14,6 +15,7 @@ const rolePrompts = {
   Writer: 'Which guide would you update to explain the Matrix checkout override?',
 };
 const button = (page, name) => exact(page, 'button', name);
+const isAgentProcess = ({image}) => /^(claude|codex|copilot|grok|agy|antigravity)(?:\.exe)?$/i.test(image);
 const boundProject = c => {
   const route = new URL(c.page.url()).pathname;
   const match = /^\/admin\/spaces\/(prj_[a-f0-9]{32})\/workbench\//.exec(route);
@@ -139,7 +141,7 @@ export async function agentProcesses(c, name) {
     throw new HarnessFailure('The AIRK service changed during the process snapshot');
   }
   const tree = serviceProcessTree(JSON.parse(result.stdout), pid);
-  const agents = tree.slice(1).filter(({image}) => /^(claude|codex|copilot|grok|agy|antigravity)(?:\.exe)?$/i.test(image));
+  const agents = tree.slice(1).filter(isAgentProcess);
   const snapshot = {instance, service:tree[0], descendants:tree.slice(1), agents};
   await c.record(name, snapshot);
   return snapshot;
@@ -152,6 +154,34 @@ async function checkAgentProcesses(c, before) {
   const added = after.agents.filter(agent => !before.agents.some(old => old.pid === agent.pid && old.created === agent.created));
   await c.record('new-service-agent-processes',added);
   assert.deepEqual(added, [], 'A new agent process descended from the AIRK service');
+}
+
+export async function observePreviewProcesses(c, preview, {isAgent = isAgentProcess, onSample} = {}) {
+  const {instance, process_id:pid} = (await c.cli(['service','health'])).observation;
+  if (!instance || !Number.isInteger(pid) || pid < 1) throw new HarnessFailure('Native health omitted the service identity');
+  c.action({action:'observe the AIRK process tree continuously', service_pid:pid});
+  const monitor = await startProcessMonitor({python:c.input.python, cwd:c.input.munarium, pid, onSample});
+  try {
+    return await preview();
+  } finally {
+    const {before,after,observed,samples,error} = await monitor.stop();
+    const snapshot = ([service,...descendants]) => ({instance,service,descendants,agents:descendants.filter(isAgent)});
+    const initial = snapshot(before), final = snapshot(after);
+    const agents = observed.filter(isAgent);
+    const added = agents.filter(row => !initial.agents.some(old => old.pid === row.pid && old.created === row.created));
+    await c.record('agent-processes-before',initial);
+    await c.record('agent-processes-during',{
+      instance, service:initial.service, complete:!error, samples, descendants:observed, agents,
+    });
+    await c.record('agent-processes-after',final);
+    await c.record('new-service-agent-processes',added);
+    if (error) throw error;
+    const health = (await c.cli(['service','health'])).observation;
+    if (health.instance !== instance || health.process_id !== pid) {
+      throw new HarnessFailure('The AIRK service changed during preview observation');
+    }
+    assert.deepEqual(added, [], 'A new agent process descended from the AIRK service during preview');
+  }
 }
 
 async function fixtureDispositionProject(c, fixture) {
@@ -409,46 +439,41 @@ export const workbenchCases = {
     await cite(c,c.queries[0],'indexed-lines');
   },
   '6.4': persistFixtureNote,
-  '6.5': async c => {
-    const initial = await agentProcesses(c,'agent-processes-before');
+  '6.5': c => observePreviewProcesses(c, async () => {
     const base = boundProject(c);
-    try {
-      for (const [role,prompt] of Object.entries(rolePrompts)) {
-        await openView(c,'search',base);
-        await exact(c.page,'link','Workflow guide').click();
-        await button(c.page,'Use ' + role + ' search').click();
-        const viewer = await cite(c,c.queries[0],role.toLowerCase());
-        const add = viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first();
-        await add.click();
-        const compose = c.page.locator('[data-help-action=message]:visible').first();
-        await compose.fill(prompt);
-        const send = c.page.locator('[data-help-action=send-turn]:visible');
-        assert.equal(await send.isEnabled(), false, 'Send was available before preview');
-        const client = c.page.locator('[data-help-action=client]:visible').first();
-        const settings = c.page.getByText('Client, folder and instructions',{exact:true});
-        const refresh = c.page.locator('[data-help-action=check-helper]');
-        if (!await refresh.isVisible()) await settings.click();
-        if (!await client.inputValue()) await refresh.click();
-        await c.page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
-        const folder = c.page.locator('[data-help-action=working-folder]').first();
-        if (!await folder.inputValue()) {
-          const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
-          assert.ok(choices.length, 'No allowed working folder');
-          await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
-        }
-        await c.page.locator('[data-help-action=prepare-turn]:visible').click();
-        const packet = c.page.getByLabel('Attachment text',{exact:true});
-        await packet.waitFor();
-        const attachment = JSON.parse(await packet.textContent());
-        assert.ok(attachment.items.length, 'Preview omitted the attached evidence');
-        const primary = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium');
-        for (const item of attachment.items) assert.equal(item.origin.index_id,primary.id);
-        await c.capture('preview-' + role.toLowerCase());
+    for (const [role,prompt] of Object.entries(rolePrompts)) {
+      await openView(c,'search',base);
+      await exact(c.page,'link','Workflow guide').click();
+      await button(c.page,'Use ' + role + ' search').click();
+      const viewer = await cite(c,c.queries[0],role.toLowerCase());
+      const add = viewer.locator('[data-help-action=add-excerpt], [data-help-action=pin-excerpt]').first();
+      await add.click();
+      const compose = c.page.locator('[data-help-action=message]:visible').first();
+      await compose.fill(prompt);
+      const send = c.page.locator('[data-help-action=send-turn]:visible');
+      assert.equal(await send.isEnabled(), false, 'Send was available before preview');
+      const client = c.page.locator('[data-help-action=client]:visible').first();
+      const settings = c.page.getByText('Client, folder and instructions',{exact:true});
+      const refresh = c.page.locator('[data-help-action=check-helper]');
+      if (!await refresh.isVisible()) await settings.click();
+      if (!await client.inputValue()) await refresh.click();
+      await c.page.waitForFunction(() => Boolean(document.querySelector('[data-help-action=client]')?.value));
+      const folder = c.page.locator('[data-help-action=working-folder]').first();
+      if (!await folder.inputValue()) {
+        const choices = await folder.locator('option').evaluateAll(options => options.filter(option => option.value).map(option => option.value));
+        assert.ok(choices.length, 'No allowed working folder');
+        await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
       }
-    } finally {
-      await checkAgentProcesses(c,initial);
+      await c.page.locator('[data-help-action=prepare-turn]:visible').click();
+      const packet = c.page.getByLabel('Attachment text',{exact:true});
+      await packet.waitFor();
+      const attachment = JSON.parse(await packet.textContent());
+      assert.ok(attachment.items.length, 'Preview omitted the attached evidence');
+      const primary = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium');
+      for (const item of attachment.items) assert.equal(item.origin.index_id,primary.id);
+      await c.capture('preview-' + role.toLowerCase());
     }
-  },
+  }),
   '6.6': async c => {
     const query = c.queries[0];
     const index = catalogRows(await c.cli(['library','list','--all']),'index').find(row => row.name === 'munarium');

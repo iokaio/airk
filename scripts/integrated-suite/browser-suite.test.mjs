@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus } from './browser-admin.mjs';
 import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
-import { citeWorkbench, fixtureRecipePanel, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
+import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const origin = 'http://127.0.0.1:18080';
 const proof = 'a'.repeat(64);
@@ -34,6 +35,43 @@ test('the AIRK process probe excludes Orca seats, unrelated service instances an
   assert.deepEqual(serviceProcessTree(processes,100).map(row => row.pid), [100,120,130]);
   assert.throws(() => serviceProcessTree(processes,99), /absent from the snapshot/);
 });
+
+test('the preview process check refuses a child that starts and exits inside the observed interval',
+  {skip:process.platform !== 'win32' && 'Requires the Windows process observer'},
+  async () => {
+    const receipts = new Map();
+    const context = {
+      input:{python:process.env.AIRK_TEST_BROWSER_PYTHON ?? 'python',munarium:process.cwd()},
+      cli:async () => ({observation:{instance:'test-service',process_id:process.pid}}),
+      action:() => {},
+      record:async (name,value) => receipts.set(name,value),
+    };
+    const events = new EventEmitter();
+    let childPid;
+    const result = observePreviewProcesses(context, async () => {
+      const child = spawn(process.execPath,['-e','process.stdin.resume()'],
+        {stdio:['pipe','ignore','ignore'],windowsHide:true});
+      const closed = once(child,'close');
+      childPid = child.pid;
+      try {
+        await Promise.race([
+          once(events,'observed',{signal:AbortSignal.timeout(5000)}),
+          closed.then(() => assert.fail('The fixture child exited before an in-preview sample')),
+        ]);
+      } finally {
+        child.stdin.end();
+        await closed;
+      }
+    }, {
+      isAgent:row => row.pid === childPid && row.image === basename(process.execPath),
+      onSample:tree => { if (tree.some(row => row.pid === childPid)) events.emit('observed'); },
+    });
+    await assert.rejects(result,/A new agent process descended from the AIRK service during preview/);
+    assert.deepEqual(receipts.get('agent-processes-before').agents,[]);
+    assert.deepEqual(receipts.get('agent-processes-after').agents,[]);
+    assert.ok(receipts.get('agent-processes-during').samples >= 3);
+    assert.deepEqual(receipts.get('new-service-agent-processes').map(row => row.pid),[childPid]);
+  });
 
 test('the browser runner opens the cited publication and selects the recipe fixture by its accessible name',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
