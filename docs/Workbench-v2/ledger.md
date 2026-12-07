@@ -9300,6 +9300,50 @@ writers exited, reclaiming 163,024,896 bytes. Remaining space at cleanup
 was 473,695,993,856 bytes on C: and 1,952,562,032,640 bytes on D:.
 The warm target and small receipts remain under the assigned workspace.
 
+## 7 December 2026 · Decision 88 review fixes
+
+Grok reviewed `d0fdcb142` and found four issues. All are fixed in
+`ff98c4ed7` on `tylerje/wb-change-witness`.
+
+- A baseline file replaced by a link, junction or directory, or one under a
+  folder replaced by a link, was counted as ignored, so coverage could be
+  complete with a change missing. The removal check now walks each component
+  with `symlink_metadata` and an exact-spelling listing, never following a
+  link, and reports the file as removed. Three tests cover the replacement
+  kinds.
+- The baseline slot was a settled placeholder during the walk, so a close in
+  those 3 s skipped `settlement_missing` and a hasher could start afterwards.
+  The slot is now `Baselining`. Abandoning it records `settlement_missing`,
+  and the finished walk installs its baseline and hasher only while the slot
+  is still `Baselining`. A test closes the registration mid-walk.
+- Privacy-excluded files were hashed in memory before their rows were
+  stripped. They are now never opened at baseline, in the background or at
+  settlement. The test holds the files unreadable and still gets the rows.
+- The hasher ran with admission always granted. It now asks the supervisor's
+  `background_admission` before each file, which applies
+  `ResourceSnapshot::admits_background_work` under the service preset. Tests
+  inject a refusal at the ingest and service levels and check the rule in
+  Core.
+
+Identity, inputs and settings matched the previous entry: `TYAI\tdotn`,
+Rust 1.100.1, 8 jobs and the scratch sibling. The ORT environment hash was
+`FB6C130B…637EA`; the inputs are recorded in `temp/wb-change-witness/r2/`.
+Warnings-denied workspace Clippy passed in 80 s. The full Nextest run
+(`ci`, `--all-features`, `--ignore-default-filter`) for airk-core,
+airk-ingest, airk-supervisor, airk-service and airk-cli ran 2,784 tests:
+2,783 passed and 34 were skipped. Companions were `airk.exe` `1BAA215A…EB9CB`
+and `i4_console.exe` `590070F5…BF91C`. The one failure,
+`console_and_cli_share_clipped_citation_ranges`, stopped because its own
+private I4 fixture found its `service-1.4.initialize.lock` already held. It
+passed in the previous full run and again alone, and is recorded as a
+fixture-startup flake unrelated to this change. No UI, schema or Help output
+changed. Format, whitespace, boundary, type drift and the repository check
+passed. On the Mac Neo (UID 501 matched the console) and under WSL (UID
+1000), Clippy passed and the witness tests passed: ingest 17 of 17, process
+1, admission 1 and the `/6` vectors 3. Both remote build folders and the
+local scratch were removed. Free space was 469,691,985,920 bytes on C: and
+1,952,561,238,016 bytes on D:. Grok is to recheck.
+
 ## 7 December 2026 · Scorer warm-up wait in the service fixtures
 
 `airk-cli::combined_reads::airkctl_combined_reads_match_current_native_handlers`
