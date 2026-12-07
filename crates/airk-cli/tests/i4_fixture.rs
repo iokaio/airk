@@ -39,6 +39,45 @@ fn lifecycle_children_refuse_without_the_private_runtime_root() -> anyhow::Resul
     Ok(())
 }
 
+/// The fixture-start wait for the scorer has nothing to wait for when no
+/// model is staged, or when the service was built without local inference
+/// and so never loads the staged one. Neither case may contact a service or
+/// spend the wait's deadline; the control directory here has no service.
+#[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
+#[test]
+fn scorer_wait_returns_at_once_when_no_warm_up_can_run() -> anyhow::Result<()> {
+    use airk_core::workbench_scoring::GTE_INSTALL_DIR;
+    use std::time::Duration;
+
+    let owner = tempfile::tempdir()?;
+    let control = owner.path().join("no-service");
+    let bare = owner.path().join("bare");
+    std::fs::create_dir_all(bare.join("program"))?;
+    let staged = owner.path().join("staged");
+    std::fs::create_dir_all(staged.join("program").join(GTE_INSTALL_DIR))?;
+    let settle = |root: std::path::PathBuf, bound: Duration| {
+        let control = control.clone();
+        common::block_on(async move {
+            Ok(
+                tokio::time::timeout(bound, common::i4_fixture::scorer_settled(&control, &root))
+                    .await,
+            )
+        })
+    };
+    let prompt = Duration::from_secs(5);
+    assert!(matches!(settle(bare, prompt)?, Ok(Ok(()))));
+    if cfg!(feature = "local-inference") {
+        // With inference compiled the staged model is awaited, so the wait
+        // is still polling the absent service when this short bound ends.
+        let outcome = settle(staged, Duration::from_millis(300))?;
+        assert!(outcome.is_err(), "{outcome:?}");
+    } else {
+        let outcome = settle(staged, prompt)?;
+        assert!(matches!(outcome, Ok(Ok(()))), "{outcome:?}");
+    }
+    Ok(())
+}
+
 #[cfg(all(debug_assertions, feature = "test-i4-fixture"))]
 #[test]
 fn isolated_i4_guard_refuses_native_overlap_redirection_and_fallback() -> anyhow::Result<()> {

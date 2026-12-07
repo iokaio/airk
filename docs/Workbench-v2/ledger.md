@@ -9276,3 +9276,45 @@ features, and formatting passed. The checked Windows account and token
 owner were `TYAI\tdotn`, SID
 `S-1-5-21-3678370870-3858642417-826968105-1002`. Logs are retained under
 `temp/parity/`.
+
+## 7 December 2026 · Replacement scorer load after a change, and the fixture wait gate
+
+Antigravity reviewed `e96e9f985` and raised two findings.
+
+The first: `scorer_settled` had no `local-inference` gate. A
+`test-i4-fixture` build without local inference never loads the staged
+model, so every fixture start with `AIRK_TEST_I4_GTE_PAYLOAD` set spent
+the 30 s deadline and failed. The helper now returns at once in such a
+build. `scorer_wait_returns_at_once_when_no_warm_up_can_run` in the
+`i4_fixture` binary covers that and the installation without a model.
+
+The second is a product defect in the scoring owner. A resource or
+scoring-setting change during the background load cancelled that load's
+ticket, but its worker kept the single lane until the load returned and
+then dropped its model. The replacement load waited `GTE_WARM_MS` for the
+lane and gave up as busy. No model was resident afterward, so the next
+read paid for the cold load inside its own request. The combined-reads
+fixture triggers this by configuring resources right after start; the
+Admin resource preset during startup triggers it for a user.
+`Owner::warm_up` in `workbench_scoring/runtime.rs` now waits for the lane
+with no time limit of its own, ending only on a newer change or service
+close, and starts the `GTE_COLD_MS` budget when the lane is free. Reads
+keep their `GTE_WARM_MS` lane wait and the `busy` reason.
+`a_warm_up_restarted_during_a_slow_cold_load_still_parks_the_model`
+holds an injected cold load in the worker across a resource reset and
+requires the replacement to wait, then to park its model. The
+[scoring contract](scoring-contract.md) states the rule.
+
+Checks on `e96e9f985` plus this change, Windows, eight Cargo jobs, model
+staged. With `airk-cli/local-inference`, `airk-cli/test-i4-fixture` and
+`airk-cli/gte-model-tests`, the `airk-service` scoring tests, the
+`airk-cli` `i4_fixture` binary and
+`airkctl_combined_reads_match_current_native_handlers` ran 39 cases and
+all passed. The `i4_fixture` binary without local inference ran 16 cases
+and all passed. Warnings-denied Clippy for `airk-cli` and `airk-service`
+with all targets passed with the model-test features and with defaults,
+and for `airk-cli` with only `test-i4-fixture`. Formatting passed. No
+full binary was rerun in this round. The checked Windows account and
+token owner were `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Logs are retained under
+`temp/parity/`.

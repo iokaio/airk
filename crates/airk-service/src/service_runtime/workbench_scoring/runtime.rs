@@ -237,23 +237,30 @@ pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
     if !model::executable().is_ok_and(|image| model::model_dir(&image).is_ok()) {
         return;
     }
-    let started = Instant::now();
-    let job = Job {
-        owner: Arc::downgrade(state),
-        started,
-        purpose,
-        expected_revision: settings.revision.clone(),
-        ticket: state.scoring_runtime.ticket(),
-        query: "Local ranking".into(),
-        inputs: vec!["Rank passages on this device.".into()],
-    };
+    let owner = Arc::downgrade(state);
+    let ticket = state.scoring_runtime.ticket();
+    let expected_revision = settings.revision.clone();
     let warming = Arc::clone(state);
     tokio::spawn(async move {
-        let context = ReadAttemptContext::new(
-            started + Duration::from_millis(GTE_COLD_MS),
-            CancellationToken::new(),
-        );
-        let _ = warming.scoring_runtime.score(job, &context).await;
+        let _ = warming
+            .scoring_runtime
+            .warm_up(ticket.clone(), move |started| {
+                let job = Job {
+                    owner,
+                    started,
+                    purpose,
+                    expected_revision,
+                    ticket,
+                    query: "Local ranking".into(),
+                    inputs: vec!["Rank passages on this device.".into()],
+                };
+                let context = ReadAttemptContext::new(
+                    started + Duration::from_millis(GTE_COLD_MS),
+                    CancellationToken::new(),
+                );
+                (job, context)
+            })
+            .await;
     });
 }
 
@@ -330,6 +337,33 @@ impl<T: Send + 'static> Owner<T> {
         if let Ok(_permit) = self.lane.acquire().await {
             self.revoke();
         }
+    }
+
+    /// The background load after service start and after a scoring-setting
+    /// or resource change.
+    ///
+    /// A change cancels the ticket of a warm-up that is still loading, but
+    /// that worker keeps the lane until its load returns, and its model is
+    /// then dropped. A replacement that waited only the warm budget for the
+    /// lane would give up first, and no model would be resident until a
+    /// read paid for the cold load. So a warm-up first waits for the lane
+    /// with no time limit of its own; the holder is bounded by its own
+    /// budget. Its cold budget starts when the lane is free: `request`
+    /// receives that instant and builds the job and its context. A read
+    /// that takes the lane in between loads the model itself.
+    pub(super) async fn warm_up<J: ScoreJob<T>>(
+        &self,
+        ticket: CancellationToken,
+        request: impl FnOnce(Instant) -> (J, ReadAttemptContext),
+    ) -> Result<Score, ReadRefusal> {
+        tokio::select! {
+            biased;
+            () = self.closing.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+            () = ticket.cancelled() => return Err(ReadRefusal::ConfigurationChanged),
+            permit = self.lane.clone().acquire_owned() => drop(permit.map_err(|_| ReadRefusal::Busy)?),
+        }
+        let (job, context) = request(Instant::now());
+        self.score(job, &context).await
     }
 
     pub(super) async fn score(
@@ -533,6 +567,159 @@ mod tests {
         fn drop(&mut self) {
             self.0.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// A job whose cold load stays in the worker until the test releases it.
+    struct LoadJob {
+        ticket: CancellationToken,
+        started: Instant,
+        entered: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+        hold: Option<std::sync::mpsc::Receiver<()>>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl ScoreJob<Model> for LoadJob {
+        fn admission(&self) -> (Instant, CancellationToken) {
+            (self.started, self.ticket.clone())
+        }
+
+        fn settings_current(&self) -> bool {
+            !self.ticket.is_cancelled()
+        }
+
+        fn check_live(&self, _context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+            Ok(())
+        }
+
+        fn attempt(
+            &self,
+            model: &mut Option<Model>,
+            _options: &RunOptions,
+            _context: &ReadAttemptContext,
+            _deadline: Instant,
+            _verified: &mut bool,
+        ) -> Result<Score, ReadRefusal> {
+            if let Some(entered) = &self.entered {
+                let _ = entered.send(());
+            }
+            if let Some(hold) = &self.hold {
+                let _ = hold.recv();
+            }
+            model.get_or_insert_with(|| Model(self.dropped.clone()));
+            Ok(Score {
+                eligible: 1,
+                logits: vec![0.5],
+                passage_tokens: vec![None],
+                query_tokens: None,
+            })
+        }
+    }
+
+    impl LoadJob {
+        fn context(started: Instant) -> ReadAttemptContext {
+            ReadAttemptContext::new(
+                started + Duration::from_millis(GTE_COLD_MS),
+                CancellationToken::new(),
+            )
+        }
+    }
+
+    /// A resource change during the startup load: the superseded warm-up
+    /// keeps the lane past the warm budget, and the replacement still ends
+    /// with a resident model.
+    #[tokio::test]
+    async fn a_warm_up_restarted_during_a_slow_cold_load_still_parks_the_model() {
+        let scorer = Arc::new(Owner::<Model>::default());
+        let (entered, mut loading) = tokio::sync::mpsc::unbounded_channel();
+        let (release, hold) = std::sync::mpsc::channel();
+        let first_dropped = Arc::new(AtomicBool::new(false));
+        let first = tokio::spawn({
+            let scorer = scorer.clone();
+            let ticket = scorer.ticket();
+            let dropped = first_dropped.clone();
+            async move {
+                scorer
+                    .warm_up(ticket.clone(), |started| {
+                        // The worker reports that it holds the lane before
+                        // its load blocks.
+                        let job = LoadJob {
+                            ticket,
+                            started,
+                            entered: Some(entered),
+                            hold: Some(hold),
+                            dropped,
+                        };
+                        (job, LoadJob::context(started))
+                    })
+                    .await
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(10), loading.recv())
+            .await
+            .expect("the first warm-up must reach its load")
+            .unwrap();
+
+        scorer.reset_resources();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(10), first)
+                .await
+                .expect("the superseded warm-up must return")
+                .unwrap(),
+            Err(ReadRefusal::ConfigurationChanged)
+        );
+        // Its worker is still loading and still owns the lane.
+        assert_eq!(scorer.lane.available_permits(), 0);
+
+        let built = Arc::new(AtomicBool::new(false));
+        let second_dropped = Arc::new(AtomicBool::new(false));
+        let mut second = tokio::spawn({
+            let scorer = scorer.clone();
+            let ticket = scorer.ticket();
+            let built = built.clone();
+            let dropped = second_dropped.clone();
+            async move {
+                scorer
+                    .warm_up(ticket.clone(), |started| {
+                        built.store(true, Ordering::SeqCst);
+                        let job = LoadJob {
+                            ticket,
+                            started,
+                            entered: None,
+                            hold: None,
+                            dropped,
+                        };
+                        (job, LoadJob::context(started))
+                    })
+                    .await
+            }
+        });
+        // The replacement waits for the lane instead of giving up, and its
+        // budget has not started.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut second)
+                .await
+                .is_err()
+        );
+        assert!(!built.load(Ordering::SeqCst));
+
+        release.send(()).unwrap();
+        let score = tokio::time::timeout(Duration::from_secs(10), second)
+            .await
+            .expect("the replacement warm-up must finish")
+            .unwrap();
+        assert!(score.is_ok(), "{score:?}");
+        // The replacement is resident, and the superseded load is retired
+        // once its worker returns.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !first_dropped.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the superseded model must be dropped");
+        assert!(!second_dropped.load(Ordering::SeqCst));
+        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+        assert!(scorer.custody().idle.is_some());
     }
 
     #[tokio::test]

@@ -43,11 +43,14 @@ const MAX_FIXTURE_IMAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// surfaces need the settled state, so every fixture start waits for it here.
 /// The wait ends when scoring status names the resident model, when both
 /// scoring uses are off, or when the model was refused as missing or
-/// altered. It returns at once for an installation without a staged model.
+/// altered. It returns at once for an installation without a staged model,
+/// and for a build without `local-inference`, whose service never loads one.
 pub(crate) async fn scorer_settled(control: &Path, root: &Path) -> Result<()> {
     use airk_core::workbench_scoring::{Request, Verification};
 
-    if !root.join("program").join(GTE_INSTALL_DIR).try_exists()? {
+    if !cfg!(feature = "local-inference")
+        || !root.join("program").join(GTE_INSTALL_DIR).try_exists()?
+    {
         return Ok(());
     }
     let deadline = Instant::now() + Duration::from_secs(30);

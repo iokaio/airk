@@ -19,7 +19,9 @@ reason `busy` and the same read a moment later is scored. Every fixture
 start (`I4Fixture::start`, the combined-reads fixture and the owned
 service) therefore calls `scorer_settled`, which polls scoring status under
 a 30 s deadline until the model is resident, both scoring uses are off, or
-the model was refused as missing or altered. A test that changes scoring
+the model was refused as missing or altered. It returns at once when no
+model is staged and in a build without `local-inference`, whose service
+never loads one. A test that changes scoring
 settings or resource limits afterward restarts the warm-up and must wait
 again before it compares scored output.
 A test can prepare its catalog or cache there before calling `start`. Use the returned
