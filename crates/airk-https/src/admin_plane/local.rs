@@ -217,6 +217,7 @@ impl AdminPlane {
             .admin_row(operation)
             .ok_or(AdminCode::AdminOperationUnknown)?;
         if row.method != "WorkbenchClientInventory"
+            || operations::served(&row.method) != operations::Served::ClientInventory
             || !row.authorization.contains(&Authorization::AdminLocalRead)
         {
             return Err(AdminCode::AdminInternal);

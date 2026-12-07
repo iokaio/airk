@@ -522,6 +522,8 @@ def operations():
                                         ("evidence.native_read_scoped", "NativeReadScoped",
                                          ["pipe", "airkctl", "session"])):
         yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
+    yield row("workbench.client_inventory", "WorkbenchClientInventory", "management", ["admin"],
+              "read", "read", read_m, local_read=True)
     yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
               "read", "read", read_m, local_read=True)
     yield row("search.select_scope", "AdminScopeGrant", "evidence", ["admin"], "mutation", "natural", natural)

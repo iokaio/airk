@@ -61,10 +61,16 @@ pub(super) enum Served {
     /// The implemented `ControlMethod` with the same result; the request body
     /// is that method's JSON.
     Equivalent(&'static str),
+    /// `workbench.client_inventory`: the passive installed-client roster,
+    /// answered by this plane's local handler and never by a `ControlMethod`.
+    ClientInventory,
 }
 
 /// The reviewed mapping of table methods that name no `ControlMethod`.
-pub(super) const MAPPINGS: &[(&str, Served)] = &[("LogsExport", Served::Equivalent("Logs"))];
+pub(super) const MAPPINGS: &[(&str, Served)] = &[
+    ("LogsExport", Served::Equivalent("Logs")),
+    ("WorkbenchClientInventory", Served::ClientInventory),
+];
 
 /// How the row whose table `method` is `method` is served.
 pub(super) fn served(method: &str) -> Served {

@@ -619,6 +619,8 @@ impl AdminPlane {
         let target = match operations::served(&row.method) {
             Served::Direct => row.method.as_str(),
             Served::Equivalent(method) => method,
+            // Only the local route serves the roster; no control body names it.
+            Served::ClientInventory => return Err(AdminCode::AdminMalformedRequest),
         };
         if !operations::names(target, &body) {
             return Err(AdminCode::AdminMalformedRequest);

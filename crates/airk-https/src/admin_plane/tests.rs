@@ -1016,7 +1016,10 @@ fn grants_end_with_their_session_and_never_cross_instances() {
 #[test]
 fn rows_without_a_control_method_follow_the_reviewed_mapping() {
     use operations::{MAPPINGS, Served, served};
-    let expected: [(&str, Served); 1] = [("LogsExport", Served::Equivalent("Logs"))];
+    let expected: [(&str, Served); 2] = [
+        ("LogsExport", Served::Equivalent("Logs")),
+        ("WorkbenchClientInventory", Served::ClientInventory),
+    ];
     assert_eq!(MAPPINGS, expected);
     // A name is a `ControlMethod` variant when decoding it fails for a
     // reason other than an unknown variant.
@@ -1041,6 +1044,10 @@ fn rows_without_a_control_method_follow_the_reviewed_mapping() {
             Served::Equivalent(method) => {
                 assert!(!is_variant(&row.method), "{}", row.operation);
                 assert!(is_variant(method), "{}", row.operation);
+            }
+            Served::ClientInventory => {
+                assert!(!is_variant(&row.method), "{}", row.operation);
+                assert_eq!(row.operation, contract::local::CLIENT_INVENTORY_OPERATION);
             }
         }
     }

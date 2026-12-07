@@ -177,7 +177,7 @@ Admin (46 reads, 40 mutations, 4 destructive calls); counted from
 `agents.settings` and `agents.settings_apply` were added for the agent
 assistance settings (`airk-core/src/agent_assist/CONTRACT.md` A14). The
 earlier figures (85, 79, 49, 26) had not followed later rows. Every admitted method
-names a native ControlMethod or one of the two approved mappings below.
+names a native ControlMethod or one of the approved mappings below.
 Destructive rows remain catalog.apply, catalog.split_apply,
 recovery.plan_execute and storage.purge with their owning confirmation rules.
 The five deliberately non-Admin rows remain indexes.watch_state,
@@ -273,6 +273,7 @@ runtime contract.
   | Row | Table `method` | Served by |
   |---|---|---|
   | `logs.export` | `LogsExport` | `Logs` |
+  | `workbench.client_inventory` | `WorkbenchClientInventory` | the local roster handler (`Served::ClientInventory`); the generic call path refuses it as malformed |
 
 - **Workspace defaults** (`scope.defaults` and `scope.default`) are service-wide
   management. The owner pipe and authenticated local Admin use the same native
