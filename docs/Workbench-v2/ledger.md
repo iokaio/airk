@@ -8534,3 +8534,47 @@ checks.
 **Evidence limits.** No installer was built, so the size estimate of about 187 MiB is still unconfirmed. Thread timings come from one x64 workstation, with affinity masks standing in for smaller machines, and from the Neo. No VNNI laptop was measured. Linux was not built. The installed service was not exercised.
 
 **Disk.** C: had 702.6 GB free at the start and 544.3 GB after the checks; the worktree's Cargo target holds the difference. D: was unchanged. Both stayed above their floors.
+
+## 7 December 2026 · Decision 86 follow-up: no GPU options, scoring memory charge, rebase
+
+**Rebase.** `prep/cpu-only-scoring` was rebased onto `b80c2b3bb`. Four files conflicted: the two scoring module roots, where the base had moved the gte catalog constant into the service runtime, and the decisions and ledger documents. Decision 86 keeps its number, before decision 87. Generated files were regenerated from their owners, not merged. The commits are now `0a3ce8414`, `a6d6958f5`, `5c908fc00` and `042d17c69`, followed by the ones below.
+
+| Commit | Content |
+| --- | --- |
+| `d77486f14` | The `airk-store` collection tests qualify their one use of the plain map, which was an unused import on macOS. |
+| `4bfa5ee1d` | Copilot review finding (high): scoring sessions are charged to the service resource reservation before they open. |
+| `7b47ebaf2` | Decision 86, point 7: every GPU option is removed. Also the FP16 line the Windows installer script still carried, and the CPU-only wording in the README, Marketplace README, Help, explorer help, release notes, announcement and PR description (review finding, medium). |
+| `531e6ebdc` and the format commit after it | The `airkctl` feedback tests gate two imports that only a Windows helper uses. The first lint had hidden this one on macOS. |
+
+**No GPU options (point 7).** The resource configuration lost `allow_gpu`, `gpu_opt_in` and `allow_embedding_gpu`. The `GpuOptIn` and `SetGpuAllowed` types, the `set_gpu_allowed` control method and the `service.allow_gpu` Admin operation are gone, with the Admin and VS Code rows, buttons and reset notice. Embeddings always run on CPU in 1.9. The CUDA embedding code stays behind the internal `gpu-cuda` feature: warnings-denied Clippy with that feature still passes, so it is compiled and has callers. A build with the feature uses a GPU without a setting; 1.9 does not ship it. The supervisor's `GpuPolicyChange` hook was deleted: its only caller passed none.
+
+A resource configuration file from an earlier build is still read. The three removed keys are dropped on reading and the other settings are kept, so an upgrade does not report a configuration error. This is a tolerant read, not a migration, and the next save writes the current shape.
+
+**Scoring memory (point 8).** Scoring reserves 512 MiB for the first session and 256 MiB for the second through the supervisor's optional reservation, which also checks freshly observed free memory, and holds the charge until the sessions close. A test drives the real accounting with injected free memory on a 16 GiB machine: two sessions at 8 GiB free, one session with all four threads at 800 MiB, and `insufficient_host_memory` at 600 MiB. Both private-service scoring tests pass with the reservation in place.
+
+**Windows checks** on the rebased head, same identity, toolchain and inputs as the entry above, with `TEMP` in the checkout's `-source-scratch` sibling. Logs are in `temp/cpu-only/final/`.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed at the final head |
+| Warnings-denied Clippy: default; `airk-cli/gpu-cuda,airk-retrieval/test-support`; `local-inference` with `gte-model-tests` and `test-i4-fixture` | All three passed at `531e6ebdc`; the commit after it only reformats one import |
+| Nextest `ci`, all features, `airk-cli`, `airk-mcp`, `airk-service` | 2,025 run, 19 skipped, all passed. 1,949 passed in the full run. The other 76, all in `combined_reads`, stopped at setup because the runner had set `TEMP` outside the scratch sibling; that is an environment error. Rerun with the right `TEMP`, 98 of that binary's 100 passed. The last two, `explicit_retirement_allows_fresh_subset_index` (a service lock still held) and `post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss` (`window_unknown`, already in known issues), passed when run alone. |
+| Nextest `ci`, `airk-core`, `airkctl`, `airk-retrieval`, `airk-endpoint`, `airk-https`, `airk-frontend` | 1,332 passed, 25 skipped |
+| Admin, shared UI, Help, VS Code | Admin 291 passed, 2 skipped. Shared UI 255 passed, 1 skipped. Help 22 passed. VS Code 1,127 passed, 2 skipped. |
+| Drift: I2, I3, packet and reads types, I3 fixtures, Admin assets, Help mappings | All passed |
+| Decision 50 packaging modules; `test_container_inputs` | 248 passed, 18 skipped; 10 passed |
+| check-repo; `git diff --check b80c2b3bb HEAD` | Passed |
+| `scripts/dev/boundary_check.py`; `scripts/dev/d6_archive_docs.py --check` | Both passed |
+
+The Clippy, Nextest and suite runs used `7b47ebaf2`. The two later commits touch only the imports of one `airkctl` test file; format and the three Clippy runs were repeated after them.
+
+**Mac Neo**, at `7b47ebaf2`, then with the feedback-test fix applied. SSH UID and console UID were both 501. The target was removed after each run; 114.5 GB were free afterwards. Evidence is in `~/airk-builds/cpu-only-20261207/evidence-r2/`.
+
+| Check | Result |
+| --- | --- |
+| Warnings-denied Clippy with `local-inference`, `gte-model-tests`, `test-support` | Passed with `--keep-going` after the second import fix. Before it, the run stopped on the `airkctl` feedback tests. |
+| Scoring tests, `airk-retrieval` and `airk-service` | 21 passed, including the Darwin arm64 INT8 witness and the injected-memory session test |
+| `airkctl` scoring tests; `airk-core` wire tests | 4 passed; 4 passed |
+| `--verify-workbench-scoring-runtime --timing`; `--verify-workbench-scoring-threads` | Both passed |
+
+**Still open.** No installer was built. The worktree's Cargo target on C: is to be deleted after the branch lands.
