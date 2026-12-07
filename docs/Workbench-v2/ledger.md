@@ -6432,3 +6432,39 @@ Two follow-ups need decisions, so none is applied here:
   deadline. The known issue at
   [airkctl configuration inspection polling](known-issues.md#windows-native-validation)
   is the same pattern in a product client.
+
+## 6 December 2026 · Resident-project caps (user decision, `prep/memory-reservation`)
+
+Cause of the Neo refusal. On the 8 GiB Neo, the default Balanced preset gives a
+2 GiB limit. With six processors, one project running a job reserved 160 MiB for
+the service and watcher, 512 MiB for the shared model, 512 MiB for the resident
+and 768 MiB for the job. That sum is exactly the observed 2,046,820,352 bytes.
+The computed resident limit `(2048 − 512 − 160 − 768) / 512` is one, so the
+second project was refused with `project_capacity_busy`. Shared models were
+already charged once per service. GPU sessions were not charged.
+
+Superseded attempts. Commit `7b911f2f6` lowered the per-resident charge to
+256 MiB. Copilot's review found the charge unsupported by the measurement
+(P1), and the docs kept a one-resident sentence (P2). The commit was replaced
+before landing. A two-resident floor that raised the 8 GiB budget to 2,464 MiB
+was implemented and then dropped, uncommitted, when the user chose
+conservative limits.
+
+User decision. 8 GiB machines keep one resident project. The effective resident
+limit is `min(computed, cap)`, with 512 MiB per resident unchanged. Balanced
+and Responsive caps are 1, 2, 4 and 8 for detected memory below 15 GiB, 15 to
+below 30, 30 to below 60, and 60 GiB or more. The thresholds sit below 16, 32
+and 64 GiB because Windows reports installed memory slightly low. Throughput
+doubles the caps (2, 4, 8, 16), so a larger preset really admits more. An
+explicit memory override is uncapped. The coordinator approved these choices.
+On default Balanced with eight processors, residents go from 1, 4, 12, 27 and
+32 to 1, 2, 4, 8 and 8 for 8, 16, 32, 64 and 128 GiB.
+
+Validation on Windows (identity `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, new files owned by it).
+`python scripts/dev-check.py -p airk-kernel` (Clippy, no default features,
+`-D warnings`, incremental on, target `wb-mem-reservation/target`, 16 jobs)
+passed. `cargo nextest run --profile ci -p airk-kernel --no-default-features
+--locked --timings -E 'test(service_resources::)'`, run
+`ee5d0ab5-295b-44e1-8546-3d32b0a2c26e`, ran 18 tests, all passed, 572 skipped.
+The new expectations are worked by hand.

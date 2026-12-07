@@ -1,0 +1,53 @@
+# Service resource admission contract
+
+Owner: `airk-kernel::service_resources` ([source](../service_resources.rs)). The project supervisor calls it from its single admission actor. [Service resources](../../../../docs/service-resources.md) describes the presets, overrides and observations.
+
+## Reservations
+
+Admission compares a sum of reservations with the memory limit. The reservations are estimates, not OS limits.
+
+| Charge | Counted | Size |
+|---|---|---|
+| Service and watcher | once per service | 32 MiB plus 1/64 of detected memory, 128–768 MiB |
+| Shared embedding model | once per service | 512 MiB for one session, plus 200 MiB per further inference thread ever granted |
+| Optional native compute (for example a scorer) | once per reservation, service level | the size the native owner requests; at most 16 reservations |
+| Resident project | once per resident worker | 512 MiB: the worker's baseline and one bounded query materialization |
+| Running job | once per grant | 768 MiB, plus the bounded extra-extractor charge per further extraction thread |
+
+No shared model is charged per project. GPU scoring sessions (Core ML buckets on macOS, CUDA on Windows and Linux) are not charged to a project. Their opens apply their own scoring-local OS-pressure check.
+
+## Resident limit and caps
+
+The computed resident limit is `(limit − model − service − one job) / 512 MiB`, clamped to 1–32. Default and override inference-thread counts are lowered, down to one, until the limit holds the service, one job and one resident.
+
+**User decision, 6 December 2026: resident-project caps.** The user prefers conservative limits to any risk of exhausting a developer's machine. The effective resident limit is `min(computed, cap)`. A cap only lowers the computed limit and never raises it.
+
+| Detected memory | Balanced and Responsive | Throughput |
+|---|---|---|
+| below 15 GiB (8 GiB class, and unknown memory) | 1 | 2 |
+| 15 GiB to below 30 GiB (16 GiB class) | 2 | 4 |
+| 30 GiB to below 60 GiB (32 GiB class) | 4 | 8 |
+| 60 GiB or more (64 GiB class and larger) | 8 | 16 |
+
+The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware reserves memory before the OS reports its total, so Windows reports a 16 GiB machine as about 15.7 GiB. Throughput doubles the caps, so choosing a larger preset really does admit more projects. An explicit memory override (`memory_bytes`) is authoritative and uncapped: its computed limit applies as it is.
+
+## Safety properties
+
+- A resident starts only while it is under the effective resident limit and its 512 MiB fits beside the current reservations and the observed RSS.
+- Pressure stops new residents and new work. Pressure means reservations above the limit, observed RSS at or above the limit, or low available memory where the platform reports it. macOS reports no available memory, so admission there rests on reservations and observed RSS.
+- Background work leaves headroom for up to four residents not yet started, limited to the effective resident limit.
+- Lowering the limit keeps existing charges until completion or confirmed process exit.
+
+## Default Balanced admission (eight processors)
+
+| Memory | Limit | Computed residents | Effective residents |
+|---|---|---|---|
+| 8 GiB | 2,048 MiB | 1 | 1 |
+| 16 GiB | 4,096 MiB | 4 | 2 |
+| 32 GiB | 8,192 MiB | 12 | 4 |
+| 64 GiB | 16,384 MiB | 27 | 8 |
+| 128 GiB | 32,768 MiB | 32 | 8 |
+
+## Tests
+
+`cargo nextest run --profile ci -p airk-kernel --locked --timings -E 'test(service_resources::)'`. `resident_caps_only_lower_the_computed_limit` checks the table, the Windows-reported 16 GiB total, Throughput, Responsive and the uncapped override. `capped_16_gib_refuses_the_third_project_with_resident_capacity` checks the refusal reason. All expected values are worked by hand.

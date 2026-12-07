@@ -27,6 +27,33 @@ fn resident_limit(limit: u64, model_threads: u16, service_bytes: u64) -> usize {
         / RESIDENT_BYTES)
         .clamp(1, 32) as usize
 }
+/// The user's resident-project caps (decided 6 December 2026). Each lowers
+/// the computed resident limit and never raises it. Balanced and Responsive
+/// keep 1, 2, 4 or 8 residents for 8, 16, 32 or 64 GiB-class machines;
+/// Throughput doubles them. Each class starts 1 GiB per 16 GiB below its
+/// nominal size, because firmware reserves memory before the OS reports its
+/// total (Windows reports a 16 GiB machine as slightly less). Unknown memory
+/// is the smallest class. A memory override is authoritative and uncapped.
+fn resident_cap(configuration: &ResourceConfiguration, memory: Option<u64>) -> usize {
+    if configuration.memory_bytes.is_some() {
+        return 32;
+    }
+    let gib = 1u64 << 30;
+    let memory = memory.unwrap_or(0);
+    let base = if memory >= 60 * gib {
+        8
+    } else if memory >= 30 * gib {
+        4
+    } else if memory >= 15 * gib {
+        2
+    } else {
+        1
+    };
+    match configuration.preset {
+        ResourcePreset::Responsive | ResourcePreset::Balanced => base,
+        ResourcePreset::Throughput => base * 2,
+    }
+}
 /// Embedding sessions in the shared inference owner. The default is a share of
 /// the processors that grows with the preset; an override is used as given.
 /// Both are clamped to the processors and to what the memory limit admits
@@ -279,6 +306,7 @@ impl Resources {
             .min(cpus as u16);
         let service_bytes = (32 << 20) + airk_core::service_watch::watcher_memory_bytes(memory);
         let inference_threads = inference_threads(&configuration, cpus, limit, service_bytes);
+        let cap = resident_cap(&configuration, memory);
         Ok(Self {
             configuration,
             cpus,
@@ -288,7 +316,7 @@ impl Resources {
             source_threads,
             inference_threads,
             model_threads: inference_threads,
-            resident_limit: resident_limit(limit, inference_threads, service_bytes),
+            resident_limit: resident_limit(limit, inference_threads, service_bytes).min(cap),
             residents: BTreeMap::new(),
             running: BTreeMap::new(),
             waiting: BTreeMap::new(),
@@ -317,7 +345,8 @@ impl Resources {
         // Sessions already created stay charged: the shared owner releases idle
         // sessions only at its next batch, which this policy cannot observe.
         self.model_threads = self.model_threads.max(proposed.inference_threads);
-        self.resident_limit = resident_limit(self.limit, self.model_threads, self.service_bytes);
+        self.resident_limit = resident_limit(self.limit, self.model_threads, self.service_bytes)
+            .min(resident_cap(&self.configuration, self.memory));
         Ok(())
     }
     fn reserved(&self) -> u64 {
@@ -926,7 +955,7 @@ mod tests {
         Ok(())
     }
     use super::*;
-    fn identity(n: u8) -> WorkerIdentity {
+    pub(super) fn identity(n: u8) -> WorkerIdentity {
         WorkerIdentity {
             service: Incarnation::from_bytes([1; 16]),
             worker: Incarnation::from_bytes([n; 16]),
@@ -1218,7 +1247,7 @@ mod tests {
 
 #[cfg(test)]
 mod warm_phase_tests {
-    use super::*;
+    use super::{tests::identity, *};
     #[test]
     fn measured_extra_reuses_full_peak_without_requiring_resident_bytes_again() -> Result<()> {
         let resources = Resources::new(ResourceConfiguration::default(), 32, Some(128 << 30))?;
@@ -1278,6 +1307,80 @@ mod warm_phase_tests {
                 .reuse_optional_with_extra(&resident, 1, Some(40 << 30))
                 .is_err()
         );
+        Ok(())
+    }
+    /// The user's caps by detected memory, eight processors. Expected values
+    /// are worked by hand: limit = memory / 4 (2-32 GiB) for Balanced and
+    /// memory / 2 (2-64 GiB) for Throughput; service = 32 MiB + memory / 64
+    /// (128-768 MiB); model = 512 MiB + 200 MiB per further thread; computed
+    /// residents = (limit - model - service - 768) / 512, at most 32.
+    #[test]
+    fn resident_caps_only_lower_the_computed_limit() -> Result<()> {
+        let gib = 1u64 << 30;
+        let mib = 1u64 << 20;
+        let limit = |configuration, memory| -> Result<usize> {
+            Ok(Resources::new(configuration, 8, Some(memory))?
+                .snapshot()
+                .resident_limit)
+        };
+        let balanced = ResourceConfiguration::default;
+        // 8 GiB: (2048 - 712 - 160 - 768) / 512 = 0, at least 1; cap 1.
+        assert_eq!(limit(balanced(), 8 * gib)?, 1);
+        // 16 GiB: (4096 - 712 - 288 - 768) / 512 = 4; cap 2.
+        assert_eq!(limit(balanced(), 16 * gib)?, 2);
+        // Windows reports a 16 GiB machine slightly low: still the 16 GiB class.
+        assert_eq!(limit(balanced(), 16 * gib - 300 * mib)?, 2);
+        // 32 GiB: (8192 - 712 - 544 - 768) / 512 = 12; cap 4.
+        assert_eq!(limit(balanced(), 32 * gib)?, 4);
+        // 64 GiB: (16384 - 712 - 800 - 768) / 512 = 27; cap 8.
+        assert_eq!(limit(balanced(), 64 * gib)?, 8);
+        // 128 GiB: (32768 - 712 - 800 - 768) / 512 = 59, at most 32; cap 8.
+        assert_eq!(limit(balanced(), 128 * gib)?, 8);
+        // A cap never raises: 2 GiB detected computes 1 under every preset.
+        let throughput = || ResourceConfiguration {
+            preset: ResourcePreset::Throughput,
+            ..Default::default()
+        };
+        assert_eq!(limit(throughput(), 2 * gib)?, 1);
+        // Throughput doubles the cap. 8 GiB: four threads (1,112 MiB) give
+        // (4096 - 1112 - 160 - 768) / 512 = 4; cap 2.
+        assert_eq!(limit(throughput(), 8 * gib)?, 2);
+        // Responsive keeps the Balanced caps: 64 GiB has an 8 GiB limit and
+        // one thread, (8192 - 512 - 800 - 768) / 512 = 11; cap 8.
+        let responsive = ResourceConfiguration {
+            preset: ResourcePreset::Responsive,
+            ..Default::default()
+        };
+        assert_eq!(limit(responsive, 64 * gib)?, 8);
+        // A memory override is authoritative and uncapped: an 8 GiB budget
+        // on 16 GiB gives (8192 - 712 - 288 - 768) / 512 = 12.
+        let overridden = ResourceConfiguration {
+            memory_bytes: Some(8 * gib),
+            ..Default::default()
+        };
+        assert_eq!(limit(overridden, 16 * gib)?, 12);
+        Ok(())
+    }
+    /// 16 GiB, Balanced: the third project waits for the cap, not for memory,
+    /// and a running job does not change that.
+    #[test]
+    fn capped_16_gib_refuses_the_third_project_with_resident_capacity() -> Result<()> {
+        let mut policy = Resources::new(ResourceConfiguration::default(), 8, Some(16 << 30))?;
+        let now = Instant::now();
+        policy.resident_started(identity(2))?;
+        policy.pending(
+            identity(2).project,
+            identity(2).project,
+            JobKind::Index,
+            now,
+        )?;
+        assert!(policy.next(now)?.is_some());
+        policy.resident_started(identity(3))?;
+        assert_eq!(
+            policy.resident_wait_reason(),
+            Some(WaitReason::ResidentCapacity)
+        );
+        assert!(policy.resident_started(identity(4)).is_err());
         Ok(())
     }
 }
