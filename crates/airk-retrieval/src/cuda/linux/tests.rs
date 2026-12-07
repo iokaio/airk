@@ -160,7 +160,7 @@ fn absent_cuda_prerequisite_is_typed_missing_not_untrusted() {
     assert!(error.is::<PrerequisiteMissing>(), "{error:#}");
 }
 #[test]
-fn wsl_graphics_libraries_with_origin_runpath_are_refused_as_untrusted() -> Result<()> {
+fn wsl_graphics_libraries_with_origin_runpath_are_refused() -> Result<()> {
     // WSL ships libd3d12.so with RUNPATH $ORIGIN. The loader never admits a host
     // image that can redirect its own search path; on other hosts it is absent.
     let path = std::path::Path::new("/usr/lib/wsl/lib/libd3d12.so");
@@ -171,6 +171,11 @@ fn wsl_graphics_libraries_with_origin_runpath_are_refused_as_untrusted() -> Resu
     let Err(error) = Held::host(path, "libd3d12.so", deadline) else {
         anyhow::bail!("an $ORIGIN host library was admitted");
     };
-    assert!(error.is::<UntrustedLibraryLocation>(), "{error:#}");
+    // The ELF owner refuses the unsealed $ORIGIN search path before the
+    // host-specific UntrustedLibraryLocation check can run.
+    assert!(
+        format!("{error:#}").contains("search path"),
+        "{error:#}"
+    );
     Ok(())
 }
