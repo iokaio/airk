@@ -384,7 +384,16 @@ An endpoint also closes when its verified recording generation disconnects.
 A copied locator fails at transport after either closure. Such attempts return
 no data and create no trail row.
 
-Claude receives the explicit server in its strict MCP configuration. Codex
+Claude runs with `--safe-mode`, which keeps only in-process `sdk` MCP
+servers and drops every stdio server. Claude therefore receives the turn
+server as an `sdk` entry in its strict MCP configuration. The host answers
+its `mcp_message` control requests on the same stdio pipe to the exact
+child, in arrival order, through the same turn recording relay. The control
+frame arrives parsed, so the argument digest covers the re-serialized
+parameters rather than Claude's original bytes. The host
+refuses the turn when Claude's init frame does not report that server
+connected. Claude's coordinator `airk-child` server is still a stdio server
+and is dropped the same way; see the Workbench ledger follow-up. Codex
 gets a per-process replacement of the MCP server table. Copilot gets an ACP
 stdio descriptor and explicit AIRK tool names in its launch allowlist. Grok
 and Antigravity use the same ACP stdio descriptor when their route can start.

@@ -625,7 +625,7 @@ fn attach_evidence(
     args: &mut Vec<String>,
     config: super::evidence_mcp::Configuration,
 ) -> anyhow::Result<Option<Value>> {
-    use super::evidence_mcp::{Configuration, SERVER};
+    use super::evidence_mcp::SERVER;
     if launch.codex {
         let option = args
             .iter_mut()
@@ -645,25 +645,33 @@ fn attach_evidence(
         }
         return Ok(Some(config.acp()));
     } else {
-        if let Some(flag) = args.iter().position(|arg| arg == "--mcp-config") {
-            let mut servers: Value = serde_json::from_str(&args[flag + 1])?;
-            servers["mcpServers"][SERVER] = config.claude();
-            args[flag + 1] = servers.to_string();
-        } else {
-            args.extend([
-                "--mcp-config".into(),
-                json!({"mcpServers":{SERVER:config.claude()}}).to_string(),
-            ]);
-        }
-        let tools = Configuration::claude_tools();
-        if let Some(flag) = args.iter().position(|arg| arg == "--allowedTools") {
-            args[flag + 1].push(',');
-            args[flag + 1].push_str(&tools);
-        } else {
-            args.extend(["--allowedTools".into(), tools]);
-        }
+        attach_claude_evidence(args, config.claude())?;
     }
     Ok(None)
+}
+
+/// Claude runs with `--safe-mode`, which keeps only in-process `sdk` MCP
+/// servers. The host serves the turn connection over the control channel.
+fn attach_claude_evidence(args: &mut Vec<String>, server: Value) -> anyhow::Result<()> {
+    use super::evidence_mcp::{Configuration, SERVER};
+    if let Some(flag) = args.iter().position(|arg| arg == "--mcp-config") {
+        let mut servers: Value = serde_json::from_str(&args[flag + 1])?;
+        servers["mcpServers"][SERVER] = server;
+        args[flag + 1] = servers.to_string();
+    } else {
+        args.extend([
+            "--mcp-config".into(),
+            json!({"mcpServers":{SERVER:server}}).to_string(),
+        ]);
+    }
+    let tools = Configuration::claude_tools();
+    if let Some(flag) = args.iter().position(|arg| arg == "--allowedTools") {
+        args[flag + 1].push(',');
+        args[flag + 1].push_str(&tools);
+    } else {
+        args.extend(["--allowedTools".into(), tools]);
+    }
+    Ok(())
 }
 
 pub(super) enum Event {
@@ -687,6 +695,7 @@ pub(super) struct Link {
     import_wait: std::sync::Arc<AtomicBool>,
     diagnostics_closed: std::sync::Arc<AtomicBool>,
     evidence_endpoint: Option<super::evidence_mcp::Endpoint>,
+    sdk_evidence: Option<super::evidence_mcp::SdkServer>,
     acp_evidence: Option<Value>,
     diagnostic: std::sync::Arc<Mutex<Option<agent_feedback::Diagnostic>>>,
 }
@@ -734,14 +743,22 @@ impl Link {
             None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
         };
         let mut acp_evidence = None;
-        let evidence_endpoint = if let Some(relay) = evidence {
-            let endpoint = super::evidence_mcp::bind(job.clone(), relay)?;
-            let config =
-                super::evidence_mcp::Configuration::for_endpoint(endpoint.locator().to_owned())?;
-            acp_evidence = attach_evidence(launch, &mut args, config)?;
-            Some(endpoint)
-        } else {
-            None
+        let mut sdk_evidence = None;
+        let evidence_endpoint = match evidence {
+            Some(relay) if !launch.codex && launch.acp.is_none() => {
+                attach_claude_evidence(&mut args, super::evidence_mcp::SdkServer::descriptor())?;
+                sdk_evidence = Some(super::evidence_mcp::SdkServer::start(relay)?);
+                None
+            }
+            Some(relay) => {
+                let endpoint = super::evidence_mcp::bind(job.clone(), relay)?;
+                let config = super::evidence_mcp::Configuration::for_endpoint(
+                    endpoint.locator().to_owned(),
+                )?;
+                acp_evidence = attach_evidence(launch, &mut args, config)?;
+                Some(endpoint)
+            }
+            None => None,
         };
         let mut child = if let Some(outer) = outer {
             job.spawn_guarded_nested_command(
@@ -827,6 +844,7 @@ impl Link {
             import_wait,
             diagnostics_closed,
             evidence_endpoint,
+            sdk_evidence,
             acp_evidence,
             diagnostic,
         })
@@ -886,6 +904,27 @@ impl Link {
         if let Some(endpoint) = &self.evidence_endpoint {
             endpoint.revoke();
         }
+        if let Some(server) = &self.sdk_evidence {
+            server.revoke();
+        }
+    }
+
+    /// Queues a Claude in-process MCP message for the turn connection.
+    pub fn serve_evidence(&self, frame: &Value) -> bool {
+        self.sdk_evidence
+            .as_ref()
+            .is_some_and(|server| server.accept(frame))
+    }
+
+    pub fn take_evidence_replies(&self) -> Vec<Value> {
+        self.sdk_evidence
+            .as_ref()
+            .map(super::evidence_mcp::SdkServer::take_replies)
+            .unwrap_or_default()
+    }
+
+    pub fn serves_sdk_evidence(&self) -> bool {
+        self.sdk_evidence.is_some()
     }
 
     pub fn drain(&mut self) -> bool {
@@ -1167,6 +1206,57 @@ mod tests {
     fn flag_value<'a>(args: &'a [String], flag: &str) -> &'a str {
         let index = args.iter().position(|arg| arg == flag).unwrap();
         &args[index + 1]
+    }
+
+    /// Claude Code 2.1.330 safe mode drops every MCP server whose type is
+    /// not `sdk`. The 1.8.220 gate turns had no AIRK tools for that reason.
+    #[test]
+    fn claude_turn_connection_survives_safe_mode_in_every_edit_mode() -> anyhow::Result<()> {
+        for mode in [
+            EditMode::FullAccess,
+            EditMode::Automatic,
+            EditMode::AskBeforeEditing,
+            EditMode::ReadOnly,
+        ] {
+            let mut args = base_launch(None).arguments(mode, &History::Fresh);
+            assert!(args.iter().any(|arg| arg == "--safe-mode"), "{mode:?}");
+            attach_claude_evidence(
+                &mut args,
+                super::super::evidence_mcp::SdkServer::descriptor(),
+            )?;
+            let config: Value = serde_json::from_str(flag_value(&args, "--mcp-config"))?;
+            assert_eq!(
+                config,
+                json!({"mcpServers":{"airk-workbench":{"type":"sdk","name":"airk-workbench"}}}),
+                "{mode:?}"
+            );
+            assert_eq!(
+                flag_value(&args, "--allowedTools"),
+                "mcp__airk-workbench__find_code,mcp__airk-workbench__related_code,\
+                 mcp__airk-workbench__airk_help,mcp__airk-workbench__trail_query,\
+                 mcp__airk-workbench__read_work,mcp__airk-workbench__read_document",
+                "{mode:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn claude_init_must_report_the_connected_turn_server() {
+        use super::super::evidence_mcp::claude_init_connected;
+        let init = |servers: Value| json!({"type":"system","subtype":"init","mcp_servers":servers});
+        assert!(claude_init_connected(&init(
+            json!([{"name":"airk-workbench","status":"connected"}])
+        )));
+        for servers in [
+            json!([]),
+            json!([{"name":"airk-workbench","status":"failed"}]),
+            json!([{"name":"airk-workbench","status":"pending"}]),
+            json!([{"name":"other","status":"connected"}]),
+            Value::Null,
+        ] {
+            assert!(!claude_init_connected(&init(servers.clone())), "{servers}");
+        }
     }
 
     #[test]

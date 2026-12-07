@@ -127,6 +127,124 @@ pub(super) fn bind(job: Arc<ChildJob>, relay: EvidenceRelay) -> anyhow::Result<E
     Ok(Endpoint { native, relay })
 }
 
+/// Claude Code's safe mode drops every configured MCP server except the
+/// in-process `sdk` kind, so the turn connection travels over the vendor's
+/// own control channel. The host already owns that pipe to the exact child.
+pub(super) struct SdkServer {
+    relay: EvidenceRelay,
+    requests: std::sync::mpsc::Sender<(String, Vec<u8>)>,
+    replies: std::sync::mpsc::Receiver<Value>,
+}
+
+impl SdkServer {
+    pub fn descriptor() -> Value {
+        json!({"type":"sdk","name":SERVER})
+    }
+
+    /// One worker answers messages in arrival order, as the stdio server does.
+    pub fn start(relay: EvidenceRelay) -> anyhow::Result<Self> {
+        let relay = relay.leaf();
+        let (requests, queue) = std::sync::mpsc::channel::<(String, Vec<u8>)>();
+        let (answer, replies) = std::sync::mpsc::channel();
+        let worker = relay.clone();
+        std::thread::Builder::new()
+            .name("workbench-evidence-sdk".into())
+            .spawn(move || {
+                let runtime = pipe::runtime().ok();
+                for (id, message) in queue {
+                    let reply = sdk_reply(&id, &message, |request| {
+                        let runtime = runtime
+                            .as_ref()
+                            .ok_or_else(|| anyhow::anyhow!("evidence runtime unavailable"))?;
+                        if worker.generation_is_closed() {
+                            return Ok(None);
+                        }
+                        Ok(runtime
+                            .block_on(async {
+                                match request {
+                                    ToolRequest::List => worker.tools().await,
+                                    ToolRequest::Call(input) => worker.call(input).await,
+                                }
+                            })
+                            .ok())
+                    });
+                    if answer.send(reply).is_err() {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self {
+            relay,
+            requests,
+            replies,
+        })
+    }
+
+    /// Returns true when the frame belongs to this server and was queued.
+    pub fn accept(&self, frame: &Value) -> bool {
+        let request = &frame["request"];
+        if frame["type"] != "control_request"
+            || request["subtype"] != "mcp_message"
+            || request["server_name"] != SERVER
+        {
+            return false;
+        }
+        let Some(id) = frame["request_id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+        else {
+            return true;
+        };
+        let Ok(message) = serde_json::to_vec(&request["message"]) else {
+            return true;
+        };
+        let _ = self.requests.send((id.to_owned(), message));
+        true
+    }
+
+    pub fn take_replies(&self) -> Vec<Value> {
+        self.replies.try_iter().collect()
+    }
+
+    pub fn revoke(&self) {
+        self.relay.revoke();
+    }
+}
+
+fn sdk_reply(
+    request_id: &str,
+    message: &[u8],
+    relay: impl Fn(ToolRequest) -> anyhow::Result<Option<Value>>,
+) -> Value {
+    let mcp = if message.len() > FRAME_LIMIT {
+        json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid MCP request"}})
+    } else {
+        match response(message, &relay) {
+            Ok(Some(reply)) => reply,
+            // Claude answers every control request; a notification gets an empty result.
+            Ok(None) => json!({"jsonrpc":"2.0","result":{}}),
+            Err(_) => {
+                let id = serde_json::from_slice::<Value>(message)
+                    .ok()
+                    .map_or(Value::Null, |message| message["id"].clone());
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":UNAVAILABLE}})
+            }
+        }
+    };
+    json!({"type":"control_response","response":{"subtype":"success",
+        "request_id":request_id,"response":{"mcp_response":mcp}}})
+}
+
+/// The Claude init frame must report the turn server as connected.
+pub(super) fn claude_init_connected(frame: &Value) -> bool {
+    frame["mcp_servers"].as_array().is_some_and(|servers| {
+        servers
+            .iter()
+            .filter(|server| server["name"] == SERVER)
+            .any(|server| server["status"] == "connected")
+    })
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum ToolRequest {

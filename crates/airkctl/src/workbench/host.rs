@@ -1832,6 +1832,17 @@ impl Turn {
                     Err(code) => self.refuse_startup(code, now, outcomes),
                 }
             }
+            let evidence_replies = self
+                .link
+                .as_ref()
+                .map(Link::take_evidence_replies)
+                .unwrap_or_default();
+            for frame in evidence_replies {
+                if self.drain_deadline.is_some() {
+                    break;
+                }
+                self.send_vendor(frame, now, outcomes);
+            }
             let events = self
                 .link
                 .as_ref()
@@ -1991,6 +2002,13 @@ impl Turn {
             }
         }
 
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|link| link.serve_evidence(&frame))
+        {
+            return;
+        }
         if self.help.is_some() && self.handle_help(&frame, now, outcomes) {
             return;
         }
@@ -2036,6 +2054,11 @@ impl Turn {
             Some("system") if frame["subtype"] == "init" && self.fenced => {
                 if frame["permissionMode"].as_str() != Some(expected_mode) {
                     self.lost(now, outcomes);
+                } else if self.link.as_ref().is_some_and(Link::serves_sdk_evidence)
+                    && !evidence_mcp::claude_init_connected(&frame)
+                {
+                    // Decision 78: a turn never runs without its AIRK connection.
+                    self.refuse_startup(evidence_mcp::UNAVAILABLE, now, outcomes);
                 }
             }
             Some("user")

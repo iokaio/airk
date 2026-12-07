@@ -1896,4 +1896,117 @@ mod tests {
         assert!(parent.wait()?.success());
         Ok(())
     }
+
+    /// 1.8.220 gate: Claude Code runs Workbench turns with `--safe-mode`,
+    /// which keeps only in-process `sdk` MCP servers. Claude then reaches
+    /// AIRK only through `mcp_message` control requests on its own stdout.
+    /// Every message must reach the turn's recording relay and come back as
+    /// the matching control response.
+    #[test]
+    fn claude_safe_mode_tool_calls_reach_the_turn_recording_relay() -> anyhow::Result<()> {
+        use super::super::evidence_mcp::SdkServer;
+        use serde_json::{Value, json};
+        let (sender, mut inbox) = mpsc::channel(4);
+        let event = Incarnation::from_bytes([23; 16]);
+        let relay = EvidenceRelay {
+            sender,
+            binding: wire::HostActivityBinding {
+                conversation_id: event.try_into()?,
+                click_id: event.try_into()?,
+                session_id: event.try_into()?,
+                process_owner_id: event,
+            },
+            life: EvidenceLife {
+                turn: Arc::new(AtomicBool::new(true)),
+                leaf: None,
+            },
+        };
+        let catalog = json!({"tools":[{"name":"find_code"},{"name":"read_document"}]});
+        let found = json!({"isError":false,"structuredContent":{"fixture":"find result"}});
+        let call = r#"{"name":"find_code","arguments":{"query":"export_payout"}}"#;
+        let service = {
+            let (catalog, found) = (catalog.clone(), found.clone());
+            std::thread::spawn(move || -> anyhow::Result<Vec<Option<String>>> {
+                let mut seen = Vec::new();
+                // initialize and tools/list each check the grant; the call reads.
+                for _ in 0..3 {
+                    let Some(Command::Evidence(_, life, request, reply)) = inbox.blocking_recv()
+                    else {
+                        anyhow::bail!("expected a turn evidence request");
+                    };
+                    assert!(!life.revoked());
+                    let (params, result) = match request {
+                        EvidenceRequest::List => (None, catalog.clone()),
+                        EvidenceRequest::Call {
+                            input: TurnEvidenceInput::Parameters { json },
+                            ..
+                        } => (json, found.clone()),
+                        _ => anyhow::bail!("unexpected evidence request"),
+                    };
+                    seen.push(params);
+                    assert!(reply.send(Ok(result)).is_ok());
+                }
+                Ok(seen)
+            })
+        };
+        let server = SdkServer::start(relay)?;
+        let frames = [
+            json!({"type":"control_request","request_id":"r1","request":{"subtype":"mcp_message",
+                "server_name":"airk-workbench","message":{"jsonrpc":"2.0","id":0,"method":"initialize",
+                "params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.330"}}}}}),
+            json!({"type":"control_request","request_id":"r2","request":{"subtype":"mcp_message",
+                "server_name":"airk-workbench","message":{"jsonrpc":"2.0","method":"notifications/initialized"}}}),
+            json!({"type":"control_request","request_id":"r3","request":{"subtype":"mcp_message",
+                "server_name":"airk-workbench","message":{"jsonrpc":"2.0","id":1,"method":"tools/list"}}}),
+            json!({"type":"control_request","request_id":"r4","request":{"subtype":"mcp_message",
+                "server_name":"airk-workbench","message":{"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":serde_json::from_str::<Value>(call)?}}}),
+        ];
+        for frame in &frames {
+            assert!(server.accept(frame));
+        }
+        // Other control traffic stays with the host's own handlers.
+        assert!(
+            !server.accept(&json!({"type":"control_request","request_id":"p",
+            "request":{"subtype":"can_use_tool","tool_name":"Read"}}))
+        );
+        assert!(
+            !server.accept(&json!({"type":"control_request","request_id":"h",
+            "request":{"subtype":"mcp_message","server_name":"airk-help","message":{}}}))
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut replies = Vec::new();
+        while replies.len() < frames.len() && std::time::Instant::now() < deadline {
+            replies.extend(server.take_replies());
+            std::thread::yield_now();
+        }
+        let seen = service.join().expect("fixture service")?;
+        let response = |id: &str, mcp: Value| {
+            json!({"type":"control_response","response":{"subtype":"success",
+                "request_id":id,"response":{"mcp_response":mcp}}})
+        };
+        assert_eq!(
+            replies,
+            [
+                response(
+                    "r1",
+                    json!({"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18",
+                        "capabilities":{"tools":{}},"serverInfo":{"name":"airk-workbench","version":"1"}}})
+                ),
+                response("r2", json!({"jsonrpc":"2.0","result":{}})),
+                response("r3", json!({"jsonrpc":"2.0","id":1,"result":catalog})),
+                response("r4", json!({"jsonrpc":"2.0","id":2,"result":found})),
+            ]
+        );
+        // The service received the agent's tool parameters for recording. The
+        // control frame arrives parsed, so the value, not the bytes, is kept.
+        let [None, None, Some(params)] = seen.as_slice() else {
+            anyhow::bail!("expected two grant checks and one call: {seen:?}");
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(params)?,
+            serde_json::from_str::<Value>(call)?
+        );
+        Ok(())
+    }
 }
