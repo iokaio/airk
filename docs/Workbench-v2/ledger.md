@@ -7173,3 +7173,36 @@ Installed service (`install.sh --silent --no-login-startup --no-cli-alias` into 
 - Clippy with `-D warnings` still reports `cuda/provenance.rs` `EMPTY` (Windows shared code, not changed here).
 
 **Unqualified:** GPUs other than compute 8.6 (PTX JIT path), native non-WSL Linux, distributions other than Ubuntu 24.04, the `workbench.scoring.gpu` off path at service level (no CLI switch), and the paid or agent journeys.
+
+## 7 December 2026 · Local installer staging fixture records the compiled-installer audit
+
+The lander found three `scripts.tests.test_runtime_staging` cases failing with
+WinError 2 on `5f92d9969`:
+`test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation` and
+both signed variants of
+`test_existing_tested_pair_uses_canonical_validator_and_no_cargo_or_npm`.
+`ac6fb2524` (5 December, "Verify build health in standalone service installs")
+made the local driver pass `expected=` to `verify_compiled_model`. The retained
+1.8.35 fixture had returned early because it needs no model payload. Now the
+health files give it masks, so it resolves the fixture's `ISCC.exe` with
+`strict=True` to find `innounp.exe` and extract a fixture installer that is not
+an Inno archive. The fixture already replaced compilation and compiler identity.
+It now replaces this audit the same way and records what the driver asks it to
+prove: the receipt's installer path and SHA-256, the `--iscc` path, version
+1.8.35, and an expected map equal to the receipt's file digests plus
+`payload-inventory.json` that includes the service, CLI and inventory health
+files. The real validator stays covered by `test_standalone_windows`, and the
+product is unchanged. `ac6fb2524` validated with a chosen module list that left
+out `test_runtime_staging`, and the full suite never ran it. Decision 50 now
+names the packaging modules every packaging-touching batch runs.
+Validation on Windows (`TYAI	dotn`), branch `fix/runtime-staging-iscc-fixture`
+from `5f92d9969`: `scripts.tests.test_runtime_staging` passed (7 tests). The
+packaging suite named in decision 50 ran 241 tests in 115 s, with 14 skipped. The
+one error was the import of `test_windows_cuda_package`, which exists only on
+the CUDA candidate, and no test failed. A separate
+`unittest discover -s scripts/tests` run (1813 tests) showed 17 base failures
+outside packaging. Eleven results in `test_onnx_storage_paths`,
+`test_qwen_asset_acquisition_paths` and `test_qwen_export_paths` load deleted
+Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
+module name clash under discovery. `test_installer_cli_alias` needs
+`AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.

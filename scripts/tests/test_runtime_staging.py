@@ -163,6 +163,17 @@ class LocalStagingTests(unittest.TestCase):
                 self.assertEqual(metadata["airk_sha256"], hashlib.sha256((staging / "airksvc.exe").read_bytes()).hexdigest())
                 return base["embedded_model_smoke"]
             compiler = SimpleNamespace(compiler_identity=lambda path: {"sha256": "c" * 64})
+            # Like the compiler, the compiled-installer audit is the Inno
+            # extractor's job and is exercised in test_standalone_windows. Here
+            # record what the driver asks it to prove about the fixture output.
+            windows = load("package-standalone-windows")
+            audits = []
+            def verify_compiled_model(installer, iscc, version, *, expected=None):
+                calls.append(("compiled-model",))
+                audits.append({"installer": installer, "iscc": iscc, "version": version,
+                               "installer_sha256": hashlib.sha256(installer.read_bytes()).hexdigest(),
+                               "expected": dict(expected)})
+            stack.enter_context(mock.patch.object(windows, "verify_compiled_model", verify_compiled_model))
             # The retained 1.8.35 pair uses the historical installer layout.
             # Keep the production version gate and compiled-model check in the driver.
             model = load("package-workbench-model")
@@ -172,7 +183,7 @@ class LocalStagingTests(unittest.TestCase):
                 "build-service-runtime": runtime,
                 "split_receipts": runtime.split_receipts(),
                 "package-native": package,
-                "package-standalone-windows": load("package-standalone-windows"),
+                "package-standalone-windows": windows,
                 "inno_setup": compiler,
             }
             for owner, key, value in [
@@ -216,6 +227,13 @@ class LocalStagingTests(unittest.TestCase):
                     actual = hashlib.sha256((layout / name).read_bytes()).hexdigest()
                     self.assertEqual(actual, receipt["runtime_build"]["runtime"][key])
                     self.assertEqual(actual, receipt["files"][name]["sha256"])
+                audit, = audits
+                self.assertEqual((audit["iscc"], audit["version"]), (root / "ISCC.exe", "1.8.35"))
+                self.assertEqual((str(audit["installer"]), audit["installer_sha256"]),
+                                 (receipt["installer"], receipt["installer_sha256"]))
+                self.assertEqual(audit["expected"], {name: row["sha256"] for name, row in receipt["files"].items()}
+                                 | {"payload-inventory.json": receipt["payload_inventory_sha256"]})
+                self.assertTrue({"payload-inventory.json", "service/airksvc.exe", "bin/airk.exe"} <= audit["expected"].keys())
             return result, receipt, calls
 
     def test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation(self):
