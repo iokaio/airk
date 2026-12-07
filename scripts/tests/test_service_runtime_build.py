@@ -458,7 +458,9 @@ int main(int argc, char **argv) {
                 self.assertEqual(arguments[1], "--version")
                 return f"{Path(arguments[0]).stem} 9.8.7\n"
 
+            # The non-CUDA path reads the static ORT owner beside ORT_LIB_LOCATION.
             with (mock.patch.object(builder, "ROOT", root),
+                  mock.patch.dict(builder.os.environ, {"ORT_LIB_LOCATION": str(root / "aggregate")}),
                   mock.patch.object(builder, "load_script"),
                   mock.patch.object(builder, "stage_inference_runtime"),
                   mock.patch.object(builder, "verify_embedded_models"),
