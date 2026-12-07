@@ -38,6 +38,15 @@ the existing setup budget and, when it runs out, reported with
 `retryable: true`. A `ScopeReadRefused` and any untyped text stay final.
 Test: `typed_in_process_setup_transients_are_retryable`.
 
+Gap closed 6 December 2026 (1.8.220 gate, G3 rerun): the window selection
+connect made one attempt and returned the first transient to the caller.
+An installed `airk search` failed with `scoped_connection_unavailable`
+right after the munarium worker stopped while idle
+(`scoped_connect_previous_workers_draining`). The selection connect now
+uses the same `retry_setup` budget as the brokered path. Each attempt takes
+a fresh in-process grant and submits no query. Test:
+`selection_setup_retries_a_draining_worker_with_a_fresh_grant`.
+
 Change-log entry 68 part 5: `ConnectionSetupPending::RestartBackoff` is the
 exception. The supervisor holds a restart backoff only after the project's
 last start failed, and the read that met that failure is refused with

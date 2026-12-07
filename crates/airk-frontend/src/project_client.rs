@@ -354,6 +354,25 @@ impl Connection {
         ticket: RequestTicket,
         session: &SelectionSession,
     ) -> Result<Self> {
+        // The same bounded pre-query retry as the brokered path. A worker that
+        // stopped while idle reports `previous_workers_draining` until it exits;
+        // each attempt takes a fresh in-process grant and submits no query.
+        retry_setup(
+            || Self::connect_selection_once(root, project, client, owner, ticket, session),
+            Duration::from_secs(30),
+            8,
+            Duration::from_millis(100),
+        )
+        .await
+    }
+    async fn connect_selection_once(
+        root: &Path,
+        project: ProjectBinding,
+        client: airk_core::usage::ClientFamily,
+        owner: &StatusOwner,
+        ticket: RequestTicket,
+        session: &SelectionSession,
+    ) -> Result<Self> {
         let _admitted = owner
             .after_evidence_wait(ticket)
             .and_then(|fresh| owner.admit_ticket(&fresh))?;
@@ -1695,6 +1714,59 @@ mod selection_session_tests {
     use super::*;
     use airk_mcp::remote::RemoteTools as _;
     use serde_json::json;
+
+    /// 1.8.220 G3 rerun: a search met `previous_workers_draining` right after
+    /// the project worker stopped while idle and failed at once. The selection
+    /// path must take a fresh grant again, as the brokered path does.
+    #[tokio::test]
+    async fn selection_setup_retries_a_draining_worker_with_a_fresh_grant() -> Result<()> {
+        use airk_supervisor::project_supervisor::ConnectionSetupPending;
+        let root = tempfile::tempdir()?;
+        let selection = serde_json::from_value(json!({
+            "namespace": "0a".repeat(16), "expected_catalog_revision": 12,
+            "index_ids": ["idx_01010101010101010101010101010101"],
+            "project_ids": [],
+        }))?;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let codes = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let logged = codes.clone();
+        let backend = selection_tools(
+            root.path().into(),
+            "44".repeat(32).parse()?,
+            SelectionSession {
+                log_setup_failure: Arc::new(move |code| logged.lock().unwrap().push(code.into())),
+                window_selection: selection,
+                scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+                index_id: "idx_01010101010101010101010101010101".parse()?,
+                connect: Arc::new(move || {
+                    let attempt = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Box::pin(async move {
+                        if attempt == 0 {
+                            Err(anyhow::Error::new(ConnectionSetupPending::Draining))
+                        } else {
+                            anyhow::bail!("fixture final refusal")
+                        }
+                    })
+                }),
+            },
+        )?;
+        let body = backend
+            .call(
+                "airk_search".into(),
+                json!({"query":"pin"}).as_object().unwrap().clone(),
+            )
+            .await?;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // Only the final, non-transient refusal reaches the caller.
+        assert_eq!(&*codes.lock().unwrap(), &["scoped_connect_other_os_none"]);
+        assert_eq!(
+            body["structuredContent"]["error"]["code"],
+            "scoped_connection_unavailable"
+        );
+        assert_eq!(body["structuredContent"]["error"]["retryable"], false);
+        Ok(())
+    }
 
     async fn selection_unified_setup_case(tool: &str) -> Result<()> {
         let root = tempfile::tempdir()?;
