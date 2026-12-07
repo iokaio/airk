@@ -142,6 +142,8 @@ export interface SearchState {
     readonly searchLimitNote?: string;
     /** Why local scoring was withheld from a stored-default read whose results are still shown. */
     readonly scoringWithheld?: string;
+    /** The ordinary results came from a catalog revision or stored default other than the one resolved for the request. */
+    readonly resultStale?: boolean;
     readonly generation: number;
     readonly query: string;
     readonly busy: boolean;

@@ -260,6 +260,18 @@ test('a combined Open read binds scoring only when every member carries exactly 
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, { content: [{ type: 'text', text: '{}' }] }]]), mixed), withheld('selection_differs'), 'C body has no scope observation');
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(A, [S1])]]), mixed), withheld('selection_differs'), 'C body observes another index');
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])]], [A, B, C]), mixed), withheld('selection_differs'), 'a selected member is missing');
+    // A member with no ranking row (only A is ranked) must still observe the reply's exact agent stamp.
+    const stamped = (index: string, grants: string[], selection: object | undefined) => ({ structuredContent: { scope_observation: { ...(selection ? { selection } : {}),
+        members: [{ index_id: index, source_root_ids: [root], memberships: grants.map(project_id => ({ project_id })) }] }, results: [] } });
+    for (const [label, selection] of [
+        ['another owner', { ...stamp, owner: 'window' }],
+        ['another scope identity', { ...stamp, scope_identity: 'f'.repeat(64) }],
+        ['another catalog revision', { ...stamp, catalog_revision: 2 }],
+        ['no stamp', undefined],
+    ] as const) {
+        assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, stamped(B, [], selection)], [C, body(C, [S1])]]), mixed),
+            withheld('selection_differs'), 'unranked member B with ' + label);
+    }
     // Top-level selection differences.
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])]]), mixed), withheld('selection_differs'), 'subset');
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])], ['idx_' + 'e'.repeat(32), body('idx_' + 'e'.repeat(32), [S1])]]), mixed), withheld('selection_differs'), 'superset');

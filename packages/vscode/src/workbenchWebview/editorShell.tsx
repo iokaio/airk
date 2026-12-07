@@ -190,7 +190,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
             setRole(guide?.role ?? '');if(guide)setTerm(guide.query);}}><option value="">Choose a role</option>
             {ROLE_GUIDES.map(g=><option value={g.role}>{g.role}</option>)}</select></label>
         </details>
-        {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.partial?'Partial coverage':'Complete coverage'} · {searchCounts(state.results.length, new Set(state.results.map(row=>row.origin.source_root_id)).size)} for “{state.query}”</p>}
+        {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.resultStale?'Out of date · ':''}{state.partial?'Partial coverage':'Complete coverage'} · {searchCounts(state.results.length, new Set(state.results.map(row=>row.origin.source_root_id)).size)} for “{state.query}”</p>}
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
         {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
         {state.coverage.length>0 && <details><summary>Coverage by index</summary><ul>{state.coverage.map(row=><li key={row.indexId}>{row.name} · {row.coverage}{row.reasons.length?' · '+row.reasons.join(', '):''}</li>)}</ul>

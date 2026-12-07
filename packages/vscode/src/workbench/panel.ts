@@ -189,7 +189,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation;
 
         this.cancelPreview();
-        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineNotes: undefined, searchLimitNote: undefined, scoringWithheld: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
+        this.state = { ...withQuery(this.state, query, true), generation, results: [], coverage: [], partial: false, initialized: false, scoring: undefined, codeScoring: undefined, scoredCodeIds: undefined, searchRead: undefined, titleReads: undefined, outlineNotes: undefined, searchLimitNote: undefined, scoringWithheld: undefined, resultStale: undefined, sourceOpen: undefined, composer: { ...this.state.composer, revision: this.state.composer.revision + 1, preview: undefined, previewError: undefined } }; this.send();
         let transport: AirkctlToolSession | undefined;
         try {
             const owner = this.deps.host.windowScope;
@@ -218,8 +218,8 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const payload = toolBody(observed.observation.response);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = materializeNativeMetadata(payload);
-            const { scoring, scoringWithheld } = open && metadata !== undefined
-                ? await this.openScoring(route, captured, metadata, verified) : { scoring: scoredSearch(metadata, verified, expected), scoringWithheld: undefined };
+            const { scoring, scoringWithheld, resultStale } = open && metadata !== undefined
+                ? await this.openScoring(route, captured, metadata, verified) : { scoring: scoredSearch(metadata, verified, expected), scoringWithheld: undefined, resultStale: undefined };
             const selection = record(payload.selection);
             const indexes = open
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
@@ -229,7 +229,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const projected = projectSearch(payload, indexes, workspace.missing, this.state);
             const order = scoring ? projectScoredCode(payload, projected.results, scoring) : {};
             this.deps.host.windowScope.observeSelectedScope?.(payload.selection);
-            this.state = { ...projected, ...order, searchRead: observed.observation, ...(scoringWithheld ? { scoringWithheld } : {}) }; this.send();
+            this.state = { ...projected, ...order, searchRead: observed.observation, ...(scoringWithheld ? { scoringWithheld } : {}), ...(resultStale ? { resultStale } : {}) }; this.send();
             void this.refreshScoring(generation);
         } catch (error) {
             if (generation !== this.generation || this.disposed) return;
@@ -249,11 +249,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     /** Scoring is display enrichment: anything short of an exact binding withholds it and keeps the results. */
     private async openScoring(route: { readonly state: string; readonly workspace?: string; readonly workspaceDefault?: string } | undefined,
         captured: OpenDefaultSelection | undefined, metadata: unknown, verified: Record<string, unknown>,
-    ): Promise<{ scoring?: ReturnType<typeof scoredSearch>; scoringWithheld?: string }> {
+    ): Promise<{ scoring?: ReturnType<typeof scoredSearch>; scoringWithheld?: string; resultStale?: boolean }> {
         const bound = bindOpenScoring(verified, captured);
-        if ('withheld' in bound) return { scoringWithheld: openScoringWithheld(bound.withheld) };
+        // As in the Explorer, a catalog or default change also marks the ordinary results stale.
+        if ('withheld' in bound) return { scoringWithheld: openScoringWithheld(bound.withheld), resultStale: bound.withheld === 'catalog_changed' };
         if (route?.state !== 'workspace' || !await this.deps.host.windowScope.confirmWorkspaceDefault(route)) {
-            return { scoringWithheld: openScoringWithheld('default_changed') };
+            return { scoringWithheld: openScoringWithheld('default_changed'), resultStale: true };
         }
         try { return { scoring: scoredSearch(metadata, verified, bound.scope) }; }
         catch { return { scoringWithheld: openScoringWithheld('selection_differs') }; }
@@ -271,7 +272,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
         const generation = ++this.generation, binding = JSON.stringify(owner.retryScope());
         this.cancelPreview();
         this.state = {...this.state, generation, query, busy:true, results:[], coverage:[], error:undefined, sourceOpen:undefined,
-            searchRead:undefined, titleReads:undefined, outlineNotes:undefined, searchLimitNote:undefined, scoringWithheld:undefined,
+            searchRead:undefined, titleReads:undefined, outlineNotes:undefined, searchLimitNote:undefined, scoringWithheld:undefined, resultStale:undefined,
             codeScoring:undefined, scoredCodeIds:undefined,
             composer:{...this.state.composer, revision:this.state.composer.revision+1, preview:undefined, previewError:undefined}};
         this.send();
@@ -304,9 +305,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || node?.index && (indexes.length!==1 || indexes[0]!==node.index)) throw Error('The search returned different indexes.');
             const verified = materializeNativeMetadata(payload);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
-            const { scoring, scoringWithheld } = open
-                ? metadata !== undefined ? await this.openScoring(route, captured, metadata, verified) : { scoring: undefined, scoringWithheld: undefined }
-                : { scoring: scoredSearch(metadata, verified, summary && {...summary,indexes:[...indexes],projects}), scoringWithheld: undefined };
+            const { scoring, scoringWithheld, resultStale } = open
+                ? metadata !== undefined ? await this.openScoring(route, captured, metadata, verified) : { scoring: undefined, scoringWithheld: undefined, resultStale: undefined }
+                : { scoring: scoredSearch(metadata, verified, summary && {...summary,indexes:[...indexes],projects}), scoringWithheld: undefined, resultStale: undefined };
             const byIndex = new Map<string,Set<string>>();
             const openRoots = new Map<string,Set<string>>();
             for (const {row,origin,body} of combinedRows(verified) ?? []) {
@@ -366,7 +367,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 return retained ? {...row,id:retained.id} : row;
             });
             owner.observeSelectedScope?.(payload.selection);
-            this.state={...this.state,...projected,titleReads,results,busy:false,initialized:true,codeScoring:scoring,scoringWithheld,
+            this.state={...this.state,...projected,titleReads,results,busy:false,initialized:true,codeScoring:scoring,scoringWithheld,resultStale,
                 roots:catalog.map(({id,name,root})=>({id,name,root})),
                 scope:open ? selected as unknown as SearchState['scope'] : owner.selectedScopeObservation(), searchRead:observed.observation};
             this.send();

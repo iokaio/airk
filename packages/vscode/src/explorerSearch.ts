@@ -94,9 +94,15 @@ export function openScoringWithheld(reason: OpenScoringWithheld): string {
             ? 'Local scoring was withheld because the stored workspace default changed during the read. These results may be out of date; search again.'
             : 'Local scoring was withheld because the reply could not be matched exactly to the stored workspace default.';
 }
-/** The project IDs of `index`'s own scope observation in one member body, or undefined when it cannot be read exactly. */
-function memberGrants(member: Value): unknown[] | undefined {
+/**
+ * The project IDs of `index`'s own scope observation in one member body, or undefined when it cannot
+ * be read exactly. Every member, ranked or not, must observe the reply's own admitted agent stamp.
+ */
+function memberGrants(member: Value, stamp: Value): unknown[] | undefined {
     const result = obj(member.result), body = Object.keys(obj(result.structuredContent)).length ? obj(result.structuredContent) : result;
+    const observed = obj(obj(body.scope_observation).selection);
+    if (observed.owner !== stamp.owner || observed.scope_identity !== stamp.scope_identity
+        || observed.catalog_revision !== stamp.catalog_revision) return undefined;
     const rows = Array.isArray(obj(body.scope_observation).members) ? (obj(body.scope_observation).members as unknown[]).map(obj) : [];
     const own = rows.filter(row => row.index_id === member.index_id);
     if (own.length !== 1 || !Array.isArray(own[0].memberships)) return undefined;
@@ -125,7 +131,7 @@ export function bindOpenScoring(payload: Value, expected: OpenDefaultSelection |
         const members = Array.isArray(payload.members) ? payload.members.map(obj) : [];
         if (!sameIds(observed.index_ids, expected.indexes) || !sameIds(observed.project_ids, expected.projects)
             || !sameIds(members.map(member => member.index_id), expected.indexes)
-            || members.some(member => !sameIds(memberGrants(member), grants(member.index_id)))) return differs;
+            || members.some(member => !sameIds(memberGrants(member, selection), grants(member.index_id)))) return differs;
     } else {
         const members = Array.isArray(observed.members) ? observed.members.map(obj) : [];
         const memberships = members.length === 1 && Array.isArray(members[0].memberships)

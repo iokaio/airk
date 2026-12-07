@@ -1268,7 +1268,7 @@ test('Workbench search under a stored workspace default binds scoring only to th
     const stored = JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 });
     const scope = { workspace, workspaceDefault: stored };
     // Each member body observes its own index, read whole (a direct default).
-    const memberBody = (index: string) => ({ structuredContent: { scope_observation: { selection: openScope.selection,
+    const memberBody = (index: string, native: any) => ({ structuredContent: { ...native.structuredContent, scope_observation: { selection: openScope.selection,
         members: [{ index_id: index, source_root_ids: ['src_' + '03'.repeat(16)], memberships: [] }] } } });
     let scoringScope: object = openScope.selection, confirmed = true, resolvedRevision = 1, catalogIndexes: string[] = [...indexIds];
     const log: unknown[] = [];
@@ -1284,7 +1284,7 @@ test('Workbench search under a stored workspace default binds scoring only to th
         f.invocations.push([...argv]); log.push(['send']);
         const payload: any = combinedPayload();
         payload.selection = openScope;
-        payload.members = payload.members.map((member: any) => ({ ...member, outcome: 'complete', result: memberBody(member.index_id) }));
+        payload.members = payload.members.map((member: any) => ({ ...member, outcome: 'complete', result: memberBody(member.index_id, member.result) }));
         const meta = { 'airk.workbench.search-scoring/1': { state: 'ordinary', reason: 'timed_out', scope: scoringScope } };
         return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ _meta: meta, content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
     };
@@ -1299,15 +1299,20 @@ test('Workbench search under a stored workspace default binds scoring only to th
         assert.equal(panel.snapshot().error, undefined, 'scoring of the exact request-time selection is not a scope mismatch');
         assert.deepEqual(panel.snapshot().codeScoring, { state: 'ordinary', reason: 'timed_out', scope: openScope.selection });
         assert.equal(panel.snapshot().scoringWithheld, undefined);
+        assert.equal(panel.snapshot().resultStale, undefined, 'an exactly bound read is current');
+        assert.equal(panel.snapshot().results.length, 2);
         assert.deepEqual(log, [['resolve', stored], ['send'], ['confirm', { state: 'workspace', ...scope }]], 'resolved before sending');
         // Revision race: resolved at 2, the reply was admitted at 1.
         resolvedRevision = 2;
         await panel.open('settlement date');
         unscored(/index library changed during the read/, 'revision race');
+        assert.equal(panel.snapshot().resultStale, true, 'revision drift marks the ordinary results stale');
+        assert.equal(panel.snapshot().results.length, 2, 'the ordinary results still show');
         resolvedRevision = 1;
         scoringScope = { ...openScope.selection, scope_identity: 'ef'.repeat(32) };
         await panel.open('settlement date');
         unscored(/could not be matched exactly/, 'scoring from another selection');
+        assert.equal(panel.snapshot().resultStale, undefined, 'a mismatch at the same revision is not stale');
         scoringScope = openScope.selection;
         catalogIndexes = [indexIds[0]];
         await panel.open('settlement date');
@@ -1315,5 +1320,6 @@ test('Workbench search under a stored workspace default binds scoring only to th
         catalogIndexes = [...indexIds]; confirmed = false;
         await panel.open('settlement date');
         unscored(/stored workspace default changed during the read/, 'a default replaced during the read');
+        assert.equal(panel.snapshot().resultStale, true, 'a replaced default marks the ordinary results stale');
     } finally { panel.dispose(); }
 });

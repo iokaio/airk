@@ -6692,3 +6692,31 @@ Workbench, that the default is resolved before the request is sent.
 `npm test --prefix packages/vscode`, with the ignored `artifacts/` directory
 present, ran 1,150 tests: 1,148 passed, 2 were skipped and none failed. The
 Admin build and check passed after the reseal.
+
+## 6 December 2026 — Open-read scoring: unranked member stamps and Workbench stale marking
+
+The second Copilot recheck (`wb-install/temp/extension-gate/RECHECK2.md`)
+confirmed the request-time capture and the per-index grant comparison, and
+found two narrow gaps in 4abc14ce4.
+
+- A combined member with no ranking row escaped selection-stamp validation,
+  because `scoredSearch` validates stamps only on ranked rows.
+  `bindOpenScoring` now requires every member body to observe the reply's
+  exact agent stamp: the same owner, scope identity and catalog revision.
+  A member whose stamp is missing or different withholds scoring for the
+  whole reply.
+- Workbench showed the "may be out of date" note but did not mark the
+  ordinary result stale. `SearchState.resultStale` is now set on a catalog
+  revision change or a replaced default, exactly as in the Explorer, and the
+  status line reads "Out of date". A mismatch at the same revision is not
+  stale.
+
+The regressions give an unranked member a different owner, scope identity
+or catalog revision, or no stamp, and check the Workbench stale flag for an
+exact bind, a revision race, a same-revision mismatch and a replaced default.
+The Workbench fixture now keeps each member's native results, so the
+ordinary results are shown to remain.
+
+`npm test --prefix packages/vscode` ran 1,150 tests: 1,148 passed, 2 were
+skipped and none failed. The Admin build and check passed, and the sealed
+assets did not change.
