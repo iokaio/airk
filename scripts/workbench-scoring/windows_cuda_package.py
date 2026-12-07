@@ -112,7 +112,9 @@ def produce(args):
     output = Path(args.output).resolve()
     if not output.is_dir() or any(output.iterdir()):
         raise ValueError("Create and audit an empty output directory first.")
-    proof_path = regular(build / "build.json")
+    if Path(args.build_receipt).name != args.build_receipt:
+        raise ValueError("Build receipt must be a filename inside the provider build")
+    proof_path = regular(build / args.build_receipt)
     proof = read_json(proof_path)
     sealed_path = regular(build / "sealed-provider.json")
     sealed = read_json(sealed_path)
@@ -122,7 +124,8 @@ def produce(args):
     configure = read_json(configure_path)
     if proof["backend"] != "cuda" or proof["stage"] != "build" or sealed["backend"] != "cuda":
         raise ValueError("Expected a sealed CUDA provider build")
-    if sealed["provider_build_sha256"] != digest(proof_path):
+    if (sealed["provider_build_sha256"] != digest(proof_path)
+            or sealed["provider_build_file"] != args.build_receipt):
         raise ValueError("Seal receipt does not bind this build receipt")
     if set(sealed["environment"]) != STATIC_KEYS:
         raise ValueError("Sealed static environment keys differ")
@@ -231,7 +234,7 @@ def produce(args):
     request_path = output.parent / (output.name + "-request.json")
     request_path.write_text(json.dumps(request, indent=2), encoding="utf-8")
 
-    command = [args.producer, str(request_path), str(output)]
+    command = [str(Path(args.producer).resolve()), str(request_path), str(output)]
     result = subprocess.run(command, check=True, capture_output=True, text=True)
     descriptor_sha256 = result.stdout.strip()
     if digest(output / "airk-cuda-runtime.json") != descriptor_sha256:
@@ -302,6 +305,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     make = sub.add_parser("produce")
+    make.add_argument("--build-receipt", default="build.json")
     for name in ("--ort-build", "--signed-providers", "--cuda-root", "--cudnn-archive", "--cudnn-root",
                  "--frontend", "--producer", "--output"):
         make.add_argument(name, required=True)
