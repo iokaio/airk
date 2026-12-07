@@ -67,5 +67,58 @@ class UpgradeComparisonTests(unittest.TestCase):
             self.run_same({"pages": [{"items": [1]}]}, {"pages": [{"items": [2]}]})
 
 
+def plane_read(owner, identity, fingerprint, *, read_scope=None, index="idx_fictional", hits=None):
+    """One fictional search read as a transport delivers it under its owner plane."""
+    selection = {"owner": owner, "scope_identity": identity, "catalog_revision": 49}
+    body = {
+        "scope_observation": {
+            "schema": 1, "qualifier": "selected_subset", "fingerprint": fingerprint, "selection": dict(selection),
+            "members": [{"index_id": index, "memberships": [{"membership_revision": 1, "project_id": "prj_fictional"}],
+                         "policy_digest": None, "policy_epoch": 0, "source_revision": 2,
+                         "source_root_ids": ["src_fictional"]}],
+        },
+        "hits": hits or [{"path": "a.rs", "line": 3}],
+    }
+    if read_scope is not None:
+        body["read_scope"] = read_scope
+    return {"content": [{"type": "text", "text": json.dumps(body)}], "isError": False, "structuredContent": body,
+            "_meta": {COMPARE.SCORING_META: {"state": "scored", "scope": dict(selection)}}}
+
+
+class PlaneParityTests(unittest.TestCase):
+    """5.10: the same read through the open agent route and the Admin I3 route."""
+
+    def agent(self, **changes):
+        options = {"read_scope": {"index_ids": ["idx_fictional"], "source": "named"}}
+        options.update(changes)
+        return plane_read("agent", "7" * 64, "0" * 64, **options)
+
+    def test_owner_plane_identities_and_open_route_read_scope_are_neutral(self):
+        self.assertEqual(COMPARE.plane_neutral(self.agent()),
+                         COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64)))
+
+    def test_members_and_results_stay_exact(self):
+        admin = COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64))
+        self.assertNotEqual(COMPARE.plane_neutral(self.agent(hits=[{"path": "b.rs", "line": 3}])), admin)
+        self.assertNotEqual(COMPARE.plane_neutral(plane_read("admin", "c" * 64, "e" * 64, index="idx_other")),
+                            COMPARE.plane_neutral(self.agent()))
+
+    def test_read_scope_must_name_the_read_members(self):
+        with self.assertRaisesRegex(ValueError, "read_scope does not name"):
+            COMPARE.plane_neutral(self.agent(read_scope={"index_ids": ["idx_other"], "source": "named"}))
+
+    def test_unknown_plane_and_digest_shapes_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "unknown read owner plane"):
+            COMPARE.plane_neutral(plane_read("browser", "c" * 64, "e" * 64))
+        with self.assertRaisesRegex(ValueError, "Invalid read-owner digest"):
+            COMPARE.plane_neutral(plane_read("admin", "c" * 64, "not-a-digest"))
+
+    def test_scoring_disclosure_must_repeat_the_read_selection(self):
+        read = plane_read("admin", "c" * 64, "e" * 64)
+        read["_meta"][COMPARE.SCORING_META]["scope"]["scope_identity"] = "d" * 64
+        with self.assertRaisesRegex(ValueError, "different selection"):
+            COMPARE.plane_neutral(read)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -211,6 +211,62 @@ def check_citations(paths):
     print(f"Ordered citation path, lines, hash and revision match ({len(left)} citations).")
 
 
+READ_PLANES = {"agent", "admin", "window"}
+
+
+def plane_neutral_body(body):
+    """Neutralize the read-owner plane identity of one complete read body.
+
+    Each transport admits a read under its own selection owner plane
+    (`SelectionOwnerKind`: W4 window, A2 admin, U105 open agent; see
+    crates/airk-core/src/scope_records.rs and the A2 grant in
+    crates/airk-https/src/admin_plane/CONTRACT.md). The plane, the plane's
+    `scope_identity` and the scope fingerprint over that grant are owner
+    identities, normalized exactly as the reviewed native parity check does
+    (crates/airk-cli/tests/combined_reads/management_evidence.rs
+    `owner_neutral`). The open route's `read_scope` is the scope-resolution
+    observation that route adds (U110, open_reads.rs `with_scope`); per
+    docs/read-interface-parity.md such interface-added scope observations are
+    retained when present and distinguished from indexed evidence, so it must
+    name exactly the read's members before it is set aside. Members,
+    memberships, revisions, publication and results stay exact.
+    """
+    if not isinstance(body, dict):
+        return
+    scope = body.get("scope_observation")
+    if isinstance(scope, dict) and scope.get("schema") == 1:
+        selection = scope.get("selection") or {}
+        if selection.get("owner") not in READ_PLANES:
+            raise ValueError("Scope observation names an unknown read owner plane.")
+        selection["owner"] = "<read-owner-plane>"
+        owner_digest(selection, "scope_identity")
+        owner_digest(scope, "fingerprint")
+    if "read_scope" in body:
+        read_scope = body.pop("read_scope")
+        members = sorted(member["index_id"] for member in (scope or {}).get("members", []))
+        if not isinstance(read_scope, dict) or sorted(read_scope.get("index_ids") or []) != members:
+            raise ValueError("The open route's read_scope does not name the read's member indexes.")
+
+
+def plane_neutral(envelope):
+    value = parity_envelope(envelope)
+    bodies = [block.get("text") for block in value.get("content", []) if isinstance(block, dict)]
+    bodies.append(value.get("structuredContent"))
+    selections = [dict(body["scope_observation"]["selection"]) for body in bodies
+                  if isinstance(body, dict) and isinstance(body.get("scope_observation"), dict)]
+    # The scoring disclosure repeats the read's selection observation; it must
+    # be that same observation before both are neutralized.
+    scoring = ((value.get("_meta") or {}).get(SCORING_META) or {}).get("scope")
+    if isinstance(scoring, dict):
+        if not selections or any(scoring != selection for selection in selections):
+            raise ValueError("The scoring disclosure names a different selection than the read.")
+        scoring["owner"] = "<read-owner-plane>"
+        owner_digest(scoring, "scope_identity")
+    for body in bodies:
+        plane_neutral_body(body)
+    return value
+
+
 def check_parity(argv):
     control, health, cli, admin = argv
     saved = load(admin)
@@ -243,15 +299,15 @@ def check_parity(argv):
     mcp_envelope = received["result"]
     print(json.dumps({
         "request": client.with_scope(request), "reply": received,
-        "normalizer": "scripts/http_fixture.py:parity_envelope",
+        "normalizer": "scripts/integrated-suite/compare-reads.py:plane_neutral",
     }), flush=True)
     for reply in (cli_envelope, i3_envelope, mcp_envelope):
         if reply.get("isError") or not reply.get("content"):
             raise ValueError("At least one of the three routes omitted a successful result.")
-    cli_value = parity_envelope(cli_envelope)
+    cli_value = plane_neutral(cli_envelope)
     differences = [
         label for label, reply in [("I3", i3_envelope), ("MCP", mcp_envelope)]
-        if parity_envelope(reply) != cli_value
+        if plane_neutral(reply) != cli_value
     ]
     if differences:
         raise ValueError("Complete result differs from CLI for " + ", ".join(differences))

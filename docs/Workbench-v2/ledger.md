@@ -6344,3 +6344,28 @@ with one opt-in skip in 70.8 s. The browser harness tests passed 7 of 7, and
 sealed asset check passed, as did the repository and whitespace checks. No
 native code changed, so no Rust tests ran. The installed G5 rerun on the next
 candidate remains the qualification step.
+
+**5.10 ruling (coordinator dispatch `task_b554b0c2acf7`).** The differences
+are documented per-transport identities, not a parity defect. Each transport
+admits a read under its own selection owner plane: `SelectionOwnerKind` in
+`crates/airk-core/src/scope_records.rs` names W4 window, A2 admin and U105 open
+agent, and the A2 grant in `crates/airk-https/src/admin_plane/CONTRACT.md`
+carries `owner: Admin` with that plane's `scope_identity`. The reviewed native
+parity check (`owner_neutral` in
+`crates/airk-cli/tests/combined_reads/management_evidence.rs`, `48ac3ff87`)
+already neutralizes the owner, `scope_identity` and scope fingerprint as
+read-owner identity. `read_scope` is the scope-resolution observation the
+open route adds (U110, `db26edae5`, `open_reads.rs` `with_scope`). Per
+[read-interface parity](../read-interface-parity.md), such interface-added
+scope observations are retained when present and distinguished from indexed
+evidence. The 5.10 comparison now normalizes exactly those fields and the
+scoring disclosure's copy of the same selection. Before doing so, it checks
+that the scoring copy equals the read's selection, that `read_scope` names
+exactly the read's members, and that each digest has the right shape. Members,
+memberships, revisions, publication, scores and hits stay exact. On the saved
+G5 receipts, I3 and MCP now equal the CLI. The `scripts/tests/test_compare_reads.py`
+tests passed 9 of 9, including five new plane cases. The browser Workbench's
+I3 search also carries no `read_scope`, while
+[agent integration](../agent-integration.md) lists Workbench among the
+surfaces that retain it. That sentence describes the VS Code Workbench's
+window route, and the browser route was not changed.
