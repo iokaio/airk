@@ -7540,3 +7540,25 @@ on C: and 1,953,641,394,176 bytes on D:.
 ## 7 December 2026 · macOS gte catalog admitted as a container input
 
 The full Python packaging run on the landed head `8cbf45786` failed `test_container_inputs.test_all_external_rust_test_inputs_are_exact_manifest_files`. The Core ML route added `include_bytes!("../../../../scripts/workbench-scoring/gte-catalog-macos.json")` in `airk-service/src/scoring_qualification/mod.rs`. The container manifest, the Dockerfile and `.dockerignore` did not list that file. The cause was the landing recipe: the macOS landing ran all 14 decision 50 packaging modules, but `test_container_inputs` is not one of them, so the omission went unnoticed. The fix, on `prep/coreml-container-input`, admits the exact file beside `gte-catalog.json` in `scripts/container-inputs.json`, the `.dockerignore` allow list and the Dockerfile `COPY`. The other `include_bytes!` and `include_str!` inputs added in `679b7907e..8cbf45786` were checked against the manifest: `build-service-runtime.py`, `gte-panel-tensors.json` and `gte-panel-fp32.json` were already listed. Decision 50 now runs `test_container_inputs` in any batch that changes Rust sources containing `include_bytes!` or `include_str!`, or the container manifest, Dockerfile or `.dockerignore` (coordinator, 7 December 2026).
+
+## 7 December 2026 · Decision 85 rebase onto the container-input head
+
+Replayed the lander's 11 commits from `8cbf45786..c4e765f64` onto
+`bb3c23cde` on `prep/remove-index-split-r4`. The tested source was
+`3c78e99d2`. The only conflict path was the ledger, and both histories were
+preserved byte-for-byte in date order. The six paths changed by the
+container-input head account for the full diff from the lander replay.
+
+The Windows shell, token default owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+Python 3.13.7 ran the requested checks. Exact commands and elapsed times
+are retained in `temp/wb-remove-split-r4/`.
+
+- `scripts.tests.test_container_inputs` passed all 10 cases in 38.051 s,
+  including the macOS gte catalog admission.
+- The 14 decision 50 packaging modules ran 248 cases in 109.890 s, with
+  230 passed and 18 skipped by the platform and fixture gates.
+- `scripts/check-repo.ps1` passed for 5,186 public files. The branch
+  whitespace check used `git diff --check bb3c23cde`.
+
+The test fixture directory was empty at teardown.
