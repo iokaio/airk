@@ -9123,3 +9123,106 @@ paths outside the two merged documents, so the r3 code checks apply.
 The focused link check found 129 valid relative targets in the two
 documents. Browser cases 6.10 and 6.11 and editor cases 13.11 and 13.12
 passed their `-WhatIf` previews without creating receipts.
+
+## 7 December 2026 · Verify native and agent Records catalogs
+
+`prep/record-browse-r5` replays the Records branch onto
+`d306bea1f4d260cd30b5e1dddafcf81528c68245`. The Admin generator combined
+the Records UI with CPU-only scoring and sealed the resulting bundle as
+`4a9246899b88662432552c4afcd2163a717259b03bb9da1a86e555d51bcae5ce`.
+The generator and the pinned drift check passed.
+
+[Decision 82's Core read contract](../../crates/airk-core/src/workbench_records/READ_CONTRACT.md#cross-index-project-browsing)
+and the [MCP catalog contract](../../crates/airk-mcp/src/workbench_reads/CONTRACT.md)
+give the private owner catalog the `project_list` input and list/2
+result alongside the legacy list/1 and detail. Public MCP retains the
+legacy schemas. Both use the same native read owner under their own
+admission and disclosure rules. The two failing expectations on
+`65307d7e7` treated the owner catalog as the public catalog. The CLI
+Help test reached the nested legacy union where it expected a detail
+object, so its type lookup returned null. The new tests compare the
+actual catalogs to independent tool-name rosters and the exact schemas
+owned by Core. They pin the list versions and compare CLI Help against
+the owner catalog. The follow-up changes tests and the contract
+description.
+
+The lander's recovery failure was a `ControlMethod::Plan` read in the
+maintenance registry. This dispatch follows `service_management.rs`.
+All 13 management-service tests passed on r5, including
+`management_service_keeps_native_reads_and_original_retry_receipt`.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Validation used signed-off
+`2b05c5378b15050e0dfb175629d693abdb86d7f3`, the owned
+`temp/gate-harness-native` target, four Cargo build jobs and
+`CARGO_INCREMENTAL=1`. The native tests used three Nextest threads,
+the I4 companion and console images, and the checked
+`wb-fix-harness-source-scratch` sibling. The retained ORT, MiniLM and
+GTE digests matched the lander's inputs. The scoped Clippy run passed
+with warnings denied in 178.601 s after the Windows SDK linker argument
+was passed as a library search path plus `dxguid.lib`.
+
+The full Nextest run covered `airk-cli`, `airk-core`, `airk-frontend`,
+`airk-https`, `airk-kernel`, `airk-mcp`, `airk-service`, `airk-store`
+and `airkctl` under the `ci` profile with `--ignore-default-filter`.
+It ran 4,732 tests and recorded 4,730 passes, two failures and 56 skips.
+The inventory had 96 binaries. The completed test results span 89
+binaries. Run ID `991c39d8-2864-4716-a487-8c1f2d488647` took 2,525.049 s
+with compilation and 2,013.609 s for the tests. Exact commands, timing
+receipts and the full binary roster are in `temp/record-browse-r5/` and
+the target's `cargo-timings` directory.
+
+| Catalog and transport binary | Passed | Failed |
+| --- | ---: | ---: |
+| `airk-cli::mcp` | 26 | 0 |
+| `airk-cli::tools` | 37 | 0 |
+| `airk-cli::service_runtime` | 51 | 0 |
+| `airk-cli::combined_reads` | 100 | 2 |
+| `airk-cli::management_service` | 13 | 0 |
+| `airk-cli::i4_fixture` | 15 | 0 |
+| `airk-core` | 425 | 0 |
+| `airk-mcp` | 212 | 0 |
+| `airk-frontend` | 153 | 0 |
+| `airk-https` | 152 | 0 |
+| `airkctl` | 432 | 0 |
+
+Both corrected catalog tests and the native Records browsing parity
+test passed, as did portable v3 transfer. Both full-run failures were
+in `airk-cli::combined_reads`.
+
+- `airkctl_combined_reads_match_current_native_handlers` passed its
+  catalog comparisons. Its later lexical Search comparison differed at
+  the scoring metadata `availability` field.
+- `two_member_open_set_retains_ranked_scope_through_cli_and_mcp` saw
+  complete CLI evidence and an MCP reply with two
+  `member_deadline_exhausted` outcomes. The captured MCP continuation
+  reported `incomplete_member_coverage`.
+
+The focused Nextest tests ran once each with the same features and I4
+inputs in separate checked scratch directories. The Search test again
+failed on r5 at the same `availability` field (run
+`825ae554-4ee2-45eb-a0c6-8a340b315812`, 12.093 s). It failed at that
+field on the CPU-only base `d306bea1f` with a matching companion (run
+`447f70e8-eaee-4a01-91a8-4b0cc2cf8c14`, 11.388 s). The two-member
+set test passed alone on r5 (run
+`69fe212e-7d1f-48e3-b795-01e67f9786c5`, 20.485 s). The full-run set
+failure remains recorded as an MCP deadline observation under the
+three-thread batch. No product or assertion change follows from those
+isolations.
+
+The Edge Admin suite passed 291 tests with two opt-in skips, and the
+shared UI suite passed 255 with one opt-in skip. All 36 audited browser
+jobs were empty at teardown, with zero fixture profiles remaining.
+Editor TypeScript compilation, the Admin bundle drift check, Rust
+formatting and the repository check passed on the tested source. The
+repository check included Help coverage and I2 and I3 drift.
+
+The guarded ownership audit covered the warm Cargo target, validation
+receipts and the scratch sibling. The full-run target contained 57,620
+entries totaling 54,074,835,739 bytes. The focused runs retained their
+logs and the small scratch fixtures for failure diagnosis. All four
+disposable companion and console image copies were removed after their
+writers exited, reclaiming 163,024,896 bytes. Remaining space at cleanup
+was 473,695,993,856 bytes on C: and 1,952,562,032,640 bytes on D:.
+The warm target and small receipts remain under the assigned workspace.
