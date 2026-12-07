@@ -192,6 +192,7 @@ function Editor({ state, send }: { state: SearchState; send: Send }) {
         </details>
         {state.initialized && !state.busy && <p class="wb-status" role="status" data-query={state.query}>{state.partial?'Partial coverage':'Complete coverage'} · {searchCounts(state.results.length, new Set(state.results.map(row=>row.origin.source_root_id)).size)} for “{state.query}”</p>}
         {state.searchLimitNote && !state.busy && <p>{state.searchLimitNote}</p>}
+        {state.scoringWithheld && !state.busy && <p>{state.scoringWithheld}</p>}
         {state.coverage.length>0 && <details><summary>Coverage by index</summary><ul>{state.coverage.map(row=><li key={row.indexId}>{row.name} · {row.coverage}{row.reasons.length?' · '+row.reasons.join(', '):''}</li>)}</ul>
           {state.outlineNotes?.map(note=><p key={note}>{note}</p>)}</details>}
         <Controls ids="missing scoringControl scoringProgress codeScoring"/>

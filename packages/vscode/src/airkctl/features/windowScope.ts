@@ -316,24 +316,26 @@ export class WindowScope {
     /** How this window's index is read when no scope was chosen (U103); undefined until resolved. */
     readRoute(): ReadRouteView | undefined { return this.available() ? this.route : undefined; }
     /**
-     * The exact effective selection of a stored workspace default at `revision`, resolved from the
-     * catalog rather than from a read reply: its direct indexes plus the scoped members of its index
-     * sets, with those sets as Projects. `via` names, for each index reached only through sets, the
-     * sets that grant it; a directly named index reads whole.
+     * The exact effective selection of a stored workspace default, resolved from the catalog at its
+     * current revision before an Open read is sent (never from the read's reply): its direct indexes
+     * plus the scoped members of its index sets, with those sets as Projects. `via` names, for each
+     * index reached only through sets, the sets that grant it; a directly named index reads whole.
      */
-    async openDefaultSelection(workspaceDefault: string, revision: unknown): Promise<OpenDefaultSelection> {
+    async openDefaultSelection(workspaceDefault: string): Promise<OpenDefaultSelection> {
         let stored: CatalogObject;
         try { stored = catalogObject(JSON.parse(workspaceDefault)); }
         catch { throw new WindowScopeError('window_scope_selection_invalid', 'The stored workspace default is invalid.'); }
-        const direct = ids(stored.index_ids, 'idx_'), sets = ids(stored.index_set_ids, 'prj_'), expected = catalogRevision(revision);
+        const direct = ids(stored.index_ids, 'idx_'), sets = ids(stored.index_set_ids, 'prj_');
         if (!direct.length && !sets.length) throw new WindowScopeError('window_scope_selection_invalid', 'The stored workspace default names no index.');
+        const current = catalogObject((await this.page({ kind: 'indexes', index_id: null, project_id: null, after: null, expected_catalog_revision: null })).page);
+        const expected = catalogRevision(current.revision), namespace = catalogHex(current.namespace);
         const via: Record<string, string[]> = {};
         for (const set of sets) {
-            for (const index of await this.members([set], expected, undefined)) {
+            for (const index of await this.members([set], expected, namespace)) {
                 if (!direct.includes(index)) { (via[index] ??= []).push(set); }
             }
         }
-        return { indexes: [...direct, ...Object.keys(via)], projects: sets, via };
+        return { revision: expected, indexes: [...direct, ...Object.keys(via)], projects: sets, via };
     }
     /**
      * Re-resolve this window's folder after an Open read. False when the stored default is no longer
@@ -856,10 +858,8 @@ export class WindowScope {
     }
     /** Member indexes of the chosen index sets at `revision` (memberships pages, bounded). A membership
      * with an empty scope grants no read authority (selection-authority spec §3.5) and is left out. */
-    private async members(project_ids: readonly string[], revision: number, namespace: string | undefined, check?: () => void): Promise<string[]> {
+    private async members(project_ids: readonly string[], revision: number, namespace: string, check?: () => void): Promise<string[]> {
         const found: string[] = [];
-        // Without a known namespace (an Open read has no lease) the first page fixes it.
-        let expected = namespace;
         for (const project of project_ids) {
             let after: CatalogObject | null = null;
             const seen = new Set<string>();
@@ -868,8 +868,7 @@ export class WindowScope {
                 const response = await this.page({ kind: 'memberships', index_id: null, project_id: project, after, expected_catalog_revision: revision });
                 check?.();
                 const body = catalogObject(response.page);
-                expected ??= catalogHex(body.namespace);
-                if (catalogHex(body.namespace) !== expected || catalogRevision(body.revision) !== revision) {
+                if (catalogHex(body.namespace) !== namespace || catalogRevision(body.revision) !== revision) {
                     throw new WindowScopeError('catalog_revision_changed_refresh', 'The index library changed while loading. Refresh the choices.');
                 }
                 for (const row of catalogItems(response)) {

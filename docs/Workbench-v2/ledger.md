@@ -6656,3 +6656,39 @@ a replaced default.
 The 9c10a3a44 README reorder left the download link at the site root, which
 a682628d9 had shortened. 769bc86fb restores the reviewed page
 `https://airk.ioka.io/index.html` that U59 and the Download action use.
+
+## 6 December 2026 — Open-read scoring resolved at request time, fail-closed
+
+The Copilot recheck of dbd537608 (`wb-install/temp/extension-gate/RECHECK.md`)
+found two gaps. The expected selection was still expanded at the reply's
+revision, so membership drift between request and admission could widen the
+accepted scope. Combined replies also did not bind each member's set grants.
+The coordinator directed that editor scoring is display enrichment and must
+fail closed.
+
+`WindowScope.openDefaultSelection` now reads the catalog's current revision
+before the read is sent. It expands the stored default at that revision and
+records the revision with the selection. Nothing about the expected selection
+comes from the reply. `bindOpenScoring` accepts scoring only when the reply
+was admitted at that same revision and its `agent` selection equals the
+request-time selection exactly. For a combined reply, every member body must
+observe its own index with exactly the sets that grant it, or none for a
+directly named index. A member whose grants cannot be read exactly withholds
+scoring.
+
+The ordinary results always still show. A revision change or a default
+replaced during the read withholds scoring and marks the Explorer result
+stale. Any other mismatch withholds scoring with the reason shown, in the
+Explorer warnings and in a Workbench `scoringWithheld` note.
+
+The regressions write their expectations out independently. They cover the
+revision race in both directions, membership drift under an unchanged
+default, grants swapped between members with the same union, a member read
+whole, a member attributed to another set, a member body with no scope
+observation, a member observing another index and a missing member, along
+with subset, superset and Project cases. They also check, in the Explorer and
+Workbench, that the default is resolved before the request is sent.
+
+`npm test --prefix packages/vscode`, with the ignored `artifacts/` directory
+present, ran 1,150 tests: 1,148 passed, 2 were skipped and none failed. The
+Admin build and check passed after the reseal.

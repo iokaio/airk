@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { WebviewMessageOf } from '../explorerContracts';
 import { EvidenceFailure } from '../explorerEvidence';
-import { appliedMode, locationLabel, openSearchScope, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
+import { appliedMode, locationLabel, bindOpenScoring, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
 import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 
 const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
@@ -193,62 +193,76 @@ test('host-memory fallback is visible and keeps every ordinary passage in order'
     assert.equal(orderSearchHits(projection.hits, fallback, false), projection.hits);
 });
 
-test('Open scoring binds only to the exact catalog selection of the captured stored default', () => {
+const withheld = (reason: string) => ({ withheld: reason });
+
+test('Open scoring binds only at the request-time revision to the exact request-time selection of a single-index reply', () => {
     const A = 'idx_' + '6'.repeat(32), B = 'idx_' + '7'.repeat(32);
     const S1 = 'prj_' + '1'.repeat(32), S2 = 'prj_' + '2'.repeat(32), root = 'src_' + '9'.repeat(32), identity = '8'.repeat(64);
     const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 48 };
-    const single = (index: string, memberships: string[]) => ({ hits: payload.hits.slice(0, 2), scope_observation: {
-        selection: stamp, members: [{ index_id: index, memberships: memberships.map(project_id => ({ project_id })), source_root_ids: [root] }] } });
+    const single = (index: string, memberships: string[], selection: object = stamp) => ({ hits: payload.hits.slice(0, 2), scope_observation: {
+        selection, members: [{ index_id: index, memberships: memberships.map(project_id => ({ project_id })), source_root_ids: [root] }] } });
     const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64),
         ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
-    // Exact match: a direct default naming A, read as the single index A.
-    const direct = { indexes: [A], projects: [], via: {} };
-    const expected = openSearchScope(single(A, []), direct);
-    assert.deepEqual(expected, { owner: 'agent', identity, revision: 48, indexes: [A], projects: [] });
-    assert.deepEqual(scoredSearch(meta, single(A, []), expected)?.state, 'scored');
-    // Scoring observed under any other stamp than the admitted reply's is refused.
-    assert.throws(() => scoredSearch({ ...meta, scope: { ...stamp, scope_identity: '5'.repeat(64) } }, single(A, []), expected), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => scoredSearch({ ...meta, scope: { ...stamp, catalog_revision: 49 } }, single(A, []), expected), failure('EVIDENCE_MISMATCH'));
-    // Subset: the default reads A and B; a reply for A alone is not that default.
-    assert.throws(() => openSearchScope(single(A, []), { indexes: [A, B], projects: [], via: {} }), failure('EVIDENCE_MISMATCH'));
-    // A different index, or a reply that is not an admitted agent selection.
-    assert.throws(() => openSearchScope(single(B, []), direct), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => openSearchScope({ ...single(A, []), scope_observation: { ...single(A, []).scope_observation, selection: { ...stamp, owner: 'window' } } }, direct), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => openSearchScope({ hits: payload.hits }, direct), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => openSearchScope(single(A, []), undefined), failure('EVIDENCE_MISMATCH'));
-    // A set-only default reaching A through S1: the reply must carry exactly that grant.
-    const viaS1 = { indexes: [A], projects: [S1], via: { [A]: [S1] } };
-    assert.equal(openSearchScope(single(A, [S1]), viaS1).indexes[0], A);
-    assert.throws(() => openSearchScope(single(A, []), viaS1), failure('EVIDENCE_MISMATCH'), 'read whole instead of through the set');
-    assert.throws(() => openSearchScope(single(A, [S2]), viaS1), failure('EVIDENCE_MISMATCH'), 'an unrelated set expansion');
-    assert.throws(() => openSearchScope(single(A, [S1, S2]), viaS1), failure('EVIDENCE_MISMATCH'), 'a wider set attribution');
+    // Resolved before sending at revision 48: a direct default naming A.
+    const direct = { revision: 48, indexes: [A], projects: [], via: {} };
+    const bound = bindOpenScoring(single(A, []), direct);
+    assert.deepEqual(bound, { scope: { owner: 'agent', identity, revision: 48, indexes: [A], projects: [] } });
+    const scope = (bound as { scope: any }).scope;
+    assert.equal(scoredSearch(meta, single(A, []), scope)?.state, 'scored');
+    assert.throws(() => scoredSearch({ ...meta, scope: { ...stamp, scope_identity: '5'.repeat(64) } }, single(A, []), scope), failure('EVIDENCE_MISMATCH'));
+    // Revision race: the catalog moved to 49 between the request-time resolution and admission.
+    assert.deepEqual(bindOpenScoring(single(A, [], { ...stamp, catalog_revision: 49 }), direct), withheld('catalog_changed'));
+    assert.deepEqual(bindOpenScoring(single(A, [], { ...stamp, catalog_revision: 47 }), direct), withheld('catalog_changed'));
+    // Subset of a default naming A and B, another index, a non-agent stamp, nothing resolved.
+    assert.deepEqual(bindOpenScoring(single(A, []), { revision: 48, indexes: [A, B], projects: [], via: {} }), withheld('selection_differs'));
+    assert.deepEqual(bindOpenScoring(single(B, []), direct), withheld('selection_differs'));
+    assert.deepEqual(bindOpenScoring(single(A, [], { ...stamp, owner: 'window' }), direct), withheld('selection_differs'));
+    assert.deepEqual(bindOpenScoring({ hits: payload.hits }, direct), withheld('selection_differs'));
+    assert.deepEqual(bindOpenScoring(single(A, []), undefined), withheld('selection_differs'));
+    // A set-only default reaching A through S1: exactly that grant.
+    const viaS1 = { revision: 48, indexes: [A], projects: [S1], via: { [A]: [S1] } };
+    assert.ok('scope' in bindOpenScoring(single(A, [S1]), viaS1));
+    assert.deepEqual(bindOpenScoring(single(A, []), viaS1), withheld('selection_differs'), 'read whole instead of through the set');
+    assert.deepEqual(bindOpenScoring(single(A, [S2]), viaS1), withheld('selection_differs'), 'an unrelated set expansion');
+    assert.deepEqual(bindOpenScoring(single(A, [S1, S2]), viaS1), withheld('selection_differs'), 'a wider set attribution');
     // The Explorer shows the complete native body of an Open read, scored or not.
-    assert.equal(searchView(project, message(), single(A, []), undefined, new RefRegistry(), {}, single(A, []), undefined, true).nativeResult !== undefined, true);
+    assert.notEqual(searchView(project, message(), single(A, []), undefined, new RefRegistry(), {}, single(A, []), undefined, true).nativeResult, undefined);
     assert.equal(searchView(project, message(), single(A, []), undefined, new RefRegistry(), {}, single(A, [])).nativeResult, undefined);
 });
 
-test('a combined Open read binds scoring only to the exact indexes and set Projects of the stored default', () => {
+test('a combined Open read binds scoring only when every member carries exactly its request-time set grants', () => {
     const A = 'idx_' + 'a'.repeat(32), B = 'idx_' + 'b'.repeat(32), C = 'idx_' + 'c'.repeat(32);
     const S1 = 'prj_' + '1'.repeat(32), S2 = 'prj_' + '2'.repeat(32), root = 'src_' + '3'.repeat(32), identity = 'd'.repeat(64);
     const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 3 };
-    const reply = (indexes: string[], projects: string[]) => {
-        const child = { scope_observation: { selection: stamp, members: [{ index_id: A, source_root_ids: [root], memberships: projects.map(project_id => ({ project_id })) }] },
-            results: [{ path: 'src/a.rs' }] };
-        return { schema: 'airk.combined-read/1', selection: { selection: stamp, project_ids: projects, index_ids: indexes },
-            members: indexes.map(index_id => ({ index_id, outcome: 'complete', result: { structuredContent: child } })),
-            ranking: [{ index_id: A, result_pointer: '/members/0/result/structuredContent/results/0',
-                origin: { index_id: A, source_root_id: root, project_ids: projects, source_relative_path: 'src/a.rs', publication: { token: 'revision' } } }] };
-    };
-    // Mixed default: B named directly, A and C reached through S1.
-    const mixed = { indexes: [B, A, C], projects: [S1], via: { [A]: [S1], [C]: [S1] } };
-    const exact = reply([A, B, C], [S1]);
-    const expected = openSearchScope(exact, mixed);
-    assert.deepEqual(expected, { owner: 'agent', identity, revision: 3, indexes: [B, A, C], projects: [S1] });
+    // Each member body observes its own index and the sets that grant it.
+    const body = (index: string, grants: string[]) => ({ structuredContent: { scope_observation: { selection: stamp,
+        members: [{ index_id: index, source_root_ids: [root], memberships: grants.map(project_id => ({ project_id })) }] }, results: [{ path: 'src/a.rs' }] } });
+    const reply = (members: [string, object][], indexes = members.map(([index]) => index), projects = [S1], selection: object = stamp) => ({
+        schema: 'airk.combined-read/1', selection: { selection, project_ids: projects, index_ids: indexes },
+        members: members.map(([index_id, result]) => ({ index_id, outcome: 'complete', result })),
+        ranking: [{ index_id: A, result_pointer: '/members/0/result/structuredContent/results/0',
+            origin: { index_id: A, source_root_id: root, project_ids: [S1], source_relative_path: 'src/a.rs', publication: { token: 'revision' } } }] });
+    // Resolved before sending at revision 3: B named directly; A and C reached through S1.
+    const mixed = { revision: 3, indexes: [B, A, C], projects: [S1], via: { [A]: [S1], [C]: [S1] } };
+    const exact = reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]]);
+    const bound = bindOpenScoring(exact, mixed);
+    assert.deepEqual(bound, { scope: { owner: 'agent', identity, revision: 3, indexes: [B, A, C], projects: [S1] } });
     const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 1, scored: [{ ordinary_rank: 1, score: 0.5 }] };
-    assert.equal(scoredSearch(meta, exact, expected)?.state, 'scored');
-    assert.throws(() => openSearchScope(reply([A, B], [S1]), mixed), failure('EVIDENCE_MISMATCH'), 'subset');
-    assert.throws(() => openSearchScope(reply([A, B, C, 'idx_' + 'e'.repeat(32)], [S1]), mixed), failure('EVIDENCE_MISMATCH'), 'superset');
-    assert.throws(() => openSearchScope(reply([A, B, C], [S2]), mixed), failure('EVIDENCE_MISMATCH'), 'another set expansion');
-    assert.throws(() => openSearchScope(reply([A, B, C], [S1, S2]), mixed), failure('EVIDENCE_MISMATCH'), 'different Project attribution');
-    assert.throws(() => openSearchScope(reply([A, B, C], []), mixed), failure('EVIDENCE_MISMATCH'), 'set Projects dropped');
+    assert.equal(scoredSearch(meta, exact, (bound as { scope: any }).scope)?.state, 'scored');
+    // Revision race on a combined reply.
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]], undefined, [S1], { ...stamp, catalog_revision: 4 }), mixed),
+        withheld('catalog_changed'));
+    // Mismatched per-index grants with the same top-level union.
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [])], [B, body(B, [S1])], [C, body(C, [S1])]]), mixed), withheld('selection_differs'), 'grants swapped between A and B');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [])]]), mixed), withheld('selection_differs'), 'C read whole');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1, S2])], [B, body(B, [])], [C, body(C, [S1])]]), mixed), withheld('selection_differs'), 'A attributed to another set');
+    // Unverifiable per-index grants.
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, { content: [{ type: 'text', text: '{}' }] }]]), mixed), withheld('selection_differs'), 'C body has no scope observation');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(A, [S1])]]), mixed), withheld('selection_differs'), 'C body observes another index');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])]], [A, B, C]), mixed), withheld('selection_differs'), 'a selected member is missing');
+    // Top-level selection differences.
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])]]), mixed), withheld('selection_differs'), 'subset');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])], ['idx_' + 'e'.repeat(32), body('idx_' + 'e'.repeat(32), [S1])]]), mixed), withheld('selection_differs'), 'superset');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]], undefined, [S2]), mixed), withheld('selection_differs'), 'another set');
+    assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]], undefined, [S1, S2]), mixed), withheld('selection_differs'), 'wider Projects');
 });

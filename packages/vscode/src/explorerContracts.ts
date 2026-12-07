@@ -275,6 +275,8 @@ export interface SearchScopeSummary {
  * its direct indexes plus the scoped members of its index sets, the sets as Projects, and for each
  * index reached only through sets, the sets that grant it. */
 export interface OpenDefaultSelection {
+    /** The catalog revision the selection was resolved at, before the read was sent. */
+    readonly revision: number;
     readonly indexes: readonly string[];
     readonly projects: readonly string[];
     readonly via: Readonly<Record<string, readonly string[]>>;

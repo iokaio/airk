@@ -140,6 +140,8 @@ export interface SearchState {
     readonly titleReads?: readonly EvidenceObservation[];
     readonly outlineNotes?: readonly string[];
     readonly searchLimitNote?: string;
+    /** Why local scoring was withheld from a stored-default read whose results are still shown. */
+    readonly scoringWithheld?: string;
     readonly generation: number;
     readonly query: string;
     readonly busy: boolean;

@@ -1309,12 +1309,13 @@ test('a stored workspace default reads the full native body and keeps a retryabl
     const workspace = { state: 'workspace', workspace: '/src/demo', workspaceDefault: stored };
     let route: any = workspace, changed = () => {};
     (f.host as any).readRoute = () => route;
-    let confirmed = true;
-    const resolutions: unknown[] = [];
+    // The request-time resolution: revision 48 unless the test moves the catalog.
+    let confirmed = true, resolvedRevision = 48;
+    const log: unknown[] = [];
     (f.host as any).windowScope = windowScope(true, { onDidChange: (listener: () => void) => { changed = listener; return disposable; },
         searchScopeSummary: () => ({ available: true, active: false, outOfDate: false, remembered: false, ...(route ? { route } : {}) }),
-        openDefaultSelection: async (stored: string, revision: number) => { resolutions.push([stored, revision]); return { indexes: [index], projects: [], via: {} }; },
-        confirmWorkspaceDefault: async (captured: unknown) => { resolutions.push(captured); return confirmed; } });
+        openDefaultSelection: async (value: string) => { log.push(['resolve', value]); return { revision: resolvedRevision, indexes: [index], projects: [], via: {} }; },
+        confirmWorkspaceDefault: async (captured: unknown) => { log.push(['confirm', captured]); return confirmed; } });
     const explorer = new (f.explorer.constructor as any)(f.host);
     const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 48 };
     const reply = { truncated: false, publication: { token: 'airk-r1:t' }, scope_observation: { selection: stamp,
@@ -1325,7 +1326,7 @@ test('a stored workspace default reads the full native body and keeps a retryabl
         scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.3 }] };
     const sent: any[] = [], pending: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = [];
     explorer.session = () => ({ call: (tool: string, args: any) => tool === 'airk_search'
-        ? (sent.push(args), new Promise((resolve, reject) => { pending.push({ resolve, reject }); }))
+        ? (sent.push(args), log.push(['send']), new Promise((resolve, reject) => { pending.push({ resolve, reject }); }))
         : Promise.resolve({ payload: { index_state: 'available', publication: { token: 'airk-r1:t' } } }) });
     try {
         explorer.open('#search/query');
@@ -1334,33 +1335,45 @@ test('a stored workspace default reads the full native body and keeps a retryabl
         await flush();
         changed();
         const snapshot = () => panel.posted.filter((row: any) => row.type === 'search.session').at(-1).session;
-        panel.send(r03Request('open'));
+        panel.send(r03Request('open')); await flush();
         pending[0].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
         await flush();
         assert.deepEqual(sent[0], { query: 'x', limit: 5, max_bytes: 8192, full_chunks: false, mode: 'lexical', response_mode: 'full' },
             'the editor sends the same full read as the CLI folder search');
         assert.deepEqual(snapshot().result.nativeResult, reply, 'the complete native body reaches the editor');
         assert.deepEqual(snapshot().result.scoring.scores, [{ ordinaryRank: 2, score: 0.9 }, { ordinaryRank: 1, score: 0.3 }]);
-        assert.deepEqual(resolutions, [[stored, 48], workspace], 'the captured default is resolved at the reply revision and confirmed after the read');
-        const prior = snapshot().result;
-        // A default replaced elsewhere between request and reply: scoring is refused and the prior result is stale.
-        confirmed = false;
-        panel.send({ ...r03Request('changed'), query: 'changed default' });
+        assert.deepEqual(log, [['resolve', stored], ['send'], ['confirm', workspace]], 'resolved before sending, confirmed after the read');
+        assert.equal(snapshot().resultStale, false);
+        const scoreless = () => { assert.equal(snapshot().error, undefined); assert.equal(snapshot().result.scoring, undefined);
+            assert.deepEqual(snapshot().result.hits.map((hit: any) => hit.path), ['a.ts', 'b.ts'], 'the results still show'); };
+        // Revision race: the catalog moved after the request-time resolution (47) and the reply was admitted at 48.
+        resolvedRevision = 47;
+        panel.send({ ...r03Request('race'), query: 'catalog race' }); await flush();
         pending[1].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
         await flush();
-        assert.match(snapshot().error, /stored workspace default changed during the read/);
-        assert.deepEqual(snapshot().result, prior);
+        scoreless();
+        assert.match(snapshot().result.warnings[0], /index library changed during the read/);
         assert.equal(snapshot().resultStale, true);
-        // A reply for another index than the captured default's selection is refused.
+        // A default replaced elsewhere between request and reply.
+        resolvedRevision = 48; confirmed = false;
+        panel.send({ ...r03Request('changed'), query: 'changed default' }); await flush();
+        pending[2].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
+        await flush();
+        scoreless();
+        assert.match(snapshot().result.warnings[0], /stored workspace default changed during the read/);
+        assert.equal(snapshot().resultStale, true);
+        // A reply for another index than the request-time selection.
         confirmed = true;
-        panel.send({ ...r03Request('other-index'), query: 'other index' });
-        pending[2].resolve({ publication: 'airk-r1:t', payload: { ...reply, scope_observation: { ...reply.scope_observation,
+        panel.send({ ...r03Request('other-index'), query: 'other index' }); await flush();
+        pending[3].resolve({ publication: 'airk-r1:t', payload: { ...reply, scope_observation: { ...reply.scope_observation,
             members: [{ ...reply.scope_observation.members[0], index_id: 'idx_' + '7'.repeat(32) }] } }, scoring });
         await flush();
-        assert.match(snapshot().error, /differs from the stored workspace default/);
-        assert.deepEqual(snapshot().result, prior);
-        panel.send({ ...r03Request('interrupted'), query: 'new query' });
-        pending[3].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }));
+        scoreless();
+        assert.match(snapshot().result.warnings[0], /could not be matched exactly/);
+        assert.equal(snapshot().resultStale, false);
+        const prior = snapshot().result;
+        panel.send({ ...r03Request('interrupted'), query: 'new query' }); await flush();
+        pending[4].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }));
         await flush();
         assert.equal(snapshot().failure.retryable, true);
         for (const transient of [undefined, { state: 'failed', code: 'scoped_status_timeout', message: 'warming up' }, { state: 'checking' }, workspace]) {

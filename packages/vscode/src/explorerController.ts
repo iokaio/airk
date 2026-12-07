@@ -16,7 +16,7 @@ import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
 import type { OpenDefaultSelection } from './explorerContracts';
-import { openReplyRevision, openSearchScope, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
+import { bindOpenScoring, openScoringWithheld, type OpenScoringWithheld, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
 import { displayPath } from './explorerSource';
 import { exportStrategy, importPlan, importRecipe, importStrategy, listWorkspaceFiles, loadWorkspaceFile, dirtyAt, openPlanDraft, openSource, savePlanInWorkspace } from './explorerWorkspaceIO';
@@ -163,7 +163,7 @@ export interface WindowScopeHost {
     clearSearchScope(): Promise<void>;
     onDidChange(listener: () => void): { dispose(): void };
     /** The catalog-resolved selection of a stored workspace default at a catalog revision. */
-    openDefaultSelection?(workspaceDefault: string, revision: unknown): Promise<OpenDefaultSelection>;
+    openDefaultSelection?(workspaceDefault: string): Promise<OpenDefaultSelection>;
     /** Re-resolve the folder's stored default after an Open read; false when it changed. */
     confirmWorkspaceDefault?(route: { readonly workspace?: string; readonly workspaceDefault?: string }): Promise<boolean>;
 }
@@ -1116,28 +1116,32 @@ export class ExplorerController implements vscode.Disposable {
                     && JSON.stringify(this.host.specs().find(entry => entry.service?.project === project)) === binding;
                 publish();
                 try {
+                    // Resolve the default's exact selection before sending; scoring never binds to anything the reply supplies.
+                    const owner = this.host.windowScope;
+                    const captured = open?.workspaceDefault && owner?.openDefaultSelection
+                        ? await Promise.resolve().then(() => owner.openDefaultSelection!(open.workspaceDefault!)).catch(() => undefined) : undefined;
+                    if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const result = await this.session().call('airk_search', args, { supersede: 'search', timeout: READ_TRANSPORT_DEADLINE_MS });
                     if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const status = this.statusFor === project && this.statusIdentity === this.control.observationIdentity ? this.status : undefined;
-                    let expected = scope;
+                    let scoring: ReturnType<typeof scoredSearch>, withheld: OpenScoringWithheld | undefined;
                     if (open && result.scoring !== undefined) {
-                        // Bind scoring only to the exact catalog selection of the default captured before sending,
-                        // and only while that default is still the folder's stored default.
-                        const owner = this.host.windowScope;
-                        if (!owner?.openDefaultSelection || !owner.confirmWorkspaceDefault || !open.workspaceDefault) {
-                            throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The stored workspace default could not be confirmed for this Search reply.'));
-                        }
-                        const selection = await owner.openDefaultSelection(open.workspaceDefault, openReplyRevision(result.payload));
-                        if (!await owner.confirmWorkspaceDefault(open)) {
-                            throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The stored workspace default changed during the read. The results are out of date; search again.'));
+                        // Scoring is display enrichment: anything short of an exact binding withholds it and keeps the results.
+                        const bound = bindOpenScoring(result.payload, captured);
+                        if ('withheld' in bound) { withheld = bound.withheld; }
+                        else if (!await owner?.confirmWorkspaceDefault?.(open)) { withheld = 'default_changed'; }
+                        else {
+                            try { scoring = scoredSearch(result.scoring, result.payload, bound.scope); }
+                            catch { withheld = 'selection_differs'; }
                         }
                         if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
-                        expected = openSearchScope(result.payload, selection);
+                    } else {
+                        scoring = scoredSearch(result.scoring, result.payload, scope);
                     }
-                    const scoring = scoredSearch(result.scoring, result.payload, expected);
-                    const view = searchView(project, typed, result.payload, result.publication, this.refs,
+                    let view = searchView(project, typed, result.payload, result.publication, this.refs,
                         { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring, !!open);
-                    const completed = { ...this.searchState!, result: view, resultStale: false, page: 0, busy: false };
+                    if (withheld) view = { ...view, warnings: [openScoringWithheld(withheld), ...view.warnings] };
+                    const completed = { ...this.searchState!, result: view, resultStale: withheld === 'catalog_changed' || withheld === 'default_changed', page: 0, busy: false };
                     if (serializedSearchViewBytes(completed) > 3 * 65_536 + 4_096) {
                         this.refs.clear();
                         throw new EvidenceFailure(explorerError('TOOL_ERROR', 'Search exceeded the presentation byte limit.'));

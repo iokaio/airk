@@ -563,22 +563,43 @@ test('window retry scope exposes a copied public epoch and disappears when the g
     scope.lost();assert.equal(observed.retryScope(),undefined);
 });
 
-test('a stored workspace default resolves to its catalog selection, and a changed default is not confirmed', async () => {
-    const s = session(() => 7);
+test('a stored workspace default resolves at the current catalog revision, and a changed default is not confirmed', async () => {
+    // Set 1 grants idx 1 at revision 7; at revision 8 it also grants idx 2. The stored default never changes.
+    let revision = 7;
+    const granted: Record<number, number[]> = { 7: [1], 8: [1, 2] };
+    const requests: any[] = [];
+    const fake: ScopeSession = {
+        control: async (method: any) => {
+            const request = method.catalog_page.request;
+            requests.push(structuredClone(request));
+            if (request.expected_catalog_revision !== null && request.expected_catalog_revision !== revision) { return { status: 'failure', code: 'catalog_revision_changed' }; }
+            if (request.kind === 'indexes') { return page(revision, [index(1)]); }
+            if (request.kind === 'memberships' && request.project_id === prj(1)) { return page(revision, [...granted[revision].map(n => membership(1, n)), membership(1, 3, [])]); }
+            throw new Error('unexpected control');
+        },
+        scopeSelect: async () => { throw new Error('unexpected select'); },
+        scopeRelease: async () => { throw new Error('unexpected release'); },
+    };
     const stored = (index_ids: string[], index_set_ids: string[]) => JSON.stringify({ folder: '/src/demo', index_ids, index_set_ids, applied_unix_ms: 1 });
     let resolved: any = { workspace: '/src/demo', workspaceDefault: stored([idx(4)], [prj(1)]) }, resolutions = 0;
-    const scope = new WindowScope(s.fake, ready, memento(), base, undefined, { resolveFolder: async () => { resolutions++; return resolved; } } as any);
+    const scope = new WindowScope(fake, ready, memento(), base, undefined, { resolveFolder: async () => { resolutions++; return resolved; } } as any);
     await scope.ensureDefault('/src/demo');
     assert.deepEqual(scope.readRoute(), { state: 'workspace', ...resolved });
-    // Set 1 grants idx 1 and idx 2 at revision 7 (idx 3's membership has an empty scope); idx 4 is named directly.
-    assert.deepEqual(await scope.openDefaultSelection(resolved.workspaceDefault, 7),
-        { indexes: [idx(4), idx(1), idx(2)], projects: [prj(1)], via: { [idx(1)]: [prj(1)], [idx(2)]: [prj(1)] } });
+    requests.length = 0;
+    assert.deepEqual(await scope.openDefaultSelection(resolved.workspaceDefault),
+        { revision: 7, indexes: [idx(4), idx(1)], projects: [prj(1)], via: { [idx(1)]: [prj(1)] } });
+    // The current revision is read first, and the sets expand at exactly that revision.
+    assert.deepEqual(requests.map(request => [request.kind, request.project_id, request.expected_catalog_revision]),
+        [['indexes', null, null], ['memberships', prj(1), 7]]);
+    // Membership drift under the same stored default resolves to a different selection at a different revision.
+    revision = 8;
+    assert.deepEqual(await scope.openDefaultSelection(resolved.workspaceDefault),
+        { revision: 8, indexes: [idx(4), idx(1), idx(2)], projects: [prj(1)], via: { [idx(1)]: [prj(1)], [idx(2)]: [prj(1)] } });
     // A directly named index reads whole even when a chosen set also contains it.
-    assert.deepEqual(await scope.openDefaultSelection(stored([idx(1)], [prj(1)]), 7),
-        { indexes: [idx(1), idx(2)], projects: [prj(1)], via: { [idx(2)]: [prj(1)] } });
-    assert.deepEqual(await scope.openDefaultSelection(stored([idx(4)], []), 7), { indexes: [idx(4)], projects: [], via: {} });
-    await assert.rejects(scope.openDefaultSelection(stored([idx(4)], [prj(1)]), 8), (error: any) => error.code === 'catalog_revision_changed');
-    await assert.rejects(scope.openDefaultSelection(stored([], []), 7), (error: any) => error.code === 'window_scope_selection_invalid');
+    assert.deepEqual(await scope.openDefaultSelection(stored([idx(1)], [prj(1)])),
+        { revision: 8, indexes: [idx(1), idx(2)], projects: [prj(1)], via: { [idx(2)]: [prj(1)] } });
+    assert.deepEqual(await scope.openDefaultSelection(stored([idx(4)], [])), { revision: 8, indexes: [idx(4)], projects: [], via: {} });
+    await assert.rejects(scope.openDefaultSelection(stored([], [])), (error: any) => error.code === 'window_scope_selection_invalid');
     const captured = scope.readRoute() as any;
     assert.equal(await scope.confirmWorkspaceDefault(captured), true);
     // Another client replaced the default between the request and the reply.
