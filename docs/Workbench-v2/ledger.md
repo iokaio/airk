@@ -8349,7 +8349,7 @@ workflows. The worker self-reviewed the change. No hosted workflow ran.
 
 ## 7 December 2026 · Repository agent rules for 1.9
 
-The user decided to keep standing rules in `AGENTS.md` and remove the root `CLAUDE.md`. The two files were byte-identical before deletion (SHA-256 `00f373e72dcbe5981e86febde50f35fdfe6b45ab6a9ea9e42bf06488dc44e252`). The topic branch `chore/remove-claude-md` starts at `261f9d7d1899050949c072aa897dab39f97390b0` in the Orca dispatch worktree. [Decision 86](decisions.md)
+The user decided to keep standing rules in `AGENTS.md` and remove the root `CLAUDE.md`. The two files were byte-identical before deletion (SHA-256 `00f373e72dcbe5981e86febde50f35fdfe6b45ab6a9ea9e42bf06488dc44e252`). The topic branch `chore/remove-claude-md` starts at `261f9d7d1899050949c072aa897dab39f97390b0` in the Orca dispatch worktree. [Decision 87](decisions.md)
 
 The checked Windows shell verified the user, default owner and interactive Explorer as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. The CI quick-check job continues to call `scripts/check-repo.ps1`. That script owns the root-file policy, and the archive check still verifies its pinned `AGENTS.md` and local links. The tracked Orca seat setup guide and workflow files contain no references to the repository's former rules file.
 

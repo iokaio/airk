@@ -144,7 +144,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 ### Contributor guidance
 
-`AGENTS.md` is the repository’s standing agent rules file. Claude Code 2.1.277 and later can read it directly. [Workbench decision 86](../Workbench-v2/decisions.md)
+`AGENTS.md` is the repository’s standing agent rules file. Claude Code 2.1.277 and later can read it directly. [Workbench decision 87](../Workbench-v2/decisions.md)
 
 ## Upgrade and compatibility
 
