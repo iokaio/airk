@@ -7734,3 +7734,54 @@ The initial C: reserve was 20 GiB above the 150 GiB floor. D: retained its
 space rose from 691,526,078,464 to 698,957,164,544 bytes. D: had
 1,952,455,426,048 free bytes. Five timing reports were copied with matching
 hashes before removing the disposable target.
+
+## 7 December 2026 — Corrections for 1.8.221 editor gate cases 13.5, 13.7, 13.9 and 13.10
+
+The Windows child worktree `vscode-gate-cases` starts at `88b73ac99` on
+`fix/vscode-gate-cases`. The effective user, default owner and interactive
+Explorer SID matched `TYAI\tdotn`, `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. The evidence is the installed 1.8.221
+run at `wb-gate-1821/temp/integrated-suite/editor-20261207T135708.5276907Z`
+and its per-case receipts.
+
+- **13.5 and 13.7, product and harness.** The preflight catalog and the
+  native search both report Munarium's namespaced Windows root. The
+  passage projector removed the namespace from the source root before
+  comparing it with an index root that still had the namespace. The
+  archived 1.8.221 projection module reproduced the exact passage
+  refusal. The editor now validates and normalizes both roots before
+  comparison. The regression also refuses a different root, revision
+  reference and relative locator. The note cases need the project
+  authority required by decision 57, so a stored Open default now sends
+  the cases to a disposable covering project.
+- **13.9, product.** The interrupted receipt retains the earlier result
+  and the retryable Stop outcome. The failure screenshot shows a ready
+  Explorer with an empty form and the normal Search button after Start.
+  The controller was initialized without the Open scope identity when
+  the host had already resolved a stored default. Reannouncing that
+  default after reconnect looked like a scope change. The regression
+  reproduces the reset before the fix, then verifies the retained
+  diagnostic, the explicit retry and the fresh result. The case records
+  the query and control state on a future Retry control failure.
+- **13.10, harness.** The `scope-resolve.json` receipt contains a stored
+  Munarium default. The case tested the pathname returned by `record`,
+  so its guard accepted the Open route and both sides correctly
+  returned a singleton Open body. The runner now inspects the native
+  response, resolves a disposable covering project when needed, and
+  compares the CLI and editor from the same folder. It still requires
+  a window-owned combined body with exactly the covering index.
+
+Pinned Node 24.15.0 compiled the extension with
+`npm run compile --prefix packages/vscode`. The serialized commands
+`node --test --test-concurrency=1 packages/vscode/out/test/*.test.js packages/vscode/src/test/*.test.mjs`
+and `node --test --test-concurrency=1 packages/ui/test/*.test.mjs` passed
+1,129 of 1,131 in 52.371 seconds and 253 of 254 in 78.595 seconds,
+respectively, with two and one opt-in skips. The final focused run passed
+all three gate regressions. The repository check passed for 5,187 files.
+`node --test scripts/integrated-suite/extension-suite.test.cjs` passed
+all nine tests. The `python -B scripts/dev/contract_types.py <contract> --check`
+runs passed for I2, I3, Workbench packet and Workbench reads. The focused
+failure reproductions and candidate logs are under
+`vscode-gate-cases/temp/vscode-gate-validation/`. No native service source
+or wire contracts changed. The gate seat owns the installed rerun against
+the corrected candidate. No paid calls ran.

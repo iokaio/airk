@@ -61,6 +61,42 @@ test('source discovery binds the nested native WindowScope and caches only its c
     await read(); assert.equal(calls,3);
 });
 
+test('13.5 and 13.7 project a passage from a namespaced Windows index root', async () => {
+    const { projectEditorPassages } = require('../workbench/searchProjection') as typeof import('../workbench/searchProjection');
+    const index = indexIds[0], rootId = 'src_' + '19'.repeat(16), collection = 'fixture';
+    const root = 'D:\\indexed\\fixture', relative = 'docs/use.md';
+    const incarnation = '39'.repeat(16), revision = '94'.repeat(32);
+    const publication = { token: ['airk-r1', incarnation, 3, revision].join(':'), collection, generation: 3, incarnation, revision };
+    const origin = { index_id: index, source_root_id: rootId, source_relative_path: relative, project_ids: [], publication_ref: { member: 0 } };
+    const payload = {
+        schema: 'airk.combined-read/1',
+        publication_vector: { members: [{ index_id: index, state: 'published', publication }] },
+        members: [{ index_id: index, outcome: 'complete', result: {
+            hits: [{ text: 'indexed citation', citation: { path: relative, start_line: 8, end_line: 8, content_hash: '39'.repeat(32) } }],
+        } }],
+        ranking: [{ index_id: index, origin, result_pointer: '/members/0/result/hits/0' }],
+    };
+    const backing = '\\\\?\\' + root;
+    const sources = [{ id: rootId, index_id: index, canonical_path: backing, aliases: [] }];
+    const selected = { id: index, name: 'Fixture', root: backing, collection, sources, open: true as const };
+    const project = (value: typeof payload, catalog = selected) =>
+        projectEditorPassages(value, [catalog], 'citation', 1, async () => ({ members: [] }), () => {});
+    const result = (await project(payload)).results[0];
+    assert.equal(result.root, root);
+    assert.equal(result.startLine, 8);
+    assert.deepEqual(result.origin, { index_id: index, source_root_id: rootId, source_relative_path: relative, project_ids: [], publication });
+    await assert.rejects(project(payload, { ...selected, root: root + '-other' }), /granted root, indexed revision or locator/);
+    for (const change of [
+        { source_root_id: 'src_' + '21'.repeat(16) },
+        { publication_ref: { member: 1 } },
+        { source_relative_path: 'docs/other.md' },
+    ]) {
+        const bad = structuredClone(payload);
+        Object.assign(bad.ranking[0].origin, change);
+        await assert.rejects(project(bad), /granted root, indexed revision or locator/);
+    }
+});
+
 class Disposable { constructor(private readonly action: () => void = () => {}) {} dispose() { this.action(); } }
 class Emitter<T> { readonly listeners = new Set<(value: T) => void>(); event = (listener: (value: T) => void) => { this.listeners.add(listener); return new Disposable(() => this.listeners.delete(listener)); }; fire(value: T) { for (const listener of [...this.listeners]) listener(value); } }
 function loadWithVscode(stub: any) {

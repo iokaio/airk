@@ -66,7 +66,7 @@ async function observeIndex(c, index, timeout, fixture = false) {
 
 async function createFixtureIndex(c) {
     const directory = path.join(c.directory, 'fixture');
-    const name = c.input.fixtureName;
+    const name = c.fixtureName;
     requireInput(/^editor-fixture-[a-f0-9]{32}$/.test(name), 'Missing checked fixture directory name');
     const fixture = {
         name,
@@ -182,4 +182,4 @@ async function retireFixtureIndex(c) {
     await c.record('fixture-cleanup', { removable: true, index: fixture.index, set, receipt });
 }
 
-module.exports = { catalogIndexes, retireFixtureIndex, selectSecondIndex };
+module.exports = { catalogIndexes, createFixtureIndex, retireFixtureIndex, selectSecondIndex };

@@ -1301,7 +1301,7 @@ for (const state of ['checking', 'failed'] as const) {
     });
 }
 
-test('a stored workspace default reads the full native body and keeps a retryable Search through a failed re-resolution', async () => {
+test('13.9 a pre-resolved workspace default keeps a retryable Search through reconnect and re-resolution', { timeout: 3000 }, async () => {
     const f = controller(), index = 'idx_' + '6'.repeat(32), identity = '8'.repeat(64);
     const stored = JSON.stringify({ folder: '/src/demo', index_ids: [index], index_set_ids: [], applied_unix_ms: 1 });
     const workspace = { state: 'workspace', workspace: '/src/demo', workspaceDefault: stored };
@@ -1323,15 +1323,20 @@ test('a stored workspace default reads the full native body and keeps a retryabl
     const scoring = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 2,
         scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.3 }] };
     const sent: any[] = [], pending: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = [];
+    let searchStarted: (() => void) | undefined;
     explorer.session = () => ({ call: (tool: string, args: any) => tool === 'airk_search'
-        ? (sent.push(args), log.push(['send']), new Promise((resolve, reject) => { pending.push({ resolve, reject }); }))
+        ? (sent.push(args), log.push(['send']), new Promise((resolve, reject) => {
+            pending.push({ resolve, reject });
+            searchStarted?.();
+        }))
         : Promise.resolve({ payload: { index_state: 'available', publication: { token: 'airk-r1:t' } } }) });
     try {
         explorer.open('#search/query');
         const panel = panels.at(-1);
         panel.send({ v: 1, type: 'ready', requestId: 'ready' });
         await flush();
-        changed();
+        // The host resolved its default before Explorer subscribed. No route change
+        // is emitted for an unchanged default.
         const snapshot = () => panel.posted.filter((row: any) => row.type === 'search.session').at(-1).session;
         panel.send(r03Request('open')); await flush();
         pending[0].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
@@ -1371,15 +1376,29 @@ test('a stored workspace default reads the full native body and keeps a retryabl
         assert.equal(snapshot().resultStale, false);
         const prior = snapshot().result;
         panel.send({ ...r03Request('interrupted'), query: 'new query' }); await flush();
-        pending[4].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }));
+        const nativeFailure = { error: { code: 'service_start_failed', retryable: false } };
+        pending[4].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }, nativeFailure));
         await flush();
         assert.equal(snapshot().failure.retryable, true);
         for (const transient of [undefined, { state: 'failed', code: 'scoped_status_timeout', message: 'warming up' }, { state: 'checking' }, workspace]) {
             route = transient; changed();
+            assert.deepEqual(explorer.searchState?.result, prior, JSON.stringify(transient));
             assert.deepEqual(snapshot().result, prior, JSON.stringify(transient));
             assert.equal(snapshot().failure?.retryable, true, 'Retry search stays offered: ' + JSON.stringify(transient));
             assert.equal(snapshot().form.query, 'new query');
+            assert.deepEqual(snapshot().nativeFailure, nativeFailure);
         }
+        assert.equal(pending.length, 5, 'reconnect does not send a search');
+        const started = new Promise<void>(resolve => { searchStarted = resolve; });
+        const retried = explorer.dispatch({ ...r03Request('retry'), query: 'new query' });
+        await Promise.race([started, retried.then(() => { throw Error('Retry settled without a native search'); })]);
+        assert.equal(snapshot().busy, true);
+        pending[5].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
+        await retried;
+        assert.equal(snapshot().result.query, 'new query');
+        assert.equal(snapshot().resultStale, false);
+        assert.equal(snapshot().failure, undefined);
+        assert.equal(snapshot().nativeFailure, undefined);
         route = { state: 'cleared' }; changed();
         assert.equal(explorer.searchState, undefined, 'an explicit Clear still replaces the retained evidence');
     } finally { explorer.dispose(); f.explorer.dispose(); }

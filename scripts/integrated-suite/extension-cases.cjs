@@ -5,7 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
-const { selectSecondIndex } = require('./extension-fixture.cjs');
+const { createFixtureIndex, selectSecondIndex } = require('./extension-fixture.cjs');
 
 const EXPLORER = '!!document.querySelector(".airk-explorer") && document.visibilityState === "visible"';
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
@@ -118,7 +118,7 @@ function settledSearchAfterBusy(events, query) {
     return busy >= 0 && busy < sessions.length - 1 ? sessions.at(-1) : undefined;
 }
 
-async function searchParity(c, query, label) {
+async function searchParity(c, query, label, workspace = c.input.munarium) {
     const view = await search(c, query);
     await c.record(label + '-view', view);
     expect(view.result && !view.error, 'Editor search refused: ' + JSON.stringify(view.error));
@@ -130,7 +130,7 @@ async function searchParity(c, query, label) {
         ...(form.limitPerIndex === undefined ? {} : { limit_per_index: form.limitPerIndex }),
     })];
     // Exercise the implicit CLI read from the same folder that owns the editor's native grant.
-    const cli = await c.cli(args, { cwd: c.input.munarium, timeout: 120_000 });
+    const cli = await c.cli(args, { cwd: workspace, timeout: 120_000 });
     const actual = await c.record(label + '-editor', view.result.nativeResult ?? null);
     const control = await c.record(label + '-cli', cli);
     expect(view.result.nativeResult, 'Editor omitted the complete native search result');
@@ -221,10 +221,28 @@ async function openRecords(c) {
     await readView(c, WORKBENCH, '!!document.querySelector(' + JSON.stringify(RECORDS) + ')', 'project dispositions');
 }
 
-async function saveNote(c) {
-    const query = c.input.queries.search[0].query;
-    // Establish the implicit covering-index route with a local Search. Applying
-    // a scope in Indexes would also save a default for the live workspace.
+async function coveringWorkspace(c, createFixture = createFixtureIndex) {
+    let { munarium: workspace, index } = c.input;
+    let query = c.input.queries.search[0].query;
+    const resolve = folder => c.cli(['--root', folder, 'scope', 'resolve']);
+    let resolved = await resolve(workspace);
+    await c.record('scope-resolve', resolved);
+    if (resolved.workspace) {
+        // An Open workspace default grants reads but cannot save a project disposition
+        // or exercise the covering-index route. Use the disposable project instead.
+        index = await createFixture(c);
+        workspace = c.fixture.source;
+        query = 'Juniper Observatory';
+        resolved = await resolve(workspace);
+        await c.record('fixture-scope-resolve', resolved);
+    }
+    requireInput(!resolved.workspace && isDeepStrictEqual(resolved.selection?.index_ids, [index.id]) &&
+        resolved.selection?.project_ids?.length > 0, 'The test folder did not resolve a single covering index with project membership');
+    return { workspace, index, query };
+}
+
+async function saveNote(c, query) {
+    // Establish the inferred project grant without saving a workspace default.
     await watchSearch(c);
     const scope = await search(c, query);
     await c.record('review-scope', scope);
@@ -538,8 +556,9 @@ const cases = {
         await c.takeScreenshot('selection');
     },
     async '13.5'(c) {
-        await boot(c, { workspace: c.input.munarium });
-        const saved = await saveNote(c);
+        const { workspace, query } = await coveringWorkspace(c);
+        await boot(c, { workspace });
+        const saved = await saveNote(c, query);
         await reopenNote(c, saved);
         await c.takeScreenshot('reopened-note');
         const opened = await readView(c, WORKBENCH,
@@ -547,7 +566,7 @@ const cases = {
             'Open source on the reopened note citation');
         expect(opened, 'The reopened citation cannot open its source');
         await click(c, WORKBENCH, RECORDS + ' button', 'Open source');
-        const expected = path.join(c.input.munarium, saved.hit.origin.source_relative_path);
+        const expected = path.join(workspace, saved.hit.origin.source_relative_path);
         const location = await c.ui.until(async () => {
             const value = await c.request('editor');
             return samePath(value?.path, expected) && value;
@@ -568,15 +587,15 @@ const cases = {
         await c.takeScreenshot('help');
     },
     async '13.7'(c) {
-        const before = await boot(c, { workspace: c.input.munarium });
-        const query = c.input.queries.search[0].query;
+        const { workspace, query } = await coveringWorkspace(c);
+        const before = await boot(c, { workspace });
         let saved, historySaved = false;
         const failures = [];
         try { await createHistory(c, query); historySaved = true; } catch (error) { failures.push(error); }
-        try { saved = await saveNote(c); } catch (error) { failures.push(error); }
+        try { saved = await saveNote(c, query); } catch (error) { failures.push(error); }
         const first = await boundService(c);
         await c.close();
-        const beforeReload = await boot(c, { workspace: c.input.munarium, persistent: true });
+        const beforeReload = await boot(c, { workspace, persistent: true });
         let reloaded;
         try {
             reloaded = await c.reload();
@@ -587,7 +606,7 @@ const cases = {
         } finally {
             try { await c.close(); } catch (error) { failures.push(error); }
         }
-        const reopened = await boot(c, { workspace: c.input.munarium });
+        const reopened = await boot(c, { workspace });
         await status(c, 'AIRK');
         const last = await boundService(c);
         expect(before.pid !== reopened.pid &&
@@ -672,7 +691,17 @@ const cases = {
             }
             // Start a new observation before clicking Retry. Recovery can republish the interrupted session.
             await listen(c, EXPLORER, 'search.session', '__airkSuiteSearch');
-            await click(c, EXPLORER, '.search-form button[type="submit"]', 'Retry search');
+            try {
+                await click(c, EXPLORER, '.search-form button[type="submit"]', 'Retry search');
+            } catch (error) {
+                const control = (await c.ui.document(EXPLORER, `(() => {
+                    const form = document.querySelector('.search-form');
+                    const button = form?.querySelector('button[type="submit"]');
+                    return { query: form?.querySelector('input')?.value, label: button?.textContent.trim(), disabled: button?.disabled };
+                })()`).catch(() => undefined))?.value;
+                await c.record('retry-control', control ?? null);
+                throw error;
+            }
             const recovered = await readView(c, EXPLORER,
                 '(' + settledSearchAfterBusy.toString() + ')(' + observations('__airkSuiteSearch') + ', ' + JSON.stringify(next) + ')',
                 'fresh search completion after Start for ' + next, 30_000);
@@ -683,24 +712,21 @@ const cases = {
         });
     },
     async '13.10'(c) {
-        const memberships = await c.cli(['library', 'list', '--kind', 'memberships', '--index', c.input.index.id]);
-        requireInput(memberships.page?.items?.some(item => item.value.index_id === c.input.index.id), 'Munarium is not in an index set');
+        const { workspace, index, query } = await coveringWorkspace(c);
+        const memberships = await c.cli(['library', 'list', '--kind', 'memberships', '--index', index.id]);
+        requireInput(memberships.page?.items?.some(item => item.value.index_id === index.id), 'The covering index is not in an index set');
         await c.record('memberships', memberships);
-        // A stored workspace default takes precedence over the covering index (1.8.220 scope parity),
-        // so the covering-index fallback is only observable on a folder without one.
-        const resolved = await c.record('scope-resolve', await c.cli(['--root', c.input.munarium, 'scope', 'resolve']));
-        requireInput(!resolved.workspace, 'A stored workspace default applies to munarium; the covering-index fallback needs a folder without one');
-        await boot(c, { workspace: c.input.munarium });
+        await boot(c, { workspace });
         await watchSearch(c);
-        const { cli, view } = await searchParity(c, c.input.queries.search[0].query, 'covering-index');
+        const { cli, view } = await searchParity(c, query, 'covering-index', workspace);
         for (const result of [body(cli), view.result.nativeResult]) {
             expect(result.schema === 'airk.combined-read/1' && result.selection?.selection?.owner === 'window' &&
-                isDeepStrictEqual(result.selection.index_ids, [c.input.index.id]) &&
-                result.members?.length === 1 && result.members[0].index_id === c.input.index.id,
+                isDeepStrictEqual(result.selection.index_ids, [index.id]) &&
+                result.members?.length === 1 && result.members[0].index_id === index.id,
                 'Search did not return a combined window body limited to the covering index');
         }
         await c.takeScreenshot('covering-index');
     },
 };
 
-module.exports = { cases, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };
+module.exports = { cases, coveringWorkspace, settledSearchAfterBusy, boot, workbenchSearch, WORKBENCH };

@@ -260,7 +260,14 @@ export class ExplorerController implements vscode.Disposable {
         });
         this.listeners.push(this.control.onDidChange(() => this.observedControl()), host.onDidChangeSpecs(() => this.specsChanged()), host.suggestions.onDidChange(() => this.publish()));
         if(host.onDidChangeWorkbenchVisibility)this.listeners.push(host.onDidChangeWorkbenchVisibility(()=>this.publish()));
-        if(host.windowScope){this.scopeIdentity=JSON.stringify(windowSearchScope(host.windowScope.searchScopeSummary()));this.listeners.push(host.windowScope.onDidChange(()=>this.searchScopeChanged()));}
+        if (host.windowScope) {
+            const summary = host.windowScope.searchScopeSummary();
+            const window = windowSearchScope(summary);
+            const workspace = !window && summary.route?.state === 'workspace' ? summary.route : undefined;
+            this.scopeIdentity = JSON.stringify(window ?? workspace);
+            this.scopeFromRoute = workspace !== undefined;
+            this.listeners.push(host.windowScope.onDidChange(() => this.searchScopeChanged()));
+        }
         if(host.onDidChangeWindowContext)this.listeners.push(host.onDidChangeWindowContext(()=>{this.publish();this.observeConnectedContext();}));
         this.selectDefault();
         this.rememberSource(vscode.window.activeTextEditor);

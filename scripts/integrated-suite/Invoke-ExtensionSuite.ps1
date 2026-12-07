@@ -65,7 +65,7 @@ if (!$AllowServiceRemoval) {
 if ($SecondIndexedFolder) { $SecondIndexedFolder = Resolve-Input $SecondIndexedFolder }
 
 $run = Join-Path $root ('temp/integrated-suite/editor-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
-$fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N')
+$fixtureNames = @{}
 Add-OwnedDirectory (Join-Path $root 'temp')
 Add-OwnedDirectory (Join-Path $root 'temp/integrated-suite')
 Add-OwnedDirectory $run
@@ -78,8 +78,9 @@ foreach ($id in $cases) {
             'home/AppData/Local', 'home/AppData/Roaming')) {
         Add-OwnedDirectory (Join-Path $folder $relative)
     }
-    if ($id -eq '13.1') {
-        foreach ($relative in @('fixture', "fixture/$fixtureName", 'fixture/data')) {
+    if ($id -in @('13.1', '13.5', '13.7', '13.10')) {
+        $fixtureNames[$id] = 'editor-fixture-' + [Guid]::NewGuid().ToString('N')
+        foreach ($relative in @('fixture', "fixture/$($fixtureNames[$id])", 'fixture/data')) {
             Add-OwnedDirectory (Join-Path $folder $relative)
         }
     }
@@ -102,7 +103,7 @@ $pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Loca
 Write-OwnedJson $config @{
     root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
     previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
-    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder; fixtureName = $fixtureName
+    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder; fixtureNames = $fixtureNames
     expectedServiceVersion = $ExpectedServiceVersion; allowVersionSkew = [bool]$AllowVersionSkew
     allowServiceRemoval = [bool]$AllowServiceRemoval
     pointer = $pointer; identity = ($identity | Select-Object UserName, UserSid, OwnerSid, SessionId)

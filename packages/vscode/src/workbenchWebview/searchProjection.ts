@@ -9,6 +9,8 @@ import type { PassageIndex, ReadOutline } from '../workbench/searchProjection';
 import type { SearchLocation, SearchState } from '../workbench/contracts';
 
 function indexedSources(input: PassageIndex): SearchIndex {
+    const primaryRoot = absoluteRoot(input.root);
+    if (!primaryRoot) throw Error('The scoped catalog returned an invalid index root.');
     const roots = new Map<string,SourceFolder>(), projects = new Map<string,SourceScope[]>();
     for (const row of input.sources) {
         const project = string(row.project_id), root = string(input.open ? row.id : row.source_root_id);
@@ -18,7 +20,7 @@ function indexedSources(input: PassageIndex): SearchIndex {
                 || !row.aliases.every(alias=>typeof alias === 'string' && /^[a-z0-9_-]{1,32}$/.test(alias))) {
             throw Error('The scoped catalog returned an invalid source.');
         }
-        const folder = {path,primary:rootKey(path)===rootKey(input.root),aliases:row.aliases as string[]};
+        const folder = {path,primary:rootKey(path)===rootKey(primaryRoot),aliases:row.aliases as string[]};
         const prior = roots.get(root);
         if (prior && JSON.stringify(prior)!==JSON.stringify(folder)) throw Error('The catalog returned two paths for the same source root.');
         roots.set(root,folder);

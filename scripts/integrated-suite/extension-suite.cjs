@@ -159,7 +159,7 @@ async function runCase(input, id, preflightIssue) {
         }
         try {
             await c.close();
-            if (id === '13.1') await retireFixtureIndex(c);
+            if (id === '13.1' || c.fixture) await retireFixtureIndex(c);
         } catch (error) {
             receipt.cleanupError = String(error);
             if (receipt.result === 'pass') receipt.result = 'harness failure';

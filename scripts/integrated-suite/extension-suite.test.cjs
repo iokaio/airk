@@ -5,7 +5,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { verifyUpgradePair, verifyVersionPair } = require('./extension-suite.cjs');
 const { retireFixtureIndex, selectSecondIndex } = require('./extension-fixture.cjs');
-const { settledSearchAfterBusy } = require('./extension-cases.cjs');
+const { coveringWorkspace, settledSearchAfterBusy } = require('./extension-cases.cjs');
 
 const currentSchema = 'airk-install-record/2';
 
@@ -52,6 +52,39 @@ test('13.9 waits for a new search rather than accepting a replayed retry state',
     assert.equal(select(interrupted, pending, interrupted), interrupted);
 });
 
+test('13.5, 13.7 and 13.10 choose a disposable covering route when scope resolve returns a stored default', async () => {
+    const munarium = path.resolve('fake-munarium'), index = { id: 'idx_' + 'a'.repeat(32) };
+    const source = path.resolve('private-editor-fixture'), alternate = { id: 'idx_' + 'b'.repeat(32) };
+    const project = 'prj_' + 'c'.repeat(32), commands = [], records = [];
+    const stored = { workspace: munarium, default: { index_ids: [index.id], index_set_ids: [] } };
+    let initial = stored, fixtureScope = { selection: { index_ids: [alternate.id], project_ids: [project] } };
+    let fixtureCalls = 0;
+    const c = {
+        input: { munarium, index, queries: { search: [{ query: 'original query' }] } },
+        async cli(args) {
+            commands.push(args);
+            return args[1] === munarium ? initial : fixtureScope;
+        },
+        async record(name, value) {
+            records.push([name, value]);
+            return path.resolve(name + '.json');
+        },
+    };
+    const create = async () => { fixtureCalls++; c.fixture = { source }; return alternate; };
+    assert.deepEqual(await coveringWorkspace(c, create), { workspace: source, index: alternate, query: 'Juniper Observatory' });
+    assert.deepEqual(commands, [['--root', munarium, 'scope', 'resolve'], ['--root', source, 'scope', 'resolve']]);
+    assert.deepEqual(records, [['scope-resolve', stored], ['fixture-scope-resolve', fixtureScope]]);
+    initial = { selection: { index_ids: [index.id], project_ids: [project] } };
+    assert.deepEqual(await coveringWorkspace(c, create), { workspace: munarium, index, query: 'original query' });
+    assert.equal(fixtureCalls, 1, 'An existing covering route needs no fixture mutation');
+    initial = stored;
+    for (const invalid of [stored, { selection: { index_ids: [index.id], project_ids: [project] } },
+        { selection: { index_ids: [alternate.id], project_ids: [] } }]) {
+        fixtureScope = invalid;
+        await assert.rejects(coveringWorkspace(c, create), /single covering index with project membership/);
+    }
+});
+
 function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {}) {
     const namespace = 'a'.repeat(32);
     const digest = 'b'.repeat(64);
@@ -78,8 +111,9 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {
     }
     const c = {
         directory: path.resolve('fake-extension-case'),
+        fixtureName,
         input: {
-            index: { id: 'idx_' + 'e'.repeat(32) }, munarium: path.resolve('fake-munarium'), fixtureName,
+            index: { id: 'idx_' + 'e'.repeat(32) }, munarium: path.resolve('fake-munarium'),
             health: { observation: { catalog_clock: { namespace } } },
         },
         async record(name, value) {
@@ -163,7 +197,7 @@ test('13.1 reuses a ready second index and leaves its catalog entry alone', asyn
 test('13.1 creates one reviewed private index and proves retirement before permitting deletion', async t => {
     const { c, commands, records, writes } = fixtureCase(t);
     const index = await selectSecondIndex(c);
-    assert.equal(index.backing.root, path.join(c.directory, 'fixture', c.input.fixtureName));
+    assert.equal(index.backing.root, path.join(c.directory, 'fixture', c.fixtureName));
     assert.equal(index.backing.data_root, path.join(c.directory, 'fixture', 'data'));
     assert.equal(writes.mock.callCount(), 1);
     await retireFixtureIndex(c);

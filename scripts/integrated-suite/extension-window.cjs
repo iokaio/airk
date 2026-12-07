@@ -91,6 +91,7 @@ class EditorCase {
     constructor(input, id) {
         this.input = input;
         this.id = id;
+        this.fixtureName = input.fixtureNames?.[id];
         this.directory = path.join(input.run, id);
         this.profile = path.join(this.directory, 'profile');
         this.extensions = path.join(this.directory, 'extensions');
