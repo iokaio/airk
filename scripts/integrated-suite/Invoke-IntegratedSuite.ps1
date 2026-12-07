@@ -1339,22 +1339,30 @@ function In-Place-Upgrade {
     })
     Capture-UpgradeCatalog '10-after-library'
     # A just-started service answers status with the typed service_starting
-    # status (decision of 6 December 2026). Wait for it to end within a
-    # bounded deadline. A refusal fails its probe and is never retried, and a
-    # starting status may never carry an index observation.
+    # status (decision of 6 December 2026). Wait for it to end before one
+    # absolute deadline: every probe's wall limit is the time left, a probe
+    # that finishes after the deadline fails whatever it returns, and no probe
+    # starts without time left. A refusal fails its probe and is never
+    # retried, and a starting status may never carry an index observation.
     $startup = [Diagnostics.Stopwatch]::StartNew()
+    $startupLeft = { $StartupDeadlineSeconds - $startup.Elapsed.TotalSeconds }
     for ($attempt = 1; ; $attempt++) {
+        if (!$WhatIf -and (& $startupLeft) -lt 1) {
+            Need-Pass (Observe "10-after-index-startup-$attempt" 'Wait for service_starting to end' {
+                throw "The service was still starting after $StartupDeadlineSeconds seconds."
+            })
+        }
         $probe = Air "10-after-index-startup-$attempt" @('index','status') $repo {
             param($d)
+            Require ((& $startupLeft) -gt 0) "Status was observed after the $StartupDeadlineSeconds second startup deadline."
             if ($d.index_error.code -eq 'service_starting') {
                 Require ($d.index_state -eq 'unknown' -and $null -eq $d.publication -and $null -eq $d.files -and
                     $null -eq $d.scope_observation) 'A starting status claimed an index observation.'
-                Require ($startup.Elapsed.TotalSeconds -lt $StartupDeadlineSeconds) "The service was still starting after $StartupDeadlineSeconds seconds."
             }
-        }
+        } ([int][Math]::Max(1, [Math]::Ceiling([Math]::Min(120, (& $startupLeft)))))
         Need-Pass $probe
         if ($WhatIf -or $probe.data.index_error.code -ne 'service_starting') { break }
-        Start-Sleep -Seconds 5
+        Start-Sleep -Milliseconds ([int][Math]::Max(0, [Math]::Min(5000, 1000 * (& $startupLeft))))
     }
     Need-Pass (Air '10-after-index' @('index','status') $repo {
         param($d)

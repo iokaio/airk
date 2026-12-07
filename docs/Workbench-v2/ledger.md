@@ -6279,3 +6279,18 @@ Windows incremental default and the worktree's own `target`.
   `fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json`.
 
 Not run: the installed gate rerun, the full suites and macOS.
+
+### Copilot review corrections for the service-starting status
+
+The Copilot review of `773d06938` had three findings, all fixed.
+- **P1, probe identity.** The warm-up probe accepted any same-version
+  Health peer. `Backend` now records the service incarnation of each
+  `airk_status` connection and requests Health with that
+  `expected_instance`. The reply must name the same instance. Without a
+  recorded instance, nothing is sent.
+- **P1, VS Code headline.** It let retained pause, running, route and
+  freshness presentation replace `starting…`. Starting now precedes them
+  all in `headline`.
+- **P2, runner deadline.** The G1 warm-up wait now uses one absolute
+  deadline. Each probe's wall limit is the time left, and a probe
+  finishing after the deadline fails whatever it returns.

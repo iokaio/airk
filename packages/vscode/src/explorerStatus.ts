@@ -195,6 +195,10 @@ export function headline(connection: ConnectionState, status: StatusSummary | un
     if (connection === 'disconnected') { return { word: 'disconnected', severity: 'error' }; }
     if (connection === 'connecting') { return { word: 'connecting', severity: 'info' }; }
     if (!projects) { return { word: 'no projects', severity: 'info' }; }
+    // A starting service has observed no index yet. Retained or separately
+    // sampled work, job, route and freshness are not current, so none of them
+    // may replace it.
+    if (status?.indexState === 'unknown' && status.indexError === 'service_starting') { return { word: 'starting…', severity: 'info' }; }
     // A paused index keeps its job record; pause is the cause to name.
     if ((work.paused ?? status?.workPaused) === true) { return { word: 'paused', severity: 'info' }; }
     const jobState = work.jobState ?? status?.workJobState;
@@ -206,8 +210,6 @@ export function headline(connection: ConnectionState, status: StatusSummary | un
     if (status.combined?.partial) { return { word: status.combined.available ? 'partial indexes' : 'member status unknown', severity: 'warn' }; }
     if (status.indexState !== 'available') {
         if (work.pendingJobState === 'pending' || status.freshness === 'pending' || status.freshness === 'running') { return { word: 'indexing…', severity: 'info' }; }
-        // A starting service observed no index yet; it is not a read failure.
-        if (status.indexState === 'unknown' && status.indexError === 'service_starting') { return { word: 'starting…', severity: 'info' }; }
         if (status.indexState === 'unknown' && status.indexError) { return { word: `not readable (${status.indexError})`.slice(0, 96), severity: 'warn' }; }
         return { word: 'index unavailable', severity: 'warn' };
     }

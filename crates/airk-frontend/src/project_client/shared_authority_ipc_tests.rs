@@ -32,6 +32,8 @@ struct Controls {
     hold_health: Mutex<Option<Arc<Gate>>>,
     hold_grant: Mutex<Option<Arc<Gate>>>,
     health_response: Mutex<Option<ControlResponse>>,
+    /// The `expected_instance` of every Health request, in order.
+    health_expected: Mutex<Vec<Option<Incarnation>>>,
 }
 #[derive(Default)]
 struct Queries {
@@ -110,6 +112,11 @@ impl OwnedIpc {
                     let response = match request.method {
                         ControlMethod::Health => {
                             observed.health.fetch_add(1, Ordering::SeqCst);
+                            observed
+                                .health_expected
+                                .lock()
+                                .unwrap()
+                                .push(request.expected_instance);
                             let gate = observed.hold_health.lock().unwrap().take();
                             if let Some(gate) = gate {
                                 gate.hold().await;
@@ -664,4 +671,73 @@ async fn configured_parallel_channels_submit_all_requests_before_any_reply() -> 
         }
     }
     Ok(())
+}
+
+fn fixture_health(instance: Incarnation, uptime_ms: u64) -> Result<ControlResponse> {
+    Ok(ControlResponse::Health {
+        observation: Box::new(ServiceHealth {
+            catalog_clock: None,
+            storage_formats: None,
+            build: None,
+            build_error: None,
+            logs: airk_core::service_logs::LogTelemetry {
+                available: false,
+                dropped_records: 0,
+                write_failures: 0,
+            },
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol: PROTOCOL_VERSION,
+            instance,
+            process_id: std::process::id(),
+            executable_sha256: "00".repeat(32),
+            runtime_sha256: None,
+            user: local_ipc::current_user()?,
+            uptime_ms,
+            policy: airk_kernel::service_broker::Broker::new(instance, Default::default())?
+                .status(Instant::now()),
+        }),
+    })
+}
+
+#[tokio::test]
+async fn warm_up_probe_is_bound_to_the_status_requests_service_incarnation() -> Result<()> {
+    use airk_mcp::remote::{RemoteTools, ServiceStartup};
+    let (_owner, root, scope, backend) = fixture(true)?;
+    let identity = test_identity(scope.project, 1, 121);
+    let ipc = OwnedIpc::new(&root, identity)?;
+    // No status request yet: no incarnation, no probe, no observation.
+    let before = ipc.controls.health.load(Ordering::SeqCst);
+    assert_eq!(backend.service_startup().await, None);
+    assert_eq!(ipc.controls.health.load(Ordering::SeqCst), before);
+    // Only a status request's connection names the probe's incarnation.
+    let other = test_identity(scope.project, 1, 122);
+    let other = WorkerIdentity {
+        service: Incarnation::from_bytes([88; 16]),
+        ..other
+    };
+    backend.record_status_connection("airk_read_file", other);
+    assert_eq!(backend.service_startup().await, None);
+    assert_eq!(ipc.controls.health.load(Ordering::SeqCst), before);
+    backend.record_status_connection("airk_status", identity);
+    backend.record_status_connection("airk_search", other);
+    ipc.controls.health_expected.lock().unwrap().clear();
+    *ipc.controls.health_response.lock().unwrap() = Some(fixture_health(identity.service, 42)?);
+    assert_eq!(
+        backend.service_startup().await,
+        Some(ServiceStartup { uptime_ms: 42 })
+    );
+    assert_eq!(
+        *ipc.controls.health_expected.lock().unwrap(),
+        vec![Some(identity.service)]
+    );
+    // A same-version, same-user peer of another incarnation is not observed,
+    // whether it answers with its own Health or the service's typed refusal.
+    let foreign = Incarnation::from_bytes([77; 16]);
+    *ipc.controls.health_response.lock().unwrap() = Some(fixture_health(foreign, 0)?);
+    assert_eq!(backend.service_startup().await, None);
+    *ipc.controls.health_response.lock().unwrap() = Some(ControlResponse::Failure {
+        code: "service_instance_changed".into(),
+    });
+    assert_eq!(backend.service_startup().await, None);
+    drained(backend, ipc).await
 }

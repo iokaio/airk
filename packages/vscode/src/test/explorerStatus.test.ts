@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { scalarWithRetainedDetails, headline, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
+import { scalarWithRetainedDetails, headline, headlineWork, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
 import type { ProjectSummary, ProjectWorkView } from '../explorerContracts';
 
 test('airk_status maps to separate readiness, freshness and semantic observations', () => {
@@ -170,6 +170,16 @@ test('a service_starting status reads as starting, from the shared fixture', () 
         assert.equal(summary.indexState, 'unknown', entry.name);
         assert.equal(summary.publication, undefined, entry.name);
         assert.deepEqual(headline('ready', summary, 1), entry.expected.headline, entry.name);
+        // The status-bar caller's retained work and route never replace it.
+        for (const project of [
+            { jobState: 'running', pendingJobState: 'pending', paused: true, committedChanges: 3, capturedFiles: 9 },
+            { jobState: 'running', committedChanges: 3, capturedFiles: 9 },
+            { paused: true },
+        ]) {
+            const work = headlineWork(project, { state: 'not_readable' as const });
+            assert.deepEqual(headline('ready', { ...summary, freshness: 'running', workPaused: true, workJobState: 'running' }, 1, work), entry.expected.headline, entry.name);
+            assert.deepEqual(headline('degraded', summary, 1, work), entry.expected.headline, entry.name);
+        }
     }
     // Another unobserved status keeps its not-readable warning.
     assert.equal(headline('ready', statusSummary({ index_state: 'unknown', index_error: { code: 'status_timeout' } }), 1).severity, 'warn');

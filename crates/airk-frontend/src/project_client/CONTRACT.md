@@ -72,8 +72,14 @@ instead; the coordinator approved this wire change.
 When a scoped status setup or observation deadline expires, the scoped
 handler (`airk_mcp::unified::service_starting`) asks the backend for the
 service's own uptime through `RemoteTools::service_startup`. Wrappers
-forward the hook. `Backend` answers it from a `Health` reply of the
-matched service version, bounded to 500 ms. If the uptime is below the
+forward the hook. `Backend` records the service incarnation
+(`WorkerIdentity.service`) of the connection each `airk_status` request
+is dispatched on. The probe sends `Health` with that `expected_instance`,
+so another incarnation answers `service_instance_changed`. The reply must
+also name that instance and the matched version. Without a recorded
+instance the probe sends nothing and the refusal stands. The probe is
+bounded to 500 ms. This is incarnation correlation over the existing
+same-account control channel (decision 24), not peer attestation. If the uptime is below the
 five-minute startup window, the read returns a successful status:
 
 - `health` and `index_state` are `unknown`.
@@ -91,7 +97,7 @@ that model warm-up is still running. The status never claims an index
 observation.
 
 CLI text and JSON, MCP and the Admin native call all return this one
-body. The VS Code headline shows `starting…`. Combined (multi-index)
+body. The VS Code headline shows `starting…`. It takes precedence over retained or separately sampled work, job, route and freshness presentation; only the connection states and an empty project list come first. Combined (multi-index)
 status keeps `combined_status_timeout`.
 
 The independent cases are in `fixtures/wire/service_starting_status.py`
@@ -100,6 +106,7 @@ and the JSON it writes. Rust test:
 After warm-up and refusal test:
 `status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse`.
 TypeScript test: `explorerStatus.test.ts`. The installed suite's G1
-step `10-after-index` first polls this status every 5 s, up to
-`-StartupDeadlineSeconds` (300 by default), and fails on any refusal
-without retrying it.
+step `10-after-index` first polls this status every 5 s before one
+absolute `-StartupDeadlineSeconds` deadline (300 by default). Each
+probe's wall limit is the time left, and a probe finishing after the
+deadline fails whatever it returns. Any refusal fails without a retry.
