@@ -18,7 +18,7 @@ const bundle = await build({
   jsx: 'automatic',
   jsxImportSource: 'preact',
 });
-const { dataRootChoice, dataLocationOf } = await import(
+const { dataRootChoice, dataRootShown, dataLocationOf } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`
 );
 
@@ -72,4 +72,25 @@ test('the data location is the starting-list entry the service marks as data', (
   };
   assert.equal(dataLocationOf(listing), base);
   assert.equal(dataLocationOf({ entries: listing.entries.slice(0, 2) }), null);
+});
+
+// 1.8.220 gate case 5.3: the default used to be written into the field by an
+// effect that could run after the user's own entry and replace it.
+test('a typed data root is shown unchanged whatever the data location lookup returns', () => {
+  const typed = 'D:\\fixtures\\browser-suite\\fixture-data';
+  for (const dataBase of [null, base]) {
+    assert.equal(
+      dataRootShown({ typed, touched: true, dataBase, collection: 'browser-suite', collectionValid: true }),
+      typed,
+    );
+  }
+});
+
+test('an untouched data root shows the collection folder once the data location is known', () => {
+  assert.equal(
+    dataRootShown({ typed: '', touched: false, dataBase: base, collection: 'airk', collectionValid: true }),
+    `${base}\\airk`,
+  );
+  assert.equal(dataRootShown({ typed: '', touched: false, dataBase: null, collection: 'airk', collectionValid: true }), '');
+  assert.equal(dataRootShown({ typed: '', touched: false, dataBase: base, collection: '..', collectionValid: false }), '');
 });

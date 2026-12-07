@@ -28,7 +28,7 @@ import {
   type SourceMutationSelection,
 } from './operations';
 import { browse, FolderPicker, joinPath } from './folderPicker';
-import { dataLocationOf, dataRootChoice } from './dataRootDefault';
+import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
 import { CatalogProjectSettings, SetupModelCatalog } from './CatalogProjectSettings';
 import { CatalogObservation, useCatalogCall, useObservedInput } from './CatalogObservation';
@@ -815,9 +815,7 @@ function SetupIndex(props: {
     if (dataBase === null) void lookupDataBase();
   }, [props.revision, props.seq]);
   // Until the user types or picks one, the data root follows the collection.
-  useEffect(() => {
-    if (!dataTouched && dataBase !== null) setDataRoot(collectionValid ? joinPath(dataBase, collection) : '');
-  }, [dataBase, collection, dataTouched]);
+  const shownDataRoot = dataRootShown({ typed: dataRoot, touched: dataTouched, dataBase, collection, collectionValid });
   const choice = dataRootChoice({
     typed: dataTouched ? dataRoot : '',
     dataBase,
@@ -898,7 +896,7 @@ function SetupIndex(props: {
           <Field
             label="Data root"
             wide
-            value={dataRoot}
+            value={shownDataRoot}
             onInput={(value) => {
               setDataRoot(value);
               // Clearing the field returns to the default.
@@ -963,7 +961,7 @@ function SetupIndex(props: {
                 ? "Choose where this index's storage goes"
                 : 'Choose an additional folder to index'
           }
-          initial={picking === 'primary' ? primary : picking === 'data' ? dataRoot || (dataBase ?? '') : ''}
+          initial={picking === 'primary' ? primary : picking === 'data' ? shownDataRoot || (dataBase ?? '') : ''}
           allowNew={picking === 'data'}
           onClose={() => setPicking(null)}
           onPick={(chosen) => {

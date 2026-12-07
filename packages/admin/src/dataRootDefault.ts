@@ -34,6 +34,24 @@ export function dataRootChoice(input: {
   return { pending: true };
 }
 
+/**
+ * The text the Data root field shows. A typed value always wins; until the
+ * user types or picks one, the field shows the default derived from the
+ * collection. The default is derived on each render rather than written into
+ * the field state, so a late lookup or a deferred effect can never replace a
+ * value the user has already entered.
+ */
+export function dataRootShown(input: {
+  typed: string;
+  touched: boolean;
+  dataBase: string | null;
+  collection: string;
+  collectionValid: boolean;
+}): string {
+  if (input.touched) return input.typed;
+  return input.dataBase !== null && input.collectionValid ? joinPath(input.dataBase, input.collection) : '';
+}
+
 /** The installation's data location in a native starting list, if listed. */
 export function dataLocationOf(listing: { entries: { path: string; airk_location?: string }[] }): string | null {
   return listing.entries.find((entry) => entry.airk_location === 'data')?.path ?? null;
