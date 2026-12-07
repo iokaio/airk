@@ -7264,3 +7264,25 @@ Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdo
 - Mac Neo: before each batch, the SSH UID and the console UID were both 501 (`tylerjensen`). The Neo runs macOS 26.5.1. At `8a43331da`, the Core ML scoring tests (`local-inference,gpu-coreml`, `workbench_scoring`) ran 40 tests and all passed. A debug `airksvc` from this head ran in a scratch app beside a copy of the packaged bundle's model files, with `model_fp16.onnx` SHA-256 `3a6ba3ca…0f3f`. The CPU gate passed, with logit 3.3065 equal to the Darwin INT8 witness. `--verify-workbench-scoring-gpu` admitted Core ML through the shared `Resident::open` path in 9.2 s (backend `metal`, vendor `apple`, CPUAndGPU, MLProgram, buckets 32 to 512). The FP32 maximum error was 0.0118 and the gate passed. All 10 groups kept FP32 order. The median panel pass took 433.7 ms against 796.3 ms on INT8 CPU. Peak RSS was 2.15 GB. The E5RT cache was absent after the run. Clippy for `aarch64-apple-darwin` with `airk-cli/gpu-coreml` (airk-service, airk-cli, airkctl, all targets) failed at `8a43331da` on the fixture dead code above, and passed at `112f6a08e` (136 s). The target lane was removed after each batch: 5.6 GB, then 1.0 GB, leaving 119.4 GB free.
 
 **Not run.** The background warm-up in a running service on the Neo (`gpu_warming` followed by Metal in `airk scoring status`) is covered only by the shared CUDA runtime tests. No installed or journey run used this head, no release runtime was built, and no Linux build ran.
+
+## 7 December 2026 · Core ML buckets open in the background, never on a request
+
+Copilot's review of the rebase found one blocker. `CoreMlBuckets::run` compiled a missing bucket synchronously on the request path. The warm-up opens only the buckets its gate pairs need (32, 64 and 128), so the first request with 129 to 512 tokens could wait several seconds on a Core ML compile. The coordinator chose the fix.
+
+**Fix (`594ba95fc`).**
+
+- A request never compiles. The Core ML resident now keeps an INT8 CPU session. A request whose bucket is closed scores on that session and reports the CPU route, and status shows `gpu_warming`.
+- The runtime queues the closed buckets on the background warm-up path. The opener applies the same scoring-local memory admission and compile lock, and checks the settings ticket between compiles. It installs the sessions into the parked resident under the lane. A settings change or shutdown discards them. A failure is recorded as the GPU refusal, which retires the route until the next settings change.
+- Only one bucket open is queued at a time. Later requests use an installed bucket. Buckets stay lazy: admission opens only its gate buckets. Compiled sessions and the resident share one cache purge guard.
+- The regression test `a_closed_core_ml_bucket_scores_on_cpu_and_opens_in_the_background` injects an opener that records whether it runs during a request attempt. It checks the CPU result, `gpu_warming`, a single queued open, and the Core ML route after installation.
+- The scoring contract, Core ML runbook, known-issues row, scoring README and Help topic `gpu-scoring-macos` describe the behavior. Help content, the UI pilot payload, the shared manifest and the Admin bundle were regenerated. The drift checks pass: Help content and pilot tests, 26 Help tests, `check-workbench-help.py --check` (369 mappings, 0 errors) and the Admin `npm run check`.
+
+**Probe (`5ab8d0c6b`).** After admission, `--verify-workbench-scoring-gpu` scores a pair of about 200 tokens through the shipped request path. It then opens the closed 256 bucket on another thread through the shipped opener, installs it, and scores the pair again.
+
+**Validation at `5ab8d0c6b`.**
+
+- Windows: warnings-denied workspace Clippy passes with default features (42 s) and with `airk-cli/gpu-cuda,airk-retrieval/test-support` (47 s). The airk-service `workbench_scoring` Nextest with `gte-cuda` ran 31 tests and all passed.
+- Mac Neo: SSH UID 501 matched the console UID 501. macOS Clippy with `gpu-coreml` passes (130 s). The Core ML scoring tests ran 41 and all passed.
+- Mac Neo probe, with this head's `airksvc` and the bundle's model files: admission took 8.4 s. The request on the 256 bucket scored on CPU in 113.7 ms and named bucket 256. The background open took 2.5 s. The same pair then scored on Metal in 96.8 ms with no pending bucket. The logits were INT8 CPU 0.653 and Core ML 0.297; INT8 differs from FP32 by up to 1.41 on the panel. The CPU gate passed and the E5RT cache was absent afterwards. The target lane was removed (5.6 GB), leaving 117.9 GB free.
+
+Not run: the Owner background open inside a running service on the Neo, which only the injected runtime test covers.
