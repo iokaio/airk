@@ -338,8 +338,13 @@ fn scoring_status_text(status: &airk_core::workbench_scoring::Status) -> String 
         Some(Backend::Vulkan) => "WebGPU (Vulkan) · shape helpers on CPU",
     };
     let setting = |enabled| if enabled { "on" } else { "off" };
+    // The typed reason the CPU route carries scoring; absent while a GPU route is active.
+    let fallback = status
+        .fallback_reason
+        .map(|reason| format!("\nGPU fallback: {}", reason.as_str()))
+        .unwrap_or_default();
     format!(
-        "Built-in model: {}\nRevision: {}\nVerification: {verification}\nActive route: {route}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",
+        "Built-in model: {}\nRevision: {}\nVerification: {verification}\nActive route: {route}{fallback}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",
         status.model,
         status.model_revision,
         setting(status.search_enabled),
