@@ -14,7 +14,7 @@ On 5 December 2026 the user authorized installing the signed **1.8.217** Windows
 
 - **Clean break.** The installer replaces the 1.8.213 installation already there. Its indexes, records and settings do not carry over. This is a scoped exception to the rule that agents never touch the user's installed AIRK, and it covers this suite only.
 - **Real index.** The suite indexes `D:\code\github\munarium`, a real repository: about 12,800 files and 441 MB, excluding `.git` and build outputs. AIRK only reads it, and no test writes to it.
-- **Identity.** Every step runs as the verified human account `TYAI\tdotn`. Agents follow the CLAUDE.md execution-identity rules. No paid model calls are made.
+- **Identity.** Every step runs as the verified human account `TYAI\tdotn`. Agents follow the [AGENTS.md](../../AGENTS.md) execution-identity rules. No paid model calls are made.
 - **Agent routing.** Before installation, the suite checks that the agents' own AIRK MCP connection does not route their work through the new service. `.mcp.json` names `https://127.0.0.1:61021/mcp`.
 
 Each test records:

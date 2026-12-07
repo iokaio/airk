@@ -476,7 +476,7 @@ remaining cases legible.
 - MCP/CLI/Workbench parity test comparing the full `search` result and the
   error envelope for the helper-unavailable case across
   [crates/airk-cli/tests/mcp.rs](../../crates/airk-cli/tests/mcp.rs), the CLI
-  JSON path and `airk_parse` execute (per the parity rule in CLAUDE.md).
+  JSON path and `airk_parse` execute (per the parity rule in AGENTS.md).
 - Supervisor unit tests next to the existing
   [`helper_recovery_is_bounded_and_manual_stop_remains_stopped` test](../../crates/airk-supervisor/src/project_supervisor.rs#L2018-L2047):
   successful start resets the budget; exhausted budget becomes due after the
@@ -899,7 +899,7 @@ generates `cli-reference.md`, so all three documents need the same edit.
   paths. The uncommitted verification work modifies
   `airk-kernel/src/workbench.rs` and `airk-mcp/src/response.rs`; the #58 fix
   lands in the same files, so sequence it after that work is committed.
-  The 1.9.0 bump is already requested for this branch; per CLAUDE.md do not
+  The 1.9.0 bump is already requested for this branch; per AGENTS.md do not
   bump again for these fixes unless they ship in a separate PR.
 - **Suggested fix order.** #66 and #67 together (one packaging and release
   change: identical signed artifacts whose launcher survives being copied),
@@ -933,4 +933,4 @@ generates `cli-reference.md`, so all three documents need the same edit.
   executable copy started being killed is not established; the gate in #66
   recommendation 2 answers it per release. The default search fallback (#58)
   and the freshness field (#64) change read contracts and need the parity
-  audit described in CLAUDE.md before they ship.
+  audit described in AGENTS.md before they ship.

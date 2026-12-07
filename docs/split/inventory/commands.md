@@ -21,7 +21,7 @@ Decisions U1–U71 (split-plan §2.1) are taken as final.
   `C` concurrent, `X` exclusive, `—` refused.
 - **Coverage**: `H` = in `HERE` (`tests/cli_commands.rs:1744`); `E: file · needle` =
   `ELSEWHERE` entry (`tests/cli_commands.rs:1325`); `none` = not in either table.
-- **Evidence classes** (CLAUDE.md): `e1` not compiled; `e2` no caller after a
+- **Evidence classes** (AGENTS.md): `e1` not compiled; `e2` no caller after a
   clean compile and Clippy (applies once the named callers are removed);
   `e3` reviewed compatibility-inventory row naming a surviving owner whose
   tests pass.

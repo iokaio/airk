@@ -65,7 +65,7 @@ when its deadline allows.
 
 ## Build on the Mac Neo
 
-Follow the identity, disk and lane rules in [CLAUDE.md](../../CLAUDE.md) and
+Follow the identity, disk and lane rules in [AGENTS.md](../../AGENTS.md) and
 the macOS build guide. Compare `id -u` with `stat -f %u /dev/console` before
 each batch. Keep one Cargo owner, and clean its target after every batch.
 

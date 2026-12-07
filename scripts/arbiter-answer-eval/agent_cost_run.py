@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verification", type=Path, help="public checked test profile, identical across comparison arms")
     parser.add_argument("--prepared-work", action="store_true", help="adopt a fresh checked session/work, retaining it for index teardown")
     parser.add_argument("--guidance-file", type=Path, action="append", default=[],
-                        help="project guidance (the repository's CLAUDE.md, or a study map) placed before the task; repeatable")
+                        help="project guidance (the repository's AGENTS.md, or a study map) placed before the task; repeatable")
     parser.add_argument("--keep-work", action="store_true",
                         help="leave the session's working checkout in place afterwards, for grading against a hidden check")
     parser.add_argument("--product-hooks", type=Path,

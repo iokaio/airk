@@ -8346,3 +8346,25 @@ selection passed all 23 tests. Under WSL Ubuntu UID 1000, the CI-pinned
 actionlint 1.7.12 archive matched the workflow's SHA-256 and
 `actionlint -shellcheck= -pyflakes= .github/workflows/*.yml` passed all nine
 workflows. The worker self-reviewed the change. No hosted workflow ran.
+
+## 7 December 2026 · Repository agent rules for 1.9
+
+The user decided to keep standing rules in `AGENTS.md` and remove the root `CLAUDE.md`. The two files were byte-identical before deletion (SHA-256 `00f373e72dcbe5981e86febde50f35fdfe6b45ab6a9ea9e42bf06488dc44e252`). The topic branch `chore/remove-claude-md` starts at `261f9d7d1899050949c072aa897dab39f97390b0` in the Orca dispatch worktree. [Decision 86](decisions.md)
+
+The checked Windows shell verified the user, default owner and interactive Explorer as `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. The CI quick-check job continues to call `scripts/check-repo.ps1`. That script owns the root-file policy, and the archive check still verifies its pinned `AGENTS.md` and local links. The tracked Orca seat setup guide and workflow files contain no references to the repository's former rules file.
+
+Project-file references retained:
+
+- `README.md`, `docs/agent-integration.md`, `docs/releases/release-1.5.12.md`, and `docs/reviews/agent-integration-before-http-2026-11-07.md` describe Management → Agents opening a file in the selected project.
+- `packages/vscode/src/explorerContracts.ts` maps Claude Code to the user's instruction file. `packages/vscode/src/test/agentInstructions.test.ts` checks the file-open fallback with a project directory fixture. `packages/vscode/src/explorerHelp/agent-instructions.md` documents that action and provides its search alias. `packages/ui/generated/help-manifest.json` and `crates/airk-cli/admin-assets/app.bb7da90d.js` carry the generated Help content.
+- `crates/airk-ingest/src/instruction_documents.rs` recognizes and extracts project instructions and tests that behavior. `crates/airk-ingest/src/priority.rs` prioritizes the file for ingest. `crates/airk-kernel/src/current/search/v2.rs` makes it a search-priority file and tests its weight. `crates/airk-kernel/tests/integration/instruction_documents_v2.rs` tests rescanning after a rename in a project fixture. `crates/airk-mcp/src/scope_instructions.rs` tells users that copying a scoped suggestion leaves their instruction file alone. `docs/formats.md` and the dated adapter and architecture records under `docs/history/` describe those extracted instruction facts.
+- `docs/Workbench-v2/agent-permissions-skills-review.md` and `docs/Workbench-v2/claude-subagent-connections.md` describe user or project settings and instruction discovery. `docs/recommendations.md`, `docs/history/agent-tool-alignment.md`, `docs/research/plan-v190.md`, and `docs/research/new-issues.md` refer to proposed or shipped handling of users' files.
+- The examples in `docs/explorer/guidance-plan.md` describe a deferred feature for users' instruction files. The Arbiter tools in `scripts/arbiter-answer-eval/{arbiter_loop_prototype,topical_index,judge,run_session}.py` recognize project guidance across repositories or describe rules isolated from study sessions. Dated receipts and study transcripts retain the filenames they recorded.
+
+Validation in the checkout on Windows:
+
+- `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 5,187 public files in 62.378 s and included the new root-file policy and Markdown links.
+- `python -B scripts/dev/boundary_check.py` passed in 32.253 s with stale mount and reduced-cycle warnings.
+- `python -B scripts/dev/d6_archive_docs.py --check` checked the archive and local links with zero problems in 47.760 s.
+- `python -B -m unittest -v scripts.tests.test_check_repo scripts.tests.test_d6_archive_docs scripts.tests.test_boundary_check scripts.tests.test_simplify_metrics` passed all 38 selected tests in 26.966 s. The owned temporary fixture parent was empty at cleanup.
+- The local commit is gated on `git diff --cached --check`. The next action is Copilot review of the signed-off commit.

@@ -6,7 +6,8 @@ try {
     $airkFiles = @(git ls-files --cached --others --exclude-standard)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate repository files' }
     if ($airkFiles | Where-Object { $_ -match '(^|/)(temp|\.airk)(/|$)' }) { throw 'Private reference/index material is eligible for Git' }
-    if ((Get-FileHash AGENTS.md).Hash -ne (Get-FileHash CLAUDE.md).Hash) { throw 'AGENTS.md and CLAUDE.md differ' }
+    if (-not (Test-Path -LiteralPath 'AGENTS.md' -PathType Leaf)) { throw 'Root AGENTS.md is required' }
+    if (Test-Path -LiteralPath 'CLAUDE.md') { throw 'Remove root CLAUDE.md and keep standing agent rules in AGENTS.md' }
     # cargo-vet's locked check requires its canonical generated-data headers;
     # its formatter removes an SPDX prefix. Keep this exception to these two
     # exact data files. All source and other TOML retain the SPDX requirement.

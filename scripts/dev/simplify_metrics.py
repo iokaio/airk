@@ -425,7 +425,7 @@ def read_tool_names(root):
     return names
 
 
-CONTEXT_FILES = ("CLAUDE.md", "README.md", "CONTRIBUTING.md", "docs/architecture.md")
+CONTEXT_FILES = ("AGENTS.md", "README.md", "CONTRIBUTING.md", "docs/architecture.md")
 CONTEXT_METHOD = "estimated tokens = ceil(bytes / 4) per file, summed; an approximation, not a tokenizer count"
 CONTEXT_TARGET_TOKENS = 25000
 

@@ -1,6 +1,6 @@
 # Working on AIRK
 
-AIRK is an independent Artifact Indexing and Retrieval Kernel. These standing rules apply to Codex, Claude Code and delegated agents. Keep AGENTS.md and CLAUDE.md byte-identical.
+AIRK is an independent Artifact Indexing and Retrieval Kernel. These standing rules apply to Codex, Claude Code and delegated agents. `AGENTS.md` is the single source of agent rules. Claude Code reads it directly. This repository has no root `CLAUDE.md`.
 
 ## Execution identity
 
@@ -69,7 +69,7 @@ AIRK is an independent Artifact Indexing and Retrieval Kernel. These standing ru
 - Record substantive outcomes, decisions, blockers, validation scope/results and expensive-run receipts in the existing ledger. Receipts retain exact commands, source/artifact identities and timings; Cargo records also include scope, target directory, incremental setting and elapsed time. Routine edits need no separate plan/checkpoint.
 - Distinguish findings, reproductions, hypotheses, passes and unavailable/skipped checks. State evidence limits: local success is not cross-platform qualification, compilation is not runtime qualification, and packaging produces a candidate. Release completion requires the authorized workflow and verified published outputs.
 - Update affected documentation and identify dated history. Before a commit/push/PR cycle, check README, documentation index, release notes and Marketplace/VSIX text against current version/changes; edit only what is wrong. Synchronize native/extension versions and lockfiles, honor an approved/completed bump once per PR, and remind the user about the patch/build increment before a feature/fix PR if unhandled.
-- Commit with the authorized human's configured identity and `git commit -s`; verify the DCO `Signed-off-by` trailer. No agent signatures or invented approvals. Run repository and whitespace checks; AGENTS/CLAUDE equality is required.
+- Commit with the authorized human's configured identity and `git commit -s`; verify the DCO `Signed-off-by` trailer. No agent signatures or invented approvals. Run repository and whitespace checks. The repository check requires root `AGENTS.md` and rejects root `CLAUDE.md`.
 
 ## Current assignment
 

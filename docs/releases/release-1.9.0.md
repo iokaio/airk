@@ -142,6 +142,10 @@ When a scoped index status read reaches its deadline during the service startup 
 
 AIRK applies the resident-project cap when admitting a new project. The available memory budget can lower the limit further. Balanced and Responsive cap resident projects at 1 below 15 GiB of detected RAM, 2 from 15 to below 30 GiB, 4 from 30 to below 60 GiB, and 8 at 60 GiB or more. Throughput doubles those caps. An explicit memory override uses the computed limit from its configured budget. The default Balanced preset keeps at most one project resident on an 8 GiB machine. [Resident-project caps](../Workbench-v2/ledger.md#6-december-2026--resident-project-caps-user-decision-prepmemory-reservation)
 
+### Contributor guidance
+
+`AGENTS.md` is the repository’s standing agent rules file. Claude Code 2.1.277 and later can read it directly. [Workbench decision 86](../Workbench-v2/decisions.md)
+
 ## Upgrade and compatibility
 
 - **From 1.8.213 or earlier.** Uninstall the old version through Windows Settings or its own uninstaller first. If Setup finds verified leftovers, it describes the reset and asks for consent in the wizard, or `/ACKNOWLEDGE-RESET=1` for silent setup. The new installation starts with an empty catalog. Index your source folders again. [1.8.218 notes](release-1.8.218.md)

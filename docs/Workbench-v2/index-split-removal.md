@@ -21,7 +21,7 @@ crate split (`docs/simplify/airk-cli-split*.md`). None of those are touched.
 Evidence rule: every row is owned by index split. "Callers" means callers outside
 the index split owners listed here, found by `git grep` at `e2900939b`. Each
 deletion is confirmed afterward by a warnings-denied Clippy build with no remaining
-caller (CLAUDE.md "Delete code only with evidence").
+caller (AGENTS.md "Delete code only with evidence").
 
 ## 1. Surfaces (one row per surface the coordinator listed)
 

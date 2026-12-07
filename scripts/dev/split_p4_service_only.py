@@ -16,7 +16,7 @@ Edits `crates/airk-cli/src/main.rs` once, asserting each anchor:
 * The binary modules `tools` and `session_commands` are no longer declared.
 
 Functions left without a caller are then removed by hand with the compiler's
-dead-code report as evidence (CLAUDE.md "Delete only with evidence").
+dead-code report as evidence (AGENTS.md "Delete code only with evidence").
 
     python scripts/dev/split_p4_service_only.py
 """

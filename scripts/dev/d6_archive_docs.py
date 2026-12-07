@@ -93,7 +93,6 @@ MOVES = [
 # docs/issue-analysis/ and docs/explorer/ are step D6b, deferred.
 PINNED = [
     "AGENTS.md",
-    "CLAUDE.md",
     "CONTRIBUTING.md",
     "README.md",
     "docs/README.md",
@@ -398,9 +397,6 @@ def check(root, moves=None, pins=None):
     index = root / INDEX
     if not index.is_file() or index.read_bytes() != render_index(root, moves):
         problems.append(f"{INDEX} is missing or stale")
-    agents, claude = root / "AGENTS.md", root / "CLAUDE.md"
-    if agents.is_file() and claude.is_file() and agents.read_bytes() != claude.read_bytes():
-        problems.append("AGENTS.md and CLAUDE.md differ")
     return problems
 
 

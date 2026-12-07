@@ -15,12 +15,11 @@ D6 = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(D6)
 
 MOVES = ["docs/old-plan.md", "docs/old-review.md"]
-PINS = ["AGENTS.md", "CLAUDE.md", "docs/README.md"]
+PINS = ["AGENTS.md", "docs/README.md"]
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 FILES = {
     "AGENTS.md": b"# Agents\n",
-    "CLAUDE.md": b"# Agents\n",
     "src/code.rs": b"// code\n",
     "docs/current.md": b"# Current\n\n## Section\n",
     "docs/simplify-plan.md": b"# Plan\n",
@@ -125,13 +124,13 @@ class ArchiveDocs(unittest.TestCase):
         problems = D6.check(self.root, MOVES, PINS)
         self.assertEqual(problems, ["broken inline link docs/current.md:3: old-plan.md"])
 
-    def test_check_reports_stale_index_and_differing_agent_files(self):
+    def test_check_reports_stale_index_and_missing_pinned_file(self):
         self.apply()
         (self.root / "docs/history/README.md").write_bytes(b"# edited\n")
-        (self.root / "AGENTS.md").write_bytes(b"# Different\n")
+        (self.root / "AGENTS.md").unlink()
         problems = D6.check(self.root, MOVES, PINS)
         self.assertIn("docs/history/README.md is missing or stale", problems)
-        self.assertIn("AGENTS.md and CLAUDE.md differ", problems)
+        self.assertIn("pinned path missing: AGENTS.md", problems)
 
     def test_pinned_and_protected_paths_stop_the_plan(self):
         plan = D6.build_plan(self.root, ["docs/README.md"])

@@ -750,8 +750,7 @@ No pull request, merge, publication or deployment is authorized.
 ### Q8. Records for other sessions
 
 `docs/agent-current-work.md` and the "Current assignment" paragraph of
-`CLAUDE.md` and `AGENTS.md` still name the Answer evaluation as the active
-plan.
+`AGENTS.md` named the Answer evaluation as the active plan at this checkpoint.
 
 - **A (recommended).** Update all three and add a ledger entry, so Codex and
   later sessions resume this work.
@@ -796,7 +795,7 @@ user has not confirmed that.
 
 ### 7.1 Rules for execution
 
-- The standing rules in `CLAUDE.md` apply: verified identity before writes,
+- The standing rules in `AGENTS.md` apply: verified identity before writes,
   one Cargo owner for each target, contract before consumers, mechanical
   restructuring kept apart from behaviour changes, deletion only with
   evidence, and receipts for expensive runs.

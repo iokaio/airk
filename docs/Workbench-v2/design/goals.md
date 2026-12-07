@@ -69,7 +69,7 @@ The four analyses disagreed on eight questions. The owner answered each on 1 Dec
 
 These points need attention before design work starts. None reopens a decision.
 
-- **Chat from the beginning touches standing project rules.** Fable's analysis identifies four: the rule against agent orchestration, the one-resident-process rule, source read-only behaviour, and the rule against cloud providers, since AIRK now assembles what the agent's CLI sends to its vendor. `CLAUDE.md` and `AGENTS.md` still state the first of these, so the rules need a recorded amendment.
+- **Chat from the beginning touches standing project rules.** Fable's analysis identifies four: the rule against agent orchestration, the one-resident-process rule, source read-only behaviour, and the rule against cloud providers, since AIRK now assembles what the agent's CLI sends to its vendor. The required amendment to the standing rules in `AGENTS.md` is recorded in [decision 2](../decisions.md).
 - **Four tools leaves one free slot.** `find_code`, `related_code`, the help tool and the trail tool make four. A fifth or sixth would have to be chosen among document reads and the durable-record reads that Codex proposes.
 - **The trail on MCP is readable by any local process,** because the loopback endpoint takes no token. This is the same reach the indexes have today.
 - **Local Qwen scoring keeps part of the Arbiter stack.** Neon recommends archiving that stack, and its record shows the local 4B model did not improve agent results in earlier tests of agent hooks. The decision makes scoring and selecting evidence a user option, so that model and its runtime stay in the product.

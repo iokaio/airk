@@ -1315,9 +1315,7 @@ description. The extension README carries the service download link and
 install steps (U59) in the same change that removes the extension's install
 path (Phase 6); until then it keeps describing the current product. Dated records stay identifiable as history.
 
-CLAUDE.md and AGENTS.md name the CLI, the window session and the parity
-surfaces. Their wording changes only with the user's approval and stays
-byte-identical.
+`AGENTS.md` names the CLI, the window session and the parity surfaces. Changes to that wording require the user's approval.
 
 ## 11. Implementation sequence
 

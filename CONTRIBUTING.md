@@ -138,7 +138,7 @@ On Unix, inspect the test shell's descriptor limits with `ulimit -Sn` and `ulimi
 - Update support tables and documentation with behavior. Grammar loading alone does not establish complete language coverage; document partial extraction.
 - Keep `Cargo.lock` tracked. New dependencies need license/provenance review and a reason that fits the local retrieval scope. Do not add remote inference, external database requirements or automatic provider fallbacks.
 - Do not copy source from Munarium, VCP or `temp/`. Future reuse requires a separate reviewed decision and attribution. Do not include private corpora, state snapshots, credentials or local reference files in submissions.
-- Keep `AGENTS.md` and `CLAUDE.md` byte-identical when editing contributor guidance.
+- Edit standing agent rules in [AGENTS.md](AGENTS.md). Claude Code 2.1.277 and later can read it directly. [Claude Code project instructions](https://code.claude.com/docs/en/memory.md#agents-md)
 
 ## Candidate and release versions
 
@@ -208,7 +208,7 @@ Select checks by changed behavior and the claim being made, using the owning con
 
 | Change | Checks | What it proves |
 |---|---|---|
-| Prose or agent instructions | Relevant content/links, repository check and whitespace; repository check enforces AGENTS/CLAUDE hash equality | Documentation consistency, not runtime behavior |
+| Prose or agent instructions | Relevant content and links, repository check for root `AGENTS.md` and absence of root `CLAUDE.md`, and whitespace | Documentation consistency, not runtime behavior |
 | Rust in one crate | Format, scoped dev-check and focused regressions, including refusal/recovery; report selected count | Selected crate behavior in the tested configuration |
 | Built-in Workbench scorer | [Model qualification](#built-in-workbench-scoring) with the verified six-file cache and `gte-model-tests` | Tokenizer, INT8 inference, ordering, memory and the Windows fixture layout |
 | Platform-only Rust | Scoped Clippy first on that platform, then affected regressions | Changed platform path only |

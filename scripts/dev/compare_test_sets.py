@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Compare the test identities and outcomes of two sets of `cargo test` logs (CLAUDE.md:
+"""Compare the test identities and outcomes of two sets of `cargo test` logs (AGENTS.md:
 structural steps compare selected test identities and outcomes, not counts).
 
     python scripts/dev/compare_test_sets.py --before a.log [--before …] --after b.log [--after …]
