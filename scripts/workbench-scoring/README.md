@@ -115,3 +115,16 @@ offline use. [Build and release commands](../../docs/ci-and-builds.md)
 The Windows-only Qwen producer, its hosted signing transfer and its
 ephemeral scoring runner were retired by Decision 74. Earlier tool and
 qualification records are available at `36196d255`.
+
+## Windows CUDA candidate (decision 76)
+
+These steps build the Windows service pair with the gte CUDA route. They use the verified R7 base environment, a private patched ORT source copy and the user-local cuDNN 9.10.2.21 archive extraction for headers and import libraries. Run them as the verified human, with every output parent checked by `scripts/dev/assert-human-execution.ps1`.
+
+1. `provision_windows.py cuda prepare-source`, then `configure` and `build` (8 workers, NVCC threads 2). `prepare-source` copies the base source and applies the loader, final-placement and R12 initialization patches with `core.autocrlf=false`. `verify-source` unwinds the patches on a scratch copy and records `source-patches.json`. Use `--attempt <label>` to resume a build after a fix.
+2. `seal_windows.py --build-receipt build[-<label>].json` writes the static archive under `aggregate/` and `sealed-provider.json`.
+3. Sign both provider DLLs with `scripts/local_signing.py sign` (C10 Artifact Signing).
+4. Build the producer example: `cargo build --release -p airk-retrieval --features gpu-cuda,test-support --example windows_cuda_descriptor`, with the sealed environment.
+5. `windows_cuda_package.py produce` hashes the signed providers, the CUDA 12.8.1 toolkit images and the cuDNN archive images. It writes the descriptor, provenance and notices, and the receipt for the runtime builder. It never copies an NVIDIA image.
+6. `build-service-runtime.py --cuda-decision76 <receipt> --cuda-decision76-sha256 <sha>` compiles `airk-cli/gpu-cuda,airk-cli/gte-cuda` with the sealed static core and the two compile pins, then stages the roster. Packaging then follows the CPU release steps.
+
+`airksvc --verify-workbench-scoring-runtime --gpu --timing` checks the packaged FP16 route on the admitted GPU. Without `--gpu` it checks the INT8 CPU route of the same binary.

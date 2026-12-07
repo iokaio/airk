@@ -41,6 +41,36 @@ The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 
 
 NVIDIA CUDA on Windows and Linux uses the user's installed CUDA and cuDNN libraries. macOS uses CPU, as do Radeon and Intel systems on Windows and Linux. The Mac Neo provider measurements and follow-up are in [Known issues](known-issues.md). AIRK ships no vendor libraries. It falls back to CPU when libraries are missing or placement or memory admission fails. At session creation, each GPU provider must demonstrate that at most its nine pinned shape helpers can run on CPU and that the matrix, attention, activation and normalization work stays on GPU. GPU memory admission includes a margin above measured demand. GPU status names the actual backend and discloses shape helpers on CPU. If CPU scoring also cannot complete within the deadline, the result reports ordinary order or the unscored selection. [Decision 74](decisions.md)
 
+### Windows CUDA route (decision 76)
+
+The Windows CUDA candidate links a CUDA-capable static ONNX Runtime 1.30.0 core into `airksvc` and ships two AIRK-built provider images beside it: `onnxruntime_providers_shared.dll` and `onnxruntime_providers_cuda.dll`. Both are signed with AIRK's C10 Artifact Signing identity. They are built for compute capability 8.6 as machine code plus compute_86 PTX (`CMAKE_CUDA_ARCHITECTURES=86-real;86-virtual`). Beside them are the Rust-emitted descriptor `airk-cuda-runtime.json` (`airk.native.cuda-runtime-manifest/2`), its public provenance `airk-cuda-build-provenance.json` and `airk-cuda-notice-*` license texts. The installer places these files in `service/` and the portable archive in `runtime/`. No NVIDIA library ships.
+
+The descriptor pins the length, SHA-256 and PE imports of every image the provider loads, in dependency order with the CUDA provider last. These are the two AIRK providers, the CUDA 12.8 Update 1 (12.8.1) images `cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`, `cufft64_11.dll`, `curand64_10.dll`, `nvrtc64_120_0.dll` and `nvrtc-builtins64_128.dll`, and the cuDNN 9.10.2.21 (CUDA 12) images `cudnn64_9.dll` and its seven `cudnn_*64_9.dll` sub-libraries. The service build compiles in the descriptor digest (`AIRK_APPROVED_CUDA_MANIFEST_SHA256`) and the static build identity (`AIRK_STATIC_CUDA_BUILD_SHA256`).
+
+At admission the protected loader opens each image from one validated location only and checks it before mapping:
+
+- AIRK providers: beside the running service image, with a valid Authenticode signature.
+- CUDA: `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin`, where NVIDIA's installer puts it.
+- cuDNN: `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin\12.<minor>`, where NVIDIA's cuDNN 9 Windows installer puts the CUDA 12 images, or `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin`, the archive layout. Every candidate directory must pass the protected-directory check. Exactly one copy may match the pinned bytes.
+- Driver: `nvcuda.dll` from System32, signed, with driver API 12.8 or newer.
+
+The loader never uses the working directory, `PATH` or another ambient search, and it refuses the vendor search in an elevated process.
+
+The GPU route is on by default and follows the owner's `workbench.scoring.gpu` setting. A GPU at compute capability 8.6 or newer is admitted: machine code runs on 8.6 and the driver compiles the PTX for newer GPUs. Older GPUs fall back. Any refusal sends scoring to the INT8 CPU route within the same deadline and sets `fallback_reason`:
+
+| Condition | `fallback_reason` |
+| --- | --- |
+| Setting off | `disabled_by_setting` |
+| A pinned CUDA or cuDNN image is absent from its location | `prerequisite_missing` |
+| A pinned image exists with different bytes, such as another CUDA or cuDNN version | `prerequisite_mismatch` |
+| Provider image absent or unsigned, or provider registration failed | `provider_load_failed` |
+| No NVIDIA adapter, driver older than CUDA 12.8, or compute capability below 8.6 | `device_unavailable` |
+| GPU memory admission failed | `insufficient_memory` |
+| FP16 graph failed its pin | `model_verification_failed` |
+| Placement proof, warmup or inference failed | `session_failed` |
+
+`airksvc --verify-workbench-scoring-runtime --gpu [--timing]` runs the packaged FP16 graph on the admitted GPU and checks the independent FP16 reference logit, placement, memory and, with `--timing`, cold and warm batch timings. The build steps are in [scripts/workbench-scoring](../../scripts/workbench-scoring/README.md).
+
 The CPU qualification selects an INT8 logit witness for Darwin arm64 because
 ONNX Runtime's ARM64 MLAS INT8 kernels produce different scalar logits from
 x64. On the frozen 30-pair panel, the Mac Neo differed from the x64 INT8

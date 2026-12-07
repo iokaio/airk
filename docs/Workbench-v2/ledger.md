@@ -7030,3 +7030,59 @@ and Codex reported `login status` "Logged in using ChatGPT". Grok and
 Antigravity each opened an ACP session.
 
 The fix still needs a Copilot security review and installed confirmation.
+
+## 6 December 2026 · Windows CUDA gte route (decisions 76 and 83)
+
+Seat: Windows CUDA, branch `prep/gpu-windows-cuda` from `f323410b3`, worktree `wb-gpu-win`. Identity was verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002, session 1, before any write. Every output parent was checked with `scripts/dev/assert-human-execution.ps1`. Targets: `target/cargo`, `target/cargo-cuda`, `target/gpu-cuda`. CARGO_BUILD_JOBS was 16 and incremental mode was 1.
+
+**Base.** The decision 76 consumer from `prep/gte-scorer` was cherry-picked (97815d91a, 109cb7348, c944ccb8d, 936dfcb32 and 01738651a). So were the shared `fallback_reason` (ea0d839da) and `workbench.scoring.gpu` (5a6245816) commits, and the branch was rebased onto the Linux marker commit 1e9151482.
+
+**Static core and providers.** ONNX Runtime 1.30.0 (f2c39fe2) was built from a private copy of the verified R7 source. The copy carries the loader patch, the R8 final-placement export and the R12 initialization fix. Every patch was unwound and checked against the base before `source-patches.json` was recorded. Build options were `CMAKE_CUDA_ARCHITECTURES=86-real;86-virtual`, 8 workers and 2 NVCC threads. The build took 2,818.7 s and stopped at the missing R12 fix, then resumed in 36.7 s. The sealed static archive is 899,859,058 bytes, SHA-256 61e8c11cb732d449a02e82cf2f592e48665416ea2ddbd180a264dee0fb2fb5e4. The provider DLLs were signed with C10 local Artifact Signing (Ioka LLC):
+
+- `onnxruntime_providers_cuda.dll`: 268,256,512 bytes, e955c18213522f11cbbb2db2e4b8e55cb75e07a8b366211aeb395e450b11eb1f.
+- `onnxruntime_providers_shared.dll`: f9306b66028e928de4b059b0c6a712ffc6c9a48f2ec990a1f4adcaf20af3d13b.
+
+The Rust producer `windows_cuda_descriptor` emitted descriptor e23a1e90bfe06c0b1cae7b9e4ff2e14b95a2997d1eebf8808b0d6c3384250368 with static build identity 16b52f7d6422224bdb19717c5de597c14bd2e3b2be90b9994ab8dd51604cceda. It pins 17 images: the two providers, seven CUDA 12.8.1 images and eight cuDNN 9.10.2.21 images. The cuDNN hashes come from NVIDIA's cuda12 zip, whose published SHA-256 c1a4567d822ebda7373fa1f19255dff4942302de741f830160b6c7d1fb31af23 matches the local copy. The producer receipt `payload4-receipt.json` has SHA-256 aa34fbf654658b93501167f85f3b5c05b275b2f941436703125e9b903c2858c0. No NVIDIA image is staged.
+
+**Defects found and fixed.**
+
+1. The Windows loader hashed images through a 1 MiB stack array. `--verify-workbench-scoring-runtime --gpu` crashed with stack overflow 0xC00000FD (a713d554e).
+2. The gte CPU arena created the ORT environment before CUDA admission, so admission always refused with "initialized outside AIRK" (the ORT environment fix).
+3. Product custody refused every image that driver 597.06 maps after cuInit (337caaa7f, pending security review).
+4. The cherry-picked I3 types had lost the refusal values (bfdc80de5).
+
+**Candidate.** Version 1.8.219 from this tree, built from commit 337caaa7f with the docs uncommitted:
+
+- Installer `artifacts/local-service-installer/20261206-184806/airk-service-1.8.219-x86_64-pc-windows-msvc-installer.exe`: 548,172,864 bytes, ec67b8c62473a998c7793902c3b5406e55a1481645e809270f66adb00de5aa1f, Authenticode valid.
+- Portable `artifacts/gpu-cuda/portable5/publish/airk-1.8.219-x86_64-pc-windows-msvc-portable.zip`: 661,466,729 bytes, 4576a8c708c6127e19d16dd3e26aeb0bb55f9f08f6ab2ebd18016afaf36a33f0.
+- Native zip: 18a17aa85609a43c9398e7bc2170eeb2619610d8df257c3099ab7d1732718dc7.
+- VSIX: 1cdbf9be29f54ae31ee348834d20abed093035f1d7d7f0b926878458cc5854f5.
+
+The extracted portable holds no NVIDIA DLL.
+
+**CPU fallback evidence.** The extracted release portable on this A6000 has no system cuDNN. `--gpu` refuses with `PrerequisiteMissing (cudnn64_9.dll: GPU prerequisite is not installed in an admitted location)`. The same binary's CPU route scores 3.27062726 at the exact INT8 reference. Its warm batch of four ~440-token pairs takes 1,005 ms p50, against a session open of 617 ms.
+
+**GPU evidence.** The debug `airk-cli/test-i4-fixture` build, linked against the same sealed core and descriptor pins, supplied cuDNN through `AIRK_TEST_I4_CUDA_VENDOR_DIR` from the user-local copy of the NVIDIA zip. The result:
+
+- FP16 logit 3.263671875 against the reference 3.265836, within 0.01.
+- 960 CUDA nodes, with nine CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1).
+- Four ~440-token pairs: warm p50 65.4 ms, minimum 63.4 ms, maximum 67.6 ms.
+- Session open 8,845 ms, which includes the eight-by-512 warm allocation. Peak RSS 1,157,271,552 bytes.
+
+The release build has not run on the GPU: the elevated cuDNN 9.10.2 install was approved, but its UAC prompt was cancelled after 125 s, and nothing was installed. The installer is `target/gpu-cuda/cudnn-installer/cudnn_9.10.2_windows.exe`, 737,292,504 bytes, SHA-256 5c2222e0618eb893c35e0eba5f23bfa7ce8aa1b497e55142452b9ca27b9b1536, Authenticode NVIDIA Corporation with an Entrust timestamp. NVIDIA publishes no checksum for the exe.
+
+**Validation.**
+
+- Windows Clippy with `-D warnings` passes for airk-core, airk-retrieval, airk-service, airk-cli and airkctl across the default, local-inference, gte-cuda and gpu-cuda feature sets.
+- Focused Nextest lanes pass: 48 scoring and loader tests, 32 loader tests and the ORT environment test.
+- Script tests pass: test_service_runtime_build (44), test_windows_cuda_package (4), package-native (35) and installer (28).
+- The VS Code compile passes. The extension suite ran 1,145 tests: 1,142 passed, 2 were skipped and 1 failed. The failure is the help-topic test, which also fails on the base.
+- No Linux build ran here.
+
+**Unqualified.** These remain open:
+- the release build's GPU route after a real NVIDIA install;
+- installed-service status parity for `fallback_reason`;
+- the 10 s cold budget against the observed 8.8 s session open;
+- GPUs newer than 8.6 running through PTX;
+- the security review of 337caaa7f and the producer;
+- the version number for the next candidate.

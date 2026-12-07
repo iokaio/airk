@@ -36,6 +36,13 @@ On Windows and Linux, the CUDA route requires CUDA 12.8 and cuDNN 9
 installed with NVIDIA's installers in protected system locations. AIRK
 authenticates the exact dependency versions and the signed ORT provider
 modules beside the service. Other configurations use the CPU route.
+On Windows the pins are CUDA 12.8.1 and cuDNN 9.10.2.21 for CUDA 12, a
+compute capability of 8.6 or newer and a driver for CUDA 12.8. The route
+is on unless `workbench.scoring.gpu` is off, and status reports the typed
+`fallback_reason` when CPU carries scoring. The scorer creates the ORT
+environment through AIRK's owner before any session, so protected CUDA
+admission finds it. See the
+[scoring contract](../../../../../docs/Workbench-v2/scoring-contract.md).
 The package carries the AIRK provider modules and the model files.
 The macOS route uses CPU.
 [NVIDIA cuDNN installation](https://docs.nvidia.com/cudnn/latest/installation/)
