@@ -303,7 +303,9 @@ pub fn encode_product(raw: &[u8]) -> Result<ProductOutput> {
     );
     ensure!(
         input.payload.len() == REQUIRED_PAYLOAD.len()
-            && REQUIRED_PAYLOAD.iter().all(|n| input.payload.contains_key(*n)),
+            && REQUIRED_PAYLOAD
+                .iter()
+                .all(|n| input.payload.contains_key(*n)),
         "Linux CUDA product payload roster differs"
     );
     let deadline = Instant::now() + std::time::Duration::from_secs(600);
@@ -364,7 +366,10 @@ pub fn encode_product(raw: &[u8]) -> Result<ProductOutput> {
         legal: original_legal,
     };
     let provenance = serde_json::to_vec(&provenance)?;
-    ensure!(provenance.len() <= 1 << 20, "Linux public provenance capacity");
+    ensure!(
+        provenance.len() <= 1 << 20,
+        "Linux public provenance capacity"
+    );
     let closure = Closure {
         target: TARGET.into(),
         ort_version: "1.30.0".into(),
@@ -408,7 +413,10 @@ mod product_tests {
     #[test]
     fn payload_order_maps_dependencies_first_and_the_cuda_provider_last() -> Result<()> {
         let files = [
-            row(PROVIDER, &["libcublas.so.12", "libcudart.so.12", "libc.so.6"]),
+            row(
+                PROVIDER,
+                &["libcublas.so.12", "libcudart.so.12", "libc.so.6"],
+            ),
             row("libcublas.so.12", &["libcublasLt.so.12", "libc.so.6"]),
             row(SHARED, &[]),
             row("libcublasLt.so.12", &[]),
@@ -419,7 +427,10 @@ mod product_tests {
         assert_eq!(order.last().map(String::as_str), Some(PROVIDER));
         assert!(position("libcublasLt.so.12") < position("libcublas.so.12"));
         assert_eq!(order.len(), files.len());
-        let cycle = [row("libcublas.so.12", &["libcublasLt.so.12"]), row("libcublasLt.so.12", &["libcublas.so.12"])];
+        let cycle = [
+            row("libcublas.so.12", &["libcublasLt.so.12"]),
+            row("libcublasLt.so.12", &["libcublas.so.12"]),
+        ];
         assert!(payload_order(&cycle).is_err());
         Ok(())
     }

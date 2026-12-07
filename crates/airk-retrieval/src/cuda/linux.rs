@@ -76,6 +76,8 @@ impl Assets {
                     );
                 }
                 let held = &self.files[&row.name];
+                // The bytes were hashed at admission; refuse a replaced file or inode.
+                held.recheck(deadline)?;
                 if let Some(bootstrap) = bootstrap {
                     use std::os::fd::AsRawFd;
                     // The linked core scopes this fd to its own ProviderLibrary call. It sets
@@ -278,7 +280,11 @@ fn driver_companion(path: &Path, image: ImageId) -> bool {
     let named = path
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| DRIVER_COMPANIONS.iter().any(|prefix| name.starts_with(prefix)));
+        .is_some_and(|name| {
+            DRIVER_COMPANIONS
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        });
     located
         && named
         && Held::open(path, true, 2 << 30)

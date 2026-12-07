@@ -94,17 +94,6 @@ pub(super) fn identity_at(address: usize) -> Result<ImageId> {
     anyhow::bail!("address is absent from current Linux process image")
 }
 
-pub(super) fn executable_images() -> Result<BTreeSet<ImageId>> {
-    let mut images = BTreeSet::new();
-    for line in BufReader::new(File::open("/proc/self/maps")?).lines() {
-        let row = map_row(&line?)?;
-        if row.executable && row.image.2 != 0 {
-            images.insert(row.image);
-        }
-    }
-    Ok(images)
-}
-
 // Public prefix of glibc's struct link_map from <link.h>. l_ld points into
 // the loaded image and remains valid while an owning dlopen handle is held.
 #[repr(C)]

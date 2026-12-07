@@ -7,7 +7,7 @@ fn current_static_image_handle_matches_kernel_executable() -> Result<()> {
     let main = Handle::main_image()?;
     let expected = ImageId::file(&File::open("/proc/self/exe")?)?;
     assert_eq!(main.id()?, expected);
-    assert!(mappings::executable_images()?.contains(&expected));
+    assert!(mappings::executable_paths()?.contains_key(&expected));
     Ok(())
 }
 
@@ -137,10 +137,8 @@ fn host_roots_follow_payload_imports_and_always_include_the_driver() -> Result<(
     let mut value = manifest::linux::scientific_test_manifest();
     value["closure"]["system_imports"] =
         serde_json::json!(["libc.so.6", "libcuda.so.1", "libstdc++.so.6", "libz.so.1"]);
-    value["closure"]["files"][1]["needed"] = serde_json::json!([
-        "libonnxruntime_providers_shared.so",
-        "libstdc++.so.6"
-    ]);
+    value["closure"]["files"][1]["needed"] =
+        serde_json::json!(["libonnxruntime_providers_shared.so", "libstdc++.so.6"]);
     let descriptor = manifest::linux::Descriptor::parse(&serde_json::to_vec(&value)?)?;
     let roots = host_roots(&descriptor);
     assert_eq!(
@@ -173,10 +171,7 @@ fn wsl_graphics_libraries_with_origin_runpath_are_refused() -> Result<()> {
     };
     // The ELF owner refuses the unsealed $ORIGIN search path before the
     // host-specific UntrustedLibraryLocation check can run.
-    assert!(
-        format!("{error:#}").contains("search path"),
-        "{error:#}"
-    );
+    assert!(format!("{error:#}").contains("search path"), "{error:#}");
     Ok(())
 }
 #[test]
@@ -200,13 +195,22 @@ fn driver_companions_need_an_nvidia_name_driver_location_and_exact_identity() ->
     let root = tempfile::tempdir_in(airk_process::user_folders::home()?)?;
     let fake = root.path().join("libnvidia-ptxjitcompiler.so.1");
     std::fs::write(&fake, b"not a driver")?;
-    assert!(!driver_companion(&fake, ImageId::file(&File::open(&fake)?)?));
+    assert!(!driver_companion(
+        &fake,
+        ImageId::file(&File::open(&fake)?)?
+    ));
     // On WSL, the real driver-store libcuda is admitted only with its own identity.
     let store = std::path::Path::new("/usr/lib/wsl/drivers");
-    if let Some(driver) = std::fs::read_dir(store).ok().into_iter().flatten().flatten().find_map(|entry| {
-        let candidate = entry.path().join("libcuda.so.1.1");
-        candidate.exists().then_some(candidate)
-    }) {
+    if let Some(driver) = std::fs::read_dir(store)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find_map(|entry| {
+            let candidate = entry.path().join("libcuda.so.1.1");
+            candidate.exists().then_some(candidate)
+        })
+    {
         let id = ImageId::file(&File::open(&driver)?)?;
         assert!(driver_companion(&driver, id));
         assert!(!driver_companion(&driver, libc_id));
@@ -217,7 +221,10 @@ fn driver_companions_need_an_nvidia_name_driver_location_and_exact_identity() ->
 fn image_identity_matches_the_kernel_mapping_view_on_overlay_mounts() -> Result<()> {
     // WSL mounts /usr/lib/wsl/lib as overlayfs; fstat and /proc/self/maps then
     // disagree on the device. The identity must equal what a mapping reports.
-    for path in ["/usr/lib/wsl/lib/libcuda.so.1", "/usr/lib/x86_64-linux-gnu/libc.so.6"] {
+    for path in [
+        "/usr/lib/wsl/lib/libcuda.so.1",
+        "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    ] {
         let path = std::path::Path::new(path);
         if !path.exists() {
             continue;
@@ -233,5 +240,44 @@ fn image_identity_matches_the_kernel_mapping_view_on_overlay_mounts() -> Result<
             assert_eq!(identity, mapped, "{}", path.display());
         }
     }
+    Ok(())
+}
+#[test]
+fn protected_vendor_maps_the_held_original_not_a_copy() -> Result<()> {
+    // libc stands in for an NVIDIA library: root-owned, in a protected root.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let path = Held::system_path("libc.so.6")?;
+    let (_, observed) = Held::host(&path, "libc.so.6", deadline)?;
+    let held = Held::protected_vendor(&path, &observed, deadline)?;
+    assert_eq!(
+        ImageId::file(held.image_file())?,
+        ImageId::file(&File::open(&path)?)?
+    );
+    Ok(())
+}
+
+#[test]
+fn held_image_replaced_after_hashing_is_refused() -> Result<()> {
+    let root = tempfile::tempdir_in(airk_process::user_folders::home()?)?;
+    let path = root.path().join("held-control.bin");
+    std::fs::write(&path, b"original bytes")?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut held = Held::open(&path, false, 1 << 20)?;
+    held.metadata_bytes(deadline)?;
+    held.recheck(deadline)?;
+    // Replacing the path with a new inode is refused.
+    let replacement = root.path().join("replacement.bin");
+    std::fs::write(&replacement, b"original bytes")?;
+    std::fs::rename(&replacement, &path)?;
+    assert!(held.recheck(deadline).is_err());
+    // Changing the held inode's bytes in place is refused too.
+    let mut held = Held::open(&path, false, 1 << 20)?;
+    held.metadata_bytes(deadline)?;
+    // The size is part of the stamp, so no clock granularity is involved.
+    std::io::Write::write_all(
+        &mut std::fs::OpenOptions::new().append(true).open(&path)?,
+        b"!",
+    )?;
+    assert!(held.recheck(deadline).is_err());
     Ok(())
 }

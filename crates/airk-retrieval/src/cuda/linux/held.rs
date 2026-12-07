@@ -272,9 +272,12 @@ impl Held {
             anyhow::Error::new(super::super::PrerequisiteMismatch)
                 .context("Linux vendor ELF extent differs")
         );
-        // Retain protected source custody and reuse the sealed-image loader so a
-        // vendor ELF with the permitted $ORIGIN can only search its sealed image location.
-        held.image = Some(private_image()?);
+        // Decision 76 (coordinator, 6 December 2026): NVIDIA libraries are hashed
+        // in full and then mapped from this held descriptor, not copied. Their two
+        // roots and the file are root-owned and not user-writable, the descriptor
+        // pins the inode, and every DT_NEEDED name is already bound, so an $ORIGIN
+        // search resolves inside the same trusted root. bind() rechecks the stamp
+        // and the mapped identity before and after dlopen.
         ensure!(
             held.inspect(&row.name, false, deadline)? == *row,
             anyhow::Error::new(super::super::PrerequisiteMismatch)

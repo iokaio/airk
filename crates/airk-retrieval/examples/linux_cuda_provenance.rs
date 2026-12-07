@@ -22,7 +22,10 @@ fn main() -> anyhow::Result<()> {
         // Decision 76 Linux producer: inspect the actual ELF payload named by a
         // verified request and write the descriptor and provenance once.
         let request = std::fs::File::open(&arguments[1])?;
-        ensure!(request.metadata()?.is_file(), "expected a product request file");
+        ensure!(
+            request.metadata()?.is_file(),
+            "expected a product request file"
+        );
         let mut raw = Vec::new();
         request.take((4 << 20) + 1).read_to_end(&mut raw)?;
         let output = airk_retrieval::cuda::encode_product(&raw)?;

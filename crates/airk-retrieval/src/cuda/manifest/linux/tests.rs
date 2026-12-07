@@ -167,6 +167,10 @@ fn host_imports_are_trusted_sonames_not_byte_pins() -> Result<()> {
         "libnvidia-ptxjitcompiler.so.1"
     ]);
     let parsed = parse(&v)?;
-    assert!(parsed.system_imports().contains("libnvidia-ptxjitcompiler.so.1"));
+    assert!(
+        parsed
+            .system_imports()
+            .contains("libnvidia-ptxjitcompiler.so.1")
+    );
     Ok(())
 }
