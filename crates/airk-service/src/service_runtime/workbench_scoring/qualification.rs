@@ -284,7 +284,13 @@ fn panel_against_fp32(
             .collect::<Vec<_>>()
     };
     let (mut maximum, mut total, mut matching) = (0.0_f32, 0.0_f32, 0);
-    for (group, expected) in reference.scores_in_panel_order.chunks_exact(3).enumerate() {
+    for (group, expected) in reference
+        .scores_in_panel_order
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let query = rows[group * 3].0;
         let passages: Vec<String> = rows[group * 3..group * 3 + 3]
             .iter()
