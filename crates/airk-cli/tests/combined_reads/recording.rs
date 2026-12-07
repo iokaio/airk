@@ -53,6 +53,7 @@ async fn recording_retains_failed_console_witness_across_real_transports() -> Re
             .into(),
             other_indexes: Default::default(),
             write_folder_outside_project: false,
+            write_root: None,
             cwd: cwd.clone(),
             client: Client::ClaudeCode,
             expected_vendor_session: Some("console-fixture".into()),

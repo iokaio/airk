@@ -615,6 +615,7 @@ async fn compare_trail(f: &Fixture) -> Result<()> {
                 .map(|source| (source.index_id, [source.source_root_id].into()))
                 .collect(),
             write_folder_outside_project: true,
+            write_root: None,
             cwd: f.owner.path().canonicalize()?,
             client: Client::ClaudeCode,
             expected_vendor_session: None,
