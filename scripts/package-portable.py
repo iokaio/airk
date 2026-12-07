@@ -413,6 +413,8 @@ def main():
     # A CUDA native archive carries its optional provider roster instead of CPU static notices.
     native.add_cuda_arguments(parser)
     args=parser.parse_args()
+    # cuda_from_args defaults to the Windows target; bind the native candidate's own target.
+    args.target = native.bounded_json(args.native_dir / "manifest.json", 4 << 20)["target"]
     cuda = native.cuda_from_args(args, native.runtime_builder())
     print(json.dumps(package(args.native_dir,args.output,args.channel,vsix_dir=args.vsix_dir,cuda=cuda),indent=2))
 
