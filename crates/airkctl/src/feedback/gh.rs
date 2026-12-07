@@ -79,7 +79,7 @@ impl Outcome {
         }
     }
 
-    pub(super) fn offers_handoff(&self) -> bool {
+    pub(crate) fn offers_handoff(&self) -> bool {
         matches!(self, Self::Missing | Self::SignedOut)
     }
 }
@@ -108,7 +108,7 @@ pub(super) fn find(path: &OsStr, workspace: &Path) -> Option<PathBuf> {
         })
 }
 
-pub(super) fn deliver(
+pub(crate) fn deliver(
     confirmation: Confirmed<'_>,
     path: &OsStr,
     workspace: &Path,

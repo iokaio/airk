@@ -30,7 +30,7 @@ fn installed_case_witness_checks_the_run_and_reopens_the_exact_decision() -> Res
     )?;
     let build = Path::new(&fixture.registrations[0].root).join("api/case-exporter.exe");
     let fixture_executable =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/case_witness_fixture/exporter.rs");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/case_witness/exporter.rs");
     let compiler = std::process::Command::new("rustc")
         .args(["--edition", "2024", "--crate-name", "case_export_fixture"])
         .arg(fixture_executable)

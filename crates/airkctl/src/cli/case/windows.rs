@@ -369,7 +369,7 @@ mod tests {
         create_root_at(&outputs, OsStr::new(&id.to_string()))?;
         let build = owner.path().join("exporter.exe");
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../airk-cli/tests/case_witness_fixture/exporter.rs");
+            .join("../airk-cli/tests/fixtures/case_witness/exporter.rs");
         let compiled = std::process::Command::new("rustc")
             .args(["--edition", "2024"])
             .arg(source)

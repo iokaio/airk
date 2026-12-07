@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use std::{fs, path::PathBuf, process::Command};
+use crate::feedback::{
+    OwnerSubmission, confirm_owner, gh, owner_result, submit_in, submit_lock, submit_with_budget,
+};
+use std::time::Duration;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn review(title: &str) -> Review {
     Review::prepare(
@@ -75,7 +83,7 @@ impl FakeGh {
         self.root.path()
     }
 
-    pub(super) fn submit(&self, confirmed: Confirmed<'_>) -> Outcome {
+    pub(crate) fn submit(&self, confirmed: Confirmed<'_>) -> Outcome {
         submit_with_budget(
             confirmed,
             Some(self.bin.as_os_str()),

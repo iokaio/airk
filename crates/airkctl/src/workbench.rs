@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Temporary Workbench owner process and private provider transports.
+pub(crate) use crate::evidence::{ReadInput, ReadScope};
 use airk_core::{
     index_catalog::QueryProjectId,
     workbench_records::{RetentionMode, WorkbenchId, reads::WorkReadClass},
@@ -177,31 +178,6 @@ pub(crate) enum GeneralCommand {
         #[command(flatten)]
         input: ReadInput,
     },
-}
-
-#[derive(clap::Args, Default)]
-pub(crate) struct ReadInput {
-    /// Native JSON argument object, up to 64 KiB.
-    #[arg(long, conflicts_with = "args_file")]
-    pub args: Option<String>,
-    /// Read the native JSON argument object from a regular file.
-    #[arg(long)]
-    pub args_file: Option<std::path::PathBuf>,
-    #[command(flatten)]
-    pub scope: ReadScope,
-}
-
-#[derive(clap::Args, Default)]
-pub(crate) struct ReadScope {
-    /// Read a whole index by name or ID (repeatable).
-    #[arg(long = "index")]
-    pub indexes: Vec<String>,
-    /// Read an index set by name or ID (repeatable).
-    #[arg(long = "set")]
-    pub sets: Vec<String>,
-    /// Read the saved scope of this absolute workspace folder.
-    #[arg(long)]
-    pub workspace: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -801,6 +777,11 @@ pub(crate) fn run(command: Command, output: &mut dyn Write) -> u8 {
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn skill_executable(agent: &str) -> Option<std::path::PathBuf> {
     claude::configured_executable(agent)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) fn skill_executable(_: &str) -> Option<std::path::PathBuf> {
+    None
 }
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

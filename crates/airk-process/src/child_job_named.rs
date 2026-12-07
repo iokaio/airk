@@ -355,7 +355,7 @@ impl ChildJob {
         for arg in args {
             ensure!(!arg.contains('\0'), "invalid contained command argument");
             command.push(u16::from(b' '));
-            command.extend(crate::detached::windows_argument(arg).encode_utf16());
+            command.extend(crate::windows_launch::windows_argument(arg).encode_utf16());
         }
         command.push(0);
         let application: Vec<_> = executable.into_iter().chain(Some(0)).collect();

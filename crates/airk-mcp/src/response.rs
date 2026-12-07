@@ -3,7 +3,7 @@
 use airk_core::identity::framed_digest;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 #[cfg(test)]
 mod identity_tests;
@@ -713,6 +713,14 @@ fn share_record(record: &mut Map<String, Value>, table: &mut Vec<Value>) {
         record.remove(key);
     }
     record.insert("provenance".into(), index.into());
+}
+
+pub fn success(value: Value) -> Value {
+    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
+}
+pub fn failure(code: &str, message: &str) -> Value {
+    let value = json!({"error":{"code":code,"message":message}});
+    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":true})
 }
 
 #[cfg(test)]

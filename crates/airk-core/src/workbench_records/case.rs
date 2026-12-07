@@ -4,7 +4,7 @@ use super::{Checked, SourceLocator, nullable, nullable_schema, require};
 use crate::{
     identity::Sha256Digest,
     index_catalog::{IndexId, QueryProjectId, SourceRootId, relative_path},
-    service::WindowScopeSelection,
+    scope_records::WindowScopeSelection,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

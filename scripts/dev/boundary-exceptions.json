@@ -347,6 +347,7 @@
         "extraction_policy",
         "history",
         "history_policy",
+        "index",
         "maintenance",
         "model_objects",
         "quota",

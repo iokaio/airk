@@ -20,6 +20,7 @@ pub mod registration;
 /// command tree; owned here since that tree left `airk` in split Phase 4.
 #[rustfmt::skip]
 pub(crate) mod evidence;
+mod feedback;
 pub(crate) mod hook;
 #[cfg(feature = "test-support")]
 pub use hook::indexed_result::project_indexed_result;
@@ -36,3 +37,10 @@ pub use workbench::broker::TerminalWorkbenchOwner;
 
 #[cfg(all(windows, debug_assertions, feature = "test-support"))]
 pub use workbench::{bind_i4_console_fixture_vendor, capture_i4_console_live_acp};
+
+pub(crate) fn own_digest() -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(std::env::current_exe().ok()?).ok()?;
+    let digest = Sha256::digest(bytes);
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}

@@ -12,6 +12,7 @@ use crate::contract::{
     PRODUCT, VERSION_SCHEMA, VersionDocument,
 };
 use crate::evidence::EvidenceCommand;
+use crate::own_digest;
 use airk_core::service::{
     ControlMethod, ControlResponse, ProjectBinding, ToolResponseMode, ToolSelection,
     ToolsCatalogDetail,
@@ -905,12 +906,6 @@ enum ToolsCommand {
     },
     /// Open a connection-bound interactive console with help and examples.
     Shell,
-}
-
-fn own_digest() -> Option<String> {
-    let bytes = std::fs::read(std::env::current_exe().ok()?).ok()?;
-    let digest = Sha256::digest(bytes);
-    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// This user's installation as the I4 reader verified it (step 3b.1c), with
@@ -2115,9 +2110,11 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
             Ok((project_folders(projects)?, airkctl, user))
         };
     let result = match &action {
-        AgentsCommand::Skills(command) => command.run(&control).map_err(|error| {
-            crate::agents::skills::error_line(crate::agents::skills::failure(error))
-        }),
+        AgentsCommand::Skills(command) => command
+            .run(&control, crate::workbench::skill_executable)
+            .map_err(|error| {
+                crate::agents::skills::error_line(crate::agents::skills::failure(error))
+            }),
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
         AgentsCommand::Manual {
             client,

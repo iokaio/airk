@@ -775,7 +775,7 @@ impl ServerHandler for Bridge {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         if !airk_core::tool_names::MCP_TOOLS.contains(&request.name.as_ref()) {
-            let refused = crate::unified::failure(
+            let refused = crate::response::failure(
                 "UNKNOWN_TOOL",
                 "Use the tools/list catalog. Other AIRK operations are available through airk.",
             );
@@ -823,7 +823,7 @@ impl ServerHandler for Bridge {
         let mut arguments = request.arguments.unwrap_or_default();
         // The connection's configured scope travels in its header, never in
         // what the agent sends (user decision, 27 November 2026).
-        arguments.remove(crate::open::CONFIGURED_SCOPE);
+        arguments.remove(crate::tool_catalog::CONFIGURED_SCOPE);
         if self.backend.fills_workspace(&request.name)
             && let Some(scope) = context
                 .extensions
@@ -831,7 +831,7 @@ impl ServerHandler for Bridge {
                 .and_then(|parts| parts.extensions.get::<http::ConfiguredScope>())
         {
             arguments.insert(
-                crate::open::CONFIGURED_SCOPE.into(),
+                crate::tool_catalog::CONFIGURED_SCOPE.into(),
                 serde_json::Value::String(scope.0.clone()),
             );
         }

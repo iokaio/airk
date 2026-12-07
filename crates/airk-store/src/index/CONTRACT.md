@@ -102,6 +102,16 @@ truncate an uncommitted tail without advancing the publication. A partially copi
 without a database owner is reclaimed by a later sweep. Failure is reported
 through the existing post-publication maintenance outcome.
 
+### Store module dependency
+
+The `current` owner calls the plain `index` reader and writer. In the other
+direction, the index writer checks the current publication scope, lexical
+commit and exact repair witness within its SQLite transaction. Vector repair
+checks the current owner's semantic-work manifest in the same transaction that
+changes the row mapping. The checked current types and private-integrity error
+are shared within Store. The boundary baseline includes `index` in the existing
+Store cycle for these transaction-bound checks.
+
 ## Limits
 
 Payload 64 MiB raw; file record 256 KiB; metadata 16 MiB;

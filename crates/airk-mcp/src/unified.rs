@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One agent-facing catalog. Native evidence and editor drafts keep separate owners.
 use crate::remote::{RemoteFuture, RemoteTools};
-use crate::tool_catalog::scoped_tool;
+pub use crate::response::{failure, success};
+pub use crate::tool_catalog::unified_tools as tools;
+use crate::tool_catalog::{UI_NAMES, replace_diagnostic_tool};
 use anyhow::{Result, ensure};
 use rmcp::model::Tool;
 use serde_json::{Map, Value, json};
@@ -14,17 +16,6 @@ mod context;
 pub mod service_starting;
 
 pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
-
-const UI_NAMES: &[(&str, &str)] = &[
-    ("draft_search", "airk_explorer_suggest_search"),
-    ("draft_strategy", "airk_explorer_suggest_strategy"),
-    ("draft_plan", "airk_explorer_suggest_plan"),
-    ("list_templates", "airk_explorer_templates_list"),
-    ("get_template", "airk_explorer_template_get"),
-    ("validate_draft", "airk_explorer_validate_draft"),
-    ("proposal_status", "airk_explorer_proposal_status"),
-    ("get_handoff", "airk_explorer_handoff_get"),
-];
 
 pub trait ExplorerTools: Send + Sync + 'static {
     fn call(
@@ -40,47 +31,6 @@ pub trait ExplorerTools: Send + Sync + 'static {
 /// public name. The old public name of a renamed tool selects nothing.
 fn selects_native(native: &str, name: &str) -> bool {
     native == name || airk_core::tool_names::public_name_of_native(native) == Some(name)
-}
-
-fn public_text(value: &mut Value) {
-    match value {
-        Value::String(text) => {
-            for (public, old) in UI_NAMES {
-                *text = text.replace(old, public);
-            }
-            // Renamed tools first, as whole identifiers, before the generic
-            // prefix strip below gives every other native tool its name.
-            for (operation, public) in airk_core::tool_names::RENAMED_PUBLIC_TOOLS {
-                *text = replace_diagnostic_tool(text, &format!("airk_{operation}"), public);
-            }
-            *text = text
-                .replace("airk_explorer_ui_status", "diagnostics.explorer.ui")
-                .replace("airk_explorer_help_search", "help")
-                .replace("airk_explorer_help_get", "help")
-                .replace("airk_", "");
-        }
-        Value::Array(items) => items.iter_mut().for_each(public_text),
-        Value::Object(fields) => fields.values_mut().for_each(public_text),
-        _ => {}
-    }
-}
-fn replace_diagnostic_tool(text: &str, old: &str, public: &str) -> String {
-    let identifier = |character: char| character.is_ascii_alphanumeric() || character == '_';
-    let mut result = String::with_capacity(text.len());
-    let mut cursor = 0;
-    for (start, _) in text.match_indices(old) {
-        let end = start + old.len();
-        if text[..start].chars().next_back().is_some_and(identifier)
-            || text[end..].chars().next().is_some_and(identifier)
-        {
-            continue;
-        }
-        result.push_str(&text[cursor..start]);
-        result.push_str(public);
-        cursor = end;
-    }
-    result.push_str(&text[cursor..]);
-    result
 }
 
 fn public_diagnostic_text(text: &str) -> String {
@@ -150,98 +100,6 @@ fn public_ui_response(tool: &str, mut result: Value) -> Value {
     result
 }
 
-fn definition(name: &str, description: &str, schema: Value, read_only: bool) -> Tool {
-    serde_json::from_value(json!({"name":name,"description":description,"inputSchema":schema,
-        "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}})).expect("static tool definition")
-}
-pub fn tools() -> Vec<Tool> {
-    static TOOLS: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
-    TOOLS.get_or_init(build_tools).clone()
-}
-
-// Exact bundled definitions only; per-session projects/admission/runtime state stays outside.
-fn build_tools() -> Vec<Tool> {
-    let mut result: Vec<Tool> = crate::local::tools()
-        .into_iter()
-        .map(|tool| {
-            let mut value = serde_json::to_value(tool).expect("tool serialization");
-            public_text(&mut value);
-            let tool: Tool = serde_json::from_value(value).expect("public native tool");
-            scoped_tool(tool)
-        })
-        .collect();
-    let legacy: Vec<Tool> = serde_json::from_str(include_str!("unified_explorer.json"))
-        .expect("generated Explorer catalog");
-    for (name, old) in UI_NAMES {
-        let mut value = serde_json::to_value(
-            legacy
-                .iter()
-                .find(|t| t.name == *old)
-                .expect("Explorer schema"),
-        )
-        .unwrap();
-        public_text(&mut value);
-        value["name"] = json!(name);
-        let tool: Tool = serde_json::from_value(value).unwrap();
-        result.push(if matches!(*name, "list_templates" | "get_template") {
-            tool
-        } else {
-            scoped_tool(tool)
-        });
-    }
-    let variants: Vec<Value> = ["navigation", "review", "management"]
-        .iter()
-        .map(|kind| {
-            let old = format!("airk_explorer_suggest_{kind}");
-            let tool = legacy.iter().find(|t| t.name == old).unwrap();
-            let mut schema = Value::Object((*tool.input_schema).clone());
-            schema["title"] = json!(format!("Draft for kind={kind}"));
-            public_text(&mut schema);
-            schema
-        })
-        .collect();
-    result.push(scoped_tool(definition("suggest_view", "Propose an Explorer screen for the user to open or prefill, including Review and Management guidance. Returns a proposal receipt, never source evidence. Routes such as code/outline name UI pages, not the evidence tools. The user applies the suggestion; it never runs a query, test or management action.",
-        // Some assistants reject or silently omit tools with root composition.
-        // Keep alternatives nested; the adapter validates the chosen kind again.
-        json!({"type":"object","additionalProperties":false,"required":["kind","draft"],"properties":{"kind":{"type":"string","enum":["navigation","review","management"]},"draft":{"type":"object","description":"Use the draft schema matching kind. The editor validates that exact kind before admitting a suggestion.","anyOf":variants}}}), false)));
-    result.push(definition("projects", "List only the project bindings configured for this AIRK connection and its default. Use these identifiers to scope evidence and Explorer requests; does not register or switch projects.", json!({"type":"object","additionalProperties":false,"properties":{}}), true));
-    let status = result
-        .iter_mut()
-        .find(|t| t.name == "index_status")
-        .unwrap();
-    status.description = Some("Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.".into());
-    let help = result.iter_mut().find(|t| t.name == "help").unwrap();
-    help.description = Some("Explain AIRK usage, CLI commands, tool schemas and Explorer workflows. Omit selectors for an overview; query searches bundled guidance, topic_id reads a UI/engine guide, topic reads native guidance, command reads CLI help, and tool reads a public tool schema. On MCP, tools/list gives the six callable names. The CLI and Explorer have their own operation catalog. Returns documentation, never project evidence or live health.".into());
-    let schema = Arc::make_mut(&mut help.input_schema);
-    schema["properties"]
-        .as_object_mut()
-        .unwrap()
-        .remove("project");
-    schema["properties"]["tool"]["description"] = json!(
-        "Tool name in this catalog, such as find_code. Returns its description and input schema."
-    );
-    for (key, property) in [
-        ("query", json!({"type":"string","maxLength":256})),
-        ("topic_id", json!({"type":"string","maxLength":64})),
-        (
-            "detail",
-            json!({"type":"string","enum":["summary","steps","full"],"description":"Explorer guidance detail; valid only with query or topic_id. Omit for native topic, command and tool help."}),
-        ),
-        ("area", json!({"type":"string","maxLength":32})),
-        ("limit", json!({"type":"integer","minimum":1,"maximum":20})),
-    ] {
-        schema["properties"][key] = property;
-    }
-    result
-}
-
-pub fn success(value: Value) -> Value {
-    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false})
-}
-pub fn failure(code: &str, message: &str) -> Value {
-    let value = json!({"error":{"code":code,"message":message}});
-    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":true})
-}
 fn body(value: &Value) -> Option<Value> {
     value
         .get("structuredContent")
@@ -1426,7 +1284,7 @@ mod tests {
     }
     #[test]
     fn immutable_catalog_preserves_exact_definitions_and_isolates_caller_mutation() {
-        let expected = serde_json::to_vec(&build_tools()).unwrap();
+        let expected = serde_json::to_vec(&crate::tool_catalog::build_unified_tools()).unwrap();
         assert_eq!(serde_json::to_vec(&tools()).unwrap(), expected);
         let mut changed = tools();
         changed[0].description = Some("caller-local description".into());

@@ -109,14 +109,14 @@ pub struct RootMapping {
 #[serde(deny_unknown_fields)]
 pub struct DispositionWindow {
     pub id: Incarnation,
-    pub lease: crate::service::WindowLease,
+    pub lease: crate::scope_records::WindowLease,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectTransferScope {
     pub project: crate::index_catalog::QueryProjectId,
-    pub selection: crate::service::WindowScopeSelection,
+    pub selection: crate::scope_records::WindowScopeSelection,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<DispositionWindow>,
 }

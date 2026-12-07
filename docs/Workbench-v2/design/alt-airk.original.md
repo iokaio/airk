@@ -13,7 +13,7 @@ Build a small, familiar terminal interface over the installed **Codex, Claude Co
 
 Use **global `auto` permissions by default**, with the orchestrator authorized to resolve eligible child requests. Install and maintain Ioka-owned skills automatically while listing each provider's real native skills and preserving user customizations. Display effective provider behavior and session activation state rather than hiding capability differences.
 
-![Proposed airk agent board showing one orchestrator and four workers on different CLIs.](assets/04_agent_board.png)
+*Proposed airk agent board showing one orchestrator and four workers on different CLIs.*
 
 *Design concept: a single console supervises the user's real agent processes. All mockup identities, versions, results, and readiness indicators are illustrative.*
 
@@ -21,7 +21,7 @@ Use **global `auto` permissions by default**, with the orchestrator authorized t
 
 This is a documentation-led survey as of December 2, 2026, followed by a proposed product and engineering design. Native product facts link to primary sources. The only local CLI inspection was Codex help; no authenticated five-provider compatibility or performance test was performed. Documented features can vary with binary version, account, model, transport, and operating system. Proposed `airk` commands, configuration, event schemas, and screens are design contracts, not existing implementation claims.
 
-This Markdown edition includes eleven console states and two architecture diagrams. Images use relative `assets/` paths; keep that directory alongside this file when opening or moving it. The companion ZIP contains the complete portable document.
+This Markdown edition preserves the captions for eleven console states and two architecture diagrams. The original companion ZIP included the images.
 
 ## Contents
 
@@ -606,8 +606,6 @@ The orchestrator's own requests have no parent to approve them. Native automatic
 
 ## 10. Runtime architecture
 
-![Proposed process topology. A shared supervisor owns managed work; adapters call actual vendor processes. Delegation returns to the same run through a small broker.](assets/airk_architecture.png)
-
 *Proposed process topology. A shared supervisor owns managed work; adapters call actual vendor processes. Delegation returns to the same run through a small broker.*
 
 The supervisor performs deterministic scheduling, lifecycle management, persistence, and permission routing. The selected provider remains the reasoning orchestrator. The TUI and command-line client share the same versioned local IPC API, so a provider’s shell tool can invoke airk without creating an unrelated in-memory run.
@@ -681,8 +679,6 @@ Results include outcome, concise findings, changed files or artifacts, validatio
 Define completion at two levels: the worker has delivered its assignment, and its selected changes have been integrated into the destination. Integration checks the expected base, preserves unrelated tracked and untracked changes, performs the run's required validation, and records the resulting revision or remaining patch. Follow the configured automatic integration policy when its conditions are met. Conflicts or failed required checks remain explicit unresolved work, not successful integration and not an automatic mandatory user approval screen.
 
 ## 13. Switching orchestrators
-
-![Proposed handoff protocol. Observable context moves to a target provider while run identity, workers, and pending approvals remain stable.](assets/airk_orchestrator_handoff.png)
 
 *Proposed handoff protocol. Observable context moves to a target provider while run identity, workers, and pending approvals remain stable.*
 
@@ -922,8 +918,6 @@ Support truecolor, 256-color approximations, the user’s 16-color palette, and 
 
 ### A. Starting and discovering providers
 
-![Proposed welcome and /status view. Readiness is illustrative; real output must come from local probes and negotiated capabilities.](assets/01_welcome.png)
-
 *Proposed welcome and /status view. Readiness is illustrative; real output must come from local probes and negotiated capabilities.*
 
 Startup identifies installed executables and the selected orchestrator. Authentication shown as ready requires a real provider status check; otherwise show unknown or login needed. Probe failure for one provider does not stop the others. /status exposes version, path, transport, and the reason a capability is unavailable without crowding the normal prompt.
@@ -931,8 +925,6 @@ Startup identifies installed executables and the selected orchestrator. Authenti
 Do not install or update providers automatically just because they are missing. Offer the official installation or login action in context. Avoid a setup wizard that asks the user to learn all five providers before starting a single conversation.
 
 ### B. Conversation, references, and queued input
-
-![Proposed conversation state with file completion and a visible queued follow-up.](assets/02_conversation.png)
 
 *Proposed conversation state with file completion and a visible queued follow-up.*
 
@@ -942,8 +934,6 @@ While busy, Enter queues. The queue offers edit, remove, and a supported steerin
 
 ### C. Switching the orchestrator
 
-![Proposed /use handoff summary. Excluded items and transferred evidence are visible.](assets/03_handoff.png)
-
 *Proposed /use handoff summary. Excluded items and transferred evidence are visible.*
 
 The switch card names the source and destination providers, explains the current boundary, and shows a compact packet summary. The illustrated card is an optional preview; its “Switch” action completes the requested change after the old turn is settled. The packet can be expanded before transfer; the normal case should not require several repetitive dialogs.
@@ -951,8 +941,6 @@ The switch card names the source and destination providers, explains the current
 The design preserves the task roster and existing workers. It also makes exclusions explicit: native credentials, hidden provider state, and unrelated private material do not become a universal conversation. A failed target launch leaves the previous orchestrator recoverable.
 
 ### D. Creating and supervising workers
-
-![Proposed /agent board with one orchestrator and four workers on different CLIs.](assets/04_agent_board.png)
 
 *Proposed /agent board with one orchestrator and four workers on different CLIs.*
 
@@ -962,8 +950,6 @@ Create uses the same simple grammar in every provider. The orchestrator may crea
 
 ### E. Approvals and user questions
 
-![Proposed residual request under auto: an explicit user-defined publishing rule reserves this action for the human.](assets/05_approval.png)
-
 *Proposed residual request under auto: an explicit user-defined publishing rule reserves this action for the human.*
 
 A request has a named origin, command or tool arguments, scope, and workspace. The screen must make it clear which agent will receive the answer. An affirmative response is scoped to the original request. This example includes a user-defined publishing rule; it is not the default for all commands. Routine eligible approvals proceed automatically or reach the orchestrator, while this exact request remains human-only.
@@ -971,8 +957,6 @@ A request has a named origin, command or tool arguments, scope, and workspace. T
 User questions use the same focused panel with choices or free text, but they are not permission grants. When the native adapter cannot host the interaction, show that limitation and a safe continuation path. Do not translate an unsupported choice into an automatic allow.
 
 ### F. Results, diffs, and conflicts
-
-![Proposed /review state separating a worker result from successful integration.](assets/06_review_conflict.png)
 
 *Proposed /review state separating a worker result from successful integration.*
 
@@ -982,8 +966,6 @@ Contextual actions offer inspect, accept, reject, or resolve. Integration runs i
 
 ### G. Native pass-through
 
-![Proposed transition screen. The vendor renders the next interface; airk does not imitate it.](assets/07_native_passthrough.png)
-
 *Proposed transition screen. The vendor renders the next interface; airk does not imitate it.*
 
 The transition names the exact executable and arguments. In native mode the vendor owns the keys, commands, appearance, and permission prompts. Background managed workers remain with the supervisor, and their output is not written into the foreground native terminal.
@@ -991,8 +973,6 @@ The transition names the exact executable and arguments. In native mode the vend
 Exit restores the wrapper interface and records the native process outcome. A real native resume is used only when the adapter has validated it. Do not advertise complete semantic observability of an opaque terminal session or pretend that a running structured process can become a TUI in place.
 
 ### H. Disconnects and recovery
-
-![Proposed recovery screen with preserved evidence and an explicit decision for the exited worker.](assets/08_recovery.png)
 
 *Proposed recovery screen with preserved evidence and an explicit decision for the exited worker.*
 
@@ -1002,8 +982,6 @@ If the supervisor itself dies, do not infer task success from an old PID. Reconc
 
 ### I. Narrow and monochrome terminals
 
-![Proposed compact view with the same command vocabulary and readable monochrome statuses.](assets/09_compact_no_color.png)
-
 *Proposed compact view with the same command vocabulary and readable monochrome statuses.*
 
 Keep the prompt, active provider, current state, and pending decision visible before secondary telemetry. A narrow terminal stacks fields instead of truncating the only useful part of a task description. The user can still create a worker, inspect it, and review results with the same commands.
@@ -1012,7 +990,7 @@ Support an accessible linear transcript for screen readers and logging. Do not r
 
 ### J. Skill inventory and upgrade synchronization
 
-![Proposed skills catalog with provider scope, source SKILL.md, managed ownership, installed version, and active-session version.](assets/10_skills_catalog.png)
+*Proposed skills catalog with provider scope, source SKILL.md, managed ownership, installed version, and active-session version.*
 
 The catalog includes both existing native skills and Ioka-owned skills. Selecting a row reveals the exact `SKILL.md`, companion files, provider discovery root, dependencies, precedence or shadowing, and the last verification evidence. Names and versions in this mockup are illustrative.
 
@@ -1020,7 +998,7 @@ An upgrade can install a new bundle while a running session stays pinned to its 
 
 ### K. Global automatic permissions and child decisions
 
-![Proposed global permissions view: requested auto, effective native mode or orchestrator route for each provider, and explicit capability gaps.](assets/11_permissions_auto.png)
+*Proposed global permissions view: requested auto, effective native mode or orchestrator route for each provider, and explicit capability gaps.*
 
 The top line is the user's global intent. Each row shows a tested effective mapping or a pending capability check. The illustrated Copilot route uses the orchestrator through ACP; Antigravity is pending account/platform verification; Grok requires a verified identified client for hosted residual requests. These are example states, not compatibility test results.
 

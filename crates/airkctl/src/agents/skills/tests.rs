@@ -320,13 +320,20 @@ fn profile_skills_cli_arguments_use_the_reviewed_personal_home() {
     let fixture = Fixture::new();
     let profiles = Profiles::isolated(fixture.home.clone());
     let run = |args: &[&str]| {
-        Skills::try_parse_from(args)
-            .unwrap()
-            .command
-            .run_in(&profiles, &fixture.state)
+        Skills::try_parse_from(args).unwrap().command.run_in(
+            &profiles,
+            &fixture.state,
+            crate::workbench::skill_executable,
+        )
     };
     let list = run(&["skills", "list", "--agent", "gemini"]).unwrap();
-    let expected = inventory(&profiles, &fixture.state, AgentCli::Gemini).unwrap();
+    let expected = inventory(
+        &profiles,
+        &fixture.state,
+        AgentCli::Gemini,
+        crate::workbench::skill_executable,
+    )
+    .unwrap();
     assert_eq!(list, serde_json::to_value([&expected]).unwrap());
     let row = expected
         .skills

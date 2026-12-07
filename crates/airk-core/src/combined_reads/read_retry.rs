@@ -334,7 +334,7 @@ fn query_binding(
 /// the private nonce or service instance merely to validate a retry.
 pub fn validated_retry_for_selection(
     combined: &Value,
-    expected: &crate::service::WindowScopeSelection,
+    expected: &crate::scope_records::WindowScopeSelection,
     source: &crate::scoped_reads::ScopeSelectionObservation,
     arguments: &serde_json::Map<String, Value>,
 ) -> Option<SingleRequiredMemberRetry> {

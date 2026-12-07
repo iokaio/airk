@@ -1,16 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Build-bound inventory for the built-in gte scorer.
+//! Native verification entry points for the built-in gte scorer.
 
 #[cfg(feature = "local-inference")]
 use airk_core::workbench_scoring::{GTE_MODEL, GTE_REVISION, GteCatalog, raw_digest};
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) const CATALOG: &[u8] =
-    include_bytes!("../../../../scripts/workbench-scoring/gte-catalog.json");
-/// macOS pins the Core ML placement rewrite in the model_fp16.onnx slot.
-#[cfg(target_os = "macos")]
-pub(crate) const CATALOG: &[u8] =
-    include_bytes!("../../../../scripts/workbench-scoring/gte-catalog-macos.json");
+#[cfg(feature = "local-inference")]
+use crate::service_runtime::SCORING_CATALOG as CATALOG;
 
 /// Verify the installed build-bound model and evaluate a frozen reference pair.
 #[cfg(feature = "local-inference")]

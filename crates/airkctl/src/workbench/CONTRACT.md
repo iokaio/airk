@@ -930,6 +930,8 @@ issue links.
 
 ### Duplicate-post protection
 
+The native feedback module owns review preparation, confirmation and delivery. The CLI adapter owns the command streams and their output format.
+
 Standalone feedback, the terminal console, and the VS Code owner share the native
 submit lock and the private per-user dispatch record. After validation, the
 sign-in check, and a final scan of the exact title and body, the native

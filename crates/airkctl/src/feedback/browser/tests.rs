@@ -80,7 +80,7 @@ fn browser_feedback_only_confirmed_missing_or_signed_out_can_offer_handoff() {
 
 #[test]
 fn browser_feedback_shared_custody_requires_fresh_native_duplicate_confirmation() {
-    use super::super::tests::FakeGh;
+    use crate::cli::feedback::tests::FakeGh;
     let fake = FakeGh::new();
     let events = || std::fs::read_to_string(fake.path().join("events")).unwrap();
     let native = sample("Report sample");

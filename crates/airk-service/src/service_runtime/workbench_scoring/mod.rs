@@ -12,8 +12,6 @@ use airk_core::{
 };
 use std::sync::Arc;
 
-pub(super) mod presentation;
-use crate::scoring_qualification::CATALOG;
 mod coreml;
 #[cfg(feature = "local-inference")]
 mod coreml_cache;
@@ -25,10 +23,19 @@ mod coreml_cache;
 mod gpu;
 #[cfg(feature = "local-inference")]
 mod model;
+pub(super) mod presentation;
 #[cfg(feature = "local-inference")]
 pub(super) mod qualification;
 #[cfg(feature = "local-inference")]
 pub(super) mod runtime;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) const CATALOG: &[u8] =
+    include_bytes!("../../../../../scripts/workbench-scoring/gte-catalog.json");
+/// macOS pins the Core ML placement rewrite in the model_fp16.onnx slot.
+#[cfg(target_os = "macos")]
+pub(crate) const CATALOG: &[u8] =
+    include_bytes!("../../../../../scripts/workbench-scoring/gte-catalog-macos.json");
 
 pub(super) fn enabled(settings: &SettingsDocument, key: &str) -> bool {
     settings

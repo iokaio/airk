@@ -13,6 +13,7 @@ pub mod named_mutex;
 pub mod private_stdio;
 pub mod signature;
 pub mod user_folders;
+mod windows_launch;
 pub use child_job::ChildJob;
 #[cfg(windows)]
 pub use child_job::{AtomicJobChild, NamedJobOpen};

@@ -7689,3 +7689,48 @@ The task reserved 1 GiB of temporary space on C:, with floors of 150 GiB on C:
 and 200 GiB on D:. After test writers exited, cleanup removed 12 owned entries
 and 1,610 bytes from the disposable `artifacts/` tree. Free space after
 cleanup was 710,830,690,304 bytes on C: and 1,952,456,970,240 bytes on D:.
+
+## 7 December 2026 · CI boundary and archive checks
+
+The quick job in `.github/workflows/ci.yml` runs both checks. The five
+release and qualification workflows named in the previous entry do not
+invoke either check directly. Windows validation for this follow-up used
+the same verified `TYAI\tdotn` account, owner and interactive SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The branch started this
+dispatch at `cbe121a4db27b9a0d7e7d316597ed76159a1512b`. AIRK MCP was unavailable.
+
+| Finding | Disposition |
+| --- | --- |
+| `case_witness_fixture/{docx,exporter,role_exporter}.rs` | Preserved all three sources and their README byte-for-byte under `crates/airk-cli/tests/fixtures/case_witness/`. The first exporter is compiled by the integrated witness and the CLI fixture. Board 11 compiles the role exporter, and both exporters compile the DOCX module. The three source-location consumers were updated. |
+| `airk-kernel/src/current/indexing/tests.rs` | Removed in `5fb31bfb02ae388101a221642b07b7cd2428b96b`. The plain writer cutover `3f3baa75a` removed its sole `mod tests;` mount. The Cargo walk reached no target, the parent contains no mount, and source search found no replacement include or consumer. All 27 old test bodies remain in Git history at `877c8f477`. |
+| Core cycle | Shared window scope and lease contracts now live with scope records and are still re-exported by `service`. The moved types and their serialization declarations are byte-identical. |
+| MCP cycle | The catalog owner builds the same advertised schemas and accepts settings lazily. Response and selector helpers have leaf owners. The exact unified catalog construction was compared after moving it. |
+| Process cycle | Windows argument quoting and error-mode handling live in shared launch helpers. Bounded, guarded and detached launches use the same implementations and existing public detached imports. |
+| Service cycle | Resident scoring owns the unchanged platform catalog bytes. Qualification uses that owner. |
+| CLI cycle | Native feedback has a shared owner. CLI streams remain in the CLI adapter. Evidence owns the common read arguments, and skill inventory receives the same executable resolver from its callers. |
+| Store cycle | Added only `index` to the existing Store component in the boundary baseline. The index contract explains current-scope and lexical witness validation and vector manifest and row mapping changes in the same SQLite transaction. This narrow baseline change is submitted for coordinator review. |
+| Fourteen broken image links | Retained the historical captions as prose in `alt-airk.original.md`. The original mockup PNGs are absent from the checkout. |
+
+| Check | Windows result |
+| --- | --- |
+| `python scripts/dev/boundary_check.py` | Passed in 8.471 s. Existing stale-entry and cycle-shrink warnings remain. |
+| `python scripts/dev/d6_archive_docs.py --check` | Zero problems in 20.504 s. |
+| `pwsh -NoProfile -File scripts/check-repo.ps1` | Passed for 5,198 public files in 27.720 s. |
+| `cargo +1.100.1 fmt --all -- --check` | Passed in 17.712 s. |
+| `python -m unittest -v scripts.tests.test_boundary_check scripts.tests.test_d6_archive_docs scripts.tests.test_container_inputs` | 35 passed in 45.815 s (46.116 s wall). |
+| Scoped Clippy | Seven explicit packages, all targets, no default features, eight jobs, offline, locked, and warnings denied. The corrected run passed in 44.382 s wall. Earlier attempts identified feedback and MCP visibility, import and lint corrections. |
+| Focused Nextest | 8 passed across 4 binaries, 1,121 filtered, 125.884 s wall. Run `b08cf88b-7be4-4153-a42a-1ba56ea6f7ea` used the `ci` profile with no default features. |
+
+The pinned Windows toolchain was Rust 1.100.1. Cargo used
+`CARGO_TARGET_DIR=temp/ci-boundary-cargo` and `CARGO_INCREMENTAL=1`.
+The local logs retain complete commands, timings and output in
+`%TEMP%/airk-boundary-ci-task_9c8c22637544/logs/`. This run compiled native
+consumers and exercised scoped cases. The separate installed AIRK gate
+was outside the dispatch.
+
+The initial C: reserve was 20 GiB above the 150 GiB floor. D: retained its
+200 GiB floor. After compilers and tests settled, the owner audit covered
+13,933 target entries. Cleanup removed 7,749,734,666 logical bytes. C: free
+space rose from 691,526,078,464 to 698,957,164,544 bytes. D: had
+1,952,455,426,048 free bytes. Five timing reports were copied with matching
+hashes before removing the disposable target.

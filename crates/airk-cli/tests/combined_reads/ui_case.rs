@@ -7,7 +7,7 @@ const FIXTURE: &str = "fixtures/two-scene.fixture.json";
 const BUILD: &str = "reviews/case-exporter.exe";
 
 fn compile_writer(repo: &Path, destination: &Path, scratch: &Path) -> Result<()> {
-    let sources = repo.join("crates/airk-cli/tests/case_witness_fixture");
+    let sources = repo.join("crates/airk-cli/tests/fixtures/case_witness");
     for name in ["role_exporter.rs", "docx.rs"] {
         fs::copy(sources.join(name), scratch.join(name))?;
     }

@@ -14,10 +14,7 @@ use std::sync::Arc;
 pub use airk_core::agent_scope::LIST_SCOPES;
 /// The open selectors a read tool accepts.
 pub const SELECTORS: [&str; 2] = ["index_ids", "index_set_ids"];
-/// The reserved argument that carries the connection's configured scope
-/// from its `X-AIRK-Scope` header to the service. The bridge sets it from the
-/// header and drops any value a caller sends.
-pub const CONFIGURED_SCOPE: &str = "configured_scope";
+pub use crate::tool_catalog::CONFIGURED_SCOPE;
 
 /// `list_scopes`: every index and index set of this installation with its
 /// id, name, description and indexed paths.
@@ -127,7 +124,7 @@ pub fn takes_workspace(tool: &str) -> bool {
 /// binding) and `projects` (replaced by `list_scopes`).
 fn open_catalog() -> Vec<Tool> {
     let native = crate::local::tools();
-    let mut tools: Vec<Tool> = crate::unified::tools()
+    let mut tools: Vec<Tool> = crate::tool_catalog::unified_tools()
         .into_iter()
         .chain(crate::workbench_reads::tools())
         .filter(|tool| tool.name != "projects")
@@ -145,7 +142,7 @@ fn open_catalog() -> Vec<Tool> {
                         if read && !workbench && properties.contains_key("limit") {
                             properties.insert(
                                 "limit_per_index".into(),
-                                crate::combined::limit_per_index_schema(),
+                                crate::tool_catalog::limit_per_index_schema(),
                             );
                         }
                         if read {
@@ -201,7 +198,7 @@ mod tests {
         // U107: an open read may span several indexes.
         assert!(properties(search).contains(&"limit_per_index".into()));
         // Every other part of a read tool's definition is the public one.
-        let public = crate::unified::tools();
+        let public = crate::tool_catalog::unified_tools();
         let mut stripped = search.clone();
         let schema = Arc::make_mut(&mut stripped.input_schema);
         for key in SELECTORS

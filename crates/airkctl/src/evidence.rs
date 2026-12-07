@@ -203,7 +203,7 @@ pub enum EvidenceCommand {
         #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
         query: Option<String>,
         #[command(flatten)]
-        input: crate::workbench::ReadInput,
+        input: ReadInput,
         /// Only definition, uses or text.
         #[arg(long)]
         kind: Option<String>,
@@ -223,7 +223,7 @@ pub enum EvidenceCommand {
         #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
         path: Option<String>,
         #[command(flatten)]
-        input: crate::workbench::ReadInput,
+        input: ReadInput,
         /// Narrow the admitted scope to one index by ID or unambiguous name.
         #[arg(long)]
         document_index: Option<String>,
@@ -252,7 +252,7 @@ pub enum EvidenceCommand {
         #[arg(required_unless_present_any = ["change", "args", "args_file"], conflicts_with_all = ["change", "args", "args_file"])]
         target: Option<String>,
         #[command(flatten)]
-        input: crate::workbench::ReadInput,
+        input: ReadInput,
         /// One or two sentences saying what is to be changed.
         #[arg(long)]
         change: Option<String>,
@@ -292,7 +292,7 @@ pub enum EvidenceCommand {
         #[arg(required_unless_present_any = ["args", "args_file"], conflicts_with_all = ["args", "args_file"])]
         query: Option<String>,
         #[command(flatten)]
-        input: crate::workbench::ReadInput,
+        input: ReadInput,
         #[arg(long, value_enum, conflicts_with = "semantic")]
         mode: Option<SearchMode>,
         /// Use the configured local embedding model and disk-backed vector graph.
@@ -907,4 +907,29 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
         args.remove("cursor");
     }
     Ok((tool, value))
+}
+
+#[derive(clap::Args, Default)]
+pub(crate) struct ReadInput {
+    /// Native JSON argument object, up to 64 KiB.
+    #[arg(long, conflicts_with = "args_file")]
+    pub args: Option<String>,
+    /// Read the native JSON argument object from a regular file.
+    #[arg(long)]
+    pub args_file: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    pub scope: ReadScope,
+}
+
+#[derive(clap::Args, Default)]
+pub(crate) struct ReadScope {
+    /// Read a whole index by name or ID (repeatable).
+    #[arg(long = "index")]
+    pub indexes: Vec<String>,
+    /// Read an index set by name or ID (repeatable).
+    #[arg(long = "set")]
+    pub sets: Vec<String>,
+    /// Read the saved scope of this absolute workspace folder.
+    #[arg(long)]
+    pub workspace: Option<String>,
 }

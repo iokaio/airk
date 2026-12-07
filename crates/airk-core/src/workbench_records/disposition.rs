@@ -4,7 +4,7 @@ use super::{
     Capture, CaseAvailability, CaseRefusal, CaseSelection, CaseWitness, Disposition, ExcerptState,
     RecordReference, Retention, SourceLocator, WorkbenchId,
 };
-use crate::{index_catalog::IndexId, service::WindowScopeSelection};
+use crate::{index_catalog::IndexId, scope_records::WindowScopeSelection};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

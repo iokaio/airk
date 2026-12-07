@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Entry, Failure};
-use crate::cli::feedback::{Outcome, foreground_console, new_attempt, show_review, submit};
+use crate::feedback::{Outcome, foreground_console, new_attempt, show_review, submit};
 use std::{
     fs::File,
     io::{self, Write},
@@ -45,7 +45,7 @@ impl Console {
         let answer = self.read_confirmation(entry, &format!("submit {code}"))?;
         let mut outcome = entry.confirm_and_deliver(code, &answer, submit)?;
         if outcome == Outcome::DuplicateRisk {
-            writeln!(self.output, "\n{}", crate::cli::feedback::DUPLICATE_WARNING)
+            writeln!(self.output, "\n{}", crate::feedback::DUPLICATE_WARNING)
                 .map_err(|_| NO_CONSOLE)?;
             let fresh = new_attempt().map_err(|_| NO_CONSOLE)?;
             let code = &fresh[..8];

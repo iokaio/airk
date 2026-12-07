@@ -12,7 +12,6 @@ use super::{
     },
     recording::{self, RecordedTurn, Recorder},
 };
-use crate::cli::feedback::OwnerSubmission;
 use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
     MAX_RESPONSE_FRAME_BYTES,
@@ -27,6 +26,7 @@ use crate::contract::{
         WorkbenchPrepareTurn,
     },
 };
+use crate::feedback::OwnerSubmission;
 use airk_core::{
     agent_assist::settings::workbench_permissions::{
         AgentCli, PermissionLevel, PermissionQuery, PermissionReview, PermissionUpdate,
@@ -90,7 +90,7 @@ struct PreviewAdapter {
 
 struct PreparedFeedback {
     review_id: Incarnation,
-    review: crate::cli::feedback::form::Review,
+    review: crate::feedback::form::Review,
     duplicate_warning: bool,
 }
 
@@ -460,9 +460,9 @@ struct Host<'a> {
     outcomes: Vec<Value>,
     feedback: Option<PreparedFeedback>,
     feedback_delivery: Option<FeedbackDelivery>,
-    feedback_submit: fn(&crate::cli::feedback::form::Review, Option<&str>) -> OwnerSubmission,
+    feedback_submit: fn(&crate::feedback::form::Review, Option<&str>) -> OwnerSubmission,
     #[cfg(windows)]
-    browser_feedback: crate::cli::feedback::browser::BrowserFeedback,
+    browser_feedback: crate::feedback::browser::BrowserFeedback,
 }
 
 impl<'a> Host<'a> {
@@ -511,7 +511,7 @@ impl<'a> Host<'a> {
             outcomes: Vec::new(),
             feedback: None,
             feedback_delivery: None,
-            feedback_submit: crate::cli::feedback::submit_owner,
+            feedback_submit: crate::feedback::submit_owner,
             #[cfg(windows)]
             browser_feedback: Default::default(),
         })
@@ -574,9 +574,9 @@ impl<'a> Host<'a> {
                     "Skill revision changed. Review the target again.",
                 ));
             }
-            skills::apply(&profiles, &state, &change)
+            skills::apply(&profiles, &state, &change, super::skill_executable)
         } else {
-            skills::inventory(&profiles, &state, agent)
+            skills::inventory(&profiles, &state, agent, super::skill_executable)
         };
         let inventory = match inventory {
             Ok(inventory) => inventory,
@@ -917,14 +917,14 @@ impl<'a> Host<'a> {
         self.feedback = None;
         let kind: WorkbenchFeedbackKind = draft.kind;
         let review =
-            crate::cli::feedback::prepare_owner(draft, client).map_err(|_| "feedback_invalid")?;
+            crate::feedback::prepare_owner(draft, client).map_err(|_| "feedback_invalid")?;
         let review_id = new_id()?;
         let (title, body) = review.checked_payload().ok_or("feedback_invalid")?;
         let result = WorkbenchFeedbackReview {
             review_id,
             kind,
             destination: review.tracker().repository(),
-            notice: crate::cli::feedback::form::NOTICE.into(),
+            notice: crate::feedback::form::NOTICE.into(),
             title: title.into(),
             body: body.into(),
             title_bytes: title.len() as u64,
@@ -960,9 +960,9 @@ impl<'a> Host<'a> {
         if self.bound_kind != Some(OwnerKind::VscodePanel) && !self.is_browser_feedback_owner() {
             return Err("feedback_owner_unverified");
         }
-        let tracker = crate::cli::feedback::form::Tracker::release()
-            .ok_or("feedback_tracker_unconfigured")?;
-        let kinds = crate::cli::feedback::form::Kind::ALL
+        let tracker =
+            crate::feedback::form::Tracker::release().ok_or("feedback_tracker_unconfigured")?;
+        let kinds = crate::feedback::form::Kind::ALL
             .into_iter()
             .map(|kind| WorkbenchFeedbackKindForm {
                 kind: kind.into(),
@@ -980,11 +980,11 @@ impl<'a> Host<'a> {
         outcome(WorkbenchOwnerOutcome::FeedbackForm {
             form: Box::new(WorkbenchFeedbackForm {
                 destination: tracker.repository(),
-                notice: crate::cli::feedback::form::NOTICE.into(),
+                notice: crate::feedback::form::NOTICE.into(),
                 kinds,
-                title_limit: crate::cli::feedback::form::TITLE_LIMIT as u64,
-                field_limit: crate::cli::feedback::form::FIELD_LIMIT as u64,
-                body_limit: crate::cli::feedback::form::BODY_LIMIT as u64,
+                title_limit: crate::feedback::form::TITLE_LIMIT as u64,
+                field_limit: crate::feedback::form::FIELD_LIMIT as u64,
+                body_limit: crate::feedback::form::BODY_LIMIT as u64,
             }),
         })
     }

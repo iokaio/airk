@@ -96,6 +96,7 @@ pub(crate) fn inventory(
     profiles: &Profiles,
     state: &Path,
     agent: AgentCli,
+    executable: fn(&str) -> Option<PathBuf>,
 ) -> Result<AgentSkillInventory> {
     let home = profiles.target(agent)?;
     let (_, catalog) = catalog::catalog();
@@ -117,8 +118,7 @@ pub(crate) fn inventory(
     }
     Ok(AgentSkillInventory {
         agent,
-        executable: crate::workbench::skill_executable(agent.id())
-            .and_then(|p| p.into_os_string().into_string().ok()),
+        executable: executable(agent.id()).and_then(|p| p.into_os_string().into_string().ok()),
         home: home.to_str().context("Skill home is not UTF-8")?.into(),
         readers: readers(profiles, agent, &home),
         skills,
@@ -150,6 +150,7 @@ pub(crate) fn apply(
     profiles: &Profiles,
     state: &Path,
     change: &SkillChange,
+    executable: fn(&str) -> Option<PathBuf>,
 ) -> Result<AgentSkillInventory> {
     let (_, catalog) = catalog::catalog();
     let work = catalog
@@ -158,7 +159,7 @@ pub(crate) fn apply(
         .context("Unknown AIRK skill")?;
     let home = profiles.target(change.agent)?;
     lifecycle::apply(state, &home, work, change)?;
-    inventory(profiles, state, change.agent)
+    inventory(profiles, state, change.agent, executable)
 }
 
 #[derive(clap::Args)]
@@ -186,11 +187,20 @@ enum Action {
 }
 
 impl Command {
-    pub fn run(&self, state: &Path) -> Result<serde_json::Value> {
-        self.run_in(&Profiles::current()?, state)
+    pub fn run(
+        &self,
+        state: &Path,
+        executable: fn(&str) -> Option<PathBuf>,
+    ) -> Result<serde_json::Value> {
+        self.run_in(&Profiles::current()?, state, executable)
     }
 
-    pub(crate) fn run_in(&self, profiles: &Profiles, state: &Path) -> Result<serde_json::Value> {
+    pub(crate) fn run_in(
+        &self,
+        profiles: &Profiles,
+        state: &Path,
+        executable: fn(&str) -> Option<PathBuf>,
+    ) -> Result<serde_json::Value> {
         use airk_core::workbench_skills::SkillAction;
         let action = match self.action {
             Action::List => {
@@ -206,7 +216,7 @@ impl Command {
                 };
                 let result: Result<Vec<_>> = selected
                     .iter()
-                    .map(|id| inventory(profiles, state, *id))
+                    .map(|id| inventory(profiles, state, *id, executable))
                     .collect();
                 return Ok(serde_json::to_value(result?)?);
             }
@@ -224,7 +234,9 @@ impl Command {
                 .context("Review skills list and supply --expected-revision")?,
             action,
         };
-        Ok(serde_json::to_value(apply(profiles, state, &change)?)?)
+        Ok(serde_json::to_value(apply(
+            profiles, state, &change, executable,
+        )?)?)
     }
 }
 

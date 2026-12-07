@@ -4,7 +4,7 @@ use crate::identity::{Incarnation, Sha256Digest};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub use crate::scope_records::ScopedReadRef;
+pub use crate::scope_records::{ScopedReadRef, WindowLease, WindowScopeSelection};
 
 pub use crate::service_records::{
     JobKind, JobOutcome, JobRecord, JobState, MAX_PROJECT_REGISTRATION_BYTES,
@@ -765,62 +765,6 @@ impl ControlMethod {
         }
         None
     }
-}
-
-/// A window lease (contracts §2.5): 256 random bits as 64 lowercase hex,
-/// held only in the owning session's memory and on its pipe frames. `Debug`
-/// never shows it.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct WindowLease(String);
-
-impl WindowLease {
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for WindowLease {
-    type Error = String;
-    fn try_from(value: String) -> std::result::Result<Self, String> {
-        if value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            Ok(Self(value))
-        } else {
-            Err("invalid window lease".into())
-        }
-    }
-}
-
-impl From<WindowLease> for String {
-    fn from(lease: WindowLease) -> String {
-        lease.0
-    }
-}
-
-impl std::fmt::Debug for WindowLease {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("WindowLease(<redacted>)")
-    }
-}
-
-/// What a W4 grant selects: existing indexes of the current catalog
-/// (in memory, per U77; no catalog grant id).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WindowScopeSelection {
-    pub namespace: Incarnation,
-    #[schemars(with = "u64")]
-    pub expected_catalog_revision: crate::index_catalog::CatalogRevision,
-    pub index_ids: Vec<crate::index_catalog::IndexId>,
-    #[schemars(with = "Vec<String>")]
-    pub project_ids: Vec<crate::index_catalog::QueryProjectId>,
 }
 
 /// One window in the W5 listing.

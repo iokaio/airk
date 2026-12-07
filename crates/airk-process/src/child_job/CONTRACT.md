@@ -6,7 +6,7 @@
 process ceiling. `spawn_guarded` preserves the fixed-role helper entry point.
 `spawn_guarded_command` takes an already verified absolute executable, argv,
 absolute working directory and caller-selected environment. The process
-foundation owns native argument quoting, the Unicode environment and atomic
+foundation shares native argument quoting with detached launch through its Windows launch helpers. The job owner supplies the Unicode environment and atomic
 job assignment. Explicit environment names use Windows ordinal
 case-insensitive order. The launcher rejects case-insensitive duplicate names
 before creating a process. The caller owns executable, owner, directory and

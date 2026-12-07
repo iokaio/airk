@@ -51,6 +51,8 @@ mod window_plane;
 mod workbench_reads;
 mod workbench_scoring;
 #[cfg(feature = "local-inference")]
+pub(crate) use workbench_scoring::CATALOG as SCORING_CATALOG;
+#[cfg(feature = "local-inference")]
 pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
 #[cfg(feature = "local-inference")]
 pub(crate) use workbench_scoring::qualification::run_gpu as verify_workbench_gpu;

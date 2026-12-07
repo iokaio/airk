@@ -226,7 +226,7 @@ fn feedback_confirmation_requires_the_warning_and_the_current_exact_review() {
             }
             None => "feedback_duplicate_risk_unconfirmed",
         };
-        crate::cli::feedback::OwnerSubmission {
+        crate::feedback::OwnerSubmission {
             status,
             message: status,
             issue_url: None,
@@ -2543,9 +2543,16 @@ fn profile_skills_owner_transport_matches_browser_editor_and_console_on_the_same
         airk_ipc::endpoint::create_root(dir).unwrap();
     }
     let profiles = Profiles::isolated(home.clone());
-    let expected =
-        serde_json::to_value(skills::inventory(&profiles, &root, AgentCli::Gemini).unwrap())
-            .unwrap();
+    let expected = serde_json::to_value(
+        skills::inventory(
+            &profiles,
+            &root,
+            AgentCli::Gemini,
+            crate::workbench::skill_executable,
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let row = expected["skills"]
         .as_array()
         .unwrap()
@@ -2577,9 +2584,16 @@ fn profile_skills_owner_transport_matches_browser_editor_and_console_on_the_same
     }
     let live = request(&mut owners[0], 3, json!({"change_skill":change})).unwrap();
     assert_eq!(live["status"], "skills_reviewed");
-    let current =
-        serde_json::to_value(skills::inventory(&profiles, &root, AgentCli::Gemini).unwrap())
-            .unwrap();
+    let current = serde_json::to_value(
+        skills::inventory(
+            &profiles,
+            &root,
+            AgentCli::Gemini,
+            crate::workbench::skill_executable,
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert_eq!(live["inventory"], current);
     for host in &mut owners[1..] {
         assert_eq!(
@@ -3161,7 +3175,13 @@ fn skill_refusals_preserve_cli_and_owner_payloads_for_stale_unmanaged_and_linked
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(&stub, "third-party skill").unwrap();
         }
-        let inventory = skills::inventory(&profiles, &state, AgentCli::Gemini).unwrap();
+        let inventory = skills::inventory(
+            &profiles,
+            &state,
+            AgentCli::Gemini,
+            crate::workbench::skill_executable,
+        )
+        .unwrap();
         let row = inventory.skills.iter().find(|r| r.skill == id).unwrap();
         if case == "linked" {
             let cmd = Args::try_parse_from([
@@ -3175,10 +3195,18 @@ fn skill_refusals_preserve_cli_and_owner_payloads_for_stale_unmanaged_and_linked
                 &row.revision,
             ])
             .unwrap();
-            cmd.command.run_in(&profiles, &state).unwrap();
+            cmd.command
+                .run_in(&profiles, &state, crate::workbench::skill_executable)
+                .unwrap();
             std::fs::hard_link(&stub, home.join("user-copy")).unwrap();
         }
-        let reviewed = skills::inventory(&profiles, &state, AgentCli::Gemini).unwrap();
+        let reviewed = skills::inventory(
+            &profiles,
+            &state,
+            AgentCli::Gemini,
+            crate::workbench::skill_executable,
+        )
+        .unwrap();
         let row = reviewed.skills.iter().find(|r| r.skill == id).unwrap();
         let revision = if case == "stale" {
             "obsolete"
@@ -3202,7 +3230,7 @@ fn skill_refusals_preserve_cli_and_owner_payloads_for_stale_unmanaged_and_linked
         ])
         .unwrap()
         .command
-        .run_in(&profiles, &state)
+        .run_in(&profiles, &state, crate::workbench::skill_executable)
         .unwrap_err();
         let error = skills::failure(native);
         assert_eq!(error.code, code, "{case}: {error:?}");

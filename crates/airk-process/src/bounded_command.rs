@@ -220,7 +220,7 @@ pub fn attach_owned(
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     #[cfg(unix)]
     crate::child_group::require_waitable_children()?;
-    crate::detached::without_error_dialogs(|| command.spawn())
+    crate::windows_launch::without_error_dialogs(|| command.spawn())
 }
 
 /// A short-lived native command is never left running by a pipe, parse or wait
