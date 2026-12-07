@@ -76,6 +76,13 @@ export function cdpCall(socket, observation, { page, onProtocolEvent, now = () =
   });
 }
 
+export async function createFixtureTarget(browserCall, listTargets) {
+  const { targetId } = await browserCall('Target.createTarget', { url: 'about:blank' });
+  const target = (await listTargets()).find(entry => entry.id === targetId && entry.type === 'page');
+  if (!target?.webSocketDebuggerUrl) throw Error('New fixture page has no attachable DevTools endpoint');
+  return target;
+}
+
 export async function attachPageCdp(socket, observation, browserCall, target, onProtocolEvent) {
   const page = { id: target.id, type: target.type, listed_url_origin: diagnosticUrl(target.url) };
   observation.page_target = page;

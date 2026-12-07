@@ -183,6 +183,9 @@ public static class BrowserProfileJob
     private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security,
         uint disposition, uint flags, IntPtr template);
 
+    [DllImport("ntdll.dll", ExactSpelling = true)]
+    private static extern uint RtlGetLastNtStatus();
+
     private static bool WaitForProfileEntryRelease(string path, string relative, Stopwatch time)
     {
         bool reported = false;
@@ -201,9 +204,16 @@ public static class BrowserProfileJob
                 return true;
             }
             var error = Marshal.GetLastWin32Error();
+            // CreateFileW maps a pending deletion to ERROR_ACCESS_DENIED.
+            // Check the underlying status from this thread before another Win32 call.
+            var status = error == 5 ? RtlGetLastNtStatus() : 0;
             if (error == 2 || error == 3) return false; // Entry disappeared.
-            if (error != 32 && error != 33 && error != 1224)
-                throw new Win32Exception(error, "Cannot probe browser profile entry " + relative + ": " + new Win32Exception(error).Message);
+            const uint StatusDeletePending = 0xc0000056;
+            if (status != StatusDeletePending && error != 32 && error != 33 && error != 1224)
+            {
+                var detail = error == 5 ? " (NTSTATUS 0x" + status.ToString("x8") + ")" : "";
+                throw new Win32Exception(error, "Cannot probe browser profile entry " + relative + ": " + new Win32Exception(error).Message + detail);
+            }
             if (!reported) { Console.WriteLine("pending " + relative); reported = true; }
 
             remaining = DrainDeadlineMilliseconds - time.ElapsedMilliseconds;

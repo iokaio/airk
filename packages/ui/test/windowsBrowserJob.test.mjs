@@ -101,20 +101,59 @@ test('terminating the Windows browser job closes an uncooperative descendant',
     }
   });
 
-async function verifyProfileFileHandle(leaf, allowDelete, { throughJunction = false } = {}) {
+const holdPendingDelete = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class PendingDeleteFixture
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string path, uint access, uint share, IntPtr security,
+        uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(IntPtr handle, int info, ref byte value, uint size);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    public static void Hold(string path)
+    {
+        var file = CreateFileW(path, 0x10000 /* DELETE */, 7 /* share all */, IntPtr.Zero,
+            1 /* CREATE_NEW */, 0x80 /* NORMAL */, IntPtr.Zero);
+        if (file == new IntPtr(-1))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            byte remove = 1;
+            if (!SetFileInformationByHandle(file, 4 /* FileDispositionInfo */, ref remove, 1))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            Console.WriteLine("locked");
+            Console.ReadLine();
+        }
+        finally { CloseHandle(file); }
+    }
+}
+'@
+[PendingDeleteFixture]::Hold($env:AIRK_FIXTURE_LOCKED_FILE)
+`;
+
+async function verifyProfileFileHandle(leaf, allowDelete, { throughJunction = false, deletePending = false } = {}) {
   const profile = await createWindowsProfile();
   const target = throughJunction && await mkdtemp(join(tmpdir(), 'airk-profile-job-bystander-'));
   const file = join(target || profile.directory, leaf);
   await mkdir(dirname(file), { recursive: true });
   if (target) await symlink(target, join(profile.directory, 'linked'), 'junction');
   let profileRemoved = false;
-  const hold = [
+  const hold = deletePending ? holdPendingDelete : [
     "$ErrorActionPreference='Stop'",
     "$file=[IO.File]::Open($env:AIRK_FIXTURE_LOCKED_FILE,'CreateNew','ReadWrite',$env:AIRK_FIXTURE_SHARE)",
     "try { [Console]::WriteLine('locked'); [void][Console]::ReadLine() } finally { $file.Dispose() }",
   ].join(';');
   const holder = spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', hold],
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(hold, 'utf16le').toString('base64')],
     { env: {...process.env, AIRK_FIXTURE_LOCKED_FILE: file, AIRK_FIXTURE_SHARE: allowDelete ? 'ReadWrite, Delete' : 'None'}, stdio: ['pipe','pipe','inherit'], windowsHide: true });
   const ended = once(holder, 'exit');
   const signal = AbortSignal.timeout(15000);
@@ -136,12 +175,14 @@ async function verifyProfileFileHandle(leaf, allowDelete, { throughJunction = fa
         throw Error('Missing locked file observation for ' + leaf);
       };
       const first = await Promise.race([pending().then(() => 'pending'), drain.then(() => 'drained')]);
-      assert.equal(first, allowDelete || throughJunction ? 'drained' : 'pending');
+      const waitForRelease = deletePending || (!allowDelete && !throughJunction);
+      assert.equal(first, waitForRelease ? 'pending' : 'drained');
       if (throughJunction) {
         await profile.remove();
         profileRemoved = true;
         assert.ok((await lstat(file)).isFile());
-      } else if (allowDelete) await unlink(file);
+      } else if (deletePending) assert.equal(observation.job_drained, undefined);
+      else if (allowDelete) await unlink(file);
       else await assert.rejects(unlink(file), {code: 'EBUSY'});
     } finally { await lines.return(); }
   } finally {
@@ -149,6 +190,7 @@ async function verifyProfileFileHandle(leaf, allowDelete, { throughJunction = fa
     const [code] = await ended;
     assert.equal(code, 0);
     if (job) await (drain ?? job.drain(true));
+    if (deletePending) await assert.rejects(lstat(file), {code: 'ENOENT'});
     if (!profileRemoved) await profile.remove();
     if (target) {
       await unlink(file);
@@ -163,6 +205,10 @@ for (const leaf of ['CrashpadMetrics-active.pma', 'lockfile', 'Default/Shared Di
   test(`a drained job accepts a delete-sharing handle on ${leaf}`,
     { skip: process.platform !== 'win32', timeout: 20000 }, () => verifyProfileFileHandle(leaf, true));
 }
+
+test('a drained job waits for a delete-pending profile entry to disappear',
+  { skip: process.platform !== 'win32', timeout: 20000 },
+  () => verifyProfileFileHandle('release-pending.tmp', true, { deletePending: true }));
 
 test('a drained job leaves a locked file outside a nested profile junction alone',
   { skip: process.platform !== 'win32', timeout: 20000 },

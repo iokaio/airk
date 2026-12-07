@@ -5,6 +5,9 @@ the test process's temporary directory. Set `AIRK_BROWSER` to select the
 executable. The Windows teardown qualification uses Microsoft Edge. The test
 browser disables browser extensions and component extensions with background
 pages. These DOM tests load the Admin and editor JavaScript bundles directly.
+The harness launches without a startup window, creates an `about:blank` page
+through DevTools and attaches by the returned target ID. The fixture owns that
+page even when the browser opens additional tabs.
 
 On Windows, the harness disables OneAuth WAM for its isolated Edge process.
 Edge account-change work can occupy the browser workers that handle
@@ -19,11 +22,13 @@ launcher terminates the job on EOF, and Windows also kills the job when its
 last handle closes. The existing job and launcher deadlines are 10 and 12
 seconds. After the last job member exits, the launcher walks the leased profile
 and probes each entry for delete access. The entire walk uses the time left on
-the job deadline. Only sharing, locking or mapped-file errors can wait. The walk
+the job deadline. Sharing, locking and mapped-file errors can wait, along with
+access-denied errors whose native status identifies a pending deletion. A pending
+entry is checked until it disappears or can be opened for deletion. The walk
 probes reparse entries without descending into them. Regressions hold exclusive
 handles on root files and a nested database across job drain, verify that handles
-sharing delete access allow unlink, and keep a locked bystander intact behind a
-nested junction.
+sharing delete access allow unlink, release an entry that Windows has marked for
+deletion, and keep a locked bystander intact behind a nested junction.
 
 Each profile has a sibling ownership marker bound to its UUID and the
 canonical test temp root. A per-worker named pipe identifies a live owner

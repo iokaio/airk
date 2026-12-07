@@ -7838,3 +7838,65 @@ failure reproductions and candidate logs are under
 `vscode-gate-cases/temp/vscode-gate-validation/`. No native service source
 or wire contracts changed. The gate seat owns the installed rerun against
 the corrected candidate. No paid calls ran.
+
+## 7 December 2026 · Edge startup tab and profile teardown follow-up
+
+The landing batch at `c09da6b71` and the earlier worker batches all used Edge
+`158.0.4370.61`. The installed version directory and DLL were created on
+5 December around 02:37 UTC. In the failed landing run, all nine Strategies
+cases used one test worker whose selected page and initial frame had an opaque
+origin. The first fixture reset hit that page's Trusted Types policy and later
+cases cascaded from the failed setup. The harness now creates its own blank
+page and attaches using its DevTools target ID. The selection control lists a
+browser startup tab first and checks that a missing fixture target is refused.
+[Chromium WebUI Trusted Types](https://chromium.googlesource.com/chromium/src/+/db4cd781e7fea2aac6f75725899e241aca7be1c1/docs/trusted_types_on_webui.md)
+
+The two Workbench failures were in the Windows delete-access probe for root
+`.tmp` entries. The landing log carries Win32 error 5 and omits the underlying
+native status. A controlled open handle marked for deletion produced the
+identical failure in the original harness. Windows reports error 5 with
+`STATUS_DELETE_PENDING` while that handle is live and file-not-found after it
+closes. The fixed probe waits for this specific state under the original
+job deadline and reports other access denials with their native status.
+[Windows CreateFileW](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-createfilew#files)
+
+The landing receipts used distinct leased profile paths. The historical receipt
+scan found no concurrent AIRK browser run in that window. The Windows Security
+process history was inaccessible and Sysmon was absent. The baseline comparator
+sampled the process table 50 times and saw no other browser-test process. The
+`c09da6b71` comparator's last browser job exited at 15:01:55.212 UTC.
+Another seat's Admin Node command started at 15:01:55.320 UTC during final
+reporting and opened its first browser profile at 15:02:52.521 UTC. Two earlier
+preflight attempts declined to start because a browser suite was active.
+
+| Serial suite | Passed | Failed | Skipped | Elapsed (s) | Receipt directory |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Admin `88b73ac99` | 296 | 1 | 2 | 103.084 | `01-baseline-admin` |
+| Admin `c09da6b71` | 297 | 0 | 2 | 73.600 | `04-oneauth-admin` |
+| CDP and Windows job controls | 13 | 0 | 0 | 10.264 | `06-cdp-and-job-controls` |
+| First live DOM and lifecycle controls | 13 | 0 | 0 | 23.591 | `07-live-affected-dom` |
+| Admin with a separate startup window | 295 | 2 | 2 | 171.900 | `08-fixed-admin` |
+| Live controls without a startup window | 28 | 0 | 0 | 57.786 | `09-live-no-startup-window` |
+| Final Admin without a startup window | 297 | 0 | 2 | 79.355 | `10-final-admin` |
+
+The baseline comparator reproduced the Evidence refused-watch deadline. Both
+comparators passed all nine Strategies cases and both Workbench cases from the
+landing failures. The first patched full run passed all 11 landing cases. It hit a release
+deadline on `Default/Affiliation Database` in the management recovery fixture
+and a `Network.setCookie` DevTools deadline in Evidence. C: free space fell
+14.3 GB during that run. Later host counters showed Rust compiler writes and
+a C: disk queue of 12. The next revision launched without a startup window so
+DevTools created the only fixture page. Both cases passed in the 28-test
+focused run and the final Admin batch. The final batch sampled 40 times
+without detecting another browser-test process, verified all 24 named jobs
+empty, and had zero remaining profiles.
+The negative delete-pending control is in `05-pending-delete-before-fix`.
+The normal lease sweep reclaimed that control's profile. The final harness
+SHA-256 is `87d1f417e88f369bd2748b6a5eb2eef1b5c6e82eb02f248503fab342024100e8`.
+The exact commands, timings, TAP and process evidence are private receipts in
+`wb-edge-deadlines/temp/admin-edge-landing-followup/`.
+
+The checked Windows user, default owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable. The runs used Node 24.21.0, private temp roots and a
+1 GiB C: reservation with free-space floors of 150 GiB on C: and 200 GiB on D:.

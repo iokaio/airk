@@ -8,7 +8,7 @@ import { access, appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
-import { attachPageCdp, cdpCall } from './browserCdp.mjs';
+import { attachPageCdp, cdpCall, createFixtureTarget } from './browserCdp.mjs';
 import { logBrowserStartup } from './browserWorkerDiagnostics.mjs';
 import { createWindowsProfile, sweepWindowsProfiles } from './browserProfiles.mjs';
 export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
@@ -24,7 +24,7 @@ export async function browserHarness(onProtocolEvent) {
   const directory = profile?.directory ?? await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
   // These tests load the Admin or editor bundle directly; a browser extension's
   // background store is unrelated to the page and can outlive Browser.close.
-  const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+  const args = ['--headless', '--no-startup-window', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-component-extensions-with-background-pages',
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`];
   if (process.platform === 'win32' && basename(browserPath).toLowerCase() === 'msedge.exe') {
@@ -32,7 +32,6 @@ export async function browserHarness(onProtocolEvent) {
     // synchronous system font lookups during layout in these local DOM tests.
     args.push('--disable-features=msOneAuthWAM,msForceOneAuthWAM');
   }
-  args.push('about:blank');
   const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
     profile_removed: false };
@@ -108,10 +107,10 @@ export async function browserHarness(onProtocolEvent) {
     browserSocket = new WebSocket(`ws://127.0.0.1:${port}${browserEndpoint}`);
     await once(browserSocket, 'open');
     browserCall = cdpCall(browserSocket, observation);
-    startup('browser CDP connected, listing page targets');
-    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    const target = targets.find(target => target.type === 'page');
-    assert.ok(target?.webSocketDebuggerUrl, 'No attachable browser page target');
+    startup('browser CDP connected, creating fixture page');
+    // Edge can open its own startup tabs before its debugger endpoint is ready.
+    const target = await createFixtureTarget(browserCall, async () =>
+      (await fetch(`http://127.0.0.1:${port}/json/list`)).json());
     startup('opening page CDP socket');
     socket = new WebSocket(target.webSocketDebuggerUrl);
     await once(socket, 'open');

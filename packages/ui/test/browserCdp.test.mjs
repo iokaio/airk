@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { attachPageCdp, cdpCall } from './browserCdp.mjs';
+import { attachPageCdp, cdpCall, createFixtureTarget } from './browserCdp.mjs';
 
 class FakeSocket extends EventTarget {
   readyState = WebSocket.OPEN;
@@ -17,6 +17,18 @@ function navigationDetail(error, message) {
   assert.equal(line, message);
   return JSON.parse(detail);
 }
+
+test('fixture attachment uses the new page ID even when a browser startup page is listed first', async () => {
+  const startup = { id: 'startup', type: 'page', url: 'edge://newtab/', webSocketDebuggerUrl: 'ws://startup' };
+  const fixture = { id: 'fixture', type: 'page', url: 'about:blank', webSocketDebuggerUrl: 'ws://fixture' };
+  const create = async (method, params) => {
+    assert.equal(method, 'Target.createTarget');
+    assert.deepEqual(params, { url: 'about:blank' });
+    return { targetId: fixture.id };
+  };
+  assert.equal(await createFixtureTarget(create, async () => [startup, fixture]), fixture);
+  await assert.rejects(createFixtureTarget(create, async () => [startup]), /New fixture page/);
+});
 
 test('the navigation deadline distinguishes a lost reply from a received load event', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
