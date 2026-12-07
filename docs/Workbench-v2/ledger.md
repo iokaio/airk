@@ -6874,5 +6874,7 @@ starting and status unavailable, and 3 harness cases.
   branch.
 - Disk: C: had 1,113,517,039,616 bytes free before the first Cargo batch and
   1,059,330,928,640 after the last, with other seats building. This target
-  holds 3.7 GiB with incremental compilation off, so no incremental cache was
-  written.
+  held 3.7 GiB; the checks ran with incremental compilation off. After the
+  commit, with no Cargo, rustc or link process on it and the human SID as
+  owner, `temp/air/target/debug` (including `debug/incremental`) was deleted.
+  The Cargo timing reports remain. C: then had 1,055,428,157,440 bytes free.
