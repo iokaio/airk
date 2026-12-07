@@ -1226,7 +1226,7 @@ associated tests were read, not executed as a new runtime qualification:
   A workspace inventory is broader and more expensive than checking just the
   returned references. Its cached measurement is not a fresh per-result receipt.
 - [Path-scoped indexing](../../crates/airk-kernel/src/current/indexing.rs) supports
-  `index_paths`. Its [tests](../../crates/airk-kernel/src/current/indexing/tests.rs)
+  `index_paths`. Its former tests (`git show 877c8f477:crates/airk-kernel/src/current/indexing/tests.rs`)
   cover requested-path updates, alias roots, removal and untouched neighbors.
   Configuration/directory/ignore hints can cause full reconciliation; configured
   model preparation and publication also occur in this path. It is not a
