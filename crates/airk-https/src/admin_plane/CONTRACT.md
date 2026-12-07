@@ -167,7 +167,7 @@ The service bookmarks `manage/records` and `manage/scoring` serve the ordinary a
 
 The authenticated service-management `workbench.scoring_status` call forwards
 only the fixed native Status request after I3 admission. Its successful
-result preserves the full `airk.workbench.scoring-status/2` observation, including the model and revision, file verification, execution route, both enabled flags, target and ordinary retrieval. The body accepts an empty JSON object.
+result preserves the full `airk.workbench.scoring-status/3` observation, including the model and revision, file verification, execution route, both enabled flags, target and ordinary retrieval. The body accepts an empty JSON object.
 
 ## Interface
 

@@ -122,20 +122,27 @@ impl Job {
             .owner
             .upgrade()
             .ok_or(ReadRefusal::ConfigurationChanged)?;
-        if let ControlResponse::Resources { observation, .. } = state.supervisor.resource_status()
-            && observation
-                .configuration
-                .memory_bytes
-                .is_some_and(|bytes| bytes < (1536 << 20))
+        let ControlResponse::Resources { observation, .. } = state.supervisor.resource_status()
+        else {
+            return Err(ReadRefusal::Runtime);
+        };
+        if observation
+            .configuration
+            .memory_bytes
+            .is_some_and(|bytes| bytes < (1536 << 20))
         {
             return Err(ReadRefusal::InsufficientHostMemory);
         }
+        let policy = model::ThreadPolicy::for_host(
+            observation.logical_cpus,
+            observation.configuration.preset,
+        );
         let bundle = Bundle::load(&model::executable()?, GteRoute::Cpu, deadline)?;
         *verified = true;
         if Instant::now() >= deadline {
             return Err(ReadRefusal::TimedOut);
         }
-        Resident::open(bundle)
+        Resident::open(bundle, policy)
     }
 }
 
@@ -189,11 +196,17 @@ impl ScoreJob<Resident> for Job {
     }
 }
 
-/// The service memory limit that scoring admission reads. A change resets
-/// the resident session.
-pub(in crate::service_runtime) fn resource_policy(state: &super::super::State) -> Option<u64> {
+/// The service resource settings that scoring reads: the memory limit for
+/// admission and the preset for its thread policy. A change resets the
+/// resident session.
+pub(in crate::service_runtime) fn resource_policy(
+    state: &super::super::State,
+) -> Option<(Option<u64>, airk_core::service_resources::ResourcePreset)> {
     if let ControlResponse::Resources { observation, .. } = state.supervisor.resource_status() {
-        observation.configuration.memory_bytes
+        Some((
+            observation.configuration.memory_bytes,
+            observation.configuration.preset,
+        ))
     } else {
         None
     }

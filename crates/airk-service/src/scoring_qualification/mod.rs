@@ -19,3 +19,11 @@ pub fn verify_runtime(timing: bool) -> anyhow::Result<serde_json::Value> {
     report["revision"] = serde_json::json!(GTE_REVISION);
     Ok(report)
 }
+
+/// Diagnostic thread-policy timings for the built-in scorer, each checked
+/// against the INT8 witness. Never a gate.
+#[cfg(feature = "local-inference")]
+pub fn verify_threads(args: &[String]) -> anyhow::Result<serde_json::Value> {
+    GteCatalog::decode(CATALOG)?;
+    crate::service_runtime::verify_workbench_threads(args)
+}

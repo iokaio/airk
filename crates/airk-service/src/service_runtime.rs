@@ -54,6 +54,8 @@ mod workbench_scoring;
 pub(crate) use workbench_scoring::CATALOG as SCORING_CATALOG;
 #[cfg(feature = "local-inference")]
 pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
+#[cfg(feature = "local-inference")]
+pub(crate) use workbench_scoring::qualification::run_threads as verify_workbench_threads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error

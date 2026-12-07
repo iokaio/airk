@@ -73,13 +73,25 @@ PY
 The probe receives the frozen unpadded IDs and masks directly. Its outputs
 are diagnostic and stay in the private run directory.
 
-The small [FP16 qualification witness](gte-release-fp16.json) uses the
-same pinned Python ORT CPU wheel, its BASIC optimization level and row
-zero of the frozen panel. Generate it with `--fp16-release-pair` and the
-frozen tensor input. The release command compares the observed CUDA
-logit with this independent FP16 result.
+## Thread policy measurement
+
+`measure-threads.ps1` times the built-in scorer under several thread
+policies (decision 86, item 4). Inputs: a built `airksvc` with the five
+catalog files in `models/` beside its parent folder, a list of policies as
+sessions by threads, and processor-affinity masks that approximate smaller
+machines. Before each run it waits until the mean processor load over 60
+seconds is below 10 percent. Outputs, in a private ignored folder: one JSON
+report per mask from `airksvc --verify-workbench-scoring-threads`, and the
+load and busiest processes observed before it. It changes no setting.
+
+```powershell
+pwsh -NoProfile -File scripts/workbench-scoring/measure-threads.ps1 -Service target/release-local/airksvc.exe -Out temp/cpu-only/threads -Affinity @('all','0xFFFF','0xFF')
+```
 
 ## Native Windows provider build
+
+Decision 86 (7 December 2026) removed gte CUDA scoring from the product. The provider build below now serves only the opt-in `gpu-cuda` embedding build, which 1.9 does not ship. Steps that name the gte CUDA route or the FP16 graph are history.
+
 
 `provision_windows.py` configures the maintained static ORT source for CUDA
 or Dawn D3D12. `seal_windows.py` records the resulting core and provider
@@ -100,15 +112,15 @@ and the [native model lane](../../CONTRIBUTING.md#built-in-workbench-scoring).
 
 ## Build cache
 
-The native build bundles the pinned Alibaba-NLP gte INT8 and FP16 graphs,
-tokenizer and configuration. The service and package validators use the same
+The native build bundles the pinned Alibaba-NLP gte INT8 graph,
+tokenizer and configuration (decision 86 removed the FP16 graph). The service and package validators use the same
 [catalog](gte-catalog.json). The package includes the adjacent Apache
 license and attribution.
 
 From the repository root, run
 `python -B scripts/package-workbench-model.py` to prepare or verify the
 ignored build cache. Use `AIRK_GTE_MODEL_CACHE` to select an existing
-verified cache. Service builds stage the six catalog files before signing
+verified cache. Service builds stage the five catalog files before signing
 and packaging. The installers and portable archives carry the model for
 offline use. [Build and release commands](../../docs/ci-and-builds.md)
 

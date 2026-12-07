@@ -186,6 +186,18 @@ fn run_cli() -> Result<()> {
         );
         return Ok(());
     }
+    #[cfg(feature = "local-inference")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-threads"))
+    {
+        // Diagnostic-only thread policy options follow the flag.
+        let options = std::env::args().skip(2).collect::<Vec<_>>();
+        println!(
+            "{}",
+            airk_service::scoring_qualification::verify_threads(&options)?
+        );
+        return Ok(());
+    }
     if std::env::args_os()
         .skip(1)
         .eq([std::ffi::OsStr::new("--verify-model-smoke")])

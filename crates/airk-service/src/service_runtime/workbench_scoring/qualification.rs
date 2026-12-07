@@ -98,7 +98,12 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
             .map_err(|reason| anyhow::anyhow!("gte payload refused: {reason:?}"))?;
         let options = RunOptions::new()?;
         let opening = Instant::now();
-        let mut resident = Resident::open(bundle)
+        // The Balanced preset's policy for this host, as the service uses.
+        let policy = model::ThreadPolicy::for_host(
+            std::thread::available_parallelism().map_or(1, usize::from),
+            airk_core::service_resources::ResourcePreset::Balanced,
+        );
+        let mut resident = Resident::open(bundle, policy)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options)?;
@@ -168,6 +173,161 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
         .join()
         .map_err(|_| anyhow::anyhow!("gte deadline watcher failed"))?;
     result
+}
+
+/// The frozen 30-pair INT8 witness for this target, in panel order.
+fn int8_witness() -> Result<Vec<f32>> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    return Ok(darwin_arm64_int8_witness()?.to_vec());
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        #[derive(serde::Deserialize)]
+        struct Scores {
+            scores_in_panel_order: Vec<f32>,
+        }
+        let scores: Scores = serde_json::from_slice(include_bytes!(
+            "../../../../../scripts/workbench-scoring/gte-panel-int8.json"
+        ))?;
+        Ok(scores.scores_in_panel_order)
+    }
+}
+
+/// Parse `1x4,2x2s`: sessions, `x`, intra-op threads, and `s` for spinning.
+fn thread_policies(list: &str) -> Result<Vec<model::ThreadPolicy>> {
+    list.split(',')
+        .map(|item| {
+            let (item, spinning) = match item.strip_suffix('s') {
+                Some(item) => (item, true),
+                None => (item, false),
+            };
+            let (sessions, threads) = item
+                .split_once('x')
+                .context("a thread policy is SESSIONSxTHREADS, with s for spinning")?;
+            let policy = model::ThreadPolicy {
+                sessions: sessions.parse()?,
+                intra_threads: threads.parse()?,
+                spinning,
+            };
+            ensure!(
+                (1..=8).contains(&policy.sessions) && (1..=64).contains(&policy.intra_threads),
+                "a thread policy takes 1 to 8 sessions and 1 to 64 threads"
+            );
+            Ok(policy)
+        })
+        .collect()
+}
+
+/// Diagnostic only: time eight-pair requests under chosen thread policies
+/// and check every session of each policy against the INT8 witness
+/// (decision 86, item 4). It never gates packaging and changes no setting.
+pub(crate) fn run_threads(args: &[String]) -> Result<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Frozen {
+        indices: [usize; 1],
+        input_ids: Vec<i64>,
+    }
+    let mut policies = vec![model::ThreadPolicy::DEFAULT];
+    let (mut tokens, mut runs, mut pairs) = (vec![128_usize, 256, 512], 10_usize, 8_usize);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let mut value = || args.next().with_context(|| format!("{arg} takes a value"));
+        match arg.as_str() {
+            "--policies" => policies = thread_policies(value()?)?,
+            "--tokens" => {
+                tokens = value()?
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()?;
+            }
+            "--runs" => runs = value()?.parse()?,
+            "--pairs" => pairs = value()?.parse()?,
+            other => anyhow::bail!("unknown thread diagnostic option {other}"),
+        }
+    }
+    ensure!(
+        (1..=200).contains(&runs)
+            && (1..=GteRoute::MAX_PAIRS).contains(&pairs)
+            && !tokens.is_empty()
+            && tokens.iter().all(|width| (32..=512).contains(width)),
+        "runs are 1 to 200, pairs 1 to 8 and token widths 32 to 512"
+    );
+    let executable = model::executable()
+        .map_err(|reason| anyhow::anyhow!("gte executable refused: {reason:?}"))?;
+    let frozen: Vec<Frozen> = serde_json::from_slice(include_bytes!(
+        "../../../../../scripts/workbench-scoring/gte-panel-tensors.json"
+    ))?;
+    let witness = int8_witness()?;
+    ensure!(frozen.len() == witness.len(), "gte witness roster differs");
+    let options = RunOptions::new()?;
+    let far = || Instant::now() + Duration::from_secs(3600);
+    let mut reports = Vec::with_capacity(policies.len());
+    for policy in policies {
+        let bundle = Bundle::load(&executable, GteRoute::Cpu, far())
+            .map_err(|reason| anyhow::anyhow!("gte payload refused: {reason:?}"))?;
+        let opening = Instant::now();
+        let mut resident = Resident::open(bundle, policy)
+            .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
+        let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
+        let mut witness_error = 0.0_f32;
+        for pair in &frozen {
+            let [index] = pair.indices;
+            for logit in resident
+                .score_ids(&pair.input_ids, &options)
+                .map_err(|reason| anyhow::anyhow!("gte witness pair refused: {reason:?}"))?
+            {
+                witness_error = witness_error.max((logit - witness[index]).abs());
+            }
+        }
+        // " z" is one token, so the repeat count sets the pair width exactly.
+        let overhead = resident.pair_width(QUERY, " z")? - 1;
+        let mut timings = Vec::with_capacity(tokens.len());
+        for &width in &tokens {
+            let inputs = vec![" z".repeat(width - overhead); pairs];
+            ensure!(
+                resident.pair_width(QUERY, &inputs[0])? == width,
+                "gte diagnostic pair width differs"
+            );
+            let mut samples = Vec::with_capacity(runs);
+            for _ in 0..=runs {
+                let started = Instant::now();
+                let scored = resident
+                    .score(QUERY, &inputs, &options, far())
+                    .map_err(|reason| anyhow::anyhow!("gte timing request refused: {reason:?}"))?;
+                ensure!(
+                    scored.logits.len() == pairs,
+                    "gte timing request stopped early"
+                );
+                samples.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            // The first request warms the arena and is not a sample.
+            samples.remove(0);
+            samples.sort_by(f64::total_cmp);
+            timings.push(serde_json::json!({
+                "tokens": width,
+                "pairs": pairs,
+                "runs": runs,
+                "ms_min": samples[0],
+                "ms_p50": samples[samples.len() / 2],
+                "ms_p95": samples[(samples.len() * 95).div_ceil(100) - 1],
+                "ms_max": samples[samples.len() - 1],
+            }));
+        }
+        reports.push(serde_json::json!({
+            "sessions": policy.sessions,
+            "intra_threads": policy.intra_threads,
+            "spinning": policy.spinning,
+            "open_ms": open_ms,
+            "witness_max_abs_error": witness_error,
+            "witness_tolerance": INT8_TOLERANCE,
+            "witness_passed": witness_error <= INT8_TOLERANCE,
+            "requests": timings,
+            "peak_resident_bytes_so_far": peak_rss_bytes(),
+        }));
+    }
+    Ok(serde_json::json!({
+        "logical_cpus": std::thread::available_parallelism().map_or(0, usize::from),
+        "policies": reports,
+    }))
 }
 
 #[cfg(windows)]

@@ -5,7 +5,7 @@ use airk_core::workbench_scoring::{
     GTE_INSTALL_DIR, GTE_TOKENIZER, GteCatalog, GteRoute, ReadRefusal, raw_digest,
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::workbench_scoring::GteCompiler;
+use airk_retrieval::workbench_scoring::{GteCompiler, GtePair};
 use ort::{
     execution_providers::CPUExecutionProvider,
     session::{
@@ -117,24 +117,73 @@ impl Bundle {
     }
 }
 
+/// How the resident scorer uses the processor: `sessions` score pairs side
+/// by side, each with `intra_threads` ORT intra-op threads (decision 86).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ThreadPolicy {
+    pub(super) sessions: usize,
+    pub(super) intra_threads: usize,
+    /// Let idle intra-op threads spin instead of sleeping between nodes.
+    pub(super) spinning: bool,
+}
+
+impl ThreadPolicy {
+    /// The policy before decision 86: one session with four threads.
+    pub(super) const DEFAULT: Self = Self {
+        sessions: 1,
+        intra_threads: 4,
+        spinning: false,
+    };
+
+    /// The policy for a host, from its logical processor count and the
+    /// service resource preset alone (decision 86, item 4).
+    ///
+    /// Scoring takes at most half of the logical processors, or a quarter
+    /// under the Responsive preset, and never more than eight threads, so
+    /// indexing always keeps at least half. From four threads up, the
+    /// threads are split across two sessions that score pairs side by side:
+    /// measured on 7 December 2026, two sessions beat one session with the
+    /// same total threads by 9 to 16 percent at 4, 8 and 32 cores.
+    pub(super) fn for_host(
+        logical_cpus: usize,
+        preset: airk_core::service_resources::ResourcePreset,
+    ) -> Self {
+        use airk_core::service_resources::ResourcePreset;
+        let share = match preset {
+            ResourcePreset::Responsive => 4,
+            ResourcePreset::Balanced | ResourcePreset::Throughput => 2,
+        };
+        let threads = (logical_cpus / share).clamp(1, 8);
+        let sessions = if threads >= 4 { 2 } else { 1 };
+        Self {
+            sessions,
+            intra_threads: threads / sessions,
+            spinning: false,
+        }
+    }
+}
+
 pub(in crate::service_runtime) struct Resident {
     pub(super) route: GteRoute,
-    session: Session,
+    /// One or more identical sessions over the same graph bytes.
+    sessions: Vec<Session>,
     compiler: GteCompiler,
     _arena: CpuArena,
 }
 
 impl Resident {
-    pub(super) fn open(bundle: Bundle) -> Result<Self, ReadRefusal> {
+    pub(super) fn open(bundle: Bundle, policy: ThreadPolicy) -> Result<Self, ReadRefusal> {
         let compiler =
             GteCompiler::from_verified(&bundle.tokenizer).map_err(|_| ReadRefusal::Integrity)?;
         airk_retrieval::ensure_runtime_environment().map_err(|_| ReadRefusal::Runtime)?;
         let arena = CpuArena::register().map_err(|_| ReadRefusal::InsufficientHostMemory)?;
-        let builder = session_builder().map_err(|_| ReadRefusal::Runtime)?;
-        let session = cpu_session(builder, &bundle.graph).map_err(|_| ReadRefusal::Runtime)?;
+        let sessions = (0..policy.sessions.max(1))
+            .map(|_| cpu_session(session_builder(policy)?, &bundle.graph))
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|_| ReadRefusal::Runtime)?;
         Ok(Self {
             route: GteRoute::Cpu,
-            session,
+            sessions,
             compiler,
             _arena: arena,
         })
@@ -162,11 +211,16 @@ impl Resident {
             .map(|passage| self.compiler.pair(&query, passage, self.route))
             .collect::<anyhow::Result<Vec<_>>>()
             .map_err(|_| ReadRefusal::Budget)?;
-        let (route, session) = (self.route, &mut self.session);
+        let route = self.route;
         let logits = score_prefix(
             &pairs,
             || Instant::now() >= deadline,
-            |pair| run_pair(session, route, &pair.input_ids, options),
+            self.sessions
+                .iter_mut()
+                .map(|session| {
+                    move |pair: &GtePair| run_pair(session, route, &pair.input_ids, options)
+                })
+                .collect(),
         )?;
         Ok(Scored {
             passage_tokens: pairs[..logits.len()]
@@ -176,6 +230,29 @@ impl Resident {
             query_tokens: query.scored_tokens,
             logits,
         })
+    }
+
+    /// Diagnostic only: the compiled token width of one pair.
+    pub(super) fn pair_width(&self, query: &str, passage: &str) -> anyhow::Result<usize> {
+        let query = self.compiler.query(query)?;
+        Ok(self
+            .compiler
+            .pair(&query, passage, self.route)?
+            .input_ids
+            .len())
+    }
+
+    /// Diagnostic only: score frozen token ids on every session in turn.
+    pub(super) fn score_ids(
+        &mut self,
+        ids: &[i64],
+        options: &RunOptions,
+    ) -> Result<Vec<f32>, ReadRefusal> {
+        let route = self.route;
+        self.sessions
+            .iter_mut()
+            .map(|session| run_pair(session, route, ids, options))
+            .collect()
     }
 
     pub(super) fn qualify_pair(
@@ -193,7 +270,7 @@ impl Resident {
                 && pair.scored_passage_tokens.is_none(),
             "gte qualification tokenizer differs from the frozen pair"
         );
-        run_pair(&mut self.session, self.route, &pair.input_ids, options)
+        run_pair(&mut self.sessions[0], self.route, &pair.input_ids, options)
             .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))
     }
 }
@@ -208,24 +285,66 @@ pub(super) struct Scored {
     pub(super) query_tokens: Option<u32>,
 }
 
-/// Run `pairs` in order until `expired` reports the deadline, and return the
-/// finished prefix. The deadline also terminates an in-flight pair, which
-/// then fails; that pair is dropped and the prefix stands. A failure before
-/// the deadline refuses the request, and no finished pair is a timeout.
-fn score_prefix<P>(
+/// Run `pairs` in rank order until `expired` reports the deadline, and
+/// return the finished prefix. Each runner owns one session; they take the
+/// next unstarted pair in turn, so several sessions score pairs side by side.
+/// The deadline also terminates the pairs in flight, which then fail; those
+/// are dropped, and the prefix is the leading run of finished pairs. A
+/// failure before the deadline refuses the request, and no finished leading
+/// pair is a timeout.
+fn score_prefix<P, R>(
     pairs: &[P],
-    mut expired: impl FnMut() -> bool,
-    mut run: impl FnMut(&P) -> Result<f32, ReadRefusal>,
-) -> Result<Vec<f32>, ReadRefusal> {
-    let mut logits = Vec::with_capacity(pairs.len());
-    for pair in pairs {
-        if expired() {
-            break;
+    expired: impl Fn() -> bool + Sync,
+    runners: Vec<R>,
+) -> Result<Vec<f32>, ReadRefusal>
+where
+    P: Sync,
+    R: FnMut(&P) -> Result<f32, ReadRefusal> + Send,
+{
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let slots: Vec<Mutex<Option<Result<f32, ReadRefusal>>>> =
+        pairs.iter().map(|_| Mutex::new(None)).collect();
+    let work = |mut run: R| {
+        while !stop.load(Ordering::Acquire) && !expired() {
+            let index = next.fetch_add(1, Ordering::AcqRel);
+            let Some(pair) = pairs.get(index) else {
+                break;
+            };
+            let outcome = run(pair);
+            if matches!(outcome, Err(ReadRefusal::Runtime)) && expired() {
+                break;
+            }
+            if outcome.is_err() {
+                stop.store(true, Ordering::Release);
+            }
+            *slots[index]
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
         }
-        match run(pair) {
-            Ok(logit) => logits.push(logit),
-            Err(ReadRefusal::Runtime) if expired() => break,
-            Err(reason) => return Err(reason),
+    };
+    let mut runners = runners.into_iter();
+    let first = runners.next().ok_or(ReadRefusal::Runtime)?;
+    std::thread::scope(|scope| {
+        for run in runners {
+            scope.spawn(|| work(run));
+        }
+        work(first);
+    });
+    let mut logits = Vec::with_capacity(pairs.len());
+    for slot in slots {
+        match slot
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            Some(Ok(logit)) => logits.push(logit),
+            Some(Err(reason)) => return Err(reason),
+            None => break,
         }
     }
     if logits.is_empty() {
@@ -315,15 +434,18 @@ fn cpu_memory_info() -> ort::Result<ort::memory::MemoryInfo> {
     )
 }
 
-fn session_builder() -> ort::Result<SessionBuilder> {
-    Session::builder()?
+fn session_builder(policy: ThreadPolicy) -> anyhow::Result<SessionBuilder> {
+    Ok(Session::builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(4)?
+        .with_intra_threads(policy.intra_threads.max(1))?
         .with_inter_threads(1)?
         .with_parallel_execution(false)?
         .with_memory_pattern(false)?
         .with_config_entry("session.use_env_allocators", "1")?
-        .with_config_entry("session.intra_op.allow_spinning", "0")
+        .with_config_entry(
+            "session.intra_op.allow_spinning",
+            if policy.spinning { "1" } else { "0" },
+        )?)
 }
 
 fn cpu_session(builder: SessionBuilder, bytes: &[u8]) -> anyhow::Result<Session> {
@@ -399,28 +521,56 @@ mod tests {
     }
 
     #[test]
+    fn the_thread_policy_follows_the_processor_count_and_the_preset() {
+        use airk_core::service_resources::ResourcePreset::{Balanced, Responsive, Throughput};
+        // (logical processors, preset) -> (sessions, threads per session).
+        for (cpus, preset, sessions, threads) in [
+            (1, Balanced, 1, 1),
+            (2, Balanced, 1, 1),
+            (4, Balanced, 1, 2),
+            (6, Balanced, 1, 3),
+            (8, Balanced, 2, 2),
+            (12, Balanced, 2, 3),
+            (16, Balanced, 2, 4),
+            (64, Balanced, 2, 4),
+            (8, Throughput, 2, 2),
+            (64, Throughput, 2, 4),
+            (4, Responsive, 1, 1),
+            (8, Responsive, 1, 2),
+            (16, Responsive, 2, 2),
+            (64, Responsive, 2, 4),
+        ] {
+            let policy = ThreadPolicy::for_host(cpus, preset);
+            assert_eq!(
+                (policy.sessions, policy.intra_threads, policy.spinning),
+                (sessions, threads, false),
+                "{cpus} processors, {preset:?}"
+            );
+            // Scoring never takes more than half of the processors.
+            assert!(policy.sessions * policy.intra_threads <= (cpus / 2).max(1));
+        }
+    }
+
+    #[test]
     fn the_deadline_keeps_the_scored_prefix_in_rank_order() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         // An injected clock: `ticks` counts deadline checks, and the deadline
         // passes at `expires_at`.
         let run = |expires_at: usize, fail_at: Option<usize>| {
-            let ticks = std::cell::Cell::new(0);
-            let ran = std::cell::Cell::new(0);
+            let ticks = AtomicUsize::new(0);
+            let ran = AtomicUsize::new(0);
             let result = score_prefix(
                 &[0.5_f32, 0.25, 0.75, 0.125],
-                || {
-                    ticks.set(ticks.get() + 1);
-                    ticks.get() > expires_at
-                },
-                |logit| {
-                    ran.set(ran.get() + 1);
-                    if fail_at == Some(ran.get()) {
+                || ticks.fetch_add(1, Ordering::SeqCst) + 1 > expires_at,
+                vec![|logit: &f32| {
+                    if fail_at == Some(ran.fetch_add(1, Ordering::SeqCst) + 1) {
                         Err(ReadRefusal::Runtime)
                     } else {
                         Ok(*logit)
                     }
-                },
+                }],
             );
-            (result, ran.get())
+            (result, ran.load(Ordering::SeqCst))
         };
         // No deadline: every pair, in the order offered.
         assert_eq!(run(usize::MAX, None), (Ok(vec![0.5, 0.25, 0.75, 0.125]), 4));
@@ -433,6 +583,40 @@ mod tests {
         // Nothing finished before the deadline is a timeout, not a score.
         assert_eq!(run(0, None), (Err(ReadRefusal::TimedOut), 0));
         assert_eq!(run(1, Some(1)), (Err(ReadRefusal::TimedOut), 1));
+    }
+
+    #[test]
+    fn side_by_side_sessions_keep_rank_order_and_only_the_leading_finished_pairs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let pairs = [0.5_f32, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875, 0.0625];
+        // Three sessions, no deadline: the logits come back in rank order
+        // whichever session scored each pair.
+        let all = score_prefix(
+            &pairs,
+            || false,
+            (0..3).map(|_| |logit: &f32| Ok(*logit)).collect(),
+        );
+        assert_eq!(all, Ok(pairs.to_vec()));
+        // The deadline arrives while the second pair is in flight. Later
+        // pairs that another session finished are not part of the prefix.
+        let expired = AtomicBool::new(false);
+        let prefix = score_prefix(
+            &pairs,
+            || expired.load(Ordering::SeqCst),
+            (0..2)
+                .map(|_| {
+                    |logit: &f32| {
+                        if *logit == 0.25 {
+                            expired.store(true, Ordering::SeqCst);
+                            Err(ReadRefusal::Runtime)
+                        } else {
+                            Ok(*logit)
+                        }
+                    }
+                })
+                .collect(),
+        );
+        assert_eq!(prefix, Ok(vec![0.5]));
     }
 
     #[test]
@@ -493,7 +677,7 @@ mod tests {
         let bundle = Bundle::read(&root, route, started + Duration::from_secs(10))
             .map_err(|reason| anyhow::anyhow!("model bundle refused: {reason:?}"))?;
         let options = RunOptions::new()?;
-        let mut resident = Resident::open(bundle)
+        let mut resident = Resident::open(bundle, ThreadPolicy::DEFAULT)
             .map_err(|reason| anyhow::anyhow!("ort session refused: {reason:?}"))?;
         let cold = started.elapsed();
         assert!(
@@ -551,7 +735,7 @@ mod tests {
             assert_eq!(tensor.attention_mask, vec![1; tensor.width]);
             assert_eq!(input.scored_passage_tokens, None);
             let score = |resident: &mut Resident| {
-                run_pair(&mut resident.session, route, &input.input_ids, &options)
+                run_pair(&mut resident.sessions[0], route, &input.input_ids, &options)
                     .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))
             };
             let observed = score(&mut resident)?;

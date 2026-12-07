@@ -14,7 +14,7 @@ Admission compares a sum of reservations with the memory limit. The reservations
 | Resident project | once per resident worker | 512 MiB: the worker's baseline and one bounded query materialization |
 | Running job | once per grant | 768 MiB, plus the bounded extra-extractor charge per further extraction thread |
 
-No shared model is charged per project. GPU scoring sessions (Core ML buckets on macOS, CUDA on Windows and Linux) are not charged to a project. Their opens apply their own scoring-local OS-pressure check.
+No shared model is charged per project. The built-in scoring session runs on CPU (decision 86) and is not charged to a project. It refuses to open when the configured service memory limit is under 1,536 MiB, and its thread count follows the resource preset.
 
 ## Resident limit and caps
 

@@ -200,6 +200,196 @@ fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Re
     scoring_through_private_installation()
 }
 
+/// Decision 86 through a real private service: eight long candidates are
+/// scored on shortened passages in rank order, and a request that reaches the
+/// time limit returns its scored prefix instead of a timeout.
+///
+/// `AIRK_TEST_SCORING_CORPUS` may name a source folder; its first eight
+/// text files of 4 KiB or more then supply the passages, read-only.
+#[cfg(all(
+    debug_assertions,
+    feature = "test-i4-fixture",
+    feature = "gte-model-tests"
+))]
+#[test]
+fn isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit() -> anyhow::Result<()> {
+    use airk_core::{
+        identity::Incarnation,
+        service::{ControlMethod, ControlResponse},
+        workbench_scoring::{ContextCandidate, ContextScoring, Request},
+    };
+    use anyhow::{Context, ensure};
+    use std::{
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+
+    fn text_files(root: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        let mut entries: Vec<_> = std::fs::read_dir(root)?.collect::<Result<_, _>>()?;
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if kind.is_dir() && !name.starts_with('.') && name != "target" && name != "node_modules"
+            {
+                text_files(&path, found)?;
+            } else if kind.is_file()
+                && entry.metadata()?.len() >= 4096
+                && matches!(
+                    path.extension().and_then(|value| value.to_str()),
+                    Some("rs" | "md" | "py" | "ts" | "cs" | "toml")
+                )
+            {
+                found.push(path);
+            }
+            if found.len() >= 8 {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    let passages: Vec<(String, String)> = match std::env::var_os("AIRK_TEST_SCORING_CORPUS") {
+        Some(root) => {
+            let mut files = Vec::new();
+            text_files(Path::new(&root), &mut files)?;
+            ensure!(files.len() == 8, "the corpus needs eight text files");
+            files
+                .into_iter()
+                .map(|path| {
+                    // A Screen context item is bounded evidence, not a whole
+                    // file: keep the first 8,000 bytes.
+                    let mut text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
+                    let mut end = text.len().min(8000);
+                    while !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    text.truncate(end);
+                    Ok((path.display().to_string(), text))
+                })
+                .collect::<anyhow::Result<_>>()?
+        }
+        None => (0..8)
+            .map(|index| {
+                let line = format!(
+                    "Section {index} explains how the service schedules indexing work and reports each finished job to its owner.\n"
+                );
+                (format!("synthetic-{index}"), line.repeat(60))
+            })
+            .collect(),
+    };
+    for (name, text) in &passages {
+        ensure!(text.len() >= 4000, "{name} is too short to need shortening");
+    }
+
+    let parent = std::env::temp_dir().canonicalize()?;
+    let fixture = common::i4_fixture::I4Fixture::prepare(&parent, &std::env::current_exe()?)?;
+    if std::env::var_os("AIRK_TEST_I4_GTE_PAYLOAD").is_none_or(|value| value.is_empty()) {
+        let cache = std::env::var_os("AIRK_TEST_GTE_PAYLOAD")
+            .context("set AIRK_TEST_GTE_PAYLOAD to the verified model directory")?;
+        fixture.stage_gte_model(Path::new(&cache))?;
+    }
+    let service = fixture.start()?;
+    let outcome = (|| {
+        // Wait for the startup warm-up, so the request below is a warm one.
+        let ready = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = service.request(ControlMethod::WorkbenchScoring {
+                request: Request::Status,
+            })?;
+            if matches!(&status, ControlResponse::WorkbenchScoring { scoring }
+                if scoring.active_route.is_some())
+            {
+                break;
+            }
+            ensure!(Instant::now() < ready, "the scorer did not warm up");
+            std::thread::yield_now();
+        }
+        let ids: Vec<_> = (0..8)
+            .map(|index| Incarnation::from_bytes([0x90 + index; 16]))
+            .collect();
+        let mut reports = Vec::new();
+        for query in [
+            "How does the service schedule indexing work?",
+            "Where are finished jobs reported?",
+        ] {
+            let started = Instant::now();
+            let response = service.request(ControlMethod::WorkbenchScoring {
+                request: Request::ScoreScreenContext {
+                    query: query.into(),
+                    ordinary_count: 8,
+                    candidates: ids
+                        .iter()
+                        .zip(&passages)
+                        .map(|(item_id, (_, text))| ContextCandidate {
+                            item_id: *item_id,
+                            text: text.clone(),
+                        })
+                        .collect(),
+                },
+            })?;
+            let elapsed = started.elapsed();
+            let ControlResponse::WorkbenchContextScoring {
+                scoring:
+                    ContextScoring::Scored {
+                        ranked_item_ids,
+                        ordinary_count,
+                        eligible_count,
+                        truncated,
+                        scored_query_tokens,
+                        ..
+                    },
+            } = response
+            else {
+                anyhow::bail!(
+                    "the long request was not scored: {}",
+                    serde_json::to_string(&response)?
+                );
+            };
+            // Independent expectations. Eight candidates were offered; the
+            // scored ones are the leading ones, each once.
+            assert_eq!((ordinary_count, eligible_count), (8, 8));
+            assert!((1..=8).contains(&ranked_item_ids.len()));
+            let mut scored = ranked_item_ids.clone();
+            scored.sort();
+            assert_eq!(scored, ids[..ranked_item_ids.len()]);
+            // Every passage is far over the model input, so every scored
+            // item says it was shortened, to at most 512 - 3 - 1 tokens.
+            assert_eq!(truncated.len(), ranked_item_ids.len());
+            for row in &truncated {
+                assert!(ranked_item_ids.contains(&row.item_id));
+                assert!((253..=508).contains(&row.scored_passage_tokens));
+            }
+            assert_eq!(scored_query_tokens, None);
+            // The warm limit is 2 s; the reply follows it within the 250 ms
+            // handback and the local round trip.
+            assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
+            reports.push(serde_json::json!({
+                "query": query,
+                "elapsed_ms": elapsed.as_secs_f64() * 1000.0,
+                "eligible": eligible_count,
+                "scored": ranked_item_ids.len(),
+                "scored_passage_tokens": truncated
+                    .iter()
+                    .map(|row| row.scored_passage_tokens)
+                    .collect::<Vec<_>>(),
+            }));
+        }
+        Ok(reports)
+    })();
+    service.shutdown()?;
+    let reports = outcome?;
+    eprintln!(
+        "gte long-passage run: {}",
+        serde_json::json!({
+            "passages": passages.iter().map(|(name, text)| serde_json::json!({"name": name, "bytes": text.len()})).collect::<Vec<_>>(),
+            "requests": reports,
+        })
+    );
+    Ok(())
+}
+
 #[cfg(all(
     debug_assertions,
     feature = "test-i4-fixture",
