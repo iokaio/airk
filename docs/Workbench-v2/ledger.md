@@ -6369,3 +6369,66 @@ I3 search also carries no `read_scope`, while
 [agent integration](../agent-integration.md) lists Workbench among the
 surfaces that retain it. That sentence describes the VS Code Workbench's
 window route, and the browser route was not changed.
+
+## Load-sensitive Combined Reads investigation (7 December 2026)
+
+The user accepted the load-sensitive Combined Reads group as a 1.9 known
+issue (`de8c5bedf`) while the investigation continued. Evidence came from
+this worker's runs and from the service-starting author's repeats. The
+author reproduced the problem with three cases at three threads on the base
+(`16511fd5`). The failures fall into two classes.
+
+**HTTP connection class: test client defect, fixed.** The gateway's Hyper
+`header_read_timeout` of 15 s also closes a keep-alive connection that waits
+that long for its next request head. The new paused-clock regression
+`idle_keep_alive_connection_closes_after_the_header_read_timeout` shows the
+connection open at 14 s idle and closed by 16 s. That bound on idle clients
+is intended. The shared fixture client `HttpMcpSession` held one connection.
+When a loaded batch left more than 15 s between MCP calls, the first call
+failed with os error 10053 and every later call reported "connection was not
+ready". Commit `eb5a03d08` opens a fresh TCP connection before a send when
+the old connection is closed or the previous request is 10 s old. No
+request is replayed. In the 102-case batch at three threads that followed
+(`10855e2a`), no case failed with 10053 or "not ready". Earlier batches had
+several such failures each.
+
+**Native deadline class: load latency, not wrong results.** Every
+management request has a 3 s reply deadline (`ServiceManagement::request_guarded`,
+unchanged since 1.4.4). The same management thread runs the maintenance
+tick every 250 ms: `advance_maintenance_plans`, catalog `resume_pending`,
+`advance_split`, missing-source work and the clean-break tick. A request
+queued behind a slow tick receives the documented retryable outcome:
+`registry_busy` for a Job read, otherwise
+`registry_response_unknown_retry_with_key`, which the Admin plane surfaces as
+`admin_outcome_unknown`.
+
+Temporary timing probes (not committed) measured ticks of 5.16 to 5.17 s in
+three separate fixture services. All three ended within 12 ms of each other.
+A second run measured 1.86 s inside `advance_maintenance_plans` and about
+0.7 s inside `advance_split`. A 100 ms sleeper thread recorded no oversleep,
+so the processes were not stalled. CPU stayed near 22 %, while the disk
+queue reached 182 with write latency up to 197 ms. The ticks are therefore
+waiting on synchronous storage I/O on a shared, busy volume. They are not
+CPU-bound, and no cross-process AIRK lock was found. The confirming batch
+left these failures:
+
+- `registry_response_unknown_retry_with_key`;
+- `client_request_unavailable`;
+- `resource_configuration_outcome_unknown`;
+- `scoped_status_timeout` with `retryable: true`;
+- the semantic split known issue.
+
+None of these was a wrong result. The failing tests treat a documented
+retryable outcome of an observation as fatal.
+
+Two follow-ups need decisions, so none is applied here:
+
+- **Product.** Move storage-bound maintenance off the request actor, or
+  let status reads bypass it, so that reads keep the 3 s deadline while
+  splits, policy completion or indexing are flushing.
+- **Tests.** Let observation polls that re-read the same accepted ID (Job,
+  CatalogReceipt, CatalogSplitStatus, CatalogPolicyStatus) treat the
+  documented retryable read outcomes as a re-read within their existing
+  deadline. The known issue at
+  [airkctl configuration inspection polling](known-issues.md#windows-native-validation)
+  is the same pattern in a product client.
