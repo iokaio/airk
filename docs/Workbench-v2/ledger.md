@@ -6307,3 +6307,40 @@ passes that instance to `service_startup`. The global record is gone.
 A setup timeout reaches no connection, so it sends no probe and keeps
 its refusal; the starting status now comes only from the observation
 stage. The shared fixture's six setup cases now expect the refusal.
+
+### 6 December 2026 — Classification of the 1.8.220 G5 browser failures
+
+Dispatch `task_fa9d7c7bd811` classified the G5 receipts in
+`wb-gate-ready/temp/integrated-suite/browser-20261206T234549.6560709Z`
+(harness source `f323410b3`) on `prep/web-gate-fixes` from `0a2a09601`. The
+shell and default owner matched `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Installed 1.8.220 was only
+read: the tools call, storage and project listings below changed nothing. No
+paid calls, Cargo builds or service restarts ran.
+
+| Case | Classification | Evidence | Follow-up |
+| --- | --- | --- | --- |
+| 5.1 | Harness: live data location | The CLI and I3 storage reads differed only in the data location (45 files, 230,648,755 bytes against 48 files, 230,648,828 bytes). Usage databases and their SQLite side files change between reads. `f4d14b1dc` did not settle this comparison. | `2fb8b8b71` requires agreeing CLI reads before and after the I3 read |
+| 5.2 | Product gap against the gate condition, pre-existing | Admin index library and detail show no readiness or file count. The 1.8.219 "pass" matched `1441` inside a fixture path (`editor-20261206T121441…`). | Scope decision: add index status to Admin or amend 5.2 |
+| 5.3 | Product defect from `62f35be33` (M24, 12 November) | The data-root default effect ran after paint with a stale untouched flag and replaced a value typed in the same frame. | `7539642f8` derives the default per render |
+| 5.4, 6.2 | Harness defect from `f186b5507` | The harness passed `--project` with `--index`; `airk tools call` has refused that since `7dfc5fcc5`. `--set <project>` with the browser's arguments exits 0. | `2fb8b8b71` |
+| 5.7 | Harness race | The failure capture lists all five installed clients; the check read the page before the roster settled. | `2fb8b8b71` waits for the settled roster |
+| 5.8 | Harness expectation | Stop, start, the new instance and the recovered page all completed. Only the Stop POST and health polls refused during the deliberate stop. | `2fb8b8b71` declares that outage window |
+| 5.10 | Product parity gap, pre-existing since U110 (`db26edae5`) | I3 differs from CLI and MCP in owner (`admin`/`agent`), the owner-derived scope identity and fingerprint, and the open route's `read_scope`. MCP matched the CLI. | Contract decision on transport identity and `read_scope` in I3 |
+| 6.3, 6.5 | Harness defect | The graphical Workbench shows cited lines only after Inspect source (`889e03901`, 3 December); the capture shows the citation selected. | `2fb8b8b71` |
+| 6.4 | Consequence of 5.3 | Blocked because 5.3 did not publish the fixture. | Rerun with 5.3 |
+| 6.6 | Harness expectation | The check read the index set's `default_indexes` field, empty for every set. Workbench reads the whole set, which equals the folder CLI scope. | `2fb8b8b71` compares the two read scopes |
+| 6.8 | Harness expectation | The page showed its typed transport alert ("The service did not answer…"), which the filter did not match; the refused in-flight search was the designed outage. | `2fb8b8b71` |
+
+No G5 case traced to the post-upgrade embedding refusal; the web searches in
+5.4 and 6.2 returned scored results.
+
+Checks: the serialized Admin suite (`node --test --test-concurrency=1
+test/*.test.mjs` in `packages/admin`, including the Workbench DOM tests) passed
+294 of 296 with two opt-in skips in 107.9 s. After `npm run compile --prefix
+packages/vscode` (20.3 s), the serialized shared UI suite passed 253 of 254
+with one opt-in skip in 70.8 s. The browser harness tests passed 7 of 7, and
+`Invoke-BrowserSuite.ps1 -WhatIf` listed all 19 cases. Admin typecheck and the
+sealed asset check passed, as did the repository and whitespace checks. No
+native code changed, so no Rust tests ran. The installed G5 rerun on the next
+candidate remains the qualification step.
