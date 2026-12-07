@@ -1509,11 +1509,15 @@ mod tests {
         // Rich metadata keeps this regression fixture above the historical 8 MiB limit.
         kernel.configure_index_detail(airk_core::extraction::IndexDetail::Balanced)?;
         kernel.index()?;
-        let metadata_bytes = std::fs::read_dir(kernel.store.directory().join("current-metadata"))?
-            .map(|entry| entry?.metadata().map(|m| m.len()))
-            .collect::<std::io::Result<Vec<_>>>()?
-            .into_iter()
-            .sum::<u64>();
+        // The plain index (3f3baa75a) keeps each file's inventory metadata in
+        // `files.metadata` instead of one `current-metadata` file per source.
+        let metadata_bytes: u64 = rusqlite::Connection::open_with_flags(
+            kernel.store.directory().join("index.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?
+        .query_row("SELECT total(length(metadata)) FROM files", [], |row| {
+            row.get::<_, f64>(0)
+        })? as u64;
         assert!(
             metadata_bytes > 8_388_608,
             "fixture must exceed the former inventory comparison limit"

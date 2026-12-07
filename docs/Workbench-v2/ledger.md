@@ -6741,3 +6741,29 @@ same revision and default, after a revision race, and after a replaced
 default. `npm test --prefix packages/vscode` ran 1,151 tests: 1,149 passed, 2
 were skipped and none failed. The Admin build resealed its assets and the
 check passed.
+
+## 7 December 2026 · Kernel campaign tests read the plain index layout
+
+The lander found two airk-kernel tests failing alone with Windows error 3 on
+`49a467534` and `117f7ed13`:
+`usage::tests::compact_measurements_compare_small_reads_from_large_catalog`
+(`current-metadata`) and
+`retention_lifecycle_v2::two_hundred_current_edits_reach_object_and_database_plateau`
+(`objects/sources`). Both sit in the Nextest default-filter exclusion, so only
+`--ignore-default-filter` runs them, and the earlier lander-shape base run did
+not select airk-kernel. The directories are not created lazily, and the
+paths (128 and 135 characters) are under MAX_PATH. The tests still expected the
+pre-1.9 object-file layout, which `3f3baa75a` (24 November, "Base pass writes
+the plain index") replaced with one `index.sqlite3`: no object files, journal
+or `current.sqlite3`. The fixtures now inspect that layout with the same
+claims. Usage sums `files.metadata` and still requires more than 8 MiB. The
+retention test requires no `objects/sources`, `objects/artifacts` or
+`current-metadata`, exactly one `files` row, one `payloads` row, one chunk
+owner and no orphan chunks after every edit, and keeps the `index.sqlite3`
+size plateau. No assertion was relaxed and no product code changed.
+Validation on Windows (`TYAI\tdotn`), branch `fix/kernel-collection-layout-tests`
+from `117f7ed13`, TEMP under the checkout's `-source-scratch` sibling: rustfmt
+and Clippy `-p airk-kernel --all-targets -D warnings` passed. Both tests alone
+passed (run `abf2849e`, 2 run, 594 skipped). The full airk-kernel suite (run `46c0ca21`) with
+`--ignore-default-filter --test-threads 3 --retries 0` ran 587, all passed,
+9 skipped (`#[ignore]`), in 517 s.
