@@ -141,7 +141,7 @@ def write_runtime_archive(runtime, output, archive, files, executables, *, cuda)
 
 
 def add_cuda_arguments(parser):
-    for name in ("cuda-environment", "cuda-projection", "cuda-native-execution-receipt"):
+    for name in ("cuda-environment", "cuda-projection", "cuda-native-execution-receipt", "cuda-decision76"):
         parser.add_argument("--" + name, type=Path)
         parser.add_argument("--" + name + "-sha256")
 
@@ -150,6 +150,13 @@ def cuda_from_args(args, builder):
     values = tuple(getattr(args, name, None) for name in (
         "cuda_environment", "cuda_environment_sha256", "cuda_projection", "cuda_projection_sha256",
         "cuda_native_execution_receipt", "cuda_native_execution_receipt_sha256"))
+    decision76 = (getattr(args, "cuda_decision76", None), getattr(args, "cuda_decision76_sha256", None))
+    if any(value is not None for value in decision76):
+        if not all(value is not None for value in decision76) or any(value is not None for value in values):
+            raise ValueError("--cuda-decision76 needs its SHA-256 and excludes the other CUDA inputs")
+        if getattr(args, "target", "x86_64-pc-windows-msvc") != "x86_64-pc-windows-msvc":
+            raise ValueError("The Decision 76 receipt is a Windows x86_64 input")
+        return builder.prepare_decision76_inputs(*decision76)
     if any(value is not None for value in values) and not all(value is not None for value in values):
         raise ValueError("All six explicit CUDA input pins are required")
     if not any(value is not None for value in values):
