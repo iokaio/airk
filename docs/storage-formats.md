@@ -63,7 +63,7 @@ managed reservations. Raw legacy registry initialization still uses schema 11;
 it does not implicitly activate the catalog. Schema 12 adds independent index/Project/source
 identities, memberships, context preferences, grants and upgrade metadata without
 changing index-v1, collection filenames or source bytes. A prepared table does
-not enable grant, trim or split enforcement; authority and source-policy contract
+not enable grant or trim enforcement; authority and source-policy contract
 versions are checked separately from the executable version.
 
 P9 adds source-policy contract **1** through reviewed permanent-exclusion
@@ -73,8 +73,13 @@ incarnation replacement and index retirement. The mutable reference is outside
 the original ownership digest. Missing required enforcement metadata refuses;
 ordinary retired-backing registration cannot clear it. Older owners/readers and
 same-version runtimes without the required capability refuse. This does not
-change index-v1 or lexical formats and does not enable P10 splitting. See
+change index-v1 or lexical formats. See
 [permanent source exclusions](source-policy.md) for enforcement and cleanup limits.
+
+Policy contract 1 is the highest supported. Index split (decision 85, 6 December
+2026) was removed: policy contracts 2 to 4 and their `index_split_*` tables were
+written only by an accepted split, are no longer produced, and a catalog that
+records one is refused as an old format.
 
 An admitted upgrade records an owner fence, exact candidate identity and durable
 intent before using SQLite's bounded backup/migration path. Ordinary readers and

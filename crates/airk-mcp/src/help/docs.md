@@ -779,7 +779,7 @@ title: What pages does Admin have?
 words: admin pages, admin overview, index library, activity, storage, recovery, usage page, logs page, agent settings page, search page
 
 - Overview: index state and live indexing progress.
-- Index library: set up, rename, split and retire indexes and index sets.
+- Index library: set up, rename and retire indexes and index sets.
 - Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.
 - Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.
 - Agent settings: the agent assistance settings (see settings-admin).

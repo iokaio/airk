@@ -90,7 +90,7 @@ member readiness at refusal to find what consumed the deadline.
 ### Semantic split destination — pre-existing
 
 **Owner** Native split destination Configure execution in
-[airk-supervisor](../../crates/airk-supervisor/src/project_worker_split.rs).
+airk-supervisor (removed by decision 85).
 
 The destination Configure job returned `configuration_failed_reinspect`
 during `building`, leaving the split at `split_child_needs_attention`.

@@ -183,7 +183,7 @@ from active search and current citations.
 | `document-types` | `index-documents` and `workbench-documents` |
 | `evidence-checker`, `evidence-inspector`, `evidence-tools` | `workbench-evidence` |
 | `help` | `workbench-open-help` |
-| `indexing-choices`, `indexing-library`, `indexing-projects`, `indexing-split` | `workbench-manage-indexes` |
+| `indexing-choices`, `indexing-library`, `indexing-projects` (`indexing-split` removed by decision 85) | `workbench-manage-indexes` |
 | `indexing-window` | `workbench-workspaces` |
 | `manage-activity` | `workbench-run-activity` |
 | `manage-agents` | `workbench-manage-agents` |

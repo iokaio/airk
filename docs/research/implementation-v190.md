@@ -4545,7 +4545,7 @@ are individual checks of a changing isolated tree, not a frozen source/runtime
 qualification. No P10 source freeze, Neo run, phase commit, publication or normal
 installed-runtime replacement is established by these results.
 
-The [candidate workflow](../index-splitting.md) implements two independent policy
+The candidate workflow (removed by decision 85) implements two independent policy
 partitions, inherited permanent denies and positive eligibility, a durable Accepted
 intent before setup/funding/child effects, sealed destination build, full affected
 Project review, read-only original witness and a drained restrictive cutover.

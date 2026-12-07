@@ -7557,7 +7557,7 @@
     },
     {
       "id": "admin-pages",
-      "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename, split and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
+      "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
       "title": "What pages does Admin have?"
     },
     {

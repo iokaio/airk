@@ -189,7 +189,7 @@ Plain split settlement measures retained growth without a funded Current
 journal child under `39231d519`. The release removes a funding parent with
 no children after acknowledgment. The replacement coverage still drives
 native cutover and retirement while checking the original's exact ordinary
-credit. [Store split contract](../../crates/airk-store/src/service/registry/catalog/split/CONTRACT.md)
+credit. Store split contract (removed by decision 85)
 
 | Replaced test | Retired behavior and replacement |
 | --- | --- |
@@ -278,3 +278,28 @@ case continues to verify current alias bytes, tampering and missing output.
 | Implicit adoption of a prepopulated standalone data root in `current_recovery::cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens` | A foreign or unbound data root requires the original service or fresh storage. [Storage ownership implementation](../../crates/airk-store/src/service/data_scope.rs) | `separate_services_cannot_register_the_same_owned_data_root_or_change_its_evidence` checks refusal. The recovery fixture keeps the prepared and applying crash boundaries through the scoped and open CLI on the original private service. Plain SQLite recovery retains the last committed revision. The fixture expires the old token by indexing the verified source change through its native job. |
 | `cold-empty` and `cold-zero` in `current_recovery::cli_and_mcp_recover_captured_updates_after_process_exit_and_expire_old_tokens` | The installed writer uses the plain `index.sqlite3` store. It does not load a `current.sqlite3` rollback overlay. | `service_wal_admission_refuses_empty_and_zeroed_rollback_sidecars_without_writing` still checks both legacy sidecar shapes and exact file preservation. [Plain index contract](../../crates/airk-store/src/index/CONTRACT.md) |
 | Public HTTPS `search_passages`, `airk_search`, `parse`, `airk_diagnostics` and indexed range calls in the outage, selection contention and Current recovery fixtures | The approved six-tool public MCP surface excludes these operations. [Decision 64](decisions.md) | The outage fixture asserts exact HTTP refusals and compares the surviving pipe and CLI paths. Contention and Current recovery still check the retained native and CLI tools. |
+
+## Decision 85 · Index split removed (6 December 2026)
+
+Decision 85 removed the index split feature. Every test below covered only
+split behavior, so it has no surviving owner. Native owners and their tests
+went in `98314b4f6`, the operation-funding subsystem (D2) in `6f09665e4`, and
+the Admin and VS Code surfaces in `63e57d652`.
+[Removal inventory](index-split-removal.md)
+
+| Removed tests | Removing commit | Reason |
+| --- | --- | --- |
+| `airk-cli` `combined_reads` `split::` (5): `split_actual_service_provider_cutover_retains_complete_rpc_cli_mcp_evidence`, `split_semantic_ready_destination_has_real_paid_vectors_and_complete_transports`, `post_p14_completed_plain_shared_root_destination_retires_without_changing_original`, `post_p14_interrupted_plain_funding_acknowledgment_settles_once_after_reopen`, `split_actual_service_cancel_has_exact_receipt_without_affecting_healthy_index`; helper module `split_metrics.rs` | `98314b4f6` | Native split, cutover, funding and cancellation journeys. The shared quiescence helper moved to `combined_reads/retention.rs`. |
+| `airk-cli` `catalog_management` `split_review_and_original_recovery_receipt` | `98314b4f6` | Split review and recovery receipt journey. |
+| `airk-core` `catalog_split::grouping_tests` (1), `source_policy::split::tests` (3); the split-transfer case of the unblock test | `98314b4f6` | Split request grouping and partition plans; `DenyReason::SplitTransfer` no longer exists. |
+| `airk-store` `catalog::split::tests` (23), `split::grouping::tests` (6), `split::finalization::checkpoint_tests` (1), split storage preparation (3) | `98314b4f6` | Split owner, grouping, finalization and sealed preparation. Its two anchored-replace tests cover the shared directory replace and moved to the setup-storage test modules. |
+| `airk-store` genesis policy-2/3 rows of the retained and terminal reader tests | `98314b4f6` | The ten policy-2/3 fixtures were deleted (D1). `description_layer_over_policy3_reproduces_its_reviewed_fixture` became `description_layer_over_policy1_reproduces_its_reviewed_fixture`; the grant-removal tests now start from policy 1. |
+| `airk-store` `jobs::tests::paused_native_control_matches_exact_sql_classification_for_all_split_purposes` (split cases) | `98314b4f6` | Renamed `paused_native_control_matches_exact_sql_classification`; the non-split cases remain. |
+| `airk-catalog-control` `catalog_split_control::tests` (4) | `98314b4f6` | Split read, apply, recovery and inheritance control. |
+| `airk-supervisor` `guarded_qualification_tests::split_tests` (3), `project_worker_split` (4 tests and the `abrupt_paid_capture_child` entry) | `98314b4f6` | Split worker build, witness, cancellation and qualification. |
+| `airk-https` `r04_split_native_unknown_can_only_read_its_original_receipt`, `r04_split_double_lost_replies_keep_the_original_receipt_identity`, `r18_split_recovery_retains_evidence_without_any_of_its_three_native_keys`; split cases of the R04 fixture roster and R17 preparation loop | `98314b4f6` | Split recovery custody. The policy-resume variants remain. |
+| `airk-cli` `deleted_source_recovery` | `98314b4f6` | `explicit_retirement_allows_fresh_subset_index_without_split` was renamed `explicit_retirement_allows_fresh_subset_index`; `shared_split_quota_owner_reaps_an_unheld_best_effort_reservation` was renamed `quota_owner_reaps_an_unheld_best_effort_reservation`. Neither used split. |
+| `airk-store` `quota::funding::tests` (16), `quota::funding::retired` (1), `quota::retired::tests::admitted_funding_is_preserved_instead_of_implicitly_adopted_for_retirement`, three clean-break funding replay tests, the funded step of `metadata_only_shared_root_retirement_never_disposes_credit_without_advisory` | `6f09665e4` | Operation funding existed only for split (D2). |
+| VS Code `indexingSplit.test.ts` (20), the two split cases of `intentAcceptedEvidence.test.ts`, the split library read assertions | `63e57d652` | Split review, journal, evidence and status read. Capability tests now observe `capabilities` instead of `canReviewSplit`. |
+| Admin `custody split recovery keeps submitted intent after form edits and cannot mint a new key while unresolved`, the split variants of the R04 and R17 loops, the split steps of the browser catalog journey | `63e57d652` | Admin split panel and recovery. The policy variants remain. |
+| Assertions changed, not removed | `128457872`, `4c12e24d3` | `recommendations_narrow_disjoint_prefixes_and_cover_all_decision_rows` and `recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples` now check the new different-lifecycles wording; `catalog_activation_checks_formats_instead_of_trusting_equal_application_versions` expects policy contract 2 to be refused; `activated_format_serves_actual_control_and_post_start_writes_refuse_restore` requires source-policy contract 1. |

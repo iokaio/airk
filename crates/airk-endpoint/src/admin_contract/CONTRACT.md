@@ -207,8 +207,8 @@ Only the separately authenticated native owner channel may update them.
   exception, 13 November 2026): `FailureEnvelope.review` is optional, canonical
   32-hex and allowed only on an unknown, nonretryable `unavailable` failure.
   It is not successful completion and introduces no failure `request` field.
-  `recovery_receipt` names only the policy-resume and split-recovery receipt
-  pairs pinned by the independent fixture. The handler must bind a retained
+  `recovery_receipt` names only the policy-resume receipt pair pinned by the
+  independent fixture. The handler must bind a retained
   identity to that matching read, session and service lifetime; never mutation,
   another receipt or replay. Reserve custody before effects within the existing
   32 reviews; `admin_review_capacity` is 409/`refused`, nonretryable when custody

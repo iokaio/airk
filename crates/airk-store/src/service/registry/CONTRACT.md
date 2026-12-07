@@ -192,8 +192,7 @@ schema changes; only rows and dead files are deleted.
   `catalog_source_completion` and `catalog_index_setup` kinds. Protected
   readers: retirement evidence (a `RetireIndex` fence while its definition is
   retained), source-change recovery (a begin until its completion is
-  applied), the current source policy's fence, and the fences and final
-  receipts of a retained split. When a receipt is deleted the request epoch
+  applied) and the current source policy's fence. When a receipt is deleted the request epoch
   rotates, as for job receipts, so its key expires explicitly
   (`catalog request key expired`) and is never replayed. 256 is far beyond any
   retry window (a retry comes from its own caller within seconds) and leaves
@@ -201,17 +200,16 @@ schema changes; only rows and dead files are deleted.
   `runtime_contract::required_capabilities` (the pruned rows lower no
   recorded schema; `user_version` keeps it), retirement evidence,
   source-change discovery and recovery, the checkpoint capture, the source
-  policy parent read and the split readers; `adopted_authority.rs` was
+  policy parent read; `adopted_authority.rs` was
   removed in part 3. Test:
   `operations::tests::more_than_1024_catalog_mutations_succeed_and_unfinished_receipts_survive`.
-- **Finished splits** are pruned in the same pass; see the split `CONTRACT.md`.
 - **Retired definitions** (`retirement_evidence::delete_retired_definitions`).
   A tombstoned `index_definitions` row is deleted once its retirement cleanup
   is acknowledged: its complete `RetireIndex` fence is applied, no fence is
   pending, its registration is gone or kept unregistered with its cleanup guard
   cleared, and `service_removed_projects` holds its exact cleanup identity. A
-  definition still named by a membership, a context default, a source policy,
-  an active split participant or an enabled source stays. Its sources, aliases,
+  definition still named by a membership, a context default, a source policy
+  or an enabled source stays. Its sources, aliases,
   description and the retained registration go with it; a registration that
   anything else still refers to keeps both (the foreign-key refusal rolls that
   one back). The removal history stays. Afterwards its retirement evidence

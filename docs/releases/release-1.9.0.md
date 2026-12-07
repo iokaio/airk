@@ -130,12 +130,17 @@ Multi-index transfer is on the integration branch. **TBD: confirm that record br
 
 The private archive of imported records moves to `airk.workbench.import-store/3` when the first multi-index record is imported. Existing item bytes, digests, expiry dates and removal markers are kept. The upgrade is one-way. An older AIRK build refuses an archive marked `/3`, and it refuses v3 bundle files with `unsupported_bundle_version`. No installed Workbench archive needs migrating for this release.
 
+### Index split removed
+
+Splitting an index into a new destination index is no longer available (decision 85). The Admin Index library split panel, the VS Code Explorer split review and split status read, the seven `catalog.split_*` Admin operations, split recovery and its Help topic are removed. The advice for groups with different lifecycles now recommends query filters or a separate index set up for the other group, instead of a split. Ordinary indexing, permanent exclusions, retirement and index sets are unchanged. [Decision 85](../Workbench-v2/decisions.md)
+
 ## Upgrade and compatibility
 
 - **From 1.8.213 or earlier.** Uninstall the old version through Windows Settings or its own uninstaller first. If Setup finds verified leftovers, it describes the reset and asks for consent in the wizard, or `/ACKNOWLEDGE-RESET=1` for silent setup. The new installation starts with an empty catalog. Index your source folders again. [1.8.218 notes](release-1.8.218.md)
 - **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../testing/integrated-suite.md#10-in-place-upgrade)
 - **Executable names.** The service is `airksvc` and the CLI is `airk` (decision 19). `airkctl` is no longer installed, and there are no compatibility aliases. Setup offers `rk` as a shortcut for `airk`. Update scripts that call `airkctl`.
 - **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Project-wide index pause and resume and cross-index record listing need `--index` in this release (decisions 32 and 34).
+- **Index split state.** An installation whose catalog recorded a split (source-policy contract 2 or higher) is refused as an old format. A catalog that never ran a split, including every 1.8.220 installation checked, upgrades in place and keeps its indexes.
 - **Index store.** The plain index store is format 2. An index built before it reports that it needs a rebuild and is not migrated. AIRK keeps no change history, so use Git to see what changed.
 - **Workbench records.** Workbench records use their own versioned formats, separate from `airk-state/1`. A store of an unknown version is refused, not converted. Records from the old Explorer store are not migrated (decisions 11 and 37). An older v1 `imports.sqlite3` archive is refused for writing and recreated empty; import again from the original bundle (decision 43).
 - **Portable installations.** An earlier flat portable install record is refused with `install_file_malformed`. Set up from the new archive (decision 75).
@@ -171,7 +176,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
 - **Case witnesses.** Version 1 supports only a direct native executable that reads the fixture on stdin and writes Manuscript DOCX on stdout, within 60 seconds, a 256 MiB executable, a 1 MiB fixture and an 8 MiB document. Other cases return `custody_unavailable` before launch.
 - **Python test counts.** Python `unittest` has no qualified runner, and a pytest console report does not establish its pass count. Review these runs as indexed logs.
-- **Under heavy load.** Split and retirement can return `registry_response_unknown_retry_with_key` or `combined_read_unavailable`. One index in a project search can occasionally report unavailable before its query starts; Coverage by index shows it.
+- **Under heavy load.** Retirement can return `registry_response_unknown_retry_with_key` or `combined_read_unavailable`. One index in a project search can occasionally report unavailable before its query starts; Coverage by index shows it.
 - **Old VS Code shim on PATH.** An old extension's `service-cli\bin` directory can stay first on PATH after upgrade. Remove it and reopen the shell.
 - **Linux process observation.** If a security policy denies the executable-link read, setup or removal can miss AIRK started through a renamed link. Stop AIRK before setup or removal.
 - **Model replacement interruption.** A process exit or quota refusal between vector setup and configuration publication can leave the previous model configuration with an empty or replacement vector generation.

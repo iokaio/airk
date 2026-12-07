@@ -35,7 +35,7 @@ response fields remain retained.
 The split form first loads the complete native source baseline, then offers a
 source-folder dropdown and relative exact-file/subtree selections, followed by
 destination, Project memberships and explicit capacity limits. Review and Apply
-remain separate. See the [split walkthrough](../index-splitting.md).
+remain separate. See the split walkthrough (removed by decision 85).
 
 ## Ownership and inherited behavior
 

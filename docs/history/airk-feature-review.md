@@ -1062,7 +1062,7 @@ cross-platform qualification are recorded separately.
 - **Two-phase writes.** Every catalog mutation is prepared, reviewed and then
   applied against a `preview_digest`. An unknown outcome is reconciled by looking
   up its receipt, never by replaying the request.
-- **[Index splitting](../index-splitting.md).** Part of one index can be moved into a
+- **Index splitting (removed by decision 85).** Part of one index can be moved into a
   new independent index. The flow:
   - a full census of the projects affected;
   - a sealed destination build;

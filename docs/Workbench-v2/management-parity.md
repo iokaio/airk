@@ -48,7 +48,7 @@ that the route is reachable. It does not establish the complete task workflow.
 | [50. Agent fact views](phase0/surface-inventory.md#L50) | Legacy guided evidence | Legacy agent-fact views | tests, related and map | Gap | Add the v2 Evidence desk entry and all map, tests and related-code parameters. |
 | [51. Runnable strategy recipes](phase0/surface-inventory.md#L51) | Legacy Strategies | Legacy Explorer Strategies | tools call with native plan | Gap | Expose bug, API and explain recipes in v2 with publication and receipt binding. |
 | [54. Scope and workspace switching](phase0/surface-inventory.md#L54) | Project picker and coverage | Management › Workspace switching | scope defaults and workbench scope selection | Partial | Check combined ready and missing roots, persistence and stable write scope on active turns. |
-| [55. Index library and index sets](phase0/surface-inventory.md#L55) | Service and Project Index Library | Management › Indexes native actions | library, index, jobs and service rpc | Partial | Exercise reviewed create, browse, split, recover and source mutation from real entry points with matching receipts. |
+| [55. Index library and index sets](phase0/surface-inventory.md#L55) | Service and Project Index Library | Management › Indexes native actions | library, index, jobs and service rpc | Partial | Exercise reviewed create, browse, recover and source mutation from real entry points with matching receipts. Index split was removed by decision 85. |
 | [56. Management overview](phase0/surface-inventory.md#L56) | Index Library and Overview | Management › Indexes | projects, progress and watch | Partial | The editor provides catalog reads and native actions. Bring watch and reindex to its management flow. |
 | [57. Jobs, logs and usage](phase0/surface-inventory.md#L57) | Service Activity, Logs and Usage | Management › Jobs and logs | jobs, service logs, service requests and usage | Partial | T1 compares usage. Job actions, events, logs and client-request paging still need dedicated cases. |
 | [58. Agents and policy](phase0/surface-inventory.md#L58) | Agents and read-only Agent settings | Management › Agents and native settings | agents list, connect, repair, hooks and settings | Partial | Browser policy writes use the privileged CLI or editor by contract. Verify actual connect, exact disconnect, stale revision and provider badges. |
@@ -91,7 +91,7 @@ that the route is reachable. It does not establish the complete task workflow.
 | [162. Evidence export complete and selected](phase0/surface-inventory.md#L162) | Legacy evidence export, v2 result and record views | Legacy evidence export; v2 management copy/save both formats | Native evidence JSON and record Markdown | Partial | Prove selected and complete exports across v2 evidence and records with exact native receipts. |
 | [163. Source-open JSON export](phase0/surface-inventory.md#L163) | Project source viewer | Workbench source opening and legacy verification export | info, read and context | Gap | Expose v2 verification observation export with scope, hash, timestamp and location. |
 | [164. Review JSON and Markdown](phase0/surface-inventory.md#L164) | Legacy Review | Legacy Explorer review | Related and covering-tests primitives | Gap | V2 review composite output and selected receipts need real entry points. |
-| [165. Catalog and split JSON and Markdown](phase0/surface-inventory.md#L165) | Index Library full inspection and JSON | Management JSON and Markdown | library or service rpc | Partial | Browser catalog JSON and Markdown retain accepted pages, their exact requests and envelopes, and the native continuation. Filtered exports disclose omitted rows. Compare live catalogs and split receipts. |
+| [165. Catalog and split JSON and Markdown](phase0/surface-inventory.md#L165) | Index Library full inspection and JSON | Management JSON and Markdown | library or service rpc | Partial | Browser catalog JSON and Markdown retain accepted pages, their exact requests and envelopes, and the native continuation. Filtered exports disclose omitted rows. Compare live catalogs. Index split (decision 85) was removed. |
 | [166. Usage report JSON, CSV and Markdown](phase0/surface-inventory.md#L166) | Usage format and export controls | Management › Jobs calls usage.document | usage report | Transport case T1 | T1 passed exact JSON, CSV, Markdown and native refusal parity through HTTP, I2 and CLI. Clipboard and save interaction remain open. |
 | [167. Saved searches import and export](phase0/surface-inventory.md#L167) | Legacy-only recipes | Legacy Explorer import/export | No v2 recipe CLI found | Gap | Implement strict schema and oversized input refusal with a new v2 round trip. |
 | [179. Public find_code](phase0/surface-inventory.md#L179) | Project Search and caller MCP | Workbench Search and MCP | find and workbench find | Partial | Verify full collision cases and missing-member coverage across selected project authority. |
@@ -192,7 +192,7 @@ binding of an already admitted turn. [Scope and owner parity](../read-interface-
 
 Use real Index Library and management entry points to open the overview,
 browse with continuation, create an index and set, inspect source status,
-add and remove a source, pause and resume, and review a split, policy change,
+add and remove a source, pause and resume, and review a policy change
 and recovery in disposable roots. Compare exact request bodies and full
 native health, catalog, progress, worker, project settings, and receipt
 documents. Compare a stale revision refusal and original receipt recovery.
@@ -276,7 +276,7 @@ and Markdown from both new UI entry points. Compare saved-file and clipboard
 content with CLI output and the exact originating request and response.
 Retain publication, locators, limits, and omitted-row disclosure. Include a
 failed continuation with the prior accepted page retained and a refusal
-containing native error details. The split and catalog receipt exports remain
+containing native error details. The catalog receipt exports remain
 with WB-MGMT-CATALOG. [Export and transport validation](../read-interface-parity.md)
 
 ### WB-MGMT-RECIPES · Saved queries and reviewed read plans

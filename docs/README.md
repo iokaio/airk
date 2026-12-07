@@ -239,7 +239,6 @@ record for current results and earlier failures.
 | [Source verification and explicit reference refresh](source-verification.md) | Dated read-only verification; separately reviewed P12 refresh/requery and its limits |
 | [Retained indexing profiles](code-indexing-options.md) | Explicit Lean/Rich migration, legacy meanings and independent replies |
 | [Per-file family reporting](profile-family-reporting.md) | Actual applied profile and bounded availability observations |
-| [Reviewed index splitting](index-splitting.md) | Independent destination, restrictive cutover and exact cleanup/recovery |
 | [Permanent source exclusions](source-policy.md) | Native enforcement, removal publications and separate reclamation |
 | [Combined Project reads](combined-reads.md) | Unique-index composition, scope and complete member results |
 | [Recommendations](recommendations.md) | Bounded metadata advice and separately reviewed defaults |

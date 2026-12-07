@@ -181,7 +181,7 @@ FileInfo handlers carry the complete report through CLI, MCP and Workbench;
 reporting adds no source scan or profile migration. Existing source verification
 is independent. Focused and final qualification checks passed; P11a has passed its local phase checks and is accepted for unpublished local development.
 
-P10's **1.8.8 working build** adds reviewed [index splitting](../index-splitting.md).
+P10's **1.8.8 working build** adds reviewed index splitting (removed by decision 85).
 Its frozen Windows qualification passed all 22 gates, including actual process,
 CLI/MCP and full workspace checks. Focused Mac ARM batches passed with Cargo
 cleanup. [Exact evidence and limits](../research/implementation-v190.md#p10--local-phase-checkpoint-5-november-2026)

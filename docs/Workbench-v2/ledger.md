@@ -1299,7 +1299,7 @@ The first seat recorded 42 passes and 17 failures among 59 combined-read cases. 
 
 The first combined run of the 108-case selection passed 103 with five combined-read failures. Protected saved-source verification also failed on the first seat's earlier revision when the new source fixture was under a linked checkout. The ancestor `.git` file is a deliberate refusal. Both revisions verified the same 71-byte source from an owned temporary parent outside the checkout. The Combined fixture now checks ancestry and supplies the service with private Git controls. The old installer-admission fixture reused the owner-only replacement runtime root and passed. [Combined fixture README](../../crates/airk-cli/tests/combined_reads/README.md)
 
-Both provider cutovers passed after fixture placement was corrected. The two shared-root retirement cases then exposed a retired expectation from before `39231d519`, when the funding parent still had a separate Current journal child. The normal plain case now proves native retirement after immediate parent settlement. The interruption case holds the exact parent against unlink, observes the typed refusal after cutover, settles the physical parent while stopped, and resumes one catalog acknowledgment after reopening. Both preserve the exact original ordinary credit and check for leaked reservations. Native retirement and replay complete after the quota parent is absent. [Store split contract](../../crates/airk-store/src/service/registry/catalog/split/CONTRACT.md)
+Both provider cutovers passed after fixture placement was corrected. The two shared-root retirement cases then exposed a retired expectation from before `39231d519`, when the funding parent still had a separate Current journal child. The normal plain case now proves native retirement after immediate parent settlement. The interruption case holds the exact parent against unlink, observes the typed refusal after cutover, settles the physical parent while stopped, and resumes one catalog acknowledgment after reopening. Both preserve the exact original ordinary credit and check for leaked reservations. Native retirement and replay complete after the quota parent is absent. Store split contract (removed by decision 85)
 
 The final native source `49246c87c` passed **108 selected Windows tests across 16 integration binaries**, including 59 combined reads, 26 service-runtime cases and 23 other regressions. Nextest filtered 285 cases. Both plain shared-root replacements and the installer-admission and Read Document follow-ups used checked external scratch. The overall final batch took 1,525.642 seconds, including 1,433.381 seconds of test execution. The focused Read Document and installer-admission follow-ups also passed. Scoped Clippy with warnings denied, repository checks and whitespace checks passed.
 
@@ -6742,32 +6742,6 @@ default. `npm test --prefix packages/vscode` ran 1,151 tests: 1,149 passed, 2
 were skipped and none failed. The Admin build resealed its assets and the
 check passed.
 
-## 7 December 2026 · Kernel campaign tests read the plain index layout
-
-The lander found two airk-kernel tests failing alone with Windows error 3 on
-`49a467534` and `117f7ed13`:
-`usage::tests::compact_measurements_compare_small_reads_from_large_catalog`
-(`current-metadata`) and
-`retention_lifecycle_v2::two_hundred_current_edits_reach_object_and_database_plateau`
-(`objects/sources`). Both sit in the Nextest default-filter exclusion, so only
-`--ignore-default-filter` runs them, and the earlier lander-shape base run did
-not select airk-kernel. The directories are not created lazily, and the
-paths (128 and 135 characters) are under MAX_PATH. The tests still expected the
-pre-1.9 object-file layout, which `3f3baa75a` (24 November, "Base pass writes
-the plain index") replaced with one `index.sqlite3`: no object files, journal
-or `current.sqlite3`. The fixtures now inspect that layout with the same
-claims. Usage sums `files.metadata` and still requires more than 8 MiB. The
-retention test requires no `objects/sources`, `objects/artifacts` or
-`current-metadata`, exactly one `files` row, one `payloads` row, one chunk
-owner and no orphan chunks after every edit, and keeps the `index.sqlite3`
-size plateau. No assertion was relaxed and no product code changed.
-Validation on Windows (`TYAI\tdotn`), branch `fix/kernel-collection-layout-tests`
-from `117f7ed13`, TEMP under the checkout's `-source-scratch` sibling: rustfmt
-and Clippy `-p airk-kernel --all-targets -D warnings` passed. Both tests alone
-passed (run `abf2849e`, 2 run, 594 skipped). The full airk-kernel suite (run `46c0ca21`) with
-`--ignore-default-filter --test-threads 3 --retries 0` ran 587, all passed,
-9 skipped (`#[ignore]`), in 517 s.
-
 ### 6 December 2026 — Admin index readiness and file counts (contract change)
 
 **User decision, 6 December 2026.** In 1.9 the Admin Indexes page shows each
@@ -7002,35 +6976,6 @@ Validation, self-reviewed: Clippy (`-D warnings`, `airkctl`, all targets,
 `test-support`) passed; Nextest selected both replay tests and both passed;
 the harness unit tests passed 16 of 16. No installed run.
 
-## 7 December 2026 · Copilot ACP "Authentication required" (prep/copilot-acp-auth)
-
-Identity: TYAI\tdotn, S-1-5-21-3678370870-3858642417-826968105-1002.
-
-In the 1.8.220 installed gate, Copilot ACP sessions returned -32000
-"Authentication required", although Copilot works interactively in munarium.
-Orca's bundled source (`app.asar`, Copilot ACP spec) starts `copilot --acp`
-with the user's full resolved environment. It removes only
-`COPILOT_ALLOW_ALL` and `COPILOT_ASSISTED_APPROVAL` and sends no ACP
-`authenticate` call for Copilot.
-
-Free probes sent only `initialize` and `session/new` to Copilot 1.0.121 in
-munarium. They passed with the full environment and failed with AIRK's
-Workbench client allowlist. Adding only `PATHEXT` made them pass, both
-through `npm-loader.js` and with Workbench's native `copilot.exe` arguments.
-Removing `PATHEXT` from the full environment brought the failure back, and so
-did removing the GitHub CLI folder from `PATH`. On this machine, Copilot has
-no stored token of its own. It uses the GitHub CLI sign-in (`gh`, keyring)
-and finds `gh.exe` only through `PATHEXT`. The fix admits `PATHEXT` for the
-Copilot adapter on Windows only, as recorded in the Workbench CONTRACT. A
-unit test covers it.
-
-The same probes found no matching failure for the other agents. Under the
-AIRK environment, Claude `auth status` reported `loggedIn` with claude.ai,
-and Codex reported `login status` "Logged in using ChatGPT". Grok and
-Antigravity each opened an ACP session.
-
-The fix still needs a Copilot security review and installed confirmation.
-
 ## 6 December 2026 · Windows CUDA gte route (decisions 76 and 83)
 
 Seat: Windows CUDA, branch `prep/gpu-windows-cuda` from `f323410b3`, worktree `wb-gpu-win`. Identity was verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002, session 1, before any write. Every output parent was checked with `scripts/dev/assert-human-execution.ps1`. Targets: `target/cargo`, `target/cargo-cuda`, `target/gpu-cuda`. CARGO_BUILD_JOBS was 16 and incremental mode was 1.
@@ -7174,39 +7119,6 @@ Installed service (`install.sh --silent --no-login-startup --no-cli-alias` into 
 
 **Unqualified:** GPUs other than compute 8.6 (PTX JIT path), native non-WSL Linux, distributions other than Ubuntu 24.04, the `workbench.scoring.gpu` off path at service level (no CLI switch), and the paid or agent journeys.
 
-## 7 December 2026 · Local installer staging fixture records the compiled-installer audit
-
-The lander found three `scripts.tests.test_runtime_staging` cases failing with
-WinError 2 on `5f92d9969`:
-`test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation` and
-both signed variants of
-`test_existing_tested_pair_uses_canonical_validator_and_no_cargo_or_npm`.
-`ac6fb2524` (5 December, "Verify build health in standalone service installs")
-made the local driver pass `expected=` to `verify_compiled_model`. The retained
-1.8.35 fixture had returned early because it needs no model payload. Now the
-health files give it masks, so it resolves the fixture's `ISCC.exe` with
-`strict=True` to find `innounp.exe` and extract a fixture installer that is not
-an Inno archive. The fixture already replaced compilation and compiler identity.
-It now replaces this audit the same way and records what the driver asks it to
-prove: the receipt's installer path and SHA-256, the `--iscc` path, version
-1.8.35, and an expected map equal to the receipt's file digests plus
-`payload-inventory.json` that includes the service, CLI and inventory health
-files. The real validator stays covered by `test_standalone_windows`, and the
-product is unchanged. `ac6fb2524` validated with a chosen module list that left
-out `test_runtime_staging`, and the full suite never ran it. Decision 50 now
-names the packaging modules every packaging-touching batch runs.
-Validation on Windows (`TYAI	dotn`), branch `fix/runtime-staging-iscc-fixture`
-from `5f92d9969`: `scripts.tests.test_runtime_staging` passed (7 tests). The
-packaging suite named in decision 50 ran 241 tests in 115 s, with 14 skipped. The
-one error was the import of `test_windows_cuda_package`, which exists only on
-the CUDA candidate, and no test failed. A separate
-`unittest discover -s scripts/tests` run (1813 tests) showed 17 base failures
-outside packaging. Eleven results in `test_onnx_storage_paths`,
-`test_qwen_asset_acquisition_paths` and `test_qwen_export_paths` load deleted
-Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
-module name clash under discovery. `test_installer_cli_alias` needs
-`AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.
-
 ## 6 December 2026 · Core ML gte scoring on the Mac Neo
 
 Seat: macOS Metal, branch `prep/gpu-macos-metal` from `tylerje/wb-integ` at `f323410b3`. Windows identity `TYAI\tdotn`, SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. On the Neo, the SSH UID and the console UID were both 501 (`tylerjensen`). No paid model calls. No push.
@@ -7229,6 +7141,73 @@ Cleanup: the Cargo target (3.3 GB) was removed after the batch, raising free spa
 
 Unqualified: installed and signed macOS acceptance, Intel Macs, macOS 15 hardware other than the Neo, memory pressure on the 8 GB host during indexing, and the portable archive.
 
+## 6 December 2026 · Decision 85 index split removal
+
+Windows work ran as `TYAI	dotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, on branch
+`prep/remove-index-split` from `e2900939b` in the `wb-remove-split`
+worktree with its own `target/` and incremental compilation on. The
+coordinator approved the [removal inventory](index-split-removal.md) with
+D1, D2 and D3 as recommended. No paid calls ran and nothing was pushed.
+
+**D1 condition.** A read-only check found `policy_contract` 0 and no
+`index_split_*` table in the installed 1.8.220 catalog, and none in the
+munarium or airk-smoke index files. Only the accepted split transaction wrote
+contracts 2 to 4, so they are now refused as an old format.
+
+**Commits.** `4dba7c5cd` inventory; `98314b4f6` native owners; `6f09665e4`
+operation funding (D2); `63e57d652` Admin and VS Code surfaces; `128457872`
+paused-work SQL, the restored `workbench.client_inventory` generator row and two
+test expectations; `4c12e24d3` upgrade, advice and Explorer test alignment;
+then this record with the docs and Help. `98314b4f6` and `6f09665e4` build
+only together because the funding module was typed on the removed split types.
+
+**Checks, each on the final tree.**
+- `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`
+  passed. It warns that `ring` in `airk-inference` and `airk-process` in
+  `airk-store` are unused; both predate this branch.
+- Full Nextest, `cargo nextest run --profile ci --workspace --all-features --locked --timings --build-jobs 16`,
+  ran 6,047 tests in 1,466 s: 6,043 passed, 4 failed, 101 skipped. Timing
+  report `cargo-timing-20261207T045429911Z-719555f3e0ee951c.html`. Inputs:
+  the verified static ORT 1.30.0 at
+  `D:\code\Github\airk\artifacts\advanced-split\ort130-x64-owned-r7`
+  (`--verify` passed), the MiniLM FP16 profile provisioned into
+  `target/local-vector-model`, the companion `airk.exe` (SHA-256
+  `24177f4f17769d1cd18d7d2768e002ccd57f95ae95cb36b25e4570e7be465c94`) built
+  with `airkctl/test-i4-fixture`, the private `wb-remove-split-source-scratch`
+  temporary parent, and the gte payload from the `wb-gte-scorer` release layout.
+  The four failures are not split work.
+  `rows_without_a_control_method_follow_the_reviewed_mapping` fails on
+  `workbench.client_inventory`, whose row and test are unchanged from base.
+  `workbench_settings_owner_pipe_preserves_admin_boundary` expects agent
+  settings digest `3b0e843fe869ee12` and got `b97e52421895190f`; no agent
+  settings code changed. `console_refuses_stale_passages_after_live_publication_and_catalog_changes`
+  passed when rerun with the console client.
+  `console_and_cli_share_clipped_citation_ranges` needs a Python with pywin32,
+  which this machine's test setup lacks; it was not run.
+- Earlier full runs on this branch are superseded. They passed `-j 16`, which
+  Nextest reads as 16 test threads, and ran without the fixture environment.
+  They found the paused-work SQL defect and the four test expectations fixed in
+  `128457872` and `4c12e24d3`.
+- VS Code: 1,123 tests, 1,119 passed, 2 skipped, 2 failed. Both failures,
+  the Help link check and the README section order, fail the same way at base
+  `e2900939b` in a separate worktree.
+- Admin: 287 tests, 285 passed, 2 skipped. Shared UI, serialized: 254 tests,
+  253 passed, 1 skipped.
+- Help: native content regenerated with `AIRK_WRITE_HELP_CONTENT=1`, the
+  manifest with `build-explorer.cjs --write-help-manifest`;
+  `check-workbench-help.py --check` checked 362 mappings with 4 pending and 0 errors.
+- Drift: the I3 schema (`AIRK_WRITE_CONTRACT_SCHEMA=1`) and
+  `contract_types.py i3 --check`; `admission_cases.py --check`;
+  `derive_terminal_registry_schema.py --check`; Admin assets rebuilt and
+  `build-admin-assets.py --skip-install` up to date.
+- `scripts/check-repo.ps1` passed and `git diff --check` is clean.
+
+Node was 24.21.0, not the pinned 24.15.0. A mistyped `npx tsc` fetched the
+unrelated npm package `tsc@2.0.4` into the user's npm cache once; it ran no
+project command. C: had 953,039,966,208 bytes free and D: 1,953,695,744,000
+after the runs. The fixture scratch and the companion copies are removed with
+this record. The provisioned model and Cargo target remain in the worktree.
 ## 7 December 2026 · Core ML branch rebased onto the combined CUDA stack
 
 Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 (effective user, default owner and Explorer owner). `prep/gpu-macos-metal` (22 commits, `9df296a62..2273d15d4`) was replayed onto `679b7907e` (`tylerje/wb-integ` with decision 76 landed) as `prep/gpu-macos-metal-r2`. `2273d15d4` stays reachable on the old branch.
@@ -7286,6 +7265,94 @@ Copilot's review of the rebase found one blocker. `CoreMlBuckets::run` compiled 
 - Mac Neo probe, with this head's `airksvc` and the bundle's model files: admission took 8.4 s. The request on the 256 bucket scored on CPU in 113.7 ms and named bucket 256. The background open took 2.5 s. The same pair then scored on Metal in 96.8 ms with no pending bucket. The logits were INT8 CPU 0.653 and Core ML 0.297; INT8 differs from FP32 by up to 1.41 on the panel. The CPU gate passed and the E5RT cache was absent afterwards. The target lane was removed (5.6 GB), leaving 117.9 GB free.
 
 Not run: the Owner background open inside a running service on the Neo, which only the injected runtime test covers.
+
+## 7 December 2026 · Kernel campaign tests read the plain index layout
+
+The lander found two airk-kernel tests failing alone with Windows error 3 on
+`49a467534` and `117f7ed13`:
+`usage::tests::compact_measurements_compare_small_reads_from_large_catalog`
+(`current-metadata`) and
+`retention_lifecycle_v2::two_hundred_current_edits_reach_object_and_database_plateau`
+(`objects/sources`). Both sit in the Nextest default-filter exclusion, so only
+`--ignore-default-filter` runs them, and the earlier lander-shape base run did
+not select airk-kernel. The directories are not created lazily, and the
+paths (128 and 135 characters) are under MAX_PATH. The tests still expected the
+pre-1.9 object-file layout, which `3f3baa75a` (24 November, "Base pass writes
+the plain index") replaced with one `index.sqlite3`: no object files, journal
+or `current.sqlite3`. The fixtures now inspect that layout with the same
+claims. Usage sums `files.metadata` and still requires more than 8 MiB. The
+retention test requires no `objects/sources`, `objects/artifacts` or
+`current-metadata`, exactly one `files` row, one `payloads` row, one chunk
+owner and no orphan chunks after every edit, and keeps the `index.sqlite3`
+size plateau. No assertion was relaxed and no product code changed.
+Validation on Windows (`TYAI\tdotn`), branch `fix/kernel-collection-layout-tests`
+from `117f7ed13`, TEMP under the checkout's `-source-scratch` sibling: rustfmt
+and Clippy `-p airk-kernel --all-targets -D warnings` passed. Both tests alone
+passed (run `abf2849e`, 2 run, 594 skipped). The full airk-kernel suite (run `46c0ca21`) with
+`--ignore-default-filter --test-threads 3 --retries 0` ran 587, all passed,
+9 skipped (`#[ignore]`), in 517 s.
+
+## 7 December 2026 · Copilot ACP "Authentication required" (prep/copilot-acp-auth)
+
+Identity: TYAI\tdotn, S-1-5-21-3678370870-3858642417-826968105-1002.
+
+In the 1.8.220 installed gate, Copilot ACP sessions returned -32000
+"Authentication required", although Copilot works interactively in munarium.
+Orca's bundled source (`app.asar`, Copilot ACP spec) starts `copilot --acp`
+with the user's full resolved environment. It removes only
+`COPILOT_ALLOW_ALL` and `COPILOT_ASSISTED_APPROVAL` and sends no ACP
+`authenticate` call for Copilot.
+
+Free probes sent only `initialize` and `session/new` to Copilot 1.0.121 in
+munarium. They passed with the full environment and failed with AIRK's
+Workbench client allowlist. Adding only `PATHEXT` made them pass, both
+through `npm-loader.js` and with Workbench's native `copilot.exe` arguments.
+Removing `PATHEXT` from the full environment brought the failure back, and so
+did removing the GitHub CLI folder from `PATH`. On this machine, Copilot has
+no stored token of its own. It uses the GitHub CLI sign-in (`gh`, keyring)
+and finds `gh.exe` only through `PATHEXT`. The fix admits `PATHEXT` for the
+Copilot adapter on Windows only, as recorded in the Workbench CONTRACT. A
+unit test covers it.
+
+The same probes found no matching failure for the other agents. Under the
+AIRK environment, Claude `auth status` reported `loggedIn` with claude.ai,
+and Codex reported `login status` "Logged in using ChatGPT". Grok and
+Antigravity each opened an ACP session.
+
+The fix still needs a Copilot security review and installed confirmation.
+
+## 7 December 2026 · Local installer staging fixture records the compiled-installer audit
+
+The lander found three `scripts.tests.test_runtime_staging` cases failing with
+WinError 2 on `5f92d9969`:
+`test_actual_local_driver_qualifies_staged_pair_with_one_cargo_invocation` and
+both signed variants of
+`test_existing_tested_pair_uses_canonical_validator_and_no_cargo_or_npm`.
+`ac6fb2524` (5 December, "Verify build health in standalone service installs")
+made the local driver pass `expected=` to `verify_compiled_model`. The retained
+1.8.35 fixture had returned early because it needs no model payload. Now the
+health files give it masks, so it resolves the fixture's `ISCC.exe` with
+`strict=True` to find `innounp.exe` and extract a fixture installer that is not
+an Inno archive. The fixture already replaced compilation and compiler identity.
+It now replaces this audit the same way and records what the driver asks it to
+prove: the receipt's installer path and SHA-256, the `--iscc` path, version
+1.8.35, and an expected map equal to the receipt's file digests plus
+`payload-inventory.json` that includes the service, CLI and inventory health
+files. The real validator stays covered by `test_standalone_windows`, and the
+product is unchanged. `ac6fb2524` validated with a chosen module list that left
+out `test_runtime_staging`, and the full suite never ran it. Decision 50 now
+names the packaging modules every packaging-touching batch runs.
+Validation on Windows (`TYAI	dotn`), branch `fix/runtime-staging-iscc-fixture`
+from `5f92d9969`: `scripts.tests.test_runtime_staging` passed (7 tests). The
+packaging suite named in decision 50 ran 241 tests in 115 s, with 14 skipped. The
+one error was the import of `test_windows_cuda_package`, which exists only on
+the CUDA candidate, and no test failed. A separate
+`unittest discover -s scripts/tests` run (1813 tests) showed 17 base failures
+outside packaging. Eleven results in `test_onnx_storage_paths`,
+`test_qwen_asset_acquisition_paths` and `test_qwen_export_paths` load deleted
+Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
+module name clash under discovery. `test_installer_cli_alias` needs
+`AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.
 
 ## 7 December 2026 · macOS gte catalog admitted as a container input
 

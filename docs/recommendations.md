@@ -18,16 +18,16 @@ choices. Review it before running. It does not change the active grant or agent 
 To organize a reusable selection, open **Indexing → Index sets → Open index set**
 and review its memberships and defaults. Apply the desired search selection from
 **Search scope**. Set defaults do not silently replace a window's explicit
-selection. Reuse opens the existing set's membership review. Split advice can open the selected index's controls when its
-native split capability is available; [splitting](index-splitting.md) still requires
-a separate complete native review and explicit apply. [Permanent exclusions](source-policy.md)
+selection. Reuse opens the existing set's membership review. Advice for groups with
+different lifecycles recommends query filters or a separate index set up for the
+other group; advice does not set one up. [Permanent exclusions](source-policy.md)
 likewise require their own reviewed operation; advice cannot apply them. Query
 omission differs from membership removal, index deletion and permanent denial.
 
 The current catalog has no dated, prefix-qualified coverage, overlap or cost
 receipt. These observations remain **unknown**, including source lag and semantic
 availability. Whole-index counters cannot establish a selected prefix's coverage.
-Advice claims no completeness, measured savings, physical overlap or safe split.
+Advice claims no completeness, measured savings or physical overlap.
 A selected situation is a user statement, not a detected fact. Request existing
 observations separately; Recommendations adds no polling or worker probes.
 

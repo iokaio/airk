@@ -75,7 +75,7 @@ A search scope can be chosen among existing indexes (`search.select_scope`);
 the grant lives only in the browser session.
 
 **Index library** (U6, U97, U98). The index library lists indexes, index
-sets, with their sources, memberships, policy and split state.
+sets, with their sources, memberships and policy state.
 
 - **Set up an index:** fill in the name, folder, data location, collection,
   extra folders and watching. **Browse…** beside each path opens a folder
@@ -96,13 +96,13 @@ sets, with their sources, memberships, policy and split state.
   queued jobs; refreshed about every 2 seconds while work runs, with the
   complete result kept.
 - **Index sets:** create, rename, add or remove member indexes, delete.
-- **Index changes:** rename, source changes, policy resume, split and retire.
+- **Index changes:** rename, source changes, policy resume and retire.
 
 Every change is drafted or previewed by the service and shown in full before
 it is applied. The request identity stays in the service session, so the
 page holds only a review token.
 
-Removing or retiring something asks you to type the target's name (the original index's name for a split). A wrong
+Removing or retiring something asks you to type the target's name. A wrong
 name is refused and nothing is sent.
 
 The page can be opened on a route: `airk open --page index-library

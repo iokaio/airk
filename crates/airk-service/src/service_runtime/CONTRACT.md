@@ -83,11 +83,6 @@ binding refuses either role. The client scopes child environment changes
 to the launch. These checks compile only for Windows debug builds with
 `test-i4-fixture`.
 
-The Windows debug build with both `test-i4-fixture` and `test-support`
-can observe one native split funding acknowledgment turn over a same-user pipe.
-The observer requires the already admitted I4 control root. Its readiness
-frame precedes unlink, and its completion frame follows the native turn.
-
 [Fixture usage](../../../airk-cli/tests/common/README.md)
 
 ## Accepted stop and restart

@@ -340,7 +340,7 @@
         "index-folder"
       ],
       "source": "packages/vscode/src/explorerHelp/indexing-library.md",
-      "body": "# Indexes — Index library\n\nThe index library lists the indexes stored on this computer, read from the AIRK Service with the same complete data AIRK Admin and airk index list|show return. Use this library to create, update, split and retire indexes.\n\nThe library loads automatically, again when the window regains focus and after Check again. Refresh indexes reads it again; Load more indexes continues a long library from the service's own cursor. A failed read shows the service's error code and is never shown as an empty library.\n\nShow index details reads the index's detail, sources, the index sets that use it and its path-exclusion and cleanup status. Split status reads a split by its operation ID. Every section keeps the complete native response with Copy JSON.\n\nManage on a row opens that index in this library. When AIRK has no index yet, Create an index for this folder opens the index library prefilled with that window folder."
+      "body": "# Indexes — Index library\n\nThe index library lists the indexes stored on this computer, read from the AIRK Service with the same complete data AIRK Admin and airk index list|show return. Use this library to create, update and retire indexes.\n\nThe library loads automatically, again when the window regains focus and after Check again. Refresh indexes reads it again; Load more indexes continues a long library from the service's own cursor. A failed read shows the service's error code and is never shown as an empty library.\n\nShow index details reads the index's detail, sources, the index sets that use it and its path-exclusion and cleanup status. Every section keeps the complete native response with Copy JSON.\n\nManage on a row opens that index in this library. When AIRK has no index yet, Create an index for this folder opens the index library prefilled with that window folder."
     },
     {
       "id": "indexing.projects",
@@ -359,22 +359,6 @@
       ],
       "source": "packages/vscode/src/explorerHelp/indexing-projects.md",
       "body": "# Indexes — Index sets\n\nIndex sets are reusable selections of indexes. Use Manage index sets to create, rename, change or delete an index set.\n\nShow index set details reads the set and the indexes it contains, with the complete native responses and Copy JSON. Manage on a row opens that index set in the Index library. Load more index sets continues a long list."
-    },
-    {
-      "id": "indexing.split",
-      "title": "Indexing - Split review and recovery",
-      "area": "explorer",
-      "applicability": "implemented",
-      "aliases": [
-        "split",
-        "partition",
-        "recovery"
-      ],
-      "relatedAirkHelp": [
-        "index-folder"
-      ],
-      "source": "packages/vscode/src/explorerHelp/indexing-split.md",
-      "body": "# Indexing - Split review and recovery\n\nSplitting an index into an independent destination is reviewed, applied, recovered and canceled in Explorer’s Index library. In the Explorer, an index's details offer Split status, which reads a split by its operation ID and shows the complete native status. Recommendations that suggest a split link to that index in Explorer’s Index library."
     },
     {
       "id": "indexing.window",
@@ -2491,7 +2475,7 @@
         "admin-pages"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What pages does Admin have?\n\n- Overview: index state and live indexing progress.\n- Index library: set up, rename, split and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON)."
+      "body": "# What pages does Admin have?\n\n- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON)."
     },
     {
       "id": "engine.cli-overview",
@@ -18172,7 +18156,7 @@
       },
       {
         "id": "admin-pages",
-        "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename, split and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
+        "text": "- Overview: index state and live indexing progress.\n- Index library: set up, rename and retire indexes and index sets.\n- Activity: recent events, jobs with retry and cancel, saved requests, pause and resume.\n- Agents: your endpoint, connection steps and manual entries for Claude Code, Codex and VS Code.\n- Agent settings: the agent assistance settings (see settings-admin).\n- Storage: locations and sizes, with guarded cache and log cleanup.\n- Recovery: repair previews and plans. Service: lifecycle and sign-in startup. Logs.\n- Usage: calls and failures per client and operation.\n- Search and Help.\n\nEvery page keeps the complete native result under Complete result (JSON).",
         "title": "What pages does Admin have?"
       },
       {

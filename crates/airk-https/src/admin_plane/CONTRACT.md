@@ -178,7 +178,7 @@ Admin (46 reads, 40 mutations, 4 destructive calls); counted from
 assistance settings (`airk-core/src/agent_assist/CONTRACT.md` A14). The
 earlier figures (85, 79, 49, 26) had not followed later rows. Every admitted method
 names a native ControlMethod or one of the approved mappings below.
-Destructive rows remain catalog.apply, catalog.split_apply,
+Destructive rows remain catalog.apply,
 recovery.plan_execute and storage.purge with their owning confirmation rules.
 The five deliberately non-Admin rows remain indexes.watch_state,
 indexes.resolve, explorer.handoff, evidence.native_read_scoped and
@@ -295,7 +295,7 @@ runtime contract.
     Session custody stores the immutable native method/original key and claims
     it once under the session mutex. Concurrent/repeated submits never dispatch
     again. `{recover: handle}` observes cached native evidence or calls only
-    the exact policy-resume, split-recovery or retry receipt read. Missing,
+    the exact policy-resume or retry receipt read. Missing,
     expired, mismatched or still-unknown receipts remain nonretryable unknown
     outcomes with all native evidence preserved. Lifecycle, plan creation and
     journal preparation have no canonical receipt here and remain honestly
@@ -319,8 +319,7 @@ runtime contract.
     a rule path is 400 `admin_malformed_request` before anything is sent.
   - **`generate`** rows: keyed mutations and the draft/preview reads. The
     handler reads `RequestEpoch` and draws a fresh nonce from the OS random
-    source. Split recovery uses the verified local account caller required by
-    the native split ledger and its receipt. Other rows draw a fresh caller.
+    source and a fresh caller.
     Before dispatch, it reserves one `secrets::Review` slot
     (at most 32 including pending/recovery custody), evicting only the oldest
     ordinary preview token when necessary. A live reservation or receipt-only
@@ -330,7 +329,7 @@ runtime contract.
     an ordinary no-effect refusal releases it. The handler removes the exact
     key, and the caller beside it, before serializing any result or failure.
     R18 additionally enumerates native identities through their typed record
-    owners (catalog/fence/source/setup/split/lifecycle), including historical
+    owners (catalog/fence/source/setup/lifecycle), including historical
     and other-operation keys. Exact known identities and their `request_key`
     aliases leave opaque result data; unrelated public/unknown data remains
     complete. Only a caller beside the current expected key can become review
@@ -346,8 +345,8 @@ runtime contract.
     native key idempotency answers it. An R04 receipt-only token is different:
     it restores its identity only into the approved matching receipt read,
     never another receipt or a mutation. Pending tokens are not restorable.
-  - **R04 unknown custody** (contracts §4.4.1): the approved policy-resume and
-    split-recovery generated mutations retain their reserved original identity
+  - **R04 unknown custody** (contracts §4.4.1): the approved policy-resume
+    generated mutation retains their reserved original identity
     on a native unknown result or double-lost native reply. The failure is
     503/unavailable/nonretryable with an optional `review` receipt-only handle;
     no successful progress is claimed. A lost reply invents no native body.
@@ -367,7 +366,7 @@ runtime contract.
     before effects. Reclaiming settled recovery slots earlier is a follow-up;
     this correction neither increases capacity nor silently discards custody.
   - **Keyed mutation methods** (`Enqueue`, `ConfigureProject`, `Retry`,
-    `PlanCreate`, `CatalogPolicyResume`, `Lifecycle`, `CatalogSplitRecover`). `Enqueue` and
+    `PlanCreate`, `CatalogPolicyResume`, `Lifecycle`). `Enqueue` and
   `ConfigureProject` are journaled as `airk` journals them: M5
   `ClientRequestPrepare`, M7 `ClientRequestSubmit` by nonce, M8
   `ClientRequestForget` once a job is the answer (a refusal keeps the
@@ -433,8 +432,8 @@ runtime contract.
   An external start (`airk service start` or login start-up) supplies the
   replacement service. The original outcome and preparation remain bound
   to the original incarnation. The native result keeps its complete record.
-- **Destructive rows** (`confirm`; U98): `catalog.apply`,
-  `catalog.split_apply` and `recovery.plan_execute` are served after the typed
+- **Destructive rows** (`confirm`; U98): `catalog.apply` and
+  `recovery.plan_execute` are served after the typed
   confirmation; `storage.purge` (U100) after typing the location's path as
   the inventory lists it.
   - The handler reads the target's current display name through `Dispatch`
@@ -448,7 +447,6 @@ runtime contract.
         the index name;
       - `delete_context`: the id;
       - every other catalog operation needs no text.
-    - `catalog.split_apply`: the original index's name.
     - `recovery.plan_execute`: the first 12 hex characters of the plan id.
   - The request is then sent once, and the native digest decides whether the
     reviewed draft is current.

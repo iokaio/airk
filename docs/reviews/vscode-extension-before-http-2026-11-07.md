@@ -40,7 +40,7 @@ explicit retry. Recommendations under **Help me choose indexes**, recovery and
 complete catalog copies/exports remain secondary disclosures. Native APIs keep
 `Project` and grant terminology for compatibility; the local-user selection flow
 handles those details internally. MCP evidence tools remain read-only.
-See the [split walkthrough](../index-splitting.md), [deletion details](../service-project-retirement.md)
+See the split walkthrough (removed by decision 85), [deletion details](../service-project-retirement.md)
 and [setup guide](../service-project-setup.md).
 
 **1.8.8 P12 accepted local development:** Workbench can review refresh of eligible

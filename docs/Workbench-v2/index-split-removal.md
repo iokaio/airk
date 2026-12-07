@@ -2,8 +2,12 @@
 
 Inventory for removing the **index split** feature (one index's sources moved into
 a new destination index). Branch `prep/remove-index-split`, base `e2900939b`
-(`tylerje/wb-integ`). Status: **inventory, awaiting coordinator approval**; nothing
-deleted yet.
+(`tylerje/wb-integ`). Status: **approved and removed.** The coordinator approved
+the inventory with D1, D2 and D3 as recommended. Commits: inventory `4dba7c5cd`,
+native owners `98314b4f6`, D2 operation funding `6f09665e4`, Admin and VS Code
+surfaces `63e57d652`, fixes `128457872` and `4c12e24d3`, then this record with the docs and Help. The funding
+module was typed on the removed split job and request types, so `98314b4f6`
+and `6f09665e4` build only together; the separate commits keep D2 reviewable.
 
 "Split" also names the airk/airksvc process split (plan `docs/split/`, fixture
 directory `fixtures/split/`, `split step …`/`split G…` comments, `SplitExtension`
@@ -92,4 +96,47 @@ caller (CLAUDE.md "Delete code only with evidence").
 
 ## 6. Size
 
-About 20,000 Rust lines and 1,500 TypeScript lines are deleted, across 11 crates and 3 packages. Commits are planned per layer (surfaces/TS, I3+wire+service, kernel/control/supervisor, store, D1, D2, docs), each Clippy-clean.
+The estimate was about 20,000 Rust lines and 1,500 TypeScript lines across 11 crates and 3 packages. The actual commits and their counts are in section 7.
+
+## 7. Outcome (6 December 2026)
+
+**D1 condition.** A read-only SQLite check of the installed 1.8.220 catalog
+(`%LOCALAPPDATA%\AIRK Service\state\service\service-1.4.sqlite3`, user version
+13) found `policy_contract` 0 and no `index_split_*` table; its schema-11 backup
+had none either. The munarium and airk-smoke `index.sqlite3` files have no split
+table. Genesis writes contract 0, permanent exclusions write 1, and only the
+accepted split transaction wrote 2, 3 or 4. D1 therefore proceeded:
+`SUPPORTED_POLICY_CONTRACT` is 1, the policy-2/3 layouts and SQL are gone, and a
+catalog recording a higher contract is refused as an old format.
+
+**Fixtures.** Deleted: the six policy-2/3 retained captures in
+`fixtures/schema/airk-state-1` and the five policy-2/3 terminal layouts. The
+U105 description layer keeps its independent fixture: the retained
+`fixtures/split/agents/registry-policy3-descriptions` capture now derives
+`service-1.4.terminal-policy1-descriptions` without the split tables
+(`scripts/dev/derive_terminal_registry_schema.py`).
+
+**Kept and moved (shared owners).** `Collection::select_for_diagnostics` lived
+in the split module but serves ordinary diagnostic reads; it moved to
+`collection.rs` without its split branches. The quiescence helper
+`pause_quiescent_original` moved to `combined_reads/retention.rs`. The two
+anchored-replace tests moved to the setup-storage test modules because
+retention migration still uses `replace_file_to`.
+
+**Removed because nothing called them after the split owners left**
+(warnings-denied Clippy reported them dead): `FileStore::duplicate_split_pin`,
+`CleanBreakNamespaceOwner::namespace`, `Quota::verify_current_allowance`,
+`extraction_policy_bytes_at`, `SetupDirectory::replace_file` (both platforms),
+`Kernel::current_file_info`, `CurrentGrant::require_release_authority` (empty
+after funding), the catalog `MutationContext`, the
+`terminal_operation_receipt` test re-export, Admin `parseCount`,
+`parseJsonArray` and `short`, VS Code `MAX_ACCEPTED_INTENT_SLOTS` and the
+library `operation` field, the `inherited_from` deny field (set only by split)
+and the `notify` dev-dependency of `airk-cli`.
+
+**Size.** `98314b4f6`: 161 files, 572 insertions, 36,597 deletions (including
+the deleted fixtures). `6f09665e4`: 9 files, 4,432 deletions. `63e57d652`:
+37 files, 124 insertions, 1,372 deletions plus the rebuilt Admin bundle.
+
+**Tests.** Each removed test, its reason and its removing commit are in
+[native test removals](native-test-removals.md#decision-85--index-split-removed-6-december-2026).
