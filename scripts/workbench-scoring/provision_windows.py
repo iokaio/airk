@@ -20,6 +20,8 @@ CUDA_ARCHITECTURES = "86-real;86-virtual"
 SOURCE_PATCHES = (
     ROOT / "scripts/cuda-static-runtime/build/ort-windows-loader-proposal-r2.patch",
     ROOT / "scripts/cuda-static-runtime/build/r8/final-placement.patch",
+    # R12 correction: the placement export checks initialization through a public API.
+    ROOT / "scripts/cuda-static-runtime/build/r12/initialized-public-api.patch",
 )
 
 
@@ -70,7 +72,7 @@ def prepare_source(owner, base_source, output):
     for patch in SOURCE_PATCHES:
         # Stop repository discovery so git apply treats the copy as a plain tree.
         env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(output)}
-        subprocess.run(["git", "apply", "-p1", str(patch)], cwd=source, env=env, check=True)
+        subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-p1", str(patch)], cwd=source, env=env, check=True)
         applied.append({"patch": patch.relative_to(ROOT).as_posix(), "sha256": owner.digest(patch)})
     patched = {name: owner.digest(source / name) for name in (
                 "onnxruntime/core/platform/windows/env.cc",
@@ -80,6 +82,34 @@ def prepare_source(owner, base_source, output):
     if any(digest == owner.digest(base_source / name) for name, digest in patched.items()):
         raise ValueError("A Decision 76 patch did not change its target file.")
     return {"base_source": str(base_source), "patches": applied, "patched_files": patched}
+
+
+def verify_source(owner, base_source, output):
+    """Record the patched copy after confirming every Decision 76 patch is applied."""
+    import shutil
+    import subprocess
+    import tempfile
+    source = output / "source"
+    names = ("onnxruntime/core/platform/windows/env.cc",
+             "onnxruntime/core/providers/cuda/cudnn_loader.cc",
+             "onnxruntime/core/providers/cuda/cufft_loader.cc",
+             "onnxruntime/core/session/onnxruntime_c_api.cc")
+    patched = {name: owner.digest(source / name) for name in names}
+    # Unwind every patch, newest first, on a scratch copy; the result must be the base.
+    with tempfile.TemporaryDirectory(dir=output / "tmp") as scratch:
+        scratch = Path(scratch)
+        for name in names:
+            (scratch / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name, scratch / name)
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(scratch.parent)}
+        for patch in reversed(SOURCE_PATCHES):
+            subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "-p1", "-R", str(patch)], cwd=scratch, env=env, check=True)
+        if any(owner.digest(scratch / name) != owner.digest(base_source / name) for name in names):
+            raise ValueError("Patched source differs from the base plus the Decision 76 patches.")
+    return {"base_source": str(base_source),
+            "patches": [{"patch": p.relative_to(ROOT).as_posix(), "sha256": owner.digest(p)}
+                        for p in SOURCE_PATCHES],
+            "patched_files": patched}
 
 
 def verify_pins(owner, input_root, pins):
@@ -92,7 +122,7 @@ def verify_pins(owner, input_root, pins):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backend", choices=("cuda", "webgpu", "dual"))
-    parser.add_argument("stage", choices=("prepare-source", "configure", "sample", "sample-cuda-kernel",
+    parser.add_argument("stage", choices=("prepare-source", "verify-source", "configure", "sample", "sample-cuda-kernel",
                                           "sample-cuda-attention", "build"))
     parser.add_argument("--base-env", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -124,8 +154,9 @@ def main():
     output = owner.plain(args.output)
     if not output.is_dir():
         raise ValueError("Create and audit the output directory with the Windows guard first.")
-    if args.stage == "prepare-source":
-        receipt = prepare_source(owner, base_source, output)
+    if args.stage in ("prepare-source", "verify-source"):
+        receipt = (prepare_source if args.stage == "prepare-source" else verify_source)(
+            owner, base_source, output)
         receipt["producer_sha256"] = owner.digest(Path(__file__))
         owner.write_json(output / "source-patches.json", receipt)
         print(json.dumps(receipt))
