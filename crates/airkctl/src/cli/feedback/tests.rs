@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::feedback::{
-    OwnerSubmission, confirm_owner, gh, owner_result, submit_in, submit_lock, submit_with_budget,
-};
+use crate::feedback::{confirm_owner, gh, submit_in, submit_lock, submit_with_budget};
+#[cfg(windows)]
+use crate::feedback::{OwnerSubmission, owner_result};
 use std::time::Duration;
 use std::{
     fs,
