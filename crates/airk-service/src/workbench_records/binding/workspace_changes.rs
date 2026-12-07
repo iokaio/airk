@@ -32,7 +32,17 @@ pub struct WriteRoot {
 /// Holds whatever resource charge admitted the background hasher until it ends.
 pub type HasherAdmission = Box<dyn Send + 'static>;
 
+/// Admission for the background hasher under the service resource preset.
+pub type HasherAdmitted = Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub(super) enum Slot {
+    /// The baseline walk is running. Closing now records a missing
+    /// settlement, and the finished walk installs nothing.
+    Baselining {
+        root: SourceRootId,
+        write_folder: String,
+        started_ms: u64,
+    },
     Active {
         root: SourceRootId,
         write_folder: String,
@@ -47,6 +57,15 @@ pub(super) enum Slot {
         started_ms: u64,
     },
     Settled,
+}
+
+/// Reserved before the baseline walk; consumed when the walk finishes.
+pub(super) struct BaselineBegun {
+    root: SourceRootId,
+    folder: WitnessFolder,
+    write_folder: String,
+    started: SystemTime,
+    started_ms: u64,
 }
 
 /// Stops the background hasher when its slot is settled or discarded.
@@ -135,7 +154,9 @@ impl Registry {
     /// index's permanent source policy, or None when it could not be read;
     /// the trail then records that no baseline was taken, because the
     /// witness never observes without the indexer's exclusions. The hasher
-    /// starts only with an `admission` from the service resource owner.
+    /// starts only with an `admission` from the service resource owner, and
+    /// it hashes only while `admitted` says the preset allows background work.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn workspace_baseline(
         &self,
         handle: TurnHandle,
@@ -143,8 +164,34 @@ impl Registry {
         policy: Option<Option<airk_core::source_policy::SourcePolicy>>,
         data_dir: Option<PathBuf>,
         admission: Option<HasherAdmission>,
+        admitted: HasherAdmitted,
         limits: WitnessLimits,
     ) -> Result<bool> {
+        let Some(begun) = self.begin_workspace_baseline(handle, process, data_dir)? else {
+            return Ok(false);
+        };
+        let taken = policy.map(|policy| {
+            Baseline::take(
+                WitnessFolder {
+                    policy,
+                    ..begun.folder.clone()
+                },
+                limits,
+                begun.started,
+            )
+        });
+        self.finish_workspace_baseline(handle, begun, taken, admission, admitted)
+    }
+
+    /// Reserve the turn's witness slot before the walk. Returns None when no
+    /// walk is needed (recording off, or the write folder is outside the
+    /// project, which records its coverage here).
+    pub(super) fn begin_workspace_baseline(
+        &self,
+        handle: TurnHandle,
+        process: Incarnation,
+        data_dir: Option<PathBuf>,
+    ) -> Result<Option<BaselineBegun>> {
         let (outside, write_root) = {
             let mut turns = self.turns()?;
             let turn = live_turn(&mut turns, handle)?;
@@ -153,71 +200,114 @@ impl Registry {
                 "recording process differs"
             );
             if !turn.recording_on_at_admission {
-                return Ok(false);
+                return Ok(None);
             }
             (
                 turn.binding.write_folder_outside_project,
                 turn.binding.write_root.clone(),
             )
         };
+        let started = SystemTime::now();
+        let started_ms = now_ms(started);
+        let session = handle.session();
+        let write_root = match (outside, write_root) {
+            (false, Some(write_root)) => Some(write_root),
+            (false, None) => bail!("write folder root unresolved"),
+            (true, _) => None,
+        };
+        let folder = write_root.as_ref().map(|write_root| WitnessFolder {
+            source_root: write_root.source_root.clone(),
+            write_folder: write_root.write_folder.clone(),
+            data_dir,
+            policy: None,
+        });
+        let write_folder = folder
+            .as_ref()
+            .map(WitnessFolder::write_folder_text)
+            .transpose()?;
         {
             let mut slots = self
                 .workspace
                 .lock()
                 .map_err(|_| anyhow::anyhow!("workspace witness"))?;
             ensure!(
-                !slots.contains_key(&handle.session()),
+                !slots.contains_key(&session),
                 "workspace baseline already taken"
             );
-            slots.insert(handle.session(), Slot::Settled);
+            slots.insert(
+                session,
+                match (&write_root, &write_folder) {
+                    (Some(root), Some(folder)) => Slot::Baselining {
+                        root: root.source_root_id,
+                        write_folder: folder.clone(),
+                        started_ms,
+                    },
+                    _ => Slot::Settled,
+                },
+            );
         }
-        let started = SystemTime::now();
-        let started_ms = now_ms(started);
-        let session = handle.session();
-        let write_root = match (outside, write_root) {
-            (false, Some(write_root)) => write_root,
-            (false, None) => bail!("write folder root unresolved"),
-            (true, _) => {
-                let id = workspace_coverage_observation_id(session)?;
-                self.append_workspace(
-                    handle,
-                    vec![(
-                        id,
-                        coverage(
-                            None,
-                            [CoverageLimit::WriteFolderOutsideProject],
-                            None,
-                            WorkspaceCounts::default(),
-                        ),
-                    )],
-                    started_ms,
-                )?;
-                return Ok(false);
-            }
+        let (Some(write_root), Some(folder), Some(write_folder)) =
+            (write_root, folder, write_folder)
+        else {
+            let id = workspace_coverage_observation_id(session)?;
+            self.append_workspace(
+                handle,
+                vec![(
+                    id,
+                    coverage(
+                        None,
+                        [CoverageLimit::WriteFolderOutsideProject],
+                        None,
+                        WorkspaceCounts::default(),
+                    ),
+                )],
+                started_ms,
+            )?;
+            return Ok(None);
         };
-        let root = write_root.source_root_id;
-        let folder = WitnessFolder {
-            source_root: write_root.source_root,
-            write_folder: write_root.write_folder,
-            data_dir,
-            policy: None,
-        };
-        let write_folder = folder.write_folder_text()?;
-        let unavailable = Slot::Unavailable {
-            root,
-            write_folder: write_folder.clone(),
+        Ok(Some(BaselineBegun {
+            root: write_root.source_root_id,
+            folder,
+            write_folder,
+            started,
             started_ms,
-        };
-        let Some(policy) = policy else {
-            self.set_slot(session, unavailable)?;
+        }))
+    }
+
+    /// Install the finished baseline, but only while its slot is still
+    /// `Baselining`. A registration closed or settled during the walk keeps
+    /// its recorded outcome, and no hasher starts.
+    pub(super) fn finish_workspace_baseline(
+        &self,
+        handle: TurnHandle,
+        begun: BaselineBegun,
+        taken: Option<Result<Baseline>>,
+        admission: Option<HasherAdmission>,
+        admitted: HasherAdmitted,
+    ) -> Result<bool> {
+        let BaselineBegun {
+            root,
+            write_folder,
+            started_ms,
+            ..
+        } = begun;
+        let mut slots = self
+            .workspace
+            .lock()
+            .map_err(|_| anyhow::anyhow!("workspace witness"))?;
+        let Some(slot) = slots.get_mut(&handle.session()) else {
             return Ok(false);
         };
-        let baseline = match Baseline::take(WitnessFolder { policy, ..folder }, limits, started) {
-            Ok(baseline) => baseline,
-            Err(_) => {
-                self.set_slot(session, unavailable)?;
-                return Ok(false);
-            }
+        if !matches!(slot, Slot::Baselining { .. }) {
+            return Ok(false);
+        }
+        let Some(Ok(baseline)) = taken else {
+            *slot = Slot::Unavailable {
+                root,
+                write_folder,
+                started_ms,
+            };
+            return Ok(false);
         };
         let baseline = Arc::new(Mutex::new(baseline));
         let stop = Arc::new(AtomicBool::new(false));
@@ -227,29 +317,18 @@ impl Registry {
             std::thread::spawn(move || {
                 let _admission = admission;
                 airk_process::background_thread::lower_current_thread();
-                let _ = Baseline::hash_in_background(&baseline, &stop, &|| true);
+                let _ = Baseline::hash_in_background(&baseline, &stop, &*admitted);
             })
         });
-        self.set_slot(
-            session,
-            Slot::Active {
-                root,
-                write_folder,
-                baseline,
-                stop: Stop(stop),
-                hasher,
-                started_ms,
-            },
-        )?;
+        *slot = Slot::Active {
+            root,
+            write_folder,
+            baseline,
+            stop: Stop(stop),
+            hasher,
+            started_ms,
+        };
         Ok(true)
-    }
-
-    fn set_slot(&self, session: WorkbenchId, slot: Slot) -> Result<()> {
-        self.workspace
-            .lock()
-            .map_err(|_| anyhow::anyhow!("workspace witness"))?
-            .insert(session, slot);
-        Ok(())
     }
 
     fn take_slot(&self, session: WorkbenchId) -> Result<Option<Slot>> {
@@ -305,6 +384,11 @@ impl Registry {
                 root,
                 write_folder,
                 started_ms,
+            }
+            | Slot::Baselining {
+                root,
+                write_folder,
+                started_ms,
             } => {
                 extra.push(CoverageLimit::BaselineUnavailable);
                 (root, write_folder, started_ms, None)
@@ -347,7 +431,14 @@ impl Registry {
                 }
                 (root, write_folder, started_ms)
             }
+            // Closing during the baseline walk: the finished walk will find
+            // its slot settled and install no hasher.
             Slot::Unavailable {
+                root,
+                write_folder,
+                started_ms,
+            }
+            | Slot::Baselining {
                 root,
                 write_folder,
                 started_ms,

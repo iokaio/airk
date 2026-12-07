@@ -504,3 +504,180 @@ fn line_counts_follow_the_shortest_edit_script() {
         None
     );
 }
+
+/// A directory link: a junction on Windows (no symlink privilege needed),
+/// a symbolic link elsewhere.
+fn link_directory(link: &Path, target: &Path) -> Result<()> {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link)?;
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        anyhow::ensure!(status.success(), "junction creation failed");
+    }
+    Ok(())
+}
+
+fn removed(path: &str, before: &[u8]) -> Change {
+    change(
+        path,
+        WorkspaceChangeKind::Removed,
+        Some(before),
+        None,
+        Some((0, 1)),
+    )
+}
+
+#[test]
+fn witness_reports_a_file_replaced_by_a_directory_as_removed() -> Result<()> {
+    let f = Fixture::new()?;
+    f.old("x.txt", b"file\n")?;
+    let mut baseline = background(f.baseline(WitnessLimits::default())?)?;
+    fs::remove_file(f.root.join("x.txt"))?;
+    fs::create_dir(f.root.join("x.txt"))?;
+    let settled = baseline.settle()?;
+    assert_eq!(settled.changes, vec![removed("x.txt", b"file\n")]);
+    assert_eq!((settled.removed, settled.ignored), (1, 0));
+    assert!(settled.limits.is_empty(), "{:?}", settled.limits);
+    Ok(())
+}
+
+#[test]
+fn witness_reports_a_file_replaced_by_a_link_as_removed_without_following_it() -> Result<()> {
+    let f = Fixture::new()?;
+    let outside = f.root.parent().unwrap().join("outside-file");
+    fs::create_dir(&outside)?;
+    fs::write(outside.join("payload.txt"), b"outside")?;
+    f.old("y.txt", b"file\n")?;
+    let mut baseline = background(f.baseline(WitnessLimits::default())?)?;
+    fs::remove_file(f.root.join("y.txt"))?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.join("payload.txt"), f.root.join("y.txt"))?;
+    #[cfg(windows)]
+    link_directory(&f.root.join("y.txt"), &outside)?;
+    let settled = baseline.settle()?;
+    assert_eq!(settled.changes, vec![removed("y.txt", b"file\n")]);
+    assert_eq!((settled.removed, settled.links_not_followed), (1, 1));
+    assert!(settled.limits.is_empty(), "{:?}", settled.limits);
+    Ok(())
+}
+
+#[test]
+fn witness_reports_files_under_a_folder_replaced_by_a_link_as_removed() -> Result<()> {
+    let f = Fixture::new()?;
+    let outside = f.root.parent().unwrap().join("outside-folder");
+    fs::create_dir(&outside)?;
+    // The link target holds a file with the same name, which must not count.
+    fs::write(outside.join("a.txt"), b"inside\n")?;
+    f.old("sub/a.txt", b"inside\n")?;
+    let mut baseline = background(f.baseline(WitnessLimits::default())?)?;
+    fs::remove_dir_all(f.root.join("sub"))?;
+    link_directory(&f.root.join("sub"), &outside)?;
+    let settled = baseline.settle()?;
+    assert_eq!(settled.changes, vec![removed("sub/a.txt", b"inside\n")]);
+    assert_eq!((settled.removed, settled.links_not_followed), (1, 1));
+    assert!(settled.limits.is_empty(), "{:?}", settled.limits);
+    Ok(())
+}
+
+/// Holds a file so that no other open can read it, while its metadata
+/// stays visible. The witness must still report it, because it never reads
+/// a privacy-excluded file.
+struct Unreadable {
+    #[cfg(windows)]
+    _held: fs::File,
+    #[cfg(unix)]
+    path: PathBuf,
+}
+
+impl Unreadable {
+    fn hold(path: &Path) -> Result<Self> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(path)?;
+            anyhow::ensure!(fs::read(path).is_err(), "exclusive hold failed");
+            Ok(Self { _held: held })
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000))?;
+            Ok(Self { path: path.into() })
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+    }
+}
+
+#[test]
+fn witness_never_reads_privacy_excluded_files() -> Result<()> {
+    let f = Fixture::new()?;
+    let started = SystemTime::now();
+    // A hot sensitive file would otherwise be hashed before launch.
+    fs::write(f.root.join(".env"), b"TOKEN=one\n")?;
+    f.old("certs/server.key", b"key\n")?;
+    let hot = Unreadable::hold(&f.root.join(".env"))?;
+    let mut baseline = background(Baseline::take(
+        f.folder(),
+        WitnessLimits::default(),
+        started,
+    )?)?;
+    drop(hot);
+    fs::write(f.root.join("certs/server.key"), b"rotated key\n")?;
+    let _key = Unreadable::hold(&f.root.join("certs/server.key"))?;
+    let settled = baseline.settle()?;
+    assert_eq!(
+        settled.changes,
+        vec![Change {
+            path: "certs/server.key".into(),
+            change: WorkspaceChangeKind::Modified,
+            sensitive: true,
+            before_sha256: None,
+            before_unavailable: None,
+            after_sha256: None,
+            lines: None,
+        }]
+    );
+    // Neither file was opened, so nothing was unreadable. The hot .env kept
+    // its stat and cannot be decided without reading: it is unlisted.
+    assert_eq!((settled.unreadable, settled.unlisted), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn witness_hasher_yields_while_not_admitted_and_reports_the_budget() -> Result<()> {
+    let f = Fixture::new()?;
+    f.old("wait.txt", b"one\n")?;
+    let shared = Mutex::new(f.baseline(WitnessLimits::default())?);
+    let stop = AtomicBool::new(false);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    // The resource owner refuses; settlement then stops the hasher.
+    let refused = || {
+        if asked.fetch_add(1, Ordering::AcqRel) >= 2 {
+            stop.store(true, Ordering::Release);
+        }
+        false
+    };
+    Baseline::hash_in_background(&shared, &stop, &refused)?;
+    assert!(asked.load(Ordering::Acquire) >= 3);
+    let mut baseline = shared.into_inner().unwrap();
+    fs::write(f.root.join("wait.txt"), b"two!\n")?;
+    let settled = baseline.settle()?;
+    assert_eq!(
+        settled.changes[0].before_unavailable,
+        Some(BeforeUnavailable::Budget)
+    );
+    Ok(())
+}

@@ -109,11 +109,17 @@ sensitive names (`sensitive_name`) and the credential defaults are kept
 with path and change kind only; then the user's ignore files decide. The
 walk starts at the write folder, never follows links or junctions, and
 counts them. Reads use the no-follow, root-contained `source_read::read`,
-bracketed by size and modification-time checks. Paths keep the walk's
-exact spelling; a removal is reported only when the exact spelling is
-absent from its directory listing, so a case-only or Unicode-only rename
-on an insensitive or normalizing volume is a removal plus an addition.
-No content outlives a read. `excluded` keeps its behavior as the union of
+bracketed by size and modification-time checks. Sensitive files are never
+opened: their size and modification time alone give the path and change
+kind, and a same-stat change inside the coarse-timestamp window is counted
+as unlisted with the `unreadable` limit. Paths keep the walk's exact
+spelling. A baseline file counts as still present only when a regular file
+has exactly that spelling in its directory listing and every ancestor is a
+real directory, checked with `symlink_metadata` so no link is followed. A
+case-only or Unicode-only rename on an insensitive or normalizing volume is
+a removal plus an addition, and a file replaced by a link, junction or
+directory, or under a folder replaced by a link, is a removal. No content
+outlives a read. `excluded` keeps its behavior as the union of
 `build_excluded` and `sensitive_name`.
 
 ```console

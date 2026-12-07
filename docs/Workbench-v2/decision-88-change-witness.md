@@ -12,7 +12,7 @@ reviewed proposal. Where the approved build differs, this list governs:
   while the file keeps its baseline stat. The index never supplies a before
   hash. A withheld before hash carries `before_unavailable`
   (`changed_before_hashed`, `budget` or `unreadable`).
-- **Privacy.** Files the indexer excludes as secrets keep only path and
+- **Privacy.** Files the indexer excludes as secrets are never read or hashed; they keep only path and
   change kind (`sensitive: true`). Ignored build and dependency folders and
   permanent-policy exclusions produce no rows and are counted as `ignored`.
 - **Routing.** `airk-ingest` is only a dev-dependency of `airk-service`, so
@@ -21,6 +21,10 @@ reviewed proposal. Where the approved build differs, this list governs:
 - **Path spelling.** A removal is reported only when the exact spelling is
   absent from its directory listing, so a case-only rename on Windows or
   macOS is a removal plus an addition.
+- **Review fixes (Grok, `d0fdcb142`).** A file replaced by a link, junction or
+  directory, or under a folder replaced by a link, is a removal. Closing during
+  the baseline walk records `settlement_missing` and installs no hasher. The
+  hasher asks the resource owner's preset admission before each file.
 - **Settlement missing.** The service records `settlement_missing` when the
   registration closes without a drain signal. The host sends
   `TreeDrained { confirmed: true }` only after a confirmed drain.

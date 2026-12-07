@@ -464,7 +464,8 @@ impl Baseline {
         let hot = baseline
             .entries
             .iter()
-            .filter(|(_, entry)| entry.stat.recent(started))
+            // Privacy-excluded files are never read: stat only.
+            .filter(|(_, entry)| !entry.sensitive && entry.stat.recent(started))
             .map(|(path, _)| path.clone())
             .collect::<Vec<_>>();
         for path in hot {
@@ -488,7 +489,7 @@ impl Baseline {
     fn pending(&self) -> Vec<String> {
         self.entries
             .iter()
-            .filter(|(_, entry)| matches!(entry.before, Before::Pending))
+            .filter(|(_, entry)| !entry.sensitive && matches!(entry.before, Before::Pending))
             .map(|(path, _)| path.clone())
             .collect()
     }
@@ -631,6 +632,34 @@ impl Baseline {
                 settlement.compared += 1;
                 continue;
             }
+            if *sensitive || base.is_some_and(|base| base.sensitive) {
+                // Privacy-excluded files are never read or hashed: the stat
+                // alone gives the path and change kind.
+                settlement.compared += 1;
+                let change = match base {
+                    None if self.walked_complete => Some(WorkspaceChangeKind::Added),
+                    Some(base) if base.stat != *stat => Some(WorkspaceChangeKind::Modified),
+                    None | Some(_) => {
+                        // Unknown baseline, or the same stat inside the
+                        // coarse window: without reading it cannot be decided.
+                        settlement.unlisted += 1;
+                        settlement.limits.insert(CoverageLimit::Unreadable);
+                        None
+                    }
+                };
+                if let Some(change) = change {
+                    changes.push(Change {
+                        path: path.clone(),
+                        change,
+                        sensitive: true,
+                        before_sha256: None,
+                        before_unavailable: None,
+                        after_sha256: None,
+                        lines: None,
+                    });
+                }
+                continue;
+            }
             let room = limits.settlement_bytes.saturating_sub(settled_bytes);
             let after = match read_file(
                 &self.folder.source_root,
@@ -712,9 +741,11 @@ impl Baseline {
             if walked.files.contains_key(path) {
                 continue;
             }
-            // A path that still exists was reclassified (an ignore rule
-            // changed) or lay beyond an incomplete walk: never a removal.
-            if exists_with_spelling(&self.folder.source_root, path) {
+            // A regular file still at this exact path was reclassified (an
+            // ignore rule changed) or lay beyond an incomplete walk: never a
+            // removal. A link, junction or directory in its place, or a link
+            // in place of an ancestor folder, is a removal of the file.
+            if regular_file_with_spelling(&self.folder.source_root, path) {
                 if walk_complete {
                     settlement.ignored += 1;
                 } else {
@@ -777,14 +808,18 @@ impl Baseline {
     }
 }
 
-/// True when the path exists under exactly this spelling. On a
-/// case-insensitive or normalizing volume an old spelling still resolves
-/// after a spelling-only rename, so each component is matched against its
-/// directory listing, the way the walk reports names.
-fn exists_with_spelling(root: &Path, relative: &str) -> bool {
-    let mut directory = root.to_path_buf();
-    for part in relative.split('/') {
-        let Ok(entries) = std::fs::read_dir(&directory) else {
+/// True when a regular file exists under exactly this spelling, reached only
+/// through real directories. On a case-insensitive or normalizing volume an
+/// old spelling still resolves after a spelling-only rename, so each
+/// component is matched against its directory listing, the way the walk
+/// reports names. Each component's type comes from `symlink_metadata`, so a
+/// link or junction is never followed; one anywhere on the path, or a
+/// directory where the file was, means the file is gone.
+fn regular_file_with_spelling(root: &Path, relative: &str) -> bool {
+    let mut path = root.to_path_buf();
+    let parts = relative.split('/').collect::<Vec<_>>();
+    for (index, part) in parts.iter().enumerate() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
             return false;
         };
         if !entries
@@ -793,7 +828,15 @@ fn exists_with_spelling(root: &Path, relative: &str) -> bool {
         {
             return false;
         }
-        directory.push(part);
+        path.push(part);
+        let Ok(metadata) = path.symlink_metadata() else {
+            return false;
+        };
+        let kind = metadata.file_type();
+        let last = index + 1 == parts.len();
+        if kind.is_symlink() || (last && !kind.is_file()) || (!last && !kind.is_dir()) {
+            return false;
+        }
     }
     true
 }

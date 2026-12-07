@@ -3247,6 +3247,19 @@ WorkerOwnerContext { root: &root, instance, gate: catalog_gate.as_ref(), hooks }
             },
         }
     }
+    /// Admission for optional background work under the service preset, the
+    /// same resource owner that admits indexing. A stale or failed
+    /// observation refuses.
+    pub fn background_admission(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let resources = self.resources.clone();
+        Arc::new(move || {
+            resources.lock().is_ok_and(|cache| {
+                !cache.configuration_error
+                    && cache.observed.elapsed() < Duration::from_secs(5)
+                    && cache.snapshot.admits_background_work()
+            })
+        })
+    }
     pub fn query_capacity_reader(&self) -> airk_host::service_resource_policy::QueryCapacityReader {
         let resources = self.resources.clone();
         Arc::new(move || {

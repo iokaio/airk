@@ -29,7 +29,7 @@ mod host_activity;
 mod selection;
 mod workspace_changes;
 pub(crate) use selection::RecordingSelection;
-pub use workspace_changes::{HasherAdmission, WriteRoot};
+pub use workspace_changes::{HasherAdmission, HasherAdmitted, WriteRoot};
 
 const MAX_TURNS: usize = 256;
 

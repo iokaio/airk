@@ -541,10 +541,23 @@ excluded. Hot files, modified within 2 s of the baseline start or later,
 are hashed before the reply. The reply is `WorkspaceBaselineTaken { observed }`.
 A missing reply never blocks the turn.
 
+The turn's witness slot is reserved as `Baselining` before the walk. If the
+registration closes during the walk, the coverage row records
+`settlement_missing`, and the finished walk installs nothing: no baseline
+and no hasher. The walk's result is installed only while the slot is still
+`Baselining`.
+
 A background thread then hashes the remaining baseline files at low OS
 priority, holding a 48 MiB optional-compute reservation from the service
 resource owner, the same admission native scoring uses. Without the
-reservation it does not run. A hash is accepted only while the file keeps
+reservation it does not run. Before each file it asks the supervisor's
+`background_admission`, which reads the resource owner's current snapshot
+under the service preset (`ResourceSnapshot::admits_background_work`): it
+yields to memory pressure, an exhausted memory budget, saturated extraction
+threads, exhausted background I/O, incomplete telemetry and an observation
+older than 5 s. While refused it waits; files it never reached report
+`budget`. Privacy-excluded files are never read or hashed, at baseline,
+in the background or at settlement. A hash is accepted only while the file keeps
 its baseline size and modification time; otherwise the before hash is
 withheld as `changed_before_hashed`. Settlement stops the hasher; files it
 had not reached report `budget`. The index never supplies a before hash:

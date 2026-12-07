@@ -179,6 +179,71 @@ pub struct ResourceSnapshot {
     pub waiting_projects: usize,
 }
 
+impl ResourceSnapshot {
+    /// Whether optional background work, such as the decision 88 background
+    /// hasher, may run now under the service preset. It yields to memory
+    /// pressure, an exhausted memory budget, saturated extraction threads
+    /// (indexing work) and exhausted background I/O, and to incomplete
+    /// telemetry, which gives no proof of headroom.
+    #[must_use]
+    pub fn admits_background_work(&self) -> bool {
+        self.telemetry_complete
+            && !self.pressure
+            && self.memory_reserved_bytes < self.memory_limit_bytes
+            && self.extraction_threads_reserved < self.extraction_threads_limit
+            && self.background_io_reserved_bytes_per_second
+                < self.background_io_limit_bytes_per_second
+    }
+}
+
+#[cfg(test)]
+mod background_admission_tests {
+    use super::*;
+
+    fn open() -> ResourceSnapshot {
+        ResourceSnapshot {
+            configuration: ResourceConfiguration::default(),
+            logical_cpus: 8,
+            detected_memory_bytes: Some(16 << 30),
+            resident_limit: 4,
+            resident_workers: 1,
+            extraction_threads_limit: 4,
+            inference_threads_limit: 4,
+            extraction_threads_reserved: 1,
+            memory_limit_bytes: 8 << 30,
+            memory_reserved_bytes: 1 << 30,
+            query_headroom_bytes: 1 << 30,
+            background_io_limit_bytes_per_second: 256 << 20,
+            background_io_reserved_bytes_per_second: 0,
+            observed_rss_bytes: Some(1 << 30),
+            available_memory_bytes: Some(8 << 30),
+            telemetry_complete: true,
+            pending_provider_drains: 0,
+            provider_drain_error: false,
+            pressure: false,
+            running_jobs: 1,
+            waiting_projects: 0,
+        }
+    }
+
+    #[test]
+    fn background_work_yields_to_the_preset_and_memory() {
+        assert!(open().admits_background_work());
+        let refusals: [fn(&mut ResourceSnapshot); 5] = [
+            |s| s.pressure = true,
+            |s| s.telemetry_complete = false,
+            |s| s.memory_reserved_bytes = s.memory_limit_bytes,
+            |s| s.extraction_threads_reserved = s.extraction_threads_limit,
+            |s| s.background_io_reserved_bytes_per_second = s.background_io_limit_bytes_per_second,
+        ];
+        for refuse in refusals {
+            let mut snapshot = open();
+            refuse(&mut snapshot);
+            assert!(!snapshot.admits_background_work());
+        }
+    }
+}
+
 #[cfg(test)]
 mod resident_capacity_message_tests {
     #[test]

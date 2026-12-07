@@ -14,6 +14,10 @@ fn root_id() -> SourceRootId {
     SourceRootId::from_identity(Incarnation::from_bytes([8; 16]))
 }
 
+fn admit_all() -> HasherAdmitted {
+    Arc::new(|| true)
+}
+
 fn sha(bytes: &[u8]) -> Option<Sha256Digest> {
     Some(Sha256Digest::from_bytes(Sha256::digest(bytes).into()))
 }
@@ -84,6 +88,7 @@ impl Fixture {
             Some(None),
             Some(self.scratch.path().join("control")),
             None,
+            admit_all(),
             WitnessLimits::default(),
         )
     }
@@ -225,6 +230,7 @@ fn workspace_witness_without_a_source_policy_takes_no_baseline() -> Result<()> {
         None,
         None,
         None,
+        admit_all(),
         WitnessLimits::default(),
     )?;
     assert!(!observed);
@@ -232,5 +238,98 @@ fn workspace_witness_without_a_source_policy_takes_no_baseline() -> Result<()> {
     let coverage = coverage_of(&f.rows(handle)?).clone();
     assert_eq!(coverage.limits, vec![CoverageLimit::BaselineUnavailable]);
     assert_eq!(coverage.source_root_id, Some(root_id()));
+    Ok(())
+}
+
+#[test]
+fn workspace_witness_closed_during_the_baseline_records_a_missing_settlement() -> Result<()> {
+    let f = Fixture::new(false)?;
+    std::fs::write(f.project.join("early.txt"), b"x\n")?;
+    let handle = f.registry.register_fixture(f.bound.clone(), || true)?;
+    let begun = f
+        .registry
+        .begin_workspace_baseline(handle, f.bound.process_owner, None)?
+        .expect("an edit turn inside the project");
+    let folder = begun.folder.clone();
+    // The walk is still running when the host closes the registration.
+    let taken = Baseline::take(
+        WitnessFolder {
+            policy: None,
+            ..folder
+        },
+        WitnessLimits::default(),
+        SystemTime::now(),
+    );
+    f.registry.close(handle)?;
+    let started = Arc::new(AtomicBool::new(false));
+    let hasher_started = started.clone();
+    let installed = f.registry.finish_workspace_baseline(
+        handle,
+        begun,
+        Some(taken),
+        Some(Box::new(())),
+        Arc::new(move || {
+            hasher_started.store(true, Ordering::Release);
+            true
+        }),
+    )?;
+    assert!(
+        !installed,
+        "a closed registration must not install a hasher"
+    );
+    assert!(!started.load(Ordering::Acquire));
+    let rows = f.rows(handle)?;
+    let coverage = coverage_of(&rows);
+    assert_eq!(coverage.limits, vec![CoverageLimit::SettlementMissing]);
+    assert_eq!(coverage.window.and_then(|window| window.settled_ms), None);
+    assert!(!coverage.complete);
+    Ok(())
+}
+
+#[test]
+fn workspace_witness_hasher_waits_for_resource_admission_and_reports_the_budget() -> Result<()> {
+    let f = Fixture::new(false)?;
+    std::fs::write(f.project.join("big.txt"), b"before\n")?;
+    let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(f.project.join("big.txt"))?
+        .set_times(std::fs::FileTimes::new().set_modified(old))?;
+    let handle = f.registry.register_fixture(f.bound.clone(), || true)?;
+    let asked = Arc::new(AtomicBool::new(false));
+    let observed = asked.clone();
+    // The injected service preset refuses background work.
+    let refused: HasherAdmitted = Arc::new(move || {
+        observed.store(true, Ordering::Release);
+        false
+    });
+    assert!(f.registry.workspace_baseline(
+        handle,
+        f.bound.process_owner,
+        Some(None),
+        None,
+        Some(Box::new(())),
+        refused,
+        WitnessLimits::default(),
+    )?);
+    std::fs::write(f.project.join("big.txt"), b"after!!\n")?;
+    f.drained(handle)?;
+    assert!(
+        asked.load(Ordering::Acquire),
+        "the hasher asked for admission"
+    );
+    let rows = f.rows(handle)?;
+    let change = rows
+        .iter()
+        .find_map(|row| match &row.event {
+            Observation::WorkspaceChange(change) => Some(change.as_ref().clone()),
+            _ => None,
+        })
+        .expect("change row");
+    assert_eq!(change.before_sha256, None);
+    assert_eq!(
+        change.before_unavailable,
+        Some(airk_core::workbench_records::BeforeUnavailable::Budget)
+    );
     Ok(())
 }

@@ -53,6 +53,9 @@ impl LiveConnection {
                     Box::new(reservation)
                 },
             );
+        // The hasher hashes only while the service preset admits background
+        // work, the same resource owner that admits indexing.
+        let admitted = state.supervisor.background_admission();
         let owner = self.owner.clone();
         let control = state.control_root.clone();
         let process = binding.process_owner_id;
@@ -71,6 +74,7 @@ impl LiveConnection {
                 policy,
                 Some(control),
                 admission,
+                admitted,
                 WitnessLimits::default(),
             )
         })
