@@ -6878,3 +6878,51 @@ starting and status unavailable, and 3 harness cases.
   commit, with no Cargo, rustc or link process on it and the human SID as
   owner, `temp/air/target/debug` (including `debug/incremental`) was deleted.
   The Cargo timing reports remain. C: then had 1,055,428,157,440 bytes free.
+
+### 6 December 2026 — Diagnosis of the 1.8.220 gate failures in 6A and the G3 rerun
+
+The worker used `prep/agent-turn-gate-fixes` from `tylerje/wb-integ` at
+`0a2a09601`. The shell, Explorer session and default owner matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The
+evidence is the signed gate record `a75bb8b1f` and its receipts under
+`wb-gate-ready/temp/integrated-suite/` (agents
+`20261207T000706.6255795Z-6674fa`, G3 rerun `20261206T235336.6821245Z`). The
+installed 1.8.220 was read only: `trail_query`, `library show`,
+`settings permission … show`, `service logs --all` and `--raw`. No agent turn
+or paid model call ran.
+
+| Finding | Class | Evidence | Fix |
+| --- | --- | --- | --- |
+| Claude turns had no AIRK tools | Product, decision 78 | Claude answered that `find_code` and `read_document` "aren't available in this session". The host launches Claude 2.1.330 with `--safe-mode`. Its bundle keeps only `type: "sdk"` MCP servers in safe mode and drops the turn's stdio server. The 1.8.219 receipts show the same reply. | The host now declares the turn server as an `sdk` entry and answers Claude's `mcp_message` control requests through the same recording relay. It refuses the turn if Claude's init frame lacks the connected server. Tests: `claude_safe_mode_tool_calls_reach_the_turn_recording_relay`, `claude_turn_connection_survives_safe_mode_in_every_edit_mode`, `claude_init_must_report_the_connected_turn_server`. |
+| Codex 6A.2 failed although its calls were recorded | Harness | The trail holds two `mcp_read` witnesses at catalog revision 54. `find_code` completed with citations. `read_document` with `{"index":"idx_8c60…","path":"payout_export.py"}` (matched by argument digest) was refused: the document reader refuses code files with `use_file_tools`. | The 6A prompt now asks for `read_document` on the fixture's `payout-spec.md`. |
+| `revision_unavailable` markers | Not a defect | Host and stream observations carry no publication, so the contract requires the gap (`CONTRACT.md`, trail `publication`). `mcp_read` rows carry the pinned publication and no gap. | None. |
+| 6A.6 `workbench_recording_unavailable` | Harness | The reopen step typed `/trail` in a new console that has no turn. The console asks for the session ID. The installed `trail_query` reopened the Claude session by ID. | The reopen and render steps now type `/trail <session>`. |
+| 6A.3 edit absent from the trail | Product gap, deferred | Claude and Codex edited the fixture (tree hash changed), but no producer writes `FileAction { Edit }` for Workbench turns. Only hook receipts could, and safe mode disables hooks. | Needs a witness design (client stream or host observation). Owner: coordinator. |
+| Copilot 6A.1 and 6A.3 refused | Environment | The ACP session returned "Authentication required". | User signs in to Copilot. |
+| Claude coordinator `airk-child` tools | Product, deferred | The same safe-mode rule drops this stdio server. Serving it from the host needs a new peer-attestation design for the child gate. 6A.5 was skipped, so the gate did not observe it. | Security-reviewed redesign before Claude sub-agents are claimed. |
+| Payout fixture index left in the catalog | Product (CLI) and harness | `library change` `delete_project` returned `registry_response_unknown_retry_with_key` after the service's 3 s reply window. The live catalog shows the delete committed at revision 55. The runner stopped before retiring `idx_8c60ff704f8b60a0aa88f6299b57c80a`. | `library change` replays the identical keyed apply for up to 15 s; the coordinator returns the saved receipt. Test: `unknown_apply_outcome_replays_the_same_request_until_a_receipt`. The index still needs retirement before the rerun. |
+| 4.6-off `scoped_connection_unavailable` | Product | Service log `scoped_connect_previous_workers_draining` at 00:03:40.98 UTC after the munarium worker's idle stop at 00:02:15. The selection connect made one attempt, although the project_client contract says typed transients are retried. The next identical search passed. | The selection connect uses the brokered path's `retry_setup` budget with a fresh grant per attempt. Test: `selection_setup_retries_a_draining_worker_with_a_fresh_grant`. |
+| 4.6-off-nonsense-text | Product, partly explained | `scoped_connect_other` at 00:05:00.70 UTC, then munarium `worker_failed` 25 ms later. The raw ring holds nothing from instance `b74c3da1`. | Not fixed. An `other` setup error stays final. A worker failure during setup needs its own reproduction. |
+| 4.1-behaviour-json `scoped_read_unavailable` | Unresolved intermittent | `control_failed` with that code at 23:54:42.129 UTC, when the read started, then munarium `worker_stopped` at 23:54:49. The log does not name the control method. | Not fixed. Reproduce on 1.8.221. |
+| 4.7-set-apply | Harness | The product returned a preview and an applied step for each of three operations: 6 steps, 3 applied, catalog 49 to 52. The check required exactly 3 steps and 3 applied. | The check now requires 6 steps, 3 applied, one `create_project` and both membership indexes. |
+
+None of the G3 intermittents coincided with the first-instance embedding
+refusal. They ran on the later instance `b74c3da1`, after
+`inference_healthy_reset` at 23:54:01. The two explained cases follow munarium
+worker idle stops and the service-starting window does not apply.
+
+Grok and Antigravity remain BLOCKED until the user acknowledges Full access.
+Both read `full_access_acknowledged: false` at settings revision
+`ca3d163bab055381`.
+
+Validation, self-reviewed. Rust 1.100.1 used a new worktree `target/` on C:
+with incremental on and 16 jobs, offline and locked. `cargo clippy -p airkctl
+-p airk-frontend --all-targets --features airkctl/test-support -- -D warnings`
+passed in 8.3 s warm. Nextest profile `ci` on the same packages selected 37
+evidence, Claude, Help, selection-setup and catalog-apply tests, with 583
+skipped. All 37 passed in 37.2 s, including the build. The cold build took
+3 min 19 s. C: free space went from 1,137,301,856,256 to 1,126,017,708,032
+bytes. The changed PowerShell script parsed, and its new 4.7 check passed
+against the retained `4.7-set-apply` receipt. The Python harness files
+parsed. No installed journey or agent turn ran, so the Claude SDK route is
+proven only against the native relay fixture.
