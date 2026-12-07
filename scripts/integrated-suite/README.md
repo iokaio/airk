@@ -56,6 +56,27 @@ Preview any step first with its `-WhatIf` form: `-WhatIf` on the integrated runn
 
 Each runner writes `summary.md`, `summary.json` and its case receipts under `temp/integrated-suite/` (`<time>/`, `editor-<time>/`, `browser-<time>/`, `agents/`, `keep-data-<id>/`). Keep them private. Add one Workbench ledger entry with the candidate version and installer digest, the verified identity, C: and D: free space at start and end, and a table of every test with its result, elapsed time and receipt path. Give each new failure an owner, a reproduction and a fix candidate, or a `known-issues.md` row with its reason. The gate passes only when sections 5, 6 (with 6A), 12, 13 and 15 pass and every other section passes or has an accepted known issue.
 
+## Gate rerun for 1.8.221 (GPU candidate)
+
+The user decided on 6 December 2026 that the next candidate, expected to be 1.8.221, gets a full installed gate again once Windows CUDA is confirmed on the A6000, to prove it has no regressions against 1.8.220. Do not start until the coordinator sends the candidate's installer, VSIX and digests. The working installation is then 1.8.220 with a ready munarium index. Run from a checkout of the candidate's source commit, with the preparation steps P1–P6 repeated for it. P4 rebuilds the debug sign-in client at the candidate commit, in its own target.
+
+**Not run.** G9 (sections 9, 15 and extension case 12.4) stays skipped by the user's decision of 6 December 2026. Record it as not run and cite the 1.8.219 receipts, as the 1.8.220 report does.
+
+**Order.** Run the steps serially, in this order. They share one service.
+
+| Step | Command or check | Pass condition |
+| --- | --- | --- |
+| R1 | G1 with `-Version 1.8.220 -UpgradeVersion 1.8.221` and the candidate installer and digest. | As G1. A failed `10-after-index` or search comparison is a regression. |
+| R2 | Immediately after R1, without restarting the service and before any other command: from munarium, `airk search pin_matrix_root --mode vector --limit 8 --output json`. Then `airk service health --output json` and `airk service logs --raw --output-file <receipt dir>\R2-job-errors.jsonl --output json`. | The vector search succeeds on the first service instance after the upgrade. On 1.8.220 that instance refused every embedding request (`read_failed`, "embedding pool rejected request: pool request rejected or verified model unavailable") until a restart. Record the instance ID, any error and reason code, and the raw job errors, even when the search passes. |
+| R3 | F1, then G2, F2 and F3 around G4, as in the 1.8.220 runbook. | As before. F1 retires nothing unless both of its checks pass. |
+| R4 | G3, G4, G5, G6, G7 and G8, as in the 1.8.220 runbook. | As before. Case 12.6 must pass on a clean session history under the current scope; on 1.8.220 it was not applicable as a test-machine upgrade artifact (user decision, 6 December 2026). G6 runs only on a service whose default search succeeds. |
+| R5 | GPU route on the A6000: `airk scoring status --output json` from munarium. | `active_route` reports CUDA on the NVIDIA A6000 with availability verified, and the model and catalog digests match the candidate's build receipt. |
+| R6 | CUDA scoring timings: the scored search reads that G3's 4.6 already runs with scoring on, plus the scoring timing fields that the candidate's status and `_meta` report. | Record per-query scoring time on CUDA next to the 1.8.220 CPU times from the same 4.6 queries. These are measurements for the report, not a pass threshold. |
+| R7 | The GPU off switch: set `workbench.scoring.gpu` to false through the revision-checked owner settings request (`airk settings show --output json`, then `airk settings apply` with that revision), read `airk scoring status --output json`, run one scored search, then restore the original value and revision-check it. | With the switch off, the GPU route reports `disabled_by_setting` and scoring uses the CPU route. After restore, the CUDA route is verified again. Confirm the setting key and field names against the candidate's `scoring-contract.md` before running. |
+| R8 | The Records cases from decision 82, as the candidate's [integrated test plan](../../docs/testing/integrated-suite.md) defines them, using the browser and extension runners' `-Case` selectors. | Every decision 82 Records case passes. These were excluded from 1.8.220 because that build lacks decision 82. |
+
+**Comparison with 1.8.220.** Report each section side by side with the 1.8.220 result. Use these columns: section, case, 1.8.220 verdict and receipt, 1.8.221 verdict and receipt, and change. Mark every case that passed on 1.8.220 and does not pass on 1.8.221 as a regression, and list regressions first. A case that failed on 1.8.220 and passes now is a fix; cite the change that fixed it. The 1.8.220 results are in the Workbench ledger entry for that gate run.
+
 ## Before running
 
 - Use PowerShell 7 on the interactive workstation as **TYAI\tdotn** with SID **S-1-5-21-3678370870-3858642417-826968105-1002**. The receipt and scratch writers check the active account, output owner and parent policy.
