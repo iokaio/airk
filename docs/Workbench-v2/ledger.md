@@ -9052,3 +9052,57 @@ The owner audit covered 24,845 entries in the retained warm Cargo target
 and 1,424 validation outputs. The I4 scratch was empty and removed after
 the native writers exited. C: had 595,004,129,280 bytes free and D: had
 1,952,433,885,184 bytes free after teardown.
+
+## 7 December 2026 · Decision 82 Records rebase after the index-set fixes
+
+`prep/record-browse-r3` replays `prep/record-browse-r2` onto
+`5ea2ed88c394e21e1439a7a665e46022004e8dac`. The service keeps the
+request-local Admin index-status lease from `261f9d7d1`. Native owner-window
+record reads carry the current grant nonce for continuation reauthorization.
+The real whole-index status test and the three-transport record browsing
+test both remain in `combined_reads.rs`. The ledger keeps both histories.
+
+The Admin asset generator and pinned drift check reproduced
+`app.8a4a7df1.js` byte for byte. Its SHA-256 is
+`8a4a7df16af2dd92b865f5b1200a6bdfd8ecb34e42d6b19c80e2a332ab9c9ce4`.
+The sealed bundle digest is
+`340223598aaec5dacf404b70220a9a1409aceb1d91b0ac71ba9e0d2f4883ca58`.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Rust 1.100.1 used eight build jobs and
+`CARGO_INCREMENTAL=1` in the owned `temp/gate-harness-native` target.
+Native logs in `temp/record-browse-r3/` retain the precise arguments and
+tested commit `7c03201528d74ffe49aacf5db6e0066996110c5b`. The package
+selection was Core, Store, Kernel, Frontend, HTTPS, MCP, Service, CLI
+companion and CLI service. The installed service was outside this batch.
+
+- `cargo fmt --all --check` and warnings-denied Clippy passed. Clippy
+  took 127.733 s, and the client and console build took 75.669 s.
+  Timing reports `cargo-timing-20261207T190615339Z-95c2c067e81a40a9.html`
+  and `cargo-timing-20261207T190823434Z-95c2c067e81a40a9.html`.
+- Nextest's `ci` profile passed 300 selected tests across 14 binaries,
+  with 3,487 filtered. The run took 569.692 s including compilation and
+  384.524 s for the tests. It covered Records browsing across CLI, editor
+  and browser, v3 transfer, grant reauthorization, private witness
+  disclosure, whole-index status and failed set cleanup. Run ID
+  `babda549-b4d6-4373-8cd9-dabea934c3f7`. Timing report
+  `cargo-timing-20261207T190941637Z-95c2c067e81a40a9.html`.
+- Editor and Admin TypeScript checks passed. The editor emitted the
+  existing CSS `@import` warning. The I2, I3 and Workbench Reads generated
+  contract checks passed. All 19 Python Help cases passed across the
+  initial run and the pinned-Node run of the two browser observers.
+- Admin passed 297 tests in 78.242 s and shared UI passed 255 in 62.280 s,
+  with three opt-in skips total. The kernel job audit checked 24 logged
+  Edge jobs. No fixture profiles remained.
+
+The test service SHA-256 is
+`56a3906d96f9fa65bacc3834f6e023a9992fde83f738b07b1f7d66ac7a506859`.
+The owner audit covered 24,856 entries in the warm target and 18
+validation outputs. The I4 scratch was empty and removed after its
+writers exited. C: started with 542,075,023,360 bytes free before the
+64 GiB Cargo reservation. C: had 542,042,255,360 bytes free and D: had
+1,952,399,245,312 bytes free after teardown.
+
+The installed browser and editor Records journeys await a candidate with
+this rebase and the harness fixes.
