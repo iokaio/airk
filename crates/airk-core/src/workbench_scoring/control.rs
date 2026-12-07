@@ -44,10 +44,31 @@ pub enum ContextScoring {
     Scored {
         #[schemars(with = "String")]
         profile_sha256: Sha256Digest,
+        /// The scored items, best first. Fewer than `eligible_count` means
+        /// the time limit ended scoring early; the rest stay unscored.
         #[schemars(with = "Vec<String>")]
         ranked_item_ids: Vec<Incarnation>,
         ordinary_count: usize,
+        /// The leading candidates offered for scoring, at most eight.
+        eligible_count: usize,
+        /// Items scored on a shortened passage. Each item keeps its full text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        truncated: Vec<ContextTruncation>,
+        /// Present when the query was scored on its first N tokens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scored_query_tokens: Option<u32>,
     },
+}
+
+/// One Screen context item that was scored on the first N tokens of its
+/// passage because the pair exceeded the model input (decision 86).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "WorkbenchContextTruncation")]
+#[serde(deny_unknown_fields)]
+pub struct ContextTruncation {
+    #[schemars(with = "String")]
+    pub item_id: Incarnation,
+    pub scored_passage_tokens: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -140,6 +161,10 @@ pub struct Status {
 pub struct ScoredSearchPosition {
     pub ordinary_rank: usize,
     pub score: f32,
+    /// Present when the pair exceeded the model input: the hit was scored on
+    /// the first N tokens of its passage. The hit keeps its full text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scored_passage_tokens: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -167,7 +192,14 @@ pub enum SearchScoring {
         profile_sha256: Sha256Digest,
         availability: Availability,
         ordinary_count: usize,
+        /// The leading hits offered for scoring, at most eight.
+        eligible_count: usize,
+        /// The scored hits, best first. Fewer than `eligible_count` means the
+        /// time limit ended scoring early; the rest keep their ordinary order.
         scored: Vec<ScoredSearchPosition>,
+        /// Present when the query was scored on its first N tokens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scored_query_tokens: Option<u32>,
     },
     Ordinary {
         scope: crate::scoped_reads::ScopeSelectionObservation,
@@ -176,6 +208,45 @@ pub enum SearchScoring {
 }
 
 pub const SEARCH_SCORING_META: &str = "airk.workbench.search-scoring/1";
+
+/// The plain-text coverage disclosures every native surface shows with a
+/// scored result (decision 86): scoring that the time limit ended early,
+/// passages scored on their leading tokens, and a shortened query.
+/// `shortened` names each such item and its scored passage tokens.
+pub fn coverage_notes(
+    purpose: ScoringUse,
+    scored: usize,
+    eligible: usize,
+    shortened: &[(String, u32)],
+    query_tokens: Option<u32>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if scored < eligible {
+        let (noun, rest) = match purpose {
+            ScoringUse::Search => ("results", "are in ordinary order"),
+            ScoringUse::ScreenContext => ("screen items", "are unscored"),
+        };
+        notes.push(format!(
+            "Scored {scored} of the first {eligible} {noun} before the time limit; the rest {rest}."
+        ));
+    }
+    if !shortened.is_empty() {
+        let items = shortened
+            .iter()
+            .map(|(name, tokens)| format!("{name} ({tokens} tokens)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        notes.push(format!(
+            "Long passages were scored on their first tokens: {items}."
+        ));
+    }
+    if let Some(tokens) = query_tokens {
+        notes.push(format!(
+            "The query was scored on its first {tokens} tokens."
+        ));
+    }
+    notes
+}
 
 impl SearchScoring {
     /// Decode the additive metadata from the existing MCP tool envelope.

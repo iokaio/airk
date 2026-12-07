@@ -39,7 +39,7 @@ test('a scoped singleton uses the combined owner and keeps its complete I3 evide
 test('Code search binds scores to their native locations and discloses ordinary fallback', async () => {
   const scope = { owner: 'admin', scope_identity: scopeIdentity, catalog_revision: revision };
   const metadata = { state: 'scored', scope, availability: 'verified', profile_sha256: '09'.repeat(32),
-    ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
+    ordinary_count: 2, eligible_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
   let annotation = metadata;
   const port = browserWorkbenchSearch(projectObservation(describe(), project),
     async (operation, request) => ok(operation, respond(operation, request)),

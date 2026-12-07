@@ -133,7 +133,7 @@ async fn screen_context(
     ordinary_count: usize,
     candidates: Vec<ContextCandidate>,
 ) -> ContextScoring {
-    use airk_core::workbench_scoring::{GTE_MAX_PASSAGE_BYTES, GTE_MAX_QUERY_BYTES};
+    use airk_core::workbench_scoring::GTE_MAX_QUERY_BYTES;
     if candidates.len() < 2 {
         return ContextScoring::Disabled;
     }
@@ -143,9 +143,7 @@ async fn screen_context(
         || candidates.len() > GteRoute::MAX_PAIRS
         || _query.len() > GTE_MAX_QUERY_BYTES
         || candidates.iter().any(|candidate| {
-            candidate.text.len() > GTE_MAX_PASSAGE_BYTES
-                || candidate.item_id.as_bytes() == &[0; 16]
-                || !ids.insert(candidate.item_id)
+            candidate.item_id.as_bytes() == &[0; 16] || !ids.insert(candidate.item_id)
         })
     {
         return ContextScoring::Ordinary {
@@ -174,11 +172,24 @@ async fn screen_context(
             Ok(score) if settings_match(&_revision, ScoringUse::ScreenContext) => {
                 ContextScoring::Scored {
                     profile_sha256: GteRoute::Cpu.digest(raw_digest(CATALOG)),
+                    truncated: score
+                        .passage_tokens
+                        .iter()
+                        .zip(&candidates)
+                        .filter_map(|(tokens, candidate)| {
+                            Some(airk_core::workbench_scoring::ContextTruncation {
+                                item_id: candidate.item_id,
+                                scored_passage_tokens: (*tokens)?,
+                            })
+                        })
+                        .collect(),
                     ranked_item_ids: presentation::order(score.logits)
                         .into_iter()
                         .map(|row| candidates[row.ordinary_rank - 1].item_id)
                         .collect(),
                     ordinary_count,
+                    eligible_count: score.eligible,
+                    scored_query_tokens: score.query_tokens,
                 }
             }
             Ok(_) => ContextScoring::Ordinary {

@@ -1094,15 +1094,17 @@ fn console_context_scoring_discloses_ranked_and_ordinary_item_ids() {
     let selection = serde_json::from_value(json!({
         "ordinary_selected_item_ids": ["a".repeat(32)],
         "scoring": {"state":"scored", "ranked_item_ids":["b".repeat(32), "a".repeat(32)],
-            "ordinary_count":3, "profile_sha256":"c".repeat(64)}
+            "ordinary_count":3, "eligible_count":3, "profile_sha256":"c".repeat(64),
+            "truncated":[{"item_id":"b".repeat(32), "scored_passage_tokens":300}]}
     }))
     .unwrap();
     assert_eq!(
         context_scoring_text(&selection, &[]),
         format!(
-            "Scored 2 of 3 eligible screen items, in relevance order: {}, {}.\nUnscored selection: {}.",
+            "Scored 2 of 3 eligible screen items, in relevance order: {}, {}. Scored 2 of the first 3 screen items before the time limit; the rest are unscored. Long passages were scored on their first tokens: {} (300 tokens).\nUnscored selection: {}.",
             "b".repeat(32),
             "a".repeat(32),
+            "b".repeat(32),
             "a".repeat(32)
         )
     );
@@ -1136,11 +1138,27 @@ fn console_search_presents_native_scored_order_without_renumbering_excerpts() {
     let load = || search::SearchPage::read("settlement", &source).unwrap();
     let mut result = json!({"_meta":{"airk.workbench.search-scoring/1":{
         "scope":source["selection"]["selection"],"state":"scored","availability":"verified",
-        "ordinary_count":2,"profile_sha256":"a".repeat(64),
-        "scored":[{"ordinary_rank":2,"score":0.9},{"ordinary_rank":1,"score":0.1}]
+        "ordinary_count":2,"eligible_count":2,"profile_sha256":"a".repeat(64),
+        "scored":[{"ordinary_rank":2,"score":0.9,"scored_passage_tokens":480},{"ordinary_rank":1,"score":0.1}]
     }}});
     let page = load().with_scoring(&result).unwrap();
     assert_eq!(page.display_positions(), vec![1, 0]);
+    assert!(
+        page.summary()
+            .contains("Long passages were scored on their first tokens: passage 2 (480 tokens).")
+    );
+    // The time limit ended scoring after the first of two eligible passages.
+    let mut early = result.clone();
+    early["_meta"]["airk.workbench.search-scoring/1"]["scored"] =
+        json!([{"ordinary_rank":1,"score":0.4}]);
+    let stopped = load().with_scoring(&early).unwrap();
+    assert_eq!(stopped.display_positions(), vec![0, 1]);
+    assert!(stopped.summary().contains(
+        "Scored 1 of the first 2 results before the time limit; the rest are in ordinary order."
+    ));
+    // An eligible count that is not the leading min(8, hits) is refused.
+    early["_meta"]["airk.workbench.search-scoring/1"]["eligible_count"] = json!(1);
+    assert!(load().with_scoring(&early).is_none());
     let view = views::Panels::search(&page, &Default::default());
     assert_eq!(view.choices[0].command, "/excerpt 2");
     assert!(

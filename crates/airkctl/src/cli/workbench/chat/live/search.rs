@@ -482,14 +482,15 @@ impl SearchPage {
                 scope,
                 scored,
                 ordinary_count,
+                eligible_count,
                 ..
             } => {
                 let ranks: std::collections::BTreeSet<_> =
                     scored.iter().map(|row| row.ordinary_rank).collect();
                 if *ordinary_count != self.passages.len()
                     || scored.is_empty()
-                    || scored.len() > 8
-                    || scored.len() > *ordinary_count
+                    || *eligible_count != (*ordinary_count).min(8)
+                    || scored.len() > *eligible_count
                     || !ranks.into_iter().eq(1..=scored.len())
                     || scored.iter().any(|row| !(0.0..=1.0).contains(&row.score))
                     || scored.windows(2).any(|pair| pair[0].score < pair[1].score)

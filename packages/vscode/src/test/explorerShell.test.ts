@@ -1320,7 +1320,7 @@ test('13.9 a pre-resolved workspace default keeps a retryable Search through rec
         members: [{ index_id: index, memberships: [], source_root_ids: ['src_' + '9'.repeat(32)] }] },
         hits: [{ citation: { path: 'a.ts', start_line: 2, end_line: 4, content_hash: 'cd'.repeat(32) }, text: 'first', truncated: false },
             { citation: { path: 'b.ts', start_line: 1, end_line: 1, content_hash: 'cd'.repeat(32) }, text: 'second', truncated: false }] };
-    const scoring = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 2,
+    const scoring = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 2, eligible_count: 2,
         scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.3 }] };
     const sent: any[] = [], pending: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = [];
     let searchStarted: (() => void) | undefined;

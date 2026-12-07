@@ -74,9 +74,7 @@ The **AIRK Management (v2)** view and its commands cover indexes and sources, jo
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
 
-On Windows and Linux x64, CUDA scoring uses AIRK’s bundled ONNX Runtime providers. You need an NVIDIA GPU with compute capability 8.6 or later, a driver that supports CUDA 12.8, and the user-installed CUDA 12.8 Update 1 and cuDNN 9.10.2 for CUDA 12 (9.10.2.21 on Linux). See `airk help gpu-scoring-windows` or `airk help gpu-scoring-linux` for installation details. Apple silicon Macs use the built-in Core ML route on macOS 15 or later.
-
-GPU scoring is on by default. Turn it off with `workbench.scoring.gpu`. The built-in INT8 CPU route is available on every platform and handles scoring while the GPU warms up or whenever its route is unavailable. `airk scoring status` gives the reason as `CPU fallback: <code> (<text>)`.
+Scoring runs on CPU on every platform, using the built-in INT8 graph. Nothing else needs to be installed, and 1.9 has no GPU scoring route. Search scores up to eight leading results in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result says so for that item. If the time limit ends scoring early, the result says how many results were scored and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

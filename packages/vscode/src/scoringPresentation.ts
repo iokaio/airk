@@ -56,8 +56,15 @@ export function nativeContextSelection(value: unknown, draftIds?: ReadonlySet<st
     if (!ids(selection.ordinary_selected_item_ids) || !(scoring.state === 'disabled'
         || scoring.state === 'ordinary' && typeof scoring.reason === 'string' && /^[a-z_]{1,40}$/.test(scoring.reason)
         || scoring.state === 'scored' && ids(scoring.ranked_item_ids) && scoring.ranked_item_ids.length > 0
-            && scoring.ranked_item_ids.length <= 8 && typeof scoring.ordinary_count === 'number'
-            && Number.isSafeInteger(scoring.ordinary_count) && scoring.ordinary_count >= scoring.ranked_item_ids.length
+            && typeof scoring.ordinary_count === 'number' && Number.isSafeInteger(scoring.ordinary_count)
+            // The scored prefix may stop early at the time limit (decision 86).
+            && scoring.eligible_count === Math.min(8, scoring.ordinary_count)
+            && scoring.ranked_item_ids.length <= scoring.eligible_count
+            && scoredTokens(scoring.scored_query_tokens, 256)
+            && (scoring.truncated == null || Array.isArray(scoring.truncated)
+                && ids(scoring.truncated.map(row => object(row).item_id))
+                && scoring.truncated.every(row => (scoring.ranked_item_ids as unknown[]).includes(object(row).item_id)
+                    && object(row).scored_passage_tokens != null && scoredTokens(object(row).scored_passage_tokens, 509)))
             && typeof scoring.profile_sha256 === 'string' && /^[a-f0-9]{64}$/.test(scoring.profile_sha256))) {
         throw new Error('Screen context selection does not match this preview.');
     }
@@ -78,6 +85,38 @@ export function contextScoringLines(selection: WorkbenchContextSelection | null 
         const reason = scoring.reason === 'timed_out' ? 'missed its deadline (timed_out)' : 'was unavailable (' + scoring.reason + ')';
         return ['Using the unscored selection because local scoring ' + reason + '.', ordinary];
     }
-    return ['Scored ' + scoring.ranked_item_ids.length + ' of ' + scoring.ordinary_count
-        + ' eligible screen items, in relevance order: ' + names(scoring.ranked_item_ids) + '.', ordinary];
+    const notes = scoringCoverageNotes('screen_context', scoring.ranked_item_ids.length, scoring.eligible_count,
+        (scoring.truncated ?? []).map(row => [names([row.item_id]), row.scored_passage_tokens]), scoring.scored_query_tokens);
+    return [['Scored ' + scoring.ranked_item_ids.length + ' of ' + scoring.ordinary_count
+        + ' eligible screen items, in relevance order: ' + names(scoring.ranked_item_ids) + '.', ...notes].join(' '), ordinary];
+}
+
+/** An absent count, or a whole number of scored tokens within the model input. */
+export function scoredTokens(value: unknown, most: number): boolean {
+    return value == null || typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= most;
+}
+
+/**
+ * The coverage disclosures shown with a scored result (decision 86). The
+ * sentences match the native owner, `coverage_notes` in airk-core.
+ */
+export function scoringCoverageNotes(purpose: 'search' | 'screen_context', scored: number, eligible: number,
+    shortened: readonly (readonly [string, number])[], queryTokens?: number | null): string[] {
+    const notes: string[] = [];
+    if (scored < eligible) {
+        notes.push('Scored ' + scored + ' of the first ' + eligible + (purpose === 'search'
+            ? ' results before the time limit; the rest are in ordinary order.'
+            : ' screen items before the time limit; the rest are unscored.'));
+    }
+    if (shortened.length) {
+        notes.push('Long passages were scored on their first tokens: '
+            + shortened.map(([name, tokens]) => name + ' (' + tokens + ' tokens)').join(', ') + '.');
+    }
+    if (queryTokens != null) notes.push('The query was scored on its first ' + queryTokens + ' tokens.');
+    return notes;
+}
+
+/** The per-result disclosure beside a score, or nothing when the whole passage was scored. */
+export function scoredPassageNote(tokens: number | null | undefined): string {
+    return tokens == null ? '' : ' · scored on the first ' + tokens + ' tokens';
 }

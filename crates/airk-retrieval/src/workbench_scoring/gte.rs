@@ -1,21 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Compile intact ModernBERT cross-encoder pairs using the pinned tokenizer.
+//! Compile ModernBERT cross-encoder pairs using the pinned tokenizer.
+//!
+//! A pair longer than the compiled width is shortened for scoring only
+//! (decision 86): the query keeps its first `GTE_MAX_QUERY_TOKENS` tokens and
+//! the passage keeps the leading tokens that still fit. The caller keeps the
+//! original text and discloses the shortened span.
 
-use airk_core::workbench_scoring::{GTE_MAX_PASSAGE_BYTES, GTE_MAX_QUERY_BYTES, GteRoute};
+use airk_core::workbench_scoring::{
+    GTE_MAX_PASSAGE_BYTES, GTE_MAX_QUERY_BYTES, GTE_MAX_QUERY_TOKENS, GteRoute,
+};
 use anyhow::{Result, ensure};
 use tokenizers::Tokenizer;
 
+const CLS_ID: u32 = 50281;
+const SEP_ID: u32 = 50282;
 const PAD_ID: u32 = 50283;
 
 pub struct GteCompiler {
     tokenizer: Tokenizer,
 }
 
-pub struct GteBatch {
-    pub rows: usize,
-    pub width: usize,
+/// A tokenized query, shortened to its first `GTE_MAX_QUERY_TOKENS` tokens.
+pub struct GteQuery {
+    ids: Vec<u32>,
+    /// The number of query tokens scored, when the query was shortened.
+    pub scored_tokens: Option<u32>,
+}
+
+/// One `[CLS] query [SEP] passage [SEP]` pair at its natural width.
+pub struct GtePair {
     pub input_ids: Vec<i64>,
-    pub attention_mask: Vec<i64>,
+    /// The number of leading passage tokens scored, when the passage was
+    /// shortened to fit the compiled width or its byte bound.
+    pub scored_passage_tokens: Option<u32>,
 }
 
 impl GteCompiler {
@@ -27,13 +44,13 @@ impl GteCompiler {
         );
         let mut tokenizer =
             Tokenizer::from_bytes(tokenizer).map_err(|error| anyhow::anyhow!("{error}"))?;
-        // The publisher serializes a fixed 8000-position policy. AIRK
-        // refuses overflow and pads to the longest intact pair in this batch.
+        // The publisher serializes a fixed 8000-position policy. AIRK owns
+        // truncation and never pads: each pair runs at its natural width.
         tokenizer
             .with_truncation(None)
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         tokenizer.with_padding(None);
-        for (token, id) in [("[CLS]", 50281), ("[SEP]", 50282), ("[PAD]", PAD_ID)] {
+        for (token, id) in [("[CLS]", CLS_ID), ("[SEP]", SEP_ID), ("[PAD]", PAD_ID)] {
             ensure!(
                 tokenizer.token_to_id(token) == Some(id),
                 "gte tokenizer special token binding differs"
@@ -42,55 +59,54 @@ impl GteCompiler {
         Ok(Self { tokenizer })
     }
 
-    pub fn compile(
-        &self,
-        query: &str,
-        passages: &[impl AsRef<str>],
-        route: GteRoute,
-    ) -> Result<GteBatch> {
+    fn ids(&self, text: &str) -> Result<Vec<u32>> {
+        // The pinned template is `[CLS] A [SEP] B [SEP]` with independently
+        // encoded sequences, so the two sides are encoded apart and joined.
+        let encoding = self
+            .tokenizer
+            .encode(text, false)
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(encoding.get_ids().to_vec())
+    }
+
+    pub fn query(&self, query: &str) -> Result<GteQuery> {
         ensure!(
-            !query.trim().is_empty()
-                && query.len() <= GTE_MAX_QUERY_BYTES
-                && (1..=route.max_pairs()).contains(&passages.len()),
-            "gte query or candidate count exceeds the scoring bounds"
+            !query.trim().is_empty() && query.len() <= GTE_MAX_QUERY_BYTES,
+            "gte query exceeds the scoring bounds"
         );
-        let mut pairs = Vec::with_capacity(passages.len());
-        let mut width = 0;
-        for passage in passages {
-            let passage = passage.as_ref();
-            ensure!(
-                !passage.trim().is_empty() && passage.len() <= GTE_MAX_PASSAGE_BYTES,
-                "gte passage exceeds the scoring bounds"
-            );
-            let encoding = self
-                .tokenizer
-                .encode((query, passage), true)
-                .map_err(|error| anyhow::anyhow!("{error}"))?;
-            ensure!(
-                (4..=route.max_pair_tokens()).contains(&encoding.len()),
-                "gte pair exceeds the token bounds"
-            );
-            width = width.max(encoding.len());
-            pairs.push(encoding);
+        let mut ids = self.ids(query)?;
+        ensure!(!ids.is_empty(), "gte query has no tokens");
+        let scored_tokens = (ids.len() > GTE_MAX_QUERY_TOKENS).then(|| {
+            ids.truncate(GTE_MAX_QUERY_TOKENS);
+            GTE_MAX_QUERY_TOKENS as u32
+        });
+        Ok(GteQuery { ids, scored_tokens })
+    }
+
+    pub fn pair(&self, query: &GteQuery, passage: &str, route: GteRoute) -> Result<GtePair> {
+        ensure!(!passage.trim().is_empty(), "gte passage is empty");
+        // A passage over the byte bound is cut at a character boundary before
+        // tokenizing, which bounds the tokenizer's work.
+        let mut end = passage.len().min(GTE_MAX_PASSAGE_BYTES);
+        while !passage.is_char_boundary(end) {
+            end -= 1;
         }
-        let tokens = pairs.len() * width;
-        ensure!(
-            tokens <= route.max_total_tokens(),
-            "gte batch exceeds the token budget"
-        );
-        let mut input_ids = Vec::with_capacity(tokens);
-        let mut attention_mask = Vec::with_capacity(tokens);
-        for (row, encoding) in pairs.iter().enumerate() {
-            input_ids.extend(encoding.get_ids().iter().copied().map(i64::from));
-            attention_mask.extend(encoding.get_attention_mask().iter().copied().map(i64::from));
-            input_ids.resize((row + 1) * width, i64::from(PAD_ID));
-            attention_mask.resize((row + 1) * width, 0);
-        }
-        Ok(GteBatch {
-            rows: pairs.len(),
-            width,
+        let mut ids = self.ids(&passage[..end])?;
+        ensure!(!ids.is_empty(), "gte passage has no tokens");
+        let room = route.max_pair_tokens() - 3 - query.ids.len();
+        let shortened = end < passage.len() || ids.len() > room;
+        ids.truncate(room);
+        let scored_passage_tokens = shortened.then_some(ids.len() as u32);
+        let input_ids = std::iter::once(CLS_ID)
+            .chain(query.ids.iter().copied())
+            .chain(std::iter::once(SEP_ID))
+            .chain(ids)
+            .chain(std::iter::once(SEP_ID))
+            .map(i64::from)
+            .collect();
+        Ok(GtePair {
             input_ids,
-            attention_mask,
+            scored_passage_tokens,
         })
     }
 }
@@ -113,50 +129,71 @@ mod tests {
         attention_mask: Vec<i64>,
     }
 
-    #[test]
-    fn gte_matches_independent_paired_token_and_mask_witness() -> Result<()> {
+    fn compiler() -> Result<GteCompiler> {
         let payload = std::env::var_os("AIRK_TEST_GTE_PAYLOAD").ok_or_else(|| {
             anyhow::anyhow!("set AIRK_TEST_GTE_PAYLOAD to the verified gte model directory")
         })?;
         let tokenizer = std::fs::read(std::path::Path::new(&payload).join("tokenizer.json"))?;
+        GteCompiler::from_verified(&tokenizer)
+    }
+
+    #[test]
+    fn gte_matches_independent_paired_token_and_mask_witness() -> Result<()> {
         let reference: Reference = serde_json::from_slice(include_bytes!(
             "../../../../scripts/workbench-scoring/gte-reference.json"
         ))?;
         assert_eq!(reference.rows.len(), 4);
-        let compiler = GteCompiler::from_verified(&tokenizer)?;
+        let compiler = compiler()?;
         for row in &reference.rows {
             let end = row
                 .attention_mask
                 .iter()
                 .take_while(|&&mask| mask == 1)
                 .count();
-            let result = compiler.compile(&row.query, &[&row.passage], GteRoute::Cpu)?;
-            assert_eq!(result.input_ids, row.input_ids[..end]);
-            assert_eq!(result.attention_mask, row.attention_mask[..end]);
+            let query = compiler.query(&row.query)?;
+            assert_eq!(query.scored_tokens, None);
+            let pair = compiler.pair(&query, &row.passage, GteRoute::Cpu)?;
+            assert_eq!(pair.input_ids, row.input_ids[..end]);
+            assert_eq!(pair.scored_passage_tokens, None);
         }
-        let [first, second, _, duplicate] = &reference.rows[..] else {
-            unreachable!("reference row count checked above")
-        };
-        let batch = compiler.compile(
-            &first.query,
-            &[&first.passage, &second.passage, &duplicate.passage],
-            GteRoute::Cpu,
-        )?;
-        assert_eq!(batch.width, 22);
-        for (index, row) in [first, second, duplicate].into_iter().enumerate() {
-            let range = index * batch.width..(index + 1) * batch.width;
-            assert_eq!(batch.input_ids[range.clone()], row.input_ids[..batch.width]);
-            assert_eq!(
-                batch.attention_mask[range],
-                row.attention_mask[..batch.width]
-            );
-        }
-        let passes_byte_limit = " z".repeat(512);
-        assert!(
-            compiler
-                .compile("Question", &[passes_byte_limit], GteRoute::Cpu)
-                .is_err()
-        );
+        Ok(())
+    }
+
+    /// Independent expectations: " z" is one token (1182), "Question" is
+    /// one token, and the pair template adds three special tokens.
+    #[test]
+    fn a_long_passage_keeps_its_leading_tokens_and_reports_how_many() -> Result<()> {
+        let compiler = compiler()?;
+        let query = compiler.query("Question")?;
+        let whole = compiler.pair(&query, &" z".repeat(508), GteRoute::Cpu)?;
+        assert_eq!(whole.input_ids.len(), 512);
+        assert_eq!(whole.scored_passage_tokens, None);
+        let long = compiler.pair(&query, &" z".repeat(512), GteRoute::Cpu)?;
+        assert_eq!(long.input_ids, whole.input_ids);
+        assert_eq!(long.scored_passage_tokens, Some(508));
+        // Past the byte bound the passage is cut before tokenizing; a
+        // multi-byte character at the cut is dropped whole.
+        let bytes = "é".repeat(5000);
+        let cut = compiler.pair(&query, &bytes, GteRoute::Cpu)?;
+        assert!(cut.scored_passage_tokens.is_some());
+        assert!(cut.input_ids.len() <= 512);
+        assert_eq!(cut.input_ids.last(), Some(&50282));
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_query_keeps_its_first_256_tokens_and_leaves_room_for_the_passage() -> Result<()> {
+        let compiler = compiler()?;
+        let short = compiler.query(&" z".repeat(256))?;
+        assert_eq!(short.scored_tokens, None);
+        let long = compiler.query(&" z".repeat(300))?;
+        assert_eq!(long.scored_tokens, Some(256));
+        let pair = compiler.pair(&long, &" z".repeat(400), GteRoute::Cpu)?;
+        assert_eq!(pair.input_ids.len(), 512);
+        assert_eq!(pair.scored_passage_tokens, Some(253));
+        assert_eq!(pair.input_ids[257], 50282);
+        assert!(compiler.query("  ").is_err());
+        assert!(compiler.pair(&long, " ", GteRoute::Cpu).is_err());
         Ok(())
     }
 }

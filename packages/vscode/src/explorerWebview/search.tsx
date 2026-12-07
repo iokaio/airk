@@ -155,8 +155,9 @@ export function SearchScreen(props: ScreenProps) {
                     <ol class="hits" start={page * 20 + 1}>
                         {searchPage(shownHits, page).map(hit => {
                             const originalRank = result.hits.indexOf(hit) + 1;
-                            const score = ordinaryView !== result
-                                ? result.scoring?.scores?.find(row => row.ordinaryRank === originalRank)?.score : undefined;
+                            const scored = ordinaryView !== result
+                                ? result.scoring?.scores?.find(row => row.ordinaryRank === originalRank) : undefined;
+                            const score = scored?.score;
                             const outcome = opened[hit.ref];
                             const passage = passages[hit.ref];
                             return (
@@ -167,7 +168,7 @@ export function SearchScreen(props: ScreenProps) {
                                         {hit.location && <span class="tag" title="Original document location">{hit.location}</span>}
                                         {hit.indexId && <span class="tag" title={`Selected Projects: ${hit.projectIds?.join(', ') ?? ''}`}>{hit.indexId}</span>}
                                         {hit.truncated && <span class="tag">truncated</span>}
-                                        {score !== undefined && <span class="tag">Score {score.toFixed(3)} · ordinary rank {originalRank}</span>}
+                                        {score !== undefined && <span class="tag">Score {score.toFixed(3)} · ordinary rank {originalRank}{scored?.scoredPassageTokens === undefined ? '' : ' · scored on the first ' + scored.scoredPassageTokens + ' tokens'}</span>}
                                         <span class="spacer" />
                                         <button type="button" class="ghost" onClick={() => { void expand(hit.ref); }}>Expand</button>
                                         <button type="button" class="ghost" onClick={() => props.inspect(hit.ref)}>Inspect</button>

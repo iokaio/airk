@@ -179,8 +179,12 @@ impl ScoreJob<Resident> for Job {
         }
         let resident = model.as_mut().ok_or(ReadRefusal::Runtime)?;
         let inputs = &self.inputs[..self.inputs.len().min(GteRoute::Cpu.max_pairs())];
+        let scored = resident.score(&self.query, inputs, options, deadline)?;
         Ok(Score {
-            logits: resident.score(&self.query, inputs, options, deadline)?,
+            eligible: inputs.len(),
+            logits: scored.logits,
+            passage_tokens: scored.passage_tokens,
+            query_tokens: scored.query_tokens,
         })
     }
 }
@@ -230,9 +234,24 @@ pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
     });
 }
 
+/// The scored rank-order prefix of one request (decision 86).
+#[derive(Debug, PartialEq)]
 pub(super) struct Score {
+    /// The leading candidates offered for scoring.
+    pub(super) eligible: usize,
+    /// One logit per scored candidate, in ordinary rank order. Fewer than
+    /// `eligible` means the deadline ended scoring early.
     pub(super) logits: Vec<f32>,
+    /// For each scored candidate: the leading passage tokens scored, when
+    /// its passage was shortened.
+    pub(super) passage_tokens: Vec<Option<u32>>,
+    /// The leading query tokens scored, when the query was shortened.
+    pub(super) query_tokens: Option<u32>,
 }
+
+/// After the deadline terminates the in-flight pair, the worker has this long
+/// to hand back the scored prefix. One ORT node is a few milliseconds.
+const PREFIX_HANDBACK: Duration = Duration::from_millis(250);
 
 impl<T: Send + 'static> Owner<T> {
     fn custody(&self) -> std::sync::MutexGuard<'_, Custody<T>> {
@@ -323,6 +342,7 @@ impl<T: Send + 'static> Owner<T> {
         };
         let options = Arc::new(RunOptions::new().map_err(|_| ReadRefusal::Runtime)?);
         let _stop = StopOnDrop(options.clone());
+        let stop = options.clone();
         let custody = self.custody.clone();
         let native_context = context.clone();
         let worker_ticket = ticket.clone();
@@ -368,8 +388,16 @@ impl<T: Send + 'static> Owner<T> {
             () = self.closing.cancelled() => Err(ReadRefusal::ConfigurationChanged),
             () = ticket.cancelled() => Err(ReadRefusal::ConfigurationChanged),
             () = context.cancellation().cancelled() => Err(ReadRefusal::TimedOut),
-            () = tokio::time::sleep_until(deadline.into()) => Err(ReadRefusal::TimedOut),
             result = &mut task => result.map_err(|_| ReadRefusal::Runtime)?,
+            () = tokio::time::sleep_until(deadline.into()) => {
+                // The deadline ends scoring, not the result: stop the pair
+                // in flight and take the prefix the worker already scored.
+                let _ = stop.terminate();
+                match tokio::time::timeout(PREFIX_HANDBACK, &mut task).await {
+                    Ok(result) => result.map_err(|_| ReadRefusal::Runtime)?,
+                    Err(_) => Err(ReadRefusal::TimedOut),
+                }
+            }
         }
     }
 }
@@ -378,6 +406,103 @@ impl<T: Send + 'static> Owner<T> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A job whose worker scores two of four pairs before the deadline, then
+    /// either hands the prefix back or stays blocked until released.
+    struct PrefixJob {
+        ticket: CancellationToken,
+        started: Instant,
+        hold: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl ScoreJob<()> for PrefixJob {
+        fn admission(&self) -> (Instant, CancellationToken) {
+            (self.started, self.ticket.clone())
+        }
+
+        fn settings_current(&self) -> bool {
+            !self.ticket.is_cancelled()
+        }
+
+        fn check_live(&self, _context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+            Ok(())
+        }
+
+        fn attempt(
+            &self,
+            model: &mut Option<()>,
+            _options: &RunOptions,
+            _context: &ReadAttemptContext,
+            deadline: Instant,
+            _verified: &mut bool,
+        ) -> Result<Score, ReadRefusal> {
+            *model = Some(());
+            // The third pair is in flight when the deadline arrives.
+            std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            if let Some(hold) = &self.hold {
+                let _ = hold.recv();
+            }
+            Ok(Score {
+                eligible: 4,
+                logits: vec![0.25, 0.75],
+                passage_tokens: vec![None, Some(300)],
+                query_tokens: None,
+            })
+        }
+    }
+
+    fn prefix_request(
+        scorer: &Owner<()>,
+        hold: Option<std::sync::mpsc::Receiver<()>>,
+    ) -> (PrefixJob, ReadAttemptContext) {
+        // A resident model and a request admitted just under the warm budget
+        // ago: its deadline is 40 ms away without any test-side waiting.
+        let ticket = scorer.ticket();
+        scorer.custody().park(&ticket, &mut Some(())).unwrap();
+        let started =
+            Instant::now() + Duration::from_millis(40) - Duration::from_millis(GTE_WARM_MS);
+        let context = ReadAttemptContext::new(
+            Instant::now() + Duration::from_secs(30),
+            CancellationToken::new(),
+        );
+        let job = PrefixJob {
+            ticket: scorer.ticket(),
+            started,
+            hold,
+        };
+        (job, context)
+    }
+
+    #[tokio::test]
+    async fn the_deadline_returns_the_scored_prefix_instead_of_a_timeout() {
+        let scorer = Owner::<()>::default();
+        let (job, context) = prefix_request(&scorer, None);
+        let score = scorer.score(job, &context).await.unwrap();
+        assert_eq!(
+            score,
+            Score {
+                eligible: 4,
+                logits: vec![0.25, 0.75],
+                passage_tokens: vec![None, Some(300)],
+                query_tokens: None,
+            }
+        );
+        assert_eq!(scorer.observe().active_route, Some(GteRoute::Cpu));
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_does_not_hand_back_in_time_is_a_timeout() {
+        let scorer = Owner::<()>::default();
+        let (release, hold) = std::sync::mpsc::channel();
+        let (job, context) = prefix_request(&scorer, Some(hold));
+        assert_eq!(
+            scorer.score(job, &context).await,
+            Err(ReadRefusal::TimedOut)
+        );
+        // The worker still owns the lane until it settles.
+        assert!(scorer.busy());
+        release.send(()).unwrap();
+    }
 
     struct Model(Arc<AtomicBool>);
 

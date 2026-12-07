@@ -3,8 +3,8 @@ import type { HitView, PassageView, SearchResultView, SearchScopeSummary, Semant
 import { orderSearchHitsByRank } from './explorerContracts';
 import type { SearchLocation, SearchState } from './workbench/contracts';
 import type { WorkbenchSearchScoring } from './generated/i3';
-import { VERIFIED_SCORING_LABEL } from './scoringPresentation';
-export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
+import { VERIFIED_SCORING_LABEL, scoredTokens, scoringCoverageNotes } from './scoringPresentation';
+export { VERIFIED_SCORING_LABEL, SCORING_RELEVANCE, scoredPassageNote, scoringStatusFacts, scoringStatusLines } from './scoringPresentation';
 import { explorerError } from './explorerErrors';
 import { EvidenceFailure } from './explorerEvidenceCore';
 import { evidenceRows } from './workbenchRender';
@@ -74,7 +74,10 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
     const hits = combined ? payload.ranking : payload.hits;
     const rows = Array.isArray(value.scored) ? value.scored.map(obj) : [];
     if (value.state !== 'scored' || !Array.isArray(hits) || value.ordinary_count !== hits.length || rows.length === 0
-        || rows.length > Math.min(8, hits.length) || !['verified', 'unverified'].includes(String(value.availability))
+        // The scored prefix may stop early at the time limit (decision 86).
+        || value.eligible_count !== Math.min(8, hits.length) || rows.length > value.eligible_count
+        || !scoredTokens(value.scored_query_tokens, 256) || rows.some(row => !scoredTokens(row.scored_passage_tokens, 509))
+        || !['verified', 'unverified'].includes(String(value.availability))
         || typeof value.profile_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(value.profile_sha256)
         || new Set(rows.map(row => row.ordinary_rank)).size !== rows.length
         || rows.some((row, index) => typeof row.ordinary_rank !== 'number' || !Number.isSafeInteger(row.ordinary_rank)
@@ -176,8 +179,12 @@ export function projectScoredCode(
 export function scoringMessage(scoring: WorkbenchSearchScoring): string {
     if (scoring.state === 'scored') {
         const label = scoring.availability === 'verified' ? VERIFIED_SCORING_LABEL : scoring.availability;
-        return 'Local scoring · ' + label + ' · '
-            + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.';
+        const shortened = scoring.scored.filter(row => row.scored_passage_tokens != null)
+            .sort((left, right) => left.ordinary_rank - right.ordinary_rank)
+            .map(row => ['passage ' + row.ordinary_rank, row.scored_passage_tokens as number] as const);
+        return ['Local scoring · ' + label + ' · '
+            + scoring.scored.length + ' of ' + scoring.ordinary_count + ' passages scored.',
+        ...scoringCoverageNotes('search', scoring.scored.length, scoring.eligible_count, shortened, scoring.scored_query_tokens)].join(' ');
     }
     if (scoring.reason === 'timed_out') return 'Showing ordinary order because local scoring missed its deadline (timed_out).';
     if (scoring.reason === 'insufficient_host_memory') return 'Showing ordinary order because local scoring needs more system memory (insufficient_host_memory).';
@@ -394,7 +401,8 @@ export function searchView(project: string, message: WebviewMessageOf<'search.ru
     return { query: message.query, appliedMode: applied.mode, ordering: applied.ordering, returned: hits.length, limit: message.limit,
         truncated: payload.truncated === true || payload.partial === true, ...(publication ? { publication } : {}), ...(applied.semantic ? { semantic: applied.semantic } : {}), hits, warnings,
         ...(scoring ? { scoring: { message: scoringMessage(scoring),
-            ...(scoring.state === 'scored' ? { scores: scoring.scored.map(row => ({ ordinaryRank: row.ordinary_rank, score: row.score })) } : {}),
+            ...(scoring.state === 'scored' ? { scores: scoring.scored.map(row => ({ ordinaryRank: row.ordinary_rank, score: row.score,
+                ...(row.scored_passage_tokens != null ? { scoredPassageTokens: row.scored_passage_tokens } : {}) })) } : {}),
         } } : {}),
         ...(combined || scoring || complete || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
 }

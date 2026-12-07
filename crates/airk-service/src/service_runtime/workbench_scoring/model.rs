@@ -5,7 +5,7 @@ use airk_core::workbench_scoring::{
     GTE_INSTALL_DIR, GTE_TOKENIZER, GteCatalog, GteRoute, ReadRefusal, raw_digest,
 };
 use airk_process::directory::OpenedDirectory;
-use airk_retrieval::workbench_scoring::{GteBatch, GteCompiler};
+use airk_retrieval::workbench_scoring::GteCompiler;
 use ort::{
     execution_providers::CPUExecutionProvider,
     session::{
@@ -140,18 +140,42 @@ impl Resident {
         })
     }
 
+    /// Score the candidates in ordinary rank order, one natural-width pair
+    /// at a time, and keep the scored prefix when the deadline ends scoring
+    /// (decision 86). A pair longer than the compiled width is scored on its
+    /// leading tokens and says so.
     pub(super) fn score(
         &mut self,
         query: &str,
         input: &[String],
         options: &RunOptions,
         deadline: Instant,
-    ) -> Result<Vec<f32>, ReadRefusal> {
-        let pairs = self
+    ) -> Result<Scored, ReadRefusal> {
+        let query = self
             .compiler
-            .compile(query, input, self.route)
+            .query(query)
             .map_err(|_| ReadRefusal::Budget)?;
-        self.score_batch(&pairs, options, deadline)
+        // Every pair compiles before any inference, so a malformed candidate
+        // refuses the request instead of ending the prefix early.
+        let pairs = input
+            .iter()
+            .map(|passage| self.compiler.pair(&query, passage, self.route))
+            .collect::<anyhow::Result<Vec<_>>>()
+            .map_err(|_| ReadRefusal::Budget)?;
+        let (route, session) = (self.route, &mut self.session);
+        let logits = score_prefix(
+            &pairs,
+            || Instant::now() >= deadline,
+            |pair| run_pair(session, route, &pair.input_ids, options),
+        )?;
+        Ok(Scored {
+            passage_tokens: pairs[..logits.len()]
+                .iter()
+                .map(|pair| pair.scored_passage_tokens)
+                .collect(),
+            query_tokens: query.scored_tokens,
+            logits,
+        })
     }
 
     pub(super) fn qualify_pair(
@@ -160,53 +184,54 @@ impl Resident {
         passage: &str,
         expected_ids: &[i64],
         options: &RunOptions,
-        deadline: Instant,
     ) -> anyhow::Result<f32> {
-        let pairs = self.compiler.compile(query, &[passage], self.route)?;
+        let query = self.compiler.query(query)?;
+        let pair = self.compiler.pair(&query, passage, self.route)?;
         anyhow::ensure!(
-            pairs.input_ids == expected_ids
-                && pairs.width == expected_ids.len()
-                && pairs.attention_mask.iter().all(|&value| value == 1),
+            pair.input_ids == expected_ids
+                && query.scored_tokens.is_none()
+                && pair.scored_passage_tokens.is_none(),
             "gte qualification tokenizer differs from the frozen pair"
         );
-        let values = self
-            .score_batch(&pairs, options, deadline)
-            .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))?;
-        anyhow::ensure!(values.len() == 1, "gte qualification requires one logit");
-        Ok(values[0])
+        run_pair(&mut self.session, self.route, &pair.input_ids, options)
+            .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))
     }
+}
 
-    fn score_batch(
-        &mut self,
-        pairs: &GteBatch,
-        options: &RunOptions,
-        deadline: Instant,
-    ) -> Result<Vec<f32>, ReadRefusal> {
-        let mut logits = Vec::with_capacity(pairs.rows);
-        for (ids, mask) in pairs
-            .input_ids
-            .chunks_exact(pairs.width)
-            .zip(pairs.attention_mask.chunks_exact(pairs.width))
-        {
-            if Instant::now() >= deadline {
-                return Err(ReadRefusal::TimedOut);
-            }
-            // Keep the independent padded representation out of ORT. The
-            // production path runs only natural-width single pairs.
-            let actual = mask.partition_point(|&value| value == 1);
-            if mask[actual..].iter().any(|&value| value != 0) {
-                return Err(ReadRefusal::Budget);
-            }
-            logits.push(run_pair(
-                &mut self.session,
-                self.route,
-                &ids[..actual],
-                &mask[..actual],
-                options,
-            )?);
+/// The scored rank-order prefix of one request.
+pub(super) struct Scored {
+    pub(super) logits: Vec<f32>,
+    /// For each scored pair: the leading passage tokens scored, when the
+    /// passage was shortened.
+    pub(super) passage_tokens: Vec<Option<u32>>,
+    /// The leading query tokens scored, when the query was shortened.
+    pub(super) query_tokens: Option<u32>,
+}
+
+/// Run `pairs` in order until `expired` reports the deadline, and return the
+/// finished prefix. The deadline also terminates an in-flight pair, which
+/// then fails; that pair is dropped and the prefix stands. A failure before
+/// the deadline refuses the request, and no finished pair is a timeout.
+fn score_prefix<P>(
+    pairs: &[P],
+    mut expired: impl FnMut() -> bool,
+    mut run: impl FnMut(&P) -> Result<f32, ReadRefusal>,
+) -> Result<Vec<f32>, ReadRefusal> {
+    let mut logits = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        if expired() {
+            break;
         }
-        Ok(logits)
+        match run(pair) {
+            Ok(logit) => logits.push(logit),
+            Err(ReadRefusal::Runtime) if expired() => break,
+            Err(reason) => return Err(reason),
+        }
     }
+    if logits.is_empty() {
+        return Err(ReadRefusal::TimedOut);
+    }
+    Ok(logits)
 }
 
 // ORT sessions elsewhere in AIRK keep their default allocators. The gte
@@ -310,25 +335,17 @@ fn cpu_session(builder: SessionBuilder, bytes: &[u8]) -> anyhow::Result<Session>
         .commit_from_memory(bytes)?)
 }
 
-fn full_pair(route: GteRoute, ids: &[i64], mask: &[i64]) -> Result<(), ReadRefusal> {
-    if ids.len() != mask.len()
-        || !(4..=route.max_pair_tokens()).contains(&ids.len())
-        || mask.iter().any(|&value| value != 1)
-    {
-        return Err(ReadRefusal::Budget);
-    }
-    Ok(())
-}
-
 fn run_pair(
     session: &mut Session,
     route: GteRoute,
     ids: &[i64],
-    mask: &[i64],
     options: &RunOptions,
 ) -> Result<f32, ReadRefusal> {
-    full_pair(route, ids, mask)?;
-    run_tensor(session, ids, mask, options)
+    // Only whole, natural-width pairs enter ORT; AIRK never pads.
+    if !(4..=route.max_pair_tokens()).contains(&ids.len()) {
+        return Err(ReadRefusal::Budget);
+    }
+    run_tensor(session, ids, &vec![1; ids.len()], options)
 }
 
 fn run_tensor(
@@ -382,23 +399,40 @@ mod tests {
     }
 
     #[test]
-    fn mixed_length_padded_input_cannot_enter_ort() {
-        assert_eq!(
-            full_pair(
-                GteRoute::Cpu,
-                &[50281, 100, 50282, 110, 50282, 50283],
-                &[1, 1, 1, 1, 1, 0]
-            ),
-            Err(ReadRefusal::Budget)
-        );
-        assert_eq!(
-            full_pair(
-                GteRoute::Cpu,
-                &[50281, 100, 50282, 110, 50282],
-                &[1, 1, 1, 1, 1]
-            ),
-            Ok(())
-        );
+    fn the_deadline_keeps_the_scored_prefix_in_rank_order() {
+        // An injected clock: `ticks` counts deadline checks, and the deadline
+        // passes at `expires_at`.
+        let run = |expires_at: usize, fail_at: Option<usize>| {
+            let ticks = std::cell::Cell::new(0);
+            let ran = std::cell::Cell::new(0);
+            let result = score_prefix(
+                &[0.5_f32, 0.25, 0.75, 0.125],
+                || {
+                    ticks.set(ticks.get() + 1);
+                    ticks.get() > expires_at
+                },
+                |logit| {
+                    ran.set(ran.get() + 1);
+                    if fail_at == Some(ran.get()) {
+                        Err(ReadRefusal::Runtime)
+                    } else {
+                        Ok(*logit)
+                    }
+                },
+            );
+            (result, ran.get())
+        };
+        // No deadline: every pair, in the order offered.
+        assert_eq!(run(usize::MAX, None), (Ok(vec![0.5, 0.25, 0.75, 0.125]), 4));
+        // The deadline passes after two pairs: the third never starts.
+        assert_eq!(run(2, None), (Ok(vec![0.5, 0.25]), 2));
+        // The deadline terminates the third pair in flight: the prefix stands.
+        assert_eq!(run(3, Some(3)), (Ok(vec![0.5, 0.25]), 3));
+        // A failure before the deadline refuses the whole request.
+        assert_eq!(run(usize::MAX, Some(2)), (Err(ReadRefusal::Runtime), 2));
+        // Nothing finished before the deadline is a timeout, not a score.
+        assert_eq!(run(0, None), (Err(ReadRefusal::TimedOut), 0));
+        assert_eq!(run(1, Some(1)), (Err(ReadRefusal::TimedOut), 1));
     }
 
     #[test]
@@ -506,22 +540,19 @@ mod tests {
         for tensor in tensors {
             let [index] = tensor.indices;
             let (query, passage) = &passages[index];
-            let input = resident.compiler.compile(query, &[passage], route)?;
-            assert_eq!(input.width, tensor.width);
+            let compiled = resident.compiler.query(query)?;
+            let input = resident.compiler.pair(&compiled, passage, route)?;
+            assert_eq!(input.input_ids.len(), tensor.width);
             assert_eq!(
                 input.input_ids, tensor.input_ids,
                 "token IDs for row {index}"
             );
-            assert_eq!(
-                input.attention_mask, tensor.attention_mask,
-                "mask for row {index}"
-            );
+            // The frozen tensors are whole pairs: no padding, a mask of ones.
+            assert_eq!(tensor.attention_mask, vec![1; tensor.width]);
+            assert_eq!(input.scored_passage_tokens, None);
             let score = |resident: &mut Resident| {
-                let logits = resident
-                    .score_batch(&input, &options, Instant::now() + Duration::from_secs(2))
-                    .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))?;
-                assert_eq!(logits.len(), 1);
-                Ok::<_, anyhow::Error>(logits[0])
+                run_pair(&mut resident.session, route, &input.input_ids, &options)
+                    .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))
             };
             let observed = score(&mut resident)?;
             let repeated = score(&mut resident)?;
@@ -560,8 +591,9 @@ mod tests {
             let warm = resident
                 .score(passages[group * 3].0, &group_passages, &options, deadline)
                 .map_err(|reason| anyhow::anyhow!("warm group {group} refused: {reason:?}"))?;
+            assert_eq!(warm.passage_tokens, [None, None, None]);
             assert_eq!(
-                order(&warm),
+                order(&warm.logits),
                 order(reference),
                 "production rank group {group}"
             );

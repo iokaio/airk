@@ -1473,7 +1473,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. There is no GPU scoring route, and nothing extra needs to be installed. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. There is no GPU scoring route, and nothing extra needs to be installed. Scoring covers up to eight leading results or screen items, in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result names each such item. If the time limit ends scoring early, the result says how many were scored, and the rest keep their ordinary order. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 

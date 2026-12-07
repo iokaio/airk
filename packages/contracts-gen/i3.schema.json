@@ -3905,6 +3905,15 @@
         "score": {
           "format": "float",
           "type": "number"
+        },
+        "scored_passage_tokens": {
+          "description": "Present when the pair exceeded the model input: the hit was scored on\nthe first N tokens of its passage. The hit keeps its full text.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -5000,6 +5009,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "eligible_count": {
+              "description": "The leading candidates offered for scoring, at most eight.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "ordinary_count": {
               "format": "uint",
               "minimum": 0,
@@ -5009,21 +5024,39 @@
               "type": "string"
             },
             "ranked_item_ids": {
+              "description": "The scored items, best first. Fewer than `eligible_count` means\nthe time limit ended scoring early; the rest stay unscored.",
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
+            "scored_query_tokens": {
+              "description": "Present when the query was scored on its first N tokens.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "state": {
               "const": "scored",
               "type": "string"
+            },
+            "truncated": {
+              "description": "Items scored on a shortened passage. Each item keeps its full text.",
+              "items": {
+                "$ref": "#/$defs/WorkbenchContextTruncation"
+              },
+              "type": "array"
             }
           },
           "required": [
             "state",
             "profile_sha256",
             "ranked_item_ids",
-            "ordinary_count"
+            "ordinary_count",
+            "eligible_count"
           ],
           "type": "object"
         }
@@ -5045,6 +5078,25 @@
       "required": [
         "scoring",
         "ordinary_selected_item_ids"
+      ],
+      "type": "object"
+    },
+    "WorkbenchContextTruncation": {
+      "additionalProperties": false,
+      "description": "One Screen context item that was scored on the first N tokens of its\npassage because the pair exceeded the model input (decision 86).",
+      "properties": {
+        "item_id": {
+          "type": "string"
+        },
+        "scored_passage_tokens": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "item_id",
+        "scored_passage_tokens"
       ],
       "type": "object"
     },
@@ -5801,6 +5853,12 @@
             "availability": {
               "$ref": "#/$defs/WorkbenchScoringAvailability"
             },
+            "eligible_count": {
+              "description": "The leading hits offered for scoring, at most eight.",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "ordinary_count": {
               "format": "uint",
               "minimum": 0,
@@ -5813,10 +5871,20 @@
               "$ref": "#/$defs/ScopeSelectionObservation"
             },
             "scored": {
+              "description": "The scored hits, best first. Fewer than `eligible_count` means the\ntime limit ended scoring early; the rest keep their ordinary order.",
               "items": {
                 "$ref": "#/$defs/ScoredSearchPosition"
               },
               "type": "array"
+            },
+            "scored_query_tokens": {
+              "description": "Present when the query was scored on its first N tokens.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "state": {
               "const": "scored",
@@ -5829,6 +5897,7 @@
             "profile_sha256",
             "availability",
             "ordinary_count",
+            "eligible_count",
             "scored"
           ],
           "type": "object"

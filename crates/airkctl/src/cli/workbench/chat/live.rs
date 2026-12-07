@@ -167,12 +167,32 @@ fn context_scoring_text(selection: &ContextSelection, draft: &[EvidenceDraft]) -
         ContextScoring::Scored {
             ranked_item_ids,
             ordinary_count,
+            eligible_count,
+            truncated,
+            scored_query_tokens,
             ..
-        } => format!(
-            "Scored {} of {ordinary_count} eligible screen items, in relevance order: {}.",
-            ranked_item_ids.len(),
-            names(ranked_item_ids)
-        ),
+        } => {
+            let mut text = format!(
+                "Scored {} of {ordinary_count} eligible screen items, in relevance order: {}.",
+                ranked_item_ids.len(),
+                names(ranked_item_ids)
+            );
+            let shortened: Vec<_> = truncated
+                .iter()
+                .map(|row| (names(&[row.item_id]), row.scored_passage_tokens))
+                .collect();
+            for note in airk_core::workbench_scoring::coverage_notes(
+                ScoringUse::ScreenContext,
+                ranked_item_ids.len(),
+                *eligible_count,
+                &shortened,
+                *scored_query_tokens,
+            ) {
+                text.push(' ');
+                text.push_str(&note);
+            }
+            text
+        }
     };
     format!(
         "{detail}\nUnscored selection: {}.",

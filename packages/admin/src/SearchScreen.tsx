@@ -22,7 +22,7 @@ import manifest from '../../ui/generated/help-manifest.json';
 import { helpToolPresentation, renderHelpNode } from '../../ui/src/helpToolPresentation';
 import { h } from 'preact';
 import { createBrowserNativeMetadataCodec } from '../../ui/src/nativeMetadataCodec';
-import { combinedRows, locationLabel, orderSearchHits, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
+import { combinedRows, locationLabel, orderSearchHits, scoredPassageNote, scoredSearch, scoringMessage, SEARCH_SCORING_META } from '../../vscode/src/explorerSearch';
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Rec : {};
@@ -257,11 +257,12 @@ function Results({ state, request, binding, verifiedScope, logicalBody, metadata
         onClick={() => setOrdinaryView({ result: original, show: !ordinary })}>{ordinary ? 'Show scored order' : 'Show ordinary order'}</button>}
       <ol>{orderSearchHits(rated, searchScoring, ordinary).map(({ hit, member, packet, position, origin }) => {
         const citation = rec(hit.citation);
-        const score = searchScoring?.state === 'scored' ? searchScoring.scored.find(row => row.ordinary_rank === position)?.score : undefined;
+        const scored = searchScoring?.state === 'scored' ? searchScoring.scored.find(row => row.ordinary_rank === position) : undefined;
+        const score = scored?.score;
         return <li key={position}>
           <h4><Text value={[label(citation.path), locator(citation)].filter(Boolean).join(' · ')} /></h4>
           <p><Text value={memberLabel(member)} />{typeof member.index_id === 'string' && memberLabel(member) !== member.index_id && <> · <Text value={member.index_id} /></>}</p>
-          {score !== undefined && !ordinary && <p>Score {score.toFixed(3)} · ordinary rank {position}</p>}
+          {score !== undefined && !ordinary && <p>Score {score.toFixed(3)} · ordinary rank {position}{scoredPassageNote(scored?.scored_passage_tokens)}</p>}
           <pre><Text value={label(hit.text)} /></pre>
           <details><summary>Original citation and source observations</summary><JsonBlock value={{
             citation, origin, publication: packet.publication ?? origin?.publication,

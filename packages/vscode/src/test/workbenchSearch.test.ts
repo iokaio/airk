@@ -346,7 +346,7 @@ test('Workbench projects scores onto exact original code rows and leaves its ord
     const [first, second] = ordinary.results;
     const ranked = { ...payload, ranking: [first, second].map(row => ({ index_id: row.indexId, result_pointer: row.resultPointer })) };
     const scoring = { state: 'scored', scope: selectedScope.selection, availability: 'unverified',
-        profile_sha256: '09'.repeat(32), ordinary_count: 2,
+        profile_sha256: '09'.repeat(32), ordinary_count: 2, eligible_count: 2,
         scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.6 }] };
     assert.deepEqual(projectScoredCode(ranked, ordinary.results, scoring).scoredCodeIds, [second.id, first.id]);
     assert.deepEqual(ordinary.results, before);

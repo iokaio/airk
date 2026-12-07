@@ -82,7 +82,7 @@ test('Preview accepts snapshot warnings only for its included items', async () =
     request.owner_generation, { prompt: 'Retained evidence', context: true, evidence: [{id:item}, {id:excluded}] }, () => {});
   assert.deepEqual((await prepare([warning])).evidence_warnings, [warning]);
   const scoring = { ordinary_selected_item_ids: [item], scoring: { state: 'scored',
-    ranked_item_ids: [excluded, item], profile_sha256: '4'.repeat(64), ordinary_count: 2 } };
+    ranked_item_ids: [excluded, item], profile_sha256: '4'.repeat(64), ordinary_count: 2, eligible_count: 2 } };
   assert.deepEqual((await prepare([warning], scoring)).screen_context_scoring, scoring);
   await assert.rejects(prepare([warning], { ...scoring, ordinary_selected_item_ids: ['e'.repeat(32)] }), /does not match this preview/);
 

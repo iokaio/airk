@@ -971,6 +971,11 @@ export type ScopedLogRequest = {
 export type ScoredSearchPosition = {
     ordinary_rank: number;
     score: number;
+    /**
+     * Present when the pair exceeded the model input: the hit was scored on
+     * the first N tokens of its passage. The hit keeps its full text.
+     */
+    scored_passage_tokens?: number | null;
 };
 
 /**
@@ -1323,15 +1328,40 @@ export type WorkbenchContextScoring = {
     reason: ReadRefusal;
     state: "ordinary";
 } | {
+    /**
+     * The leading candidates offered for scoring, at most eight.
+     */
+    eligible_count: number;
     ordinary_count: number;
     profile_sha256: string;
+    /**
+     * The scored items, best first. Fewer than `eligible_count` means
+     * the time limit ended scoring early; the rest stay unscored.
+     */
     ranked_item_ids: Array<string>;
+    /**
+     * Present when the query was scored on its first N tokens.
+     */
+    scored_query_tokens?: number | null;
     state: "scored";
+    /**
+     * Items scored on a shortened passage. Each item keeps its full text.
+     */
+    truncated?: Array<WorkbenchContextTruncation>;
 };
 
 export type WorkbenchContextSelection = {
     ordinary_selected_item_ids: Array<string>;
     scoring: WorkbenchContextScoring;
+};
+
+/**
+ * One Screen context item that was scored on the first N tokens of its
+ * passage because the pair exceeded the model input (decision 86).
+ */
+export type WorkbenchContextTruncation = {
+    item_id: string;
+    scored_passage_tokens: number;
 };
 
 export type WorkbenchEditMode = "full_access" | "automatic" | "ask_before_editing" | "read_only";
@@ -1520,10 +1550,22 @@ export type WorkbenchScoringVerification = "unchecked" | "verified" | "missing" 
  */
 export type WorkbenchSearchScoring = {
     availability: WorkbenchScoringAvailability;
+    /**
+     * The leading hits offered for scoring, at most eight.
+     */
+    eligible_count: number;
     ordinary_count: number;
     profile_sha256: Sha256Digest;
     scope: ScopeSelectionObservation;
+    /**
+     * The scored hits, best first. Fewer than `eligible_count` means the
+     * time limit ended scoring early; the rest keep their ordinary order.
+     */
     scored: Array<ScoredSearchPosition>;
+    /**
+     * Present when the query was scored on its first N tokens.
+     */
+    scored_query_tokens?: number | null;
     state: "scored";
 } | {
     reason: ReadRefusal;

@@ -101,7 +101,7 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
         let mut resident = Resident::open(bundle)
             .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
         let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
-        let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
+        let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options)?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let int8_reference = darwin_arm64_int8_witness()?[0];
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -138,6 +138,7 @@ pub(crate) fn run(timing: bool) -> Result<serde_json::Value> {
                 let logits = resident
                     .score(QUERY, &inputs, &options, deadline)
                     .map_err(|reason| anyhow::anyhow!("gte timing batch refused: {reason:?}"))?;
+                let logits = logits.logits;
                 ensure!(
                     logits.len() == TIMING_PAIRS && logits.iter().all(|v| v.is_finite()),
                     "gte timing batch returned invalid logits"
@@ -258,7 +259,8 @@ fn panel_against_fp32(
             .collect();
         let logits = resident
             .score(query, &passages, options, deadline)
-            .map_err(|reason| anyhow::anyhow!("gte panel group {group} refused: {reason:?}"))?;
+            .map_err(|reason| anyhow::anyhow!("gte panel group {group} refused: {reason:?}"))?
+            .logits;
         ensure!(logits.len() == 3, "gte panel group {group} logit count");
         for (observed, wanted) in logits.iter().zip(expected) {
             let error = (observed - wanted).abs();

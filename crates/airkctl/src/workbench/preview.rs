@@ -155,14 +155,17 @@ fn context_selection(
             reason: ReadRefusal::Runtime,
         },
     };
+    // The scored prefix may stop early at the time limit (decision 86).
     if let ContextScoring::Scored {
         ranked_item_ids,
         ordinary_count,
+        eligible_count,
         ..
     } = &scoring
         && (*ordinary_count != indices.len()
-            || (ranked_item_ids.len() != indices.len().min(prefix)
-                && ranked_item_ids.len() != indices.len().min(GteRoute::Cpu.max_pairs()))
+            || *eligible_count != indices.len().min(prefix)
+            || ranked_item_ids.is_empty()
+            || ranked_item_ids.len() > *eligible_count
             || !reorder_screen_prefix(
                 &mut draft.evidence,
                 &indices[..ranked_item_ids.len()],

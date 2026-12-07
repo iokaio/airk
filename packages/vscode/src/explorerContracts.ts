@@ -326,7 +326,9 @@ export interface HitView {
 /** The admitted scoring display. The original retrieval view carries the passages and locators. */
 export interface SearchScoringView {
     readonly message: string;
-    readonly scores?: readonly { readonly ordinaryRank: number; readonly score: number }[];
+    readonly scores?: readonly { readonly ordinaryRank: number; readonly score: number;
+        /** Present when the passage was scored on its first N tokens. */
+        readonly scoredPassageTokens?: number }[];
 }
 
 /** The scored prefix contains only positions in the ordinary results. */

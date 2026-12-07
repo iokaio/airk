@@ -132,7 +132,7 @@ test('local scoring retains the original passages and toggles order without anot
         selection: scope, members: [{ index_id: index, source_root_ids: ['src_' + 'd'.repeat(32)] }],
     } };
     const meta = { state: 'scored', scope, availability: 'unverified', profile_sha256: 'e'.repeat(64),
-        ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.8 }, { ordinary_rank: 1, score: 0.1 }] };
+        ordinary_count: 2, eligible_count: 2, scored: [{ ordinary_rank: 2, score: 0.8 }, { ordinary_rank: 1, score: 0.1 }] };
     const scoring = scoredSearch(meta, original, capture)!;
     const expired = scoredSearch({ state: 'ordinary', scope, reason: 'timed_out' }, original, capture)!;
     assert.equal(scoringMessage(expired), 'Showing ordinary order because local scoring missed its deadline (timed_out).');
@@ -148,10 +148,24 @@ test('local scoring retains the original passages and toggles order without anot
         scores: [{ ordinaryRank: 2, score: 0.8 }, { ordinaryRank: 1, score: 0.1 }],
     });
     assert.equal(view.nativeResult, original);
+    // Decision 86: the time limit ended scoring after one of two eligible hits, which was scored on a shortened passage.
+    const stopped = scoredSearch({ ...meta, scored: [{ ordinary_rank: 1, score: 0.4, scored_passage_tokens: 480 }], scored_query_tokens: 256 },
+        original, capture)!;
+    assert.equal(scoringMessage(stopped), 'Local scoring · unverified · 1 of 2 passages scored.'
+        + ' Scored 1 of the first 2 results before the time limit; the rest are in ordinary order.'
+        + ' Long passages were scored on their first tokens: passage 1 (480 tokens).'
+        + ' The query was scored on its first 256 tokens.');
+    assert.deepEqual(orderSearchHits(original.hits, stopped, false), original.hits);
+    assert.deepEqual(searchView(project, message(), original, undefined, new RefRegistry(), {}, original, stopped).scoring?.scores,
+        [{ ordinaryRank: 1, score: 0.4, scoredPassageTokens: 480 }]);
+    for (const bad of [{ eligible_count: 1 }, { eligible_count: undefined }, { scored_query_tokens: 0 },
+        { scored: [{ ordinary_rank: 1, score: 0.4, scored_passage_tokens: 510 }] }]) {
+        assert.throws(() => scoredSearch({ ...meta, ...bad }, original, capture), failure('EVIDENCE_MISMATCH'));
+    }
     assert.throws(() => scoredSearch(meta, original, undefined), failure('EVIDENCE_MISMATCH'));
     assert.throws(() => scoredSearch(meta, original, { ...capture, identity: '7'.repeat(64) }), failure('EVIDENCE_MISMATCH'));
     assert.throws(() => scoredSearch(meta, original, { ...capture, indexes: ['idx_' + '7'.repeat(32)] }), failure('EVIDENCE_MISMATCH'));
-    assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4 }, original, capture), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch({ ...meta, ordinary_count: 4, eligible_count: 4 }, original, capture), failure('EVIDENCE_MISMATCH'));
     original.scope_observation.members[0].source_root_ids = [];
     assert.throws(() => scoredSearch(meta, original, capture), failure('EVIDENCE_MISMATCH'));
 });
@@ -202,7 +216,7 @@ test('Open scoring binds only at the request-time revision to the exact request-
     const single = (index: string, memberships: string[], selection: object = stamp) => ({ hits: payload.hits.slice(0, 2), scope_observation: {
         selection, members: [{ index_id: index, memberships: memberships.map(project_id => ({ project_id })), source_root_ids: [root] }] } });
     const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64),
-        ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
+        ordinary_count: 2, eligible_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
     // Resolved before sending at revision 48: a direct default naming A.
     const direct = { revision: 48, indexes: [A], projects: [], via: {} };
     const bound = bindOpenScoring(single(A, []), direct);
@@ -247,7 +261,7 @@ test('a combined Open read binds scoring only when every member carries exactly 
     const exact = reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]]);
     const bound = bindOpenScoring(exact, mixed);
     assert.deepEqual(bound, { scope: { owner: 'agent', identity, revision: 3, indexes: [B, A, C], projects: [S1] } });
-    const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 1, scored: [{ ordinary_rank: 1, score: 0.5 }] };
+    const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 1, eligible_count: 1, scored: [{ ordinary_rank: 1, score: 0.5 }] };
     assert.equal(scoredSearch(meta, exact, (bound as { scope: any }).scope)?.state, 'scored');
     // Revision race on a combined reply.
     assert.deepEqual(bindOpenScoring(reply([[A, body(A, [S1])], [B, body(B, [])], [C, body(C, [S1])]], undefined, [S1], { ...stamp, catalog_revision: 4 }), mixed),

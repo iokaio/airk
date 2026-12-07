@@ -13,7 +13,12 @@ pub const GTE_REVISION: &str = "f7481e6055501a30fb19d090657df9ec1f79ab2c";
 pub const GTE_INSTALL_DIR: &str = "models/workbench-scoring/gte-reranker-modernbert-base";
 pub const GTE_TOKENIZER: &str = "tokenizer.json";
 pub const GTE_MAX_QUERY_BYTES: usize = 16_384;
+/// A passage longer than this is cut at a character boundary before it is
+/// tokenized, and the result discloses the shortened span (decision 86).
 pub const GTE_MAX_PASSAGE_BYTES: usize = 8192;
+/// A query keeps its first 256 tokens for scoring, so every passage keeps at
+/// least 253 of the 512 compiled positions (decision 86).
+pub const GTE_MAX_QUERY_TOKENS: usize = 256;
 pub const GTE_WARM_MS: u64 = 2000;
 pub const GTE_COLD_MS: u64 = 10_000;
 
@@ -24,7 +29,7 @@ pub enum GteRoute {
 
 impl GteRoute {
     /// The most candidates one request may offer for scoring.
-    pub const MAX_PAIRS: usize = 8;
+    pub const MAX_PAIRS: usize = GteRoute::Cpu.max_pairs();
 
     pub const fn backend(self) -> Backend {
         match self {
@@ -46,16 +51,12 @@ impl GteRoute {
 
     pub const fn max_pairs(self) -> usize {
         match self {
-            Self::Cpu => 4,
+            Self::Cpu => 8,
         }
     }
 
     pub const fn max_pair_tokens(self) -> usize {
         512
-    }
-
-    pub const fn max_total_tokens(self) -> usize {
-        self.max_pairs() * self.max_pair_tokens()
     }
 
     pub fn digest(self, catalog: Sha256Digest) -> Sha256Digest {

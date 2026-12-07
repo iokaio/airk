@@ -10,7 +10,7 @@ import { PageVisible } from './pageVisibility';
 import { currentSession, onSessionChange } from './session';
 import { observeBrowserScoring } from './api';
 import { nativeScoringStatus } from '../../vscode/src/scoringPresentation';
-import { orderSearchHits, scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
+import { orderSearchHits, scoredPassageNote, scoringMessage, scoringStatusLines } from '../../vscode/src/explorerSearch';
 import type { KnownSpace } from './recordBrowser';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult, type NativePacket } from './workbenchSearch';
 import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
@@ -294,7 +294,7 @@ export function WorkbenchSearchScreen(props: {
           + (['moved', 'indexed_only', 'unchecked'].includes(citation.sourceState) ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''),
         excerpt: citation.excerpt || citation.text || citation.kind, collected: !!collected,
         disabled: !found || busy || viewer?.status === 'loading',
-        score: score === undefined ? undefined : 'Score ' + score.toFixed(2) + ' · ordinary rank ' + ordinaryRank,
+        score: score === undefined ? undefined : 'Score ' + score.toFixed(2) + ' · ordinary rank ' + ordinaryRank + scoredPassageNote(ranked?.scored_passage_tokens),
         open: (event?: Event) => { if (found) void open(found, trigger(event)); },
         context: (event?: Event) => {
           if (collected) {
@@ -311,7 +311,7 @@ export function WorkbenchSearchScreen(props: {
       <h3>{citation.title}</h3>
       <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
       <p class="wb-muted">{citation.kind}{citation.sourceState !== 'document' ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''}</p>
-      {score !== undefined && <p class="wb-muted">Score {score.toFixed(3)} · ordinary rank {ordinaryRank}</p>}
+      {score !== undefined && <p class="wb-muted">Score {score.toFixed(3)} · ordinary rank {ordinaryRank}{scoredPassageNote(ranked?.scored_passage_tokens)}</p>}
       {citation.text ? <pre>{citation.text}</pre> : null}
       <div class="wb-actions">
         {openCitation}

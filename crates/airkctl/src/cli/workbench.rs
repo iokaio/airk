@@ -927,7 +927,9 @@ fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring)
         SearchScoring::Scored {
             availability,
             ordinary_count,
+            eligible_count,
             scored,
+            scored_query_tokens,
             ..
         } => {
             let rows = scored
@@ -935,14 +937,34 @@ fn scoring_order_text(observation: &airk_core::workbench_scoring::SearchScoring)
                 .map(|row| format!("{} ({:.3})", row.ordinary_rank, row.score))
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!(
+            let mut text = format!(
                 "Scored order · {} of {ordinary_count} passages · {}. Original positions and scores: {rows}. Passage numbers refer to ordinary order.",
                 scored.len(),
                 match availability {
                     Availability::Verified => "Verified: matches this build's fingerprints",
                     other => other.label(),
                 },
-            )
+            );
+            let mut shortened: Vec<_> = scored
+                .iter()
+                .filter_map(|row| Some((row.ordinary_rank, row.scored_passage_tokens?)))
+                .collect();
+            shortened.sort_unstable();
+            let shortened: Vec<_> = shortened
+                .into_iter()
+                .map(|(rank, tokens)| (format!("passage {rank}"), tokens))
+                .collect();
+            for note in airk_core::workbench_scoring::coverage_notes(
+                airk_core::workbench_scoring::ScoringUse::Search,
+                scored.len(),
+                *eligible_count,
+                &shortened,
+                *scored_query_tokens,
+            ) {
+                text.push(' ');
+                text.push_str(&note);
+            }
+            text
         }
     }
 }

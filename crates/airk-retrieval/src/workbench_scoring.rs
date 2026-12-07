@@ -3,4 +3,4 @@
 
 mod gte;
 
-pub use gte::{GteBatch, GteCompiler};
+pub use gte::{GteCompiler, GtePair, GteQuery};

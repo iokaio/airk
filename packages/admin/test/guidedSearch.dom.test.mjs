@@ -81,7 +81,7 @@ test('Admin Search keeps member provenance and refusals in both orders and on sc
     })),
   };
   const meta = 'airk.workbench.search-scoring/1';
-  const scored = { state: 'scored', scope: selection, availability: 'unverified', profile_sha256: 'ab'.repeat(32), ordinary_count: 2,
+  const scored = { state: 'scored', scope: selection, availability: 'unverified', profile_sha256: 'ab'.repeat(32), ordinary_count: 2, eligible_count: 2,
     scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
   const wrap = (scoring, result = combined) => ({ status: 'tool_result', result: {
     structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }], _meta: { [meta]: scoring },

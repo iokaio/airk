@@ -266,15 +266,12 @@ impl Search {
     ) -> std::result::Result<SearchScoring, ReadRefusal> {
         if self.query.is_empty()
             || self.query.len() > airk_core::workbench_scoring::GTE_MAX_QUERY_BYTES
-            || passages.iter().any(|text| {
-                text.is_empty() || text.len() > airk_core::workbench_scoring::GTE_MAX_PASSAGE_BYTES
-            })
+            || passages.iter().any(String::is_empty)
         {
             return Err(ReadRefusal::Budget);
         }
         #[cfg(feature = "local-inference")]
         {
-            let expected = passages.len();
             let job = super::runtime::Job {
                 owner: std::sync::Arc::downgrade(_state),
                 started: std::time::Instant::now(),
@@ -285,16 +282,15 @@ impl Search {
                 inputs: passages,
             };
             let score = _state.scoring_runtime.score(job, _context).await?;
-            if score.logits.len() != expected {
-                return Err(ReadRefusal::Runtime);
-            }
             Ok(SearchScoring::Scored {
                 scope: self.scope.observation(),
                 availability: airk_core::workbench_scoring::Availability::Verified,
                 profile_sha256: airk_core::workbench_scoring::GteRoute::Cpu
                     .digest(airk_core::workbench_scoring::raw_digest(super::CATALOG)),
                 ordinary_count: _count,
-                scored: order(score.logits),
+                eligible_count: score.eligible,
+                scored_query_tokens: score.query_tokens,
+                scored: order_prefix(score.logits, &score.passage_tokens),
             })
         }
         #[cfg(not(feature = "local-inference"))]
@@ -344,6 +340,20 @@ fn passage(value: &Value, code: bool) -> Result<String> {
     Ok(format!("{name}\n{signature}\n"))
 }
 
+/// Order the scored prefix and mark each hit that was scored on a shortened
+/// passage. `passage_tokens` is in ordinary rank order, like `logits`.
+#[cfg(any(test, feature = "local-inference"))]
+pub(super) fn order_prefix(
+    logits: Vec<f32>,
+    passage_tokens: &[Option<u32>],
+) -> Vec<airk_core::workbench_scoring::ScoredSearchPosition> {
+    let mut rows = order(logits);
+    for row in &mut rows {
+        row.scored_passage_tokens = passage_tokens.get(row.ordinary_rank - 1).copied().flatten();
+    }
+    rows
+}
+
 #[cfg(any(test, feature = "local-inference"))]
 pub(super) fn order(logits: Vec<f32>) -> Vec<airk_core::workbench_scoring::ScoredSearchPosition> {
     use airk_core::workbench_scoring::ScoredSearchPosition;
@@ -367,6 +377,7 @@ pub(super) fn order(logits: Vec<f32>) -> Vec<airk_core::workbench_scoring::Score
             ScoredSearchPosition {
                 ordinary_rank: offset + 1,
                 score: score as f32,
+                scored_passage_tokens: None,
             }
         })
         .collect()
@@ -491,7 +502,10 @@ mod tests {
             scored: vec![ScoredSearchPosition {
                 ordinary_rank: 1,
                 score: 0.8,
+                scored_passage_tokens: None,
             }],
+            eligible_count: 1,
+            scored_query_tokens: None,
         };
         assert!(!search.ticket.is_cancelled());
         {
@@ -548,7 +562,10 @@ mod tests {
             scored: vec![airk_core::workbench_scoring::ScoredSearchPosition {
                 ordinary_rank: 1,
                 score: 0.8,
+                scored_passage_tokens: None,
             }],
+            eligible_count: 1,
+            scored_query_tokens: None,
         };
         document.revision = "later-settings".into();
         let mut result = json!({"structuredContent":{"hits":[{"text":"ordinary passage"}]}});
@@ -586,6 +603,21 @@ mod tests {
             }
         ));
         assert_eq!(result, before);
+    }
+
+    #[test]
+    fn a_shortened_passage_stays_marked_on_its_own_hit_after_reordering() {
+        // Ordinary ranks 1..3; only rank 2 was scored on a shortened passage.
+        let rows = order_prefix(vec![0.0, -2.0, 3.0], &[None, Some(480), None]);
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.ordinary_rank, row.scored_passage_tokens))
+                .collect::<Vec<_>>(),
+            [(3, None), (1, None), (2, Some(480))]
+        );
+        let wire = serde_json::to_value(&rows).unwrap();
+        assert!(wire[0].get("scored_passage_tokens").is_none());
+        assert_eq!(wire[2]["scored_passage_tokens"], 480);
     }
 
     #[test]
