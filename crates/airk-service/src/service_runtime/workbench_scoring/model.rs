@@ -19,6 +19,7 @@ use std::{
     ffi::OsStr,
     io::{self, Read},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
@@ -59,6 +60,9 @@ pub(super) fn model_dir(executable: &Path) -> Result<PathBuf, ReadRefusal> {
 
 pub(super) struct Bundle {
     graph: Vec<u8>,
+    /// The INT8 graph beside Core ML's FP16 graph: requests whose bucket is
+    /// still opening in the background score on it.
+    cpu_graph: Vec<u8>,
     tokenizer: Vec<u8>,
 }
 
@@ -76,6 +80,7 @@ impl Bundle {
         let catalog = GteCatalog::decode(CATALOG).map_err(|_| ReadRefusal::Integrity)?;
         let root = OpenedDirectory::open(path).map_err(file_error)?;
         let mut graph = Vec::new();
+        let mut cpu_graph = Vec::new();
         let mut tokenizer = Vec::new();
         for row in catalog.files {
             if Instant::now() >= deadline {
@@ -90,6 +95,8 @@ impl Bundle {
             let mut input = file.take(row.bytes + 1);
             let selected = if row.path == route.graph() {
                 Some(&mut graph)
+            } else if route == GteRoute::CoreMl && row.path == GteRoute::Cpu.graph() {
+                Some(&mut cpu_graph)
             } else if row.path == GTE_TOKENIZER {
                 Some(&mut tokenizer)
             } else {
@@ -113,7 +120,11 @@ impl Bundle {
                 return Err(ReadRefusal::Integrity);
             }
         }
-        Ok(Self { graph, tokenizer })
+        Ok(Self {
+            graph,
+            cpu_graph,
+            tokenizer,
+        })
     }
 }
 
@@ -165,14 +176,36 @@ pub(super) fn bucket_for(tokens: usize) -> Option<usize> {
 }
 
 struct CoreMlBuckets {
-    /// Retained until every bucket is open, so a bucket opens on first use.
-    graph: Vec<u8>,
+    /// Retained until every bucket is open, so a bucket opens when needed.
+    graph: Arc<Vec<u8>>,
     sessions: Vec<(usize, Session)>,
-    /// Declared last: purges Core ML's compiled cache after the sessions close.
-    _purge: super::coreml_cache::PurgeOnDrop,
+    /// INT8 CPU session for a request whose bucket is not open yet.
+    cpu: Session,
+    /// Declared last and shared with background opens: purges Core ML's
+    /// compiled cache after the last session closes.
+    _purge: Arc<super::coreml_cache::PurgeOnDrop>,
 }
 
 impl CoreMlBuckets {
+    fn is_open(&self, width: usize) -> bool {
+        self.sessions.iter().any(|(bucket, _)| *bucket == width)
+    }
+
+    /// The closed buckets that pairs of these lengths need. Never compiles.
+    fn closed(&self, lengths: impl IntoIterator<Item = usize>) -> Result<Vec<usize>, ReadRefusal> {
+        let mut closed = Vec::new();
+        for length in lengths {
+            let width = bucket_for(length).ok_or(ReadRefusal::Budget)?;
+            if !self.is_open(width) && !closed.contains(&width) {
+                closed.push(width);
+            }
+        }
+        closed.sort_unstable();
+        Ok(closed)
+    }
+
+    /// Score one pair on its open bucket. A request never compiles: a
+    /// closed bucket is a runtime error here, and callers check first.
     fn run(
         &mut self,
         route: GteRoute,
@@ -182,38 +215,63 @@ impl CoreMlBuckets {
     ) -> Result<f32, ReadRefusal> {
         full_pair(route, ids, mask)?;
         let width = bucket_for(ids.len()).ok_or(ReadRefusal::Budget)?;
-        let index = match self
+        let session = self
             .sessions
-            .iter()
-            .position(|(bucket, _)| *bucket == width)
-        {
-            Some(index) => index,
-            None => {
-                // Scoring-local memory admission before every lazy bucket compile.
-                super::coreml::admit_bucket(super::coreml::memory_reading())
-                    .map_err(|_| ReadRefusal::InsufficientHostMemory)?;
-                // Every Core ML compile in the service holds the cache lock.
-                let lock = super::coreml_cache::lock();
-                let session =
-                    gpu_session_with(route, &self.graph, &CoreMlVariant::default(), Some(width))
-                        .map_err(|_| ReadRefusal::Runtime)?;
-                drop(lock);
-                self.sessions.push((width, session));
-                if self.sessions.len() == COREML_BUCKETS.len() {
-                    self.graph = Vec::new();
-                }
-                self.sessions.len() - 1
-            }
-        };
-        run_padded(
-            &mut self.sessions[index].1,
-            route,
-            ids,
-            mask,
-            width,
-            options,
-        )
+            .iter_mut()
+            .find(|(bucket, _)| *bucket == width)
+            .map(|(_, session)| session)
+            .ok_or(ReadRefusal::Runtime)?;
+        run_padded(session, route, ids, mask, width, options)
     }
+
+    /// Admission only (background warm-up): open one bucket now.
+    fn open(&mut self, width: usize) -> Result<(), ReadRefusal> {
+        if !self.is_open(width) {
+            let session = open_bucket(&self.graph, width)?;
+            self.install(width, session);
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, width: usize, session: Session) {
+        if !self.is_open(width) {
+            self.sessions.push((width, session));
+        }
+        if self.sessions.len() == COREML_BUCKETS.len() {
+            self.graph = Arc::new(Vec::new());
+        }
+    }
+}
+
+/// Compile one static Core ML bucket after scoring-local memory admission,
+/// holding the process-wide compile lock. Only admission and the background
+/// warm-up path call this.
+fn open_bucket(graph: &[u8], width: usize) -> Result<Session, ReadRefusal> {
+    super::coreml::admit_bucket(super::coreml::memory_reading())
+        .map_err(|_| ReadRefusal::InsufficientHostMemory)?;
+    let _lock = super::coreml_cache::lock();
+    gpu_session_with(
+        GteRoute::CoreMl,
+        graph,
+        &CoreMlVariant::default(),
+        Some(width),
+    )
+    .map_err(|_| ReadRefusal::Runtime)
+}
+
+/// Buckets opened off the request path, waiting to be installed. Sessions
+/// drop before the shared purge guard.
+struct OpenedBuckets {
+    sessions: Vec<(usize, Session)>,
+    _purge: Arc<super::coreml_cache::PurgeOnDrop>,
+}
+
+/// A scored request and the route that actually scored it.
+pub(super) struct Routed {
+    pub(super) route: GteRoute,
+    pub(super) logits: Vec<f32>,
+    /// Core ML buckets the request needed but found closed.
+    pub(super) pending: Vec<usize>,
 }
 
 pub(in crate::service_runtime) struct Resident {
@@ -325,14 +383,21 @@ impl Resident {
             &CoreMlVariant::default(),
             Some(COREML_BUCKETS[0]),
         )?;
-        // The admission rows below open later buckets, which take the lock.
+        // The admission rows below open their buckets here, on the
+        // background warm-up path; each takes the lock.
         drop(lock);
+        let cpu = cpu_session(
+            session_builder().map_err(|_| ReadRefusal::Runtime)?,
+            &bundle.cpu_graph,
+        )
+        .map_err(|_| ReadRefusal::Runtime)?;
         let mut resident = Self {
             route,
             session: NativeSession::CoreMl(CoreMlBuckets {
-                graph: bundle.graph,
+                graph: Arc::new(bundle.graph),
                 sessions: vec![(COREML_BUCKETS[0], first)],
-                _purge: purge,
+                cpu,
+                _purge: Arc::new(purge),
             }),
             compiler,
             _arena: arena,
@@ -372,7 +437,64 @@ impl Resident {
             .compiler
             .compile(query, input, self.route)
             .map_err(|_| ReadRefusal::Budget)?;
+        Ok(self.score_batch(&pairs, options, deadline)?.logits)
+    }
+
+    /// Score and report the route that actually ran. On Core ML, a request
+    /// whose bucket is closed scores on the resident's INT8 CPU session and
+    /// names the closed buckets; it never compiles one.
+    pub(super) fn score_routed(
+        &mut self,
+        query: &str,
+        input: &[String],
+        options: &RunOptions,
+        deadline: Instant,
+    ) -> Result<Routed, ReadRefusal> {
+        let pairs = self
+            .compiler
+            .compile(query, input, self.route)
+            .map_err(|_| ReadRefusal::Budget)?;
         self.score_batch(&pairs, options, deadline)
+    }
+
+    /// The background opener for closed Core ML buckets, or None.
+    pub(super) fn bucket_opener(
+        &self,
+        widths: &[usize],
+    ) -> Option<super::runtime::BucketOpen<Resident>> {
+        let NativeSession::CoreMl(buckets) = &self.session else {
+            return None;
+        };
+        let widths: Vec<usize> = widths
+            .iter()
+            .copied()
+            .filter(|&width| !buckets.is_open(width))
+            .collect();
+        if widths.is_empty() {
+            return None;
+        }
+        let graph = buckets.graph.clone();
+        let purge = buckets._purge.clone();
+        Some(Box::new(move |ticket| {
+            let mut opened = OpenedBuckets {
+                sessions: Vec::new(),
+                _purge: purge,
+            };
+            for width in widths {
+                if ticket.is_cancelled() {
+                    return Err(ReadRefusal::ConfigurationChanged);
+                }
+                opened.sessions.push((width, open_bucket(&graph, width)?));
+            }
+            Ok(Box::new(move |resident: &mut Resident| {
+                if let NativeSession::CoreMl(buckets) = &mut resident.session {
+                    let OpenedBuckets { sessions, _purge } = opened;
+                    for (width, session) in sessions {
+                        buckets.install(width, session);
+                    }
+                }
+            }))
+        }))
     }
 
     pub(super) fn qualify_pair(
@@ -392,7 +514,8 @@ impl Resident {
         );
         let values = self
             .score_batch(&pairs, options, deadline)
-            .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))?;
+            .map_err(|reason| anyhow::anyhow!("gte qualification inference refused: {reason:?}"))?
+            .logits;
         anyhow::ensure!(values.len() == 1, "gte qualification requires one logit");
         Ok(values[0])
     }
@@ -402,15 +525,32 @@ impl Resident {
         pairs: &GteBatch,
         options: &RunOptions,
         deadline: Instant,
-    ) -> Result<Vec<f32>, ReadRefusal> {
+    ) -> Result<Routed, ReadRefusal> {
         #[cfg(all(
             feature = "gte-cuda",
             target_arch = "x86_64",
             any(windows, all(target_os = "linux", target_env = "gnu"))
         ))]
         if let NativeSession::Gpu(session) = &mut self.session {
-            return session.score(self.route, pairs, options, deadline);
+            return Ok(Routed {
+                route: self.route,
+                logits: session.score(self.route, pairs, options, deadline)?,
+                pending: Vec::new(),
+            });
         }
+        let lengths = pairs
+            .attention_mask
+            .chunks_exact(pairs.width)
+            .map(|mask| mask.partition_point(|&value| value == 1));
+        let pending = match &self.session {
+            NativeSession::CoreMl(buckets) => buckets.closed(lengths)?,
+            _ => Vec::new(),
+        };
+        let route = if pending.is_empty() {
+            self.route
+        } else {
+            GteRoute::Cpu
+        };
         let mut logits = Vec::with_capacity(pairs.rows);
         for (ids, mask) in pairs
             .input_ids
@@ -426,14 +566,19 @@ impl Resident {
             if mask[actual..].iter().any(|&value| value != 0) {
                 return Err(ReadRefusal::Budget);
             }
-            logits.push(self.session.run_pair(
-                self.route,
-                &ids[..actual],
-                &mask[..actual],
-                options,
-            )?);
+            let (ids, mask) = (&ids[..actual], &mask[..actual]);
+            logits.push(match &mut self.session {
+                NativeSession::CoreMl(buckets) if !pending.is_empty() => {
+                    run_pair(&mut buckets.cpu, GteRoute::Cpu, ids, mask, options)?
+                }
+                session => session.run_pair(self.route, ids, mask, options)?,
+            });
         }
-        Ok(logits)
+        Ok(Routed {
+            route,
+            logits,
+            pending,
+        })
     }
 }
 
@@ -582,6 +727,11 @@ impl Resident {
     ) -> Result<Vec<PanelRow>, ReadRefusal> {
         let route = self.route;
         panel_rows(rows, |pair| {
+            // Core ML admission opens the buckets its rows need; it runs on
+            // the background warm-up path, never on a request.
+            if let NativeSession::CoreMl(buckets) = &mut self.session {
+                buckets.open(bucket_for(pair.input_ids.len()).ok_or(ReadRefusal::Budget)?)?;
+            }
             self.session
                 .run_pair(route, &pair.input_ids, &pair.attention_mask, options)
         })
@@ -1078,7 +1228,8 @@ mod tests {
             let score = |resident: &mut Resident| {
                 let logits = resident
                     .score_batch(&input, &options, Instant::now() + Duration::from_secs(2))
-                    .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))?;
+                    .map_err(|reason| anyhow::anyhow!("row {index} refused: {reason:?}"))?
+                    .logits;
                 assert_eq!(logits.len(), 1);
                 Ok::<_, anyhow::Error>(logits[0])
             };

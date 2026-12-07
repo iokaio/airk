@@ -45,8 +45,11 @@ admission finds it. See the
 [scoring contract](../../../../../docs/Workbench-v2/scoring-contract.md).
 The package carries the AIRK provider modules and the model files.
 On Apple silicon with macOS 15 or later, the Core ML route runs the
-placement-rewritten FP16 graph in lazily opened static buckets of 32 to
-512 tokens and must match four frozen FP32 panel pairs within 0.05 at
+placement-rewritten FP16 graph in static buckets of 32 to 512 tokens.
+A request never compiles one: a request whose bucket is closed scores on
+the resident INT8 CPU session while the bucket opens in the background, and
+later requests use it. The route must match four frozen FP32 panel pairs
+within 0.05 at
 admission. Both GPU routes share one owner: the `workbench.scoring.gpu`
 setting, the background warm-up (`gpu_warming`), the status fields and
 the typed `fallback_reason`. See the

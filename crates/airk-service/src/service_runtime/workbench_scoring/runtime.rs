@@ -123,7 +123,18 @@ pub(super) trait ScoreJob<T>: Send + 'static {
         deadline: Instant,
         verified: &mut bool,
     ) -> Result<Score, ReadRefusal>;
+    /// Prepare an off-request open of GPU buckets a request found missing.
+    /// It runs on the background warm-up path, never on a request.
+    fn bucket_opener(&self, _model: &T, _widths: &[usize]) -> Option<BucketOpen<T>> {
+        None
+    }
 }
+
+/// Installs background-opened buckets into the resident model.
+pub(super) type BucketInstall<T> = Box<dyn FnOnce(&mut T) + Send>;
+/// Opens buckets off the request path; the ticket cancels it between compiles.
+pub(super) type BucketOpen<T> =
+    Box<dyn FnOnce(&CancellationToken) -> Result<BucketInstall<T>, ReadRefusal> + Send>;
 
 impl Job {
     fn open(
@@ -201,8 +212,16 @@ impl ScoreJob<Resident> for Job {
         }
         let (_, resident) = model.as_mut().ok_or(ReadRefusal::Runtime)?;
         let inputs = &self.inputs[..self.inputs.len().min(route.max_pairs())];
-        let logits = resident.score(&self.query, inputs, options, deadline)?;
-        Ok(Score { route, logits })
+        let scored = resident.score_routed(&self.query, inputs, options, deadline)?;
+        Ok(Score {
+            route: scored.route,
+            logits: scored.logits,
+            pending: scored.pending,
+        })
+    }
+
+    fn bucket_opener(&self, model: &Resident, widths: &[usize]) -> Option<BucketOpen<Resident>> {
+        model.bucket_opener(widths)
     }
 }
 
@@ -280,6 +299,8 @@ pub(in crate::service_runtime) fn prewarm(state: &Arc<super::super::State>) {
 pub(super) struct Score {
     pub(super) route: GteRoute,
     pub(super) logits: Vec<f32>,
+    /// GPU buckets this request needed but found closed; it scored on CPU.
+    pub(super) pending: Vec<usize>,
 }
 
 impl<T: Send + 'static> Owner<T> {
@@ -485,6 +506,12 @@ impl<T: Send + 'static> Owner<T> {
         let custody = self.custody.clone();
         let native_context = context.clone();
         let worker_ticket = ticket.clone();
+        let background = (
+            tokio::runtime::Handle::current(),
+            self.lane.clone(),
+            self.custody.clone(),
+            self.closing.clone(),
+        );
         let mut task = tokio::task::spawn_blocking(move || {
             let _lane = lane;
             let _admitted = admitted;
@@ -505,8 +532,6 @@ impl<T: Send + 'static> Owner<T> {
                     | ReadRefusal::PrerequisiteMissing
                     | ReadRefusal::PrerequisiteMismatch
                     | ReadRefusal::DriverMismatch
-                    // A lazy Core ML bucket refused by scoring-local memory admission.
-                    | ReadRefusal::InsufficientHostMemory
                     | ReadRefusal::InsufficientDiscreteMemory
                     | ReadRefusal::InsufficientSharedMemory
                     | ReadRefusal::SharedBudgetUnavailable
@@ -551,7 +576,33 @@ impl<T: Send + 'static> Owner<T> {
             } else if matches!(output, Err(ReadRefusal::Runtime)) && Instant::now() < deadline {
                 drop(model.take());
             }
+            // A Core ML bucket this request needed is closed: it scored on CPU.
+            // Queue the bucket on the background warm-up path; the request
+            // never compiles. Later requests use the bucket once installed.
+            let opener = match &output {
+                Ok(score) if !score.pending.is_empty() && !custody.observation.gpu_warming => model
+                    .as_ref()
+                    .and_then(|(_, resident)| job.bucket_opener(resident, &score.pending)),
+                _ => None,
+            };
             custody.park(&worker_ticket, &mut model)?;
+            if let Ok(score) = &output
+                && !score.pending.is_empty()
+            {
+                custody.observation.active_route = Some(score.route);
+                if let Some(opener) = opener {
+                    custody.observation.gpu_warming = true;
+                    let (handle, lane, owned, closing) = background;
+                    handle.spawn(open_buckets(
+                        opener,
+                        lane,
+                        owned,
+                        closing,
+                        worker_ticket.clone(),
+                    ));
+                }
+            }
+            drop(custody);
             output.and_then(|score| {
                 job.check_live(&native_context)?;
                 Ok(score)
@@ -565,6 +616,59 @@ impl<T: Send + 'static> Owner<T> {
             () = tokio::time::sleep_until(deadline.into()) => Err(ReadRefusal::TimedOut),
             result = &mut task => result.map_err(|_| ReadRefusal::Runtime)?,
         }
+    }
+}
+
+/// Open queued GPU buckets off the request path, then install them in the
+/// parked resident under the lane. A settings change or shutdown discards
+/// them; a failure is recorded like any GPU refusal and retires the route.
+async fn open_buckets<T: Send + 'static>(
+    opener: BucketOpen<T>,
+    lane: Arc<Semaphore>,
+    custody: Arc<Mutex<Custody<T>>>,
+    closing: CancellationToken,
+    ticket: CancellationToken,
+) {
+    let worker = ticket.clone();
+    let opened = tokio::task::spawn_blocking(move || opener(&worker))
+        .await
+        .unwrap_or(Err(ReadRefusal::Runtime));
+    let install = match opened {
+        Ok(install) => install,
+        Err(reason) => {
+            let mut custody = custody
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !ticket.is_cancelled() {
+                custody.observation.gpu_warming = false;
+                if reason != ReadRefusal::ConfigurationChanged {
+                    custody.observation.gpu_refusal = Some(reason);
+                }
+            }
+            return;
+        }
+    };
+    let _lane = tokio::select! {
+        biased;
+        () = closing.cancelled() => return,
+        () = ticket.cancelled() => return,
+        permit = lane.acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => return,
+        },
+    };
+    let mut custody = custody
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if ticket.is_cancelled() {
+        return;
+    }
+    custody.observation.gpu_warming = false;
+    if let Some((route, model)) = custody.idle.as_mut()
+        && route.is_gpu()
+    {
+        install(model);
+        custody.observation.active_route = Some(*route);
     }
 }
 
@@ -619,6 +723,7 @@ mod tests {
             Ok(Score {
                 route,
                 logits: vec![0.5],
+                pending: Vec::new(),
             })
         }
     }
@@ -691,6 +796,165 @@ mod tests {
             GteRoute::Cuda
         );
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    /// A Core ML resident whose 256 bucket is closed until a background open
+    /// installs it. The injected opener records whether it ran during a
+    /// request attempt.
+    struct BucketJob {
+        ticket: CancellationToken,
+        bucket_open: Arc<AtomicBool>,
+        in_request: Arc<AtomicBool>,
+        opener_calls: Arc<AtomicUsize>,
+        opened_during_request: Arc<AtomicBool>,
+        release: Arc<Mutex<std::sync::mpsc::Receiver<()>>>,
+    }
+
+    impl ScoreJob<()> for BucketJob {
+        fn admission(&self) -> (Instant, GteRoute, CancellationToken) {
+            (Instant::now(), GteRoute::CoreMl, self.ticket.clone())
+        }
+
+        fn settings_current(&self) -> bool {
+            !self.ticket.is_cancelled()
+        }
+
+        fn check_live(&self, _context: &ReadAttemptContext) -> Result<(), ReadRefusal> {
+            self.settings_current()
+                .then_some(())
+                .ok_or(ReadRefusal::ConfigurationChanged)
+        }
+
+        fn attempt(
+            &self,
+            route: GteRoute,
+            model: &mut Option<(GteRoute, ())>,
+            _options: &RunOptions,
+            _context: &ReadAttemptContext,
+            _deadline: Instant,
+            verified: &mut bool,
+        ) -> Result<Score, ReadRefusal> {
+            self.in_request.store(true, Ordering::SeqCst);
+            if model.as_ref().is_none_or(|(current, _)| *current != route) {
+                *model = Some((route, ()));
+                *verified = true;
+            }
+            let score = if route == GteRoute::CoreMl && !self.bucket_open.load(Ordering::SeqCst) {
+                Score {
+                    route: GteRoute::Cpu,
+                    logits: vec![0.25],
+                    pending: vec![256],
+                }
+            } else {
+                Score {
+                    route,
+                    logits: vec![0.5],
+                    pending: Vec::new(),
+                }
+            };
+            self.in_request.store(false, Ordering::SeqCst);
+            Ok(score)
+        }
+
+        fn bucket_opener(&self, _model: &(), widths: &[usize]) -> Option<BucketOpen<()>> {
+            assert_eq!(widths, [256]);
+            let in_request = self.in_request.clone();
+            let calls = self.opener_calls.clone();
+            let during = self.opened_during_request.clone();
+            let release = self.release.clone();
+            let open = self.bucket_open.clone();
+            Some(Box::new(move |_ticket| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                if in_request.load(Ordering::SeqCst) {
+                    during.store(true, Ordering::SeqCst);
+                }
+                release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("bucket open never released");
+                Ok(Box::new(move |_model: &mut ()| {
+                    open.store(true, Ordering::SeqCst)
+                }))
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_closed_core_ml_bucket_scores_on_cpu_and_opens_in_the_background() {
+        let scorer = Arc::new(Owner::<()>::default());
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release = Arc::new(Mutex::new(release_rx));
+        let bucket_open = Arc::new(AtomicBool::new(false));
+        let opener_calls = Arc::new(AtomicUsize::new(0));
+        let opened_during_request = Arc::new(AtomicBool::new(false));
+        let in_request = Arc::new(AtomicBool::new(false));
+        let job = || BucketJob {
+            ticket: scorer.ticket(),
+            bucket_open: bucket_open.clone(),
+            in_request: in_request.clone(),
+            opener_calls: opener_calls.clone(),
+            opened_during_request: opened_during_request.clone(),
+            release: release.clone(),
+        };
+        let context = || {
+            ReadAttemptContext::new(
+                Instant::now() + Duration::from_millis(GTE_COLD_MS),
+                CancellationToken::new(),
+            )
+        };
+        assert_eq!(
+            scorer.warm_gpu(job(), GteRoute::CoreMl, Instant::now).await,
+            Ok(GteRoute::CoreMl)
+        );
+        assert_eq!(scorer.observe().active_route, Some(GteRoute::CoreMl));
+
+        // The request needs the closed 256 bucket: CPU scores it at once while
+        // the opener waits off the request path.
+        let served = scorer.score(job(), &context()).await.unwrap();
+        assert_eq!(served.route, GteRoute::Cpu);
+        assert_eq!(served.logits, [0.25]);
+        let observed = scorer.observe();
+        assert!(observed.gpu_warming);
+        assert_eq!(observed.active_route, Some(GteRoute::Cpu));
+        assert_eq!(observed.gpu_refusal, None);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while opener_calls.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "background bucket open never started"
+            );
+            tokio::task::yield_now().await;
+        }
+        assert!(!opened_during_request.load(Ordering::SeqCst));
+
+        // A second request while the bucket opens also scores on CPU and
+        // does not queue another open.
+        let again = scorer.score(job(), &context()).await.unwrap();
+        assert_eq!(again.route, GteRoute::Cpu);
+
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while scorer.observe().gpu_warming {
+            assert!(
+                Instant::now() < deadline,
+                "background bucket open never settled"
+            );
+            tokio::task::yield_now().await;
+        }
+        assert!(bucket_open.load(Ordering::SeqCst));
+        assert_eq!(opener_calls.load(Ordering::SeqCst), 1);
+        assert!(!opened_during_request.load(Ordering::SeqCst));
+        let settled = scorer.observe();
+        assert_eq!(settled.active_route, Some(GteRoute::CoreMl));
+        assert_eq!(settled.gpu_refusal, None);
+
+        // Once installed, later requests use the bucket on Core ML.
+        let gpu = scorer.score(job(), &context()).await.unwrap();
+        assert_eq!(gpu.route, GteRoute::CoreMl);
+        assert_eq!(gpu.logits, [0.5]);
+        assert_eq!(opener_calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -829,6 +1093,7 @@ mod tests {
             Ok(Score {
                 route,
                 logits: vec![0.25],
+                pending: Vec::new(),
             })
         }
     }

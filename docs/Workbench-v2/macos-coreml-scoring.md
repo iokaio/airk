@@ -24,15 +24,18 @@ The `workbench.scoring.gpu` setting turns GPU scoring off. It defaults on.
 | `model_verification_failed` | `model_fp16.onnx` failed its pinned length or SHA-256, or the four admission pairs differ from FP32 by more than 0.05 |
 | `provider_load_failed` | ORT could not register the Core ML provider |
 | `session_failed` | The Core ML session failed to open, an inference failed, the warm-up missed its budget twice, or a compiled-cache purge failed |
-| `insufficient_memory` | The scorer's memory arena could not be registered, or a bucket open found memory pressure or less than 768 MiB free plus inactive pages |
-| `gpu_warming` | The route is loading in the background after a start or settings change; CPU scores until it is resident |
+| `insufficient_memory` | The scorer's memory arena could not be registered, or a background bucket open found memory pressure or less than 768 MiB free plus inactive pages |
+| `gpu_warming` | The route is loading in the background after a start or settings change, or a bucket a request needed is opening in the background; CPU scores until it is ready |
 
 The Core ML route uses the same owner as CUDA: requests never open it, a
 background warm-up admits it with its own 30 s budget, and CPU carries
-scoring until it is resident. A failure keeps scoring on CPU until the owner
-next changes a scoring setting. After a GPU inference failure, or a lazy
-bucket refused by memory admission, the same request is rescored on CPU when
-its deadline allows.
+scoring until it is resident. Requests never compile a bucket either. When a
+request needs a bucket that is not open, it scores on the resident INT8 CPU
+session, status reports `gpu_warming`, and the bucket opens in the background
+under the same memory admission, compile lock and cancellation. Later requests
+use it. A failure keeps scoring on CPU until the owner next changes a scoring
+setting. After a GPU inference failure, the same request is rescored on CPU
+when its deadline allows.
 
 ## How the route is built
 

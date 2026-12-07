@@ -1544,7 +1544,7 @@ words: Core ML, Metal, Apple silicon, GPU scoring, macOS 15, fallback reason
 
 On Apple silicon Macs with macOS 15 or later, the FP16 graph runs through Core ML on the GPU. Nothing extra is installed, because Core ML is part of macOS. Earlier macOS versions and Intel Macs use CPU.
 
-Check the route with `airk scoring status`. An active route of Metal means Core ML is in use. See gpu-scoring-status for the fallback reasons.
+Check the route with `airk scoring status`. An active route of Metal means Core ML is in use. Core ML prepares one size of input at a time in the background. A search with longer passages than the ones already prepared is scored on CPU, and status shows gpu_warming until that size is ready. See gpu-scoring-status for the fallback reasons.
 
 ## workbench-connect-editor
 title: How do I open the bundled editor Workbench?
