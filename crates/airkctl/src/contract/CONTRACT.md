@@ -211,10 +211,13 @@ installed-process startup journey; that qualification uses the matched pair.
   The error retains the complete native reply and sets `retryable: false`.
   For journaled jobs, the message gives the original saved nonce and the
   explicit `service requests retry` command, including when the pending job
-  is the inspection that precedes configuration. For unkeyed watch changes,
-  the message points to `index watch status` with the same scope so callers
-  can check the resulting state. The client sends either recovery command
-  only when explicitly invoked.
+  is the inspection that precedes configuration. For unjournaled native
+  changes, the message points to an observation on the original target.
+  Watch, pause and resume use `index watch status` or `index status` with
+  the same scope. Job retry and cancellation use `jobs get` with the
+  original job ID. Registration uses `projects`, and service lifecycle
+  actions use `service status` with the same control directory. The client
+  runs these checks only when explicitly invoked.
 - **Version document** (`VersionDocument`, schema `airkctl-version/1`): local
   only, never contacts the service. Readers ignore unknown fields.
   `capabilities` lists only served operations of this exact pair.

@@ -8695,3 +8695,27 @@ original failures are retained in the full JUnit receipt. The output
 directory also contains the actual test binary rollup and the isolated
 case results. The test run used private installations with no live AIRK
 installation changes.
+
+## 7 December 2026 · Recovery commands for uncertain CLI mutations
+
+The review follow-up on `7ccaceae2` adds an observation command to
+unknown replies. Pause and resume point to `airk index status` with the
+same scope. Retry and cancellation point to `airk jobs get` with the
+original job ID. The same sweep covers watch delivery failures, the
+registration paths in `init` and `service register`, and service
+shutdown, stop and restart. Their checks read watch or project state,
+or service lifecycle status, from the original scope or control directory.
+Text and JSON tests verify the hints, outcome code and retained native
+response. The native pipe cases also assert one dispatch.
+[Owning I2 contract](../../crates/airkctl/src/contract/CONTRACT.md).
+
+On Windows, formatting, warnings-denied `airkctl` Clippy, I2 drift, and
+whitespace passed. Nextest passed 461 `airkctl` tests with 21 ignored,
+and all 21 tests in `airk-cli::cli_commands`. This includes the new
+text and JSON checks and the headless watch workflow. The run used six
+Cargo jobs, incremental compilation, the warm isolated target and the
+verified checkout-local I4 companion. The checked Windows account,
+default owner and interactive Explorer matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Commands, elapsed times,
+timing paths, frozen source hashes and JUnit receipts are retained under
+`temp/registry-recovery-hints/`.

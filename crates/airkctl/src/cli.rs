@@ -1383,17 +1383,25 @@ fn init(cx: &mut Context, selection: Selection) -> u8 {
     ) {
         Ok(crate::registration::Init::Registered(project)) => json_line(cx, &project),
         Ok(crate::registration::Init::NotAcknowledged(response)) => {
-            let code = print_control(cx, &response);
-            if code != 0 {
-                return code;
-            }
-            fail(
-                cx,
-                &crate::registration::failed("registration was not acknowledged"),
-            )
+            print_init_unacknowledged(cx, &response)
         }
         Err(line) => fail(cx, &line),
     }
+}
+
+fn print_init_unacknowledged(cx: &mut Context, response: &ControlResponse) -> u8 {
+    let code = print_control_with_check(
+        cx,
+        response,
+        Some("Run airk projects and check for the same source, data directory and collection."),
+    );
+    if code != 0 {
+        return code;
+    }
+    fail(
+        cx,
+        &crate::registration::failed("registration was not acknowledged"),
+    )
 }
 
 /// One compact JSON line, as `airk`'s `print_json` wrote it.
@@ -1434,13 +1442,17 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
                 Ok(project) => project,
                 Err(line) => return fail(cx, &line),
             };
+            let check = format!(
+                "Run airk projects --runtime-dir <control> with the same control directory and look for project {}.",
+                project.binding
+            );
             match crate::service::request(
                 &runtime_dir,
                 ControlMethod::Register { project },
                 VERSION,
             ) {
-                Ok(response) => print_control(cx, &response),
-                Err(line) => fail(cx, &line),
+                Ok(response) => print_control_with_check(cx, &response, Some(&check)),
+                Err(line) => fail_with_outcome_check(cx, line, Some(&check)),
             }
         }
         ServiceCommand::PrepareRegistration => {
@@ -1501,9 +1513,57 @@ fn registration_command(cx: &mut Context, selection: Selection, action: ServiceC
 
 /// The compact control response `airk` printed, then its refusal, if any.
 fn print_control(cx: &mut Context, response: &ControlResponse) -> u8 {
+    print_control_with_check(cx, response, None)
+}
+
+fn print_control_with_check(
+    cx: &mut Context,
+    response: &ControlResponse,
+    check: Option<&str>,
+) -> u8 {
     let printed = print_compact(cx, response);
+    if check.is_some()
+        && matches!(response, ControlResponse::Failure { code }
+            if code == crate::service::REGISTRY_OUTCOME_UNKNOWN)
+    {
+        return fail_with_outcome_check(cx, crate::service::refusal(response), check);
+    }
     report_control_error(cx, response).unwrap_or(printed)
 }
+
+fn fail_with_outcome_check(cx: &mut Context, mut line: ErrorLine, check: Option<&str>) -> u8 {
+    if line.class == ExitClass::OutcomeUnknown
+        && let Some(check) = check
+    {
+        let remaining =
+            crate::contract::MAX_ERROR_MESSAGE_CHARS.saturating_sub(check.chars().count() + 1);
+        if let Some((end, _)) = line.message.char_indices().nth(remaining) {
+            line.message.truncate(end);
+        }
+        line.message.push(' ');
+        line.message.push_str(check);
+    }
+    fail(cx, &line)
+}
+
+fn control_reply(
+    cx: &mut Context,
+    reply: Result<ControlResponse, ErrorLine>,
+    check: Option<&str>,
+) -> u8 {
+    match reply {
+        Ok(response) => print_control_with_check(cx, &response, check),
+        Err(mut line) => {
+            if line.class == ExitClass::Internal {
+                line.class = ExitClass::OutcomeUnknown;
+                line.code = "service_request_outcome_unknown".into();
+            }
+            fail_with_outcome_check(cx, line, check)
+        }
+    }
+}
+
+const LIFECYCLE_CHECK: &str = "Run airk service status --runtime-dir <control> with the same control directory to check the running instance and pending lifecycle.";
 
 fn report_control_error(cx: &mut Context, response: &ControlResponse) -> Option<u8> {
     let code = match response {
@@ -1562,29 +1622,20 @@ fn index_control_request(
     method: ControlMethod,
     instance: Option<airk_core::identity::Incarnation>,
 ) -> u8 {
-    let changes_watch = matches!(method, ControlMethod::ConfigureWatch { .. });
-    match crate::service::request_fenced(control, method, VERSION, instance) {
-        Ok(response)
-            if changes_watch
-                && matches!(&response, ControlResponse::Failure { code }
-                    if code == crate::service::REGISTRY_OUTCOME_UNKNOWN) =>
-        {
-            print_compact(cx, &response);
-            let mut line = crate::service::refusal(&response);
-            line.message.push_str(
-                " Run airk index watch status with the same scope to check whether the change applied.",
-            );
-            fail(cx, &line)
+    let check = match method {
+        ControlMethod::ConfigureWatch { .. } => Some(
+            "Run airk index watch status with the same scope to check whether the change applied.",
+        ),
+        ControlMethod::Pause { .. } => {
+            Some("Run airk index status with the same scope to check whether indexing is paused.")
         }
-        Ok(response) => print_control(cx, &response),
-        Err(mut line) => {
-            if line.class == ExitClass::Internal {
-                line.class = ExitClass::OutcomeUnknown;
-                line.code = "service_request_outcome_unknown".into();
-            }
-            fail(cx, &line)
-        }
-    }
+        _ => None,
+    };
+    control_reply(
+        cx,
+        crate::service::request_fenced(control, method, VERSION, instance),
+        check,
+    )
 }
 
 /// U103: `jobs get|retry|cancel ID` on the selected service.
@@ -1599,25 +1650,21 @@ fn jobs_command(cx: &mut Context, selection: Selection, action: JobsCommand) -> 
         Ok(control) => control,
         Err(code) => return code,
     };
-    let response = match action {
+    let reply = match action {
         JobsCommand::Get { .. } => {
-            crate::service::request(&control, ControlMethod::Job { id }, VERSION)
+            return control_reply(
+                cx,
+                crate::service::request(&control, ControlMethod::Job { id }, VERSION),
+                None,
+            );
         }
         JobsCommand::Retry { .. } => crate::journal::retry(&control, VERSION, id),
         JobsCommand::Cancel { .. } => {
             crate::service::request(&control, ControlMethod::Cancel { id }, VERSION)
         }
     };
-    match response {
-        Ok(response) => print_control(cx, &response),
-        Err(mut line) => {
-            if line.class == ExitClass::Internal {
-                line.class = ExitClass::OutcomeUnknown;
-                line.code = "service_request_outcome_unknown".into();
-            }
-            fail(cx, &line)
-        }
-    }
+    let check = format!("Run airk jobs get {id} for the same service to check the job state.");
+    control_reply(cx, reply, Some(&check))
 }
 
 /// A job command (`index`, `setup-model`, `inspect`; step 3c.3c), as
@@ -3158,28 +3205,36 @@ fn lifecycle_service(
     };
     let stopped = match crate::lifecycle::stop(&control, VERSION, action) {
         Ok(stopped) => stopped,
-        Err(line) => return fail(cx, &line),
+        Err(line) => return fail_with_outcome_check(cx, line, Some(LIFECYCLE_CHECK)),
     };
     let Some(verified) = verified.filter(|_| action == LifecycleAction::Restart) else {
         return print_compact(cx, &stopped.accepted);
     };
     match crate::start::start(&verified.airk, &control, VERSION) {
-        Ok(started) => match &started.health {
-            ControlResponse::Health { observation } if observation.instance != stopped.instance => {
-                print_compact(cx, &started.health)
-            }
-            _ => fail(
-                cx,
-                &ErrorLine::new(
-                    ExitClass::OutcomeUnknown,
-                    "lifecycle_predecessor_is_still_active",
-                    false,
-                    "The restarted service reports the stopped instance.",
-                ),
-            ),
-        },
-        Err(line) => fail(cx, &line),
+        Ok(started) => print_restart_health(cx, &started.health, stopped.instance),
+        Err(line) => fail_with_outcome_check(cx, line, Some(LIFECYCLE_CHECK)),
     }
+}
+
+fn print_restart_health(
+    cx: &mut Context,
+    health: &ControlResponse,
+    stopped: airk_core::identity::Incarnation,
+) -> u8 {
+    if matches!(health, ControlResponse::Health { observation } if observation.instance != stopped)
+    {
+        return print_compact(cx, health);
+    }
+    fail_with_outcome_check(
+        cx,
+        ErrorLine::new(
+            ExitClass::OutcomeUnknown,
+            "lifecycle_predecessor_is_still_active",
+            false,
+            "The restarted service reports the stopped instance.",
+        ),
+        Some(LIFECYCLE_CHECK),
+    )
 }
 
 /// `service logs` (U86/U88/U89; step 3b.1f-2), printing what `airk service
@@ -3744,37 +3799,16 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
     if !shutdown {
         return print_compact(cx, &health);
     }
-    let response = match crate::service::request_fenced(
-        &control,
-        ControlMethod::Shutdown,
-        VERSION,
-        Some(observation.instance),
-    ) {
-        Ok(response) => response,
-        Err(mut line) => {
-            // The request may have reached the service before the transport
-            // failed: its outcome is unknown, never retried.
-            if line.class == ExitClass::Internal {
-                line.class = ExitClass::OutcomeUnknown;
-                line.code = "service_request_outcome_unknown".into();
-            }
-            return fail(cx, &line);
-        }
-    };
-    let printed = print_compact(cx, &response);
-    match &response {
-        ControlResponse::Failure { code } => {
-            let mut line = crate::service::refusal(&response);
-            line.message = format!("native request refused: {code}");
-            fail(cx, &line)
-        }
-        ControlResponse::Incompatible { .. } => {
-            let mut line = crate::service::refusal(&response);
-            line.message = "native request protocol is incompatible".into();
-            fail(cx, &line)
-        }
-        _ => printed,
-    }
+    control_reply(
+        cx,
+        crate::service::request_fenced(
+            &control,
+            ControlMethod::Shutdown,
+            VERSION,
+            Some(observation.instance),
+        ),
+        Some(LIFECYCLE_CHECK),
+    )
 }
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {

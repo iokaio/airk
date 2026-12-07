@@ -800,7 +800,13 @@ mod library_json {
         let args = ["--output", output, "--service-runtime-dir"]
             .into_iter()
             .chain([control.path().to_str().unwrap()])
-            .chain(arguments.iter().copied())
+            .chain(arguments.iter().map(|&arg| {
+                if arg == "<control>" {
+                    control.path().to_str().unwrap()
+                } else {
+                    arg
+                }
+            }))
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let mut cli = tokio::task::spawn_blocking(move || {
@@ -892,6 +898,227 @@ mod library_json {
                 } else {
                     assert!(stdout.is_empty());
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn fixture_health() -> anyhow::Result<Value> {
+        let instance = "03".repeat(16);
+        Ok(json!({
+            "status": "health",
+            "observation": {
+                "version": super::VERSION, "protocol": airk_core::service::PROTOCOL_VERSION,
+                "instance": instance, "process_id": std::process::id(),
+                "user": airk_ipc::endpoint::current_user()?, "uptime_ms": 1,
+                "executable_sha256": "01".repeat(32),
+                "logs": {"available": false, "dropped_records": 0, "write_failures": 0},
+                "policy": {
+                    "service": instance, "accepting": true, "projects": 0, "draining_projects": 0,
+                    "pending_connections": 0, "allocated": {"concurrent_queries": 0, "response_bytes": 0},
+                    "active_queries": 0, "reserved_response_bytes": 0
+                }
+            }
+        }))
+    }
+
+    fn assert_recovery_check(
+        format: &str,
+        code: u8,
+        stderr: &str,
+        check: &str,
+        expected_code: &str,
+        native: Option<&Value>,
+    ) -> anyhow::Result<()> {
+        assert_eq!(code, 6, "{stderr}");
+        if format == "json" {
+            let error: Value = serde_json::from_str(stderr)?;
+            assert_eq!(error["class"], "outcome_unknown");
+            assert_eq!(error["code"], expected_code);
+            assert_eq!(error["retryable"], false);
+            assert_eq!(error.get("native"), native);
+            assert!(
+                error["message"].as_str().unwrap().contains(check),
+                "{error}"
+            );
+        } else {
+            assert!(stderr.contains(check), "{stderr}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn non_journaled_native_mutations_report_read_only_checks_in_text_and_json()
+    -> anyhow::Result<()> {
+        let binding = "05".repeat(32);
+        let id = "06".repeat(32);
+        let registry_code = "registry_response_unknown_retry_with_key";
+        let unknown = json!({"status":"failure","code":registry_code});
+        let health = fixture_health()?;
+        let cases = [
+            (
+                "pause",
+                vec!["--service-project", &binding, "index", "pause"],
+                "airk index status with the same scope".into(),
+                true,
+            ),
+            (
+                "resume",
+                vec!["--service-project", &binding, "index", "resume"],
+                "airk index status with the same scope".into(),
+                true,
+            ),
+            (
+                "watch",
+                vec!["--service-project", &binding, "index", "watch", "off"],
+                "airk index watch status with the same scope".into(),
+                false,
+            ),
+            (
+                "retry",
+                vec!["jobs", "retry", &id],
+                format!("airk jobs get {id}"),
+                true,
+            ),
+            (
+                "cancel",
+                vec!["jobs", "cancel", &id],
+                format!("airk jobs get {id}"),
+                true,
+            ),
+            (
+                "register",
+                vec![
+                    "--data-dir",
+                    ".",
+                    "service",
+                    "register",
+                    "--runtime-dir",
+                    "<control>",
+                ],
+                "airk projects --runtime-dir <control>".into(),
+                true,
+            ),
+            (
+                "shutdown",
+                vec!["service", "shutdown"],
+                "airk service status --runtime-dir <control>".into(),
+                false,
+            ),
+            (
+                "stop",
+                vec!["service", "stop"],
+                "airk service status --runtime-dir <control>".into(),
+                false,
+            ),
+        ];
+        for format in ["text", "json"] {
+            for (operation, args, check, native_reply) in &cases {
+                let mut submits = 0;
+                let ((code, stdout, stderr), _) = exchange_format(format, args, |method| {
+                    if method == "health" {
+                        return health.clone();
+                    }
+                    if method == "request_epoch" {
+                        return epoch();
+                    }
+                    if method.get("resolve_project").is_some() {
+                        return json!({"status":"resolved","registration":registration()});
+                    }
+                    if method.get("plan_registration").is_some() {
+                        return json!({"status":"registration_plan","registration":registration()});
+                    }
+                    match *operation {
+                        "pause" | "resume" => assert_eq!(
+                            method["pause"],
+                            json!({"project":binding,"paused":*operation == "pause"})
+                        ),
+                        "retry" | "cancel" => assert_eq!(method[*operation]["id"], id),
+                        "watch" => assert_eq!(
+                            method["configure_watch"],
+                            json!({"project":binding,"enabled":false})
+                        ),
+                        "register" => assert_eq!(method["register"]["project"]["binding"], binding),
+                        "shutdown" => assert_eq!(method, "shutdown"),
+                        "stop" => assert_eq!(method["lifecycle"]["action"], "stop"),
+                        _ => unreachable!(),
+                    }
+                    submits += 1;
+                    if *native_reply {
+                        unknown.clone()
+                    } else {
+                        // A reply that cannot be decoded follows the same
+                        // post-send uncertainty path as a transport error.
+                        json!({"status":"lost_reply"})
+                    }
+                })
+                .await?;
+                assert_eq!(submits, 1, "{operation} was redispatched");
+                let (expected_code, native) = if *native_reply {
+                    assert_eq!(serde_json::from_str::<Value>(&stdout)?, unknown);
+                    (registry_code, Some(&unknown))
+                } else {
+                    assert!(stdout.is_empty(), "{stdout}");
+                    ("service_request_outcome_unknown", None)
+                };
+                assert_recovery_check(format, code, &stderr, check, expected_code, native)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn init_and_restart_report_read_only_checks_in_text_and_json() -> anyhow::Result<()> {
+        let native = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});
+        let unknown: super::ControlResponse = serde_json::from_value(native.clone())?;
+        let health = serde_json::from_value(fixture_health()?)?;
+        let stopped = "03".repeat(16).parse()?;
+        for format in ["text", "json"] {
+            for (init, check, expected_code, native) in [
+                (
+                    true,
+                    "airk projects",
+                    "registry_response_unknown_retry_with_key",
+                    Some(&native),
+                ),
+                (
+                    false,
+                    "airk service status --runtime-dir <control>",
+                    "lifecycle_predecessor_is_still_active",
+                    None,
+                ),
+            ] {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let mut io = super::Io {
+                    read_attempt: None,
+                    stdin: &mut std::io::empty(),
+                    stdout: &mut stdout,
+                    stderr: &mut stderr,
+                    full_responses: false,
+                    window: None,
+                };
+                let mut cx = super::Context {
+                    output: if format == "json" {
+                        super::Output::Json
+                    } else {
+                        super::Output::Text
+                    },
+                    io: &mut io,
+                };
+                let code = if init {
+                    super::print_init_unacknowledged(&mut cx, &unknown)
+                } else {
+                    super::print_restart_health(&mut cx, &health, stopped)
+                };
+                assert_recovery_check(
+                    format,
+                    code,
+                    std::str::from_utf8(&stderr)?,
+                    check,
+                    expected_code,
+                    native,
+                )?;
             }
         }
         Ok(())
