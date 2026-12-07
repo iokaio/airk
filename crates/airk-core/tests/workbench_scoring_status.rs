@@ -69,7 +69,7 @@ fn coverage_notes_disclose_an_early_stop_shortened_passages_and_a_shortened_quer
 #[test]
 fn scored_results_carry_the_eligible_count_and_optional_shortening_on_the_wire() {
     let scope = json!({
-        "owner": "window", "scope_identity": "03".repeat(32), "catalog_revision": 0
+        "owner": "window", "scope_identity": "03".repeat(32), "catalog_revision": 5
     });
     let whole = json!({
         "state": "scored", "scope": scope, "profile_sha256": "a".repeat(64),

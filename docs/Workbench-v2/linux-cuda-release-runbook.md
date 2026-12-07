@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Linux CUDA release build runbook
 
+> **Superseded on 7 December 2026.** [Decision 86](decisions.md) made 1.9 scoring CPU-only and removed gte CUDA scoring from the build and the product. This document is kept as history; the source it describes is in Git at `88b73ac99`.
+
 This runbook builds the Linux x86_64 Workbench candidate with gte CUDA scoring under [decision 76](decisions.md). It produces the installer and the portable archive. AIRK ships its own ONNX Runtime provider images (`libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`), the Rust-emitted `airk-cuda-runtime.json` descriptor, `airk-linux-cuda-build-provenance.json` and the original notices. NVIDIA CUDA and cuDNN are user-installed prerequisites and never enter an AIRK artifact. The first build was on 6 December 2026, in the WSL2 `Ubuntu` distribution on the reference workstation.
 
 ## Host and identity

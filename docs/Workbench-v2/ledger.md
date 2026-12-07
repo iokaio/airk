@@ -8481,3 +8481,56 @@ browser cases 5.2, 5.3, 6.4 and 6.9–6.11, editor cases 13.1, 13.5,
 sections 9 and 15. All 32 Keep Data harness checks passed. Logs are in
 `temp/gate-harness-r2/`. The installed gate remains separate from these
 checks.
+## 7 December 2026 · CPU-only INT8 scoring (decision 86)
+
+**What changed.** The user decided that 1.9 scoring runs on CPU with the INT8 gte graph on every platform ([decision 86](decisions.md)). Branch `prep/cpu-only-scoring` from `88b73ac99`, not pushed:
+
+| Commit | Content |
+| --- | --- |
+| `299979f1f` | Removal only: the FP16 graph, the CUDA and Core ML scoring routes, the `gte-cuda` and `gpu-coreml` features, `workbench.scoring.gpu`, the status `fallback_reason` and its enum, `active_route.detail`, nine GPU-only read refusal values, the macOS catalog and Core ML graph rewrite, the Core ML variant of the static ORT provisioner, and the GPU Help topics. 68 files, 4,828 lines deleted. |
+| `0d2d15e3d` | Items 1 and 3: a pair over 512 tokens is scored on its leading passage tokens, the query on its first 256; eight pairs in rank order; the scored prefix is kept at the deadline; the disclosures on every surface. |
+| `8138e9dd2` | Item 4: the thread policy, the `--verify-workbench-scoring-threads` diagnostic, `measure-threads.ps1` and the private-service long-passage test. |
+| This commit | Decision 86, the scoring contract, the I2 and I3 change notes, known issues, the release text, the removed-test record and this entry. |
+
+`gpu-cuda`, the protected loader and the MiniLM embedding GPU settings stay as code (coordinator contract decision). The release builder stages CUDA providers only when `--cuda-environment` is given, so the 1.9 build ships none. `package-workbench-model.py` stages only `model_int8.onnx` and no longer derives a Core ML graph, so packaging needs no Python ONNX. The [removed tests](native-test-removals.md#decision-86--gpu-scoring-routes-removed-7-december-2026) are recorded with their reasons.
+
+**Callers traced.** Neither caller shortens text before scoring. Search passes each hit's whole text, and Screen context passes each eligible item's whole original text with the whole prompt as the query. Before this change one long pair returned the whole request in ordinary order with `budget`.
+
+**Finding reported, not changed.** Admin's Resources page and the VS Code Management view still show "Service-wide GPU use" and "Embedding GPU use" and offer "Allow this service to use an eligible GPU?". These are the MiniLM embedding settings and behave as in 1.8.220. The wording is conditional, but a build without `gpu-cuda` can never use a GPU and the surface does not say so.
+
+**Thread measurements.** The tables are in the [scoring contract](scoring-contract.md#cpu-only-scoring-in-19-decision-86). Windows used the `release-local` `airksvc` on the Threadripper PRO 5975WX; the reports and the load observed before each run are in the worktree's ignored `temp/cpu-only/threads-r3/`. The other builders were paused for the window. The mean load in the 60 seconds before each run was 8.4, 6.4 and 5.7 percent with no build running; the first quiet check required every one-second sample below 10 percent and was changed to the 60-second mean after single samples spiked with nothing running. Eight 512-token pairs: 2,031 ms with the earlier single four-thread session, 1,239 ms with two sessions of four threads; limited to 4 cores, 1,867 ms with two sessions of two threads against 2,046 ms. Every policy matched the INT8 witness exactly.
+
+**Real service run.** `isolated_i4_scores_long_passages_and_keeps_the_prefix_at_the_time_limit` started a private debug service with the real model and sent eight munarium files (first 8,000 bytes each, `AIRK_TEST_SCORING_CORPUS=D:\code\Github\munarium`) as Screen context candidates. Both requests scored 8 of 8, each on a shortened passage of 501 or 503 tokens, in 1,482 and 1,452 ms. Limited to two logical processors, the same run returned a scored prefix of 1 of 8 in 2,050 and 2,130 ms, just after the 2 s limit. The installed AIRK was not touched. This is a debug service in a test fixture, not an installed release build.
+
+**Windows checks**, at `8138e9dd2` plus this commit's documents and one test literal, as `TYAI\tdotn` (SID `S-1-5-21-3678370870-3858642417-826968105-1002`), Rust 1.100.1, the worktree's `target/`, the lander's static ORT environment and MiniLM inputs, `--locked`, `CARGO_INCREMENTAL=1`, 16 jobs. Logs are in `temp/cpu-only/final/`.
+
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all --check` | Passed |
+| Warnings-denied workspace Clippy, default features | Passed, 13.6 s |
+| The same with `airk-cli/gpu-cuda,airk-retrieval/test-support` | Passed, 60 s |
+| The same with `local-inference`, `gte-model-tests` and `test-i4-fixture` | Passed, 66.5 s |
+| Nextest `ci`, `--all-features --features airk-retrieval/test-support --ignore-default-filter`, `airk-cli`, `airk-mcp`, `airk-service` | 2,023 run, 19 skipped. 2,012 passed in the full run (1,003 s). The other 11 stopped at setup asking for `AIRK_TEST_I4_AIRKCTL` or a Python with pywin32; with those set, all 11 passed (83 s). An earlier run without `AIRK_ISOLATED_FIXTURE_CLIENT` and the scratch `TEMP` failed 162 cases at setup and is an environment error, not a result. |
+| Nextest `ci`, `airk-core`, `airkctl`, `airk-retrieval`, `airk-endpoint`, `airk-https`, `airk-frontend` with `gte-model-tests` | 1,339 passed, 25 skipped |
+| Admin, shared UI, Help and VS Code suites (Node 24.15.0) | Admin 297 passed, 2 skipped. Shared UI 253 passed, 1 skipped. Help 22 passed. VS Code 1,128 passed, 2 skipped. |
+| Drift: I2, I3, packet and reads types, I3 fixtures, Admin assets, Help mappings | All passed |
+| Decision 50 packaging modules | 248 passed, 18 skipped |
+| `test_container_inputs` | 10 passed |
+| `scripts/check-repo.ps1` | Passed, 5,178 public files |
+| `git diff --check 88b73ac99` | Passed after removing one trailing blank line |
+| `scripts/dev/boundary_check.py` | Failed with 13 findings. The same 13 are reported on `88b73ac99`, so none comes from this branch. |
+
+**Mac Neo**, `~/airk-builds/cpu-only-20261207`, at `8138e9dd2`. The SSH UID and the console UID were both 501 (`tylerjensen`), macOS 26.5.1. Source arrived as a Git bundle. The target was removed after the batch; 114.5 GB were free afterwards. Evidence is in that folder's `evidence/`.
+
+| Check | Result |
+| --- | --- |
+| Warnings-denied Clippy with `local-inference`, `gte-model-tests`, `test-support` | Failed on one lint: an unused `map` import in `crates/airk-store/src/service/collection/tests.rs`, whose uses are compiled only on Windows and Linux. This branch does not touch that file. The scoring crates were checked without findings. |
+| `cargo test` scoring tests, `airk-retrieval` and `airk-service` with `gte-model-tests` | 20 passed, including the Darwin arm64 INT8 witness |
+| `airkctl` scoring tests | 4 passed |
+| `airk-core` `workbench_scoring_status` | 3 passed, 1 failed: the new wire case used catalog revision 0, which is invalid. Corrected in this commit and passing on Windows; not rerun on the Neo. |
+| `airksvc --verify-workbench-scoring-runtime --timing` from a scratch app layout | Passed; 10 of 10 groups in FP32 order |
+| `airksvc --verify-workbench-scoring-threads` | Seven policies, each matching the witness exactly. Timings are in the scoring contract. |
+
+**Evidence limits.** No installer was built, so the size estimate of about 187 MiB is still unconfirmed. Thread timings come from one x64 workstation, with affinity masks standing in for smaller machines, and from the Neo. No VNNI laptop was measured. Linux was not built. The installed service was not exercised.
+
+**Disk.** C: had 702.6 GB free at the start and 544.3 GB after the checks; the worktree's Cargo target holds the difference. D: was unchanged. Both stayed above their floors.

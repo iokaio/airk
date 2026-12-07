@@ -1,5 +1,7 @@
 # Core ML gte scoring on Apple silicon: build and check runbook
 
+> **Superseded on 7 December 2026.** [Decision 86](decisions.md) made 1.9 scoring CPU-only and removed Core ML scoring from the build and the product. This document is kept as history; the source it describes is in Git at `88b73ac99`.
+
 This runbook builds and checks the macOS arm64 service with GPU scoring for
 the built-in gte scorer. It follows [decision 83](decisions.md) and the user's
 decisions of 6 December 2026. ONNX Runtime's Core ML execution provider runs

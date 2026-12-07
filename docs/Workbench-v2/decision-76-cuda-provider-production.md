@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Decision 76 proposal · Protected Workbench CUDA packaging
 
+> **Superseded on 7 December 2026.** [Decision 86](decisions.md) made 1.9 scoring CPU-only and removed gte CUDA scoring from the build and the product. This document is kept as history; the source it describes is in Git at `88b73ac99`.
+
 The first installer and portable candidate uses CPU on every platform and includes both gte graphs. This proposal covers the later Windows and Linux CUDA candidate. It needs one Rust-owned closure descriptor per target and approved library set.
 
 ## Closure and package contents

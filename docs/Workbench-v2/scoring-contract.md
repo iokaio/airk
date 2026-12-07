@@ -4,102 +4,107 @@ The resident service uses `Alibaba-NLP/gte-reranker-modernbert-base` to rank a b
 
 ## Native reads, settings and lifetime
 
-MiniLM continues to retrieve candidates. Scoring preserves each candidate's original text, source locator, indexed revision, scope and ordinary position. Search can reorder up to eight hits at the front of the page. It discloses the scored prefix and retains the ordinary suffix and continuation. The user can restore ordinary order from the same response. Screen context can score up to eight eligible optional passages before packing the same budget. It identifies the items scored, preserves pins, required evidence and user edits, and leaves attachment review and Send with the user.
+MiniLM continues to retrieve candidates. Scoring preserves each candidate's original text, source locator, indexed revision, scope and ordinary position. Search can reorder up to eight hits at the front of the page. It scores them in ordinary rank order, discloses the scored prefix and how many of the eligible hits were scored, and retains the ordinary suffix and continuation. The user can restore ordinary order from the same response. Screen context can score up to eight eligible optional passages before packing the same budget. It identifies the items scored, preserves pins, required evidence and user edits, and leaves attachment review and Send with the user.
 
-Both operations share one resident instance and retain the original read deadline, resource bounds, revocation checks and single-flight admission. If scoring times out, verification fails or the route cannot run, the service returns the still-authorized ordinary order or unscored selection and its typed reason. A revoked source read follows its own refusal. Reranking results may vary with the query, indexed content, and scoring model. Missing platform qualification never disables scoring.
+Both operations share one resident instance and retain the original read deadline, resource bounds, revocation checks and single-flight admission. If the time limit arrives while pairs are still being scored, the service keeps the pairs already scored and leaves the rest in ordinary order. If no pair finishes in time, verification fails or the route cannot run, the service returns the still-authorized ordinary order or unscored selection and its typed reason. A revoked source read follows its own refusal. Reranking results may vary with the query, indexed content, and scoring model. Missing platform qualification never disables scoring.
 
 All interfaces project the native settings, model name and revision, observed verification state and actual execution route. Status reads observe the existing state. The service may pre-warm at startup or when scoring is enabled, subject to resource limits. Settings changes use the authenticated owner channel and the reviewed configuration revision.
 
-## GPU fallback reason
+## CPU-only scoring in 1.9 (decision 86)
 
-Coordinator contract decision of 6 December 2026, under decisions 76 and 83. The scoring status carries an optional `fallback_reason` beside `active_route`. It is absent while a GPU route is active. Otherwise it gives the typed reason that the built-in INT8 CPU route carries scoring. Rust owns the `WorkbenchScoringFallbackReason` enum in `airk-core`. The I3 schema and TypeScript types are generated from it. The status payload is not part of I2. The values are:
+Decided by the user on 7 December 2026; the coordinator recorded the contract details. Scoring runs on CPU with the INT8 graph on every platform. The GPU routes described under [Superseded GPU routes](#superseded-gpu-routes-history) are removed from the build and the product.
 
-| Value | Meaning |
-| --- | --- |
-| `no_gpu_route` | This build or architecture has no GPU route, so installing something cannot enable one. It keeps CPU-only builds and Intel Macs from being told to install prerequisites. |
-| `disabled_by_setting` | The owner turned the GPU scoring route off in settings. |
-| `os_unsupported` | The operating system is older than the route requires, for example Core ML below macOS 15. |
-| `prerequisite_missing` | A user-installed prerequisite, such as CUDA or cuDNN, is absent. |
-| `prerequisite_mismatch` | A prerequisite is present but is not the pinned version or bytes. |
-| `provider_load_failed` | The execution provider could not be loaded or registered. |
-| `model_verification_failed` | The FP16 graph failed its pinned length and SHA-256 check. |
-| `device_unavailable` | No admissible GPU device was found. |
-| `insufficient_memory` | The host or device lacks the memory the GPU route needs. It is separate from a device that is absent, because the user's remedy is different. |
-| `session_failed` | The GPU session failed to open, or its inference failed. |
-| `gpu_warming` | The GPU route is loading in the background. CPU carries scoring until the GPU session is resident. |
+**Pair limit and order.** A request offers its leading candidates, at most eight (`eligible_count`). The service scores them in ordinary rank order. `GTE_WARM_MS` (2 s) and `GTE_COLD_MS` (10 s) are unchanged, and so is the single-flight lane.
 
-Apple silicon Core ML reports backend `metal` with vendor `apple`. See [the Core ML route](#core-ml-route-on-apple-silicon) for the placement exemption and its conditions. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
+**Deadline.** At the deadline the service stops the pair in flight and returns the pairs already scored. They are a prefix of the ordinary order: with several sessions, a later pair that finished before an earlier one is not part of it. The rest keep their ordinary order, and the result says how many were scored. If no pair has finished, the result is ordinary with `timed_out`.
 
-## Core ML route on Apple silicon
+**Truncation.** The model input is 512 tokens: `[CLS] query [SEP] passage [SEP]`. A longer pair is shortened for scoring only.
 
-**Decision 83 amendment, approved by the user on 6 December 2026, with correctness and speed conditions.** On Apple silicon with macOS 15 or later, the FP16 slot runs through ONNX Runtime's Core ML provider. The user chose the following route after the Neo measurements below:
+- The query keeps its first 256 tokens, so every passage keeps at least 253.
+- The passage keeps the leading tokens that fit after the query.
+- A passage over 8,192 bytes is first cut at a character boundary, which bounds the tokenizer's work.
 
-- **Graph.** The macOS catalog, `scripts/workbench-scoring/gte-catalog-macos.json`, pins the Core ML placement rewrite of the publisher FP16 graph in the `model_fp16.onnx` slot. It is 299,850,484 bytes, SHA-256 `3a6ba3ca8f917579e483f9db2699622bfbbd49003b83ea1f974abafb39c20f3f`. The rewrite (`scripts/workbench-scoring/gte-mac/coreml_graph.py`) replaces the 44 rotary `Neg` nodes with `Mul` by an FP16 `-1`, removes the redundant mask `Expand`, and replaces the boolean sliding-window chain with a slice of a constant table. Its logits are bitwise identical on ORT CPU. The packager derives it from the pinned publisher graph and refuses on any mismatch. The service verifies it at load like every other scoring file (decision 71). The other five catalog rows are unchanged.
-- **Session.** MLProgram with compute units CPUAndGPU. Static shapes only: one batch-1 session per width bucket, 32, 64, 128, 256 and 512 tokens. A request never compiles a bucket. Admission opens the buckets its four gate pairs need. When a request needs a bucket that is not open, that request scores on the resident INT8 CPU session, status reports `gpu_warming`, and the bucket opens in the background under the same memory admission, compile lock and cancellation as the warm-up. Later requests use it. Each pair is right-padded to the smallest bucket that holds it, with a zero attention mask. Dynamic shapes and compute units ALL are never used.
-- **Correctness condition.** At admission, the route scores the first four frozen panel pairs. Each logit must be within 0.05 of the FP32 reference (`gte-panel-fp32.json`), or the route is refused with `model_verification_failed`, or with `session_failed` if it cannot score. Any later Core ML failure keeps scoring on INT8 CPU until the next settings change.
-- **Speed condition.** On the Neo, the route must be faster than INT8 CPU on the pinned timing plan: the 30-pair panel at natural widths, one warm-up pass, then five timed passes, comparing the medians. It is: 426.8 ms against 837.1 ms.
-- **Compiled-model cache and trust boundary.** Core ML keeps compiled bundles under `~/Library/Caches/io.iokaio.airk.service/com.apple.e5rt.e5bundlecache`, which is mutable user state outside the signed payload. Every Core ML compile and purge in the service holds one process-wide lock. Before a resident's first compile, the service purges the cache and confirms it is absent or empty, or refuses with `session_failed`. Removal refuses when the caches folder, the bundle directory or the cache is a link, or is not a directory owned by the user, at removal time, and it never traverses links inside the cache. The service purges again after the sessions close. A failed cleanup retires the route with `session_failed` until the owner changes a scoring setting. A process running as the same user can change this cache, the model files and AIRK's own state at any time. Such a process is outside AIRK's local trust model (decision 24 and the local trust simplification), so the purge is a consistency step, not an fd-bound filesystem transaction (coordinator ruling on the Copilot recheck, 7 December 2026).
-- **Placement.** With the rewrite and static shapes, ORT places all 1,378 nodes in one Core ML partition, with none on its CPU provider. Core ML's own compute plan still chooses devices internally, so status keeps the "shape helpers on CPU" disclosure, and the nine-helper placement proof below does not apply to Core ML in 1.9.
+Scoring the head of the passage is what the model's publisher does by default. The returned result keeps each candidate's full original text, locator, indexed revision, provenance and ordinary position.
 
-Mac Neo measurements (A18 Pro, 8 GiB, macOS 26.5.1, static ORT 1.30.0 with Core ML, service `6d60d67d…f353`):
+**Disclosure.** A result says, for each scored item, when it was scored on a shortened passage, and how many leading passage tokens were scored:
 
-| Variant | ORT placement | Panel pass, median | Max / mean error against FP32 | Groups in FP32 order | Result |
-| --- | --- | ---: | --- | ---: | --- |
-| INT8 CPU, 4 threads | CPU | 837.1 ms | 1.41 (INT8) | 10/10 | Baseline |
-| Original graph, dynamic, CPUAndGPU | 89 partitions, 316 CPU nodes | 20,422 ms | 0.0153 / 0.0053 | 10/10 | 25 times slower than CPU |
-| Original graph, dynamic, ALL | 89 partitions, 316 CPU nodes | 20,406 ms | 0.0153 / 0.0053 | 10/10 | Slower than CPU |
-| Original graph, static, CPUAndGPU | 23 partitions, 138 CPU nodes | 728 ms | 3.26 / 0.219 | 8/10 | Fails the gate |
-| Original graph, static, ALL | 23 partitions, 138 CPU nodes | 500 ms | 0.0252 / 0.0047 | 10/10 | Each bucket takes about 13 s to load |
-| Rewritten graph, dynamic, either | — | — | — | — | Core ML aborts the process |
-| Rewritten graph, static, ALL (Neural Engine) | 1 partition | 200 ms | 3.27 / 0.327 | 7/10 | Fails the gate |
-| **Rewritten graph, static, CPUAndGPU (shipped)** | **1 partition, 0 CPU nodes** | **426.8 ms** | **0.0118 / 0.0022** | **10/10** | **Shipped** |
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `eligible_count` | Scored Search metadata and scored Screen context | The leading candidates offered for scoring, at most eight. Fewer scored items means the time limit ended scoring. |
+| `scored_passage_tokens` | Each scored Search position | Present when that hit was scored on the first N tokens of its passage. |
+| `truncated` | Scored Screen context | The items scored on a shortened passage, each with `item_id` and `scored_passage_tokens`. |
+| `scored_query_tokens` | Scored Search metadata and scored Screen context | Present when the query was scored on its first N tokens. |
 
-Each shipped bucket loaded in 1.7 to 2.6 s. Admission, including the bundle read and three buckets for the four gate pairs, took 8.0 s. With every panel pair padded to one bucket, a pass took 1,551 ms at 256 tokens and 3,432 ms at 512 tokens, both within the gate (0.0137 maximum error). That is about 52 and 114 ms per pair. The earlier probe measured INT8 CPU at about 315 ms per 512-token pair. Peak process memory with all five buckets and a CPU session was 2.43 GB. INT8 CPU with 2, 4 and 6 threads took 930, 833 and 770 ms per pass. The Neo reports `FEAT_SME2`, which the static ORT build does not use because KleidiAI is off.
+The CLI, the console, Admin, Workbench and VS Code show the same sentences, from one native owner (`coverage_notes` in `airk-core`) and one shared TypeScript presentation. MCP carries the fields in the `airk.workbench.search-scoring/1` metadata. Rust owns the types; the I2 and I3 schemas and TypeScript types are generated from them.
 
-## Linux CUDA prerequisites
+**Callers.** Neither caller shortens text before scoring. Search passes each hit's whole text, or the name and signature for a code result. Screen context passes each eligible item's whole original text and the whole prompt as the query. Before decision 86, one pair over 512 tokens, or one passage over 8,192 bytes, returned the whole request in ordinary order with `budget`.
 
-Decision 76 on Linux x86_64. The installer and portable archive ship the AIRK-built `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so` (SM 86 code plus compute_86 PTX), the Rust-emitted `airk-cuda-runtime.json` descriptor (`airk.native.linux-cuda-runtime-manifest/2`), `airk-linux-cuda-build-provenance.json` and the original notices beside `airksvc`. The descriptor pins the 16 NVIDIA libraries from CUDA 12.8 Update 1 and cuDNN 9.10.2.21 by length, SHA-256, SONAME and imports. The loader admits them only from `/usr/local/cuda-12.8/targets/x86_64-linux/lib` and `/usr/lib/x86_64-linux-gnu`, which NVIDIA's apt packages populate with the same bytes as its redistributable tarballs. Host libraries (glibc, libstdc++, libgcc, `libcuda.so.1` and the WSL companions) are admitted by trusted root-owned location and SONAME, so that driver and OS updates keep the route. An absent NVIDIA library or host library reports `prerequisite_missing`. A different version, size, SONAME or import list reports `prerequisite_mismatch`. A GPU below compute capability 8.6, or a driver older than CUDA 12.8, reports `device_unavailable`. Any `LD_` variable in the service environment refuses the route. The [Linux runbook](linux-cuda-release-runbook.md) gives the build and install commands.
+**Status.** The status schema is `airk.workbench.scoring-status/3`. The active route is CPU or absent. `fallback_reason`, `active_route.detail` and the `workbench.scoring.gpu` setting are removed, together with the GPU-only read refusal values listed in [decision 86](decisions.md).
+
+**Threads (item 4).** The thread policy is a pure function of the logical processor count and the service resource preset.
+
+- Scoring uses at most half of the logical processors under the Balanced and Throughput presets, and a quarter under Responsive. It never uses more than eight threads or fewer than one. Indexing therefore always keeps at least half of the processors.
+- From four threads up, the threads are split evenly across two sessions that score pairs side by side. Below four, one session has them all.
+- Thread spinning stays off.
+- A change to the preset or the memory limit resets the resident session, so the next request opens it under the new policy.
+
+| Logical processors | Balanced or Throughput | Responsive |
+| ---: | --- | --- |
+| 4 | 1 session × 2 threads | 1 × 1 |
+| 6 | 1 × 3 | 1 × 1 |
+| 8 | 2 × 2 | 1 × 2 |
+| 12 | 2 × 3 | 1 × 3 |
+| 16 or more | 2 × 4 | 2 × 2 (2 × 4 from 32) |
+
+Measured on 7 December 2026 on the Threadripper PRO 5975WX (32 cores, 64 logical processors, Zen 3 without VNNI), with the `release-local` `airksvc` and `airksvc --verify-workbench-scoring-threads`, run by [measure-threads.ps1](../../scripts/workbench-scoring/measure-threads.ps1). Each figure is the median of ten warm requests of eight pairs, in milliseconds. The 4-core and 8-core rows limit the whole process to 8 and 16 logical processors with an affinity mask, which approximates a laptop but keeps this machine's memory and cache. The mean processor load in the 60 seconds before each run was 8.4, 6.4 and 5.7 percent, with no build running.
+
+| Sessions × threads | 4 cores, 8 × 512 tokens | 8 cores, 8 × 512 | All cores, 8 × 512 | All cores, 8 × 256 | All cores, 8 × 128 | Peak working set |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 × 1 | 6,027 | 6,052 | 6,177 | 2,638 | 1,223 | 374 MiB |
+| 1 × 2 | 3,239 | 3,251 | 3,358 | 1,433 | 685 | 380 MiB |
+| 1 × 4 (before decision 86) | 2,046 | 1,922 | 2,031 | 892 | 448 | 381 MiB |
+| 1 × 8 | 2,066 | 1,434 | 1,588 | 723 | 375 | 382 MiB |
+| 1 × 16 | 2,106 | 1,452 | 1,353 | 664 | 359 | 384 MiB |
+| **2 × 2** | **1,867** | 1,844 | 1,872 | 775 | 360 | 548 MiB |
+| **2 × 4** | 1,728 | **1,215** | **1,239** | 554 | 265 | 549 MiB |
+| 4 × 1 | 1,732 | 1,750 | 1,760 | 728 | 330 | 1,033 MiB |
+| 4 × 2 | 1,601 | 1,162 | 1,114 | 453 | 216 | 1,044 MiB |
+| 1 × 4, spinning | 1,869 | 1,850 | 1,850 | 752 | 365 | — |
+| 2 × 4, spinning | 1,717 | 1,185 | 1,142 | 456 | 200 | — |
+
+What the numbers show:
+
+- Two sessions beat one session with the same total threads: 9 percent at four threads (1,867 against 2,046 ms on 4 cores) and 15 to 22 percent at eight (1,215 against 1,434 ms on 8 cores).
+- One session gains nothing from hyper-threads: on 4 cores, eight threads are no faster than four.
+- Four sessions are a little faster again but hold about 1 GiB, against 549 MiB for two. Two sessions were chosen.
+- Spinning gains 3 to 9 percent. It was left off, because it keeps processors busy between nodes.
+- Every policy reproduced the frozen x64 INT8 witness exactly (maximum error 0.0 against the 0.0001 tolerance) on every session. Each session runs the same graph alone, so the thread count does not change the arithmetic.
+
+At these rates eight 512-token pairs take about 1.9 s on a 4-core machine of this speed, which is inside the 2 s warm limit with little to spare. A slower machine, or the Responsive preset, will stop early and report the scored prefix. Not measured: VNNI processors, efficiency cores and battery throttling.
+
+Mac Neo (A18 Pro, 6 logical processors, 8 GiB, macOS 26.5.1), debug `airksvc` at `8138e9dd2` with the Release static ORT, medians of five warm requests of eight pairs. Every policy reproduced the Darwin arm64 INT8 witness exactly.
+
+| Sessions × threads | 8 × 512 tokens | 8 × 256 | 8 × 128 | Peak resident |
+| --- | ---: | ---: | ---: | ---: |
+| 1 × 1 | 5,061 | 2,040 | 907 | 521 MiB |
+| 1 × 2 | 3,417 | 1,366 | 611 | 528 MiB |
+| **1 × 3** (the Neo's policy) | 3,064 | 1,234 | 566 | 528 MiB |
+| 1 × 4 (before decision 86) | 2,668 | 1,112 | 536 | 528 MiB |
+| 1 × 6 | 2,295 | 958 | 478 | 529 MiB |
+| 2 × 2 | 2,606 | 1,045 | 464 | 764 MiB |
+| 2 × 3 | 2,228 | 884 | 390 | 774 MiB |
+
+On the Neo no policy scores eight 512-token pairs inside 2 s. Its policy, one session of three threads, scores about five of eight such pairs before the limit and all eight pairs of 256 tokens. That is three threads where the service used four before, about 13 percent slower per pair, in exchange for leaving half of the processors to indexing.
+
 ## Service package and editor bootstrap
 
 The installer and portable archives include the scorer under `models/workbench-scoring/gte-reranker-modernbert-base/`. In the Windows installer, `models/` sits beside `service/`. In the Windows and Linux portable archives, it sits beside `runtime/` at the archive root. The macOS portable archive carries it in `runtime/AIRK.app/Contents/Resources/models/`. [Decision 75](decisions.md)
 
-The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `model_fp16.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
+The build fetches the publisher's files at revision `f7481e6055501a30fb19d090657df9ec1f79ab2c`. The directory contains `model_int8.onnx`, `tokenizer.json`, `config.json`, `LICENSE-Apache-2.0.txt` and `NOTICE.md`. Decision 86 removed `model_fp16.onnx`. The notice credits Alibaba-NLP for gte and Answer.AI and LightOn for ModernBERT. Decision 74 records acceptance of the model cards' Apache-2.0 declarations and residual training-data risk.
 
 Packaging checks each file against `scripts/workbench-scoring/gte-catalog.json` and includes it in the signed payload inventory. The service verifies the exact lengths and SHA-256 values at load against the catalog embedded in the signed build. Only a successful check warrants “Verified: matches this build's fingerprints”. Hardware qualification is reported independently. The editor reads status from the service. AIRK makes no runtime model download.
 
-The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 graph (about 151 MB) runs on CPU on all platforms, with up to four 512-token pairs. Optional GPU routes use the FP16 graph (299,592,530 bytes) for up to eight 512-token pairs within the measured provider bound. AIRK owns padding and truncation. Embedded tokenizer padding stays disabled.
-
-NVIDIA CUDA on Windows and Linux uses the user's installed CUDA and cuDNN libraries. On Apple silicon with macOS 15 or later, the FP16 graph runs through ONNX Runtime's Core ML provider (decision 83). Intel Macs, earlier macOS versions, and Radeon and Intel systems on Windows and Linux use CPU. The Mac Neo provider measurements and follow-up are in [Known issues](known-issues.md). AIRK ships no vendor libraries. It falls back to CPU when libraries are missing or placement or memory admission fails. At session creation, each GPU provider must demonstrate that at most its nine pinned shape helpers can run on CPU and that the matrix, attention, activation and normalization work stays on GPU. GPU memory admission includes a margin above measured demand. GPU status names the actual backend and discloses shape helpers on CPU. If CPU scoring also cannot complete within the deadline, the result reports ordinary order or the unscored selection. [Decision 74](decisions.md)
-
-### Windows CUDA route (decision 76)
-
-The Windows CUDA candidate links a CUDA-capable static ONNX Runtime 1.30.0 core into `airksvc` and ships two AIRK-built provider images beside it: `onnxruntime_providers_shared.dll` and `onnxruntime_providers_cuda.dll`. Both are signed with AIRK's C10 Artifact Signing identity. They are built for compute capability 8.6 as machine code plus compute_86 PTX (`CMAKE_CUDA_ARCHITECTURES=86-real;86-virtual`). Beside them are the Rust-emitted descriptor `airk-cuda-runtime.json` (`airk.native.cuda-runtime-manifest/2`), its public provenance `airk-cuda-build-provenance.json` and `airk-cuda-notice-*` license texts. The installer places these files in `service/` and the portable archive in `runtime/`. No NVIDIA library ships.
-
-The descriptor pins the length, SHA-256 and PE imports of every image the provider loads, in dependency order with the CUDA provider last. These are the two AIRK providers, the CUDA 12.8 Update 1 (12.8.1) images `cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`, `cufft64_11.dll`, `curand64_10.dll`, `nvrtc64_120_0.dll` and `nvrtc-builtins64_128.dll`, and the cuDNN 9.10.2.21 (CUDA 12) images `cudnn64_9.dll` and its seven `cudnn_*64_9.dll` sub-libraries. The service build compiles in the descriptor digest (`AIRK_APPROVED_CUDA_MANIFEST_SHA256`) and the static build identity (`AIRK_STATIC_CUDA_BUILD_SHA256`).
-
-At admission the protected loader opens each image from one validated location only and checks it before mapping:
-
-- AIRK providers: beside the running service image, with a valid Authenticode signature.
-- CUDA: `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin`, where NVIDIA's installer puts it.
-- cuDNN: `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin\12.<minor>`, where NVIDIA's cuDNN 9 Windows installer puts the CUDA 12 images, or `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin`, the archive layout. Every candidate directory must pass the protected-directory check. Exactly one copy may match the pinned bytes.
-- Driver: `nvcuda.dll` from System32, signed, with driver API 12.8 or newer.
-
-The loader never uses the working directory, `PATH` or another ambient search, and it refuses the vendor search in an elevated process.
-
-The GPU route is on by default and follows the owner's `workbench.scoring.gpu` setting. A GPU at compute capability 8.6 or newer is admitted: machine code runs on 8.6 and the driver compiles the PTX for newer GPUs. Older GPUs fall back. Any refusal sends scoring to the INT8 CPU route within the same deadline and sets `fallback_reason`:
-
-| Condition | `fallback_reason` |
-| --- | --- |
-| Setting off | `disabled_by_setting` |
-| A pinned CUDA or cuDNN image is absent from its location | `prerequisite_missing` |
-| A pinned image exists with different bytes, such as another CUDA or cuDNN version | `prerequisite_mismatch` |
-| Provider image absent or unsigned, or provider registration failed | `provider_load_failed` |
-| No NVIDIA adapter, driver older than CUDA 12.8, or compute capability below 8.6 | `device_unavailable` |
-| GPU memory admission failed | `insufficient_memory` |
-| FP16 graph failed its pin | `model_verification_failed` |
-| Placement proof, warmup or inference failed | `session_failed` |
-
-`airksvc --verify-workbench-scoring-runtime --gpu [--timing]` runs the packaged FP16 graph on the admitted GPU and checks the independent FP16 reference logit, placement, memory and, with `--timing`, cold and warm batch timings. The build steps are in [scripts/workbench-scoring](../../scripts/workbench-scoring/README.md).
+The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 graph (about 151 MB) runs on CPU on every platform. AIRK owns truncation and never pads: each pair runs alone at its natural width. Embedded tokenizer padding stays disabled. AIRK ships no vendor libraries and 1.9 has no GPU scoring route. [Decision 86](decisions.md)
 
 The CPU qualification selects an INT8 logit witness for Darwin arm64 because
 ONNX Runtime's ARM64 MLAS INT8 kernels produce different scalar logits from
@@ -674,6 +679,90 @@ wire/digest inputs.
 
 </details>
 
-## GPU warm-up off the request path
+## Superseded GPU routes (history)
+
+Decision 86 removed everything in this section from 1.9. It is kept as the record of decisions 74, 76, 83 and 84 and of the measurements behind them. The source is in Git at `88b73ac99`.
+
+### GPU fallback reason
+
+Coordinator contract decision of 6 December 2026, under decisions 76 and 83. The scoring status carries an optional `fallback_reason` beside `active_route`. It is absent while a GPU route is active. Otherwise it gives the typed reason that the built-in INT8 CPU route carries scoring. Rust owns the `WorkbenchScoringFallbackReason` enum in `airk-core`. The I3 schema and TypeScript types are generated from it. The status payload is not part of I2. The values are:
+
+| Value | Meaning |
+| --- | --- |
+| `no_gpu_route` | This build or architecture has no GPU route, so installing something cannot enable one. It keeps CPU-only builds and Intel Macs from being told to install prerequisites. |
+| `disabled_by_setting` | The owner turned the GPU scoring route off in settings. |
+| `os_unsupported` | The operating system is older than the route requires, for example Core ML below macOS 15. |
+| `prerequisite_missing` | A user-installed prerequisite, such as CUDA or cuDNN, is absent. |
+| `prerequisite_mismatch` | A prerequisite is present but is not the pinned version or bytes. |
+| `provider_load_failed` | The execution provider could not be loaded or registered. |
+| `model_verification_failed` | The FP16 graph failed its pinned length and SHA-256 check. |
+| `device_unavailable` | No admissible GPU device was found. |
+| `insufficient_memory` | The host or device lacks the memory the GPU route needs. It is separate from a device that is absent, because the user's remedy is different. |
+| `session_failed` | The GPU session failed to open, or its inference failed. |
+| `gpu_warming` | The GPU route is loading in the background. CPU carries scoring until the GPU session is resident. |
+
+Apple silicon Core ML reports backend `metal` with vendor `apple`. See [the Core ML route](#core-ml-route-on-apple-silicon) for the placement exemption and its conditions. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
+
+### Core ML route on Apple silicon
+
+**Decision 83 amendment, approved by the user on 6 December 2026, with correctness and speed conditions.** On Apple silicon with macOS 15 or later, the FP16 slot runs through ONNX Runtime's Core ML provider. The user chose the following route after the Neo measurements below:
+
+- **Graph.** The macOS catalog, `scripts/workbench-scoring/gte-catalog-macos.json`, pins the Core ML placement rewrite of the publisher FP16 graph in the `model_fp16.onnx` slot. It is 299,850,484 bytes, SHA-256 `3a6ba3ca8f917579e483f9db2699622bfbbd49003b83ea1f974abafb39c20f3f`. The rewrite (`scripts/workbench-scoring/gte-mac/coreml_graph.py`) replaces the 44 rotary `Neg` nodes with `Mul` by an FP16 `-1`, removes the redundant mask `Expand`, and replaces the boolean sliding-window chain with a slice of a constant table. Its logits are bitwise identical on ORT CPU. The packager derives it from the pinned publisher graph and refuses on any mismatch. The service verifies it at load like every other scoring file (decision 71). The other five catalog rows are unchanged.
+- **Session.** MLProgram with compute units CPUAndGPU. Static shapes only: one batch-1 session per width bucket, 32, 64, 128, 256 and 512 tokens. A request never compiles a bucket. Admission opens the buckets its four gate pairs need. When a request needs a bucket that is not open, that request scores on the resident INT8 CPU session, status reports `gpu_warming`, and the bucket opens in the background under the same memory admission, compile lock and cancellation as the warm-up. Later requests use it. Each pair is right-padded to the smallest bucket that holds it, with a zero attention mask. Dynamic shapes and compute units ALL are never used.
+- **Correctness condition.** At admission, the route scores the first four frozen panel pairs. Each logit must be within 0.05 of the FP32 reference (`gte-panel-fp32.json`), or the route is refused with `model_verification_failed`, or with `session_failed` if it cannot score. Any later Core ML failure keeps scoring on INT8 CPU until the next settings change.
+- **Speed condition.** On the Neo, the route must be faster than INT8 CPU on the pinned timing plan: the 30-pair panel at natural widths, one warm-up pass, then five timed passes, comparing the medians. It is: 426.8 ms against 837.1 ms.
+- **Compiled-model cache and trust boundary.** Core ML keeps compiled bundles under `~/Library/Caches/io.iokaio.airk.service/com.apple.e5rt.e5bundlecache`, which is mutable user state outside the signed payload. Every Core ML compile and purge in the service holds one process-wide lock. Before a resident's first compile, the service purges the cache and confirms it is absent or empty, or refuses with `session_failed`. Removal refuses when the caches folder, the bundle directory or the cache is a link, or is not a directory owned by the user, at removal time, and it never traverses links inside the cache. The service purges again after the sessions close. A failed cleanup retires the route with `session_failed` until the owner changes a scoring setting. A process running as the same user can change this cache, the model files and AIRK's own state at any time. Such a process is outside AIRK's local trust model (decision 24 and the local trust simplification), so the purge is a consistency step, not an fd-bound filesystem transaction (coordinator ruling on the Copilot recheck, 7 December 2026).
+- **Placement.** With the rewrite and static shapes, ORT places all 1,378 nodes in one Core ML partition, with none on its CPU provider. Core ML's own compute plan still chooses devices internally, so status keeps the "shape helpers on CPU" disclosure, and the nine-helper placement proof below does not apply to Core ML in 1.9.
+
+Mac Neo measurements (A18 Pro, 8 GiB, macOS 26.5.1, static ORT 1.30.0 with Core ML, service `6d60d67d…f353`):
+
+| Variant | ORT placement | Panel pass, median | Max / mean error against FP32 | Groups in FP32 order | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| INT8 CPU, 4 threads | CPU | 837.1 ms | 1.41 (INT8) | 10/10 | Baseline |
+| Original graph, dynamic, CPUAndGPU | 89 partitions, 316 CPU nodes | 20,422 ms | 0.0153 / 0.0053 | 10/10 | 25 times slower than CPU |
+| Original graph, dynamic, ALL | 89 partitions, 316 CPU nodes | 20,406 ms | 0.0153 / 0.0053 | 10/10 | Slower than CPU |
+| Original graph, static, CPUAndGPU | 23 partitions, 138 CPU nodes | 728 ms | 3.26 / 0.219 | 8/10 | Fails the gate |
+| Original graph, static, ALL | 23 partitions, 138 CPU nodes | 500 ms | 0.0252 / 0.0047 | 10/10 | Each bucket takes about 13 s to load |
+| Rewritten graph, dynamic, either | — | — | — | — | Core ML aborts the process |
+| Rewritten graph, static, ALL (Neural Engine) | 1 partition | 200 ms | 3.27 / 0.327 | 7/10 | Fails the gate |
+| **Rewritten graph, static, CPUAndGPU (shipped)** | **1 partition, 0 CPU nodes** | **426.8 ms** | **0.0118 / 0.0022** | **10/10** | **Shipped** |
+
+Each shipped bucket loaded in 1.7 to 2.6 s. Admission, including the bundle read and three buckets for the four gate pairs, took 8.0 s. With every panel pair padded to one bucket, a pass took 1,551 ms at 256 tokens and 3,432 ms at 512 tokens, both within the gate (0.0137 maximum error). That is about 52 and 114 ms per pair. The earlier probe measured INT8 CPU at about 315 ms per 512-token pair. Peak process memory with all five buckets and a CPU session was 2.43 GB. INT8 CPU with 2, 4 and 6 threads took 930, 833 and 770 ms per pass. The Neo reports `FEAT_SME2`, which the static ORT build does not use because KleidiAI is off.
+
+### Linux CUDA prerequisites
+
+Decision 76 on Linux x86_64. The installer and portable archive ship the AIRK-built `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so` (SM 86 code plus compute_86 PTX), the Rust-emitted `airk-cuda-runtime.json` descriptor (`airk.native.linux-cuda-runtime-manifest/2`), `airk-linux-cuda-build-provenance.json` and the original notices beside `airksvc`. The descriptor pins the 16 NVIDIA libraries from CUDA 12.8 Update 1 and cuDNN 9.10.2.21 by length, SHA-256, SONAME and imports. The loader admits them only from `/usr/local/cuda-12.8/targets/x86_64-linux/lib` and `/usr/lib/x86_64-linux-gnu`, which NVIDIA's apt packages populate with the same bytes as its redistributable tarballs. Host libraries (glibc, libstdc++, libgcc, `libcuda.so.1` and the WSL companions) are admitted by trusted root-owned location and SONAME, so that driver and OS updates keep the route. An absent NVIDIA library or host library reports `prerequisite_missing`. A different version, size, SONAME or import list reports `prerequisite_mismatch`. A GPU below compute capability 8.6, or a driver older than CUDA 12.8, reports `device_unavailable`. Any `LD_` variable in the service environment refuses the route. The [Linux runbook](linux-cuda-release-runbook.md) gives the build and install commands.
+### Windows CUDA route (decision 76)
+
+The Windows CUDA candidate links a CUDA-capable static ONNX Runtime 1.30.0 core into `airksvc` and ships two AIRK-built provider images beside it: `onnxruntime_providers_shared.dll` and `onnxruntime_providers_cuda.dll`. Both are signed with AIRK's C10 Artifact Signing identity. They are built for compute capability 8.6 as machine code plus compute_86 PTX (`CMAKE_CUDA_ARCHITECTURES=86-real;86-virtual`). Beside them are the Rust-emitted descriptor `airk-cuda-runtime.json` (`airk.native.cuda-runtime-manifest/2`), its public provenance `airk-cuda-build-provenance.json` and `airk-cuda-notice-*` license texts. The installer places these files in `service/` and the portable archive in `runtime/`. No NVIDIA library ships.
+
+The descriptor pins the length, SHA-256 and PE imports of every image the provider loads, in dependency order with the CUDA provider last. These are the two AIRK providers, the CUDA 12.8 Update 1 (12.8.1) images `cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`, `cufft64_11.dll`, `curand64_10.dll`, `nvrtc64_120_0.dll` and `nvrtc-builtins64_128.dll`, and the cuDNN 9.10.2.21 (CUDA 12) images `cudnn64_9.dll` and its seven `cudnn_*64_9.dll` sub-libraries. The service build compiles in the descriptor digest (`AIRK_APPROVED_CUDA_MANIFEST_SHA256`) and the static build identity (`AIRK_STATIC_CUDA_BUILD_SHA256`).
+
+At admission the protected loader opens each image from one validated location only and checks it before mapping:
+
+- AIRK providers: beside the running service image, with a valid Authenticode signature.
+- CUDA: `%ProgramFiles%\NVIDIA GPU Computing Toolkit\CUDA\v12.8\bin`, where NVIDIA's installer puts it.
+- cuDNN: `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin\12.<minor>`, where NVIDIA's cuDNN 9 Windows installer puts the CUDA 12 images, or `%ProgramFiles%\NVIDIA\CUDNN\v9.<minor>\bin`, the archive layout. Every candidate directory must pass the protected-directory check. Exactly one copy may match the pinned bytes.
+- Driver: `nvcuda.dll` from System32, signed, with driver API 12.8 or newer.
+
+The loader never uses the working directory, `PATH` or another ambient search, and it refuses the vendor search in an elevated process.
+
+The GPU route is on by default and follows the owner's `workbench.scoring.gpu` setting. A GPU at compute capability 8.6 or newer is admitted: machine code runs on 8.6 and the driver compiles the PTX for newer GPUs. Older GPUs fall back. Any refusal sends scoring to the INT8 CPU route within the same deadline and sets `fallback_reason`:
+
+| Condition | `fallback_reason` |
+| --- | --- |
+| Setting off | `disabled_by_setting` |
+| A pinned CUDA or cuDNN image is absent from its location | `prerequisite_missing` |
+| A pinned image exists with different bytes, such as another CUDA or cuDNN version | `prerequisite_mismatch` |
+| Provider image absent or unsigned, or provider registration failed | `provider_load_failed` |
+| No NVIDIA adapter, driver older than CUDA 12.8, or compute capability below 8.6 | `device_unavailable` |
+| GPU memory admission failed | `insufficient_memory` |
+| FP16 graph failed its pin | `model_verification_failed` |
+| Placement proof, warmup or inference failed | `session_failed` |
+
+`airksvc --verify-workbench-scoring-runtime --gpu [--timing]` runs the packaged FP16 graph on the admitted GPU and checks the independent FP16 reference logit, placement, memory and, with `--timing`, cold and warm batch timings. The build steps are in [scripts/workbench-scoring](../../scripts/workbench-scoring/README.md).
+
+
+### GPU warm-up off the request path
 
 Coordinator contract decision of 6 December 2026, under decision 76. Admitting the GPU route hashes every byte of the pinned NVIDIA libraries (about 2.5 GB on Linux) before the session opens. That does not fit the 10 s cold request budget. The route is therefore admitted and warmed off the request path, in the background, when the service starts, when settings change and when resources are reset. Its own budget is `GTE_GPU_COLD_MS` (30 s). Requests keep `GTE_WARM_MS` (2 s) and `GTE_COLD_MS` (10 s). They never cold-open the GPU route, and they score on the built-in INT8 CPU route until the GPU session is resident. While the warm-up runs, status reports `fallback_reason` `gpu_warming`. A deadline hit retries the background admission once. A second deadline hit is recorded as `session_failed`, and any other refusal is recorded at once with its own reason. A recorded refusal keeps CPU until the next settings change or resource reset starts a fresh warm-up. When the GPU session is ready, it replaces the resident CPU session under the scoring lane. The two sessions share one capped gte CPU arena registration. On Linux, the NVIDIA libraries are mapped from their held original descriptors after hashing, not copied into sealed memory. Their roots are root-owned and not user-writable, and the held descriptor pins the inode. The AIRK provider images remain sealed copies. `airksvc --verify-workbench-scoring-runtime --gpu` uses the 30 s budget.

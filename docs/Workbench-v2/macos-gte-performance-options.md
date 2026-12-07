@@ -1,5 +1,7 @@
 # macOS gte scoring performance options
 
+> **Superseded on 7 December 2026.** [Decision 86](decisions.md) made 1.9 scoring CPU-only and removed the macOS GPU scoring options from the build and the product. This document is kept as history; the source it describes is in Git at `88b73ac99`.
+
 Written 6 December 2026 for the coordinator. The user chose to keep ORT's Core ML
 execution provider for 1.9 and improve it later. This note evaluates the
 graph rewrite for 1.9 and records the other options for a later release. Only
