@@ -247,6 +247,9 @@ fn module_path(module: HMODULE) -> Result<PathBuf> {
 }
 struct Baseline {
     rows: Vec<super::modules::ModuleIdentity>,
+    /// Product custody admits driver and OS images the NVIDIA driver maps,
+    /// by protected System32 location and name; see `protected_system_image`.
+    protected_system: bool,
 }
 fn final_path(file: &File) -> Result<String> {
     let mut bytes = vec![0u16; 32768];
@@ -307,7 +310,10 @@ fn mapped_images() -> Result<Baseline> {
             id: airk_process::directory::identity(&file)?,
         });
     }
-    Ok(Baseline { rows })
+    Ok(Baseline {
+        rows,
+        protected_system: false,
+    })
 }
 fn approved_images(files: &[HeldFile]) -> Result<Vec<super::modules::ModuleIdentity>> {
     files
@@ -338,7 +344,8 @@ fn initial_baseline(
     scientific: bool,
     vendor_custody: VendorCustody,
 ) -> Result<Baseline> {
-    let baseline = mapped_images()?;
+    let mut baseline = mapped_images()?;
+    baseline.protected_system = vendor_custody == VendorCustody::ProtectedSystem;
     let approved = approved_images(files)?;
     if vendor_custody == VendorCustody::ProtectedSystem {
         ensure!(
@@ -367,12 +374,51 @@ fn reconcile(files: &[HeldFile], baseline: &Baseline, stage: &str) -> Result<()>
     let current = mapped_images().with_context(|| format!("module census at {stage}"))?;
     let approved =
         approved_images(files).with_context(|| format!("held module census at {stage}"))?;
-    if let Some(report) =
-        super::modules::refusal_report(stage, &current.rows, &baseline.rows, &approved)
+    let mut rows = current.rows;
+    if baseline.protected_system {
+        let system = final_path(OpenedDirectory::open(&system_directory()?)?.as_file())?;
+        let mut kept = Vec::with_capacity(rows.len());
+        for row in rows {
+            let known = super::modules::allowed(&row, &baseline.rows, &approved);
+            if known || !protected_system_image(&row, &system)? {
+                kept.push(row);
+            }
+        }
+        rows = kept;
+    }
+    if let Some(report) = super::modules::refusal_report(stage, &rows, &baseline.rows, &approved)
     {
         anyhow::bail!("new/unapproved mapped images: {report}");
     }
     Ok(())
+}
+
+/// Decision 76 product custody: the NVIDIA driver maps its own DriverStore
+/// images and OS libraries after cuInit, and these vary by driver release.
+/// Admit such an image only when its final path is inside the protected
+/// System32 tree (which holds the DriverStore), its name is not a pinned CUDA,
+/// cuDNN or provider image, and the file and its directory pass the same
+/// protected-custody ACL check as the vendor search. The identity must match
+/// the mapped image.
+fn protected_system_image(row: &super::modules::ModuleIdentity, system: &str) -> Result<bool> {
+    if vendors::requires_vendor_pin(&row.name) || row.name.starts_with("onnxruntime") {
+        return Ok(false);
+    }
+    let path = row.path.to_ascii_lowercase();
+    let root = system.to_ascii_lowercase() + "\\";
+    if !path.starts_with(&root) || path.contains("\\..") {
+        return Ok(false);
+    }
+    let file_path = PathBuf::from(&row.path);
+    let Some(parent) = file_path.parent() else {
+        return Ok(false);
+    };
+    let directory = OpenedDirectory::open(parent)?;
+    if security(directory.as_file(), false).is_err() {
+        return Ok(false);
+    }
+    let file = File::open(&file_path)?;
+    Ok(airk_process::directory::identity(&file)? == row.id && security(&file, false).is_ok())
 }
 fn trusted_signature(file: &HeldFile) -> Result<()> {
     let name = wide(&file.path);
@@ -1199,6 +1245,38 @@ pub(super) fn observe_package_projection(
 #[cfg(test)]
 mod stack_tests {
     use super::*;
+
+    fn identity_of(path: &Path, name: &str) -> Result<super::super::modules::ModuleIdentity> {
+        let file = File::open(path)?;
+        Ok(super::super::modules::ModuleIdentity {
+            address: 0,
+            name: name.into(),
+            path: final_path(&file)?,
+            id: airk_process::directory::identity(&file)?,
+        })
+    }
+
+    #[test]
+    fn product_custody_admits_protected_system_images_only() -> Result<()> {
+        let system = system_directory()?;
+        let root = final_path(OpenedDirectory::open(&system)?.as_file())?;
+        let version = identity_of(&system.join("version.dll"), "version.dll")?;
+        assert!(protected_system_image(&version, &root)?);
+        // A pinned vendor name is never admitted by location alone.
+        let mut renamed = version.clone();
+        renamed.name = "cudnn64_9.dll".into();
+        assert!(!protected_system_image(&renamed, &root)?);
+        // A user-writable file outside System32 is refused.
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("nvapi64.dll");
+        std::fs::write(&path, b"not a driver image")?;
+        assert!(!protected_system_image(&identity_of(&path, "nvapi64.dll")?, &root)?);
+        // A mismatched identity is refused even inside System32.
+        let mut swapped = version;
+        swapped.id = identity_of(&path, "nvapi64.dll")?.id;
+        assert!(!protected_system_image(&swapped, &root)?);
+        Ok(())
+    }
 
     #[test]
     fn held_file_hash_runs_on_a_small_thread_stack() -> Result<()> {
