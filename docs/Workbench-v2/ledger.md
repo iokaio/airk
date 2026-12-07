@@ -7265,6 +7265,36 @@ Validation on `ae73f3802`, same identity, worktree and target, 16 Cargo jobs:
 C: had 907,137,994,752 bytes free and D: 1,953,677,066,240 after the runs. The
 fixture scratch and companion copies are removed with this record.
 
+### 7 December 2026 · Decision 85 recheck: policy marker first
+
+The Copilot recheck of `aac104db6..7d62f8797` kept P1-1 open: contract 5 or
+higher did not get the typed refusal, and `validate_catalog_layout` decoded
+schema objects before reading the marker. `refuse_retired_policy_marker` now
+reads `policy_contract` as a bare integer before any schema, shape, migration
+or record processing, from `validate_existing`, `validate_catalog_layout` and
+`state`, so the saved reader, writable open, upgrade step and the service's
+catalog bootstrap refuse every contract of 2 or higher with
+`index_catalog_split_retired`. Catalog opens have no other typed newer-format
+refusal, so contracts above 4 get the same code. The installer's
+runtime-contract check classifies the marker first: 2 to 4 return
+`SplitCatalogRetired`, and above 4 keep its existing typed
+`RuntimeContractUnsupported`. The marker test covers contracts 2, 4, 5 and
+`i64::MAX` with the exact error and message and every root file unchanged, a
+foreign table that would fail shape matching, and contracts 0 and 1 still
+opening; the installer test covers 2, 4, 5 and `u32::MAX` with exact types.
+
+Validation, same identity, worktree and target, 16 Cargo jobs: all-features
+workspace Clippy with warnings denied passed in 97 s
+(`cargo-timing-20261207T064731890Z-719555f3e0ee951c.html`). `cargo nextest run
+--profile ci -p airk-catalog-control -p airk-store -p airk-installer
+--all-features --locked --timings --build-jobs 16` passed all 1,391 tests in
+291 s with 17 skipped (`cargo-timing-20261207T064919328Z-719555f3e0ee951c.html`).
+`cargo nextest run --profile ci -p airk-kernel --all-features --locked --timings
+--build-jobs 16 --ignore-default-filter` passed 585 of 587 in 199 s with 9
+skipped (`cargo-timing-20261207T065533259Z-719555f3e0ee951c.html`); the two
+failures are the same default-filtered campaigns as before, which stop with
+os error 3 in `agent_assist::python::commands`.
+
 ## 7 December 2026 · Core ML branch rebased onto the combined CUDA stack
 
 Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 (effective user, default owner and Explorer owner). `prep/gpu-macos-metal` (22 commits, `9df296a62..2273d15d4`) was replayed onto `679b7907e` (`tylerje/wb-integ` with decision 76 landed) as `prep/gpu-macos-metal-r2`. `2273d15d4` stays reachable on the old branch.

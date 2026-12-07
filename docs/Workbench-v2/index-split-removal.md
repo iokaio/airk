@@ -141,12 +141,16 @@ and the `notify` dev-dependency of `airk-cli`.
 deletions; surfaces: 37 files, 124 insertions, 1,372 deletions plus the
 rebuilt Admin bundle.
 
-**Typed refusal (review P1-1).** A catalog with policy contract 2 to 4 or any
-`index_split_*` object returns `catalog::SplitCatalogRetired`, code
-`index_catalog_split_retired`, from every open path and from the installer's
-runtime-contract check, and nothing is written. The service returns the code
-on every management reply, so the CLI, MCP, Admin and VS Code carry it
-unchanged. Markers above 4 keep the newer-format `upgrade required` refusal.
+**Typed refusal (review P1-1).** The policy marker is classified first, before
+any schema, shape, migration or record processing. A catalog with policy
+contract 2 or higher, or any `index_split_*` object, returns
+`catalog::SplitCatalogRetired`, code `index_catalog_split_retired`, from every
+open path and the catalog bootstrap, and nothing is written. Catalog opens
+have no other typed newer-format refusal, so contracts above 4 get the same
+code. The installer's runtime-contract check returns it for 2 to 4 and keeps
+its existing typed `RuntimeContractUnsupported` above 4. The service returns
+the code on every management reply, so the CLI, MCP, Admin and VS Code carry it
+unchanged.
 
 **Tests.** Each removed test, its reason and its removing commit are in
 [native test removals](native-test-removals.md#decision-85--index-split-removed-6-december-2026).

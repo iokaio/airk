@@ -213,11 +213,29 @@ fn catalog_activation_checks_formats_instead_of_trusting_equal_application_versi
     let earlier_same_version_policy =
         serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"index_catalog":policy_zero});
     assert!(require_catalog_capabilities(&state, &earlier_same_version_policy).is_err());
-    // Decision 85: contract 2 and above belonged to index split and are refused.
-    state.policy_contract = 2;
-    assert!(require_catalog_capabilities(&state, &current).is_err());
-    state.policy_contract = airk_store::service::registry::catalog::SUPPORTED_POLICY_CONTRACT + 1;
-    assert!(require_catalog_capabilities(&state, &current).is_err());
+    // Decision 85: index split wrote contracts 2 to 4, refused as split
+    // retired; a higher contract keeps the typed unsupported-contract refusal.
+    for policy in [2, 4] {
+        state.policy_contract = policy;
+        let error = require_catalog_capabilities(&state, &current).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<airk_store::service::registry::catalog::SplitCatalogRetired>(),
+            Some(
+                &airk_store::service::registry::catalog::SplitCatalogRetired {
+                    policy_contract: Some(i64::from(policy))
+                }
+            ),
+            "{error:#}"
+        );
+    }
+    for policy in [5, u32::MAX] {
+        state.policy_contract = policy;
+        let error = require_catalog_capabilities(&state, &current).unwrap_err();
+        let unsupported = error
+            .downcast_ref::<airk_store::service::registry::runtime_contract::RuntimeContractUnsupported>()
+            .unwrap_or_else(|| panic!("{error:#}"));
+        assert_eq!(unsupported.required.policy_contract, policy);
+    }
     state.policy_contract = 0;
     state.schema = 13;
     require_catalog_capabilities(&state, &current)?;

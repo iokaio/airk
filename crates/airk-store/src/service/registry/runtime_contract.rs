@@ -44,10 +44,20 @@ impl std::fmt::Display for RuntimeContractUnsupported {
 impl std::error::Error for RuntimeContractUnsupported {}
 impl RequiredCapabilities {
     pub fn require_supported(&self, candidate: &CatalogCapabilities) -> Result<()> {
+        // Classify the stored policy marker before anything else (decision
+        // 85). Index split wrote 2 to 4; a higher marker keeps this check's
+        // existing typed refusal, RuntimeContractUnsupported.
         let policy = i64::from(self.policy_contract);
-        if super::catalog::SplitCatalogRetired::POLICY_CONTRACTS.contains(&policy) {
+        if (2..=4).contains(&policy) {
             return Err(super::catalog::SplitCatalogRetired {
                 policy_contract: Some(policy),
+            }
+            .into());
+        }
+        if policy > 4 {
+            return Err(RuntimeContractUnsupported {
+                required: self.clone(),
+                supported: candidate.clone(),
             }
             .into());
         }

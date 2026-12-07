@@ -78,13 +78,17 @@ change index-v1 or lexical formats. See
 
 Policy contract 1 is the highest supported. Index split (decision 85, 6 December
 2026) was removed: policy contracts 2 to 4 and their `index_split_*` tables were
-written only by an accepted split, are no longer produced, and a catalog that
-records one is refused as an old format with the typed code
-`index_catalog_split_retired` (`SplitCatalogRetired`). Every reader and the
-installer's runtime-contract check refuse it before decoding records or
-writing anything, and the service returns the same code on every management
-reply, so the CLI, MCP, Admin and VS Code show it unchanged. Markers above 4
-keep the newer-format `upgrade required` refusal.
+written only by an accepted split and are no longer produced. A catalog that
+records policy contract 2 or higher, or a split table, is refused with the typed
+code `index_catalog_split_retired` (`SplitCatalogRetired`). The marker is read
+as a bare integer first, before any schema, shape, migration or record
+processing, so no catalog with contract 2 or higher reaches schema processing.
+Catalog opens have no separate typed newer-format refusal, so contracts above 4
+get the same code. The installer's runtime-contract check classifies the
+marker first too: 2 to 4 get `index_catalog_split_retired`, and above 4 keep
+that check's existing typed `runtime_state_contract_unsupported`. Nothing is
+written, and the service returns the code on every management reply and on
+catalog bootstrap, so the CLI, MCP, Admin and VS Code show it unchanged.
 
 An admitted upgrade records an owner fence, exact candidate identity and durable
 intent before using SQLite's bounded backup/migration path. Ordinary readers and

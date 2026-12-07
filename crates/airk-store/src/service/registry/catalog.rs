@@ -27,9 +27,11 @@ pub const SUPPORTED_AUTHORITY_CONTRACT: u32 = 1;
 pub const SUPPORTED_POLICY_CONTRACT: u32 = 1;
 
 /// Decision 85 (6 December 2026) removed index split. Only an accepted split
-/// installed policy contracts 2 to 4 and the `index_split_*` tables. A catalog
-/// that recorded either is an old format: every reader refuses it with this
-/// typed error before decoding records or writing anything.
+/// installed policy contracts 2 to 4 and the `index_split_*` tables, and no
+/// AIRK has written a higher contract. A catalog that records policy contract
+/// 2 or higher, or a split table, is refused with this typed error. The
+/// marker is classified first, before any schema, shape or record processing,
+/// and nothing is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SplitCatalogRetired {
     /// The recorded policy marker, when it was readable.
@@ -38,14 +40,19 @@ pub struct SplitCatalogRetired {
 impl SplitCatalogRetired {
     /// The native refusal code every client transport carries unchanged.
     pub const CODE: &'static str = "index_catalog_split_retired";
-    /// The policy markers only index split wrote.
-    pub const POLICY_CONTRACTS: std::ops::RangeInclusive<i64> = 2..=4;
+    /// The lowest refused policy marker. Index split wrote 2 to 4; every
+    /// higher marker is refused the same way, because catalog opens have no
+    /// separate typed newer-format refusal.
+    pub const FIRST_REFUSED_POLICY_CONTRACT: i64 = 2;
+    pub fn refuses(policy: i64) -> bool {
+        policy >= Self::FIRST_REFUSED_POLICY_CONTRACT
+    }
 }
 impl std::fmt::Display for SplitCatalogRetired {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "{}: this index catalog was written by index split, which AIRK 1.9 removed; it was left unchanged. Remove the AIRK data folder, then set up the indexes again",
+            "{}: this index catalog records a policy contract this AIRK does not read (contracts 2 to 4 were written by index split, which AIRK 1.9 removed); it was left unchanged. Remove the AIRK data folder, then set up the indexes again",
             Self::CODE
         )
     }
@@ -60,10 +67,40 @@ fn split_catalog_retired(
     let tables = objects
         .iter()
         .any(|object| object.table.starts_with("index_split_"));
-    let marker = policy.filter(|policy| SplitCatalogRetired::POLICY_CONTRACTS.contains(policy));
+    let marker = policy.filter(|policy| SplitCatalogRetired::refuses(*policy));
     (tables || marker.is_some()).then_some(SplitCatalogRetired {
         policy_contract: policy,
     })
+}
+
+/// Classify the recorded policy marker before any schema, shape, migration or
+/// record processing. The read is one integer from the metadata row; a missing
+/// table, row or non-integer value is left to the ordinary validation.
+pub(super) fn refuse_retired_policy_marker(connection: &Connection) -> Result<()> {
+    let present: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='index_catalog_meta')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        return Ok(());
+    }
+    let marker: Option<rusqlite::types::Value> = connection
+        .query_row(
+            "SELECT policy_contract FROM index_catalog_meta WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(rusqlite::types::Value::Integer(policy)) = marker
+        && SplitCatalogRetired::refuses(policy)
+    {
+        return Err(SplitCatalogRetired {
+            policy_contract: Some(policy),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -398,6 +435,7 @@ fn base_catalog_layout(objects: &[SchemaObject]) -> Result<CatalogLayout> {
 /// Match an entire compiled physical layout before trusting its authority
 /// marker. A metadata edit cannot turn a foreign/partial schema into a format.
 pub(super) fn validate_catalog_layout(connection: &Connection) -> Result<CatalogLayout> {
+    refuse_retired_policy_marker(connection)?;
     let objects = schema_objects(connection)?;
     // A split layout no longer matches any compiled shape; classify it first.
     let recorded = markers(connection).ok().map(|(_, policy)| policy);
@@ -517,18 +555,13 @@ pub struct CatalogState {
 }
 
 pub(super) fn state(connection: &Connection) -> Result<CatalogState> {
+    refuse_retired_policy_marker(connection)?;
     let namespace: String = connection.query_row(
         "SELECT incarnation FROM service_meta WHERE id=1",
         [],
         |row| row.get(0),
     )?;
     let raw=connection.query_row("SELECT revision,activated,accepted_new_writes,authority_contract,policy_contract,upgrade_id,legacy_schema_digest,backup_digest FROM index_catalog_meta WHERE id=1",[],|row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,row.get::<_,u32>(3)?,row.get::<_,u32>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?,row.get::<_,String>(7)?))).optional()?.context("catalog upgrade metadata missing")?;
-    if SplitCatalogRetired::POLICY_CONTRACTS.contains(&i64::from(raw.4)) {
-        return Err(SplitCatalogRetired {
-            policy_contract: Some(i64::from(raw.4)),
-        }
-        .into());
-    }
     ensure!(
         matches!(raw.1, 0 | 1) && matches!(raw.2, 0 | 1) && (raw.2 == 0 || raw.1 == 1),
         "invalid catalog activation or write barrier"
@@ -573,6 +606,7 @@ pub(super) fn validate_existing_or_predecessor(connection: &Connection) -> Resul
 }
 
 pub(super) fn validate_existing(connection: &Connection) -> Result<()> {
+    refuse_retired_policy_marker(connection)?;
     let application: i64 =
         connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;

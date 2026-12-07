@@ -307,13 +307,15 @@ fn ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them() -> 
             .unwrap()
             .activated
     );
-    // Markers 2 to 4 belonged to the removed index split (decision 85).
-    for policy in [2_i64, 4] {
+    // Decision 85: every policy marker of 2 or higher is refused with the
+    // exact typed error, on both opens, with every file under the root
+    // unchanged. Index split wrote 2 to 4; no AIRK wrote a higher marker.
+    for policy in [2_i64, 4, 5, i64::MAX] {
         registry.connection.execute(
             "UPDATE index_catalog_meta SET policy_contract=?1 WHERE id=1",
             [policy],
         )?;
-        let before = std::fs::read(&path)?;
+        let before = root_snapshot(root.path())?;
         for error in [
             ServiceRegistry::open_saved(root.path())
                 .err()
@@ -329,30 +331,72 @@ fn ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them() -> 
                 }),
                 "{error:#}"
             );
+            assert_eq!(
+                error.to_string(),
+                "index_catalog_split_retired: this index catalog records a policy contract this AIRK does not read (contracts 2 to 4 were written by index split, which AIRK 1.9 removed); it was left unchanged. Remove the AIRK data folder, then set up the indexes again"
+            );
         }
-        assert_eq!(std::fs::read(&path)?, before);
+        // state() classifies the marker before it decodes the row.
+        assert_eq!(
+            state(&registry.connection)
+                .unwrap_err()
+                .downcast_ref::<SplitCatalogRetired>(),
+            Some(&SplitCatalogRetired {
+                policy_contract: Some(policy)
+            })
+        );
+        assert_eq!(root_snapshot(root.path())?, before);
     }
-    // A marker no AIRK has written is a newer format, not split.
-    registry.connection.execute(
-        "UPDATE index_catalog_meta SET policy_contract=5 WHERE id=1",
-        [],
-    )?;
-    let before = std::fs::read(&path)?;
-    assert!(
+    // The marker wins over schema processing: an unknown table that would
+    // fail shape matching does not pre-empt the refusal.
+    registry
+        .connection
+        .execute_batch("CREATE TABLE foreign_shape(x INTEGER)")?;
+    let before = root_snapshot(root.path())?;
+    for error in [
         ServiceRegistry::open_saved(root.path())
             .err()
-            .context("expected saved-reader refusal")?
-            .to_string()
-            .contains("upgrade required")
-    );
-    assert!(
+            .context("expected saved-reader refusal")?,
         ServiceRegistry::open(root.path(), namespace)
             .err()
-            .context("expected writable refusal")?
-            .to_string()
-            .contains("upgrade required")
+            .context("expected writable refusal")?,
+        validate_catalog_layout(&registry.connection)
+            .err()
+            .context("expected layout refusal")?,
+    ] {
+        assert_eq!(
+            error.downcast_ref::<SplitCatalogRetired>(),
+            Some(&SplitCatalogRetired {
+                policy_contract: Some(i64::MAX)
+            }),
+            "{error:#}"
+        );
+    }
+    assert_eq!(root_snapshot(root.path())?, before);
+    registry.connection.execute_batch(
+        "DROP TABLE foreign_shape; UPDATE index_catalog_meta SET policy_contract=0 WHERE id=1",
+    )?;
+    // Contracts 0 and 1 still open.
+    assert_eq!(
+        ServiceRegistry::open(root.path(), namespace)?
+            .catalog_state()?
+            .unwrap()
+            .policy_contract,
+        0
     );
-    assert_eq!(std::fs::read(&path)?, before);
+    let tx = registry.connection.transaction()?;
+    tx.execute(
+        "UPDATE index_catalog_meta SET authority_contract=1 WHERE id=1",
+        [],
+    )?;
+    apply_policy_v1_layout(&tx)?;
+    tx.commit()?;
+    for state in [
+        ServiceRegistry::open_saved(root.path())?.catalog_state()?,
+        ServiceRegistry::open(root.path(), namespace)?.catalog_state()?,
+    ] {
+        assert_eq!(state.unwrap().policy_contract, 1);
+    }
     Ok(())
 }
 
@@ -445,7 +489,7 @@ fn split_written_policy_two_catalog_is_refused_typed_and_left_unchanged() -> Res
     );
     assert_eq!(
         writable.to_string(),
-        "index_catalog_split_retired: this index catalog was written by index split, which AIRK 1.9 removed; it was left unchanged. Remove the AIRK data folder, then set up the indexes again"
+        "index_catalog_split_retired: this index catalog records a policy contract this AIRK does not read (contracts 2 to 4 were written by index split, which AIRK 1.9 removed); it was left unchanged. Remove the AIRK data folder, then set up the indexes again"
     );
     assert_eq!(root_snapshot(root.path())?, before);
     Ok(())

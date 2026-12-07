@@ -225,10 +225,19 @@ schema changes; only rows and dead files are deleted.
 ## Split-written catalogs (decision 85)
 
 Index split was removed on 6 December 2026. Only an accepted split wrote
-policy contracts 2 to 4 and the `index_split_*` tables. `validate_catalog_layout`
-checks for either before matching a compiled shape, and `state` checks the
-marker, so every open path (saved reader, writable open and upgrade step)
-returns the typed `catalog::SplitCatalogRetired` with code
-`index_catalog_split_retired` and touches no file. The installer's
-`RequiredCapabilities::require_supported` returns the same error. Test:
+policy contracts 2 to 4 and the `index_split_*` tables. `refuse_retired_policy_marker`
+reads the marker as a bare integer before any schema, shape, migration or record
+processing; `validate_existing`, `validate_catalog_layout` and `state` call it
+first, so every open path (saved reader, writable open, upgrade step and the
+service's catalog bootstrap) returns the typed `catalog::SplitCatalogRetired`
+with code `index_catalog_split_retired` for any contract of 2 or higher and
+touches no file. Catalog opens have no other typed newer-format refusal, so
+contracts above 4 get the same error. A split table under marker 0 or 1 is
+refused the same way before shape matching. The installer's
+`RequiredCapabilities::require_supported` classifies the marker first: 2 to 4
+return `SplitCatalogRetired`, and above 4 return its existing
+`RuntimeContractUnsupported`. Tests:
+`catalog::tests::ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them`
+(contracts 2, 4, 5 and `i64::MAX`, a foreign table that would fail shape
+matching, and contracts 0 and 1 still opening) and
 `catalog::tests::split_written_policy_two_catalog_is_refused_typed_and_left_unchanged`.
