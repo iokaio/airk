@@ -348,6 +348,26 @@ fn admin_selection_reader(
                 )
                 .await;
             }
+            let caller = match read.caller {
+                airk_https::admin_plane::SelectedReadCaller::Browser => {
+                    crate::workbench_records::reads::Caller::Browser
+                }
+                airk_https::admin_plane::SelectedReadCaller::BrowserDetail(reference) => {
+                    crate::workbench_records::reads::Caller::BrowserDetail(reference)
+                }
+                airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
+                    crate::workbench_records::reads::Caller::Owner
+                }
+                airk_https::admin_plane::SelectedReadCaller::BrowserIndexStatus => {
+                    return match tools_call::admin_index_status(&state, &grant, context).await {
+                        Ok(result) => ControlResponse::ToolResult { result },
+                        Err(tools_call::SelectionRead::Refused(code)) => {
+                            ControlResponse::Failure { code: code.into() }
+                        }
+                        Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+                    };
+                }
+            };
             match tools_call::selection_read(
                 &state,
                 &grant,
@@ -356,17 +376,7 @@ fn admin_selection_reader(
                 read.mode,
                 read.client,
                 context,
-                match read.caller {
-                    airk_https::admin_plane::SelectedReadCaller::Browser => {
-                        crate::workbench_records::reads::Caller::Browser
-                    }
-                    airk_https::admin_plane::SelectedReadCaller::BrowserDetail(reference) => {
-                        crate::workbench_records::reads::Caller::BrowserDetail(reference)
-                    }
-                    airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
-                        crate::workbench_records::reads::Caller::Owner
-                    }
-                },
+                caller,
             )
             .await
             {

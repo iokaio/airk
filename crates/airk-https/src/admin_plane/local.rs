@@ -310,8 +310,13 @@ impl AdminPlane {
             usage_client: airk_core::usage::ClientFamily::Unknown,
             read_attempt: None,
         };
-        self.browser_read(operation, selection, method, SelectedReadCaller::Browser)
-            .await
+        self.browser_read(
+            operation,
+            selection,
+            method,
+            SelectedReadCaller::BrowserIndexStatus,
+        )
+        .await
     }
 
     async fn project_call(

@@ -398,9 +398,10 @@ runtime contract.
   - The handler reads the current catalog, builds the selection
     `{namespace, expected_catalog_revision, index_ids: [index_id],
     project_ids: []}` and runs the `airk_status` tool with no arguments in
-    full response mode through the injected `SelectionReader`. This is the
-    read `airk index status --index <id>` runs; the plane has no second
-    status implementation and adds, removes or renames no field.
+    full response mode through the injected `SelectionReader`. The service
+    uses the same whole-index read as `airk index status --index <id>`.
+    Membership in any set is optional and does not narrow or expand this
+    selection. The plane adds, removes or renames no native result field.
   - The answer is the native `tool_result` envelope with the complete
     `airk_status` body in `structuredContent`. A "service starting" status
     (decision 84) arrives as that same success, with unknown readiness and
@@ -409,7 +410,9 @@ runtime contract.
     under a fresh nonce for this request only and revoked when the response
     body is dropped, as for a project `search.call`. It never reads,
     replaces or outlives a session's `search.select_scope` grant, and no
-    evidence cursor is retained.
+    evidence cursor is retained. The service holds a separate, request-local
+    lease for the whole-index read at the Admin grant's exact revision. The
+    Admin grant still guards the response delivery.
   - A catalog without a revision, a retired or unknown index and a changed
     catalog answer `scoped_read_unavailable`. A busy registry answers the
     retryable `registry_busy`. A body with any other field, a malformed id

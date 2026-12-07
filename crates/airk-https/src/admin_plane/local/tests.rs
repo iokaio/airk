@@ -578,7 +578,7 @@ fn index_status_plane(
             }),
         })
         .with_selection_reader(Arc::new(move |read| {
-            assert_eq!(read.caller, SelectedReadCaller::Browser);
+            assert_eq!(read.caller, SelectedReadCaller::BrowserIndexStatus);
             assert_eq!(read.tool, "airk_status");
             assert!(read.arguments.is_empty());
             assert_eq!(read.mode, airk_core::service::ToolResponseMode::Full);

@@ -529,6 +529,80 @@ pub(super) async fn single_selection_backend(
     .map_err(SelectionRead::Failed)
 }
 
+/// For indexes.status only, borrow the existing whole-index reader under an
+/// independent, request-local lease. The original Admin grant still guards
+/// the HTTP delivery and is never used to authorize a different read.
+pub(super) async fn admin_index_status(
+    state: &Arc<super::State>,
+    grant: &SelectionGrant,
+    context: ReadAttemptContext,
+) -> std::result::Result<Value, SelectionRead> {
+    use airk_core::scoped_reads::{ScopeReadRefused, SelectionOwnerKind, SelectionScopeRef};
+
+    let [index] = grant.selection.index_ids.as_slice() else {
+        return Err(setup_refusal(ScopeReadRefused.into()));
+    };
+    if grant.selection_ref.owner != SelectionOwnerKind::Admin
+        || !grant.selection.project_ids.is_empty()
+    {
+        return Err(setup_refusal(ScopeReadRefused.into()));
+    }
+    super::source_delivery::retain_selection(state, &context, grant.selection_ref)
+        .map_err(setup_refusal)?;
+    let namespace = grant.selection.namespace;
+    let revision = grant.selection_ref.catalog_revision;
+    let identity = super::agent_plane::open_scope_identity(namespace, revision, &[*index])
+        .map_err(SelectionRead::Failed)?;
+    let reference = SelectionScopeRef {
+        owner: SelectionOwnerKind::Agent,
+        grant_nonce: airk_kernel::service_broker::new_instance_id()
+            .map_err(|error| SelectionRead::Failed(error.into()))?,
+        scope_identity: identity,
+        ..grant.selection_ref
+    };
+    let gate = state
+        .catalog_gate
+        .as_ref()
+        .ok_or_else(|| setup_refusal(ScopeReadRefused.into()))?;
+    gate.register_selection(&reference).map_err(setup_refusal)?;
+    context
+        .retain_lifetime_guard(Arc::new(IndexStatusLease {
+            state: Arc::clone(state),
+            nonce: reference.grant_nonce,
+        }))
+        .map_err(SelectionRead::Failed)?;
+    let backend = open_single_backend(
+        state,
+        reference,
+        namespace,
+        *index,
+        airk_core::usage::ClientFamily::Unknown,
+    )
+    .await?;
+    read_through(
+        backend,
+        "airk_status".into(),
+        Map::new(),
+        ToolResponseMode::Full,
+        context,
+    )
+    .await
+}
+
+struct IndexStatusLease {
+    state: Arc<super::State>,
+    nonce: Incarnation,
+}
+
+impl Drop for IndexStatusLease {
+    fn drop(&mut self) {
+        super::revoke_scopes(
+            &self.state,
+            super::revoke_nonces_in_gate(self.state.catalog_gate.as_ref(), vec![self.nonce]),
+        );
+    }
+}
+
 /// U105/U106(d): one whole index of an open agent read through the same
 /// selection backend. `selection_ref` is the agent plane's live lease; every
 /// connect and reconnect re-runs the in-process open admission (exact

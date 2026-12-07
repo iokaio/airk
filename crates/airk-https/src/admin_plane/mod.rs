@@ -92,6 +92,7 @@ pub struct SelectionAuthority {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SelectedReadCaller {
     Browser,
+    BrowserIndexStatus,
     BrowserDetail(airk_core::workbench_records::reads::WorkReadRef),
     NativeOwner,
 }

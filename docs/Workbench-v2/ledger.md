@@ -7839,6 +7839,75 @@ failure reproductions and candidate logs are under
 or wire contracts changed. The gate seat owns the installed rerun against
 the corrected candidate. No paid calls ran.
 
+## 7 December 2026 — Index-set gate defects (G3 4.7 and G5 5.2)
+
+Branch `fix/index-set-gate` starts at `88b73ac99`. Windows execution
+verified the effective account and default owner as TYAI\tdotn,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`, matching the
+interactive Explorer owner in session 1. AIRK MCP was unavailable in the
+worker session. Validation used the private I4 fixture and local tools.
+
+- **4.7-search (N2).** The 1.8.221 text and JSON receipts both report
+  `scoped_read_unavailable`. Optional search scoring materializes ranked
+  origins. The Core validator equated agent ownership with an empty
+  Project list, so it refused membership-backed citations. Origin
+  materialization now checks the attribution against the selected
+  Projects. The I4 case covers the lexical Search CLI and compares
+  the full `find_code` result across CLI and MCP, with one and three sets
+  on the first index.
+- **5.2 (N3).** The browser receipt has three HTTP 409 responses. The
+  direct CLI status in the same receipt succeeded. The Admin request
+  selects one whole index and supplies no Project, which the membership
+  authority builder always refused. It now uses the canonical whole-index
+  status reader at the Admin grant's revision and holds the Admin grant
+  through delivery. The I4 case compares complete native results with
+  zero and three sets. This failure and N2 occurred at different stages.
+  A bounded stage and refusal class in the owner service log would make
+  both failures diagnosable. The public refusal can remain terse.
+- **4.7-set-apply.** The 1.8.220 G3 receipt shows CLI exit 0, three applied
+  operations at revisions 50–52, and a harness verdict that counted the
+  response steps incorrectly. The 1.8.221 gate report separately records
+  that the runner retained its successful temporary set (H1). The CLI
+  contract has separate per-operation transactions. A real later
+  refusal now triggers a reviewed deletion of a set created by that
+  invocation at its last confirmed catalog and set revisions. The I4
+  test commits the first membership, refuses the second and observes
+  neither the set nor its applied membership in the resulting catalog.
+  A catalog advance or an unconfirmed cleanup can leave the set and
+  produces `index_set_cleanup_incomplete` with its ID. A transactional
+  guarantee across catalog advances and process loss needs a contract
+  decision for a single native apply.
+
+Receipts are under `temp/index-set-gate/` in `wb-fix-sets`. Rust 1.100.1
+and Nextest 0.9.148 used `temp/index-set-gate/target`, incremental builds
+and eight build jobs. The Clippy selection used all targets on
+`airk-core`, `airk-cli`, `airkctl`, `airk-service` and `airk-https`,
+with `--no-default-features --features airk-cli/test-i4-fixture --locked
+--offline --timings -- -D warnings`. It passed in 7.939 seconds.
+`cargo fmt --all --check` passed in 21.126 seconds. The private debug
+I4 client build passed in 100.602 seconds.
+
+Nextest used the same packages and feature, profile `ci`, `--lib --test
+combined_reads` and two test threads. Run
+`d70e86f3-4282-4d71-a797-5edc7ad6c5b6` passed 35 of 36 and skipped
+2,267 in 346.162 seconds including build. The remaining case used a
+`find_code` argument outside its schema. With that argument removed,
+run `36219231-c1d3-4137-882b-fc8e15449969` passed one and skipped 2,302
+in 49.512 seconds including build. The other 35 cases exercised the same
+service code. Repository, instructions-file equality and whitespace checks
+passed. The boundary checker reproduced the base commit's four orphan
+files and six cycle findings.
+
+C had 701,083,394,048 bytes free at admission and D had
+1,952,448,745,472. The C reservation allowed up to 100 GiB for compilation,
+fixture scratch and Cargo cache overhead above the 150 GiB floor. On
+settlement C had 648,412,975,104 bytes free and D had 1,952,444,239,872,
+above the 200 GiB floor. The owner audit checked 18,871 entries, found
+an empty fixture scratch directory and observed no remaining owned compiler
+or fixture process. It recorded the debug image hashes and retained the
+warm 14,077,279,848-byte logical target. Copilot review and a new installed
+gate run remain pending.
+
 ## 7 December 2026 · Edge startup tab and profile teardown follow-up
 
 The landing batch at `c09da6b71` and the earlier worker batches all used Edge

@@ -136,6 +136,7 @@ fn plane(listing: CatalogListing, calls: Arc<Calls>) -> AdminPlane {
                     },
                 })
             }
+            SelectedReadCaller::BrowserIndexStatus => panic!("detail used the index-status route"),
             SelectedReadCaller::NativeOwner => panic!("browser entered the owner audience"),
         };
         Box::pin(async move {

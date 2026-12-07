@@ -158,11 +158,24 @@ pub fn materialize_ranked_origin(combined: &Value, rank: &Value) -> Result<Quali
         serde_json::from_value::<QualifiedOrigin>(raw.clone())
             .context("invalid retained inline origin")?
     };
-    // Only a result of an agent-owned (open) selection carries Project-free
-    // origins.
-    let open = combined.pointer("/selection/selection/owner")
-        == Some(&serde_json::Value::String("agent".into()));
-    origin.validate_for(open)?;
+    // An agent selection may mix whole indexes with membership-backed
+    // indexes. Ownership permits Project-free origins, and any attributed
+    // Project must have been selected.
+    let agent = combined
+        .pointer("/selection/selection/owner")
+        .and_then(Value::as_str)
+        == Some("agent");
+    origin.validate_for(agent && origin.project_ids.is_empty())?;
+    if agent && !origin.project_ids.is_empty() {
+        let selected: Vec<QueryProjectId> =
+            serde_json::from_value(combined["selection"]["project_ids"].clone())
+                .context("agent origin has no selected Projects")?;
+        unique_bounded(&selected, MAX_SELECTION)?;
+        ensure!(
+            origin.project_ids.iter().all(|id| selected.contains(id)),
+            "agent origin names a Project outside the selection"
+        );
+    }
     ensure!(
         rank.get("index_id") == Some(&serde_json::to_value(origin.index_id)?),
         "ranked origin index mismatch"
@@ -336,6 +349,44 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn agent_ranked_origins_keep_set_attribution_and_allow_direct_members() -> Result<()> {
+        let project = QueryProjectId::from_identity(Incarnation::from_bytes([1; 16]));
+        let vector = vector();
+        let root = json!({
+            "schema": COMBINED_READ_SCHEMA,
+            "selection": {"selection":{"owner":"agent"}, "project_ids":[project]},
+            "publication_vector": vector,
+        });
+        let scoped = origin();
+        let direct = QualifiedOrigin {
+            index_id: index(2),
+            source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([2; 16])),
+            project_ids: vec![],
+            publication: publication(2),
+            ..scoped.clone()
+        };
+        let rank = |origin: QualifiedOrigin, member| -> Result<Value> {
+            let index_id = origin.index_id;
+            let compact = RankedOrigin::from_full(origin, member, &vector.members)?;
+            Ok(json!({"index_id": index_id, "origin": compact}))
+        };
+        let scoped_rank = rank(scoped.clone(), 0)?;
+        assert_eq!(materialize_ranked_origin(&root, &scoped_rank)?, scoped);
+        let direct_rank = rank(direct.clone(), 1)?;
+        assert_eq!(materialize_ranked_origin(&root, &direct_rank)?, direct);
+
+        let mut foreign = scoped_rank;
+        foreign["origin"]["project_ids"] = json!([QueryProjectId::from_identity(
+            Incarnation::from_bytes([8; 16])
+        )]);
+        assert!(materialize_ranked_origin(&root, &foreign).is_err());
+        let mut window = root;
+        window["selection"]["selection"]["owner"] = json!("window");
+        assert!(materialize_ranked_origin(&window, &direct_rank).is_err());
+        Ok(())
+    }
+
     #[test]
     fn publication_references_refuse_missing_foreign_out_of_range_and_mixed_identities()
     -> Result<()> {

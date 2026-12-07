@@ -42,8 +42,11 @@ or failure details. Text mode continues to emit replies as they arrive.
   `{"status":"catalog_change","steps":[…]}`. The array keeps the replies in
   order, including previews, apply replies and any `index_set_reused` record.
   With repeated `--index` on `set-create`, it includes each attempted
-  membership change. A failure stops the sequence and preserves replies
-  already observed. Preview-only output keeps its standalone shape.
+  membership change. A failure stops the adds and preserves replies already
+  observed. If this invocation created the set, cleanup uses a reviewed
+  delete at the last confirmed catalog and set revisions. The cleanup
+  preview and reply, when available, follow the failing step. Preview-only
+  output keeps its standalone shape.
 - `library list --all` emits `{"status":"catalog_list","pages":[…]}`.
   The array keeps each full response in order, including any final native
   refusal. Listing one page without `--all` keeps its standalone shape.
@@ -908,7 +911,12 @@ attempting an unrecognized command.
 `library set-create --index` parses every supplied index identity and refuses
 duplicates before automatic service admission. Invalid local selectors never
 probe or start a service; valid selectors keep the original admission and
-reviewed catalog mutation path. CLI parser/output fixtures use thread-local
+reviewed catalog mutation path. The individual catalog operations are separate
+transactions. A refused membership with unchanged catalog and set revisions
+discards the set created by the invocation, including its earlier memberships.
+An existing set is preserved. If the catalog advances or cleanup cannot be
+confirmed, the CLI reports `index_set_cleanup_incomplete` with the created
+set ID and returns the original failure exit code. CLI parser/output fixtures use thread-local
 missing-installation discovery; separate installation/admission regressions
 retain exact pair/signature and refused-start checks.
 

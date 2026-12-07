@@ -6248,6 +6248,272 @@ async fn open_reads_keep_cli_and_pipe_results_and_expand_sets() -> Result<()> {
     f.assert_sources_unchanged()
 }
 
+/// The human Search path and the public MCP find_code path both consume
+/// ranked set origins when optional scoring is enabled.
+#[tokio::test]
+async fn two_member_open_set_retains_ranked_scope_through_cli_and_mcp() -> Result<()> {
+    for additional_sets in [false, true] {
+        check_two_member_open_set(additional_sets).await?;
+    }
+    Ok(())
+}
+
+async fn check_two_member_open_set(additional_sets: bool) -> Result<()> {
+    use airk_core::{
+        combined_reads::materialize_ranked_origin,
+        scoped_reads::{ScopeObservation, SelectionOwnerKind},
+        workbench_scoring::{ReadRefusal, SEARCH_KEY, SearchScoring},
+    };
+
+    let fixture = Fixture::without_gte_payload(true, true)?;
+    let project = fixture.projects[0];
+    let index = fixture.indexes[0];
+    // Keep the set under test fixed while the first index moves from
+    // one set to three. The additional sets use different path scopes.
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        if additional_sets {
+            db.execute(
+                "INSERT INTO project_index_memberships VALUES(?1,?2,1)",
+                params![fixture.projects[2].to_string(), index.to_string()],
+            )?;
+            db.execute(
+                "INSERT INTO project_index_scopes VALUES(?1,?2,?3,'subtree','private')",
+                params![
+                    fixture.projects[2].to_string(),
+                    index.to_string(),
+                    SourceRootId::from_identity(Incarnation::from_bytes([50; 16])).to_string()
+                ],
+            )?;
+        } else {
+            for table in ["project_index_scopes", "project_index_memberships"] {
+                db.execute(
+                    &format!("DELETE FROM {table} WHERE project_id=?1 AND index_id=?2"),
+                    params![fixture.projects[1].to_string(), index.to_string()],
+                )?;
+            }
+        }
+    }
+    seed_retained_scoring(&fixture.control, &[SEARCH_KEY])?;
+    let _service = fixture.start().await?;
+    let set = "Fictional Project 0";
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "search",
+            "boundaryneedle",
+            "--set",
+            set,
+            "--mode",
+            "lexical",
+            "--output=json",
+            "--verification",
+            "off",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}\n{stdout}");
+    let search: Value = serde_json::from_str(&stdout)?;
+    let payload = body(&search)?;
+    let expected = [
+        (
+            fixture.indexes[0],
+            SourceRootId::from_identity(Incarnation::from_bytes([50; 16])),
+        ),
+        (
+            fixture.indexes[1],
+            SourceRootId::from_identity(Incarnation::from_bytes([51; 16])),
+        ),
+    ];
+    assert_eq!(payload["selection"]["project_ids"], json!([project]));
+    assert_eq!(
+        payload["selection"]["index_ids"],
+        json!([expected[0].0, expected[1].0]),
+    );
+    assert_eq!(
+        payload["members"]
+            .as_array()
+            .context("Search members")?
+            .len(),
+        2
+    );
+    assert_eq!(
+        payload["ranking"]
+            .as_array()
+            .context("Search ranking")?
+            .len(),
+        2
+    );
+    for (offset, (index, source)) in expected.into_iter().enumerate() {
+        let member = &payload["members"][offset];
+        assert_eq!(member["outcome"], "complete", "{payload}");
+        assert_eq!(member["index_id"], json!(index));
+        let member = member_body(&payload, member)?;
+        let observed: ScopeObservation =
+            serde_json::from_value(member["scope_observation"].clone())?;
+        observed.validate()?;
+        assert_eq!(observed.selection.owner, SelectionOwnerKind::Agent);
+        assert_eq!(observed.members[0].index_id, index);
+        assert_eq!(observed.members[0].source_root_ids, [source]);
+        assert_eq!(
+            serde_json::to_value(&observed.members[0].memberships)?,
+            json!([{"project_id":project, "membership_revision":1}]),
+        );
+        let origin = materialize_ranked_origin(&payload, &payload["ranking"][offset])?;
+        assert_eq!(origin.index_id, index);
+        assert_eq!(origin.source_root_id, source);
+        assert_eq!(origin.project_ids, [project]);
+        assert_eq!(origin.source_relative_path, "api/policy.md");
+    }
+
+    let find = json!({"query":"wb_probe","kind":"definition","response_mode":"full"});
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "tools",
+            "call",
+            "airk_find_code",
+            "--set",
+            set,
+            "--args",
+            &find.to_string(),
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}\n{stdout}");
+    let cli: Value = serde_json::from_str(&stdout)?;
+    let mut mcp = McpSession::start_configured(&fixture, set)?;
+    let wire = mcp.call_mcp(2, "find_code", find)?;
+    let public = &wire["result"];
+    ensure!(public["isError"] != true, "MCP find_code failed: {wire}");
+    let payload = body(public)?;
+    assert_parity("set find_code through CLI and MCP", &body(&cli)?, &payload)?;
+    assert_eq!(
+        payload["selection"]["index_ids"],
+        json!([expected[0].0, expected[1].0])
+    );
+    assert_eq!(
+        payload["ranking"]
+            .as_array()
+            .context("find_code ranking")?
+            .len(),
+        1
+    );
+    let origin = materialize_ranked_origin(&payload, &payload["ranking"][0])?;
+    assert_eq!(origin.index_id, expected[0].0);
+    assert_eq!(origin.source_root_id, expected[0].1);
+    assert_eq!(origin.project_ids, [project]);
+    assert_eq!(origin.source_relative_path, "api/probe.rs");
+    for envelope in [&search, &cli, public] {
+        let scoring = SearchScoring::from_tool_result(envelope);
+        assert!(
+            matches!(
+                scoring,
+                Some(SearchScoring::Ordinary {
+                    reason: ReadRefusal::Unsupported | ReadRefusal::ModelAbsent,
+                    ..
+                })
+            ),
+            "{scoring:?}"
+        );
+    }
+    fixture.assert_sources_unchanged()
+}
+
+#[tokio::test]
+async fn failed_set_create_removes_new_set_and_applied_membership() -> Result<()> {
+    let fixture = Fixture::new(true)?;
+    let first = fixture.indexes[0].to_string();
+    let second = fixture.indexes[1].to_string();
+    // The later index retains its enabled source, but catalog membership
+    // review refuses its pending source metadata.
+    {
+        let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+        assert_eq!(
+            db.execute(
+                "UPDATE index_definitions SET source_import_state='pending_metadata' WHERE id=?1",
+                [&second],
+            )?,
+            1
+        );
+    }
+    let _service = fixture.start().await?;
+    let name = "Refused two-member set";
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "library",
+            "set-create",
+            "--name",
+            name,
+            "--index",
+            &first,
+            "--index",
+            &second,
+            "--yes",
+            "--output=json",
+        ],
+    )
+    .await?;
+    assert_ne!(code, 0, "{stdout}\n{stderr}");
+    let receipt: Value = serde_json::from_str(&stdout)?;
+    assert_eq!(receipt["status"], "catalog_change", "{receipt}");
+    let steps = receipt["steps"].as_array().context("apply steps missing")?;
+    assert_eq!(steps.len(), 7, "{receipt}");
+    let create = &steps[0]["preview"]["operation"];
+    let id = create["id"].as_str().context("created set id missing")?;
+    assert_eq!(create["operation"], "create_project", "{receipt}");
+    assert_eq!(steps[1]["status"], "catalog_applied", "{receipt}");
+    assert_eq!(
+        steps[2]["preview"]["operation"]["membership"]["index_id"],
+        first
+    );
+    assert_eq!(steps[3]["status"], "catalog_applied", "{receipt}");
+    assert_eq!(steps[4]["status"], "failure", "{receipt}");
+    assert_eq!(
+        steps[5]["preview"]["operation"]["operation"],
+        "delete_project"
+    );
+    assert_eq!(steps[5]["preview"]["operation"]["id"], id);
+    assert_eq!(steps[6]["status"], "catalog_applied", "{receipt}");
+
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "library",
+            "list",
+            "--kind",
+            "projects",
+            "--all",
+            "--output=json",
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stderr}");
+    let catalog: Value = serde_json::from_str(&stdout)?;
+    let projects = catalog["pages"][0]["page"]["items"]
+        .as_array()
+        .context("catalog projects missing")?;
+    assert_eq!(projects.len(), 3, "{catalog}");
+    assert!(
+        projects
+            .iter()
+            .all(|project| project["value"]["id"] != id && project["value"]["name"] != name),
+        "{catalog}"
+    );
+    let registry = Connection::open_with_flags(
+        fixture.control.join("service-1.4.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let members: i64 = registry.query_row(
+        "SELECT COUNT(*) FROM project_index_memberships WHERE project_id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    assert_eq!(members, 0, "{receipt}");
+    Ok(())
+}
+
 fn listed_tools(reply: &Value) -> Result<Vec<String>> {
     Ok(reply["result"]["tools"]
         .as_array()
@@ -9827,6 +10093,94 @@ mod surface_closure {
             "browser {tool} refused: {result}"
         );
         body(&result["result"])
+    }
+
+    #[tokio::test]
+    async fn admin_index_status_reads_whole_index_with_no_set_and_with_several_sets() -> Result<()>
+    {
+        use airk_core::scoped_reads::{ScopeObservation, SelectionOwnerKind};
+        let fixture = Fixture::new(true)?;
+        let index = fixture.indexes[2];
+        let index_text = index.to_string();
+        {
+            let db = Connection::open(fixture.control.join("service-1.4.sqlite3"))?;
+            for table in ["project_index_scopes", "project_index_memberships"] {
+                db.execute(
+                    &format!("DELETE FROM {table} WHERE index_id=?1"),
+                    [&index_text],
+                )?;
+            }
+        }
+        let _service = fixture.start().await?;
+        let mcp = McpSession::start_scope(&fixture, http::Scope::none())?;
+        let endpoint = &mcp.transport.endpoint;
+        for has_sets in [false, true] {
+            if has_sets {
+                for name in ["Status set A", "Status set B", "Status set C"] {
+                    let (code, stdout, stderr) = airkctl_full(
+                        &fixture,
+                        &[
+                            "library",
+                            "set-create",
+                            "--name",
+                            name,
+                            "--index",
+                            &index_text,
+                            "--yes",
+                        ],
+                    )
+                    .await?;
+                    assert_eq!(code, 0, "{stdout}\n{stderr}");
+                }
+            }
+            let reply = browser_call(
+                &fixture,
+                endpoint,
+                None,
+                "indexes.status",
+                json!({"index_id":index}),
+            )
+            .await?;
+            assert_eq!(reply["status"], "tool_result", "{reply}");
+            let mut admin = body(&reply["result"])?;
+            let (code, stdout, stderr) = airkctl_full(
+                &fixture,
+                &["index", "status", "--index", &index_text, "--output=json"],
+            )
+            .await?;
+            assert_eq!(code, 0, "{stderr}");
+            let mut cli = body(&serde_json::from_str(&stdout)?)?;
+            assert_eq!(
+                cli.as_object_mut().unwrap().remove("read_scope"),
+                Some(json!({
+                    "source":"named", "index_ids":[index]
+                }))
+            );
+            for payload in [&mut admin, &mut cli] {
+                assert_eq!(payload["files"], 4, "{payload}");
+                assert_eq!(payload["index_state"], "available", "{payload}");
+                let observation: ScopeObservation =
+                    serde_json::from_value(payload["scope_observation"].clone())?;
+                observation.validate()?;
+                assert_eq!(observation.selection.owner, SelectionOwnerKind::Agent);
+                assert_eq!(observation.members.len(), 1);
+                assert_eq!(observation.members[0].index_id, index);
+                assert!(observation.members[0].memberships.is_empty(), "{payload}");
+                assert_eq!(
+                    observation.members[0].source_root_ids,
+                    [SourceRootId::from_identity(Incarnation::from_bytes(
+                        [52; 16]
+                    ))]
+                );
+                // The nonce is private and deliberately different per transport.
+                payload["scope_observation"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("fingerprint");
+            }
+            assert_parity("whole-index status through CLI and Admin", &cli, &admin)?;
+        }
+        fixture.assert_sources_unchanged()
     }
 
     async fn cli_read(

@@ -35,7 +35,10 @@ An agent-owned combined selection can contain membership-backed members and
 directly selected members. Membership-backed members retain the same Project
 IDs, exact revisions and canonical union of path atoms as I3 and W4.
 A direct member has an empty membership list and a whole-source atom for
-each enabled source. The selection identity includes the effective scope.
+each enabled source. A ranked origin from an agent-owned result may carry
+Project attribution when the read uses memberships. Materialization checks
+those Project IDs against the selected roster. A direct origin carries no
+Project IDs. The selection identity includes the effective scope.
 
 ## Workbench agent-code evidence
 

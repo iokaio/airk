@@ -861,7 +861,19 @@ fn reviewed(
     confirm: Option<&str>,
     output: &mut CatalogOutput,
 ) -> Result<(u8, bool), u8> {
-    let expected_catalog_revision = current_revision(cx, control, output)?;
+    let revision = current_revision(cx, control, output)?;
+    reviewed_at(cx, control, revision, operation, yes, confirm, output)
+}
+
+fn reviewed_at(
+    cx: &mut Context,
+    control: &Path,
+    expected_catalog_revision: CatalogRevision,
+    operation: CatalogOperation,
+    yes: bool,
+    confirm: Option<&str>,
+    output: &mut CatalogOutput,
+) -> Result<(u8, bool), u8> {
     let (namespace, epoch) =
         crate::journal::epoch(control, VERSION).map_err(|line| fail(cx, &line))?;
     let key = RequestKey {
@@ -1081,11 +1093,9 @@ fn whole_scope(index: IndexId, sources: &[CatalogSource]) -> Vec<ScopeAtom> {
         .collect()
 }
 
-/// `set-create --index` (U104): the admin's Make readable for several
-/// indexes. Each index's whole scope is read first; an empty set named
-/// `name` is reused, otherwise one is created; then each index is added by a
-/// reviewed `SetMembership`. Every step's answer is retained and the first
-/// refusal stops. Without --yes only the creation of the set is previewed.
+/// `set-create --index` (U104): read each whole scope at one revision and
+/// add the memberships using reviewed changes. A failed add discards a set
+/// created by this run while its last confirmed catalog revision still holds.
 fn set_create_with(
     cx: &mut Context,
     selection: &Selection,
@@ -1165,17 +1175,25 @@ fn set_create_with(
             output,
         )?;
         if members.is_empty() {
-            reused = Some(project.id);
+            reused = Some(project);
             break;
         }
     }
-    let id = match reused {
-        Some(id) => {
-            let code = output.reused(cx, IndexSetReused { id, name });
+    let created = reused.is_none();
+    let mut revision = revision;
+    let (id, mut scope_revision) = match reused {
+        Some(project) => {
+            let code = output.reused(
+                cx,
+                IndexSetReused {
+                    id: project.id,
+                    name: name.clone(),
+                },
+            );
             if code != 0 {
                 return Ok(code);
             }
-            id
+            (project.id, project.scope_revision)
         }
         None => {
             let id = new_set_id(cx)?;
@@ -1183,19 +1201,20 @@ fn set_create_with(
                 id,
                 name: name.clone(),
             };
-            let (code, applied) = reviewed(cx, &control, operation, apply.yes, None, output)?;
+            let next = revision.next().map_err(|_| usage(cx, "catalog revision"))?;
+            let (code, applied) =
+                reviewed_at(cx, &control, revision, operation, apply.yes, None, output)?;
             if code != 0 || !applied {
-                return Ok(code);
+                return Ok(if apply.yes { code.max(1) } else { code });
             }
-            id
+            revision = next;
+            (id, CatalogRevision::INITIAL)
         }
     };
     if !apply.yes {
         return Ok(0);
     }
-    let set = id.to_string();
     for (index, scope) in scopes {
-        let project = project(cx, &control, &set, output)?;
         let operation = CatalogOperation::SetMembership {
             membership: Membership {
                 project_id: id,
@@ -1203,12 +1222,49 @@ fn set_create_with(
                 revision: CatalogRevision::INITIAL,
                 scope,
             },
-            expected_scope_revision: project.scope_revision,
+            expected_scope_revision: scope_revision,
             expected_membership_revision: None,
         };
-        let (code, applied) = reviewed(cx, &control, operation, true, None, output)?;
-        if code != 0 || !applied {
-            return Ok(code.max(1));
+        let outcome = (|| {
+            let next_revision = revision.next().map_err(|_| usage(cx, "catalog revision"))?;
+            let next_scope = scope_revision
+                .next()
+                .map_err(|_| usage(cx, "scope revision"))?;
+            match reviewed_at(cx, &control, revision, operation, true, None, output)? {
+                (0, true) => Ok((next_revision, next_scope)),
+                (code, _) => Err(code.max(1)),
+            }
+        })();
+        match outcome {
+            Ok((next_revision, next_scope)) => {
+                revision = next_revision;
+                scope_revision = next_scope;
+            }
+            Err(code) => {
+                if created {
+                    let rollback = CatalogOperation::DeleteProject {
+                        id,
+                        expected_definition_revision: CatalogRevision::INITIAL,
+                        expected_scope_revision: scope_revision,
+                        expected_defaults_revision: CatalogRevision::INITIAL,
+                    };
+                    if !matches!(
+                        reviewed_at(cx, &control, revision, rollback, true, Some(&name), output),
+                        Ok((0, true))
+                    ) {
+                        fail(
+                            cx,
+                            &refused(
+                                "index_set_cleanup_incomplete",
+                                &format!(
+                                    "cleanup of the newly created set {id} could not be confirmed"
+                                ),
+                            ),
+                        );
+                    }
+                }
+                return Err(code);
+            }
         }
     }
     Ok(0)
