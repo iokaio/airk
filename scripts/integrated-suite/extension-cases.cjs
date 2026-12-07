@@ -686,6 +686,10 @@ const cases = {
         const memberships = await c.cli(['library', 'list', '--kind', 'memberships', '--index', c.input.index.id]);
         requireInput(memberships.page?.items?.some(item => item.value.index_id === c.input.index.id), 'Munarium is not in an index set');
         await c.record('memberships', memberships);
+        // A stored workspace default takes precedence over the covering index (1.8.220 scope parity),
+        // so the covering-index fallback is only observable on a folder without one.
+        const resolved = await c.record('scope-resolve', await c.cli(['--root', c.input.munarium, 'scope', 'resolve']));
+        requireInput(!resolved.workspace, 'A stored workspace default applies to munarium; the covering-index fallback needs a folder without one');
         await boot(c, { workspace: c.input.munarium });
         await watchSearch(c);
         const { cli, view } = await searchParity(c, c.input.queries.search[0].query, 'covering-index');

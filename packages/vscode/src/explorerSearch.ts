@@ -15,7 +15,7 @@ const obj = (value: unknown): Value => value && typeof value === 'object' && !Ar
 const line = (value: unknown): number | undefined => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : undefined;
 
 export type SearchReadScope = {
-    owner: 'window' | 'admin';
+    owner: 'window' | 'admin' | 'agent';
     identity: string;
     revision: number;
     indexes: readonly string[];
@@ -80,6 +80,33 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
             || row.ordinary_rank < 1 || row.ordinary_rank > rows.length || typeof row.score !== 'number'
             || !(row.score >= 0 && row.score <= 1) || (index > 0 && Number(rows[index - 1].score) < row.score))) throw refusal();
     return value as unknown as WorkbenchSearchScoring;
+}
+
+/**
+ * A stored workspace default reads through native Open admission, which has no window lease.
+ * Bind optional scoring to the reply's own `agent` selection only after its indexes match the
+ * stored default the window resolved (a default naming index sets relies on the service's
+ * membership admission). scoredSearch then requires the scoring scope to equal that selection.
+ */
+export function openSearchScope(payload: Value, workspaceDefault: string | undefined): SearchReadScope {
+    const refusal = () => new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The Search reply differs from the stored workspace default.'));
+    let stored: Value;
+    try { stored = obj(JSON.parse(workspaceDefault ?? '')); } catch { throw refusal(); }
+    const direct = Array.isArray(stored.index_ids) ? stored.index_ids : [];
+    const sets = Array.isArray(stored.index_set_ids) ? stored.index_set_ids : [];
+    const combined = payload.schema === 'airk.combined-read/1';
+    const observed = combined ? obj(payload.selection) : obj(payload.scope_observation);
+    const selection = obj(observed.selection);
+    const indexes: unknown = combined ? observed.index_ids
+        : Array.isArray(observed.members) ? observed.members.map(member => obj(member).index_id) : undefined;
+    const projects: unknown = combined ? observed.project_ids : [];
+    if (selection.owner !== 'agent' || typeof selection.scope_identity !== 'string' || !/^[0-9a-f]{64}$/.test(selection.scope_identity)
+        || typeof selection.catalog_revision !== 'number' || !Number.isSafeInteger(selection.catalog_revision)
+        || !Array.isArray(indexes) || !indexes.length || indexes.some(id => typeof id !== 'string' || !/^idx_[0-9a-f]{32}$/.test(id))
+        || !Array.isArray(projects) || projects.some(id => typeof id !== 'string' || !/^prj_[0-9a-f]{32}$/.test(id))
+        || !direct.length && !sets.length || !sets.length && indexes.some(id => !direct.includes(id))) throw refusal();
+    return { owner: 'agent', identity: selection.scope_identity, revision: selection.catalog_revision,
+        indexes: [...indexes as string[]], projects: [...projects as string[]] };
 }
 
 export function projectScoredCode(
@@ -300,7 +327,7 @@ function hitViews(project: string, payload: Value, publication: string | undefin
 
 export function searchView(project: string, message: WebviewMessageOf<'search.run'>, payload: Value, publication: string | undefined,
     refs: RefRegistry, fallback: { semantic?: SemanticState; vectorsEnabled?: boolean }, rawPayload: Value = payload,
-    scoring?: WorkbenchSearchScoring): SearchResultView {
+    scoring?: WorkbenchSearchScoring, complete = false): SearchResultView {
     const combined = payload.schema === 'airk.combined-read/1';
     const applied: ReturnType<typeof appliedMode> = combined ? { mode: message.mode === 'policy' ? 'independent member policies' : message.mode, ordering: 'fused_rank' } : appliedMode(message.mode, payload, fallback);
     const hits = hitViews(project, payload, publication, refs);
@@ -323,7 +350,7 @@ export function searchView(project: string, message: WebviewMessageOf<'search.ru
         ...(scoring ? { scoring: { message: scoringMessage(scoring),
             ...(scoring.state === 'scored' ? { scores: scoring.scored.map(row => ({ ordinaryRank: row.ordinary_rank, score: row.score })) } : {}),
         } } : {}),
-        ...(combined || scoring || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
+        ...(combined || scoring || complete || applied.semantic === 'unavailable' || payload.legacy_adoption !== undefined ? { nativeResult: rawPayload } : {}) };
 }
 
 export function passageView(project: string, payload: Value, publication: string | undefined, refs: RefRegistry): PassageView {

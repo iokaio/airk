@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { test } from 'node:test';
 import type { WebviewMessageOf } from '../explorerContracts';
 import { EvidenceFailure } from '../explorerEvidence';
-import { appliedMode, locationLabel, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
+import { appliedMode, locationLabel, openSearchScope, orderSearchHits, passageView, RefRegistry, relativePrefix, scoredSearch, scoringMessage, searchArgs, searchView } from '../explorerSearch';
 import { displayPath, inside, liveCheck, sourceFile } from '../explorerSource';
 
 const project = 'ab'.repeat(32), hash = 'ba'.repeat(32);
@@ -191,4 +191,50 @@ test('host-memory fallback is visible and keeps every ordinary passage in order'
         { owner: 'admin', revision: 9, identity: scope.scope_identity, indexes: [index], projects: [] })!;
     assert.match(scoringMessage(fallback), /insufficient_host_memory/);
     assert.equal(orderSearchHits(projection.hits, fallback, false), projection.hits);
+});
+
+test('a stored workspace default binds scoring to its own Open selection and keeps the complete native result', () => {
+    const index = 'idx_' + '6'.repeat(32), other = 'idx_' + '7'.repeat(32), identity = '8'.repeat(64);
+    const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 48 };
+    const stored = JSON.stringify({ folder: 'D:\code\demo', index_ids: [index], index_set_ids: [], applied_unix_ms: 1 });
+    const reply = { hits: payload.hits.slice(0, 2), scope_observation: {
+        selection: stamp, members: [{ index_id: index, memberships: [], source_root_ids: ['src_' + '9'.repeat(32)] }] } };
+    const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64),
+        ordinary_count: 2, scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.2 }] };
+    const expected = openSearchScope(reply, stored);
+    assert.deepEqual(expected, { owner: 'agent', identity, revision: 48, indexes: [index], projects: [] });
+    const scoring = scoredSearch(meta, reply, expected)!;
+    assert.deepEqual(scoring.state === 'scored' && scoring.scored.map(row => row.ordinary_rank), [2, 1]);
+    // Scoring observed under any other selection than the reply's own is refused.
+    assert.throws(() => scoredSearch({ ...meta, scope: { ...stamp, scope_identity: '5'.repeat(64) } }, reply, expected), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => scoredSearch({ ...meta, scope: { ...stamp, catalog_revision: 49 } }, reply, expected), failure('EVIDENCE_MISMATCH'));
+    // Only an admitted Open selection over the stored default's own indexes qualifies.
+    assert.throws(() => openSearchScope({ ...reply, scope_observation: { ...reply.scope_observation, selection: { ...stamp, owner: 'window' } } }, stored), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => openSearchScope(reply, JSON.stringify({ folder: 'D:\code\demo', index_ids: [other], index_set_ids: [], applied_unix_ms: 1 })), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => openSearchScope(reply, JSON.stringify({ folder: 'D:\code\demo', index_ids: [], index_set_ids: [], applied_unix_ms: 1 })), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => openSearchScope(reply, undefined), failure('EVIDENCE_MISMATCH'));
+    assert.throws(() => openSearchScope({ hits: reply.hits }, stored), failure('EVIDENCE_MISMATCH'));
+    // A set-based default relies on the service's membership admission for the named index.
+    assert.equal(openSearchScope(reply, JSON.stringify({ folder: 'D:\code\demo', index_ids: [], index_set_ids: ['prj_' + '1'.repeat(32)], applied_unix_ms: 1 })).indexes[0], index);
+    // The Explorer shows the complete native body of an Open read, scored or not.
+    const ordinary = searchView(project, message(), reply, undefined, new RefRegistry(), {}, reply, undefined, true);
+    assert.equal(ordinary.nativeResult, reply);
+    assert.equal(searchView(project, message(), reply, undefined, new RefRegistry(), {}, reply).nativeResult, undefined);
+});
+
+test('a combined Open read binds scoring to its selected indexes and Projects', () => {
+    const index = 'idx_' + 'a'.repeat(32), projectId = 'prj_' + 'b'.repeat(32), root = 'src_' + 'c'.repeat(32), identity = 'd'.repeat(64);
+    const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 3 };
+    const scope = { selection: stamp, members: [{ index_id: index, source_root_ids: [root], memberships: [{ project_id: projectId }] }] };
+    const child = { scope_observation: scope, results: [{ path: 'src/a.rs' }] };
+    const native = { schema: 'airk.combined-read/1', selection: { selection: stamp, project_ids: [projectId], index_ids: [index] },
+        members: [{ index_id: index, outcome: 'complete', result: { structuredContent: child } }],
+        ranking: [{ index_id: index, result_pointer: '/members/0/result/structuredContent/results/0',
+            origin: { index_id: index, source_root_id: root, project_ids: [projectId], source_relative_path: 'src/a.rs', publication: { token: 'revision' } } }] };
+    const expected = openSearchScope(native, JSON.stringify({ folder: '/w', index_ids: [index], index_set_ids: [], applied_unix_ms: 1 }));
+    assert.deepEqual(expected, { owner: 'agent', identity, revision: 3, indexes: [index], projects: [projectId] });
+    const meta = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 1, scored: [{ ordinary_rank: 1, score: 0.5 }] };
+    assert.equal(scoredSearch(meta, native, expected)?.state, 'scored');
+    child.scope_observation = { ...scope, selection: { ...stamp, catalog_revision: 4 } };
+    assert.throws(() => scoredSearch(meta, native, expected), failure('EVIDENCE_MISMATCH'));
 });

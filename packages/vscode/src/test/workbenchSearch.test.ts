@@ -1260,3 +1260,34 @@ test('editor Send refuses a prepared Full preview without human acknowledgement 
     await until(()=>JSON.stringify(panel.snapshot()).includes('Acknowledge the Full access warning before Send.'),'ack refusal missing');
     assert.equal(launches,0); panel.dispose();
 });
+
+test('Workbench search under a stored workspace default binds scoring metadata to its own Open selection', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const workspace = path.resolve('/workspace');
+    const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
+    const scope = { workspace, workspaceDefault: JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 }) };
+    let scoringScope: object = openScope.selection;
+    Object.assign(f.host.windowScope, {
+        readRoute: () => ({ state: 'workspace', ...scope }),
+        retryScope: () => scope,
+        searchScopeSummary: () => ({ active: false }),
+        openIndexRoots: async () => roots,
+    });
+    f.session.invoke = async argv => {
+        f.invocations.push([...argv]);
+        const payload = combinedPayload();
+        payload.selection = openScope;
+        const meta = { 'airk.workbench.search-scoring/1': { state: 'ordinary', reason: 'timed_out', scope: scoringScope } };
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ _meta: meta, content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    try {
+        await panel.open('settlement date');
+        assert.equal(panel.snapshot().error, undefined, 'scoring of the admitted Open selection is not a scope mismatch');
+        assert.equal(panel.snapshot().results.length, 2);
+        assert.deepEqual(panel.snapshot().codeScoring, { state: 'ordinary', reason: 'timed_out', scope: openScope.selection });
+        scoringScope = { ...openScope.selection, scope_identity: 'ef'.repeat(32) };
+        await panel.open('settlement date');
+        assert.match(String(panel.snapshot().error), /differs from the live search scope/, 'scoring from another selection is still refused');
+    } finally { panel.dispose(); }
+});

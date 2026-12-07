@@ -1302,3 +1302,53 @@ for (const state of ['checking', 'failed'] as const) {
         } finally { plain.dispose(); }
     });
 }
+
+test('a stored workspace default reads the full native body and keeps a retryable Search through a failed re-resolution', async () => {
+    const f = controller(), index = 'idx_' + '6'.repeat(32), identity = '8'.repeat(64);
+    const stored = JSON.stringify({ folder: '/src/demo', index_ids: [index], index_set_ids: [], applied_unix_ms: 1 });
+    const workspace = { state: 'workspace', workspace: '/src/demo', workspaceDefault: stored };
+    let route: any = workspace, changed = () => {};
+    (f.host as any).readRoute = () => route;
+    (f.host as any).windowScope = windowScope(true, { onDidChange: (listener: () => void) => { changed = listener; return disposable; },
+        searchScopeSummary: () => ({ available: true, active: false, outOfDate: false, remembered: false, ...(route ? { route } : {}) }) });
+    const explorer = new (f.explorer.constructor as any)(f.host);
+    const stamp = { owner: 'agent', scope_identity: identity, catalog_revision: 48 };
+    const reply = { truncated: false, publication: { token: 'airk-r1:t' }, scope_observation: { selection: stamp,
+        members: [{ index_id: index, memberships: [], source_root_ids: ['src_' + '9'.repeat(32)] }] },
+        hits: [{ citation: { path: 'a.ts', start_line: 2, end_line: 4, content_hash: 'cd'.repeat(32) }, text: 'first', truncated: false },
+            { citation: { path: 'b.ts', start_line: 1, end_line: 1, content_hash: 'cd'.repeat(32) }, text: 'second', truncated: false }] };
+    const scoring = { state: 'scored', scope: stamp, availability: 'verified', profile_sha256: 'e'.repeat(64), ordinary_count: 2,
+        scored: [{ ordinary_rank: 2, score: 0.9 }, { ordinary_rank: 1, score: 0.3 }] };
+    const sent: any[] = [], pending: Array<{ resolve: (value: any) => void; reject: (error: Error) => void }> = [];
+    explorer.session = () => ({ call: (tool: string, args: any) => tool === 'airk_search'
+        ? (sent.push(args), new Promise((resolve, reject) => { pending.push({ resolve, reject }); }))
+        : Promise.resolve({ payload: { index_state: 'available', publication: { token: 'airk-r1:t' } } }) });
+    try {
+        explorer.open('#search/query');
+        const panel = panels.at(-1);
+        panel.send({ v: 1, type: 'ready', requestId: 'ready' });
+        await flush();
+        changed();
+        const snapshot = () => panel.posted.filter((row: any) => row.type === 'search.session').at(-1).session;
+        panel.send(r03Request('open'));
+        pending[0].resolve({ publication: 'airk-r1:t', payload: reply, scoring });
+        await flush();
+        assert.deepEqual(sent[0], { query: 'x', limit: 5, max_bytes: 8192, full_chunks: false, mode: 'lexical', response_mode: 'full' },
+            'the editor sends the same full read as the CLI folder search');
+        assert.deepEqual(snapshot().result.nativeResult, reply, 'the complete native body reaches the editor');
+        assert.deepEqual(snapshot().result.scoring.scores, [{ ordinaryRank: 2, score: 0.9 }, { ordinaryRank: 1, score: 0.3 }]);
+        const prior = snapshot().result;
+        panel.send({ ...r03Request('interrupted'), query: 'new query' });
+        pending[1].reject(new EvidenceFailure({ code: 'service_unavailable', message: 'Retry after AIRK reconnects.', retryable: true }));
+        await flush();
+        assert.equal(snapshot().failure.retryable, true);
+        for (const transient of [undefined, { state: 'failed', code: 'scoped_status_timeout', message: 'warming up' }, { state: 'checking' }, workspace]) {
+            route = transient; changed();
+            assert.deepEqual(snapshot().result, prior, JSON.stringify(transient));
+            assert.equal(snapshot().failure?.retryable, true, 'Retry search stays offered: ' + JSON.stringify(transient));
+            assert.equal(snapshot().form.query, 'new query');
+        }
+        route = { state: 'cleared' }; changed();
+        assert.equal(explorer.searchState, undefined, 'an explicit Clear still replaces the retained evidence');
+    } finally { explorer.dispose(); f.explorer.dispose(); }
+});

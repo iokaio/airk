@@ -6550,3 +6550,73 @@ tests with 207 skipped in 168 s including the build (run
 `d1286aa2-ad61-418b-9ca8-7f5de67b2669`). `build-explorer.cjs
 --write-help-manifest`, the Admin build and `npm run check --prefix
 packages/admin` exited 0.
+
+## 6 December 2026 — 1.8.220 editor gate failures (sections 12 and 13)
+
+The 1.9 installed gate ran sections 12 and 13 against installed 1.8.220
+and its VSIX (`wb-gate-ready/temp/integrated-suite/editor-20261206T232417.4501339Z`).
+None of the failures depend on the post-upgrade embedding refusal. Every
+failed search settled with ready semantic coverage, and the only native
+refusal is 13.9's deliberate Stop.
+
+The installed AIRK stores a workspace default for munarium (one index, no
+index sets, applied 12:25:09.420 UTC). Read-only `airk --root <munarium>
+scope resolve` confirmed it. Since 747e96ab5, the CLI and the editor read
+that folder through native Open admission with an `agent` selection, not
+the automatic window scope that 1.8.219 used. Four defects in the editor's
+Open route came from that commit:
+
+- **13.4, 13.5, 13.7.** Workbench search and selection search passed no
+  expected scope to `scoredSearch` on the Open route, but the service
+  attaches scoring metadata to a human Open read. Every scored reply was
+  refused with "The Search reply differs from the live search scope".
+  `openSearchScope` now binds scoring to the reply's own `agent` selection,
+  after checking its indexes against the stored default the window
+  resolved. `scoredSearch` keeps every existing check, and a scoring scope
+  from any other selection is still refused.
+- **13.2 and 13.8.** The Explorer sent its Open read through `tools call`
+  in terse mode, so the service neither scored it nor returned the full
+  body. The editor also showed the complete native result only for
+  combined or scored replies. The Explorer now sends `response_mode: full`,
+  matching the CLI folder search, and always keeps the complete native body
+  of an Open read.
+- **13.9.** Retry search disappeared after Start. On the Open route, the
+  Explorer keyed its scope identity on `readRoute()`, which is absent while
+  the window-scope capability reconnects or after a failed re-resolution.
+  That looked like a scope change and discarded the retained search and its
+  retryable failure. The installed receipt shows an empty search form after
+  Start. The unit regression reproduces the class, but the exact
+  intermediate route is inferred because the editor logs do not record it.
+  An unresolved stored-default route now suspends, as `checking` already
+  did. An explicit Clear still resets.
+
+Two cases are environment, from the same retained default:
+
+- **13.10** requires the covering-index fallback, but a stored default
+  takes precedence (1.8.220 release-note entry above). The case now
+  records `scope resolve` and reports `blocked` when a stored default
+  applies to munarium. It no longer reports a product failure.
+- **12.6.** The 1.8.219 session was saved under the automatic window-scope
+  key. After the upgrade, 1.8.220 reads under the stored default and lists
+  `service.project` sessions, so the earlier session is not offered. It
+  remains on disk. The upgrade-history question was open during this run.
+  The 6 December decision appears in Marketplace README and Help placeholder
+  regressions. The harness is unchanged.
+
+12.8 remains the runner's known PATH-shim issue.
+
+Validation ran on `prep/extension-gate-fixes` in the
+`prep-extension-gate-fixes` worktree as `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. No paid calls ran, and
+the installed AIRK, the service and munarium were not changed. npm
+dependencies came from the local cache.
+
+- `npm test --prefix packages/vscode` ran 1,149 tests: 1,139 passed, 2
+  were skipped and 8 failed. None of the 8 is in a changed file. Six need
+  the ignored `artifacts/` directory, which a fresh worktree lacks. Two
+  check README and bundled-help text that this change does not touch.
+  The four new regressions passed.
+- `node --test scripts/integrated-suite/extension-suite.test.cjs` passed
+  8 of 8.
+
+The installed rerun of sections 12 and 13 belongs to the gate seat.

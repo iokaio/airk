@@ -15,7 +15,7 @@ import { agentFactRequest, sessionsView, type AgentFactInput, type AgentFactView
 import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
-import { originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
+import { openSearchScope, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
 import { displayPath } from './explorerSource';
 import { exportStrategy, importPlan, importRecipe, importStrategy, listWorkspaceFiles, loadWorkspaceFile, dirtyAt, openPlanDraft, openSource, savePlanInWorkspace } from './explorerWorkspaceIO';
@@ -238,6 +238,8 @@ export class ExplorerController implements vscode.Disposable {
     private managementOpen = false;
     private scopeIdentity?: string;
     private scopeSuspended = false;
+    /** The current identity is a stored workspace default route, not a window lease. */
+    private scopeFromRoute = false;
     private lastAutomaticStatusCheck = 0;
     private disposed = false;
 
@@ -444,9 +446,14 @@ export class ExplorerController implements vscode.Disposable {
         const summary = this.host.windowScope?.searchScopeSummary();
         // A lost lease is still being reconciled. A different effective scope,
         // including an explicit Clear, invalidates the retained evidence below.
-        const suspended = !!this.scopeIdentity && (summary?.route?.state === 'checking' || this.host.serviceRecovering?.() === true);
-        const identity = suspended ? this.scopeIdentity : JSON.stringify(windowSearchScope(summary) ??
-            (summary?.route?.state === 'workspace' ? summary.route : undefined));
+        // Without a window lease, a stored workspace default is the identity. While that route is
+        // unresolved (capability absent during reconnect, or a failed re-resolution) the user's
+        // scope has not changed, so the retained search stays as stale evidence.
+        const window = windowSearchScope(summary), route = summary?.route;
+        const unresolved = this.scopeFromRoute && !window && (route === undefined || route.state === 'failed');
+        const suspended = !!this.scopeIdentity && (route?.state === 'checking' || this.host.serviceRecovering?.() === true || unresolved);
+        const identity = suspended ? this.scopeIdentity : JSON.stringify(window ?? (route?.state === 'workspace' ? route : undefined));
+        if (!suspended) { this.scopeFromRoute = !window && route?.state === 'workspace'; }
         let retainedSearch: SearchSessionView | undefined;
         if (identity !== this.scopeIdentity || suspended && !this.scopeSuspended) {
             this.scopeIdentity = identity;
@@ -523,7 +530,11 @@ export class ExplorerController implements vscode.Disposable {
             const recovering = this.host.serviceRecovering?.() === true;
             const sameInstallation = this.selectedInstallation === this.host.verifiedInstallationIdentity?.();
             const sameBinding = !!spec && JSON.stringify(spec) === this.selectedSpecIdentity;
-            const scope = this.selected && !recovering && !this.scopeSuspended ? this.searchReadScope(this.selected) : undefined;
+            // A stored-default route that is still re-resolving cannot name a different scope yet.
+            const routeState = this.host.readRoute?.()?.state;
+            const unresolved = this.scopeFromRoute && (routeState === undefined || routeState === 'failed' || routeState === 'checking')
+                && !windowSearchScope(this.host.windowScope?.searchScopeSummary());
+            const scope = this.selected && !recovering && !this.scopeSuspended && !unresolved ? this.searchReadScope(this.selected) : undefined;
             retainedSearch = this.invalidateSearch(sameInstallation && (recovering || sameBinding), scope, recovering || this.scopeSuspended);
         }
         // Refresh published status when the cached console reports a different publication.
@@ -1067,13 +1078,19 @@ export class ExplorerController implements vscode.Disposable {
                 const args = searchArgs(typed);
                 const window = this.host.windowScope;
                 const scope = windowSearchScope(window?.searchScopeSummary());
-                if (window?.available() && !scope && this.host.readRoute?.()?.state !== 'workspace') {
+                const route = this.host.readRoute?.();
+                const open = !scope && route?.state === 'workspace' ? route : undefined;
+                if (window?.available() && !scope && !open) {
                     throw new EvidenceFailure(explorerError('SCOPE_NOT_GRANTED', 'Choose a live WindowScope search selection.'));
                 }
                 if (scope) {
                     args.index_ids = scope.indexes;
                     args.project_ids = scope.projects;
                     args.member_availability = 'report';
+                    args.response_mode = 'full';
+                } else if (open) {
+                    // A stored workspace default reads exactly as the CLI's folder search does: the
+                    // full native body, with any scoring bound to that admitted Open selection.
                     args.response_mode = 'full';
                 }
                 const beforeScope = this.searchReadScope(project, scope), connection = this.control.observationIdentity;
@@ -1097,9 +1114,10 @@ export class ExplorerController implements vscode.Disposable {
                     const result = await this.session().call('airk_search', args, { supersede: 'search', timeout: READ_TRANSPORT_DEADLINE_MS });
                     if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const status = this.statusFor === project && this.statusIdentity === this.control.observationIdentity ? this.status : undefined;
-                    const scoring = scoredSearch(result.scoring, result.payload, scope);
+                    const expected = scope ?? (open && result.scoring !== undefined ? openSearchScope(result.payload, open.workspaceDefault) : undefined);
+                    const scoring = scoredSearch(result.scoring, result.payload, expected);
                     const view = searchView(project, typed, result.payload, result.publication, this.refs,
-                        { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring);
+                        { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring, !!open);
                     const completed = { ...this.searchState!, result: view, resultStale: false, page: 0, busy: false };
                     if (serializedSearchViewBytes(completed) > 3 * 65_536 + 4_096) {
                         this.refs.clear();

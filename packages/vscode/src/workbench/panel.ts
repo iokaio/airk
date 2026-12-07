@@ -12,7 +12,7 @@ import { readEditorEvidence, WindowProjectTree, WorkbenchEvidenceController } fr
 import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages } from './searchProjection';
-import { combinedRows, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { combinedRows, openSearchScope, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -214,7 +214,9 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             if (scope !== JSON.stringify(this.deps.host.windowScope.retryScope())) throw new Error('The workspace scope changed during the read.');
             const payload = toolBody(observed.observation.response);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
-            const scoring = scoredSearch(metadata, materializeNativeMetadata(payload), expected);
+            const verified = materializeNativeMetadata(payload);
+            const scoring = scoredSearch(metadata, verified,
+                expected ?? (open && metadata !== undefined ? openSearchScope(verified, owner.readRoute()?.workspaceDefault) : undefined));
             const selection = record(payload.selection);
             const indexes = open
                 ? (await owner.openIndexRoots(selection.index_ids, record(selection.selection).catalog_revision))
@@ -277,8 +279,10 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
                 || open && stamp.owner !== 'agent'
                 || node?.index && (indexes.length!==1 || indexes[0]!==node.index)) throw Error('The search returned different indexes.');
             const verified = materializeNativeMetadata(payload);
-            const scoring = scoredSearch(record(record(observed.observation.response)._meta)[SEARCH_SCORING_META],
-                verified, summary && {...summary,indexes:[...indexes],projects});
+            const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
+            const scoring = scoredSearch(metadata, verified, open
+                ? metadata !== undefined ? openSearchScope(verified, owner.readRoute()?.workspaceDefault) : undefined
+                : summary && {...summary,indexes:[...indexes],projects});
             const byIndex = new Map<string,Set<string>>();
             const openRoots = new Map<string,Set<string>>();
             for (const {row,origin,body} of combinedRows(verified) ?? []) {
