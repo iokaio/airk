@@ -764,8 +764,8 @@ const PROJECT = { kind: 'string', min: 64, max: 64, pattern: /^[0-9a-f]{64}$/ } 
 /** AIRK Admin pages a route may open (`airk open --page and airk admin url --page`, crates/airkctl/src/admin.rs PAGES). */
 export const ADMIN_PAGES = ['overview', 'index-library', 'activity', 'agents', 'storage', 'recovery', 'service', 'logs', 'usage', 'search', 'help'] as const;
 export type AdminPage = typeof ADMIN_PAGES[number];
-/** Native catalog reads the read-only index library issues (ControlMethod catalog_page|catalog_detail|catalog_policy_status|catalog_split_status). */
-export const LIBRARY_METHODS = ['page', 'detail', 'policy', 'split'] as const;
+/** Native catalog reads the read-only index library issues (ControlMethod catalog_page|catalog_detail|catalog_policy_status). */
+export const LIBRARY_METHODS = ['page', 'detail', 'policy'] as const;
 export const LIBRARY_KINDS = ['indexes', 'projects', 'memberships', 'sources'] as const;
 const REF = { kind: 'string', min: 1, max: 64, pattern: /^[A-Za-z0-9_-]+$/ } as const;
 /** Agents Management › Agents connects (`airk agents connect --client`; U91, U104). */
@@ -866,7 +866,6 @@ export const WEBVIEW_MESSAGES = {
         id: { kind: 'string', min: 36, max: 36, pattern: /^(?:idx|prj)_[0-9a-f]{32}$/, optional: true },
         after: { kind: 'json', max: 8192, optional: true },
         revision: { kind: 'int', min: 0, max: Number.MAX_SAFE_INTEGER, optional: true },
-        operation: { kind: 'string', min: 32, max: 32, pattern: /^[0-9a-f]{32}$/, optional: true },
     },
     /** Launch the standalone console in the default browser. */
     'admin.open': {},

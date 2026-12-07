@@ -3,10 +3,8 @@ import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import type {ConsoleIntent,SavedIntent} from '../serviceIntents';
 import {validatePolicyResumeIntent,validateSourceResolveIntent} from '../indexingCatalog';
-import {validateSplitApply,validateSplitRecover} from '../indexingSplit';
-import {splitFixture,splitAtStage,splitFrozenFixture} from './fixtures/split';
 import {acceptedIntentSlots,selectAcceptedIntentEvidence,mergeAcceptedIntentEvidence,withoutAcceptedIntentEvidence,
-    acceptedIntentEvidenceDominates,MAX_ACCEPTED_INTENT_SLOTS,MAX_UNRESERVED_ACCEPTED_INTENT_SLOTS} from '../intentAcceptedEvidence';
+    acceptedIntentEvidenceDominates,MAX_UNRESERVED_ACCEPTED_INTENT_SLOTS} from '../intentAcceptedEvidence';
 
 type Row=Record<string,unknown>;
 const ns='11'.repeat(16),caller='22'.repeat(16),digest='33'.repeat(32),nonce='44'.repeat(16),operation='55'.repeat(16);
@@ -44,9 +42,6 @@ function sources(){
     return {intent,pending,complete};
 }
 test('finite slot catalogs cover each native family without a dynamic history',()=>{
-    const f=splitFrozenFixture();
-    assert.equal(acceptedIntentSlots(validateSplitRecover(f.intent)).length,MAX_ACCEPTED_INTENT_SLOTS);
-    assert.equal(acceptedIntentSlots(validateSplitApply({catalog_split_apply:{draft:f.draft}})).length,15);
     assert.equal(acceptedIntentSlots(fence().intent).length,MAX_UNRESERVED_ACCEPTED_INTENT_SLOTS);
     assert.deepEqual(acceptedIntentSlots({enqueue:{project:digest,caller,key,kind:'index'}}),[]);
 });
@@ -120,27 +115,11 @@ test('native-size source begin progresses to an original completed DTO within un
     assert.deepEqual(retained.nativeObservation,unknown);assert.deepEqual(retained.nativeSourceObservation,complete);
     assert.ok(Buffer.byteLength(JSON.stringify(retained))>65536,'caller must reject this projected record before publication without dropping the full current reply');
 });
-test('split anchors keep the stronger complete snapshot independent of order or stale same-stage progress',()=>{
-    const f=splitFixture(),intent=validateSplitApply({catalog_split_apply:{draft:f.draft}}),old=saved(intent,{nativeSplitSnapshot:f.snapshot});
-    const next=splitAtStage(f.snapshot,'destination_prepared',2),early=selectAcceptedIntentEvidence(old),late=selectAcceptedIntentEvidence(saved(intent,{nativeSplitSnapshot:next}));
-    for(const anchors of [[...early,...late],[...late,...early]])assert.deepEqual(mergeAcceptedIntentEvidence(old,anchors).nativeSplitSnapshot,next);
-    const later=structuredClone(next);(later.receipt as Row).revision=3;(later.receipt as Row).catalog_revision=4;later.receipt_digest='ef'.repeat(32);
-    const laterEvidence=selectAcceptedIntentEvidence(saved(intent,{nativeSplitSnapshot:later}));
-    assert.deepEqual(mergeAcceptedIntentEvidence(saved(intent,{nativeSplitSnapshot:next}),laterEvidence).nativeSplitSnapshot,later);
-    for(const anchors of [[...late,...laterEvidence],[...laterEvidence,...late]])assert.deepEqual(mergeAcceptedIntentEvidence(old,anchors).nativeSplitSnapshot,later);
-    const crossed=structuredClone(next);(crossed.receipt as Row).destination_storage='ed'.repeat(32);
-    assert.throws(()=>mergeAcceptedIntentEvidence(saved(intent,{nativeSplitSnapshot:crossed}),late));
-});
-test('split recovery cannot anchor status older than its immutable reviewed snapshot',()=>{
-    const f=splitFrozenFixture(),intent=validateSplitRecover(f.intent);
-    assert.throws(()=>selectAcceptedIntentEvidence(saved(intent,{nativeSplitSnapshot:f.snapshot})));
-    const s=saved(intent,{nativeSplitSnapshot:f.reviewed,nativeSplitReceipt:f.acknowledgment});
-    assert.doesNotThrow(()=>mergeAcceptedIntentEvidence(s,selectAcceptedIntentEvidence(s)));
-});
 test('policy accepted job has a separate historical anchor while unknown current reply stays intact',()=>{
-    const f=splitFixture(),project=String((f.draft.request as Row).original_registration&&((f.draft.request as Row).original_registration as Row).binding);
-    const intent=validatePolicyResumeIntent({catalog_policy_resume:{index_id:f.index,operation_id:operation,caller,key},project});
-    const reply={status:'catalog_policy_resumed',index_id:f.index,accepted_job_id:digest,status_basis:'current_policy',snapshot:{schema:1,operation_id:operation,job:digest,policy:f.draft.before_policy,last_error:null,application:null,application_job:null},job:{id:digest,project,kind:'configure',state:'running',fencing_generation:1,attempts:1},future_native:{all:'kept'}};
+    const policyIndex='idx_'+'91'.repeat(16),project='12'.repeat(32);
+    const policy={schema:'airk.source-policy/1',index_id:policyIndex,owner_binding:project,namespace:'collections-1.4',collection:'original',epoch:1,roots:[{id:'src_'+'93'.repeat(16),canonical_path:'/source',aliases:[],owner:true}],positive_includes:null,denies:[]};
+    const intent=validatePolicyResumeIntent({catalog_policy_resume:{index_id:policyIndex,operation_id:operation,caller,key},project});
+    const reply={status:'catalog_policy_resumed',index_id:policyIndex,accepted_job_id:digest,status_basis:'current_policy',snapshot:{schema:1,operation_id:operation,job:digest,policy,last_error:null,application:null,application_job:null},job:{id:digest,project,kind:'configure',state:'running',fencing_generation:1,attempts:1},future_native:{all:'kept'}};
     const original=saved(intent,{nativeObservation:reply}),anchors=selectAcceptedIntentEvidence(original);
     assert.equal(anchors[0].slot,'policy_resume');assert.equal(mergeAcceptedIntentEvidence(original,anchors).nativePolicyObservation,undefined);
     const current=saved(intent,{nativeObservation:{status:'catalog_policy_resume_receipt',receipt:null}}),merged=mergeAcceptedIntentEvidence(current,anchors);

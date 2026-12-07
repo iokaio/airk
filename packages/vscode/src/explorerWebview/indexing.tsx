@@ -64,7 +64,7 @@ export function IndexingScreen(props: ScreenProps) {
     const [setName,setSetName]=useState('');
     /** (U105) The one description being edited. */
     const [editing,setEditing]=useState<{kind:'index'|'set';id:string;text:string}>();
-    const actionLabels:Record<string,string>={keep_layout:'Keep this layout',review_reuse:'Review reuse',use_query_scope:'Choose a query scope',review_split:'Review an independent split',split_pending:'Split unavailable on this connection',removal_pending:'Review permanent exclusions in the Index library',manual_selection:'Choose manually while observations are unknown'};
+    const actionLabels:Record<string,string>={keep_layout:'Keep this layout',review_reuse:'Review reuse',use_query_scope:'Choose a query scope',removal_pending:'Review permanent exclusions in the Index library',manual_selection:'Choose manually while observations are unknown'};
     const [situation,setSituation]=useState('keep');
     const scope=view.searchScope;
     const scopeSelection=JSON.stringify([scope?.selectedIndexIds,scope?.selectedProjectIds]);
@@ -182,11 +182,11 @@ export function IndexingScreen(props: ScreenProps) {
                 <p>Available to this connection: {Array.isArray(view.recommendations.available)?view.recommendations.available.length:0} unique indexes. Selected for this query: {Array.isArray(catalogObject(view.recommendations.selected).index_ids)?(catalogObject(view.recommendations.selected).index_ids as unknown[]).length:0}.</p>
                 <p>Omitted indexes: {JSON.stringify(view.recommendations.omitted_index_ids)}. Observation: {String(catalogObject(view.recommendations.observation).source)} at {new Date(Number(view.recommendations.observed_unix_ms)).toLocaleString()}. Connection scope only; machine library coverage is incomplete.</p>
                 <details><summary>Available indexes, Index set names, selected source and prefix boundaries</summary><pre>{JSON.stringify({available:view.recommendations.available,projects:view.recommendations.projects,source_boundaries:view.recommendations.source_boundaries,selected_scope:view.recommendations.selected_scope},null,2)}</pre></details>
-                {Array.isArray(view.recommendations.cards)&&view.recommendations.cards.map((item,at)=>{const card=catalogObject(item);return <article key={at}><h3>{actionLabels[String(card.action)]??String(card.action)}</h3><p>{String(card.reason)}</p><p>{String(card.expected_benefit)}</p><p>{String(card.tradeoff)}</p>{card.action==='review_split'&&Array.isArray(adviceSelection?.index_ids)&&adviceSelection.index_ids.filter(id=>/^idx_[0-9a-f]{32}$/.test(String(id))).map(id=><AdminButton key={String(id)} page="index-library" index={String(id)} label={`Review a split of ${String(id)}`} disabled={disabled} choose={false}/>)}</article>;})}
+                {Array.isArray(view.recommendations.cards)&&view.recommendations.cards.map((item,at)=>{const card=catalogObject(item);return <article key={at}><h3>{actionLabels[String(card.action)]??String(card.action)}</h3><p>{String(card.reason)}</p><p>{String(card.expected_benefit)}</p><p>{String(card.tradeoff)}</p></article>;})}
                 <button disabled={disabled} onClick={()=>void run(()=>request('indexing.recommendations.use',{}))}>Use this query scope</button>
                 <button disabled={disabled} onClick={()=>void run(()=>request('indexing.recommendations.copy',{}))}>Copy agent scope instructions</button>
                 <p>Use this query scope makes it this window's search scope and prefills a Workbench search form. Review it before running. It does not change an agent connection or an index set.</p>
-                <p>Review splits and manage reusable index sets in the Index library.</p>
+                <p>Manage reusable index sets in the Index library.</p>
                 <button disabled={disabled} onClick={()=>props.go({workspace:'indexing',tab:'projects'})}>View index sets</button>
                 <details><summary>Complete Recommendations response</summary><pre>{JSON.stringify(view.recommendations,null,2)}</pre></details>
             </>:<p>Recommendations unavailable on this connection. Review the complete native response: <code>{JSON.stringify(view.recommendations)}</code></p>)}

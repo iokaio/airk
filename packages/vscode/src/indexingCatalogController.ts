@@ -2,14 +2,8 @@
 import { CatalogKind, CatalogObject, CatalogReview, CatalogView, IndexSetupReview, WindowContextDescriptor, catalogBound, catalogHex, catalogId, catalogItems, catalogObject, catalogRevision, catalogWindowAssociation, CATALOG_PAGE_BYTES, validateCatalogOperation, validateNativeHostContext, validateWindowContext, validateIndexSetupSelection, validateSourceMutationSelection, sourceChangeObservation } from './indexingCatalog';
 import { randomUUID } from 'node:crypto';
 import { canReviewPolicyUnblock, CatalogRetirementReview } from './indexingCatalog';
-import { SplitReview, hasSplitCapability, validateSplitSelection, validateSplitSnapshot, validateSplitSourceState } from './indexingSplit';
 
 export interface CatalogControl {
-    catalogSplitDraft?(index:string,selection:CatalogObject,revision:number):Promise<SplitReview>;
-    catalogSplitSourceState?(index:string,revision:number):Promise<CatalogObject>;
-    catalogSplitApply?(review:SplitReview,valid:()=>boolean):Promise<CatalogObject>;
-    catalogSplitStatus?(operation:string):Promise<CatalogObject>;
-    catalogSplitRecover?(observation:CatalogObject,action:'resume'|'cancel',valid:()=>boolean):Promise<CatalogObject>;
     catalogRead(method: CatalogObject): Promise<CatalogObject>;
     catalogPrepare(operation: CatalogObject, revision: number): Promise<CatalogReview>;
     catalogApply(review: CatalogReview, valid: () => boolean): Promise<CatalogObject>;
@@ -36,8 +30,6 @@ export class IndexingCatalogController {
     private scopeOwner?: string;
     private nativeRevision?: number;
     private scopeSequence = 0;
-    private splitPreparedSequence?:number;
-    private splitObservedSequence?:number;
     private sequence = 0;
     private adviceSequence = 0;
     private view: CatalogView = { generation: 0, busy: false };
@@ -48,7 +40,7 @@ export class IndexingCatalogController {
     constructor(private readonly host: CatalogHost) {}
     snapshot(): CatalogView {
         this.sync();
-        return this.host.authorized() ? { ...this.view, adviceGeneration:this.adviceSequence, busy:this.view.busy||this.scopeApplying, canReviewSplit:hasSplitCapability(this.view.capabilities)&&!!this.host.control?.catalogSplitDraft&&!!this.host.control?.catalogSplitApply&&!!this.host.control?.catalogSplitSourceState, canReadPolicy:!!this.host.control?.catalogPolicyStatus,canResumePolicy:!!this.host.control?.catalogPolicyResume,canReviewRetirement:!!this.host.control?.catalogRetirementReview&&!!this.host.control?.catalogStopTracking,windowDescriptor:this.descriptor(),canReadWindowContext:this.host.canReadWindowContext?.(),canReviewSource:!!this.host.control?.catalogSourceDraft,canReadPendingSource:!!this.host.control?.catalogPendingSource,canReviewSetup:!!this.host.control?.catalogIndexSetupDraft&&!!this.host.control?.catalogIndexSetupApply,pending: this.host.control?.catalogPending() ?? [],pendingDetails:this.host.control?.catalogPendingDetails?.() } : { generation: this.view.generation, busy: false, error: 'Workspace trust or client authority is unavailable.' };
+        return this.host.authorized() ? { ...this.view, adviceGeneration:this.adviceSequence, busy:this.view.busy||this.scopeApplying,  canReadPolicy:!!this.host.control?.catalogPolicyStatus,canResumePolicy:!!this.host.control?.catalogPolicyResume,canReviewRetirement:!!this.host.control?.catalogRetirementReview&&!!this.host.control?.catalogStopTracking,windowDescriptor:this.descriptor(),canReadWindowContext:this.host.canReadWindowContext?.(),canReviewSource:!!this.host.control?.catalogSourceDraft,canReadPendingSource:!!this.host.control?.catalogPendingSource,canReviewSetup:!!this.host.control?.catalogIndexSetupDraft&&!!this.host.control?.catalogIndexSetupApply,pending: this.host.control?.catalogPending() ?? [],pendingDetails:this.host.control?.catalogPendingDetails?.() } : { generation: this.view.generation, busy: false, error: 'Workspace trust or client authority is unavailable.' };
     }
     /** Advice belongs to the evidence selection and native owner, independently
      * of management's sequence, reviews and busy state. */
@@ -147,7 +139,7 @@ export class IndexingCatalogController {
                 const cursor=catalogObject(continuation);
                 if(cursor.namespace!==body.namespace||cursor.revision!==body.revision||cursor.kind!==kind||cursor.index_id!==request.index_id||cursor.project_id!==request.project_id)throw new Error('crossed_catalog_continuation');
             }
-            this.view = { ...this.view, [field]: response, review: undefined,setupReview:undefined, ...(field === 'page' ? { pageKind:kind, detail: undefined, sources: undefined, memberships: undefined,policyStatus:undefined,splitFormOpen:undefined,splitSourceState:undefined,splitReview:undefined } : {}) };
+            this.view = { ...this.view, [field]: response, review: undefined,setupReview:undefined, ...(field === 'page' ? { pageKind:kind, detail: undefined, sources: undefined, memberships: undefined,policyStatus:undefined } : {}) };
             if (field === 'page') { this.pageRequest = request; } else if (field === 'sources') { this.sourceRequest = request; } else { this.membershipRequest = request; }
             this.view.generation++;
         });
@@ -218,7 +210,7 @@ export class IndexingCatalogController {
             const response = await control.catalogRead({ catalog_detail: { entity: { kind, id }, expected_catalog_revision: expected ?? null } });
             current(); this.accept(response, 'detail', expected);
             const item=catalogItems(response,'detail')[0];if(item&&(item.kind!==kind||item.value.id!==id))throw new Error('crossed_catalog_detail');
-            this.view = { ...this.view, detail:response,sources:undefined,memberships:undefined,policyStatus:undefined,splitFormOpen:undefined,splitSourceState:undefined,splitReview:undefined, review: undefined,setupReview:undefined, generation: this.view.generation + 1 };
+            this.view = { ...this.view, detail:response,sources:undefined,memberships:undefined,policyStatus:undefined, review: undefined,setupReview:undefined, generation: this.view.generation + 1 };
         });
     }
     preview(operation: CatalogObject, generation: number): Promise<CatalogView> {
@@ -256,7 +248,7 @@ export class IndexingCatalogController {
             const native=validateNativeHostContext(response.descriptor);current();
             if(native.host!==descriptor.host||native.key!==descriptor.key)throw new Error('crossed_window_context');
             // Capabilities belong to this exact authenticated observation, not a
-            // package version or a prior connection that happened to support split.
+            // package version or a prior connection.
             this.view={generation:this.view.generation+1,busy:true,namespace:native.namespace,revision:native.catalog_revision,
                 ...(response.capabilities&&typeof response.capabilities==='object'?{capabilities:catalogObject(response.capabilities)}:{}),hostContext:response};
         });
@@ -396,63 +388,6 @@ export class IndexingCatalogController {
         return this.run(async (control, current) => {
             const results = await control.catalogReconcile(); current();
             this.view = { ...this.view, review: undefined, outcome: { receipts: results }, generation: this.view.generation + 1 };
-        });
-    }
-    splitOpen(index:string,generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            if(generation!==this.view.generation||!hasSplitCapability(this.view.capabilities)||!this.view.revision)throw new Error('split_capability_or_review_stale');
-            const advice=this.view.recommendations;
-            const advised=advice?.schema==='airk.recommendations/1'&&Array.isArray(catalogObject(advice.selected).index_ids)&&(catalogObject(advice.selected).index_ids as unknown[]).includes(index);
-            const listed=this.view.pageKind==='indexes'&&catalogItems(this.view.page).some(row=>row.kind==='index'&&row.value.id===index&&row.value.tombstone===false);
-            if(!advised&&!listed)throw new Error('select_a_listed_or_advised_index_for_split_review');
-            catalogId(index,'idx_');const response=await control.catalogRead({catalog_detail:{entity:{kind:'index',id:index},expected_catalog_revision:this.view.revision}});current();this.accept(response,'detail',this.view.revision);
-            const item=catalogItems(response,'detail')[0];if(item?.kind!=='index'||item.value.id!==index)throw new Error('crossed_split_index');
-            if(item.value.tombstone!==false)throw new Error('split_requires_live_index');
-            this.view={...this.view,detail:response,sources:undefined,memberships:undefined,policyStatus:undefined,splitSourceState:undefined,splitFormOpen:true,splitReview:undefined,review:undefined,setupReview:undefined,generation:this.view.generation+1};
-        });
-    }
-    splitDraft(selection:CatalogObject,generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            const item=catalogItems(this.view.detail,'detail')[0];
-            if(generation!==this.view.generation||!this.view.revision||!this.view.namespace||!hasSplitCapability(this.view.capabilities)||item?.kind!=='index'||item.value.tombstone!==false||!control.catalogSplitDraft||!this.view.splitSourceState)throw new Error('inspect_capable_current_index_before_split_review');
-            validateSplitSourceState(this.view.splitSourceState,String(item.value.id),this.view.revision);
-            if(control.catalogPending().length)throw new Error('catalog_outcome_unconfirmed_reconcile_first');
-            const review=await control.catalogSplitDraft(String(item.value.id),validateSplitSelection(selection),this.view.revision);current();const request=catalogObject(review.draft.request);
-            if(request.original_index!==item.value.id||request.expected_catalog_revision!==this.view.revision||catalogObject(request.key).namespace!==this.view.namespace)throw new Error('crossed_split_review');
-            this.splitPreparedSequence=this.sequence;
-            this.view={...this.view,splitReview:review,submittedSplitReview:undefined,outcome:undefined,review:undefined,setupReview:undefined};
-        });
-    }
-    splitSourceRead(generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            const item=catalogItems(this.view.detail,'detail')[0];
-            if(generation!==this.view.generation||!this.view.revision||!this.view.namespace||!hasSplitCapability(this.view.capabilities)||item?.kind!=='index'||!control.catalogSplitSourceState)throw new Error('inspect_current_index_before_split_source_state');
-            const response=await control.catalogSplitSourceState(String(item.value.id),this.view.revision);current();validateSplitSourceState(response,String(item.value.id),this.view.revision);
-            this.view={...this.view,splitSourceState:response,splitReview:undefined,capabilities:catalogObject(response.capabilities),generation:this.view.generation+1};
-        });
-    }
-    splitApply(generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            const review=this.view.splitReview;if(!review||this.splitPreparedSequence!==this.sequence-1||generation!==this.view.generation||!hasSplitCapability(this.view.capabilities)||!control.catalogSplitApply)throw new Error('stale_split_review');
-            this.view={...this.view,splitReview:undefined,submittedSplitReview:review};
-            const response=await control.catalogSplitApply(review,()=>{try{current();return generation===this.view.generation;}catch{return false;}});current();
-            this.view={...this.view,outcome:response,generation:this.view.generation+1};
-        });
-    }
-    splitRead(operation:string,generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            if(generation!==this.view.generation||!this.view.namespace||!hasSplitCapability(this.view.capabilities)||!control.catalogSplitStatus)throw new Error('split_status_unavailable');catalogHex(operation);
-            const response=await control.catalogSplitStatus(operation);current();if(response.operation_id!==operation)throw new Error('crossed_split_status');if(response.snapshot!==null)validateSplitSnapshot(response.snapshot);
-            this.splitObservedSequence=this.sequence;
-            this.view={...this.view,splitStatus:response,reviewedSplitStatus:undefined,splitReview:undefined,generation:this.view.generation+1};
-        });
-    }
-    splitRecover(action:'resume'|'cancel',generation:number):Promise<CatalogView>{
-        return this.run(async(control,current)=>{
-            const observation=this.view.splitStatus;if(!observation||this.splitObservedSequence!==this.sequence-1||observation.snapshot===null||generation!==this.view.generation||!hasSplitCapability(this.view.capabilities)||!control.catalogSplitRecover)throw new Error('read_current_split_status_before_recovery');
-            this.view={...this.view,splitStatus:undefined,reviewedSplitStatus:observation};
-            const response=await control.catalogSplitRecover(observation,action,()=>{try{current();return generation===this.view.generation;}catch{return false;}});current();
-            this.view={...this.view,outcome:response,generation:this.view.generation+1};
         });
     }
 }

@@ -44,7 +44,7 @@ test('policy roots, deny identities and byte capacities never silently collapse'
     const blocked=blockedPolicy(),deny=(blocked.denies as CatalogObject[])[0];
     assert.throws(()=>validateSourcePolicy({...blocked,denies:[deny,deny]}),/deny/);
     assert.throws(()=>validateSourcePolicy({...blocked,denies:[{...deny,created_epoch:3}]}),/deny/);
-    assert.throws(()=>validateSourcePolicy({...blocked,denies:[{...deny,inherited_from:{index_id:index,rule_id:rule,epoch:1}}]}),/inherited/);
+    assert.throws(()=>validateSourcePolicy({...blocked,denies:[{...deny,inherited_from:{index_id:index,rule_id:rule,epoch:1}}]}),/invalid_source_policy_fields/);
 });
 
 function status(application:CatalogObject|null=null):CatalogObject{return {

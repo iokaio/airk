@@ -5,7 +5,7 @@ import { READ_TRANSPORT_DEADLINE_MS } from './generated/readBudget';
 import type { MutationPreparation, SuccessEnvelope } from './generated/i3';
 
 type Pending = { operation: Operation; body: unknown; acknowledgment: { kind: 'ok'; status: number; envelope: SuccessEnvelope }; preparation: MutationPreparation };
-const PREPARED = new Set<Operation>(['jobs.retry', 'catalog.policy_resume', 'catalog.split_recover', 'recovery.plan_create', 'service.stop', 'service.restart']);
+const PREPARED = new Set<Operation>(['jobs.retry', 'catalog.policy_resume', 'recovery.plan_create', 'service.stop', 'service.restart']);
 /** Private host custody, deliberately absent from Memento and renderer state. */
 export class AdminUiHost {
     private captured?: { identity: AdminIdentity; pending: Map<string, Pending>; preparingJobRetry: boolean };

@@ -51,7 +51,7 @@ MODULES = ("extension.js", "extensionUpdateLoader.js", "uninstallHook.js", "serv
            "explorerCommands.js", "explorerAssistanceHost.js", "explorerAssistanceLaunch.js",
            "explorerStrategies.js", "explorerStrategyRunner.js", "explorerStrategyRunnerCore.js", "explorerDrafts.js", "explorerSuggestions.js",
            "explorerReview.js", "explorerReviewCore.js", "explorerPlanFiles.js", "explorerHandoffs.js",
-           "indexingCatalog.js", "indexingSplit.js", "indexingCatalogController.js",
+           "indexingCatalog.js", "indexingCatalogController.js",
            "indexLibrary.js",
            "workbench/index.js", "workbench/panel.js", "workbench/contracts.js", "workbench/model.js", "workbench/webview.js",
            "workbench/evidencePanel.js", "workbench/evidenceReads.js", "workbench/evidenceWebview.js", "workbench/export.js",

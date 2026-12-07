@@ -11,7 +11,7 @@ export const MAX_MANAGEMENT_COPY_BYTES = 1024 * 1024;
 export const MAX_MANAGEMENT_MESSAGE_BYTES = 64 * 1024;
 
 export const MANAGEMENT_SCREENS = [
-    { id: 'indexes', title: 'Indexes and sources', description: 'Index library, sources, setup, split, retirement and readiness.' },
+    { id: 'indexes', title: 'Indexes and sources', description: 'Index library, sources, setup, retirement and readiness.' },
     { id: 'jobs', title: 'Jobs and logs', description: 'Jobs, events, client requests, usage and service logs.' },
     { id: 'service', title: 'Service and recovery', description: 'Health, resources, storage, lifecycle and repair plans.' },
     { id: 'workspace', title: 'Workspace switching', description: 'Choose this window\'s readable indexes and index sets.' },
@@ -28,9 +28,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
         'indexes.watch', 'indexes.prepare_configuration', 'indexes.configure', 'usage.document', 'jobs.enqueue', 'models.catalog',
         'catalog.page', 'catalog.detail', 'catalog.preview', 'catalog.apply', 'catalog.receipt', 'catalog.index_setup_draft',
         'catalog.index_setup_apply', 'catalog.index_setup_receipt', 'catalog.source_draft', 'catalog.source_observation',
-        'catalog.pending_source', 'catalog.source_resolve', 'catalog.split_source_state', 'catalog.split_draft',
-        'catalog.split_apply', 'catalog.split_status', 'catalog.split_receipt', 'catalog.split_recover',
-        'catalog.split_recovery_receipt', 'catalog.policy_status', 'catalog.policy_resume', 'catalog.policy_resume_receipt',
+        'catalog.pending_source', 'catalog.source_resolve', 'catalog.policy_status', 'catalog.policy_resume', 'catalog.policy_resume_receipt',
         'catalog.retirement_evidence', 'files.browse',
     ],
     jobs: ['events.page', 'jobs.get', 'jobs.retry', 'jobs.cancel', 'requests.list', 'logs.recent', 'logs.project_recent', 'usage.document', 'catalog.page'],
@@ -46,7 +44,7 @@ export const MANAGEMENT_OPERATIONS: Readonly<Record<ManagementScreen, readonly O
 export const MUTATING_OPERATIONS = new Set<Operation>([
     'indexes.watch', 'indexes.configure', 'jobs.enqueue',
     'service.configure_resources', 'service.allow_gpu', 'indexes.pause', 'catalog.preview', 'catalog.apply', 'catalog.index_setup_draft', 'catalog.index_setup_apply',
-    'catalog.source_draft', 'catalog.source_resolve', 'catalog.split_draft', 'catalog.split_apply', 'catalog.split_recover',
+    'catalog.source_draft', 'catalog.source_resolve',
     'catalog.policy_resume', 'jobs.retry', 'jobs.cancel', 'service.stop', 'service.restart', 'storage.purge_plan', 'storage.purge',
     'recovery.plan_create', 'service.login_startup_install', 'service.login_startup_uninstall', 'agents.settings_apply',
 ]);

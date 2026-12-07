@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Administrative metadata only. These IDs and preferences confer no evidence access. */
 export type CatalogObject = Record<string, unknown>;
-export interface SplitReview { response:CatalogObject; draft:CatalogObject; selection:CatalogObject }
 export type CatalogKind = 'projects' | 'indexes' | 'memberships' | 'contexts' | 'sources';
 export interface CatalogKey { namespace: string; epoch: number; nonce: string }
 export interface CatalogRequest { caller: string; key: CatalogKey; expected_catalog_revision: number; operation: CatalogObject }
@@ -29,8 +28,6 @@ export interface CatalogView {
     /** The window search scope choices (U77): `outOfDate` after a `scoped_read_unavailable` read; `namespace`/`revision` of the one catalog revision read. */
     searchScope?: { indexes:CatalogObject[];projects:CatalogObject[];selectedIndexIds:string[];selectedProjectIds:string[];managedProjectIds?:string[];active:boolean;outOfDate?:boolean;namespace?:string;revision?:number;indexContinuation?:CatalogObject|null;projectContinuation?:CatalogObject|null;indexResponses?:CatalogObject[];projectResponses?:CatalogObject[];responses:CatalogObject[];indexSets?:Record<string,string[]>;indexSetsComplete?:boolean;indexSetsError?:string;membershipResponses?:CatalogObject[];automatic?:boolean };
     capabilities?:CatalogObject;
-    canReviewSplit?:boolean; splitFormOpen?:boolean; splitReview?:SplitReview; submittedSplitReview?:SplitReview; splitSourceState?:CatalogObject;
-    splitStatus?:CatalogObject; reviewedSplitStatus?:CatalogObject;
     recommendations?: CatalogObject;
     adviceGeneration?: number;
     generation: number; busy: boolean; error?: string; namespace?: string; revision?: number;
@@ -195,7 +192,7 @@ export function validateCatalogOperation(input: unknown): CatalogObject {
             const denies=policy.denies as CatalogObject[];
             if(change.operation==='trim'){
                 const selector=catalogObject(change.selector),added=denies.find(rule=>rule.rule_id===change.rule_id);
-                if(!added||added.reason!=='trim'||added.created_epoch!==policy.epoch||added.inherited_from!==undefined||!sameCatalogValue(selector,{source_root_id:added.source_root_id,kind:added.kind,path:added.path}))throw new Error('crossed_native_policy_change');
+                if(!added||added.reason!=='trim'||added.created_epoch!==policy.epoch||!sameCatalogValue(selector,{source_root_id:added.source_root_id,kind:added.kind,path:added.path}))throw new Error('crossed_native_policy_change');
             }else if(denies.some(rule=>rule.rule_id===change.rule_id))throw new Error('crossed_native_policy_change');break;
         }
         case 'retire_index':{
@@ -430,16 +427,11 @@ export function validateSourcePolicy(input: unknown): CatalogObject {
     if (!Array.isArray(policy.denies) || policy.denies.length > 128) throw new Error('invalid_source_policy_denies');
     const ids = new Set<string>(), predicates = new Set<string>();
     for (const value of policy.denies) {
-        const deny = catalogObject(value); policyExact(deny, `source_root_id,kind,path,rule_id,reason,created_epoch${deny.inherited_from === undefined ? '' : ',inherited_from'}`);
+        const deny = catalogObject(value); policyExact(deny, 'source_root_id,kind,path,rule_id,reason,created_epoch');
         const atom = validateCatalogScope([{ source_root_id: deny.source_root_id, kind: deny.kind, path: deny.path }])[0];
         const id = denyId(deny.rule_id), predicate = JSON.stringify([atom.source_root_id, atom.kind, atom.path]);
-        if (!roots.has(atom.source_root_id) || ids.has(id) || predicates.has(predicate) || !['trim', 'split_transfer'].includes(String(deny.reason)) || catalogRevision(deny.created_epoch) > Number(policy.epoch)) throw new Error('invalid_source_policy_deny');
+        if (!roots.has(atom.source_root_id) || ids.has(id) || predicates.has(predicate) || deny.reason !== 'trim' || catalogRevision(deny.created_epoch) > Number(policy.epoch)) throw new Error('invalid_source_policy_deny');
         ids.add(id); predicates.add(predicate);
-        if (deny.inherited_from !== undefined) {
-            const inherited = catalogObject(deny.inherited_from); policyExact(inherited, 'index_id,rule_id,epoch');
-            if (catalogId(inherited.index_id, 'idx_') === policy.index_id) throw new Error('self_inherited_source_policy');
-            denyId(inherited.rule_id); catalogRevision(inherited.epoch);
-        }
     }
     return policy;
 }

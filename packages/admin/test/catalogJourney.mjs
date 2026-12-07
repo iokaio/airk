@@ -9,7 +9,6 @@ import { once } from 'node:events';
 import { browserHarness } from '../../ui/test/browserHarness.mjs';
 import { catalogExports } from './catalogExports.mjs';
 import { catalogControls, createCatalogEntries } from './catalogSetup.mjs';
-import { recoverSplit, reviewSplit } from './catalogSourceJourney.mjs';
 import { editorJourney } from '../../vscode/scripts/catalog-management-journey.mjs';
 
 const views = ['extraction_policy', 'vector_selection', 'vector_status', 'roots', 'scan_limits', 'quota_policy', 'quota_status'];
@@ -53,13 +52,6 @@ async function run(fixture) {
     }
     await browser.evaluate(`${entry}.querySelector('button').click()`);
     const ui = catalogControls(browser, selector);
-    if (fixture.recoverSnapshot) {
-      step = 'original split recovery';
-      await recoverSplit(ui, fixture.recoverSnapshot);
-      return;
-    }
-    step = 'original split selection';
-    await reviewSplit(ui, fixture);
     await browser.observed(selector('Settings'));
     await browser.evaluate(`${selector('Settings')}.click()`);
     const section = `[...document.querySelectorAll('h3')].find(h => h.textContent === 'Project settings')?.parentElement`;

@@ -5,7 +5,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { LIBRARY_PAGE_BYTES, LIBRARY_PAGE_LIMIT, libraryMethod, readLibrary } from '../indexLibrary';
 
-const index = 'idx_' + '12'.repeat(16), set = 'prj_' + '34'.repeat(16), operation = 'ab'.repeat(16);
+const index = 'idx_' + '12'.repeat(16), set = 'prj_' + '34'.repeat(16);
 const cursor = { kind: 'indexes', namespace: 'cd'.repeat(16), revision: 9, after: index, index_id: null, project_id: null };
 const request = (fields: Record<string, unknown>) => ({ catalog_page: { request: { index_id: null, project_id: null, after: null, expected_catalog_revision: null, limit: 32, max_bytes: 49152, ...fields } } });
 
@@ -20,13 +20,12 @@ test('library reads are the native catalog methods with the reviewed page budget
     assert.deepEqual(libraryMethod({ method: 'detail', id: index }), { expected: 'catalog_detail', method: { catalog_detail: { entity: { kind: 'index', id: index }, expected_catalog_revision: null } } });
     assert.deepEqual(libraryMethod({ method: 'detail', id: set }).method, { catalog_detail: { entity: { kind: 'project', id: set }, expected_catalog_revision: null } });
     assert.deepEqual(libraryMethod({ method: 'policy', id: index }), { expected: 'catalog_policy_status', method: { catalog_policy_status: { index_id: index } } });
-    assert.deepEqual(libraryMethod({ method: 'split', operation }), { expected: 'catalog_split_status', method: { catalog_split_status: { operation_id: operation } } });
 });
 
 test('library reads refuse what the native validator refuses', () => {
     for (const bad of [
         { method: 'page' }, { method: 'page', kind: 'sources' }, { method: 'page', kind: 'sources', id: set }, { method: 'page', kind: 'indexes', id: index },
-        { method: 'page', kind: 'projects', revision: 3 }, { method: 'detail' }, { method: 'policy', id: set }, { method: 'split' }, { method: 'split', operation: 'xyz' },
+        { method: 'page', kind: 'projects', revision: 3 }, { method: 'detail' }, { method: 'policy', id: set },
     ]) { assert.throws(() => libraryMethod(bad as never), /Index library request is invalid/, JSON.stringify(bad)); }
 });
 

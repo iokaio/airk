@@ -919,9 +919,9 @@ export class ExplorerController implements vscode.Disposable {
             case 'library.read': {
                 this.requireAuthorization(true);
                 if(!this.host.catalogControl)throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED','The index library is not available in this window.'));
-                const {method,kind,id,after,revision,operation}=message;
+                const {method,kind,id,after,revision}=message;
                 // Complete native response or error; a failed read never becomes an empty library.
-                return readLibrary({method,...(kind?{kind}:{}),...(id?{id}:{}),...(after?{after}:{}),...(revision!==undefined?{revision}:{}),...(operation?{operation}:{})},
+                return readLibrary({method,...(kind?{kind}:{}),...(id?{id}:{}),...(after?{after}:{}),...(revision!==undefined?{revision}:{})},
                     value=>this.host.catalogControl!(value));
             }
             case 'admin.open': {

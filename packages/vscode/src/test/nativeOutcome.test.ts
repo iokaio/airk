@@ -22,7 +22,7 @@ test('retained validation replies preserve machine-code errors without promoting
     const reply={status:'invalid',future_diagnostic:{retained:true}};
     for(const [cause,expected] of [
         [new Error('catalog_response_oversize'),'catalog_response_oversize'],
-        [new Error('crossed_split_recovery_receipt'),'crossed_split_recovery_receipt'],
+        [new Error('crossed_policy_resume_receipt'),'crossed_policy_resume_receipt'],
         [new Error('Private path: C:/user/source'),'native_response_validation_failed'],
         [new ServiceError('crossed_catalog_outcome_unknown'),'crossed_catalog_outcome_unknown'],
     ] as const){

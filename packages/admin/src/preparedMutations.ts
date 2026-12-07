@@ -13,7 +13,7 @@ function freezeJSON(value: unknown): unknown {
   return value;
 }
 const PREPARED_OPERATIONS = new Set<Operation>([
-  'jobs.retry', 'catalog.policy_resume', 'catalog.split_recover',
+  'jobs.retry', 'catalog.policy_resume',
   'recovery.plan_create', 'service.stop', 'service.restart',
 ]);
 export const preparesMutation = (operation: Operation): boolean => PREPARED_OPERATIONS.has(operation);

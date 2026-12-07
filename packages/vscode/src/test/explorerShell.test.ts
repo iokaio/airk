@@ -299,9 +299,7 @@ function automaticContextFixture() {
     host.control.controller = { ...host.control.controller, observationIdentity: 'connected-runtime',
         catalogRead: async () => { throw new Error('no automatic library query'); },
         catalogPrepare: async () => { throw new Error('no automatic mutation'); }, catalogApply: async () => { throw new Error('no automatic mutation'); },
-        catalogReconcile: async () => [], catalogPending: () => [],
-        catalogSplitDraft: async () => { throw new Error('no automatic split'); }, catalogSplitApply: async () => { throw new Error('no automatic split'); },
-        catalogSplitSourceState: async () => { throw new Error('no automatic split'); } };
+        catalogReconcile: async () => [], catalogPending: () => [] };
     host.windowContextIdentity = () => String(windowGeneration);
     host.windowContextObservation = () => observation?.generation === windowGeneration ? observation.response : undefined;
     const observe = (generation: number) => {
@@ -329,7 +327,7 @@ test('Explorer automatically observes native capabilities once per connected run
     }finally{f.explorer.dispose();}
 });
 
-test('an open Explorer automatically retries known read-only capability refusals and enables splitting', async t => {
+test('an open Explorer automatically retries known read-only capability refusals and records the observed capabilities', async t => {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
     try {
         for (const code of ['console_queue_full', 'catalog_control_connection_unavailable']) {
@@ -337,11 +335,11 @@ test('an open Explorer automatically retries known read-only capability refusals
             f.host.prepareWindowContext = async () => { reads++; if (reads === 1) { throw new ServiceError(code); } f.observe(f.generation()); };
             try {
                 f.explorer.open('#indexing/window'); await contextMicrotasks();
-                assert.equal(reads, 1); assert.equal(f.explorer.snapshot().indexing?.canReviewSplit, false);
+                assert.equal(reads, 1); assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined, false);
                 f.instance.observedControl(); f.instance.observedControl(); await contextMicrotasks();
                 assert.equal(reads, 1, 'routine events cannot bypass backoff or duplicate a read');
                 t.mock.timers.tick(250); await contextMicrotasks();
-                assert.equal(reads, 2, code); assert.equal(f.explorer.snapshot().indexing?.canReviewSplit, true, code);
+                assert.equal(reads, 2, code); assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined, true, code);
                 f.instance.selectionEpoch++;f.instance.observedControl();await contextMicrotasks();
                 assert.equal(reads,2,'an evidence selection change cannot replace the stable native window owner');
                 f.instance.observedControl(); t.mock.timers.tick(4000); await contextMicrotasks();
@@ -368,10 +366,10 @@ test('window-generation replacement fences a late capability retry even when the
         assert.equal(reads, 2);
         f.nextWindow(); await contextMicrotasks();
         assert.equal(reads, 2, 'replacement waits for the existing read to settle');
-        assert.equal(f.explorer.snapshot().indexing?.canReviewSplit, false);
+        assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined, false);
         release(); await contextMicrotasks();
         assert.equal(reads, 3, 'the replacement window gets a fresh automatic read');
-        assert.equal(f.explorer.snapshot().indexing?.canReviewSplit, true);
+        assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined, true);
         assert.equal(f.explorer.snapshot().indexing?.capabilities?.policy_contract, 3);
         t.mock.timers.tick(4000); await contextMicrotasks(); assert.equal(reads, 3); assert.deepEqual(f.runs, []);
     } finally { release(); f.explorer.dispose(); t.mock.timers.reset(); }
@@ -418,7 +416,7 @@ function completeAutomaticWindow(f:ReturnType<typeof automaticContextFixture>){
 test('already complete current native owner does not start an automatic capability read',async()=>{
     const f=automaticContextFixture();completeAutomaticWindow(f);let reads=0;
     f.observe(f.generation());f.host.prepareWindowContext=async()=>{reads++;throw new Error('complete owner must not refetch');};
-    try{f.instance.observedControl();await contextMicrotasks();assert.equal(reads,0);assert.equal(f.explorer.snapshot().indexing?.canReviewSplit,true);}
+    try{f.instance.observedControl();await contextMicrotasks();assert.equal(reads,0);assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined,true);}
     finally{f.explorer.dispose();}
 });
 
@@ -437,8 +435,8 @@ test('retired window and control observations cannot satisfy a replacement nativ
             try{
                 f.explorer.open();await contextMicrotasks();t.mock.timers.tick(250);await contextMicrotasks();assert.equal(reads,2);
                 if(replacement==='window')f.nextWindow();else{f.host.control.controller.observationIdentity='replacement';f.instance.observedControl();}
-                assert.equal(f.explorer.snapshot().indexing?.canReviewSplit,false);release();await contextMicrotasks();
-                assert.equal(reads,3,replacement);assert.equal(payload.owner,owner());assert.equal(f.explorer.snapshot().indexing?.canReviewSplit,true);
+                assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined,false);release();await contextMicrotasks();
+                assert.equal(reads,3,replacement);assert.equal(payload.owner,owner());assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined,true);
                 t.mock.timers.tick(4000);await contextMicrotasks();assert.equal(reads,3);assert.deepEqual(f.runs,[]);
             }finally{release();f.explorer.dispose();}
         }

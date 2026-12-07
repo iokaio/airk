@@ -19,8 +19,6 @@ export interface LibraryRequest {
     readonly after?: Record<string, unknown>;
     /** The first page's catalog revision, kept for continuations. */
     readonly revision?: number;
-    /** A split operation ID (32 hex). */
-    readonly operation?: string;
 }
 export interface LibraryError { readonly code: string; readonly message: string; readonly retryable: boolean }
 /** One read: the exact native method sent and either the complete response or the error. */
@@ -38,7 +36,7 @@ export class LibraryRequestInvalid extends Error {
     constructor(detail: string) { super(`Index library request is invalid: ${detail}`); }
 }
 
-const INDEX = /^idx_[0-9a-f]{32}$/, SET = /^prj_[0-9a-f]{32}$/, OPERATION = /^[0-9a-f]{32}$/;
+const INDEX = /^idx_[0-9a-f]{32}$/, SET = /^prj_[0-9a-f]{32}$/;
 
 /** The exact native method for one library read; refuses what the native validator would refuse. */
 export function libraryMethod(request: LibraryRequest): { method: Record<string, unknown>; expected: string } {
@@ -72,9 +70,6 @@ export function libraryMethod(request: LibraryRequest): { method: Record<string,
         case 'policy':
             if (!id || !INDEX.test(id)) { throw new LibraryRequestInvalid('policy status needs an index'); }
             return { expected: 'catalog_policy_status', method: { catalog_policy_status: { index_id: id } } };
-        case 'split':
-            if (!request.operation || !OPERATION.test(request.operation)) { throw new LibraryRequestInvalid('split status needs an operation ID'); }
-            return { expected: 'catalog_split_status', method: { catalog_split_status: { operation_id: request.operation } } };
     }
 }
 

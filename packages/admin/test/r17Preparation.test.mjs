@@ -15,8 +15,8 @@ const refused = (status = 400, errorClass = 'refused') => ({ kind: 'failed', sta
 function storage() { const values = new Map(); return { values, getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) }; }
 function host(script, extra = {}) { const calls = []; const owner = createPreparedMutations({ serviceInstance: 'a'.repeat(32), current: () => true, send: async (...args) => { calls.push(args); const next = script.shift(); return typeof next === 'function' ? next(...args) : next; }, ...extra }); return { owner, calls }; }
 
-test('R17 exact six Admin effectful generated operations use prepare-first admission', () => {
-  for (const id of ['jobs.retry', 'catalog.policy_resume', 'catalog.split_recover', 'recovery.plan_create', 'service.stop', 'service.restart']) assert.equal(preparesMutation(id), true);
+test('R17 exact five Admin effectful generated operations use prepare-first admission', () => {
+  for (const id of ['jobs.retry', 'catalog.policy_resume', 'recovery.plan_create', 'service.stop', 'service.restart']) assert.equal(preparesMutation(id), true);
   for (const id of ['requests.prepare', 'catalog.project_create', 'jobs.cancel', 'usage.document']) assert.equal(preparesMutation(id), false);
 });
 test('R17 full acknowledgment is retained synchronously before exact original submission; full final precedes ACK', async () => {

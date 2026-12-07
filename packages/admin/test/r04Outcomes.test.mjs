@@ -28,7 +28,7 @@ globalThis.window = { sessionStorage: { getItem: key => preparationStorage.get(k
 
 const bundled = await build({
   stdin: { contents: `export * from './api'; export * from './envelope'; export { Outcome } from './render';
-    export { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, SplitStatus, ReviewHint } from './indexLibrary';`,
+    export { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, ReviewHint } from './indexLibrary';`,
     resolveDir: sourceDir, sourcefile: 'r04-observation.ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', target: 'node24',
   jsx: 'automatic', jsxImportSource: 'preact',
@@ -56,7 +56,7 @@ const bundled = await build({
       export function dropSession(){globalThis.__airkR04Session=null;}
     ` }));
     plugin.onLoad({ filter: /indexLibrary\.tsx$/ }, async args => ({
-      contents: `${await readFile(args.path, 'utf8')}\nexport { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, SplitStatus, ReviewHint };`,
+      contents: `${await readFile(args.path, 'utf8')}\nexport { ApplyCatalog, ApplySetup, MakeReadable, PolicyPanel, ReviewHint };`,
       loader: 'tsx', resolveDir: dirname(args.path),
     }));
   } }],
@@ -306,23 +306,18 @@ for (const row of recoveryCases.applicability.filter(row => row.receipt !== null
   test(`actual ${row.operation} unknown offers only ${row.receipt} using its recovery handle`, async () => {
     const f = host();
     try {
-      const component = row.operation === 'catalog.policy_resume' ? actual.PolicyPanel : actual.SplitStatus;
+      const component = actual.PolicyPanel;
       const props = { indexId };
       let tree = f.render(component, props);
       const fields = nodes(tree).filter(node => node?.type?.name === 'Field');
       fields.find(field => /operation id/.test(field.props.label)).props.onInput(operationId);
-      if (row.operation === 'catalog.split_recover') {
-        fields.find(field => field.props.label === 'Request digest').props.onInput('03'.repeat(32));
-        fields.find(field => field.props.label === 'Expected receipt digest').props.onInput('04'.repeat(32));
-      }
       tree = f.render(component, props);
       f.queue(row.operation, failed('catalog_apply_outcome_unknown', { handle: true }));
-      if (row.operation === 'catalog.policy_resume') click(tree, 'Resume policy change');
-      else nodes(tree).find(node => node?.type?.name === 'Confirm').props.onConfirm();
+      click(tree, 'Resume policy change');
       await f.idle();
       tree = f.render(component, props);
       f.queue(row.receipt, succeeded(row.receipt, { independent: 'receipt' }));
-      click(tree, row.operation === 'catalog.policy_resume' ? 'Read resume receipt' : 'Read recovery receipt');
+      click(tree, 'Read resume receipt');
       await f.idle();
       assert.deepEqual(f.calls.map(call => call.operation), [row.operation, row.receipt]);
       assert.equal(f.calls[1].body.review, token);
@@ -385,8 +380,8 @@ test('actual accepted/completed controls preserve success progression and ordina
   }
 });
 
-test('actual expired policy/split receipt guidance never replays the generating mutation', async () => {
-  for (const component of [actual.PolicyPanel, actual.SplitStatus]) {
+test('actual expired policy receipt guidance never replays the generating mutation', async () => {
+  for (const component of [actual.PolicyPanel]) {
     const f = host();
     try {
       // useCall occupies state/ref pairs: status, generated mutation, receipt.
@@ -398,7 +393,7 @@ test('actual expired policy/split receipt guidance never replays the generating 
         for (const control of nodes(rendered).filter(node => node?.type === 'button')) control.props.onClick();
       }
       await f.idle();
-      assert.ok(f.calls.every(call => call.operation !== 'catalog.policy_resume' && call.operation !== 'catalog.split_recover'), 'expired receipt is not permission to regenerate');
+      assert.ok(f.calls.every(call => call.operation !== 'catalog.policy_resume'), 'expired receipt is not permission to regenerate');
       assert.doesNotMatch(hints.map(hint => text(hint.type(hint.props))).join(' '), /run the review again/i);
       const receiptOutcomes = nodes(tree).filter(node => node?.type?.name === 'Outcome'
         && node.props.state?.phase === 'done' && node.props.state.result?.envelope?.error?.code === 'admin_review_unknown');
@@ -478,80 +473,6 @@ test('custody policy recovery keeps submitted intent after form edits and cannot
     } }, review: token }, 'capacity refusal does not discard the previous held receipt');
     assert.deepEqual(f.calls.map(call => call.operation), ['catalog.policy_resume',
       'catalog.policy_resume_receipt', 'catalog.policy_resume_receipt', 'catalog.policy_resume_receipt', 'catalog.policy_resume_receipt', 'catalog.policy_resume', 'catalog.policy_resume_receipt']);
-  } finally { f.close(); }
-});
-
-test('custody split recovery keeps submitted intent after form edits and cannot mint a new key while unresolved', async () => {
-  const f = host();
-  try {
-    const known = receiptCase('split_already_complete');
-    const missing = receiptCase('split_receipt_missing');
-    const unknown = receiptCase('split_still_unknown');
-    assert.equal(known.expect.resolved, true);
-    assert.equal(missing.expect.resolved, false);
-    assert.equal(unknown.expect.resolved, false);
-    const submitted = known.request.catalog_split_recover.request;
-    const original = submitted.operation_id;
-    const replacement = '09'.repeat(16);
-    let tree = f.render(actual.SplitStatus);
-    const setField = (tree, label, value) => {
-      const field = nodes(tree).find(node => node?.type?.name === 'Field' && node.props.label === label);
-      assert.ok(field, label);
-      field.props.onInput(value);
-    };
-    setField(tree, 'Split operation id', original);
-    setField(tree, 'Request digest', submitted.request_digest);
-    setField(tree, 'Expected receipt digest', submitted.expected_receipt_digest);
-    tree = f.render(actual.SplitStatus);
-    f.queue('catalog.split_recover', failed('catalog_apply_outcome_unknown', { handle: true }));
-    const confirm = nodes(tree).find(node => node?.type?.name === 'Confirm');
-    assert.notEqual(confirm.props.disabled, true);
-    confirm.props.onConfirm();
-    confirm.props.onConfirm(); // The same captured callback before rerender.
-    await f.idle();
-    assert.equal(f.calls.filter(call => call.operation === 'catalog.split_recover').length, 1, 'reserve submitted intent synchronously before awaiting');
-    assert.deepEqual(f.calls[0].body, known.request);
-    tree = f.render(actual.SplitStatus);
-    setField(tree, 'Split operation id', replacement);
-    setField(tree, 'Request digest', '05'.repeat(32));
-    setField(tree, 'Expected receipt digest', '06'.repeat(32));
-    nodes(tree).find(node => node?.type === 'select').props.onChange({ currentTarget: { value: 'cancel' } });
-    tree = f.render(actual.SplitStatus);
-    assert.equal(nodes(tree).find(node => node?.type?.name === 'Confirm').props.disabled, true, 'edited operation/action cannot generate another key');
-    for (const result of [missing.expect.native, unknown.expect.native,
-      { ...known.expect.native, expired: true },
-      { ...known.expect.native, operation_id: replacement },
-      { ...known.expect.native, receipt: { ...known.expect.native.receipt,
-        request: { ...known.expect.native.receipt.request, expected_receipt_digest: '07'.repeat(32) } } },
-    ]) {
-      f.queue('catalog.split_recovery_receipt', succeeded('catalog.split_recovery_receipt', result));
-      click(tree, 'Read recovery receipt');
-      await f.idle();
-      assert.deepEqual(f.calls.at(-1).body, { method: { catalog_split_recovery_receipt: { operation_id: original } }, review: token });
-      tree = f.render(actual.SplitStatus);
-      assert.equal(nodes(tree).find(node => node?.type?.name === 'Confirm').props.disabled, true, 'null/expired/mismatched receipt is not resolution');
-    }
-    f.queue(known.operation, succeeded(known.operation, known.expect.native));
-    click(tree, 'Read recovery receipt');
-    await f.idle();
-    tree = f.render(actual.SplitStatus);
-    const unlocked = nodes(tree).find(node => node?.type?.name === 'Confirm');
-    assert.notEqual(unlocked.props.disabled, true, 'matching immutable known acknowledgment unlocks a new explicit action');
-    assert.equal(f.calls.filter(call => call.operation === 'catalog.split_recover').length, 1, 'never auto-replay on known acknowledgment');
-    f.queue('catalog.split_recover', failed('admin_review_capacity', { status: 409 }));
-    unlocked.props.onConfirm();
-    await f.idle();
-    assert.deepEqual(f.calls.at(-1).body, { catalog_split_recover: { request: {
-      operation_id: replacement, request_digest: '05'.repeat(32), expected_receipt_digest: '06'.repeat(32), action: 'cancel',
-    } } });
-    tree = f.render(actual.SplitStatus);
-    f.queue(known.operation, succeeded(known.operation, known.expect.native));
-    click(tree, 'Read recovery receipt');
-    await f.idle();
-    assert.deepEqual(f.calls.at(-1).body, { method: { catalog_split_recovery_receipt: { operation_id: original } }, review: token }, 'capacity refusal retains original receipt custody');
-    assert.deepEqual(f.calls.map(call => call.operation), ['catalog.split_recover',
-      'catalog.split_recovery_receipt', 'catalog.split_recovery_receipt', 'catalog.split_recovery_receipt',
-      'catalog.split_recovery_receipt', 'catalog.split_recovery_receipt', 'catalog.split_recovery_receipt', 'catalog.split_recover', 'catalog.split_recovery_receipt']);
   } finally { f.close(); }
 });
 
@@ -718,44 +639,37 @@ function setRecoveryFields(tree, kind, operation) {
     assert.ok(field, label);
     field.props.onInput(value);
   };
-  set(kind === 'policy' ? 'Policy operation id' : 'Split operation id', operation);
-  if (kind === 'split') {
-    const submitted = receiptCase('split_already_complete').request.catalog_split_recover.request;
-    set('Request digest', submitted.request_digest);
-    set('Expected receipt digest', submitted.expected_receipt_digest);
-  }
+  set('Policy operation id', operation);
 }
-function generatingControl(tree, kind) {
-  return kind === 'policy' ? button(tree, 'Resume policy change')
-    : nodes(tree).find(node => node?.type?.name === 'Confirm');
+function generatingControl(tree) {
+  return button(tree, 'Resume policy change');
 }
-function invokeGenerating(tree, kind) {
-  const control = generatingControl(tree, kind);
+function invokeGenerating(tree) {
+  const control = generatingControl(tree);
   assert.ok(control);
-  if (kind === 'policy') control.props.onClick();
-  else control.props.onConfirm();
+  control.props.onClick();
 }
-for (const kind of ['policy', 'split']) test(`R17 actual ${kind} component recovers original preparation only; READY cannot unlock or resubmit`, async () => {
+for (const kind of ['policy']) test(`R17 actual ${kind} component recovers original preparation only; READY cannot unlock or resubmit`, async () => {
   const f = host(browserView(kind));
   try {
-    const operation = kind === 'policy' ? 'catalog.policy_resume' : 'catalog.split_recover';
-    const known = receiptCase(kind === 'policy' ? 'policy_known_accepted' : 'split_already_complete');
-    const method = kind === 'policy' ? known.request.catalog_policy_resume : known.request.catalog_split_recover.request;
-    const component = kind === 'policy' ? actual.PolicyPanel : actual.SplitStatus, props = { indexId };
+    const operation = 'catalog.policy_resume';
+    const known = receiptCase('policy_known_accepted');
+    const method = known.request.catalog_policy_resume;
+    const component = actual.PolicyPanel, props = { indexId };
     let tree = f.render(component, props); setRecoveryFields(tree, kind, method.operation_id); tree = f.render(component, props);
     const preparation = { preparation: token, receipt_operation: known.operation };
     f.queue(operation, succeeded(operation, preparation));
     f.queue(operation, failed('service_request_outcome_unknown', { handle: true }));
-    invokeGenerating(tree, kind); await f.idle(); tree = f.render(component, props);
-    assert.equal(generatingControl(tree, kind).props.disabled, true);
+    invokeGenerating(tree); await f.idle(); tree = f.render(component, props);
+    assert.equal(generatingControl(tree).props.disabled, true);
     setRecoveryFields(tree, kind, '09'.repeat(16)); tree = f.render(component, props);
-    const label = kind === 'policy' ? 'Read resume receipt' : 'Read recovery receipt';
+    const label = 'Read resume receipt';
     f.queue(operation, succeeded(operation, preparation)); click(tree, label); await f.idle();
-    tree = f.render(component, props); assert.equal(generatingControl(tree, kind).props.disabled, true, 'READY is not a completed mutation');
+    tree = f.render(component, props); assert.equal(generatingControl(tree).props.disabled, true, 'READY is not a completed mutation');
     f.queue(operation, succeeded(operation, known.expect.native));
     f.queue(operation, succeeded(operation, { acknowledged: token }));
     click(tree, label); await f.idle(); tree = f.render(component, props);
-    assert.notEqual(generatingControl(tree, kind).props.disabled, true, 'native-known original outcome resolves custody');
+    assert.notEqual(generatingControl(tree).props.disabled, true, 'native-known original outcome resolves custody');
     assert.deepEqual(f.calls, [
       { operation, body: known.request }, { operation, body: { prepared: token } },
       { operation, body: { recover: token } }, { operation, body: { recover: token } }, { operation, body: { acknowledged: token } },
@@ -785,17 +699,17 @@ async function waitForCalls(f, count) {
   assert.equal(f.calls.length, count, 'observed native admission under deadline');
 }
 
-for (const kind of ['policy', 'split']) {
+for (const kind of ['policy']) {
   for (const phase of ['unknown', 'pending']) {
     test(`remount ${kind} ${phase} retains original intent and receipt in the same session`, async () => {
       const session = browserView('shared-remount-session');
       let f = host(session);
       let release;
       try {
-        const known = receiptCase(kind === 'policy' ? 'policy_known_accepted' : 'split_already_complete');
-        const method = kind === 'policy' ? known.request.catalog_policy_resume : known.request.catalog_split_recover.request;
-        const operation = kind === 'policy' ? 'catalog.policy_resume' : 'catalog.split_recover';
-        const component = kind === 'policy' ? actual.PolicyPanel : actual.SplitStatus;
+        const known = receiptCase('policy_known_accepted');
+        const method = known.request.catalog_policy_resume;
+        const operation = 'catalog.policy_resume';
+        const component = actual.PolicyPanel;
         const props = { indexId };
         const replacement = '09'.repeat(16);
         let tree = f.render(component, props);
@@ -803,7 +717,7 @@ for (const kind of ['policy', 'split']) {
         tree = f.render(component, props);
         const wait = phase === 'pending' ? new Promise(resolve => { release = resolve; }) : undefined;
         f.queue(operation, { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
-        invokeGenerating(tree, kind);
+        invokeGenerating(tree);
         assert.equal(f.calls.length, 1);
         assert.deepEqual(f.calls[0].body, known.request);
         if (phase === 'unknown') await f.idle();
@@ -813,31 +727,29 @@ for (const kind of ['policy', 'split']) {
         tree = f.render(component, props);
         setRecoveryFields(tree, kind, replacement);
         tree = f.render(component, props);
-        assert.equal(generatingControl(tree, kind).props.disabled, true, 'remount cannot discard pending/unknown admission');
-        invokeGenerating(tree, kind); // Exercise the guard even without the disabled UI.
+        assert.equal(generatingControl(tree).props.disabled, true, 'remount cannot discard pending/unknown admission');
+        invokeGenerating(tree); // Exercise the guard even without the disabled UI.
         assert.equal(f.calls.length, 0, 'edited successor intent cannot mint a new request');
         if (release) {
           release();
           await originalHost.idle();
           tree = f.render(component, props);
         }
-        const label = kind === 'policy' ? 'Read resume receipt' : 'Read recovery receipt';
+        const label = 'Read resume receipt';
         f.queue(known.operation, succeeded(known.operation, known.expect.native));
         click(tree, label);
         await f.idle();
-        const receiptMethod = kind === 'policy'
-          ? { catalog_policy_resume_receipt: { index_id: indexId, operation_id: method.operation_id } }
-          : { catalog_split_recovery_receipt: { operation_id: method.operation_id } };
+        const receiptMethod = { catalog_policy_resume_receipt: { index_id: indexId, operation_id: method.operation_id } };
         assert.deepEqual(f.calls, [{ operation: known.operation, body: { method: receiptMethod, review: token } }],
           'the successor reads original A with its original handle, never edited B');
         tree = f.render(component, props);
-        assert.notEqual(generatingControl(tree, kind).props.disabled, true, 'matching immutable receipt resolves original custody');
+        assert.notEqual(generatingControl(tree).props.disabled, true, 'matching immutable receipt resolves original custody');
         f.close();
         f = host(browserView('separate-session'));
         tree = f.render(component, props);
         setRecoveryFields(tree, kind, replacement);
         tree = f.render(component, props);
-        assert.notEqual(generatingControl(tree, kind).props.disabled, true, 'another session has independent admission');
+        assert.notEqual(generatingControl(tree).props.disabled, true, 'another session has independent admission');
         assert.equal(button(tree, label).props.disabled, true, 'another session cannot read A through the old handle');
         assert.equal(f.calls.length, 0);
       } finally { release?.(); f.close(); }
@@ -913,13 +825,13 @@ for (const stage of ['create', 'member']) {
   }
 }
 
-for (const kind of ['policy', 'split', 'readable']) {
+for (const kind of ['policy', 'readable']) {
   test(`remount subscription ${kind} publishes a pending predecessor reply to the mounted successor`, async () => {
     const session = browserView('subscription-remount-session');
     let f = host(session);
     let release;
     try {
-      const component = kind === 'policy' ? actual.PolicyPanel : kind === 'split' ? actual.SplitStatus : actual.MakeReadable;
+      const component = kind === 'policy' ? actual.PolicyPanel : actual.MakeReadable;
       const props = kind === 'readable' ? { index: { id: indexId, name: 'Docs' }, memberCount: 0,
         onChanged() { assert.fail('unknown predecessor cannot complete the workflow'); } } : { indexId };
       const wait = new Promise(resolve => { release = resolve; });
@@ -931,9 +843,9 @@ for (const kind of ['policy', 'split', 'readable']) {
       } else {
         setRecoveryFields(tree, kind, operationId);
         tree = f.render(component, props);
-        f.queue(kind === 'policy' ? 'catalog.policy_resume' : 'catalog.split_recover',
+        f.queue('catalog.policy_resume',
           { ...failed('catalog_apply_outcome_unknown', { handle: true }), wait });
-        invokeGenerating(tree, kind);
+        invokeGenerating(tree);
         assert.equal(f.calls.length, 1);
       }
       const originalHost = f;
@@ -946,13 +858,12 @@ for (const kind of ['policy', 'split', 'readable']) {
       await f.idle();
       // No explicit render after release: actual subscriptions must notify B.
       tree = f.latestTree();
-      const label = kind === 'policy' ? 'Read resume receipt' : kind === 'split' ? 'Read recovery receipt' : 'Read index set receipt';
+      const label = kind === 'policy' ? 'Read resume receipt' : 'Read index set receipt';
       assert.notEqual(button(tree, label).props.disabled, true, 'the successor publishes the original recovery handle');
-      const receiptOperation = kind === 'policy' ? 'catalog.policy_resume_receipt'
-        : kind === 'split' ? 'catalog.split_recovery_receipt' : 'catalog.receipt';
+      const receiptOperation = kind === 'policy' ? 'catalog.policy_resume_receipt' : 'catalog.receipt';
       f.queue(receiptOperation, succeeded(receiptOperation, kind === 'readable'
         ? { status: 'catalog_receipt', receipt: null }
-        : receiptCase(kind === 'policy' ? 'policy_receipt_missing' : 'split_receipt_missing').expect.native));
+        : receiptCase('policy_receipt_missing').expect.native));
       click(tree, label);
       await f.idle();
       assert.equal(f.calls.length, 1, 'notification never starts a new generating mutation');
@@ -962,36 +873,36 @@ for (const kind of ['policy', 'split', 'readable']) {
   });
 }
 
-for (const kind of ['policy', 'split']) {
+for (const kind of ['policy']) {
   test(`remount settled ${kind} custody is reclaimed after its final subscriber closes`, async () => {
     const session = browserView('settled-remount-session');
     let f = host(session);
     try {
-      const known = receiptCase(kind === 'policy' ? 'policy_known_accepted' : 'split_already_complete');
-      const method = kind === 'policy' ? known.request.catalog_policy_resume : known.request.catalog_split_recover.request;
-      const component = kind === 'policy' ? actual.PolicyPanel : actual.SplitStatus;
+      const known = receiptCase('policy_known_accepted');
+      const method = known.request.catalog_policy_resume;
+      const component = actual.PolicyPanel;
       const props = { indexId };
       let tree = f.render(component, props);
       setRecoveryFields(tree, kind, method.operation_id);
       tree = f.render(component, props);
-      f.queue(kind === 'policy' ? 'catalog.policy_resume' : 'catalog.split_recover', failed('catalog_apply_outcome_unknown', { handle: true }));
-      invokeGenerating(tree, kind);
+      f.queue('catalog.policy_resume', failed('catalog_apply_outcome_unknown', { handle: true }));
+      invokeGenerating(tree);
       await f.idle();
       tree = f.render(component, props);
-      const label = kind === 'policy' ? 'Read resume receipt' : 'Read recovery receipt';
+      const label = 'Read resume receipt';
       f.queue(known.operation, succeeded(known.operation, known.expect.native));
       click(tree, label);
       await f.idle();
       tree = f.render(component, props);
-      assert.notEqual(generatingControl(tree, kind).props.disabled, true, 'matching immutable receipt settles the held request');
+      assert.notEqual(generatingControl(tree).props.disabled, true, 'matching immutable receipt settles the held request');
       f.close();
       f = host(session);
       tree = f.render(component, props);
       setRecoveryFields(tree, kind, '09'.repeat(16));
       tree = f.render(component, props);
-      assert.notEqual(generatingControl(tree, kind).props.disabled, true);
+      assert.notEqual(generatingControl(tree).props.disabled, true);
       assert.equal(button(tree, label).props.disabled, true, 'settled handle is reclaimed after last subscriber cleanup');
-      assert.doesNotMatch(text(tree), /Receipt for (policy|split) operation/);
+      assert.doesNotMatch(text(tree), /Receipt for policy operation/);
       assert.equal(f.calls.length, 0, 'cleanup/remount never replays the settled mutation');
     } finally { f.close(); }
   });

@@ -4,21 +4,16 @@
 import {isDeepStrictEqual} from 'node:util';
 import type {SavedIntent,ConsoleIntent} from './serviceIntents';
 import {catalogFenceObservation,indexSetupObservation,sourceChangeObservation,validatePolicyStatus} from './indexingCatalog';
-import {SPLIT_STAGES,SPLIT_JOURNAL_BYTES,validateSplitSnapshot,validateSplitContinuity,validateSplitRecoveryReceipt} from './indexingSplit';
 import {intentObservationValidators,ServiceError,record} from './serviceClient';
 
 export interface AcceptedIntentEvidence {slot:string;value:unknown}
 const fenceSlots=['fence_pending','fence_applied','catalog_metadata_applied'] as const;
 const setupSlots=['setup_reserved','setup_prepared','setup_ready'] as const;
 const sourceSlots=['source_begin','source_completed'] as const;
-const splitSlots=[...SPLIT_STAGES.map(stage=>'split_'+stage),'split_canceled_pending','split_canceled_complete',
-    'split_finalization_prepared','split_finalization_publishing','split_finalization_acknowledging','split_finalization_complete'] as const;
-export const MAX_ACCEPTED_INTENT_SLOTS=16;
 export const MAX_UNRESERVED_ACCEPTED_INTENT_SLOTS=3;
-export const MIN_RESERVED_ACCEPTED_INTENT_BYTES=SPLIT_JOURNAL_BYTES;
 /** Existing sticky fields only; latest lookups and dispatch state stay mutable. */
 export const ACCEPTED_INTENT_FIELDS=['nativeFenceObservation','nativeSetupObservation','nativeSourceObservation',
-    'nativeSplitSnapshot','nativeSplitReceipt','nativePolicyObservation','nativeCatalogObservation'] as const;
+    'nativePolicyObservation','nativeCatalogObservation'] as const;
 // The canonical facade neither constructs a transport nor dispatches requests.
 const canonical=intentObservationValidators;
 const clone=<T>(value:T):T=>structuredClone(value);
@@ -30,16 +25,7 @@ export function acceptedIntentSlots(intent:ConsoleIntent):readonly string[]{
     if('catalog_index_setup_apply'in intent)return setupSlots;
     if('catalog_source_change_resolve'in intent)return sourceSlots;
     if('catalog_policy_resume'in intent)return ['policy_resume'];
-    if('catalog_split_apply'in intent)return splitSlots;
-    if('catalog_split_recover'in intent)return [...splitSlots,'split_recovery_receipt'];
     return [];
-}
-function snapshotSlot(input:unknown):string{
-    const value=record(input),receipt=record(value.receipt);
-    if(value.finalization!=null)return 'split_finalization_'+String(record(value.finalization).progress);
-    const state=record(receipt.state);
-    if(state.state==='canceled_before_fence')return state.cleanup_pending===true?'split_canceled_pending':'split_canceled_complete';
-    return 'split_'+String(receipt.stage);
 }
 function policyJob(saved:SavedIntent,input:unknown):string{
     if(!('catalog_policy_resume'in saved.intent))failure();
@@ -99,24 +85,6 @@ function select(saved:SavedIntent):AcceptedIntentEvidence[]{
         };
         if(saved.nativePolicyObservation)classify(saved.nativePolicyObservation);
         current(saved.nativeObservation,classify);
-    }else if('catalog_split_apply'in intent||'catalog_split_recover'in intent){
-        const classify=(input:unknown)=>{
-            const value=validateSplitSnapshot(input,'catalog_split_apply'in intent?intent.catalog_split_apply.draft:undefined);
-            if('catalog_split_recover'in intent){
-                const reviewed=intent.reviewed;
-                if(!isDeepStrictEqual(value.request,reviewed.request)||!isDeepStrictEqual(value.baseline,reviewed.baseline)||!isDeepStrictEqual(value.plan,reviewed.plan))failure();
-                validateSplitContinuity(reviewed,value);
-            }
-            result.push({slot:snapshotSlot(value),value});
-        };
-        if(saved.nativeSplitSnapshot)classify(saved.nativeSplitSnapshot);
-        current(saved.nativeObservation,value=>{if(value.snapshot!=null)classify(value.snapshot);});
-        if(saved.nativeSplitReceipt){
-            if(!('catalog_split_recover'in intent))failure();
-            const value=validateSplitRecoveryReceipt(saved.nativeSplitReceipt,intent);
-            if(record(value.outcome).outcome==='unknown')failure();
-            result.push({slot:'split_recovery_receipt',value});
-        }
     }
     return result;
 }
@@ -138,8 +106,7 @@ function asSaved(saved:SavedIntent,item:AcceptedIntentEvidence):SavedIntent{
     else if(item.slot.startsWith('setup_'))value.nativeSetupObservation=body;
     else if(item.slot.startsWith('source_')){delete value.nativeObservation;value.nativeSourceObservation=body;}
     else if(item.slot==='policy_resume'){delete value.nativeObservation;value.nativePolicyObservation=body;}
-    else if(item.slot==='split_recovery_receipt')value.nativeSplitReceipt=body;
-    else value.nativeSplitSnapshot=body;
+    else failure();
     const selected=select(value);
     if(!selected.some(candidate=>candidate.slot===item.slot&&isDeepStrictEqual(candidate.value,item.value)))failure();
     return value;
@@ -174,28 +141,6 @@ function compatible(saved:SavedIntent,left:AcceptedIntentEvidence,right:Accepted
         }
         return;
     }
-    if(left.slot==='split_recovery_receipt'||right.slot==='split_recovery_receipt'){
-        if(left.slot===right.slot){if(!isDeepStrictEqual(a,b))failure();return;}
-        if(!('catalog_split_recover'in intent))failure();
-        const acknowledgment=left.slot==='split_recovery_receipt'?a:b,snapshot=left.slot==='split_recovery_receipt'?b:a;
-        const outcome=record(acknowledgment.outcome),receipt=record(snapshot.receipt);
-        // An older retained snapshot may legitimately predate the accepted
-        // recovery. It cannot replace the acknowledgment or authorize replay.
-        if(outcome.resulting_receipt!=null&&Number(receipt.revision)<Number(record(outcome.resulting_receipt).revision)){
-            validateSplitContinuity(snapshot,{...intent.reviewed,receipt:outcome.resulting_receipt,receipt_digest:outcome.receipt_digest});return;
-        }
-        if(outcome.outcome==='finalization_accepted'&&Number(record(snapshot.finalization??{}).revision??0)<Number(outcome.finalization_revision)){
-            validateSplitContinuity(snapshot,intent.reviewed);return;
-        }
-        // Validation-only envelope; retain the original complete DTOs rather
-        // than exposing this combined observation as a native reply.
-        canonical.splitRecovery({status:'catalog_split_recovered',receipt:acknowledgment,snapshot},intent);return;
-    }
-    if(left.slot.startsWith('split_')&&right.slot.startsWith('split_')){
-        const ar=record(a.receipt),br=record(b.receipt),af=a.finalization==null?0:Number(record(a.finalization).revision),bf=b.finalization==null?0:Number(record(b.finalization).revision);
-        const [old,next]=Number(ar.revision)>Number(br.revision)||ar.revision===br.revision&&af>bf?[b,a]:[a,b];
-        validateSplitContinuity(old,next);return;
-    }
     failure();
 }
 export function acceptedIntentEvidenceDominates(saved:SavedIntent,stronger:AcceptedIntentEvidence,weaker:AcceptedIntentEvidence):boolean{
@@ -204,10 +149,8 @@ export function acceptedIntentEvidenceDominates(saved:SavedIntent,stronger:Accep
     if(stronger.slot.startsWith('fence_'))return stronger.slot==='fence_applied';
     if(stronger.slot.startsWith('setup_'))return setupSlots.indexOf(stronger.slot as typeof setupSlots[number])>setupSlots.indexOf(weaker.slot as typeof setupSlots[number]);
     if(stronger.slot.startsWith('source_'))return stronger.slot==='source_completed';
-    if(stronger.slot==='split_recovery_receipt'||weaker.slot==='split_recovery_receipt')return false;
     const a=record(stronger.value),b=record(weaker.value);
-    return Number(record(a.receipt).revision)>Number(record(b.receipt).revision)
-        ||record(a.receipt).revision===record(b.receipt).revision&&Number(record(a.finalization??{}).revision??0)>Number(record(b.finalization??{}).revision??0);
+    return Number(record(a.receipt).revision)>Number(record(b.receipt).revision);
 }
 export function withoutAcceptedIntentEvidence(saved:SavedIntent):SavedIntent{
     // A field name alone is not authority to discard a legacy diagnostic. Only
@@ -218,8 +161,7 @@ export function withoutAcceptedIntentEvidence(saved:SavedIntent):SavedIntent{
         'catalog_apply'in intent?['nativeFenceObservation','nativeCatalogObservation']:
         'catalog_index_setup_apply'in intent?['nativeSetupObservation']:
         'catalog_source_change_resolve'in intent?['nativeSourceObservation']:
-        'catalog_policy_resume'in intent?['nativePolicyObservation']:
-        'catalog_split_apply'in intent||'catalog_split_recover'in intent?['nativeSplitSnapshot','nativeSplitReceipt']:[];
+        'catalog_policy_resume'in intent?['nativePolicyObservation']:[];
     const result=clone(saved);for(const field of fields)delete result[field];return result;
 }
 function preferred(saved:SavedIntent,old:AcceptedIntentEvidence|undefined,item:AcceptedIntentEvidence):AcceptedIntentEvidence{
@@ -228,12 +170,6 @@ function preferred(saved:SavedIntent,old:AcceptedIntentEvidence|undefined,item:A
         return acceptedIntentEvidenceDominates(saved,item,old)?item:old;
     }
     const a=record(old.value),b=record(item.value);
-    if(item.slot.startsWith('split_')&&item.slot!=='split_recovery_receipt'){
-        const ar=Number(record(a.receipt).revision),br=Number(record(b.receipt).revision);
-        if(ar!==br)return br>ar?item:old;
-        const af=Number(record(a.finalization??{}).revision??0),bf=Number(record(b.finalization??{}).revision??0);
-        if(af!==bf)return bf>af?item:old;
-    }
     if(item.slot==='fence_pending'){
         const rank=(value:Record<string,unknown>)=>{
             const pending=record(catalogFenceObservation(value)?.value??{});
@@ -279,9 +215,5 @@ export function mergeAcceptedIntentEvidence(saved:SavedIntent,evidence:readonly 
     }
     if(policy&&!contains(policy))result.nativePolicyObservation=clone(record(policy.value));
     if(metadata&&!contains(metadata))result.nativeCatalogObservation=clone(record(metadata.value));
-    const snapshot=candidates.filter(item=>item.slot.startsWith('split_')&&item.slot!=='split_recovery_receipt')
-        .reduce<AcceptedIntentEvidence|undefined>((old,item)=>preferred(saved,old,item),undefined);
-    if(snapshot)result.nativeSplitSnapshot=clone(record(snapshot.value));
-    const recovery=anchors.find(item=>item.slot==='split_recovery_receipt');if(recovery)result.nativeSplitReceipt=clone(record(recovery.value));
     return result;
 }

@@ -32,7 +32,6 @@ import { browse, FolderPicker, joinPath } from './folderPicker';
 import { dataLocationOf, dataRootChoice, dataRootShown } from './dataRootDefault';
 import { ProgressPanel } from './progress';
 import { CatalogProjectSettings, SetupModelCatalog } from './CatalogProjectSettings';
-import { CatalogObservation, useCatalogCall, useObservedInput } from './CatalogObservation';
 import { PageVisible } from './pageVisibility';
 import { ConcurrencyNote, useQueryConcurrency } from './concurrencyNote';
 import { concurrencyNote, setSizeAfterAdd } from './scopeConcurrency';
@@ -54,7 +53,6 @@ const reviewIn = (state: CallState): string | null => (state.phase === 'done' ? 
 const unknownIn = (state: CallState): boolean => state.phase === 'done' && isUnknownOutcome(state.result);
 const failedCode = (state: CallState): string | null =>
   state.phase === 'done' && state.result.kind === 'failed' ? state.result.envelope.error.code : null;
-const short = (id: string): string => id.slice(0, 12);
 const text = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined');
 
 /** Finds the first string field named `key` anywhere in a value. */
@@ -118,21 +116,6 @@ function aliasFor(path: string, existing: ({ alias: string; path: string } | nul
   return alias;
 }
 
-/** A non-negative safe integer from decimal text. */
-function parseCount(value: string): number | null {
-  if (!/^\d+$/.test(value)) return null;
-  const n = Number(value);
-  return Number.isSafeInteger(n) ? n : null;
-}
-
-function parseJsonArray(value: string): unknown[] | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Catalog items (CatalogItem: adjacently tagged `{kind, value}`).
@@ -1755,7 +1738,7 @@ function MakeReadable(props: { index: Rec; memberCount: number | null; onChanged
 
 
 // ---------------------------------------------------------------------------
-// Index detail: rename, sources, retire, policy, split.
+// Index detail: rename, sources, retire, policy.
 
 function SourceChange(props: { index: Rec; revision: number; onApplied: () => void }): JSX.Element {
   const [mode, setMode] = useState<'add_root' | 'remove_root' | 'trim_path' | 'unblock_path'>('add_root');
@@ -1987,290 +1970,6 @@ function PolicyPanel(props: { indexId: string }): JSX.Element {
   );
 }
 
-function SplitPanel(props: { index: Rec; revision: number; onApplied: () => void }): JSX.Element {
-  const indexId = text(props.index.id);
-  const [state, runState] = useCall();
-  const [draft, runDraft] = useCall();
-  const [selectors, setSelectors] = useState('[]');
-  const [projects, setProjects] = useState('[]');
-  const [name, setName] = useState('');
-  const [dataRoot, setDataRoot] = useState('');
-  const [collection, setCollection] = useState('');
-  const [growth, setGrowth] = useState('0');
-  const [temporary, setTemporary] = useState('0');
-  const [rewrite, setRewrite] = useState('0');
-  const [cleanup, setCleanup] = useState('0');
-  const [semantic, setSemantic] = useState(false);
-  const [watch, setWatch] = useState(true);
-  const selectorList = parseJsonArray(selectors);
-  const projectList = parseJsonArray(projects);
-  const capacity = [growth, temporary, rewrite, cleanup].map(parseCount);
-  const ready =
-    selectorList !== null &&
-    selectorList.length > 0 &&
-    projectList !== null &&
-    name.trim() !== '' &&
-    dataRoot.trim() !== '' &&
-    /^[A-Za-z0-9._-]{1,128}$/.test(collection) &&
-    capacity.every((n) => n !== null);
-  const review = (): void => {
-    if (!ready || selectorList === null || projectList === null) return;
-    void runDraft(
-      OPS.catalogSplitDraft,
-      body.splitDraft({
-        expected_catalog_revision: props.revision,
-        index_id: indexId,
-        selectors: selectorList as ScopeAtom[],
-        destination_name: name.trim(),
-        destination_data_root: dataRoot.trim(),
-        destination_collection: collection,
-        projects: projectList,
-        capacity: {
-          destination_growth: capacity[0] ?? 0,
-          destination_temporary: capacity[1] ?? 0,
-          original_rewrite: capacity[2] ?? 0,
-          cleanup_allowance: capacity[3] ?? 0,
-        },
-        require_semantic_ready: semantic,
-        destination_watch_enabled: watch,
-      }),
-    );
-  };
-  const token = reviewIn(draft);
-  const draftValue = okResult(draft)?.draft;
-  return (
-    <>
-      <p>
-        A split moves selected source paths of <strong>{text(props.index.name)}</strong> into a new, independent
-        index. Read the source state first; it lists the source root ids the selectors use.
-      </p>
-      <div class="row">
-        <button
-          type="button"
-          class="secondary"
-          onClick={() => void runState(OPS.catalogSplitSourceState, body.splitSourceState(indexId, props.revision))}
-        >
-          Read split source state
-        </button>
-      </div>
-      <Outcome state={state} />
-      <label class="field wide">
-        Selectors: JSON array of {'{"source_root_id","kind":"exact"|"subtree","path"}'}
-        <textarea
-          rows={3}
-          spellcheck={false}
-          class={selectorList === null ? 'invalid' : ''}
-          value={selectors}
-          onInput={(event) => setSelectors(event.currentTarget.value)}
-        />
-      </label>
-      <label class="field wide">
-        Index set choices: JSON array of{' '}
-        {'{"project_id","retain_original","membership":{"destination":"omit"|"preserve_reviewed_scope"|"selected","scope"?}}'}
-        <textarea
-          rows={3}
-          spellcheck={false}
-          class={projectList === null ? 'invalid' : ''}
-          value={projects}
-          onInput={(event) => setProjects(event.currentTarget.value)}
-        />
-      </label>
-      <div class="row">
-        <Field label="New index name" value={name} onInput={setName} />
-        <Field label="New collection" value={collection} onInput={setCollection} />
-        <Field label="New data root" wide value={dataRoot} onInput={setDataRoot} />
-      </div>
-      <p class="muted">Capacity ceilings in bytes (peak growth the split may use):</p>
-      <div class="row">
-        <Field label="Destination growth" value={growth} invalid={parseCount(growth) === null} onInput={setGrowth} />
-        <Field
-          label="Destination temporary"
-          value={temporary}
-          invalid={parseCount(temporary) === null}
-          onInput={setTemporary}
-        />
-        <Field label="Original rewrite" value={rewrite} invalid={parseCount(rewrite) === null} onInput={setRewrite} />
-        <Field label="Cleanup allowance" value={cleanup} invalid={parseCount(cleanup) === null} onInput={setCleanup} />
-      </div>
-      <div class="row">
-        <label class="check">
-          <input type="checkbox" checked={semantic} onChange={(event) => setSemantic(event.currentTarget.checked)} />
-          Require semantic readiness
-        </label>
-        <label class="check">
-          <input type="checkbox" checked={watch} onChange={(event) => setWatch(event.currentTarget.checked)} />
-          Watch the new index's sources
-        </label>
-      </div>
-      <button type="button" class="secondary" disabled={!ready} onClick={review}>
-        Review split
-      </button>
-      <Outcome state={draft} />
-      {draftValue !== undefined && token !== null ? (
-        <SplitApply
-          key={token}
-          token={token}
-          draft={draftValue}
-          originalName={text(props.index.name)}
-          onReviewAgain={review}
-          onApplied={props.onApplied}
-        />
-      ) : null}
-      <SplitStatus />
-    </>
-  );
-}
-
-function SplitApply(props: {
-  token: string;
-  draft: unknown;
-  originalName: string;
-  onReviewAgain: () => void;
-  onApplied: () => void;
-}): JSX.Element {
-  const [apply, runApply] = useCall();
-  const [receipt, runReceipt, receiptInput] = useCatalogCall();
-  const go = async (): Promise<void> => {
-    const result = await runApply(
-      OPS.catalogSplitApply,
-      reviewedCall(body.splitApply(props.draft), props.token, props.originalName),
-    );
-    if (result.kind === 'ok') props.onApplied();
-  };
-  return (
-    <div class="apply">
-      <Confirm phrase={props.originalName} action="Split index" danger onConfirm={() => void go()} />
-      <Outcome state={apply} />
-      <ReviewHint state={apply} confirm={props.originalName} onReviewAgain={props.onReviewAgain} />
-      <div class="row">
-        <button
-          type="button"
-          class="secondary"
-          disabled={apply.phase !== 'done'}
-          onClick={() => void runReceipt(OPS.catalogSplitReceipt, reviewedCall(body.splitReceipt(), props.token))}
-        >
-          Read split receipt
-        </button>
-      </div>
-      <Outcome state={receipt} receiptOnly />
-      <ReceiptHint state={receipt} />
-      <CatalogObservation state={receipt} input={receiptInput} label="Original split receipt" />
-    </div>
-  );
-}
-
-function SplitStatus(): JSX.Element {
-  const [status, callStatus] = useCall();
-  const [recover, runRecover] = useCall();
-  const [recoveryReceipt, runRecoveryReceipt] = useCall();
-  const [runStatus, statusInput] = useObservedInput(callStatus);
-  const [operationId, setOperationId] = useState('');
-  const [requestDigest, setRequestDigest] = useState('');
-  const [receiptDigest, setReceiptDigest] = useState('');
-  const [finalization, setFinalization] = useState('');
-  const [action, setAction] = useState<'resume' | 'cancel'>('resume');
-  const valid = isIncarnation(operationId);
-  const finalizationValue = finalization === '' ? null : parseCount(finalization);
-  const recoverReady =
-    valid &&
-    isDigest(requestDigest) &&
-    isDigest(receiptDigest) &&
-    (finalization === '' || (finalizationValue !== null && finalizationValue > 0));
-  const generated = useGeneratedReceipt(OPS.catalogSplitRecover, OPS.catalogSplitRecoveryReceipt, '', runRecover, runRecoveryReceipt);
-  const original = rec(rec(rec(generated.held?.method)?.catalog_split_recover)?.request);
-  const retainedReceipt = generated.receiptState.phase === 'idle' ? recoveryReceipt : generated.receiptState;
-  const shownReceipt: CallState = generated.visibleReceipt || retainedReceipt.phase === 'pending' ? retainedReceipt : { phase: 'idle' };
-  const shownRecover = generated.result.phase === 'idle' ? recover : generated.result;
-  const recoverNow = (): void => {
-    if (!recoverReady) return;
-    void generated.generate(
-      body.splitRecover({
-        operation_id: operationId,
-        request_digest: requestDigest,
-        expected_receipt_digest: receiptDigest,
-        ...(finalizationValue !== null ? { expected_finalization_revision: finalizationValue } : {}),
-        action,
-      }),
-      body.splitRecoveryReceipt(operationId),
-    );
-  };
-  return (
-    <>
-      <h4>Split status and recovery</h4>
-      <div class="row">
-        <Field
-          label="Split operation id"
-          value={operationId}
-          invalid={operationId !== '' && !valid}
-          onInput={setOperationId}
-        />
-        <button
-          type="button"
-          class="secondary"
-          disabled={!valid}
-          onClick={() => void runStatus(OPS.catalogSplitStatus, body.splitStatus(operationId))}
-        >
-          Split status
-        </button>
-      </div>
-      <Outcome state={status} />
-      <CatalogObservation state={status} input={statusInput} label="Current split status" />
-      <div class="row">
-        <Field
-          label="Request digest"
-          wide
-          value={requestDigest}
-          invalid={requestDigest !== '' && !isDigest(requestDigest)}
-          onInput={setRequestDigest}
-        />
-        <Field
-          label="Expected receipt digest"
-          wide
-          value={receiptDigest}
-          invalid={receiptDigest !== '' && !isDigest(receiptDigest)}
-          onInput={setReceiptDigest}
-        />
-      </div>
-      <div class="row">
-        <Field
-          label="Expected finalization revision (optional)"
-          value={finalization}
-          invalid={finalization !== '' && (finalizationValue === null || finalizationValue === 0)}
-          onInput={setFinalization}
-        />
-        <label class="field narrow">
-          Action
-          <select value={action} onChange={(event) => setAction(event.currentTarget.value === 'cancel' ? 'cancel' : 'resume')}>
-            <option value="resume">resume</option>
-            <option value="cancel">cancel</option>
-          </select>
-        </label>
-        <Confirm
-          phrase={`${action} ${short(operationId)}`}
-          action="Recover split"
-          danger={action === 'cancel'}
-          disabled={!recoverReady || shownRecover.phase === 'pending' || generated.locked}
-          onConfirm={recoverNow}
-        />
-        <button
-          type="button"
-          class="secondary"
-          disabled={generated.held?.review == null && !generated.held?.prepared}
-          onClick={() => void generated.receipt()}
-        >
-          Read recovery receipt
-        </button>
-      </div>
-      {original ? <p class="muted">Receipt for split operation <Text value={text(original.operation_id)} /> ({text(original.action)}). {generated.held?.unresolved ? 'Reconcile this request before submitting another action.' : ''}</p> : null}
-      <Outcome state={shownRecover} />
-      <Outcome state={shownReceipt} receiptOnly />
-      <ReceiptHint state={shownReceipt} />
-      {generated.held && <CatalogObservation state={shownReceipt} label="Original split recovery receipt"
-        input={generated.receiptInput} />}
-    </>
-  );
-}
-
 function IndexDetail(props: {
   id: string;
   namespace?: string | null;
@@ -2394,8 +2093,6 @@ function IndexDetail(props: {
                 <PolicyPanel indexId={props.id} />
               </section>
               <section hidden={section !== 'maintenance'}>
-                <h3>Split</h3>
-                <SplitPanel index={index} revision={revision} onApplied={props.onChanged} />
                 <h3>Retire</h3>
                 <RetireIndex index={index} revision={revision} onApplied={props.onChanged} />
               </section>

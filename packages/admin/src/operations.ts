@@ -91,34 +91,6 @@ export type SourceMutationSelection =
   | { operation: 'unblock_path'; rule_id: string }
   | { operation: 'retire_index' };
 
-/** SplitDraftSelection without `key` (catalog.split_draft rule `selection.key`). */
-export type SplitDraftSelectionBody = {
-  expected_catalog_revision: number;
-  index_id: string;
-  selectors: ScopeAtom[];
-  destination_name: string;
-  destination_data_root: string;
-  destination_collection: string;
-  projects: unknown[];
-  capacity: {
-    destination_growth: number;
-    destination_temporary: number;
-    original_rewrite: number;
-    cleanup_allowance: number;
-  };
-  require_semantic_ready: boolean;
-  destination_watch_enabled: boolean;
-};
-
-/** SplitRecoveryRequest without `caller`/`key` (catalog.split_recover rule). */
-export type SplitRecoveryBody = {
-  operation_id: string;
-  request_digest: string;
-  expected_receipt_digest: string;
-  expected_finalization_revision?: number;
-  action: 'resume' | 'cancel';
-};
-
 /** UsageDocumentRead (externally tagged; `policy` is a unit variant). */
 export type UsageRead =
   | { settings: { view: string } }
@@ -191,18 +163,6 @@ export const body = {
   pendingSource: (indexId: string) => ({ catalog_pending_source_change: { index_id: indexId } }),
   sourceResolve: (beginOperation: string) => ({
     catalog_source_change_resolve: { begin_operation: beginOperation },
-  }),
-  splitSourceState: (indexId: string, expectedRevision: number) => ({
-    catalog_split_source_state: { index_id: indexId, expected_catalog_revision: expectedRevision },
-  }),
-  splitDraft: (selection: SplitDraftSelectionBody) => ({ catalog_split_draft: { selection } }),
-  /** `draft` exactly as catalog.split_draft returned it (identity removed). */
-  splitApply: (draft: unknown) => ({ catalog_split_apply: { draft } }),
-  splitStatus: (operationId: string) => ({ catalog_split_status: { operation_id: operationId } }),
-  splitReceipt: () => ({ catalog_split_receipt: {} }),
-  splitRecover: (request: SplitRecoveryBody) => ({ catalog_split_recover: { request } }),
-  splitRecoveryReceipt: (operationId: string) => ({
-    catalog_split_recovery_receipt: { operation_id: operationId },
   }),
   policyStatus: (indexId: string) => ({ catalog_policy_status: { index_id: indexId } }),
   /** Generate row: the service fills `caller`/`key`. */
