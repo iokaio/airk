@@ -7208,6 +7208,63 @@ unrelated npm package `tsc@2.0.4` into the user's npm cache once; it ran no
 project command. C: had 953,039,966,208 bytes free and D: 1,953,695,744,000
 after the runs. The fixture scratch and the companion copies are removed with
 this record. The provisioned model and Cargo target remain in the worktree.
+
+### 7 December 2026 · Decision 85 rebase and typed refusal
+
+Copilot's review of `e2900939b..79a4cf8e5` found two P1 items and no P2 or P3.
+The branch was rebased onto `aac104db6`, which carries decision 85
+(`53137e1c4`), the resident memory caps, the extension fixes and the kernel test
+fix. The native-owner and funding commits were squashed so every commit builds.
+Conflicts were the generated Admin bundle (rebuilt from the merged sources), the
+I3 generator (upstream `b22937ff7` already added the `workbench.client_inventory`
+row), the Admin plane CONTRACT wording and the ledger tail. The rebased commits
+are `65c1b7ff6`, `c7191ed4c`, `0960cde35`, `c2ada9bc9`, `4cdc516f8`,
+`134e73c1d` and `ae73f3802`; the hashes in the section above are superseded.
+
+`ae73f3802` adds the typed old-format refusal `catalog::SplitCatalogRetired`
+(code `index_catalog_split_retired`). It is checked before any shape or marker
+check, in `state`, and in the installer's runtime-contract check, and the
+service returns the code on every management reply and on catalog bootstrap.
+`split_written_policy_two_catalog_is_refused_typed_and_left_unchanged` builds a
+policy-2 catalog from the retained capture's split DDL and checks the exact
+error and message on the saved and writable opens with every file under the
+root unchanged.
+
+Validation on `ae73f3802`, same identity, worktree and target, 16 Cargo jobs:
+- All-features workspace Clippy with warnings denied passed in 113 s
+  (`cargo-timing-20261207T054731795Z-719555f3e0ee951c.html`); only the
+  pre-existing `ring` manifest warning.
+- `cargo nextest run --profile ci --workspace --exclude airk-kernel --all-features --locked --timings --build-jobs 16`
+  ran 5,475 tests in 1,467 s: 5,471 passed, 90 skipped, 4 failed
+  (`cargo-timing-20261207T055005360Z-719555f3e0ee951c.html`). Three
+  load-sensitive Combined Reads and catalog cases (`registry_busy`, index work
+  not settling) passed in a serial rerun of exactly those three; this is the
+  listed 1.9 known issue. `console_and_cli_share_clipped_citation_ranges`
+  needs a Python with pywin32 and did not run.
+- `cargo nextest run --profile ci -p airk-kernel --all-features --locked --timings --build-jobs 16 --ignore-default-filter`
+  ran 587 tests in 186 s: 585 passed, 9 skipped, 2 failed
+  (`cargo-timing-20261207T061859285Z-719555f3e0ee951c.html`). The two
+  failures are the default-filtered campaigns
+  `compact_measurements_compare_small_reads_from_large_catalog` and
+  `two_hundred_current_edits_reach_object_and_database_plateau`; both stop
+  with os error 3 inside `agent_assist::python::commands`, which this branch
+  does not touch.
+- Fixture inputs: verified static ORT at
+  `D:\code\Github\airk\artifacts\advanced-split\ort130-x64-owned-r7`, the
+  MiniLM profile in `target/local-vector-model`, companion `airk.exe`
+  `a3189abb7a62261f0b14903b13f5aa9116dfb21e5b6e2850e26d51d025c42189`,
+  the private `wb-remove-split-source-scratch` parent and the gte payload from
+  the `wb-gte-scorer` release layout.
+- VS Code 1,130 tests: 1,128 passed, 2 skipped, 0 failed. Admin 289: 287
+  passed, 2 skipped. Shared UI, serialized, 254: 253 passed, 1 skipped.
+- Drift: I3 fixtures, I2 and I3 TypeScript, terminal registry fixtures,
+  Workbench Help (362 mappings, 4 pending, 0 errors) and Admin assets are
+  current. `scripts/check-repo.ps1` passed for 5,154 files and
+  `git diff --check` is clean.
+
+C: had 907,137,994,752 bytes free and D: 1,953,677,066,240 after the runs. The
+fixture scratch and companion copies are removed with this record.
+
 ## 7 December 2026 · Core ML branch rebased onto the combined CUDA stack
 
 Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 (effective user, default owner and Explorer owner). `prep/gpu-macos-metal` (22 commits, `9df296a62..2273d15d4`) was replayed onto `679b7907e` (`tylerje/wb-integ` with decision 76 landed) as `prep/gpu-macos-metal-r2`. `2273d15d4` stays reachable on the old branch.

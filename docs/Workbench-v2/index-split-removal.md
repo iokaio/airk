@@ -2,12 +2,14 @@
 
 Inventory for removing the **index split** feature (one index's sources moved into
 a new destination index). Branch `prep/remove-index-split`, base `e2900939b`
-(`tylerje/wb-integ`). Status: **approved and removed.** The coordinator approved
-the inventory with D1, D2 and D3 as recommended. Commits: inventory `4dba7c5cd`,
-native owners `98314b4f6`, D2 operation funding `6f09665e4`, Admin and VS Code
-surfaces `63e57d652`, fixes `128457872` and `4c12e24d3`, then this record with the docs and Help. The funding
-module was typed on the removed split job and request types, so `98314b4f6`
-and `6f09665e4` build only together; the separate commits keep D2 reviewable.
+(`tylerje/wb-integ`), rebased on 7 December 2026 onto `aac104db6`, which carries
+decision 85 (`53137e1c4`). Status: **approved and removed.** The coordinator
+approved the inventory with D1, D2 and D3 as recommended. Commits: inventory
+`65c1b7ff6`; native owners with D1 and D2 `c7191ed4c` (the funding module was
+typed on the removed split types, so the two removals are one commit and every
+commit builds); Admin and VS Code surfaces `0960cde35`; fixes `c2ada9bc9` and
+`4cdc516f8`; docs, CONTRACTs and Help `134e73c1d`; typed old-format refusal
+`ae73f3802`; then this record.
 
 "Split" also names the airk/airksvc process split (plan `docs/split/`, fixture
 directory `fixtures/split/`, `split step …`/`split G…` comments, `SplitExtension`
@@ -134,9 +136,17 @@ after funding), the catalog `MutationContext`, the
 library `operation` field, the `inherited_from` deny field (set only by split)
 and the `notify` dev-dependency of `airk-cli`.
 
-**Size.** `98314b4f6`: 161 files, 572 insertions, 36,597 deletions (including
-the deleted fixtures). `6f09665e4`: 9 files, 4,432 deletions. `63e57d652`:
-37 files, 124 insertions, 1,372 deletions plus the rebuilt Admin bundle.
+**Size (before the rebase).** Native owners: 161 files, 572 insertions,
+36,597 deletions including the deleted fixtures; funding: 9 files, 4,432
+deletions; surfaces: 37 files, 124 insertions, 1,372 deletions plus the
+rebuilt Admin bundle.
+
+**Typed refusal (review P1-1).** A catalog with policy contract 2 to 4 or any
+`index_split_*` object returns `catalog::SplitCatalogRetired`, code
+`index_catalog_split_retired`, from every open path and from the installer's
+runtime-contract check, and nothing is written. The service returns the code
+on every management reply, so the CLI, MCP, Admin and VS Code carry it
+unchanged. Markers above 4 keep the newer-format `upgrade required` refusal.
 
 **Tests.** Each removed test, its reason and its removing commit are in
 [native test removals](native-test-removals.md#decision-85--index-split-removed-6-december-2026).
