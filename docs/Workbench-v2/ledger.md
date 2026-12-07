@@ -7117,3 +7117,59 @@ From the extracted release portable (4576a8c7...33f0), `runtime\airksvc.exe --ve
 The same binary's CPU route scored 3.27062726, the exact INT8 reference. Its warm p50 for the same batch was 909 ms and its session open 512 ms. The GPU route is about 20× faster on the warm batch.
 
 Cold budget: the session open of 8.2–8.3 s includes the warm allocation at the eight-by-512 maximum shape. The whole command, including the bundle read, finished in 9.2–9.3 s, inside the 10 s `GTE_COLD_MS` budget but with only 0.7–1.8 s of margin. A slower disk or a busier GPU could push the first GPU attempt past the deadline. The read would then time out and score on CPU, and the next read would use the resident GPU session. This risk is open and not yet qualified in the installed service.
+
+## 6 December 2026 · Linux CUDA gte scoring candidate (decision 76)
+
+Seat `prep/gpu-linux-cuda` (dispatch ctx_6662832deb88). It ran in WSL2 `Ubuntu` as `tyler` (UID 1000) on behalf of `TYAI\tdotn` (SID `S-1-5-21-3678370870-3858642417-826968105-1002`). The `Ubuntu` VHD is on C:. It grew from 87,555,047,424 to 145,469,997,056 bytes; C: ended with 942 GiB free and D: with 1,819 GiB. The build root is `/home/tyler/airk-builds/wb-gpu-linux-cuda`. Superseded runtimes, extractions, portable stages and the apt check were removed (51 GB to 26 GB). The [runbook](linux-cuda-release-runbook.md) gives commands and inputs.
+
+**Builds.** ORT 1.30.0 `f2c39fe2` with the restored protected Linux core projection (`linux_core_projection.py`: placement and graph collectors, provider lookup limited to images already mapped, sealed-memfd bootstrap). The static core took 519 s at 12 jobs: `static-core.json` `1737a5fcc4a60567948799939883f51470a336bee0cbf99b67490e96afb19fb4`, aggregate `7ae9b5666057d0c10194ce8685cb1deb23968efd33cee16ec8a383de7b8a385e`, all four exports present. The providers were then built in the same graph with `86-real;86-virtual` (user decision), taking 1,644 s at 12 jobs. The CUDA provider is 267,902,656 bytes, `568f7930deb05cb18a8ccab835d0f64b495ae6dcdd2badc1cc0545bc4a5f61ca`; the shared provider is unchanged at `17f7cf47…2be4`. The Rust producer emitted descriptor `928a750fdb5a1f9f37c6fe33d20cad5c07807c6be0183025c54ddf2002954368`. Projection `1e1775f6…c915`, execution receipt `10656dd1…81e0`.
+
+**Packages (version 1.8.219, head `39b077812`).**
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `airk-1.8.219-x86_64-unknown-linux-gnu-installer.tar.gz` (656,402,710 bytes) | `26d5d5ca4c5f3a025d8d0651fcce0ab1d46511083f1563f6d0702884c2c4c50e` |
+| `airk-1.8.219-x86_64-unknown-linux-gnu-portable.tar.gz` (658,729,935 bytes) | `5d8ee5b225a49764cc9e1625caef9f6255434b5efb73bb22246c5f2dc57ec6ad` |
+| `airk-1.8.219-x86_64-unknown-linux-gnu.zip` (native) | `7ddd4eb5b5d80cab25590613736358d6bf9a561670d8cf78ecc85c658489d514` |
+| `airk-1.8.219.vsix` | `ea28b1c2fbe3586669ae6074bede8251e643cac2601b5f56a84293e75c6c0016` |
+
+Neither archive contains an NVIDIA library. Linux packages are unsigned locally; release provenance comes from GitHub artifact attestation.
+
+**Prerequisites.** NVIDIA's `ubuntu2404` apt packages (CUDA 12.8 Update 1, cuDNN 9.10.2.21) are byte-identical to the redistributable tarballs for all 20 libraries. After the user installed them, all 16 descriptor rows matched in size and SHA-256, root-owned with mode 0644.
+
+**CPU fallback.** Before the install, on the installer payload of `1711a4c1a`: the CPU check passed in 1.33 s (logit 3.27062726, the reference value). The GPU check was refused in 0.64 s with `PrerequisiteMissing`.
+
+**GPU (RTX A6000, WSL2, driver 597.06), packaged `39b077812`.** `--verify-workbench-scoring-runtime --gpu` passed in 8.64 s (6.45 s on `29e0cfbc1`). The FP16 logit was 3.26367 against reference 3.26584 (tolerance 0.01). Placement was 960 GPU nodes plus 9 CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1). Peak RSS 1.28 GB.
+
+`--timing`, four pairs of about 440 tokens:
+
+| Route | Warm batch p50 | Session open |
+| --- | --- | --- |
+| CUDA FP16 | 44.4 ms (34.1 ms on the previous build) | 3.6 to 8.4 s |
+| CPU INT8 | 1,176 to 1,294 ms | 0.44 s |
+
+Panel against FP32, 30 pairs in 10 groups:
+
+| Route | Groups in FP32 order | Max logit error | Mean logit error |
+| --- | --- | --- | --- |
+| CUDA FP16 | 10 of 10 | 0.0089 | 0.0022 |
+| CPU INT8 | 10 of 10 | 1.196 | 0.298 |
+
+Installed service (`install.sh --silent --no-login-startup --no-cli-alias` into private folders, then uninstalled): `airk scoring status` showed `gpu_warming` with no route at 0.2 s, CPU active with `gpu_warming` at 2.4 s, and `NVIDIA CUDA · shape helpers on CPU` with no fallback reason at 4.7 s.
+
+**Loader defects found in WSL and fixed.**
+- The WSL D3D12 libraries have an `$ORIGIN` RUNPATH; only `libdxcore` is admitted now (`c55b2f905`).
+- `cuInit` maps driver-store `libcuda.so.1.1` and `libnvdxgdmal.so.1`; NVIDIA driver images are now admitted by name, root-owned location and identity (`ad6c89d08`).
+- On the `/usr/lib/wsl/lib` overlayfs, fstat and maps report different devices; image identity now comes from a mapping (`5ea9eeea1`).
+- The ORT environment was created before admission; the Windows seat fixed this in `a6eaf0557`.
+- Copying 2.5 GB of NVIDIA libraries into memfds plus the session open missed the 10 s cold budget (coordinator decision C): the NVIDIA libraries are mapped from their held descriptors (`759869d3a`) and the GPU route warms in the background with a 30 s budget (`29e0cfbc1`).
+
+**Validation.**
+- Linux unit tests (clean environment): 16 loader, 9 descriptor and 14 shared CUDA tests passed.
+- `airk-service` workbench_scoring with `gpu-cuda,gte-cuda`: 20 tests passed, including 4 warm-up tests on an injected clock.
+- `airk-core` scoring status cases: 4 passed.
+- The I2 and I3 contract checks are clean.
+- Python: the Linux package tests (4), service runtime build tests (47) and portable package tests (10) passed.
+- Clippy with `-D warnings` still reports `cuda/provenance.rs` `EMPTY` (Windows shared code, not changed here).
+
+**Unqualified:** GPUs other than compute 8.6 (PTX JIT path), native non-WSL Linux, distributions other than Ubuntu 24.04, the `workbench.scoring.gpu` off path at service level (no CLI switch), and the paid or agent journeys.
