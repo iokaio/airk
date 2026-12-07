@@ -6,7 +6,7 @@ This extension is the VS Code front end of **AIRK Service**, a separately instal
 
 When the service is absent, **Install AIRK Service** offers **Download and install automatically**, **Install manually** and **Not now**. Automatic installation shows the version, platform and default locations for your review before anything downloads. It uses the official compatible GitHub release, verifies its digest, its GitHub build provenance and the platform publisher signature where one applies, and runs the installer without prompts. **Install manually** and **Not now** never download anything. A stopped, damaged or incompatible installation shows **Start** or **Check again** instead.
 
-To install manually, download AIRK Service from **https://airk.ioka.io/** or the versioned [GitHub Releases](https://github.com/iokaio/airk/releases):
+To install manually, download AIRK Service from **https://airk.ioka.io/index.html** or the versioned [GitHub Releases](https://github.com/iokaio/airk/releases):
 
 - **Windows:** run the installer (`.exe`). No administrator rights are needed.
 - **macOS:** open the disk image and follow its steps.
