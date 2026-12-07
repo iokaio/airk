@@ -13,6 +13,15 @@ their lengths and SHA-256 fingerprints under
 `program/models/workbench-scoring/gte-reranker-modernbert-base/`.
 The three fallback cases select `GtePayload::Absent` before staging, so the
 fixture's program tree has no GTE payload even when the lane supplies one.
+A service with a staged model loads it once at start and holds the single
+scoring lane meanwhile, so a read during that load is unscored with the
+reason `busy` and the same read a moment later is scored. Every fixture
+start (`I4Fixture::start`, the combined-reads fixture and the owned
+service) therefore calls `scorer_settled`, which polls scoring status under
+a 30 s deadline until the model is resident, both scoring uses are off, or
+the model was refused as missing or altered. A test that changes scoring
+settings or resource limits afterward restarts the warm-up and must wait
+again before it compares scored output.
 A test can prepare its catalog or cache there before calling `start`. Use the returned
 service's instance-bound `request` method for I1 operations. For CLI
 comparisons, use the fixture's explicit control directory and the applicable

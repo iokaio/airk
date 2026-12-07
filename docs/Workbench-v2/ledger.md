@@ -9226,3 +9226,53 @@ disposable companion and console image copies were removed after their
 writers exited, reclaiming 163,024,896 bytes. Remaining space at cleanup
 was 473,695,993,856 bytes on C: and 1,952,562,032,640 bytes on D:.
 The warm target and small receipts remain under the assigned workspace.
+
+## 7 December 2026 · Scorer warm-up wait in the service fixtures
+
+`airk-cli::combined_reads::airkctl_combined_reads_match_current_native_handlers`
+failed alone on `d306bea1f` and on record-browse r5 at the Search scoring
+`availability` field. Both replies come from the one scoring owner in
+`airk-service`. The service loads the gte model once at start and holds
+the single scoring lane meanwhile. The native call, made first, waited
+`GTE_WARM_MS` for the lane and returned ordinary order with the reason
+`busy`. The `airk` call, made seconds later, was scored. The case fails
+only when the lane stages the model through `AIRK_TEST_I4_GTE_PAYLOAD`.
+The decision 86 runs did not set it, so both replies were unscored and
+equal. The coordinator ruled that the product behavior stays: ordinary
+order with a stated reason is an honest reply.
+
+The fix is in the test fixtures. `scorer_settled` in
+`crates/airk-cli/tests/common/i4_fixture.rs` polls scoring status under
+a 30 s deadline until the model is resident, both scoring uses are off,
+or the model was refused as missing or altered. It returns at once for
+an installation without a staged model. `I4Fixture::start`, the
+combined-reads fixture and the owned common service call it, so every
+case that starts a service with a staged model compares settled output.
+The comparison in the failing case is unchanged.
+`bearer_scoring_status_matches_the_owner_channel_and_cli` asserts the
+status of a service that loaded no model. It passed with a staged model
+only while it read status before the warm-up ended, so it now uses the
+installation without one.
+
+Checks on `8cc900775` plus this change, Windows, eight Cargo jobs,
+features `airk-cli/local-inference` and `airk-cli/test-i4-fixture`
+without defaults, model staged. The repaired case passed alone. The full
+`combined_reads` binary ran 100 cases: 97 passed, 3 failed and 12 were
+skipped. One failure was the status case above, fixed afterward. The
+other two, `actual_helper_outage_keeps_fresh_selected_source_publications_under_fanout`
+(`registry_busy`) and
+`post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss`
+(`window_unknown`), passed when run alone; two other seats were building
+during the full run. The `i4_fixture`, `admin_plane`,
+`management_service`, `tools`, `mcp` and `service_runtime` binaries, with
+`airk-cli/gte-model-tests` added, ran 163 cases: 160 passed and 3 failed.
+`catalog_pages_and_project_settings_match_http_framed_editor_and_cli`,
+`maintenance_preview_survives_restart_and_rejects_changed_settings_before_mutation`
+and `airkctl_agents_connect_list_repair_remove_on_a_live_service` each
+passed when run alone. Those five were not rerun as a batch, so their
+cause under load is not established. Warnings-denied Clippy for
+`airk-cli` with all targets passed with and without the model-test
+features, and formatting passed. The checked Windows account and token
+owner were `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. Logs are retained under
+`temp/parity/`.

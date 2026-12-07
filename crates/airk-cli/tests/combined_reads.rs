@@ -560,7 +560,11 @@ async fn bearer_scoring_status_matches_the_owner_channel_and_cli() -> Result<()>
     use hyper::client::conn::http1;
     use hyper_util::rt::TokioIo;
 
-    let fixture = Fixture::new(false)?;
+    // This case states the status of a service that has loaded no model
+    // (unchecked, no route) on every channel. With a staged model the
+    // startup warm-up changes that status while the case runs, so it uses
+    // the installation without one.
+    let fixture = Fixture::without_gte_payload(false, false)?;
     let _service = fixture.start().await?;
     let native = airk_cli::service_runtime::request(
         &fixture.control,
@@ -1843,6 +1847,10 @@ impl Fixture {
                         serde_json::to_vec(&observation)?,
                     )?;
                 }
+                // The resource change above restarts the scorer warm-up, so
+                // wait for it last.
+                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+                common::i4_fixture::scorer_settled(&self.control, fixture_root).await?;
                 return Ok(service);
             }
             ensure!(

@@ -677,7 +677,7 @@ impl Service {
         let mut command = native_command();
         command.args(["__airk_role", "service-foreground"]);
         #[cfg(windows)]
-        command.arg("--fixture-i4-root").arg(fixture_root);
+        command.arg("--fixture-i4-root").arg(&fixture_root);
         diagnostic("service process starting");
         command
             .arg("--runtime-dir")
@@ -749,6 +749,10 @@ impl Service {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
+        #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
+        runtime
+            .block_on(i4_fixture::scorer_settled(&service.control, &fixture_root))
+            .unwrap_or_else(|error| panic!("owned service fixture refused: {error:#}"));
         diagnostic("registration request started");
         let registered = service.request(Method::Register {
             project: service.project.clone(),

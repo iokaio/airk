@@ -34,6 +34,53 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 const MAX_FIXTURE_IMAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+/// Wait until the startup warm-up of the scorer has settled.
+///
+/// A service whose installation holds the gte model loads it once at start
+/// and keeps the single scoring lane meanwhile. A read that arrives during
+/// that load is answered in ordinary order with the reason `busy`, and the
+/// same read a moment later is scored. Tests that compare one read across
+/// surfaces need the settled state, so every fixture start waits for it here.
+/// The wait ends when scoring status names the resident model, when both
+/// scoring uses are off, or when the model was refused as missing or
+/// altered. It returns at once for an installation without a staged model.
+pub(crate) async fn scorer_settled(control: &Path, root: &Path) -> Result<()> {
+    use airk_core::workbench_scoring::{Request, Verification};
+
+    if !root.join("program").join(GTE_INSTALL_DIR).try_exists()? {
+        return Ok(());
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let reply = airk_cli::service_runtime::request(
+            control,
+            ControlMethod::WorkbenchScoring {
+                request: Request::Status,
+            },
+        )
+        .await;
+        if let Ok(ControlResponse::WorkbenchScoring { scoring }) = &reply
+            && (scoring.active_route.is_some()
+                || !(scoring.search_enabled || scoring.screen_context_enabled)
+                || matches!(
+                    scoring.verification,
+                    Verification::Missing | Verification::IntegrityFailed
+                ))
+        {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "the staged scorer did not settle after service start: {}",
+            match &reply {
+                Ok(reply) => serde_json::to_string(reply)?,
+                Err(error) => format!("{error:#}"),
+            }
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
 pub(crate) fn isolated_client(requested: Option<std::ffi::OsString>) -> Result<PathBuf> {
     let client = PathBuf::from(
         requested.context("set AIRK_ISOLATED_FIXTURE_CLIENT to the owned debug I4 test client")?,
@@ -495,7 +542,8 @@ impl I4Service {
             }
         })?;
         self.instance = Some(instance);
-        Ok(())
+        let root = self.installation().root.clone();
+        super::block_on(scorer_settled(&control, &root))
     }
 
     pub fn request(&self, method: ControlMethod) -> Result<ControlResponse> {
