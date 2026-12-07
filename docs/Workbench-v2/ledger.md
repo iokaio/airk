@@ -7001,3 +7001,32 @@ and found two P2s, both fixed:
 Validation, self-reviewed: Clippy (`-D warnings`, `airkctl`, all targets,
 `test-support`) passed; Nextest selected both replay tests and both passed;
 the harness unit tests passed 16 of 16. No installed run.
+
+## 7 December 2026 · Copilot ACP "Authentication required" (prep/copilot-acp-auth)
+
+Identity: TYAI\tdotn, S-1-5-21-3678370870-3858642417-826968105-1002.
+
+In the 1.8.220 installed gate, Copilot ACP sessions returned -32000
+"Authentication required", although Copilot works interactively in munarium.
+Orca's bundled source (`app.asar`, Copilot ACP spec) starts `copilot --acp`
+with the user's full resolved environment. It removes only
+`COPILOT_ALLOW_ALL` and `COPILOT_ASSISTED_APPROVAL` and sends no ACP
+`authenticate` call for Copilot.
+
+Free probes sent only `initialize` and `session/new` to Copilot 1.0.121 in
+munarium. They passed with the full environment and failed with AIRK's
+Workbench client allowlist. Adding only `PATHEXT` made them pass, both
+through `npm-loader.js` and with Workbench's native `copilot.exe` arguments.
+Removing `PATHEXT` from the full environment brought the failure back, and so
+did removing the GitHub CLI folder from `PATH`. On this machine, Copilot has
+no stored token of its own. It uses the GitHub CLI sign-in (`gh`, keyring)
+and finds `gh.exe` only through `PATHEXT`. The fix admits `PATHEXT` for the
+Copilot adapter on Windows only, as recorded in the Workbench CONTRACT. A
+unit test covers it.
+
+The same probes found no matching failure for the other agents. Under the
+AIRK environment, Claude `auth status` reported `loggedIn` with claude.ai,
+and Codex reported `login status` "Logged in using ChatGPT". Grok and
+Antigravity each opened an ACP session.
+
+The fix still needs a Copilot security review and installed confirmation.

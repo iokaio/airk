@@ -479,6 +479,11 @@ and an attributable effective-mode observation. Refuse resume until the
 adapter verifies its vendor session and history binding.
 
 Copilot uses MAI Code 2, the normal user profile and a fixed tool allowlist.
+On Windows its launch environment also admits `PATHEXT`, and no other
+adapter receives it. Copilot can take its signed-in account from the GitHub
+CLI (`gh auth token`) and finds `gh.exe` only through `PATHEXT`. Without it,
+a user who signed in through the GitHub CLI gets ACP -32000 "Authentication
+required" from `session/new`. Workbench sends no ACP `authenticate` request.
 Ask before editing requires Agent mode and manual permissions. Read-only
 uses the read tool subset. Full access sets `allow_all=on` with the admitted
 tool list. An Auto request resolves to Ask.

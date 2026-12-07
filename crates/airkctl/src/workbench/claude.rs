@@ -366,58 +366,7 @@ pub(super) fn client_environment(
     let mut environment: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.into_string().ok()?;
-            let upper = key.to_ascii_uppercase();
-            let credential = matches!(
-                (adapter, upper.as_str()),
-                (
-                    "claude",
-                    "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
-                ) | ("codex", "OPENAI_API_KEY" | "CODEX_API_KEY")
-                    | (
-                        "copilot",
-                        "COPILOT_GITHUB_TOKEN" | "GH_TOKEN" | "GITHUB_TOKEN"
-                    )
-            );
-            let posix_profile = cfg!(unix)
-                && matches!(
-                    upper.as_str(),
-                    "HOME"
-                        | "USER"
-                        | "LOGNAME"
-                        | "TMPDIR"
-                        | "LANG"
-                        | "LC_ALL"
-                        | "XDG_CONFIG_HOME"
-                        | "XDG_DATA_HOME"
-                        | "XDG_STATE_HOME"
-                        | "XDG_CACHE_HOME"
-                        | "XDG_RUNTIME_DIR"
-                );
-            // Windows expands system and shared-data folders from the child environment.
-            let windows_profile = cfg!(windows)
-                && matches!(
-                    upper.as_str(),
-                    "SYSTEMDRIVE" | "PROGRAMDATA" | "ALLUSERSPROFILE"
-                );
-            if !credential
-                && !posix_profile
-                && !windows_profile
-                && !matches!(
-                    upper.as_str(),
-                    "APPDATA"
-                        | "LOCALAPPDATA"
-                        | "USERPROFILE"
-                        | "HOMEDRIVE"
-                        | "HOMEPATH"
-                        | "SYSTEMROOT"
-                        | "WINDIR"
-                        | "COMSPEC"
-                        | "PATH"
-                        | "TEMP"
-                        | "TMP"
-                        | "GIT_CEILING_DIRECTORIES"
-                )
-            {
+            if !admitted_variable(adapter, &key.to_ascii_uppercase()) {
                 return None;
             }
             value.into_string().ok().map(|value| (key, value))
@@ -439,6 +388,62 @@ pub(super) fn client_environment(
         environment.insert(key.into(), dir);
     }
     Ok(environment)
+}
+
+/// Whether one inherited variable, named in upper case, reaches the client.
+fn admitted_variable(adapter: &str, upper: &str) -> bool {
+    let credential = matches!(
+        (adapter, upper),
+        (
+            "claude",
+            "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
+        ) | ("codex", "OPENAI_API_KEY" | "CODEX_API_KEY")
+            | (
+                "copilot",
+                "COPILOT_GITHUB_TOKEN" | "GH_TOKEN" | "GITHUB_TOKEN"
+            )
+    );
+    let posix_profile = cfg!(unix)
+        && matches!(
+            upper,
+            "HOME"
+                | "USER"
+                | "LOGNAME"
+                | "TMPDIR"
+                | "LANG"
+                | "LC_ALL"
+                | "XDG_CONFIG_HOME"
+                | "XDG_DATA_HOME"
+                | "XDG_STATE_HOME"
+                | "XDG_CACHE_HOME"
+                | "XDG_RUNTIME_DIR"
+        );
+    // Windows expands system and shared-data folders from the child environment.
+    let windows_profile = cfg!(windows)
+        && matches!(upper, "SYSTEMDRIVE" | "PROGRAMDATA" | "ALLUSERSPROFILE");
+    // Copilot falls back to the GitHub CLI sign-in (`gh auth token`) and finds
+    // `gh.exe` through the executable extensions in PATHEXT. Without it the
+    // signed-in account is invisible and ACP refuses with "Authentication required".
+    let copilot_sign_in_lookup = cfg!(windows) && adapter == "copilot" && upper == "PATHEXT";
+    credential
+        || posix_profile
+        || windows_profile
+        || copilot_sign_in_lookup
+        || matches!(
+            upper,
+            "APPDATA"
+                | "LOCALAPPDATA"
+                | "USERPROFILE"
+                | "HOMEDRIVE"
+                | "HOMEPATH"
+                | "SYSTEMROOT"
+                | "WINDIR"
+                | "COMSPEC"
+                | "PATH"
+                | "TEMP"
+                | "TMP"
+                | "GIT_CEILING_DIRECTORIES"
+        )
 }
 
 pub(super) fn checked_profile(path: &Path) -> Result<String, super::claims::Refusal> {
@@ -1173,6 +1178,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn only_copilot_receives_pathext_for_its_github_cli_sign_in() {
+        assert_eq!(admitted_variable("copilot", "PATHEXT"), cfg!(windows));
+        for adapter in ["claude", "codex", "grok", "antigravity", "gemini"] {
+            assert!(!admitted_variable(adapter, "PATHEXT"), "{adapter}");
+        }
+        // The admission stays narrow: nearby Windows variables remain stripped.
+        for name in ["USERNAME", "PROGRAMFILES", "COMPUTERNAME", "OS", "GH_CONFIG_DIR"] {
+            assert!(!admitted_variable("copilot", name), "{name}");
+        }
+        assert!(admitted_variable("copilot", "PATH"));
+        assert!(admitted_variable("copilot", "GH_TOKEN"));
+        assert!(!admitted_variable("claude", "GH_TOKEN"));
+    }
 
     fn base_launch(acp: Option<acp::Client>) -> Launch {
         Launch {
