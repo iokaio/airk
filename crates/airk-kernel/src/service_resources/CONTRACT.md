@@ -20,7 +20,7 @@ No shared model is charged per project. GPU scoring sessions (Core ML buckets on
 
 The computed resident limit is `(limit − model − service − one job) / 512 MiB`, clamped to 1–32. Default and override inference-thread counts are lowered, down to one, until the limit holds the service, one job and one resident.
 
-**User decision, 6 December 2026: resident-project caps.** The user prefers conservative limits to any risk of exhausting a developer's machine. The effective resident limit is `min(computed, cap)`. A cap only lowers the computed limit and never raises it.
+**User decision, 6 December 2026: resident-project caps.** The user prefers conservative limits to any risk of exhausting a developer's machine. The effective resident limit is `min(computed, cap)`. A cap only lowers the computed limit and never raises it. The cap applies only where a new resident project is admitted and to the reported `resident_limit`. Query headroom, job admission, optional reservations and pressure keep using the computed limit exactly as before.
 
 | Detected memory | Balanced and Responsive | Throughput |
 |---|---|---|
@@ -39,7 +39,7 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 
 - A resident starts only while it is under the effective resident limit and its 512 MiB fits beside the current reservations and the observed RSS.
 - Pressure stops new residents and new work. Pressure means reservations above the limit, observed RSS at or above the limit, or low available memory where the platform reports it. macOS reports no available memory, so admission there rests on reservations and observed RSS.
-- Background work leaves headroom for up to four residents not yet started, limited to the effective resident limit.
+- Background work leaves headroom for up to four residents not yet started, limited to the computed (uncapped) resident limit. The cap does not change query headroom, job admission, optional reservations or pressure.
 - Lowering the limit keeps existing charges until completion or confirmed process exit.
 
 ## Default Balanced admission (eight processors)
@@ -54,4 +54,4 @@ The thresholds sit 1 GiB per 16 GiB below each class's nominal size. Firmware re
 
 ## Tests
 
-`cargo nextest run --profile ci -p airk-kernel --locked --timings -E 'test(service_resources::)'`. `resident_caps_only_lower_the_computed_limit` checks the table, the Windows-reported 16 GiB total, Throughput, Responsive and the uncapped override. `capped_16_gib_refuses_the_third_project_with_resident_capacity` checks the refusal reason. All expected values are worked by hand.
+`cargo nextest run --profile ci -p airk-kernel --locked --timings -E 'test(service_resources::)'`. `resident_caps_matrix_lowers_only_new_residents` checks Balanced, Responsive, Throughput and the uncapped override at 8, 16, 32, 64 and 128 GiB, including unchanged query headroom. `resident_cap_threshold_edges` checks one byte below, at and above 15, 30 and 60 GiB for each preset. `capped_16_gib_keeps_uncapped_query_headroom_and_job_admission` checks that job admission is unchanged. `capped_16_gib_refuses_the_third_project_with_resident_capacity` checks the refusal reason. All expected values are worked by hand.

@@ -6494,3 +6494,21 @@ in its structured and text views, and the bare memory refusal are checked
 against hand-written expectations. `airk-service` and `airkctl` were not
 compiled for this change. A grep found no exhaustive match on
 `ConnectionSetupPending` in them.
+## 6 December 2026 · Resident cap limited to new-resident admission (Copilot P1/P2)
+
+Copilot's review of `41e563875` found that the capped value replaced the shared
+computed resident limit. That changed query headroom and, through it, job
+admission and optional reservations: on 16 GiB Balanced it reserved two slots
+instead of four (P1). The cap now lives in its own field. It applies only in
+`may_start_resident`, `resident_wait_reason` and the reported `resident_limit`.
+Query headroom, job admission, optional reservations and pressure use the
+uncapped computed limit as before. The new tests (P2) cover the preset matrix,
+Balanced, Responsive, Throughput and the 8 GiB override at 8, 16, 32, 64 and
+128 GiB, with unchanged query headroom. They also cover one byte below, at and
+above 15, 30 and 60 GiB for each preset, and a 16 GiB job that still gets one
+extraction thread and 768 MiB. All expectations are worked by hand.
+Validation on Windows (`TYAI\tdotn`): `python scripts/dev-check.py -p airk-kernel`
+passed. Nextest run `edf9bc21-37ab-42d7-bae9-08bc7a06ffed` (airk-kernel,
+`--no-default-features`, `test(service_resources::)`) ran 20 tests, all passed,
+572 skipped. Run `bd10c50e-3ada-4cbd-9cc9-1bfa1b41b213` (airk-supervisor,
+`--no-default-features`) ran 92 tests, all passed, 2 skipped.
