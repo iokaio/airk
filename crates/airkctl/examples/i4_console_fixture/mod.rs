@@ -17,24 +17,23 @@ pub(super) enum Peer {
     Codex,
 }
 
+/// Set once the launch offered the per-turn AIRK server as an SDK server; the
+/// init frame then reports it connected, as Claude Code 2.1.330 does.
+static SDK_EVIDENCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn claude_peer(config: &std::ffi::OsStr, tools: &std::ffi::OsStr) -> Option<Peer> {
     if roster::verified_route(config, tools) {
         return Some(Peer::Coordinator);
     }
     let mut config: Value = serde_json::from_str(config.to_str()?).ok()?;
     let servers = config.get_mut("mcpServers")?.as_object_mut()?;
+    // Claude Code safe mode keeps only in-process SDK servers, so the host
+    // serves the per-turn AIRK tools over the control channel.
     let server = servers.remove("airk-workbench")?;
-    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let locator = server["env"]["AIRK_WORKBENCH_EVIDENCE_PIPE"].as_str()?;
-    if !fixture_locator(locator)
-        || server
-            != json!({
-                "type":"stdio","command":executable,"args":["workbench","evidence-mcp"],
-                "env":{"AIRK_WORKBENCH_EVIDENCE_PIPE":locator}
-            })
-    {
+    if server != json!({"type":"sdk","name":"airk-workbench"}) {
         return None;
     }
+    SDK_EVIDENCE.store(true, std::sync::atomic::Ordering::Relaxed);
     let evidence_tools = airk_core::tool_names::MCP_TOOLS
         .map(|tool| format!("mcp__airk-workbench__{tool}"))
         .join(",");
@@ -186,9 +185,15 @@ impl Peer {
                     roster::WRITE if leaf => "Release note needs approval.",
                     _ => reply(content, root, &folders[1])?,
                 };
+                let mcp_servers = if SDK_EVIDENCE.load(std::sync::atomic::Ordering::Relaxed) {
+                    json!([{"name":"airk-workbench","status":"connected"}])
+                } else {
+                    json!([])
+                };
                 send(
                     &mut out,
-                    json!({"type":"system","subtype":"init","session_id":session,"permissionMode":"default"}),
+                    json!({"type":"system","subtype":"init","session_id":session,
+                        "permissionMode":"default","mcp_servers":mcp_servers}),
                 )?;
                 send(
                     &mut out,

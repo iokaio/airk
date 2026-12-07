@@ -62,7 +62,7 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
     }
     if args.starts_with(&["-p".into(), "--input-format".into(), "stream-json".into()]) {
         ensure!(temporary == profile, "expected the isolated vendor profile");
-        observe_attachment(&profile)?;
+        observe_attachment(&profile, &args)?;
         return Ok(std::process::ExitCode::SUCCESS);
     }
     with_fixture_discovery(
@@ -94,10 +94,29 @@ fn run() -> anyhow::Result<std::process::ExitCode> {
 }
 
 #[cfg(all(windows, debug_assertions))]
-fn observe_attachment(profile: &std::path::Path) -> anyhow::Result<()> {
+fn observe_attachment(
+    profile: &std::path::Path,
+    args: &[std::ffi::OsString],
+) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     use serde_json::{Value, json};
     use std::io::{BufRead, Write};
+
+    // Claude Code safe mode keeps only in-process SDK servers. Report the
+    // per-turn AIRK server connected only when the host offered it that way.
+    let server = "airk-workbench";
+    let offered = args
+        .iter()
+        .position(|arg| arg == "--mcp-config")
+        .and_then(|flag| args.get(flag + 1))
+        .and_then(|config| config.to_str())
+        .and_then(|config| serde_json::from_str::<Value>(config).ok())
+        .is_some_and(|config| config["mcpServers"][server]["type"] == "sdk");
+    let mcp_servers = if offered {
+        json!([{"name": server, "status": "connected"}])
+    } else {
+        json!([])
+    };
 
     let mut input = std::io::stdin().lock().lines();
     let mut output = std::io::stdout().lock();
@@ -130,7 +149,8 @@ fn observe_attachment(profile: &std::path::Path) -> anyhow::Result<()> {
     observed.write_all(attachment.as_bytes())?;
     let session = "i4-console-test";
     for frame in [
-        json!({"type":"system","subtype":"init","session_id":session,"permissionMode":"default"}),
+        json!({"type":"system","subtype":"init","session_id":session,"permissionMode":"default",
+               "mcp_servers":mcp_servers}),
         json!({"type":"user","isReplay":true,"uuid":prompt["uuid"],"session_id":session}),
         json!({"type":"result","session_id":session,"is_error":false}),
     ] {
