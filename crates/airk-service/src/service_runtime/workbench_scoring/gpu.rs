@@ -5,8 +5,7 @@ use airk_core::workbench_scoring::{GteRoute, ReadRefusal};
 use airk_retrieval::{
     cuda::{
         CudaDevice, DriverMismatch, PlacementObservation, PrerequisiteMismatch,
-        PrerequisiteMissing, UntrustedLibraryLocation,
-        is_device_capacity_failure,
+        PrerequisiteMissing, UntrustedLibraryLocation, is_device_capacity_failure,
     },
     native_inference::ServiceComputeScope,
     workbench_scoring::GteBatch,
@@ -121,9 +120,13 @@ impl GpuSession {
             .error_on_failure();
         let mut session = builder
             .with_execution_providers([provider])
-            .map_err(|error| library_refusal(anyhow::anyhow!("CUDA session registration: {error}")))?
+            .map_err(|error| {
+                library_refusal(anyhow::anyhow!("CUDA session registration: {error}"))
+            })?
             .commit_from_memory(graph)
-            .map_err(|error| library_refusal(anyhow::anyhow!("CUDA session registration: {error}")))?;
+            .map_err(|error| {
+                library_refusal(anyhow::anyhow!("CUDA session registration: {error}"))
+            })?;
         let native = (|| {
             let placement = device
                 .verified_placement(&session)

@@ -21,6 +21,8 @@ pub(crate) struct CudaArchitectures {
 }
 
 impl CudaArchitectures {
+    // Only the Windows loader starts from an empty set; Linux test builds compile this module too.
+    #[cfg(all(windows, target_arch = "x86_64"))]
     pub(crate) const EMPTY: Self = Self {
         sass: &[],
         ptx_from: None,

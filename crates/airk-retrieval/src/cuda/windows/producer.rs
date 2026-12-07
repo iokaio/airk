@@ -37,7 +37,10 @@ pub struct ProducerOutput {
 fn inspect(image: &ProducerImage, deadline: Instant) -> Result<manifest::RuntimeFile> {
     use std::io::Read;
     let file = File::open(&image.path).with_context(|| format!("open {:?}", image.path))?;
-    ensure!(file.metadata()?.is_file(), "producer image must be a regular file");
+    ensure!(
+        file.metadata()?.is_file(),
+        "producer image must be a regular file"
+    );
     let mut hash = Sha256::new();
     let bytes = std::io::copy(&mut (&file).take(2 << 30), &mut hash)?;
     let (imports, delay_imports) = super::pe::imports_file(&file, deadline)?;
@@ -45,7 +48,10 @@ fn inspect(image: &ProducerImage, deadline: Instant) -> Result<manifest::Runtime
         name: image.name.to_ascii_lowercase(),
         bytes,
         sha256: Sha256Digest::from_bytes(hash.finalize().into()),
-        imports: imports.into_iter().map(|v| v.to_ascii_lowercase()).collect(),
+        imports: imports
+            .into_iter()
+            .map(|v| v.to_ascii_lowercase())
+            .collect(),
         delay_imports: delay_imports
             .into_iter()
             .map(|v| v.to_ascii_lowercase())
@@ -165,7 +171,10 @@ mod tests {
     #[test]
     fn load_order_puts_dependencies_first_and_the_cuda_provider_last() -> Result<()> {
         let files = [
-            row(CUDA_PROVIDER, &[SHARED_PROVIDER, "cublas64_12.dll", "kernel32.dll"]),
+            row(
+                CUDA_PROVIDER,
+                &[SHARED_PROVIDER, "cublas64_12.dll", "kernel32.dll"],
+            ),
             row("cublas64_12.dll", &["cublaslt64_12.dll"]),
             row(SHARED_PROVIDER, &["kernel32.dll"]),
             row("cublaslt64_12.dll", &[]),
