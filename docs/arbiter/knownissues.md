@@ -20,8 +20,9 @@ a Claude coordinator could not start Workbench children. In 1.9 the picker
 does not offer children for Claude, and a Claude turn that asks for them is
 refused with `workbench_claude_children_unavailable`: "Claude Code cannot
 start Workbench sub-agents in this release. Turn off Allow sub-agents, or use
-Copilot." Copilot coordinators are unaffected. Integrated suite 6A.5 reports
-Claude as KNOWN while the refusal holds. Owner: Workbench host. Next action,
+Copilot." Copilot coordinators are unaffected. Integrated suite 6A.5 asks the
+installed console to allow Claude sub-agents and reports KNOWN only when it
+returns this exact refusal; any other Claude outcome fails. Owner: Workbench host. Next action,
 1.9.x: [Claude sub-agent connections](../Workbench-v2/claude-subagent-connections.md).
 
 ## Workbench agent answer stream is not redacted (deferred after 1.9)

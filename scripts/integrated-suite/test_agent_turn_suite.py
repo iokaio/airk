@@ -145,17 +145,38 @@ class AgentTurnSuiteTests(unittest.TestCase):
             "kind": "file_action", "action": "edit", "source": {"source_relative_path": "payout_export.py"}}}})
         self.assertEqual(check_live(*args), ("PASS", []))
 
-    def test_claude_children_are_known_only_while_refused(self):
-        with tempfile.TemporaryDirectory() as path:
-            suite = Suite(SimpleNamespace(directory=Path(path)))
-            refused = {"adapter_id": "claude", "children_available": False, "edit_modes": ["automatic"]}
-            status, details = suite.children(refused, Path(path) / "6A.5", "index")
-            self.assertEqual(status, "KNOWN")
-            self.assertIn("workbench_claude_children_unavailable", details[0])
-            offered = dict(refused, children_available=True)
-            self.assertEqual(suite.children(offered, Path(path) / "6A.5", "index")[0], "PRODUCT_FAIL")
-            other = {"adapter_id": "codex", "children_available": False, "edit_modes": ["automatic"]}
-            self.assertEqual(suite.children(other, Path(path) / "6A.5", "index")[0], "SKIPPED")
+    def test_claude_children_are_known_only_for_the_typed_refusal(self):
+        refused = {"adapter_id": "claude", "children_available": False, "edit_modes": ["automatic"]}
+        typed = {"code": "workbench_claude_children_unavailable", "message": "Claude Code cannot start"}
+
+        def run(client, result):
+            with tempfile.TemporaryDirectory() as path:
+                suite = Suite(SimpleNamespace(directory=Path(path)))
+                suite.fixture.mkdir()
+                launches = []
+
+                def launch(_client, _directory, _index, action, prompt="", **_):
+                    launches.append(action)
+                    return result
+
+                with patch.object(suite, "launch", side_effect=launch):
+                    status, details = suite.children(client, Path(path) / "6A.5", "index")
+                return status, details, launches
+
+        status, details, launches = run(refused, {"refusal": typed})
+        self.assertEqual((status, launches), ("KNOWN", ["children"]))
+        self.assertIn("workbench_claude_children_unavailable", details[0])
+        # Any other refusal, a sent turn or no refusal at all is a failure.
+        other = {"code": "workbench_subagents_off", "message": "generic"}
+        self.assertEqual(run(refused, {"refusal": other})[0], "PRODUCT_FAIL")
+        self.assertEqual(run(refused, {"refusal": None})[0], "PRODUCT_FAIL")
+        self.assertEqual(run(refused, {"refusal": typed, "confirmed": True})[0], "PRODUCT_FAIL")
+        self.assertEqual(run(refused, {"harness_error": "TimeoutError: x"})[0], "HARNESS_FAIL")
+        # Advertised Claude children fail without launching.
+        status, _, launches = run(dict(refused, children_available=True), {"refusal": typed})
+        self.assertEqual((status, launches), ("PRODUCT_FAIL", []))
+        other_client = {"adapter_id": "codex", "children_available": False, "edit_modes": ["automatic"]}
+        self.assertEqual(run(other_client, {})[0], "SKIPPED")
 
     def test_fixture_set_delete_accepts_only_an_unknown_outcome_that_committed(self):
         from agent_turn_suite import ProductFailure

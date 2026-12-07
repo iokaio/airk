@@ -69,6 +69,7 @@ RESPONSE_UNKNOWN = "registry_response_unknown_retry_with_key"
 # KNOWN only when this exact gap is the case's sole finding.
 KNOWN_EDIT_WITNESS = "The edit to the payout module was absent from recorded activity"
 KNOWN_EDIT_NOTE = "Approved 1.9 known issue: Workbench does not record agent file edits in the trail"
+CLAUDE_CHILDREN_CODE = "workbench_claude_children_unavailable"
 KNOWN_CLAUDE_CHILDREN = ("Approved 1.9 known issue: Claude Code safe mode drops the airk-child server, "
                          "so Workbench refuses Claude children with workbench_claude_children_unavailable")
 
@@ -712,11 +713,34 @@ class Suite:
             if any(before["policy"][field] != after["policy"][field] for field in keys):
                 self.state["errors"].append(f"{agent}: saved permission changed during the run")
 
+    def claude_children(self, client, folder, index):
+        """6A.5 for Claude is KNOWN only when the installed console refuses
+        Allow sub-agents with the exact typed code. The refusal comes before
+        any draft, so no agent turn or paid call starts."""
+        if client["children_available"]:
+            return "PRODUCT_FAIL", ["Claude advertises Workbench children although its safe mode cannot load them"]
+        folder.mkdir()
+        before = file_tree(self.fixture)
+        result = self.launch(client, folder / "120-dark", index, "children", CHILD_PROMPT)
+        dump(folder / "result.json", result)
+        if result.get("harness_error"):
+            return "HARNESS_FAIL", [result["harness_error"]]
+        refusal = result.get("refusal") or {}
+        if (refusal.get("code") == CLAUDE_CHILDREN_CODE and not result.get("confirmed")
+                and not result.get("admission") and file_tree(self.fixture) == before):
+            return "KNOWN", [KNOWN_CLAUDE_CHILDREN]
+        findings = list(result.get("product_findings") or [])
+        if refusal.get("code") != CLAUDE_CHILDREN_CODE:
+            findings.append(f"Claude Allow sub-agents was not refused with {CLAUDE_CHILDREN_CODE}: {refusal or None}")
+        if result.get("confirmed") or result.get("admission"):
+            findings.append("A Claude turn with sub-agents was sent")
+        if file_tree(self.fixture) != before:
+            findings.append("Files changed during the refused Claude sub-agent request")
+        return "PRODUCT_FAIL", findings
+
     def children(self, client, folder, index):
         if client["adapter_id"] == "claude":
-            if client["children_available"]:
-                return "PRODUCT_FAIL", ["Claude advertises Workbench children although its safe mode cannot load them"]
-            return "KNOWN", [KNOWN_CLAUDE_CHILDREN]
+            return self.claude_children(client, folder, index)
         if not client["children_available"]:
             return "SKIPPED", ["airk workbench clients reports children_available=false"]
         if "ask_before_editing" not in client["edit_modes"]:

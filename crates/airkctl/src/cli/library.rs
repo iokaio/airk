@@ -960,9 +960,12 @@ fn reviewed(
     // A fenced apply can outlast the service's reply window and still commit.
     // The coordinator returns the saved receipt for the exact keyed replay.
     let applied = replay_unknown_apply(
-        || self::request(cx, control, apply.clone()),
+        |until| crate::service::request_fenced_until(control, apply.clone(), VERSION, None, until),
         std::time::Instant::now() + APPLY_REPLAY_BUDGET,
-    )?;
+        std::time::Instant::now,
+        std::thread::sleep,
+    )
+    .map_err(|line| fail(cx, &line))?;
     let has_receipt = matches!(applied, ControlResponse::CatalogApplied { .. });
     let code = output.response(cx, applied);
     Ok((code, code == 0 && has_receipt))
@@ -972,23 +975,31 @@ const APPLY_REPLAY_BUDGET: std::time::Duration = std::time::Duration::from_secs(
 const RESPONSE_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 /// Replays the identical keyed apply while only its outcome is unknown. The
-/// first send always happens; a replay starts only while the deadline has not
-/// passed, after a pause that ends before it. The last answer is returned.
+/// first send is unbounded, as before. A replay starts only while the clock
+/// reads before `deadline`, checked again after each pause, and its own wait
+/// ends at `deadline`. A replay that ends in error once the deadline has
+/// passed leaves the outcome unknown, so the last unknown answer is returned.
 fn replay_unknown_apply<E>(
-    mut send: impl FnMut() -> Result<ControlResponse, E>,
+    mut send: impl FnMut(Option<std::time::Instant>) -> Result<ControlResponse, E>,
     deadline: std::time::Instant,
+    mut clock: impl FnMut() -> std::time::Instant,
+    mut pause: impl FnMut(std::time::Duration),
 ) -> Result<ControlResponse, E> {
     const PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
-    loop {
-        let response = send()?;
-        let unknown =
-            matches!(&response, ControlResponse::Failure { code } if code == RESPONSE_UNKNOWN);
-        let now = std::time::Instant::now();
-        if !unknown || now + PAUSE >= deadline {
-            return Ok(response);
+    let unknown = |response: &ControlResponse| matches!(response, ControlResponse::Failure { code } if code == RESPONSE_UNKNOWN);
+    let mut response = send(None)?;
+    while unknown(&response) && clock() + PAUSE < deadline {
+        pause(PAUSE);
+        if clock() >= deadline {
+            break;
         }
-        std::thread::sleep(PAUSE);
+        match send(Some(deadline)) {
+            Ok(next) => response = next,
+            Err(_) if clock() >= deadline => break,
+            Err(error) => return Err(error),
+        }
     }
+    Ok(response)
 }
 
 fn new_set_id(cx: &mut Context) -> Result<QueryProjectId, u8> {
@@ -1208,25 +1219,29 @@ mod tests {
     #[test]
     fn unknown_apply_outcome_replays_the_same_request_until_a_receipt() {
         use airk_core::service::ControlResponse;
+        use std::time::Instant;
         let failure = |code: &str| ControlResponse::Failure { code: code.into() };
-        let far = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let far = Instant::now() + std::time::Duration::from_secs(30);
         // Two unknown outcomes, then the saved answer: three identical sends.
+        // The first is unbounded; each replay's wait ends at the deadline.
         let mut replies = vec![
             failure("registry_response_unknown_retry_with_key"),
             failure("registry_response_unknown_retry_with_key"),
             failure("fixture_saved_answer"),
         ]
         .into_iter();
-        let mut sends = 0;
+        let mut bounds = Vec::new();
         let last = super::replay_unknown_apply(
-            || -> Result<_, ()> {
-                sends += 1;
+            |until| -> Result<_, ()> {
+                bounds.push(until);
                 Ok(replies.next().expect("no extra replay"))
             },
             far,
+            Instant::now,
+            |_| {},
         )
         .unwrap();
-        assert_eq!(sends, 3);
+        assert_eq!(bounds, vec![None, Some(far), Some(far)]);
         assert!(
             matches!(last, ControlResponse::Failure { code } if code == "fixture_saved_answer")
         );
@@ -1234,44 +1249,99 @@ mod tests {
         for code in ["registry_busy", "catalog_changed", "confirmation_mismatch"] {
             let mut sends = 0;
             let last = super::replay_unknown_apply(
-                || -> Result<_, ()> {
+                |_| -> Result<_, ()> {
                     sends += 1;
                     Ok(failure(code))
                 },
                 far,
+                Instant::now,
+                |_| {},
             )
             .unwrap();
             assert_eq!(sends, 1, "{code}");
             assert!(matches!(last, ControlResponse::Failure { code: got } if got == code));
         }
-        // A replay never starts at or after the deadline.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(700);
-        let mut started = Vec::new();
-        let last = super::replay_unknown_apply(
-            || -> Result<_, ()> {
-                started.push(std::time::Instant::now());
-                Ok(failure("registry_response_unknown_retry_with_key"))
-            },
-            deadline,
-        )
-        .unwrap();
-        assert!(matches!(last, ControlResponse::Failure { code }
-            if code == "registry_response_unknown_retry_with_key"));
-        assert!((2..=4).contains(&started.len()), "{}", started.len());
-        assert!(started.iter().all(|at| *at < deadline));
         // The budget bounds an outcome that stays unknown.
         let mut sends = 0;
         let last = super::replay_unknown_apply(
-            || -> Result<_, ()> {
+            |_| -> Result<_, ()> {
                 sends += 1;
                 Ok(failure("registry_response_unknown_retry_with_key"))
             },
-            std::time::Instant::now(),
+            Instant::now(),
+            Instant::now,
+            |_| {},
         )
         .unwrap();
         assert_eq!(sends, 1);
         assert!(matches!(last, ControlResponse::Failure { code }
             if code == "registry_response_unknown_retry_with_key"));
+    }
+
+    #[test]
+    fn unknown_apply_replay_never_starts_or_runs_past_the_deadline() {
+        use airk_core::service::ControlResponse;
+        use std::{
+            cell::Cell,
+            time::{Duration, Instant},
+        };
+        let unknown = || ControlResponse::Failure {
+            code: "registry_response_unknown_retry_with_key".into(),
+        };
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(15);
+        // A pause that overruns: the scheduler wakes the CLI past the deadline.
+        let now = Cell::new(start);
+        let mut sends = 0;
+        let last = super::replay_unknown_apply(
+            |_| -> Result<_, ()> {
+                sends += 1;
+                Ok(unknown())
+            },
+            deadline,
+            || now.get(),
+            |_| now.set(deadline + Duration::from_millis(1)),
+        )
+        .unwrap();
+        assert_eq!(sends, 1, "no replay after an overrun pause");
+        assert!(matches!(last, ControlResponse::Failure { code }
+            if code == "registry_response_unknown_retry_with_key"));
+        // A replay whose bounded wait expires keeps the outcome unknown; it is
+        // not reported as a transport failure and nothing is sent after it.
+        let now = Cell::new(start);
+        let mut bounds = Vec::new();
+        let last = super::replay_unknown_apply(
+            |until| -> Result<_, &str> {
+                bounds.push(until);
+                if until.is_none() {
+                    return Ok(unknown());
+                }
+                now.set(deadline);
+                Err("fixture_wait_expired")
+            },
+            deadline,
+            || now.get(),
+            |pause| now.set(now.get() + pause),
+        )
+        .unwrap();
+        assert_eq!(bounds, vec![None, Some(deadline)]);
+        assert!(matches!(last, ControlResponse::Failure { code }
+            if code == "registry_response_unknown_retry_with_key"));
+        // A replay error before the deadline is still reported.
+        let now = Cell::new(start);
+        let error = super::replay_unknown_apply(
+            |until| -> Result<_, &str> {
+                match until {
+                    None => Ok(unknown()),
+                    Some(_) => Err("fixture_service_unavailable"),
+                }
+            },
+            deadline,
+            || now.get(),
+            |pause| now.set(now.get() + pause),
+        )
+        .err();
+        assert_eq!(error, Some("fixture_service_unavailable"));
     }
 
     use super::{collection_from, whole_scope};

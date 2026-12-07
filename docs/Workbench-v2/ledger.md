@@ -6980,3 +6980,24 @@ missed its 8 s per-event fixture deadline in that parallel batch. Run alone,
 it passed in 16.7 s. It builds its turns without admission or an evidence
 relay, so it does not reach the changed paths. It is recorded as an existing
 timing sensitivity, not retried away. The harness unit tests passed 16 of 16.
+
+Copilot's recheck of `64e0fb0fa` closed the P1 and the fixture-set fallback
+and found two P2s, both fixed:
+
+- **Replay deadline.** The replay could still start after its deadline when
+  a pause overran. `replay_unknown_apply` now reads the clock again after
+  each pause, and each replay's own wait ends at the 15 s deadline
+  (`request_fenced_until`). A replay that errors once the deadline has passed
+  returns the last unknown answer. The first send keeps its existing bound.
+  Test: `unknown_apply_replay_never_starts_or_runs_past_the_deadline`, with
+  an injected clock that overruns the pause.
+- **Claude 6A.5 KNOWN.** The runner returned KNOWN from inventory alone. It
+  now types `/subagents on` in an installed Claude console and reports KNOWN
+  only for the exact `workbench_claude_children_unavailable` refusal with no
+  turn sent and no file changed. The refusal comes before any draft, so no
+  paid call starts. Every other outcome is a product or harness failure.
+  Test: `test_claude_children_are_known_only_for_the_typed_refusal`.
+
+Validation, self-reviewed: Clippy (`-D warnings`, `airkctl`, all targets,
+`test-support`) passed; Nextest selected both replay tests and both passed;
+the harness unit tests passed 16 of 16. No installed run.

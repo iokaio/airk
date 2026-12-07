@@ -281,7 +281,12 @@ def run_turn(console, config, witness, result):
             return
 
     if config["action"] == "children":
-        expect_view(console, "/subagents on", "child-setting", lambda _, frame: "Allow sub-agents: On" in frame)
+        events, frame = expect_view(console, "/subagents on", "child-setting",
+                                    lambda _, frame: "Allow sub-agents: On" in frame)
+        if "Allow sub-agents: On" not in frame:
+            result["refusal"] = turn_notice(events)
+            keep_failure(result, f"Workbench refused Allow sub-agents: {turn_notice(events)}")
+            return
 
     start = len(read_events(console.lane))
     console.command("/preview" if config["attach"] else "/draft " + config["prompt"])
