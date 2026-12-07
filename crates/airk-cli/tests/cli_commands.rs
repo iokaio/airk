@@ -879,36 +879,47 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         &["index", "status"],
         &["index", "pause"],
         &["index", "resume"],
-        &["index", "watch", "on"],
-        &["index", "watch", "off"],
     ] {
         common::call(&source, &data, "demo", args)
             .with_context(|| format!("owner command airk {}", args.join(" ")))?;
-        if args == ["index", "watch", "on"] {
-            // Observe the enabled watch's reconciliation before disabling it.
-            // A disable that overtakes it leaves requested > completed (ledger
-            // follow-up, Phase 4); the pre-split CLI's start-up time hid that.
-            let until = Instant::now() + Duration::from_secs(30);
-            loop {
-                let airk_core::service::ControlResponse::Watch { observation, .. } = service
-                    .metadata(
-                        airk_core::service::ControlMethod::Watch {
-                            project: service.project.binding,
-                        },
-                        until,
-                    )
-                else {
-                    anyhow::bail!("watch observation unavailable");
-                };
-                if observation.completed_revision == observation.requested_revision {
-                    break;
-                }
-                ensure!(
-                    Instant::now() + Duration::from_millis(50) < until,
-                    "enabled watch did not reconcile: {observation:?}"
-                );
-                std::thread::sleep(Duration::from_millis(50));
+    }
+    for (mode, enabled) in [("on", true), ("off", false)] {
+        let mut watch = common::command(&source, &data, "demo");
+        watch.args(["--output", "json", "index", "watch", mode]);
+        let output =
+            common::read_retry::once_until(&watch, Instant::now() + Duration::from_secs(60))?;
+        ensure!(
+            output.status.success() || common::registry_reply_unknown(&output).is_some(),
+            "airk index watch {mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // Read the original project's state after an uncertain write. Wait
+        // for enabled watch reconciliation before sending the disable.
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let airk_core::service::ControlResponse::Watch {
+                project,
+                observation,
+            } = service.metadata(
+                airk_core::service::ControlMethod::Watch {
+                    project: service.project.binding,
+                },
+                until,
+            )
+            else {
+                anyhow::bail!("watch observation unavailable");
+            };
+            assert_eq!(project, service.project.binding);
+            if observation.enabled == enabled
+                && (!enabled || observation.completed_revision == observation.requested_revision)
+            {
+                break;
             }
+            ensure!(
+                Instant::now() + Duration::from_millis(50) < until,
+                "watch {mode} did not settle: {observation:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     ctl_json_ok(&[

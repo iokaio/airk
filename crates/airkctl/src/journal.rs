@@ -185,6 +185,15 @@ pub fn submit(
         version,
     ) {
         Ok(response @ ControlResponse::Job { .. }) => Ok(response),
+        Ok(ref response @ ControlResponse::Failure { ref code })
+            if code == crate::service::REGISTRY_OUTCOME_UNKNOWN =>
+        {
+            let mut line = crate::service::refusal(response);
+            line.message = format!(
+                "The registry did not confirm the saved request. Use airk service requests --runtime-dir <control> retry {nonce} with the same control directory."
+            );
+            Err(line)
+        }
         Ok(ControlResponse::Failure { code }) => {
             let guidance = refusal_guidance(&code)
                 .map(|guidance| format!("; {guidance}"))

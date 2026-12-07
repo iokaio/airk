@@ -17,13 +17,17 @@ fn production_cli_refuses_portable_fixture_selector() {
 
 #[test]
 fn configuration_inspection_preserves_typed_native_refusals() {
-    for (code, retryable) in [
-        ("registry_busy", true),
-        ("registry_response_unknown_retry_with_key", false),
+    for (code, class, retryable) in [
+        ("registry_busy", ExitClass::Refused, true),
+        (
+            "registry_response_unknown_retry_with_key",
+            ExitClass::OutcomeUnknown,
+            false,
+        ),
     ] {
         let line = configuration_inspection_job(ControlResponse::Failure { code: code.into() })
-            .expect_err("an inspection refusal must stop before configuration");
-        assert_eq!(line.class, ExitClass::Refused);
+            .expect_err("an unconfirmed inspection must stop before configuration");
+        assert_eq!(line.class, class);
         assert_eq!(line.code, code);
         assert_eq!(line.retryable, retryable);
         assert_eq!(
@@ -783,9 +787,17 @@ mod library_json {
         arguments: &[&str],
         replies: impl FnMut(&Value) -> Value,
     ) -> anyhow::Result<((u8, String, String), Vec<Value>)> {
+        exchange_format("json", arguments, replies).await
+    }
+
+    async fn exchange_format(
+        output: &str,
+        arguments: &[&str],
+        replies: impl FnMut(&Value) -> Value,
+    ) -> anyhow::Result<((u8, String, String), Vec<Value>)> {
         let control = tempfile::tempdir()?;
         let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
-        let args = ["--output", "json", "--service-runtime-dir"]
+        let args = ["--output", output, "--service-runtime-dir"]
             .into_iter()
             .chain([control.path().to_str().unwrap()])
             .chain(arguments.iter().copied())
@@ -812,6 +824,77 @@ mod library_json {
         })
         .await??;
         Ok((result, observed))
+    }
+
+    #[tokio::test]
+    async fn unknown_registry_reply_gives_watch_and_inspection_recovery_in_text_and_json()
+    -> anyhow::Result<()> {
+        let draft = tempfile::NamedTempFile::new()?;
+        std::fs::write(draft.path(), r#"{"operation":"vectors","enabled":false}"#)?;
+        let binding = "05".repeat(32);
+        let unknown = json!({"status":"failure","code":"registry_response_unknown_retry_with_key"});
+        for format in ["text", "json"] {
+            for watch in [true, false] {
+                let mut nonce = String::new();
+                let mut submits = 0;
+                let mut args = vec!["--service-project", &*binding];
+                if watch {
+                    args.extend(["index", "watch", "on"]);
+                } else {
+                    args.extend(["configure", "--file", draft.path().to_str().unwrap()]);
+                }
+                let ((code, stdout, stderr), _) = exchange_format(format, &args, |method| {
+                    if let Some(target) = method.get("resolve_project") {
+                        assert_eq!(target["target"]["binding"]["project"], binding);
+                        return json!({"status":"resolved","registration":registration()});
+                    }
+                    if method == "request_epoch" {
+                        return epoch();
+                    }
+                    if let Some(prepared) = method.get("client_request_prepare") {
+                        assert_eq!(prepared["request"]["enqueue"]["kind"], "inspect");
+                        nonce = prepared["key"]["nonce"].as_str().unwrap().to_owned();
+                        return json!({"status":"client_request_prepared","nonce":nonce,
+                            "project":binding,"kind":"inspect","duplicate":false});
+                    }
+                    if watch {
+                        assert_eq!(
+                            method["configure_watch"],
+                            json!({"project":binding,"enabled":true})
+                        );
+                    } else {
+                        assert_eq!(method["client_request_submit"]["nonce"], nonce);
+                    }
+                    submits += 1;
+                    unknown.clone()
+                })
+                .await?;
+                assert_eq!(code, 6, "{stderr}");
+                assert_eq!(submits, 1, "the CLI redispatched an uncertain mutation");
+                let expected_hint = if watch {
+                    "airk index watch status with the same scope".to_owned()
+                } else {
+                    format!("airk service requests --runtime-dir <control> retry {nonce}")
+                };
+                if format == "json" {
+                    let error: Value = serde_json::from_str(&stderr)?;
+                    assert_eq!(error["class"], "outcome_unknown");
+                    assert_eq!(error["code"], unknown["code"]);
+                    assert_eq!(error["retryable"], false);
+                    assert_eq!(error["native"], unknown);
+                    assert!(error["message"].as_str().unwrap().contains(&expected_hint));
+                } else {
+                    assert!(stderr.contains(&expected_hint), "{stderr}");
+                    assert!(stderr.contains("did not confirm"), "{stderr}");
+                }
+                if watch {
+                    assert_eq!(serde_json::from_str::<Value>(&stdout)?, unknown);
+                } else {
+                    assert!(stdout.is_empty());
+                }
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]

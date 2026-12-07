@@ -1509,10 +1509,12 @@ fn report_control_error(cx: &mut Context, response: &ControlResponse) -> Option<
     let code = match response {
         ControlResponse::Failure { code } => {
             let mut line = crate::service::refusal(response);
-            line.message = match crate::journal::refusal_guidance(code) {
-                Some(guidance) => format!("native request refused: {code}; {guidance}"),
-                None => format!("native request refused: {code}"),
-            };
+            if code != crate::service::REGISTRY_OUTCOME_UNKNOWN {
+                line.message = match crate::journal::refusal_guidance(code) {
+                    Some(guidance) => format!("native request refused: {code}; {guidance}"),
+                    None => format!("native request refused: {code}"),
+                };
+            }
             fail(cx, &line)
         }
         ControlResponse::CatalogOutcomeUnknown { code, .. }
@@ -1560,7 +1562,20 @@ fn index_control_request(
     method: ControlMethod,
     instance: Option<airk_core::identity::Incarnation>,
 ) -> u8 {
+    let changes_watch = matches!(method, ControlMethod::ConfigureWatch { .. });
     match crate::service::request_fenced(control, method, VERSION, instance) {
+        Ok(response)
+            if changes_watch
+                && matches!(&response, ControlResponse::Failure { code }
+                    if code == crate::service::REGISTRY_OUTCOME_UNKNOWN) =>
+        {
+            print_compact(cx, &response);
+            let mut line = crate::service::refusal(&response);
+            line.message.push_str(
+                " Run airk index watch status with the same scope to check whether the change applied.",
+            );
+            fail(cx, &line)
+        }
         Ok(response) => print_control(cx, &response),
         Err(mut line) => {
             if line.class == ExitClass::Internal {
@@ -1693,7 +1708,14 @@ fn configure(
         .and_then(configuration_inspection_job)
     {
         Ok(job) => job,
-        Err(line) => return fail(cx, &line),
+        Err(mut line) => {
+            if line.code == crate::service::REGISTRY_OUTCOME_UNKNOWN {
+                line.message.push_str(
+                    " Wait for the inspection job to succeed before running configure again.",
+                );
+            }
+            return fail(cx, &line);
+        }
     };
     if let Err(line) = crate::journal::forget(control, VERSION, nonce) {
         return fail(cx, &line);

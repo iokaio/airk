@@ -8578,3 +8578,120 @@ The Clippy, Nextest and suite runs used `7b47ebaf2`. The two later commits touch
 | `--verify-workbench-scoring-runtime --timing`; `--verify-workbench-scoring-threads` | Both passed |
 
 **Still open.** No installer was built. The worktree's Cargo target on C: is to be deleted after the branch lands.
+
+## 7 December 2026 · Unknown registry outcomes for CLI watch and configuration
+
+Three CLI fixture failures reported `registry_response_unknown_retry_with_key`
+after dispatch. The headless watch case failed at d2a9fe26f. The bundled-model
+and extraction-policy cases failed at 65307d7e7.
+The service's management actor owns the three-second reply wait. It starts
+after queue admission and covers queueing and execution. The actor retains ownership until it settles the operation. A
+closed reply channel returns the same code. The batch receipts leave the
+exact delay inside the actor unmeasured. The watch receipt shows
+the service still answering diagnostics. The saved nonce in the configuration
+receipt places the bundled-model failure at submission of the saved mutation.
+The extraction-policy case at the same landing head returned the error after
+26.514 seconds at a sampled 74 percent CPU. It lacked the saved configuration
+nonce line, which places that failure at submission of its saved prerequisite
+inspection. That phase currently omits the inspection nonce from the error.
+[Management reply wait](../../crates/airk-service/src/service_management.rs)
+and [saved request dispatch](../../crates/airk-service/src/service_runtime/journal.rs).
+
+The service contract specifies three seconds for native `Job` observations
+and exact-key reconciliation for keyed mutations. The earlier Combined Reads
+investigation measured management ticks of 5.16–5.17 seconds under storage
+contention. That is enough to exceed the reply wait before a queued mutation
+can answer. A replacement deadline would require separate latency evidence.
+[Native job status contract](../../crates/airk-service/src/service_runtime/CONTRACT.md#native-job-status)
+and [measured management ticks](#load-sensitive-combined-reads-investigation-7-december-2026).
+
+The findings are both product and test defects. The CLI reports refused (exit
+1) for an outcome that the I2 contract classifies as unknown (exit 6).
+`configure` preserves the original nonce and supports explicit recovery with
+`airk service requests --runtime-dir <control> retry <nonce>`. `index watch`
+uses unkeyed `ConfigureWatch`. The same scoped `airk index watch status`
+can establish current state. There is no exact-operation receipt for watch.
+The shared configuration fixture and the headless watch fixture stop at the
+first nonzero exit.
+[Split contracts, §2.4 and §10](../split/contracts.md) and
+[CLI recovery](../service-native-management.md#explicit-recovery).
+
+The proposed change is for `airkctl` to report the existing outcome-unknown
+class, retain the native response, and give command-specific recovery
+guidance. The configuration fixtures can recover the exact saved nonce and
+check the job. If the saved job was the prerequisite inspection, they can
+continue with configuration only after that inspection succeeds. The headless
+fixture can resolve explicit uncertainty by reading the same scoped watch
+state and checking the desired setting and reconciliation within its existing
+budget. The transport's no-replay policy and the service deadline still apply.
+Implementation awaits coordinator approval.
+[CLI watch contract](cli-parity.md) and [I1 and I2 recovery rules](../split/contracts.md).
+
+On Windows at `bb2e9adf5`, the injected gate reproduced the typed reply
+before commit and after commit before acknowledgment. Replay with the
+original key returned the same job ID and the actor kept ownership until
+settlement. The paused-clock checks confirmed that job status times out as
+`registry_busy` and that the transport makes one send for an unknown reply.
+These checks exercised the shared native wait. The watch and configuration
+CLI paths were traced from the failed batch receipts.
+
+Nextest 0.9.148 passed all three selected `airk-service --lib` cases in
+6.300 seconds, with 1,130 filtered out. Rust 1.100.1 used an isolated
+`temp/registry-unknown-repro/cargo-target`, two build jobs and incremental
+compilation. The scoped build took 444.667 seconds. The repository check
+passed. The Windows user, default owner and interactive Explorer matched
+`TYAI\tdotn` and SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP navigation was unavailable. Logs, timing reports, JUnit and the
+test-image hash are in `temp/registry-unknown-repro/`. The final audit
+verified 11,014 target and fixture entries plus one touched Cargo cache
+file. The shell policy blocked recursive cleanup before execution, so the
+disposable Cargo target remains with zero active writers.
+
+## 7 December 2026 · I2 recovery for unknown registry replies
+
+The approved change on `fix/registry-unknown-outcome` from `bb2e9adf5`
+reports exit 6 for `registry_response_unknown_retry_with_key` and retains the
+native reply in the I2 error line. Saved configuration and inspection jobs
+show the original nonce and the retry command. Watch changes point to a
+status read with the original scope. The configuration fixtures recover the
+saved job before checking its result. After a recovered inspection, they
+prepare the configuration from that inspection. The watch fixture checks
+the intended state and waits for reconciliation before disabling the watch.
+[Owning I2 contract](../../crates/airkctl/src/contract/CONTRACT.md)
+and [request recovery](../split/contracts.md#24-request-journal-acceptance-and-receipt-recovery-c3).
+
+Windows formatting, warnings-denied Clippy for all targets in `airkctl`,
+`airk-cli`, and `airk-service`, the I2 drift check, repository checks and
+whitespace passed. Three paused-clock service cases held watch, inspection
+and configuration requests beyond the reply wait, then settled through
+a status read or the original key. CLI text and JSON tests verified the
+actual nonce, the scoped status hint and one dispatch per uncertain request.
+The focused Nextest run `9cc255d1` passed six tests in 0.807 seconds and
+filtered out 2,319. The three-second actor wait and the IPC retry rules
+were exercised without changing either owner.
+
+The first full batch stopped at a missing I4 companion configuration.
+The companion build from the same checkout produced `airk.exe` and
+`i4_console.exe`. The console Python ran its dependency preflight, and both
+previously blocked I4 preflight cases passed with the rebuilt companions.
+The corrected run uses the checkout's `-source-scratch` sibling for
+`TEMP`, `TMP` and the private census base. The checked Windows token,
+owner and Explorer matched `TYAI\tdotn` and SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The isolated target is
+`temp/registry-unknown-repro/cargo-target`, with six Cargo jobs and
+incremental compilation. Commands, frozen source hashes, companion
+hashes and timing paths are in `temp/registry-unknown-validation/`.
+
+The corrected full Windows suite `29bc9c40` selected 2,285 tests across
+51 binaries with the default filters disabled. It reported 2,274 passes,
+11 failures and 40 ignored in 1,862.025 seconds. The five requested
+binaries passed all 90 tests (`cli_commands` 21, `bundled_model` 16,
+`extraction_policy_v2` 14, `management_service` 13 and `mcp` 26).
+All three reported workflows passed in the batch. The service and I2
+injection and output regressions passed again during the full run.
+The eleven batch failures all passed in separate, single-test Nextest
+invocations on the same frozen Rust inputs and fixture images. The
+original failures are retained in the full JUnit receipt. The output
+directory also contains the actual test binary rollup and the isolated
+case results. The test run used private installations with no live AIRK
+installation changes.

@@ -1991,6 +1991,171 @@ mod tests {
         }
         Ok(())
     }
+    #[derive(Clone, Copy)]
+    enum DelayedMutation {
+        Watch,
+        Inspect,
+        Configure,
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_watch_reply_settles_through_the_original_project_status() -> Result<()> {
+        delayed_mutation_settles(DelayedMutation::Watch).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_inspection_reply_recovers_the_original_saved_job() -> Result<()> {
+        delayed_mutation_settles(DelayedMutation::Inspect).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_configuration_reply_recovers_the_original_saved_job() -> Result<()> {
+        delayed_mutation_settles(DelayedMutation::Configure).await
+    }
+
+    async fn delayed_mutation_settles(case: DelayedMutation) -> Result<()> {
+        use airk_core::{
+            identity::Sha256Digest,
+            service::{JobKind, RequestKey},
+            service_configuration::{ConfigurationRequest, ProjectConfiguration},
+        };
+        let owner = tempfile::tempdir()?;
+        let root = owner.path().join("runtime");
+        crate::local_ipc::prepare_root(&root)?;
+        let caller = Incarnation::from_bytes([92; 16]);
+        let mut registry = ServiceRegistry::open(&root, caller)?;
+        let project = ProjectRegistration::new(
+            owner.path().join("source").to_str().unwrap().into(),
+            owner.path().join("data").to_str().unwrap().into(),
+            "delayed-mutation".into(),
+        )?;
+        registry.register(&project)?;
+        registry.configure_watch(project.binding, false)?;
+        let (namespace, epoch) = registry.request_epoch()?;
+        let key = RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([93; 16]),
+        };
+        let request = match case {
+            DelayedMutation::Watch => ControlMethod::ConfigureWatch {
+                project: project.binding,
+                enabled: true,
+            },
+            DelayedMutation::Inspect => ControlMethod::Enqueue {
+                project: project.binding,
+                caller,
+                key,
+                kind: JobKind::Inspect,
+            },
+            DelayedMutation::Configure => ControlMethod::ConfigureProject {
+                project: project.binding,
+                caller,
+                key,
+                request: Box::new(ConfigurationRequest {
+                    prepare: false,
+                    incarnation: caller,
+                    settings: Sha256Digest::from_bytes([94; 32]),
+                    configuration: ProjectConfiguration::Vectors { enabled: false },
+                }),
+            },
+        };
+        let recovery = match case {
+            DelayedMutation::Watch => ControlMethod::Watch {
+                project: project.binding,
+            },
+            _ => request.clone(),
+        };
+        let (sender, receiver) = sync_channel(2);
+        let management = Management {
+            checkpoint_pause: Arc::new(AtomicBool::new(false)),
+            checkpoint_observed: Arc::new(AtomicBool::new(false)),
+            sender: Some(Arc::new(sender)),
+            thread: None,
+            pending: Arc::new(AtomicUsize::new(0)),
+            plans: Arc::new(AtomicBool::new(false)),
+            missing: Arc::new(AtomicUsize::new(0)),
+        };
+        let mut apply = |method| match method {
+            ControlMethod::ConfigureProject {
+                project,
+                caller,
+                key,
+                request,
+            } => {
+                // The library test has no installed runtime receipt. Supply a
+                // fixed engine identity to the real registry configuration path.
+                Ok(ControlResponse::Job {
+                    job: registry.enqueue_configuration(
+                        project,
+                        caller,
+                        &key,
+                        &request,
+                        Sha256Digest::from_bytes([95; 32]),
+                    )?,
+                })
+            }
+            method => execute(&mut registry, method),
+        };
+        // Hold the request in the actor queue and let the paused clock advance
+        // to the production response wait. The accepted operation can still commit.
+        let response = management.request(request).await;
+        assert!(matches!(response, ControlResponse::Failure { code }
+            if code == "registry_response_unknown_retry_with_key"));
+        assert!(!management.can_idle_exit());
+        let Envelope::Request(method, reply, None) = receiver.try_recv()? else {
+            panic!("timed-out request disappeared");
+        };
+        let committed = match reply.send(apply(*method)?) {
+            Err(response) => *response,
+            Ok(()) => panic!("expired caller received the delayed response"),
+        };
+        management.pending.fetch_sub(1, Ordering::AcqRel);
+        let (observed, settled) = tokio::join!(management.request(recovery), async {
+            let Envelope::Request(method, reply, None) = receiver.try_recv()? else {
+                anyhow::bail!("recovery request disappeared");
+            };
+            let response = apply(*method)?;
+            management.pending.fetch_sub(1, Ordering::AcqRel);
+            assert!(reply.send(response).is_ok());
+            Ok::<_, anyhow::Error>(())
+        });
+        settled?;
+        match (case, committed, observed) {
+            (
+                DelayedMutation::Watch,
+                ControlResponse::Watch {
+                    observation: first, ..
+                },
+                ControlResponse::Watch {
+                    project: observed,
+                    observation,
+                },
+            ) => {
+                assert_eq!(observed, project.binding);
+                assert!(observation.enabled);
+                assert_eq!(observation.requested_revision, first.requested_revision);
+            }
+            (
+                DelayedMutation::Inspect | DelayedMutation::Configure,
+                ControlResponse::Job { job: first },
+                ControlResponse::Job { job },
+            ) => {
+                let expected = if matches!(case, DelayedMutation::Inspect) {
+                    JobKind::Inspect
+                } else {
+                    JobKind::Configure
+                };
+                assert_eq!(job.kind, expected);
+                assert_eq!(job.project, project.binding);
+                assert_eq!(job.id, first.id);
+            }
+            _ => panic!("recovery did not observe the expected state or job"),
+        }
+        assert!(management.can_idle_exit());
+        Ok(())
+    }
+
     #[test]
     fn console_explains_paused_maintenance_owner_without_pausing_the_project() -> Result<()> {
         let owner = tempfile::tempdir()?;

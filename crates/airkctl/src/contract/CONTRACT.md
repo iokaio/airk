@@ -206,6 +206,15 @@ installed-process startup journey; that qualification uses the matched pair.
   `{"airkctl_error":1,"class","code","retryable","retry_after_ms"?,"message","native"?}`;
   message ≤ 4,096 characters; `deny_unknown_fields`; `validate()` rejects
   another line version, non-snake-case codes and the success class.
+- An accepted registry request whose reply is unavailable reports
+  `registry_response_unknown_retry_with_key` as `outcome_unknown` (exit 6).
+  The error retains the complete native reply and sets `retryable: false`.
+  For journaled jobs, the message gives the original saved nonce and the
+  explicit `service requests retry` command, including when the pending job
+  is the inspection that precedes configuration. For unkeyed watch changes,
+  the message points to `index watch status` with the same scope so callers
+  can check the resulting state. The client sends either recovery command
+  only when explicitly invoked.
 - **Version document** (`VersionDocument`, schema `airkctl-version/1`): local
   only, never contacts the service. Readers ignore unknown fields.
   `capabilities` lists only served operations of this exact pair.

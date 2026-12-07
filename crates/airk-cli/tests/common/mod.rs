@@ -1830,6 +1830,50 @@ fn call_until(
     Ok(value)
 }
 
+pub fn registry_reply_unknown(
+    output: &std::process::Output,
+) -> Option<airkctl::contract::ErrorLine> {
+    if output.status.code() != Some(6) {
+        return None;
+    }
+    let last = std::str::from_utf8(&output.stderr).ok()?.lines().last()?;
+    let line: airkctl::contract::ErrorLine = serde_json::from_str(last).ok()?;
+    (line.class == airkctl::contract::ExitClass::OutcomeUnknown
+        && line.code == "registry_response_unknown_retry_with_key")
+        .then_some(line)
+}
+
+fn cli_job(output: &std::process::Output) -> anyhow::Result<JobRecord> {
+    anyhow::ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let Response::Job { job } = serde_json::from_slice(&output.stdout)? else {
+        anyhow::bail!("configuration command did not return a job receipt");
+    };
+    Ok(job)
+}
+
+fn retry_saved_job(
+    service: &Service,
+    nonce: airk_core::identity::Incarnation,
+    deadline: Instant,
+) -> anyhow::Result<JobRecord> {
+    let mut retry = ctl::Ctl::new();
+    retry
+        .with_fixture_discovery(service.fixture_discovery())
+        .args(["--output", "json", "service", "requests", "--runtime-dir"])
+        .arg(&service.control)
+        .args(["retry", &nonce.to_string()]);
+    loop {
+        let output = read_retry::once_until(&retry, deadline)?;
+        if registry_reply_unknown(&output).is_none() {
+            return cli_job(&output);
+        }
+    }
+}
+
 pub fn configure_cli(
     service: &Service,
     root: &Path,
@@ -1841,15 +1885,52 @@ pub fn configure_cli(
     let mut file = tempfile::NamedTempFile::new()?;
     file.write_all(&serde_json::to_vec(&draft)?)?;
     let output = command(root, data, collection)
-        .arg("configure")
-        .arg("--file")
+        .args(["--output", "json", "configure", "--file"])
         .arg(file.path())
         .output()?;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let job = if let Some(error) = registry_reply_unknown(&output) {
+        let nonce = error
+            .message
+            .split_once(" retry ")
+            .and_then(|(_, tail)| tail.split_whitespace().next())
+            .context("uncertain configuration response omitted its saved nonce")?
+            .parse()?;
+        let job = retry_saved_job(service, nonce, deadline)?;
+        anyhow::ensure!(
+            job.project == service.project.binding,
+            "saved request crossed projects"
+        );
+        if job.kind == JobKind::Inspect {
+            let inspected = service.wait_outcome_until(job.id, deadline);
+            anyhow::ensure!(
+                matches!(inspected.outcome, Some(JobOutcome::Succeeded { .. })),
+                "saved prerequisite inspection failed: {inspected:?}"
+            );
+            // The original configure exited before it saved a configuration.
+            // Prepare it from the recovered inspection and submit its one key.
+            let mut prepare = command(root, data, collection);
+            prepare
+                .args(["service", "requests", "prepare-configuration", "--file"])
+                .arg(file.path());
+            let prepared = read_retry::once_until(&prepare, deadline)?;
+            anyhow::ensure!(
+                prepared.status.success(),
+                "{}",
+                String::from_utf8_lossy(&prepared.stderr)
+            );
+            let prepared = prepare.decode_json(&prepared)?;
+            let nonce = serde_json::from_value(prepared["prepared"].clone())?;
+            retry_saved_job(service, nonce, deadline)?
+        } else {
+            job
+        }
+    } else {
+        cli_job(&output)?
+    };
     anyhow::ensure!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        job.project == service.project.binding && job.kind == JobKind::Configure,
+        "expected a configuration receipt for the original project: {job:?}"
     );
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    Ok(service.wait_outcome(serde_json::from_value(value["job"]["id"].clone())?))
+    Ok(service.wait_outcome_until(job.id, deadline))
 }

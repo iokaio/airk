@@ -8,6 +8,7 @@ use std::path::Path;
 /// The refusal `airk-ipc` raises when a `Health` answer names another
 /// version, protocol or user.
 const IDENTITY_REFUSAL: &str = "incompatible native service identity";
+pub(crate) const REGISTRY_OUTCOME_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
 
 /// Send one control request to the service owning `runtime_dir`.
 pub fn request(
@@ -133,6 +134,12 @@ pub fn refusal(response: &ControlResponse) -> ErrorLine {
             line.retry_after_ms = Some(retry_after_ms.get());
             line
         }
+        ControlResponse::Failure { code } if code == REGISTRY_OUTCOME_UNKNOWN => ErrorLine::new(
+            ExitClass::OutcomeUnknown,
+            code,
+            false,
+            "The registry did not confirm the request outcome.",
+        ),
         ControlResponse::Failure { code } if code == "not_yet_served" => ErrorLine::new(
             ExitClass::UnsupportedCapability,
             code,
