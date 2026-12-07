@@ -1172,7 +1172,7 @@ fn pid_reuse_recording_membership_requires_a_live_relayed_pidfd() -> anyhow::Res
 }
 
 /// Kinds of turn evidence requests a test fixture service observed.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FixtureKind {
     List,
@@ -1180,22 +1180,22 @@ pub(super) enum FixtureKind {
 }
 
 /// (kind, revoked at arrival, submitted parameters)
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(super) type FixtureLog = Arc<std::sync::Mutex<Vec<(FixtureKind, bool, Option<String>)>>>;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[allow(non_snake_case)]
 pub(super) fn FIXTURE_CATALOG() -> serde_json::Value {
     serde_json::json!({"tools":[{"name":"find_code"},{"name":"read_document"}]})
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[allow(non_snake_case)]
 pub(super) fn FIXTURE_READ() -> serde_json::Value {
     serde_json::json!({"isError":false,"structuredContent":{"fixture":"fixture read"}})
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[allow(non_snake_case)]
 pub(super) fn FIXTURE_REVOKED() -> serde_json::Value {
     serde_json::json!({"isError":true,"structuredContent":{"error":{"code":"workbench_turn_mcp_revoked"}}})
@@ -1204,7 +1204,7 @@ pub(super) fn FIXTURE_REVOKED() -> serde_json::Value {
 /// A turn relay answered by a scripted service thread, as the native
 /// recording owner would: a catalog for each grant check, a fixed read for a
 /// live call and a revoked refusal for a revoked call. It logs every request.
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub(super) fn fixture_relay() -> (EvidenceRelay, FixtureLog) {
     let (sender, mut inbox) = tokio::sync::mpsc::channel(8);
     let event = Incarnation::from_bytes([23; 16]);
