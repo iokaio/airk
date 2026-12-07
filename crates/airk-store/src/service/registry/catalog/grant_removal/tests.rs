@@ -10,15 +10,15 @@ use airk_core::service::ProjectRegistration;
 use rusqlite::params;
 use std::collections::BTreeMap;
 
-const RETAINED_POLICY3: &[(&str, &str, &str)] = &[(
-    "service-1.4.policy3",
+const RETAINED_POLICY1: &[(&str, &str, &str)] = &[(
+    "service-1.4.policy1",
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/schema/airk-state-1/service-1.4.policy3.objects.json"
+        "/../../fixtures/schema/airk-state-1/service-1.4.policy1.objects.json"
     )),
     include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/schema/airk-state-1/service-1.4.policy3.meta.json"
+        "/../../fixtures/schema/airk-state-1/service-1.4.policy1.meta.json"
     )),
 )];
 
@@ -44,21 +44,15 @@ fn make_predecessor(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn settled_policy3(root: &std::path::Path) -> Result<ServiceRegistry> {
+fn settled_policy1(root: &std::path::Path) -> Result<ServiceRegistry> {
     let mut registry = s3_settled(root, false)?;
-    for apply in [
-        super::super::apply_policy_v1_layout,
-        super::super::apply_split_v2_layout,
-        super::super::apply_split_extraction_v3_layout,
-    ] {
-        let tx = registry.connection.transaction()?;
-        apply(&tx)?;
-        tx.commit()?;
-    }
+    let tx = registry.connection.transaction()?;
+    super::super::apply_policy_v1_layout(&tx)?;
+    tx.commit()?;
     s3_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &registry.connection,
-        "service-1.4.terminal-policy3",
+        "service-1.4.terminal-policy1",
     )?;
     Ok(registry)
 }
@@ -276,7 +270,7 @@ fn receipt_ids(db: &Connection) -> Result<Vec<String>> {
 }
 
 fn predecessor(root: &std::path::Path) -> Result<(Incarnation, Vec<String>)> {
-    let mut registry = settled_policy3(root)?;
+    let mut registry = settled_policy1(root)?;
     let namespace = registry.incarnation()?;
     {
         let tx = registry.connection.transaction()?;
@@ -285,9 +279,9 @@ fn predecessor(root: &std::path::Path) -> Result<(Incarnation, Vec<String>)> {
     }
     // Independent identity: exactly the retained 1.8.16 policy-3 capture.
     s3_assert(
-        RETAINED_POLICY3,
+        RETAINED_POLICY1,
         &registry.connection,
-        "service-1.4.policy3",
+        "service-1.4.policy1",
     )?;
     let kept = populate(&mut registry)?;
     Ok((namespace, kept))
@@ -311,7 +305,7 @@ fn old_database_with_grant_records_upgrades_in_one_start_and_the_step_is_idempot
     s3_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &registry.connection,
-        "service-1.4.terminal-policy3",
+        "service-1.4.terminal-policy1",
     )?;
     assert_eq!(receipt_ids(&registry.connection)?, kept);
     let after = rows(&registry.connection)?;
@@ -374,7 +368,7 @@ fn an_unfinished_fence_on_a_grant_scope_refuses_the_upgrade_and_changes_nothing(
     assert!(error.is::<CatalogUpgradeBlocked>(), "{error:#}");
     let db = Connection::open(path(root.path()))?;
     assert_eq!(rows(&db)?, before);
-    s3_assert(RETAINED_POLICY3, &db, "service-1.4.policy3")?;
+    s3_assert(RETAINED_POLICY1, &db, "service-1.4.policy1")?;
     Ok(())
 }
 
@@ -394,7 +388,7 @@ fn read_only_opens_refuse_a_predecessor_typed_and_never_decode_it() -> Result<()
             .is::<CatalogUpgradeRequired>()
     );
     assert_eq!(rows(&db)?, before);
-    s3_assert(RETAINED_POLICY3, &db, "service-1.4.policy3")?;
+    s3_assert(RETAINED_POLICY1, &db, "service-1.4.policy1")?;
     Ok(())
 }
 
@@ -407,8 +401,6 @@ fn every_retained_predecessor_layout_maps_to_its_terminal_layout() {
         (Authority0, CatalogLayout::Schema12),
         (Authority1, CatalogLayout::Schema12),
         (Policy1, CatalogLayout::Schema12Policy1),
-        (Policy2, CatalogLayout::Schema12Policy2),
-        (Policy3, CatalogLayout::Schema12Policy3),
     ] {
         assert_eq!(layout.terminal(), terminal);
     }

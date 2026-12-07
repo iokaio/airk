@@ -643,9 +643,6 @@ pub(in crate::service::registry) fn require_claim(
     if !live(db)? {
         return Ok(());
     }
-    if super::split::require_claim(db, job)? {
-        return Ok(());
-    }
     if super::policy::require_claim(db, job)? {
         return Ok(());
     }
@@ -692,7 +689,6 @@ pub(in crate::service::registry) fn validate_configuration_result(
     if !live(db)? {
         return Ok(());
     }
-    super::split::validate_result(db, job, result)?;
     super::policy::validate_result(db, job, result)?;
     let Some(work) = super::super::configuration::work(db, job)? else {
         return Ok(());
@@ -737,19 +733,6 @@ pub(in crate::service::registry) fn pinned_jobs(db: &Connection) -> Result<BTree
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         ensure!(rows.len() <= 1024, "current policy job capacity exceeded");
-        for row in rows {
-            jobs.insert(row.parse()?);
-        }
-    }
-    if super::state(db)?.policy_contract >= 2 {
-        let mut statement = db.prepare("SELECT j.job FROM index_split_jobs j WHERE EXISTS(SELECT 1 FROM index_split_participants p WHERE p.operation_id=j.operation_id AND p.active=1) LIMIT 1025")?;
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ensure!(
-            rows.len() <= 1024,
-            "active split job receipt capacity exceeded"
-        );
         for row in rows {
             jobs.insert(row.parse()?);
         }
@@ -1292,7 +1275,6 @@ pub(in crate::service::registry) fn mutate(
             expected_source_revision,
             reason,
         } => {
-            super::split::require_retirement(db, *id)?;
             let (saved, definition, source, tombstone, _) = registration(db, *id)?;
             ensure!(
                 definition == *expected_definition_revision && source == *expected_source_revision,

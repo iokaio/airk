@@ -2012,9 +2012,7 @@ impl Setup {
         control: Option<&Path>,
     ) -> Result<()> {
         use airk_host::user_paths::canonical_location;
-        use airk_store::service::{
-            collection::clean_break_retained_source_roots, data_scope, registry::ServiceRegistry,
-        };
+        use airk_store::service::{data_scope, registry::ServiceRegistry};
 
         let data = Path::new(&install_locations.data);
         let state = match control {
@@ -2060,12 +2058,7 @@ impl Setup {
             if storage.try_exists()? {
                 storage_roots.insert(storage);
             }
-            for source in clean_break_retained_source_roots(
-                &registry,
-                registration,
-                namespace,
-                &registrations,
-            )? {
+            for source in registry.retained_source_roots(registration.binding)? {
                 let source = canonical_location(Path::new(&source))?;
                 ensure!(
                     locations

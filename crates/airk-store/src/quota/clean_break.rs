@@ -2,7 +2,7 @@
 //! Typed, noncreating census of the native quota metadata retired by a clean break.
 use super::*;
 use crate::store_fs::{SetupDirectory, SetupFileMode};
-use airk_core::{identity::Incarnation, service::ProjectRegistration};
+use airk_core::service::ProjectRegistration;
 use std::{collections::BTreeSet, ffi::OsStr};
 
 #[derive(Default)]
@@ -37,7 +37,6 @@ pub(crate) fn clean_break_inventory(
     root: &SetupDirectory,
     data: &Path,
     registrations: &[ProjectRegistration],
-    namespace: Incarnation,
 ) -> Result<CleanBreakInventory> {
     let known = registrations
         .iter()
@@ -136,7 +135,6 @@ pub(crate) fn clean_break_inventory(
                             let quota = Quota {
                                 root: data.to_path_buf(),
                                 namespace: Namespace::Service,
-                                funding: None,
                             };
                             let stage = staging_path(
                                 &quota,
@@ -192,15 +190,6 @@ pub(crate) fn clean_break_inventory(
                         RECORD_MAX,
                         false,
                     );
-                }
-            }
-            "split-allocations" => {
-                let funding =
-                    funding::clean_break_inventory(&control, root, data, registrations, namespace)?;
-                result.files.extend(funding.files);
-                result.directories.extend(funding.directories);
-                for (binding, paths) in funding.staging {
-                    result.staging.entry(binding).or_default().extend(paths);
                 }
             }
             _ => anyhow::bail!("unresolved or unknown quota metadata is preserved: {text}"),

@@ -447,21 +447,15 @@ KEYS = {
     "service.restart": ("generate", "caller", "key"),
     "catalog.preview": ("generate", "request.caller", "request.key"),
     "catalog.index_setup_draft": ("generate", None, "selection.key"),
-    "catalog.split_draft": ("generate", None, "selection.key"),
     "catalog.source_draft": ("generate", None, "selection.key"),
-    "catalog.split_recover": ("generate", "request.caller", "request.key"),
     "catalog.apply": ("review", "request.caller", "request.key"),
     "catalog.index_setup_apply": ("review", "draft.request.caller", "draft.request.key"),
-    "catalog.split_apply": ("review", "draft.request.caller", "draft.request.key"),
     "catalog.receipt": ("review", "caller", "key"),
     "catalog.index_setup_receipt": ("review", "caller", "key"),
-    "catalog.split_receipt": ("review", "caller", "key"),
-    "catalog.split_recovery_receipt": ("review", "caller", "key"),
     "catalog.policy_resume_receipt": ("review", "caller", "key"),
 }
 CONFIRM = {
     "catalog.apply": "catalog_target",
-    "catalog.split_apply": "split_original_index",
     "recovery.plan_execute": "plan_id",
     "storage.purge": "storage_target",
 }
@@ -482,16 +476,12 @@ def operations():
         ("catalog.detail", "CatalogDetail", ALL4), ("catalog.preview", "CatalogPreview", MGMT),
         ("catalog.receipt", "CatalogReceipt", MGMT), ("catalog.index_setup_draft", "CatalogIndexSetupDraft", MGMT),
         ("catalog.index_setup_receipt", "CatalogIndexSetupReceipt", MGMT),
-        ("catalog.split_draft", "CatalogSplitDraft", MGMT), ("catalog.split_status", "CatalogSplitStatus", ALL4),
         ("catalog.retirement_evidence", "CatalogIndexRetirementEvidence", MGMT),
         ("catalog.policy_status", "CatalogPolicyStatus", ALL4), ("events.page", "Events", ALL4),
         # Split completion (U97, U98): every catalog read the Index library uses.
         ("catalog.source_draft", "CatalogSourceMutationDraft", MGMT),
         ("catalog.source_observation", "CatalogSourceChangeObservation", MGMT),
         ("catalog.pending_source", "CatalogPendingSourceChange", MGMT),
-        ("catalog.split_source_state", "CatalogSplitSourceState", MGMT),
-        ("catalog.split_receipt", "CatalogSplitReceipt", MGMT),
-        ("catalog.split_recovery_receipt", "CatalogSplitRecoveryReceipt", MGMT),
         ("catalog.policy_resume_receipt", "CatalogPolicyResumeReceipt", MGMT),
         # U103: usage and recent logs are basic status in the Explorer.
         ("usage.document", "UsageDocument", ALL4),
@@ -522,6 +512,8 @@ def operations():
                                         ("evidence.native_read_scoped", "NativeReadScoped",
                                          ["pipe", "airkctl", "session"])):
         yield row(operation, method, "evidence", surfaces, "read", "read", read_e)
+    yield row("indexes.status", "IndexStatus", "management", ["admin"],
+              "read", "read", read_m, local_read=True)
     yield row("workbench.client_inventory", "WorkbenchClientInventory", "management", ["admin"],
               "read", "read", read_m, local_read=True)
     yield row("workbench.scoring_status", "WorkbenchScoring.Status", "management", ["pipe", "admin"],
@@ -542,9 +534,7 @@ def operations():
         ("requests.forget", "ClientRequestForget", MGMT, "mutation", "natural", natural),
         ("catalog.apply", "CatalogApply", MGMT, "destructive", "operation_digest", digest),
         ("catalog.index_setup_apply", "CatalogIndexSetupApply", MGMT, "mutation", "operation_digest", digest),
-        ("catalog.split_apply", "CatalogSplitApply", MGMT, "destructive", "operation_digest", digest),
         ("catalog.policy_resume", "CatalogPolicyResume", MGMT, "mutation", "request_key", keyed),
-        ("catalog.split_recover", "CatalogSplitRecover", MGMT, "mutation", "request_key", keyed),
         ("catalog.source_resolve", "CatalogSourceChangeResolve", MGMT, "mutation", "natural", natural),
         ("recovery.plan_create", "PlanCreate", MGMT, "mutation", "request_key", keyed),
         ("recovery.plan_execute", "PlanExecute", MGMT, "destructive", "operation_digest", digest),
@@ -656,7 +646,7 @@ def operations_document():
                          "idempotency": ["read", "request_key", "operation_digest", "natural"],
                          "conformance": ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"],
                          "key_mode": ["generate", "review"],
-                         "confirmation": ["catalog_target", "split_original_index", "plan_id", "storage_target"]},
+                         "confirmation": ["catalog_target", "plan_id", "storage_target"]},
         "operations": list(operations()),
         "never_over_http": NEVER,
         "invalid_tables": list(invalid_tables()),

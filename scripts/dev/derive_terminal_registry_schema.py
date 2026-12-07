@@ -32,13 +32,21 @@ REMOVED_TABLES = {
     "index_context_imports",
     "legacy_index_projects",
 }
+# Decision 85 (6 December 2026) removed index split. Its policy-2 and policy-3
+# tables leave the description-layer capture, which then describes policy 1.
+INDEX_SPLIT_TABLES = {
+    "index_split_extraction_policies",
+    "index_split_history",
+    "index_split_jobs",
+    "index_split_operations",
+    "index_split_participants",
+    "index_split_recoveries",
+}
 # terminal name -> retained predecessor captures that must all reduce to it.
 LAYOUTS = {
     "service-1.4.terminal-authority0": ["service-1.4.authority0"],
     "service-1.4.terminal-authority1": ["service-1.4.authority1"],
     "service-1.4.terminal-policy1": ["service-1.4.policy1"],
-    "service-1.4.terminal-policy2": ["service-1.4.policy2"],
-    "service-1.4.terminal-policy3": ["service-1.4.policy3"],
     "service-1.4.terminal-authority1-schema13": [
         "service-1.4.authority1-armed",
         "service-1.4.adopted-policy0",
@@ -47,16 +55,9 @@ LAYOUTS = {
         "service-1.4.policy1-armed",
         "service-1.4.adopted-policy1",
     ],
-    "service-1.4.terminal-policy2-schema13": [
-        "service-1.4.policy2-armed",
-        "service-1.4.adopted-policy2",
-    ],
-    "service-1.4.terminal-policy3-schema13": [
-        "service-1.4.policy3-armed",
-        "service-1.4.adopted-policy3",
-    ],
-    # The U105 description layer over policy 3 (fixtures/split/agents).
-    "service-1.4.terminal-policy3-descriptions": [
+    # The U105 description layer, captured over policy 3 (fixtures/split/agents),
+    # without the index split tables.
+    "service-1.4.terminal-policy1-descriptions": [
         "../../split/agents/registry-policy3-descriptions",
     ],
 }
@@ -67,7 +68,8 @@ def load(name, kind):
 
 
 def reduce(objects):
-    return [item for item in objects if item["tbl_name"] not in REMOVED_TABLES]
+    removed = REMOVED_TABLES | INDEX_SPLIT_TABLES
+    return [item for item in objects if item["tbl_name"] not in removed]
 
 
 def render(value):
@@ -89,6 +91,7 @@ def derived():
         "state_contract": "airk-state/1",
         "derived_by": "python scripts/dev/derive_terminal_registry_schema.py",
         "removed_tables": sorted(REMOVED_TABLES),
+        "index_split_removed_tables": sorted(INDEX_SPLIT_TABLES),
         "layouts": {name: sorted(sources) for name, sources in LAYOUTS.items()},
     })
     return files

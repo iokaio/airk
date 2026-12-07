@@ -538,7 +538,6 @@ fn policy(kernel: &Kernel, path: &str, kind: PathScope) -> Result<SourcePolicy> 
             rule_id: DenyId::from_identity(Incarnation::from_bytes([13; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
-            inherited_from: None,
         }],
     };
     value.validate()?;

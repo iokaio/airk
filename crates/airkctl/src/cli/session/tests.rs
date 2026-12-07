@@ -1332,7 +1332,6 @@ fn the_control_relay_forwards_exactly_the_session_rows() {
         "CatalogDetail",
         "CatalogPage",
         "CatalogPolicyStatus",
-        "CatalogSplitStatus",
         "ConfigureWatch",
         "Enqueue",
         "Events",

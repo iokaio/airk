@@ -46,12 +46,6 @@ test-group = "storage-heavy"
 [test-groups.native-service]
 max-threads = 1
 
-# Full split fixtures contend for the registry and read admission during
-# retirement. Give them one machine slot in every profile.
-[[profile.default.overrides]]
-filter = 'package(=airk-cli) & binary(=combined_reads) & test(/^split::/)'
-test-group = "native-service"
-
 [[profile.ci.overrides]]
 filter = 'package(airk-cli) & (binary(native_read_retry) | binary(legacy_native) | binary(pdf_worker) | binary(unix_guardian) | binary(native_worker_storage))'
 test-group = "native-service"

@@ -733,7 +733,6 @@ impl FileStore {
         &self,
         writer: &WriterLock,
     ) -> Result<CurrentFtsPermit> {
-        crate::service::collection::validate_split_store_access(self)?;
         let directory = super::gate::check_writer(self, writer)?;
         let snapshot = IndexWriter::fts_publication_snapshot(&directory)?;
         let scope = super::plain::decode_stored_scope(&snapshot.scope)?;
@@ -773,7 +772,6 @@ impl FileStore {
             !cancelled() && std::time::Instant::now() < deadline,
             "Current FTS repair cancelled or expired"
         );
-        crate::service::collection::validate_split_store_access(self)?;
         ensure!(
             crate::service::collection::settings_digest_with_writer(
                 self,

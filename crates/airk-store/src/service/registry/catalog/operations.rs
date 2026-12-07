@@ -407,27 +407,11 @@ pub(super) fn detach_retired_index_references(db: &Connection, index: IndexId) -
     super::source_change::require_no_retired_references(db, index)
 }
 
+/// Preview runs the same path inside the owning savepoint and rolls back.
 pub(super) fn mutate(
     db: &Connection,
     request: &CatalogRequest,
     runtime: &std::path::Path,
-) -> Result<()> {
-    mutate_with_context(db, request, runtime, MutationContext::Commit)
-}
-
-/// Native implementation context only. Preview always runs inside the owning
-/// savepoint and rolls back; it cannot attest a completed runtime fence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MutationContext {
-    Commit,
-    Preview,
-}
-
-fn mutate_with_context(
-    db: &Connection,
-    request: &CatalogRequest,
-    runtime: &std::path::Path,
-    context: MutationContext,
 ) -> Result<()> {
     let op = &request.operation;
     match op {
@@ -441,7 +425,7 @@ fn mutate_with_context(
             changed(db.execute("UPDATE query_projects SET definition_revision=?1 WHERE id=?2 AND definition_revision=?3",params![number(expected_definition_revision.next()?),id.to_string(),number(*expected_definition_revision)])?)?;
             super::descriptions::store(db,super::descriptions::DescriptionKind::Project,&id.to_string(),description.as_deref())?;
         }
-        CatalogOperation::ChangeIndexPolicy { .. } => super::policy::mutate(db,request,context)?,
+        CatalogOperation::ChangeIndexPolicy { .. } => super::policy::mutate(db,request)?,
         CatalogOperation::BeginIndexSourceChange {..}
         | CatalogOperation::CompleteIndexSourceChange {..}
         | CatalogOperation::RetireIndex {..} => super::source_change::mutate(db,request,runtime)?,
@@ -667,7 +651,7 @@ fn preview_reserved(
     // Savepoint rollback makes validation use the exact mutation path.
     db.execute_batch("SAVEPOINT catalog_preview")?;
     let result = (|| {
-        mutate_with_context(db, r, runtime, MutationContext::Preview)?;
+        mutate(db, r, runtime)?;
         let mut after = Vec::new();
         for (k, id) in &targets {
             after.extend(optional_item(db, *k, id)?);

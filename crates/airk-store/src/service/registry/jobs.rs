@@ -60,7 +60,7 @@ pub(super) fn require_request_capacity(connection: &Connection) -> Result<()> {
 // Unregister changes registration metadata only. It must not require resuming
 // source work to remove a paused project. Reviewed retained-only source policy
 // removal also runs while paused; it never captures or indexes source bytes.
-const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy') OR (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation')='split_work' AND json_extract(CAST(c.payload AS TEXT),'$.request.configuration.purpose') IN('destination_cleanup','original_cleanup','original_witness'))))))";
+const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy'))))";
 
 fn runs_while_paused(
     kind: JobKind,
@@ -100,11 +100,10 @@ const MAX_REQUESTS: i64 = 4096;
 
 fn job_eligibility(connection: &Connection) -> Result<String> {
     Ok(format!(
-        "({}) AND {} AND {} AND {}",
+        "({}) AND {} AND {}",
         super::maintenance::ELIGIBLE,
         super::recovery::ELIGIBLE,
-        super::catalog::policy::job_eligibility(connection)?,
-        super::catalog::split::job_eligibility(connection)?
+        super::catalog::policy::job_eligibility(connection)?
     ))
 }
 
@@ -515,13 +514,6 @@ impl ServiceRegistry {
             matches!(original.state, JobState::Failed | JobState::Canceled),
             JobError::NotRetryable
         );
-        ensure!(
-            !self.configuration_work(id)?.is_some_and(|work| matches!(
-                work.request.configuration,
-                airk_core::service_configuration::ProjectConfiguration::SplitWork { .. }
-            )),
-            "split work requires exact saved-operation recovery"
-        );
         self.enqueue_impl(
             original.project,
             caller,
@@ -543,13 +535,6 @@ impl ServiceRegistry {
         request: &airk_core::service_configuration::ConfigurationRequest,
         engine: Sha256Digest,
     ) -> Result<JobRecord> {
-        ensure!(
-            !matches!(
-                request.configuration,
-                airk_core::service_configuration::ProjectConfiguration::SplitWork { .. }
-            ),
-            "split work requires its exact admitted lifecycle"
-        );
         request.validate()?;
         let request: airk_core::service_configuration::ConfigurationRequest =
             serde_json::from_slice(&serde_json::to_vec(request)?)?;
@@ -1803,11 +1788,8 @@ mod tests {
     use airk_core::service::ProjectRegistration;
 
     #[test]
-    fn paused_native_control_matches_exact_sql_classification_for_all_split_purposes() -> Result<()>
-    {
-        use airk_core::{
-            catalog_split::SplitJobPurpose, service_configuration::ProjectConfiguration as C,
-        };
+    fn paused_native_control_matches_exact_sql_classification() -> Result<()> {
+        use airk_core::service_configuration::ProjectConfiguration as C;
         let db = Connection::open_in_memory()?;
         let sql = format!(
             "WITH j(id,kind) AS (VALUES('classification',?1)), service_configuration(job,payload) AS (VALUES('classification',?2)) SELECT {RUN_WHILE_PAUSED} FROM j"
@@ -1869,42 +1851,6 @@ mod tests {
                 "owner_binding":digest,"namespace":"collections-1.4","collection":"classification","epoch":1,
                 "roots":[],"positive_includes":null,"denies":[]}}))?;
         classify(JobKind::Configure, Some(&policy), true)?;
-        for purpose in [
-            SplitJobPurpose::DestinationBuild,
-            SplitJobPurpose::OriginalWitness,
-            SplitJobPurpose::OriginalRemoval,
-            SplitJobPurpose::DestinationCleanup,
-            SplitJobPurpose::OriginalCleanup,
-        ] {
-            let configuration = C::SplitWork {
-                operation_id: Incarnation::from_bytes([4; 16]),
-                request_digest: digest,
-                expected_receipt_digest: digest,
-                purpose,
-                require_semantic_ready: false,
-            };
-            classify(
-                JobKind::Configure,
-                Some(&configuration),
-                matches!(
-                    purpose,
-                    SplitJobPurpose::OriginalWitness
-                        | SplitJobPurpose::DestinationCleanup
-                        | SplitJobPurpose::OriginalCleanup
-                ),
-            )?;
-        }
-        classify(
-            JobKind::Configure,
-            Some(&C::SplitWork {
-                operation_id: Incarnation::from_bytes([4; 16]),
-                request_digest: digest,
-                expected_receipt_digest: digest,
-                purpose: SplitJobPurpose::DestinationBuild,
-                require_semantic_ready: true,
-            }),
-            false,
-        )?;
         for configuration in [
             C::Vectors { enabled: true },
             C::Vectors { enabled: false },

@@ -155,7 +155,6 @@ pub struct AdminPlane {
     instance: Incarnation,
     clock: Clock,
     random: Random,
-    split_owner: Arc<dyn Fn() -> Result<Incarnation, AdminCode> + Send + Sync>,
     secrets: Arc<Mutex<Secrets>>,
     native: Arc<Mutex<native::Requests>>,
     native_admission: Option<Arc<dyn Fn() -> Result<(), AdminCode> + Send + Sync>>,
@@ -304,7 +303,6 @@ impl AdminPlane {
             instance,
             clock,
             random,
-            split_owner: Arc::new(mutations::split_owner),
             secrets: Arc::new(Mutex::new(Secrets {
                 sessions: secrets::Sessions::new(instance),
                 active_requests: 0,
@@ -658,15 +656,7 @@ impl AdminPlane {
             .filter(|rule| rule.mode == KeyMode::Generate);
         let key = match generate {
             Some(rule) => {
-                match mutations::generate(
-                    &self.dispatch,
-                    &self.random,
-                    &*self.split_owner,
-                    rule,
-                    &mut body,
-                )
-                .await?
-                {
+                match mutations::generate(&self.dispatch, &self.random, rule, &mut body).await? {
                     Ok(key) => Some(key),
                     Err(refused) => return Ok(native(operation, refused)),
                 }
@@ -1366,14 +1356,6 @@ fn prepared_receipt(method: &ControlMethod) -> (Option<&'static str>, Option<Con
                 key: key.clone(),
             },
         ),
-        ControlMethod::CatalogSplitRecover { request } => (
-            "catalog.split_recovery_receipt",
-            ControlMethod::CatalogSplitRecoveryReceipt {
-                operation_id: request.operation_id,
-                caller: request.caller,
-                key: request.key.clone(),
-            },
-        ),
         ControlMethod::Retry { caller, key, .. } => (
             "requests.receipt",
             ControlMethod::RequestReceipt {
@@ -1412,32 +1394,6 @@ fn prepared_receipt_known(method: &ControlMethod, response: &ControlResponse) ->
                 && operation_id == found_operation
                 && caller == found_caller
                 && key == found_key
-        }
-        (
-            ControlMethod::CatalogSplitRecoveryReceipt {
-                operation_id,
-                caller,
-                key,
-            },
-            ControlResponse::CatalogSplitRecoveryReceipt {
-                operation_id: found_operation,
-                caller: found_caller,
-                key: found_key,
-                receipt: Some(receipt),
-                expired: false,
-                ..
-            },
-        ) => {
-            operation_id == found_operation
-                && caller == found_caller
-                && key == found_key
-                && receipt.request.operation_id == *operation_id
-                && receipt.request.caller == *caller
-                && receipt.request.key == *key
-                && !matches!(
-                    receipt.outcome,
-                    airk_core::catalog_split::SplitRecoveryOutcome::Unknown { .. }
-                )
         }
         (
             ControlMethod::RequestReceipt { .. },

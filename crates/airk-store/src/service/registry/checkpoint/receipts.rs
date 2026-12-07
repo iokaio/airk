@@ -17,7 +17,6 @@ pub(super) fn capture_operation_receipts(
     let mut statement = connection.prepare(&format!("SELECT id,kind,stage,revision,length(payload),substr(payload,1,65537) FROM index_operation_receipts ORDER BY id LIMIT {}", MAX_ROWS + 1))?;
     let mut rows = statement.query([])?;
     let mut count = 0;
-    let mut classifier = catalog::split::CheckpointReceiptClassifier::default();
     while let Some(row) = rows.next()? {
         count += 1;
         ensure!(
@@ -34,15 +33,7 @@ pub(super) fn capture_operation_receipts(
             payload.len() <= MAX_ROW_BYTES && usize::try_from(length)? == payload.len(),
             CheckpointLimit("operation receipt bytes")
         );
-        if terminal(
-            &mut classifier,
-            connection,
-            &id,
-            &kind,
-            &stage,
-            revision,
-            &payload,
-        )? {
+        if terminal(&id, &kind, &stage, revision, &payload)? {
             continue;
         }
         ensure!(
@@ -62,8 +53,6 @@ pub(super) fn capture_operation_receipts(
 }
 
 pub(crate) fn terminal(
-    classifier: &mut catalog::split::CheckpointReceiptClassifier,
-    connection: &Connection,
     id: &str,
     kind: &str,
     stage: &str,
@@ -96,9 +85,6 @@ pub(crate) fn terminal(
                 "checkpoint unfenced metadata receipt requires a native fence"
             );
             Ok(true)
-        }
-        (kind, _) if kind.starts_with("catalog_split_final_") => {
-            classifier.terminal(connection, id, kind, stage, revision, payload)
         }
         // Unknown owners and stages remain accepted work; a familiar stage
         // string never grants permission to stop its native owner.

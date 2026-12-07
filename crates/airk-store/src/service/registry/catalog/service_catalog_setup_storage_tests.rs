@@ -347,3 +347,75 @@ fn initial_collection_gate_accepts_only_the_exact_empty_native_slot_and_preserve
     assert!(std::fs::symlink_metadata(&exact)?.file_type().is_symlink());
     Ok(())
 }
+
+/// Moved from the removed index split storage module (decision 85): the
+/// anchored replace is shared by retention migration.
+#[test]
+fn anchored_owner_replace_refuses_changed_target_then_publishes_exact_owned_file() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let path = temporary.path().canonicalize()?;
+    let pin = SetupDirectory::open_canonical(&path)?;
+    let original = pin.create_file(OsStr::new("service-owner.json"), b"old owner")?;
+    let prepared = pin.create_file(OsStr::new("prepared-owner"), b"new owner")?;
+    let foreign = pin.create_file(OsStr::new("foreign"), b"unrelated metadata")?;
+    assert!(
+        pin.replace_file_to(
+            OsStr::new("prepared-owner"),
+            &prepared,
+            &pin,
+            OsStr::new("service-owner.json"),
+            &foreign
+        )
+        .is_err()
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("service-owner.json"), 64)?,
+        b"old owner"
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("prepared-owner"), 64)?,
+        b"new owner"
+    );
+    pin.replace_file_to(
+        OsStr::new("prepared-owner"),
+        &prepared,
+        &pin,
+        OsStr::new("service-owner.json"),
+        &original,
+    )?;
+    assert_eq!(
+        pin.read_file(OsStr::new("service-owner.json"), 64)?,
+        b"new owner"
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("foreign"), 64)?,
+        b"unrelated metadata"
+    );
+    Ok(())
+}
+
+/// Moved from the removed index split storage module (decision 85).
+#[test]
+fn anchored_replace_never_reopens_a_rebound_logical_parent() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let base = temporary.path().canonicalize()?;
+    let named = base.join("owned");
+    std::fs::create_dir(&named)?;
+    let pin = SetupDirectory::open_canonical(&named)?;
+    let original = pin.create_file(OsStr::new("owner"), b"old")?;
+    let prepared = pin.create_file(OsStr::new("prepared"), b"new")?;
+    let retained = base.join("retained");
+    std::fs::rename(&named, &retained)?;
+    std::fs::create_dir(&named)?;
+    std::fs::write(named.join("owner"), b"foreign source")?;
+    pin.replace_file_to(
+        OsStr::new("prepared"),
+        &prepared,
+        &pin,
+        OsStr::new("owner"),
+        &original,
+    )?;
+    assert_eq!(std::fs::read(named.join("owner"))?, b"foreign source");
+    assert_eq!(std::fs::read(retained.join("owner"))?, b"new");
+    Ok(())
+}

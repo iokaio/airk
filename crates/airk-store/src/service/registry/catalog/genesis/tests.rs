@@ -349,28 +349,6 @@ const S3_REGISTRY_FIXTURES: &[(&str, &str, &str)] = &[
         )),
     ),
     (
-        "service-1.4.policy2",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy2.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy2.meta.json"
-        )),
-    ),
-    (
-        "service-1.4.policy3",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy3.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy3.meta.json"
-        )),
-    ),
-    (
         "service-1.4.authority1-armed",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -393,28 +371,6 @@ const S3_REGISTRY_FIXTURES: &[(&str, &str, &str)] = &[
         )),
     ),
     (
-        "service-1.4.policy2-armed",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy2-armed.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy2-armed.meta.json"
-        )),
-    ),
-    (
-        "service-1.4.policy3-armed",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy3-armed.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.policy3-armed.meta.json"
-        )),
-    ),
-    (
         "service-1.4.adopted-policy0",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -434,28 +390,6 @@ const S3_REGISTRY_FIXTURES: &[(&str, &str, &str)] = &[
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/schema/airk-state-1/service-1.4.adopted-policy1.meta.json"
-        )),
-    ),
-    (
-        "service-1.4.adopted-policy2",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.adopted-policy2.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.adopted-policy2.meta.json"
-        )),
-    ),
-    (
-        "service-1.4.adopted-policy3",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.adopted-policy3.objects.json"
-        )),
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/schema/airk-state-1/service-1.4.adopted-policy3.meta.json"
         )),
     ),
 ];
@@ -490,13 +424,9 @@ pub(in crate::service::registry::catalog) const TERMINAL_REGISTRY_FIXTURES: &[(
     terminal_fixture!("service-1.4.terminal-authority0"),
     terminal_fixture!("service-1.4.terminal-authority1"),
     terminal_fixture!("service-1.4.terminal-policy1"),
-    terminal_fixture!("service-1.4.terminal-policy2"),
-    terminal_fixture!("service-1.4.terminal-policy3"),
     terminal_fixture!("service-1.4.terminal-authority1-schema13"),
     terminal_fixture!("service-1.4.terminal-policy1-schema13"),
-    terminal_fixture!("service-1.4.terminal-policy2-schema13"),
-    terminal_fixture!("service-1.4.terminal-policy3-schema13"),
-    terminal_fixture!("service-1.4.terminal-policy3-descriptions"),
+    terminal_fixture!("service-1.4.terminal-policy1-descriptions"),
 ];
 
 pub(in crate::service::registry::catalog) fn s3_fixture(
@@ -638,11 +568,7 @@ type S3Layer = (&'static str, fn(&Connection) -> Result<()>);
 /// (change-log entry 68 part 3) derived from the retained captures.
 #[test]
 fn current_genesis_and_layers_reproduce_terminal_airk_state_1_registry_schema() -> Result<()> {
-    let layers: [S3Layer; 3] = [
-        ("policy1", super::super::apply_policy_v1_layout),
-        ("policy2", super::super::apply_split_v2_layout),
-        ("policy3", super::super::apply_split_extraction_v3_layout),
-    ];
+    let layers: [S3Layer; 1] = [("policy1", super::super::apply_policy_v1_layout)];
     for armed in [false, true] {
         let temp = tempfile::tempdir()?;
         let mut saved = s3_settled(temp.path(), !armed)?;
@@ -714,16 +640,10 @@ fn current_reader_recognizes_every_retained_airk_state_1_registry_layout() -> Re
         ("service-1.4.authority0", Some(Authority0), 12),
         ("service-1.4.authority1", Some(Authority1), 12),
         ("service-1.4.policy1", Some(Policy1), 12),
-        ("service-1.4.policy2", Some(Policy2), 12),
-        ("service-1.4.policy3", Some(Policy3), 12),
         ("service-1.4.authority1-armed", Some(Authority1), 13),
         ("service-1.4.policy1-armed", Some(Policy1), 13),
-        ("service-1.4.policy2-armed", Some(Policy2), 13),
-        ("service-1.4.policy3-armed", Some(Policy3), 13),
         ("service-1.4.adopted-policy0", Some(Authority1), 13),
         ("service-1.4.adopted-policy1", Some(Policy1), 13),
-        ("service-1.4.adopted-policy2", Some(Policy2), 13),
-        ("service-1.4.adopted-policy3", Some(Policy3), 13),
     ];
     assert_eq!(cases.len(), S3_REGISTRY_FIXTURES.len());
     for (label, layout, version) in cases {
@@ -764,15 +684,11 @@ fn current_reader_recognizes_every_terminal_registry_layout() -> Result<()> {
         ("service-1.4.terminal-authority0", Schema12, 12),
         ("service-1.4.terminal-authority1", Schema12, 12),
         ("service-1.4.terminal-policy1", Schema12Policy1, 12),
-        ("service-1.4.terminal-policy2", Schema12Policy2, 12),
-        ("service-1.4.terminal-policy3", Schema12Policy3, 12),
         ("service-1.4.terminal-authority1-schema13", Schema12, 13),
         ("service-1.4.terminal-policy1-schema13", Schema12Policy1, 13),
-        ("service-1.4.terminal-policy2-schema13", Schema12Policy2, 13),
-        ("service-1.4.terminal-policy3-schema13", Schema12Policy3, 13),
         (
-            "service-1.4.terminal-policy3-descriptions",
-            Schema12Policy3,
+            "service-1.4.terminal-policy1-descriptions",
+            Schema12Policy1,
             12,
         ),
     ];
@@ -805,10 +721,11 @@ fn current_reader_recognizes_every_terminal_registry_layout() -> Result<()> {
 // Fixture: fixtures/split/agents/registry-policy3-descriptions.*, the retained
 // policy3 objects plus the layer DDL rendered by Python sqlite3 (independent
 // of this Rust path). Retained fixtures above never carry the layer.
-// The terminal fixture is that reviewed fixture without the removed tables.
+// The terminal fixture is that reviewed fixture without the removed tables
+// and without the index split tables (decision 85), so it describes policy 1.
 
 #[test]
-fn description_layer_over_policy3_reproduces_its_reviewed_fixture() -> Result<()> {
+fn description_layer_over_policy1_reproduces_its_reviewed_fixture() -> Result<()> {
     for (label, objects, _) in S3_REGISTRY_FIXTURES {
         assert!(
             !objects.contains("catalog_descriptions"),
@@ -817,19 +734,13 @@ fn description_layer_over_policy3_reproduces_its_reviewed_fixture() -> Result<()
     }
     let temp = tempfile::tempdir()?;
     let mut saved = s3_settled(temp.path(), false)?;
-    for apply in [
-        super::super::apply_policy_v1_layout,
-        super::super::apply_split_v2_layout,
-        super::super::apply_split_extraction_v3_layout,
-    ] {
-        let tx = saved.connection.transaction()?;
-        apply(&tx)?;
-        tx.commit()?;
-    }
+    let tx = saved.connection.transaction()?;
+    super::super::apply_policy_v1_layout(&tx)?;
+    tx.commit()?;
     s3_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &saved.connection,
-        "service-1.4.terminal-policy3",
+        "service-1.4.terminal-policy1",
     )?;
     let tx = saved.connection.transaction()?;
     super::super::descriptions::apply_layout(&tx)?;
@@ -839,11 +750,11 @@ fn description_layer_over_policy3_reproduces_its_reviewed_fixture() -> Result<()
     s3_assert(
         TERMINAL_REGISTRY_FIXTURES,
         &saved.connection,
-        "service-1.4.terminal-policy3-descriptions",
+        "service-1.4.terminal-policy1-descriptions",
     )?;
     assert_eq!(
         super::super::validate_catalog_layout(&saved.connection)?,
-        super::super::CatalogLayout::Schema12Policy3
+        super::super::CatalogLayout::Schema12Policy1
     );
     super::super::validate_existing(&saved.connection)?;
     Ok(())

@@ -142,7 +142,6 @@ impl Collection {
     /// any supported file remains a failure, never an absent/default setting.
     pub fn capture_saved_settings(&self) -> Result<CapturedCollectionSettings> {
         let selected = self.select_existing_locked()?;
-        validate_split_store_access(&selected.store)?;
         let _writer = selected.store.existing_writer_exclusion()?;
         let incarnation = selected
             .store

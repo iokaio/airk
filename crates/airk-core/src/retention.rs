@@ -404,42 +404,6 @@ impl RetentionMigrationResult {
     }
 }
 
-/// Compact reviewed reference; never carries the private policy body on a public frame.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SplitExtractionPolicyReference {
-    pub schema: u32,
-    pub policy_body_digest: Sha256Digest,
-    pub configured_policy_digest: Sha256Digest,
-    pub encoded_bytes: u32,
-    pub retained_profile: RetainedProfile,
-    pub legacy_fallback_detail: IndexDetail,
-    pub required_extraction_contract: u32,
-}
-impl SplitExtractionPolicyReference {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.schema == 1
-                && self.required_extraction_contract == PROFILE_CONTRACT
-                && (1..=131_072).contains(&self.encoded_bytes),
-            "invalid split extraction policy reference"
-        );
-        Ok(())
-    }
-    pub fn validate_body(&self, canonical_stored_body: &[u8]) -> Result<()> {
-        self.validate()?;
-        ensure!(
-            canonical_stored_body.len() == self.encoded_bytes as usize
-                && crate::identity::framed_digest(
-                    b"airk/split-extraction-policy-body/1",
-                    &[canonical_stored_body]
-                ) == self.policy_body_digest,
-            "split extraction policy body differs"
-        );
-        Ok(())
-    }
-}
-
 /// Bounded metadata catalog, separate from legacy index_detail and reply projection.
 pub fn catalog() -> serde_json::Value {
     serde_json::json!({"schema":1,"profiles":["lean","rich"],"profile_contract":PROFILE_CONTRACT,"policy_version":4,"algorithm":ALGORITHM,"requires_native_owned_collection":true,"existing_publication_required":true,"qualified_current_producers":["rust","project-manifest","markdown","instruction-markdown","docx"],"qualification":"complete exact current producer identity; other families/versions remain explicit legacy fallback","default_changed":false,"reply_independent":true,"semantic_pipeline_changed":false,"ocr":"unchanged explicit operations and provenance; no implicit setup"})

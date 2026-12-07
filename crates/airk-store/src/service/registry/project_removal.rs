@@ -109,10 +109,6 @@ impl ServiceRegistry {
             return Ok(false);
         }
         super::catalog::source_change::require_retired(&self.connection, project)?;
-        ensure!(
-            self.catalog_active_split_for_binding(project)?.is_none(),
-            "active split recovery owns this retired participant; finish exact split recovery first"
-        );
         let registration = self.retained_project(project)?.registration;
         let policy = super::catalog::policy::retired_for_binding(&self.connection, project)?;
         let directory = Path::new(&registration.data_root)

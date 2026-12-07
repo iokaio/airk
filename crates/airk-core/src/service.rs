@@ -41,9 +41,6 @@ pub enum CatalogOutcomeObservation {
     IndexSetup {
         receipt: Box<crate::catalog_setup::IndexSetupReceipt>,
     },
-    IndexSplit {
-        snapshot: Box<crate::catalog_split::SplitSnapshot>,
-    },
 }
 
 fn combined_present<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
@@ -153,31 +150,6 @@ pub enum ControlMethod {
     /// Explicit native recovery discovery; None is not completion evidence.
     CatalogPendingSourceChange {
         index_id: crate::index_catalog::IndexId,
-    },
-    CatalogSplitDraft {
-        selection: Box<crate::catalog_split_draft::SplitDraftSelection>,
-    },
-    CatalogSplitSourceState {
-        index_id: crate::index_catalog::IndexId,
-        expected_catalog_revision: crate::index_catalog::CatalogRevision,
-    },
-    CatalogSplitApply {
-        draft: Box<crate::catalog_split_draft::SplitDraft>,
-    },
-    CatalogSplitStatus {
-        operation_id: Incarnation,
-    },
-    CatalogSplitReceipt {
-        caller: Incarnation,
-        key: RequestKey,
-    },
-    CatalogSplitRecover {
-        request: Box<crate::catalog_split::SplitRecoveryRequest>,
-    },
-    CatalogSplitRecoveryReceipt {
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
     },
     CatalogPolicyStatus {
         index_id: crate::index_catalog::IndexId,
@@ -746,13 +718,6 @@ impl ControlMethod {
             | Self::CatalogIndexSetupDraft { .. }
             | Self::CatalogIndexSetupApply { .. }
             | Self::CatalogIndexSetupReceipt { .. }
-            | Self::CatalogSplitSourceState { .. }
-            | Self::CatalogSplitDraft { .. }
-            | Self::CatalogSplitApply { .. }
-            | Self::CatalogSplitStatus { .. }
-            | Self::CatalogSplitReceipt { .. }
-            | Self::CatalogSplitRecover { .. }
-            | Self::CatalogSplitRecoveryReceipt { .. }
             | Self::CatalogPreview { .. }
             | Self::CatalogApply { .. }
             | Self::CatalogReceipt { .. }
@@ -1259,38 +1224,6 @@ pub enum ControlResponse {
         index_id: crate::index_catalog::IndexId,
         snapshot: Option<crate::catalog_policy::PolicySnapshot>,
         job: Option<JobRecord>,
-    },
-    CatalogSplitDraft {
-        draft: Box<crate::catalog_split_draft::SplitDraft>,
-    },
-    CatalogSplitSourceState {
-        state: Box<crate::catalog_split::SplitSourceState>,
-        capabilities: crate::index_catalog::CatalogCapabilities,
-    },
-    CatalogSplitAccepted {
-        snapshot: Box<crate::catalog_split::SplitSnapshot>,
-    },
-    CatalogSplitStatus {
-        operation_id: Incarnation,
-        snapshot: Option<Box<crate::catalog_split::SplitSnapshot>>,
-    },
-    CatalogSplitReceipt {
-        caller: Incarnation,
-        key: RequestKey,
-        snapshot: Option<Box<crate::catalog_split::SplitSnapshot>>,
-        expired: bool,
-    },
-    CatalogSplitRecovered {
-        receipt: Box<crate::catalog_split::SplitRecoveryReceipt>,
-        snapshot: Box<crate::catalog_split::SplitSnapshot>,
-    },
-    CatalogSplitRecoveryReceipt {
-        operation_id: Incarnation,
-        caller: Incarnation,
-        key: RequestKey,
-        receipt: Option<Box<crate::catalog_split::SplitRecoveryReceipt>>,
-        snapshot: Option<Box<crate::catalog_split::SplitSnapshot>>,
-        expired: bool,
     },
     CatalogPolicyResumed {
         index_id: crate::index_catalog::IndexId,

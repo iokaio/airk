@@ -54,7 +54,7 @@ fn validate_retired_metadata_file(
             .context("retained policy vanished")?
             .validate_registration(registration)
     } else {
-        super::split::validate_retained_capsule_file(path)
+        anyhow::bail!("unknown retained collection metadata is preserved")
     }
 }
 
@@ -292,7 +292,7 @@ impl Collection {
             let retirement: CleanBreakRetirement = json(&marker)?;
             return finish_clean_break_metadata(&directory, registration, &retirement);
         }
-        if !Self::purge_removed_turn_mode(registration, lease, None, None, namespace)? {
+        if !Self::purge_removed_turn_mode(registration, lease, namespace)? {
             return Ok(false);
         }
         if !directory.try_exists()? {
@@ -359,22 +359,12 @@ impl Collection {
         registration: &ProjectRegistration,
         lease: &ProjectLease,
     ) -> Result<bool> {
-        Self::purge_removed_turn_inner(registration, lease, None, None)
-    }
-    pub(crate) fn purge_removed_turn_inner(
-        registration: &ProjectRegistration,
-        lease: &ProjectLease,
-        split_access: Option<&SplitBuildPermit>,
-        funding: Option<&crate::quota::funding::FundingUse>,
-    ) -> Result<bool> {
-        Self::purge_removed_turn_mode(registration, lease, split_access, funding, None)
+        Self::purge_removed_turn_mode(registration, lease, None)
     }
 
     fn purge_removed_turn_mode(
         registration: &ProjectRegistration,
         lease: &ProjectLease,
-        split_access: Option<&SplitBuildPermit>,
-        funding: Option<&crate::quota::funding::FundingUse>,
         namespace: Option<&CleanBreakNamespaceOwner<'_>>,
     ) -> Result<bool> {
         ensure!(
@@ -421,26 +411,11 @@ impl Collection {
             &registration.root,
             &registration.collection,
         )?;
-        let retained_split = collection.owner.required_split.is_some();
-        if let Some(pointer) = &collection.owner.required_split {
-            if let Some(namespace) = namespace {
-                super::split::validate_capsule_for_clean_break(&directory, pointer, namespace)?;
-            } else {
-                super::split::validate_capsule_for_retirement(&directory, pointer, split_access)?;
-            }
-        }
         // A dead funded capture's exact stage remains owned until the native
         // payload-disposal checkpoint below. Recognize ONLY the admitted ledger
         // paths; do not classify a prefix as safe or delete staging early.
         let admitted_staging = if let Some(namespace) = namespace {
             namespace.exact_staging_paths(registration)?
-        } else if let Some(funding) = funding {
-            let permit =
-                split_access.context("funded staging disposal requires claimed cleanup access")?;
-            let store = FileStore::new(&directory)
-                .with_split_access(permit.clone())?
-                .with_operation_funding(funding.clone())?;
-            Quota::for_store(&store)?.operation_staging_for_disposal(funding)?
         } else {
             std::collections::BTreeSet::new()
         };
@@ -465,13 +440,6 @@ impl Collection {
                     plain(&path)?.is_dir(),
                     "invalid exact funded staging directory"
                 );
-                continue;
-            }
-            if name.starts_with("split-state-") && retained_split {
-                super::split::validate_retained_capsule_file(&path)?;
-                if let Some(namespace) = namespace {
-                    super::split::validate_retained_capsule_for_clean_break(&path, namespace)?;
-                }
                 continue;
             }
             if name == "incarnations" || name == ".current-gates" {
@@ -557,13 +525,7 @@ impl Collection {
                     // Old quota rows remain immutable until whole-root retirement.
                     return Ok(false);
                 }
-                let mut store = FileStore::new(&path);
-                if let Some(permit) = split_access {
-                    store = store.with_split_access(permit.clone())?;
-                }
-                if let Some(funding) = funding {
-                    store = store.with_operation_funding(funding.clone())?;
-                }
+                let store = FileStore::new(&path);
                 let writer = store.lock()?;
                 let gate = Gate::exclusive(&store, &writer)?;
                 // An interrupted purge can retain the owner after deleting
@@ -576,41 +538,8 @@ impl Collection {
                     }),
                     "removal slot owner differs from its source"
                 );
-                let incarnation = if funding.is_some() {
-                    let incarnation = store.service_incarnation()?;
-                    ensure!(
-                        scope
-                            .as_ref()
-                            .is_none_or(|scope| Some(scope.incarnation) == incarnation),
-                        "funded removal slot differs from its owner"
-                    );
-                    incarnation
-                } else {
-                    scope.map(|scope| scope.incarnation)
-                };
+                let incarnation = scope.map(|scope| scope.incarnation);
                 let quota = Quota::for_store(&store)?;
-                if let Some(funding) = funding {
-                    ensure!(
-                        quota
-                            .funded_children(funding)?
-                            .iter()
-                            .all(|child| child.closed
-                                || !matches!(
-                                    child.kind,
-                                    crate::quota::funding::FundingChildKind::Reservation { .. }
-                                )),
-                        "split cleanup must explicitly adopt/reconcile captured reservations before disposal"
-                    );
-                }
-                // Refuse a crossed/ordinary quota before deleting a journal or
-                // any payload needed to recover an active funded child.
-                for grant in quota.current_grants(&writer)? {
-                    if (funding.is_none() && last_slot)
-                        || Some(grant.scope().incarnation) == incarnation
-                    {
-                        grant.require_release_authority()?;
-                    }
-                }
                 let (files, mut directories) = retirement_inventory(&path)?;
                 let ordinary: Vec<_> = files
                     .iter()
@@ -627,13 +556,8 @@ impl Collection {
                 if files.len() > 4096 {
                     return Ok(false);
                 }
-                if funding.is_some() {
-                    store.reconcile_disposed_operation_funding(&writer, &quota, &gate)?;
-                }
                 for grant in quota.current_grants(&writer)? {
-                    if (funding.is_none() && last_slot)
-                        || Some(grant.scope().incarnation) == incarnation
-                    {
+                    if last_slot || Some(grant.scope().incarnation) == incarnation {
                         grant.release(&writer)?;
                     }
                 }
@@ -692,7 +616,7 @@ impl Collection {
                 .is_some_and(|name| name == "service-owner.json")
         });
         for path in top {
-            if (policy.is_some() || retained_split)
+            if policy.is_some()
                 && path
                     .file_name()
                     .is_some_and(|name| name == "service-owner.json")
@@ -701,7 +625,7 @@ impl Collection {
             }
             fs::remove_file(path)?;
         }
-        if policy.is_none() && !retained_split {
+        if policy.is_none() {
             fs::remove_dir(&directory)?;
         }
         Ok(true)

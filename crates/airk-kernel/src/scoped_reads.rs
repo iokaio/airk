@@ -912,7 +912,6 @@ impl Kernel {
     }
     pub fn require_unrestricted_read(&self) -> Result<()> {
         ensure!(self.read_scope.is_none(), ScopeReadRefused);
-        airk_store::service::collection::validate_split_store_access(&self.store)?;
         Ok(())
     }
     /// Complete current-index aggregates require frozen authority for every
@@ -1550,7 +1549,6 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([91; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         };
         policy.validate()?;

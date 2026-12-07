@@ -71,12 +71,7 @@ fn roster(
     );
     let registry = saved_roster(control, namespace, registrations)?;
     for registration in registrations {
-        for source in crate::service::collection::clean_break_retained_source_roots(
-            &registry,
-            registration,
-            namespace,
-            registrations,
-        )? {
+        for source in registry.retained_source_roots(registration.binding)? {
             for source in [
                 PathBuf::from(&source),
                 canonical_location(Path::new(&source))?,
@@ -221,9 +216,6 @@ impl<'a> CleanBreakNamespaceOwner<'a> {
             _source: source,
         })
     }
-    pub(crate) fn namespace(&self) -> Incarnation {
-        self.namespace
-    }
     pub(crate) fn registrations(&self) -> &[ProjectRegistration] {
         &self.registrations
     }
@@ -332,7 +324,7 @@ fn storage_inventory(
                 result.file(&[text], 0, true);
             }
             ".quota-1.4" => {
-                let quota = clean_break_inventory(&root, data, registrations, namespace)?;
+                let quota = clean_break_inventory(&root, data, registrations)?;
                 result.files.extend(quota.files);
                 result.directories.extend(quota.directories);
                 for (binding, paths) in quota.staging {

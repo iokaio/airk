@@ -347,12 +347,7 @@ impl IndexLocations {
             ..Self::default()
         };
         for registration in &registrations {
-            for source in airk_store::service::collection::clean_break_retained_source_roots(
-                &registry,
-                registration,
-                namespace,
-                &registrations,
-            )? {
+            for source in registry.retained_source_roots(registration.binding)? {
                 let source = PathBuf::from(source);
                 result
                     .sources

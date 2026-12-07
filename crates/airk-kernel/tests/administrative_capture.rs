@@ -81,7 +81,6 @@ fn restrict(kernel: &Kernel) -> Result<()> {
             rule_id: DenyId::from_identity(Incarnation::from_bytes([123; 16])),
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
-            inherited_from: None,
         }],
     };
     kernel.apply_source_policy(&policy, Incarnation::from_bytes([124; 16]))?;

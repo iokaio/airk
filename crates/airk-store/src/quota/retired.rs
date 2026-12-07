@@ -144,8 +144,7 @@ impl<'a> AbsentCollectionSettlement<'a> {
                         "ledger.lock",
                         "policy.json",
                         "reservations",
-                        "current-grants",
-                        "split-allocations"
+                        "current-grants"
                     ]
                     .contains(&text),
                     "unknown quota control ownership"
@@ -157,14 +156,6 @@ impl<'a> AbsentCollectionSettlement<'a> {
                 }
             }
         }
-        // Operation funding refuses; fully acknowledged Current-owned children
-        // are ordinary growth credit and have a separate exact disposal plan.
-        let terminal_current = funding::RetiredCurrentInventory::capture(
-            &proof.control,
-            &proof.root,
-            &proof.root_path,
-            registration,
-        )?;
         let reservations = proof.control.open_dir(OsStr::new("reservations"))?;
         let mut ordinary = Vec::new();
         for (visited, entry) in reservations.entries()?.enumerate() {
@@ -231,9 +222,7 @@ impl<'a> AbsentCollectionSettlement<'a> {
         // selected-credit disposal, even if someone removed an old advisory.
         ensure!(
             proof.advisory.is_some()
-                || (terminal_current.as_ref().is_none_or(|plan| plan.is_empty())
-                    && ordinary.is_empty()
-                    && grants.as_ref().is_none_or(|(_, rows)| rows.is_empty())),
+                || (ordinary.is_empty() && grants.as_ref().is_none_or(|(_, rows)| rows.is_empty())),
             "selected retired credit requires its actual collection advisory"
         );
         // Every target lease and row is held and every inventory validated before
@@ -242,9 +231,6 @@ impl<'a> AbsentCollectionSettlement<'a> {
         proof.revalidate()?;
         checkpoint(SettlementPoint::BeforeUnlink)?;
         proof.revalidate()?;
-        if let Some(plan) = &terminal_current {
-            plan.apply()?;
-        }
         if let Some((directory, rows)) = &grants {
             for (name, row) in rows {
                 directory.unlink_file_if_identity(name, row)?;

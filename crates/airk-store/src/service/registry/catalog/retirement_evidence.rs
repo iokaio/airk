@@ -154,8 +154,7 @@ impl ServiceRegistry {
 /// committed (its registration is gone, or kept unregistered with its cleanup
 /// guard cleared) and `service_removed_projects` holds its exact cleanup
 /// identity. It keeps any definition still named by a membership, a context
-/// default, a source policy, an active split participant or an enabled
-/// source. Its sources, aliases and description go with it, and so does a
+/// default, a source policy or an enabled source. Its sources, aliases and description go with it, and so does a
 /// retained registration that nothing else refers to. Returns how many were
 /// deleted.
 pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
@@ -179,9 +178,8 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
             |row| row.get(0),
         )?)
     };
-    let (policies, splits, descriptions) = (
+    let (policies, descriptions) = (
         optional("index_source_policies")?,
-        optional("index_split_participants")?,
         optional("catalog_descriptions")?,
     );
     let mut statement =
@@ -198,14 +196,9 @@ pub(super) fn delete_retired_definitions(db: &Connection) -> Result<usize> {
             &format!(
                 "SELECT EXISTS(SELECT 1 FROM project_index_memberships WHERE index_id=?1) \
                  OR EXISTS(SELECT 1 FROM context_default_indexes WHERE index_id=?1) \
-                 OR EXISTS(SELECT 1 FROM index_sources WHERE index_id=?1 AND enabled<>0){}{}",
+                 OR EXISTS(SELECT 1 FROM index_sources WHERE index_id=?1 AND enabled<>0){}",
                 if policies {
                     " OR EXISTS(SELECT 1 FROM index_source_policies WHERE index_id=?1)"
-                } else {
-                    ""
-                },
-                if splits {
-                    " OR EXISTS(SELECT 1 FROM index_split_participants WHERE index_id=?1 AND active=1)"
                 } else {
                     ""
                 }

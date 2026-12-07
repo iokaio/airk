@@ -25,7 +25,7 @@ fn deletion_query() -> Value {
 }
 
 #[tokio::test]
-async fn explicit_retirement_allows_fresh_subset_index_without_split() -> Result<()> {
+async fn explicit_retirement_allows_fresh_subset_index() -> Result<()> {
     use airk_core::{
         catalog_management::{CatalogItem, CatalogKind, CatalogPageRequest, MAX_PAGE_BYTES},
         catalog_setup::{IndexSetupSelection, SetupStage},
@@ -78,7 +78,7 @@ async fn explicit_retirement_allows_fresh_subset_index_without_split() -> Result
     );
 
     // Reuse only one old source subtree with a distinct storage identity. This
-    // exercises ordinary setup, without any split operation or inherited child.
+    // exercises ordinary setup, without any inherited child.
     let selected_root = Path::new(&old.root).join("api").canonicalize()?;
     let new_data = f.owner.path().canonicalize()?.join("fresh-api-index");
     let selection = IndexSetupSelection {
@@ -329,27 +329,6 @@ async fn request_deletion_shutdown(f: &Fixture) -> Result<()> {
 async fn stop_deletion_service(f: &Fixture, service: &mut Option<OwnedProcess>) -> Result<()> {
     request_deletion_shutdown(f).await?;
     drop(service.take());
-    Ok(())
-}
-
-#[cfg(feature = "local-inference")]
-pub(crate) async fn stop_split_service(f: &Fixture, service: OwnedProcess) -> Result<()> {
-    request_deletion_shutdown(f).await?;
-    #[cfg(windows)]
-    {
-        // Stopping is only acceptance. Let the native owner release ordinary
-        // reservations before the fixture job drains any remaining descendants.
-        let process = service.child.id();
-        let exited = tokio::task::spawn_blocking(move || {
-            airk_process::detached::wait_for_exit(process, airkctl::lifecycle::EXIT)
-        })
-        .await??;
-        ensure!(
-            exited,
-            "plain split fixture service did not exit after shutdown"
-        );
-    }
-    drop(service);
     Ok(())
 }
 
@@ -610,7 +589,7 @@ async fn post_p14_individual_file_removal_keeps_healthy_index_and_reconciles_ret
     // be explicitly admitted, then drained before restoring that user choice.
     fixture_pause(&f, 2, false).await?;
     fixture_job(&f, 2, airk_core::service::JobKind::Index).await?;
-    super::super::split::pause_quiescent_original(&f, 2).await?;
+    super::super::retention::pause_quiescent_original(&f, 2).await?;
     f.session = affected_session.clone();
     let mut affected = McpSession::start(&f)?;
     let args = json!({"prefix":"api/","limit":16,"max_bytes":8192,"response_mode":"full"});
@@ -851,10 +830,9 @@ async fn post_p14_missing_collection_settles_ordinary_credit_without_poisoning_h
 }
 
 // Seed one independent ordinary-credit record through its existing quota
-// owner before a shared-root split. Hold no writer or lifecycle lock while the
-// native service performs cutover and retirement.
+// owner. Hold no writer or lifecycle lock while the service observes it.
 #[cfg(feature = "local-inference")]
-pub(crate) struct SharedSplitCredit {
+struct RetainedOrdinaryCredit {
     registration: airk_core::service::ProjectRegistration,
     scope: airk_store::quota::CurrentGrantScope,
     path: PathBuf,
@@ -862,8 +840,8 @@ pub(crate) struct SharedSplitCredit {
 }
 
 #[cfg(feature = "local-inference")]
-impl SharedSplitCredit {
-    pub(crate) fn retain(registration: &airk_core::service::ProjectRegistration) -> Result<Self> {
+impl RetainedOrdinaryCredit {
+    fn retain(registration: &airk_core::service::ProjectRegistration) -> Result<Self> {
         let quota = airk_store::quota::Quota::open_service(Path::new(&registration.data_root))?;
         let scope = retain_predecessor_current_grant(registration, &quota, [0xb3; 32])?;
         let mut records =
@@ -893,10 +871,10 @@ impl SharedSplitCredit {
         })
     }
 
-    pub(crate) fn require_original_record(&self) -> Result<()> {
+    fn require_original_record(&self) -> Result<()> {
         ensure!(
             fs::symlink_metadata(&self.path)?.is_file() && fs::read(&self.path)? == self.bytes,
-            "plain split changed the original ordinary grant at {}",
+            "the original ordinary grant changed at {}",
             self.path.display()
         );
         Ok(())
@@ -909,7 +887,7 @@ impl SharedSplitCredit {
         let owner = fixture.owner.path().canonicalize()?;
         ensure!(
             data != owner && data.starts_with(&owner),
-            "plain split quota must belong to this fixture's private data root"
+            "the quota must belong to this fixture's private data root"
         );
         let quota = airk_store::quota::Quota::open_service(&data)?;
         let collection = airk_store::service::collection::Collection::existing(
@@ -924,7 +902,7 @@ impl SharedSplitCredit {
             grants.len() == 1
                 && grants[0].scope() == &self.scope
                 && grants[0].capacity() == PREDECESSOR_CURRENT_CREDIT,
-            "plain split changed the exact original ordinary credit"
+            "the exact original ordinary credit changed"
         );
         let ledger = data.join(".quota-1.4/reservations");
         let mut observed = Vec::new();
@@ -939,7 +917,7 @@ impl SharedSplitCredit {
             }
             ensure!(
                 entry.file_type()?.is_file() && entry.metadata()?.len() <= 1024,
-                "invalid regular record in the split fixture"
+                "invalid regular record in the fixture"
             );
             let record: Value = serde_json::from_slice(&fs::read(&path)?)?;
             let scope = record["collection"]
@@ -967,7 +945,7 @@ impl SharedSplitCredit {
         }
         if !observed.is_empty() {
             eprintln!(
-                "plain split ordinary quota before owner sweep at {}: {observed:?}",
+                "ordinary quota before owner sweep at {}: {observed:?}",
                 data.display()
             );
         }
@@ -987,11 +965,11 @@ impl SharedSplitCredit {
                     .get(&registration.collection)
                     .is_some_and(|quota| quota.reserved_bytes == PREDECESSOR_CURRENT_CREDIT)
                 && remaining.is_empty(),
-            "plain split left excess quota after owner sweep: status={status:?}; records={remaining:?}"
+            "excess quota after owner sweep: status={status:?}; records={remaining:?}"
         );
         if !observed.is_empty() {
             eprintln!(
-                "plain split ordinary quota after owner sweep at {}: active={}, reserved_bytes={}, regular_records={}",
+                "ordinary quota after owner sweep at {}: active={}, reserved_bytes={}, regular_records={}",
                 data.display(),
                 status.active_reservations,
                 status.reserved_bytes,
@@ -1004,10 +982,10 @@ impl SharedSplitCredit {
 
 #[cfg(feature = "local-inference")]
 #[test]
-fn shared_split_quota_owner_reaps_an_unheld_best_effort_reservation() -> Result<()> {
+fn quota_owner_reaps_an_unheld_best_effort_reservation() -> Result<()> {
     let fixture = Fixture::new(true)?;
     let registration = &fixture.registrations[2];
-    let credit = SharedSplitCredit::retain(registration)?;
+    let credit = RetainedOrdinaryCredit::retain(registration)?;
     let data = Path::new(&registration.data_root);
     let quota = airk_store::quota::Quota::open_service(data)?;
     let control = data.join(".quota-1.4");
@@ -1044,159 +1022,6 @@ fn shared_split_quota_owner_reaps_an_unheld_best_effort_reservation() -> Result<
     Ok(())
 }
 
-#[cfg(feature = "local-inference")]
-pub(crate) fn split_funding_parent(data: &Path, operation: Incarnation) -> PathBuf {
-    data.join(".quota-1.4/split-allocations")
-        .join(format!("f-{operation}.json"))
-}
-
-#[cfg(feature = "local-inference")]
-pub(crate) fn require_no_split_funding_parent(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => {
-            Err(error).with_context(|| format!("inspect split funding parent {}", path.display()))
-        }
-        Ok(_) => anyhow::bail!(
-            "plain split retained a funding parent at {}",
-            path.display()
-        ),
-    }
-}
-
-// Enter only after real cutover, publication and acknowledgment. A plain
-// destination has no separate funded Current child to keep its parent alive.
-#[cfg(feature = "local-inference")]
-pub(crate) async fn retire_completed_destination(
-    f: &mut Fixture,
-    service: &mut Option<OwnedProcess>,
-    complete: &airk_core::catalog_split::SplitSnapshot,
-    ordinary: &SharedSplitCredit,
-) -> Result<()> {
-    let destination = &complete.request.destination_registration;
-    ensure!(
-        destination.data_root == complete.request.original_registration.data_root
-            && ordinary.registration == complete.request.original_registration,
-        "plain retirement requires the exact shared root and original credit owner"
-    );
-    let operation = complete.receipt.operation_id;
-    let parent = split_funding_parent(Path::new(&destination.data_root), operation);
-    require_no_split_funding_parent(&parent)?;
-
-    f.session = deletion_read_grant(f, 2, 2, 181).await?;
-    let mut mcp = McpSession::start(f)?;
-    let token = healthy_deletion_read(f, &mut mcp, 120).await?;
-    drop(mcp);
-    stop_split_service(
-        f,
-        service
-            .take()
-            .context("split service before destination loss")?,
-    )
-    .await?;
-    ordinary
-        .require_only_credit(f, &destination.collection)
-        .context("verify ordinary credit before destination loss")?;
-
-    let logical = Path::new(&destination.data_root)
-        .join("collections-1.4")
-        .join(&destination.collection);
-    let owner = f.owner.path().canonicalize()?;
-    ensure!(
-        logical.starts_with(&owner)
-            && logical != Path::new(&destination.data_root)
-            && !f.control.starts_with(&logical),
-        "terminal selected deletion escaped fixture"
-    );
-    fs::remove_dir_all(&logical)?;
-    *service = Some(f.start().await?);
-    let mut mcp = McpSession::start(f)?;
-    ensure!(
-        healthy_deletion_read(f, &mut mcp, 121).await? == token,
-        "surviving original changed after terminal destination loss"
-    );
-    drop(mcp);
-    let response = airk_cli::service_runtime::request(
-        &f.control,
-        ControlMethod::CatalogSourceMutationDraft {
-            selection: SourceMutationDraftSelection {
-                key: policy_key(f, 182).await?,
-                expected_catalog_revision: policy_revision(f)?,
-                index_id: complete.request.destination.index_id,
-                change: SourceMutationSelection::RetireIndex,
-            },
-        },
-    )
-    .await?;
-    let ControlResponse::CatalogSourceMutationDraft { draft } = response else {
-        anyhow::bail!(
-            "completed plain destination retirement review refused: {}",
-            serde_json::to_string(&response)?
-        );
-    };
-    apply_policy(f, &draft).await?;
-    f.session = deletion_read_grant(f, 2, 2, 183).await?;
-    let mut mcp = McpSession::start(f)?;
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        if ServiceRegistry::open_saved(&f.control)?.project_was_removed(destination.binding)? {
-            break;
-        }
-        ensure!(
-            Instant::now() < deadline,
-            "plain destination retirement did not settle"
-        );
-        ensure!(
-            healthy_deletion_read(f, &mut mcp, 122).await? == token,
-            "plain destination retirement changed the surviving publication"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    require_no_split_funding_parent(&parent)?;
-    let saved = ServiceRegistry::open_saved(&f.control)?
-        .catalog_split_status(operation)?
-        .context("completed plain split receipt missing")?;
-    ensure!(
-        saved == *complete,
-        "plain destination retirement changed the exact completed split receipt"
-    );
-    ensure!(
-        !logical.try_exists()?,
-        "plain destination retirement recreated the missing storage"
-    );
-    f.assert_sources_unchanged()?;
-    drop(mcp);
-    stop_split_service(f, service.take().context("split service after retirement")?).await?;
-    ordinary
-        .require_only_credit(f, &destination.collection)
-        .context("verify ordinary credit after destination retirement")?;
-
-    *service = Some(f.start().await?);
-    let mut mcp = McpSession::start(f)?;
-    ensure!(
-        healthy_deletion_read(f, &mut mcp, 123).await? == token,
-        "surviving original failed after plain destination retirement restart"
-    );
-    let worker = airk_cli::service_runtime::request(
-        &f.control,
-        ControlMethod::Worker {
-            project: destination.binding,
-        },
-    )
-    .await?;
-    ensure!(
-        matches!(worker, ControlResponse::Worker { identity: None, .. }),
-        "retired plain destination worker restarted"
-    );
-    drop(mcp);
-    stop_split_service(f, service.take().context("reopened split service")?).await?;
-    require_no_split_funding_parent(&parent)?;
-    ordinary
-        .require_only_credit(f, &destination.collection)
-        .context("verify ordinary credit after reopening")
-}
-
-// Same-Project isolation: keep the unavailable index inside the reviewed union.
 async fn union_apply(
     f: &Fixture,
     nonce: u8,

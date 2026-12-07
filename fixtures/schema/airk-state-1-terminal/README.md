@@ -3,7 +3,10 @@
 Purpose: the expected `sqlite_master` objects of the terminal catalog layouts
 of change-log entry 68 part 3 (reviewed grants removed). The Rust schema
 identity tests in `crates/airk-store` compare the layouts that fresh genesis,
-the policy and split promotions and the upgrade step produce with these files.
+the policy promotion and the upgrade step produce with these files. Index split
+was removed by decision 85 (6 December 2026): its policy-2 and policy-3 layouts
+are no longer terminal layouts, and `manifest.json` lists the split tables the
+description-layer capture loses.
 
 Inputs: the retained airk-state/1 captures in `../airk-state-1` (1.8.16,
 `43d7005d`). They are never rewritten.

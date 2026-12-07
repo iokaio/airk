@@ -306,50 +306,6 @@ fn missing_old_advisory_or_reappeared_collection_never_creates_custody_or_releas
     Ok(())
 }
 #[test]
-fn admitted_funding_is_preserved_instead_of_implicitly_adopted_for_retirement() -> Result<()> {
-    use super::super::funding::{FundingBudget, FundingRequest};
-    use airk_core::index_catalog::IndexId;
-    let f = Fixture::new()?;
-    let first = IndexId::from_identity(Incarnation::from_bytes([81; 16]));
-    let second = IndexId::from_identity(Incarnation::from_bytes([82; 16]));
-    let data = f.quota.root.to_str().unwrap().to_owned();
-    let request = FundingRequest {
-        operation_id: Incarnation::from_bytes([83; 16]),
-        request_digest: Sha256Digest::from_bytes([84; 32]),
-        namespace: f.namespace,
-        original_index: first,
-        original: f.registration.clone(),
-        destination_index: second,
-        destination: f.healthy.clone(),
-        budgets: vec![
-            FundingBudget {
-                index_id: first,
-                bytes: 2 * 1024 * 1024,
-            },
-            FundingBudget {
-                index_id: second,
-                bytes: 2 * 1024 * 1024,
-            },
-        ],
-        quota_digests: BTreeMap::from([(data, f.quota.funding_policy_digest()?)]),
-    };
-    let funded = f.quota.reserve_funding(&request)?;
-    let original = f.grants(&f.registration.collection)?;
-    let healthy = f.grants(&f.healthy.collection)?;
-    fs::remove_dir_all(f.directory())?;
-    let lease = f.lease()?;
-    assert!(
-        AbsentCollectionSettlement::settle(&f.registration, &lease, &f.control, f.namespace)
-            .is_err()
-    );
-    assert_eq!(f.quota.observe_funding(request.operation_id)?, funded);
-    assert_eq!(f.grants(&f.registration.collection)?, original);
-    assert_eq!(f.grants(&f.healthy.collection)?, healthy);
-    f.assert_sources()?;
-    Ok(())
-}
-
-#[test]
 fn held_existing_collection_advisory_refuses_disposed_current_grant_release() -> Result<()> {
     let f = Fixture::new()?;
     let original = f.grants(&f.registration.collection)?;
@@ -399,45 +355,6 @@ fn metadata_only_shared_root_retirement_never_disposes_credit_without_advisory()
     assert_eq!(f.grants(&f.registration.collection)?, selected);
     assert_eq!(f.grants(&f.healthy.collection)?, healthy);
     drop(lease);
-    // Populate an actual B-only live operation through the production quota API.
-    // Its presence must be fully validated and preserved, not mistaken for A effects.
-    let first = airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([11; 16]));
-    let second =
-        airk_core::index_catalog::IndexId::from_identity(Incarnation::from_bytes([12; 16]));
-    let third = ProjectRegistration::new(
-        f.control
-            .parent()
-            .unwrap()
-            .join("third-source")
-            .to_str()
-            .unwrap()
-            .into(),
-        f.registration.data_root.clone(),
-        "funded-c".into(),
-    )?;
-    let funding = f.quota.reserve_funding(&funding::FundingRequest {
-        operation_id: Incarnation::from_bytes([13; 16]),
-        request_digest: Sha256Digest::from_bytes([14; 32]),
-        namespace: f.namespace,
-        original_index: first,
-        original: f.healthy.clone(),
-        destination_index: second,
-        destination: third,
-        budgets: vec![
-            funding::FundingBudget {
-                index_id: first,
-                bytes: 4096,
-            },
-            funding::FundingBudget {
-                index_id: second,
-                bytes: 4096,
-            },
-        ],
-        quota_digests: BTreeMap::from([(
-            f.registration.data_root.clone(),
-            f.quota.funding_policy_digest()?,
-        )]),
-    })?;
     // A genuinely never-activated sibling has neither advisory nor credits.
     let mut unstarted = f.registration.clone();
     unstarted.collection = "never-activated".into();
@@ -455,10 +372,6 @@ fn metadata_only_shared_root_retirement_never_disposes_credit_without_advisory()
     assert_eq!(f.grants(&f.registration.collection)?, selected);
     assert_eq!(f.grants(&f.healthy.collection)?, healthy);
     drop(proof);
-    assert_eq!(
-        f.quota.observe_funding(funding.request.operation_id)?,
-        funding
-    );
     f.assert_sources()?;
     Ok(())
 }

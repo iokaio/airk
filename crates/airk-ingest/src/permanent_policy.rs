@@ -422,7 +422,6 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         };
         assert!(!allows(&policy, "/fixture", "Private/new.rs", false));
@@ -474,7 +473,6 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         };
         assert!(!allows(
@@ -577,7 +575,6 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         };
         assert!(allows(
@@ -695,7 +692,6 @@ mod tests {
             rule_id: DenyId::from_identity(Incarnation::from_bytes([4; 16])),
             reason: DenyReason::Trim,
             created_epoch: policy.epoch,
-            inherited_from: None,
         });
         assert!(!allows_directory_input_checked(
             &policy,

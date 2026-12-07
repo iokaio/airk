@@ -256,18 +256,6 @@ impl SetupDirectory {
         destination.sync()?;
         self.sync()
     }
-    /// Atomic name replacement under the native owner's writer/manifest lock.
-    /// Both leaves are checked as exact regular objects in this held directory;
-    /// Unix does not provide a compare-and-replace-by-inode primitive.
-    pub(crate) fn replace_file(
-        &self,
-        name: &OsStr,
-        owned: &File,
-        target: &OsStr,
-        expected: &File,
-    ) -> Result<()> {
-        self.replace_file_to(name, owned, self, target, expected)
-    }
     /// Expected-object check under owning exclusion plus descriptor-relative
     /// rename. Unix does not supply atomic compare-and-replace-by-inode.
     pub(crate) fn replace_file_to(

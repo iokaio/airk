@@ -959,7 +959,6 @@ mod tests {
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([1; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         };
         Ok((owner, kernel, policy))

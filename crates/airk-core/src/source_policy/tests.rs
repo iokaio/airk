@@ -205,16 +205,6 @@ fn explicit_unblock_preserves_other_denies_and_cannot_remove_split_fences() -> R
             .after
             .allows_canonical(policy.roots[0].id, "src/a.rs")
     );
-    let mut transfer = added.clone();
-    transfer.denies.last_mut().unwrap().reason = DenyReason::SplitTransfer;
-    assert!(
-        transfer
-            .preview_change(
-                transfer.identity()?,
-                PolicyChange::Unblock { rule_id: rule }
-            )
-            .is_err()
-    );
     assert!(
         policy
             .preview_change(policy.identity()?, PolicyChange::Unblock { rule_id: rule })
@@ -342,7 +332,6 @@ fn trim_capacity_failure_preserves_every_existing_rule() -> Result<()> {
             rule_id: format!("deny_{:032x}", number + 1000).parse()?,
             reason: DenyReason::Trim,
             created_epoch: policy.epoch,
-            inherited_from: None,
         });
     }
     let digest = policy.identity()?;

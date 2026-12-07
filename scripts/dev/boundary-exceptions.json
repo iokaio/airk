@@ -199,8 +199,6 @@
         "catalog_setup",
         "catalog_source_change",
         "catalog_source_draft",
-        "catalog_split",
-        "catalog_split_draft",
         "combined_reads",
         "grant_provenance",
         "native_reads",
@@ -409,22 +407,8 @@
     },
     {
       "kind": "path",
-      "file": "crates/airk-cli/tests/combined_reads.rs",
-      "value": "combined_reads/split.rs",
-      "reason_class": "integration-test-root-child",
-      "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
-    },
-    {
-      "kind": "path",
       "file": "crates/airk-cli/tests/combined_reads/permanent_trim.rs",
       "value": "deleted_source_recovery.rs",
-      "reason_class": "kept-mount-child",
-      "reason": "Declared by a file that is itself loaded through a kept #[path] mount."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-cli/tests/combined_reads/split.rs",
-      "value": "split_metrics.rs",
       "reason_class": "kept-mount-child",
       "reason": "Declared by a file that is itself loaded through a kept #[path] mount."
     },
@@ -490,13 +474,6 @@
       "value": "remote_onnx.rs",
       "reason_class": "feature-switched-alternative",
       "reason": "A feature-switched alternative module; the canonical location is occupied by the other alternative."
-    },
-    {
-      "kind": "path",
-      "file": "crates/airk-store/src/service/registry/catalog/service_catalog_setup_storage.rs",
-      "value": "service_catalog_setup_storage_split.rs",
-      "reason_class": "platform-switch-child",
-      "reason": "Declared by a file loaded through a kept platform-switch mount; its canonical location follows the switch, so it moves only with that switch."
     },
     {
       "kind": "path",

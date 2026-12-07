@@ -90,7 +90,7 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual((manifest["source_revision"], manifest["source_version"], manifest["producer_sqlite_version"]),
                          (REVISION, "1.8.16", "3.50.0"))
         self.assertEqual(manifest["groups"], groups)
-        self.assertEqual(json.loads(files["service-1.4.policy3-armed.meta.json"]),
+        self.assertEqual(json.loads(files["service-1.4.policy1-armed.meta.json"]),
                          {"application_id": 1095324235, "user_version": 12})
 
     def test_render_refuses_missing_extra_mislabelled_or_mixed_sqlite_dumps(self):

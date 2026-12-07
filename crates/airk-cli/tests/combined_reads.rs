@@ -19,8 +19,6 @@ mod open_read_support;
 #[cfg(feature = "local-inference")]
 #[path = "combined_reads/retention.rs"]
 mod retention;
-#[path = "combined_reads/split.rs"]
-mod split;
 
 mod combined_reads {
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -4450,7 +4448,7 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
     // Lifecycle/removal advice uses the same complete canonical body in all
     // transports. It offers a separate review and never prepares a mutation.
     for (situation, action) in [
-        ("different_lifecycles", "review_split"),
+        ("different_lifecycles", "use_query_scope"),
         ("never_index_path", "removal_pending"),
     ] {
         let args = json!({"view":"recommendations","situation":situation,"max_bytes":65536});

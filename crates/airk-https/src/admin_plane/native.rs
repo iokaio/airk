@@ -340,7 +340,6 @@ impl AdminPlane {
             instance: self.instance,
             clock: self.clock.clone(),
             random: self.random.clone(),
-            split_owner: self.split_owner.clone(),
             secrets: self.secrets.clone(),
             native: self.native.clone(),
             scope_check: self.scope_check.clone(),

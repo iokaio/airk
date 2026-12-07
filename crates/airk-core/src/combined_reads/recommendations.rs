@@ -138,9 +138,9 @@ pub fn project(
         ),
         Situation::DifferentLifecycles => (
             "You identified groups with different lifecycle or policy needs.",
-            "review_split",
-            "Independent indexes could provide separate policy and budgets.",
-            "Prefer query filters when sufficient. Open the selected index's split controls for a separate native review; destination build, temporary space and future jobs cost work. Advice does not prepare or apply a split. Size alone is not a reason to split.",
+            "use_query_scope",
+            "Query filters or a separate index set up for the other group can keep their evidence apart.",
+            "Prefer query filters when sufficient. A separate index costs its own setup, build time and storage; advice does not set one up. Size alone is not a reason to separate indexes.",
         ),
         Situation::Overlap => (
             "You asked to review possible overlapping indexes; physical overlap is unproven.",

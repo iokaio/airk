@@ -223,10 +223,6 @@ pub(super) fn capture(control: &Path) -> Result<SavedRoster> {
                 collection.required_source_policy().is_none(),
                 "rebuild does not support permanent source policy yet"
             );
-            ensure!(
-                collection.required_split()?.is_none(),
-                "rebuild does not support split collection ownership"
-            );
             let store = collection.selected_store()?;
             require_absent(
                 &store

@@ -11,6 +11,14 @@
     "index_context_imports",
     "legacy_index_projects"
   ],
+  "index_split_removed_tables": [
+    "index_split_extraction_policies",
+    "index_split_history",
+    "index_split_jobs",
+    "index_split_operations",
+    "index_split_participants",
+    "index_split_recoveries"
+  ],
   "layouts": {
     "service-1.4.terminal-authority0": [
       "service-1.4.authority0"
@@ -21,12 +29,6 @@
     "service-1.4.terminal-policy1": [
       "service-1.4.policy1"
     ],
-    "service-1.4.terminal-policy2": [
-      "service-1.4.policy2"
-    ],
-    "service-1.4.terminal-policy3": [
-      "service-1.4.policy3"
-    ],
     "service-1.4.terminal-authority1-schema13": [
       "service-1.4.adopted-policy0",
       "service-1.4.authority1-armed"
@@ -35,15 +37,7 @@
       "service-1.4.adopted-policy1",
       "service-1.4.policy1-armed"
     ],
-    "service-1.4.terminal-policy2-schema13": [
-      "service-1.4.adopted-policy2",
-      "service-1.4.policy2-armed"
-    ],
-    "service-1.4.terminal-policy3-schema13": [
-      "service-1.4.adopted-policy3",
-      "service-1.4.policy3-armed"
-    ],
-    "service-1.4.terminal-policy3-descriptions": [
+    "service-1.4.terminal-policy1-descriptions": [
       "../../split/agents/registry-policy3-descriptions"
     ]
   }

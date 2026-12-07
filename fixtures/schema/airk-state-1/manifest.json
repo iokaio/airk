@@ -31,16 +31,6 @@
       "meta": "service-1.4.adopted-policy1.meta.json",
       "objects": "service-1.4.adopted-policy1.objects.json"
     },
-    "service-1.4.adopted-policy2": {
-      "created_by": "completed_authority_fixture, policy layer 2, then apply_adopted_authority_layout (user_version 13)",
-      "meta": "service-1.4.adopted-policy2.meta.json",
-      "objects": "service-1.4.adopted-policy2.objects.json"
-    },
-    "service-1.4.adopted-policy3": {
-      "created_by": "completed_authority_fixture, policy layer 3, then apply_adopted_authority_layout (user_version 13)",
-      "meta": "service-1.4.adopted-policy3.meta.json",
-      "objects": "service-1.4.adopted-policy3.objects.json"
-    },
     "service-1.4.authority0": {
       "created_by": "CatalogGenesis::migrate (user_version 12, authority 0, inactive)",
       "meta": "service-1.4.authority0.meta.json",
@@ -65,26 +55,6 @@
       "created_by": "settled registry; then runtime_contract::arm_in_transaction (registry user_version 13), then apply_policy_v1_layout",
       "meta": "service-1.4.policy1-armed.meta.json",
       "objects": "service-1.4.policy1-armed.objects.json"
-    },
-    "service-1.4.policy2": {
-      "created_by": "settled registry, then apply_split_v2_layout",
-      "meta": "service-1.4.policy2.meta.json",
-      "objects": "service-1.4.policy2.objects.json"
-    },
-    "service-1.4.policy2-armed": {
-      "created_by": "settled registry; then runtime_contract::arm_in_transaction (registry user_version 13), then apply_split_v2_layout",
-      "meta": "service-1.4.policy2-armed.meta.json",
-      "objects": "service-1.4.policy2-armed.objects.json"
-    },
-    "service-1.4.policy3": {
-      "created_by": "settled registry, then apply_split_extraction_v3_layout",
-      "meta": "service-1.4.policy3.meta.json",
-      "objects": "service-1.4.policy3.objects.json"
-    },
-    "service-1.4.policy3-armed": {
-      "created_by": "settled registry; then runtime_contract::arm_in_transaction (registry user_version 13), then apply_split_extraction_v3_layout",
-      "meta": "service-1.4.policy3-armed.meta.json",
-      "objects": "service-1.4.policy3-armed.objects.json"
     },
     "service-1.4.schema11": {
       "created_by": "Fresh ServiceRegistry::open (registry steps 1-11) at CatalogGenesis::begin admission",

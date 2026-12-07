@@ -8,10 +8,11 @@ use crate::store_fs::{
 };
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
 };
+#[cfg(unix)]
+use std::{fs::File, sync::atomic::Ordering};
 
 pub mod data_scope;
 
@@ -58,11 +59,6 @@ impl ProjectLease {
             epoch: None,
             derived: false,
         })
-    }
-    pub(crate) fn duplicate_split_pin(&self) -> Result<File> {
-        let pin = self._file.0.try_clone()?;
-        self._file.1.store(true, Ordering::Relaxed);
-        Ok(pin)
     }
     pub fn identity(&self) -> (airk_core::service::ProjectBinding, Option<u64>) {
         (self.binding, self.epoch)

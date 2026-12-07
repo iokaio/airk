@@ -368,6 +368,7 @@ pub(crate) fn require_version(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn open_reader(path: &Path) -> Result<Connection> {
     open_reader_budget(path, false)
 }

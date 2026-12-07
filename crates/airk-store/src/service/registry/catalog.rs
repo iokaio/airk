@@ -16,8 +16,6 @@ pub(super) const SCHEMA: &str = include_str!("../../service_catalog_schema.sql")
 /// upgrade step moves to the terminal one (change-log entry 68 part 3).
 const V12_SCHEMA: &str = include_str!("../../service_catalog_schema_v12.sql");
 const AUTHORITY_V1_SCHEMA: &str = include_str!("../../service_catalog_authority_v1.sql");
-const SPLIT_V3_SCHEMA: &str = include_str!("../../service_catalog_split_extraction_v3.sql");
-const SPLIT_V2_SCHEMA: &str = include_str!("../../service_catalog_split_v2.sql");
 const POLICY_V1_SCHEMA: &str = include_str!("../../service_catalog_policy_v1.sql");
 const LEGACY_SCHEMA: &str = include_str!("../../service_registry_schema11.sql");
 const MAX_SCHEMA_OBJECTS: usize = 512;
@@ -26,7 +24,7 @@ const MAX_OBJECT_SQL: usize = 16384;
 // P6 and P9 must explicitly advance their own required contracts. Older schema-12
 // readers must refuse them rather than silently ignore source policy.
 pub const SUPPORTED_AUTHORITY_CONTRACT: u32 = 1;
-pub const SUPPORTED_POLICY_CONTRACT: u32 = 4;
+pub const SUPPORTED_POLICY_CONTRACT: u32 = 1;
 
 #[derive(Clone, Copy, Debug)]
 pub struct AdmissionPending;
@@ -57,8 +55,6 @@ pub mod setup;
 pub mod source_change;
 
 pub mod policy;
-
-pub mod split;
 
 mod adopted_layout;
 mod descriptions;
@@ -240,8 +236,6 @@ pub enum CatalogLayout {
     /// No source-policy layer: authority 0 (genesis) or authority 1.
     Schema12,
     Schema12Policy1,
-    Schema12Policy2,
-    Schema12Policy3,
 }
 
 /// The frozen layouts before change-log entry 68 part 3, recognized only so
@@ -251,24 +245,14 @@ pub(in crate::service::registry) enum PredecessorLayout {
     Authority0,
     Authority1,
     Policy1,
-    Policy2,
-    Policy3,
 }
 impl PredecessorLayout {
-    pub(super) const ALL: [Self; 5] = [
-        Self::Authority0,
-        Self::Authority1,
-        Self::Policy1,
-        Self::Policy2,
-        Self::Policy3,
-    ];
+    pub(super) const ALL: [Self; 3] = [Self::Authority0, Self::Authority1, Self::Policy1];
     /// The terminal layout the upgrade step produces from this one.
     pub(super) const fn terminal(self) -> CatalogLayout {
         match self {
             Self::Authority0 | Self::Authority1 => CatalogLayout::Schema12,
             Self::Policy1 => CatalogLayout::Schema12Policy1,
-            Self::Policy2 => CatalogLayout::Schema12Policy2,
-            Self::Policy3 => CatalogLayout::Schema12Policy3,
         }
     }
 }
@@ -305,28 +289,20 @@ fn compiled(
     .map_err(|error| anyhow::anyhow!("compiled registry schema is invalid: {error}"))
 }
 
-/// The policy and split layers shared by the terminal and predecessor chains.
+/// The policy layer shared by the terminal and predecessor chains.
 fn policy_layers(connection: &Connection, level: u8) -> Result<()> {
     if level >= 1 {
         connection.execute_batch(POLICY_V1_SCHEMA)?;
-    }
-    if level >= 2 {
-        connection.execute_batch(SPLIT_V2_SCHEMA)?;
-    }
-    if level >= 3 {
-        connection.execute_batch(SPLIT_V3_SCHEMA)?;
     }
     Ok(())
 }
 
 fn expected_layout(layout: CatalogLayout) -> Result<&'static Vec<SchemaObject>> {
-    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 4] = [const { OnceLock::new() }; 4];
+    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 2] = [const { OnceLock::new() }; 2];
     let level = match layout {
         CatalogLayout::Schema11 => return expected(11),
         CatalogLayout::Schema12 => 0,
         CatalogLayout::Schema12Policy1 => 1,
-        CatalogLayout::Schema12Policy2 => 2,
-        CatalogLayout::Schema12Policy3 => 3,
     };
     // Exactly the DDL used by install and owned promotion; no alternative
     // permissive schema or hand-maintained object roster.
@@ -339,13 +315,11 @@ fn expected_layout(layout: CatalogLayout) -> Result<&'static Vec<SchemaObject>> 
 }
 
 fn expected_predecessor(layout: PredecessorLayout) -> Result<&'static Vec<SchemaObject>> {
-    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 5] = [const { OnceLock::new() }; 5];
+    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 3] = [const { OnceLock::new() }; 3];
     let (slot, level) = match layout {
         PredecessorLayout::Authority0 => (0, None),
         PredecessorLayout::Authority1 => (1, Some(0)),
         PredecessorLayout::Policy1 => (2, Some(1)),
-        PredecessorLayout::Policy2 => (3, Some(2)),
-        PredecessorLayout::Policy3 => (4, Some(3)),
     };
     compiled(&SLOTS[slot], |connection| {
         connection.execute_batch(V12_SCHEMA)?;
@@ -370,12 +344,7 @@ fn physical_catalog_layout(objects: &[SchemaObject]) -> Result<CatalogLayout> {
 }
 
 fn base_catalog_layout(objects: &[SchemaObject]) -> Result<CatalogLayout> {
-    for layout in [
-        CatalogLayout::Schema12,
-        CatalogLayout::Schema12Policy1,
-        CatalogLayout::Schema12Policy2,
-        CatalogLayout::Schema12Policy3,
-    ] {
+    for layout in [CatalogLayout::Schema12, CatalogLayout::Schema12Policy1] {
         if objects == expected_layout(layout)?.as_slice() {
             return Ok(layout);
         }
@@ -400,10 +369,7 @@ pub(super) fn validate_catalog_layout(connection: &Connection) -> Result<Catalog
     ensure!(
         matches!(
             (layout, authority, policy),
-            (CatalogLayout::Schema12, 0 | 1, 0)
-                | (CatalogLayout::Schema12Policy1, 1, 1)
-                | (CatalogLayout::Schema12Policy2, 1, 2)
-                | (CatalogLayout::Schema12Policy3, 1, 3 | 4)
+            (CatalogLayout::Schema12, 0 | 1, 0) | (CatalogLayout::Schema12Policy1, 1, 1)
         ),
         "index authority marker does not match the compiled registry layout"
     );
@@ -445,9 +411,7 @@ pub(super) fn apply_policy_v1_layout(connection: &Connection) -> Result<()> {
                 [],
             )?;
         }
-        CatalogLayout::Schema12Policy1
-        | CatalogLayout::Schema12Policy2
-        | CatalogLayout::Schema12Policy3 => {}
+        CatalogLayout::Schema12Policy1 => {}
         CatalogLayout::Schema11 => {
             anyhow::bail!("policy installation requires qualified authority 1")
         }
@@ -459,51 +423,6 @@ pub(super) fn apply_policy_v1_layout(connection: &Connection) -> Result<()> {
 /// Pure DDL stage for an already owned/backed-up promotion transaction. This
 /// performs no admission, snapshot sealing, metadata-marker update or activation.
 /// The caller must seal and set authority 1 atomically before committing.
-/// Install split semantics only inside an explicitly accepted native transaction.
-pub(super) fn apply_split_v2_layout(connection: &Connection) -> Result<()> {
-    ensure!(
-        !connection.is_autocommit(),
-        "split layout requires explicit transaction"
-    );
-    apply_policy_v1_layout(connection)?;
-    if validate_catalog_layout(connection)? == CatalogLayout::Schema12Policy1 {
-        connection.execute_batch(SPLIT_V2_SCHEMA)?;
-        connection.execute(
-            "UPDATE index_catalog_meta SET policy_contract=2,accepted_new_writes=1 WHERE id=1",
-            [],
-        )?;
-    }
-    ensure!(
-        matches!(
-            validate_catalog_layout(connection)?,
-            CatalogLayout::Schema12Policy2 | CatalogLayout::Schema12Policy3
-        ),
-        "split capability layout differs"
-    );
-    Ok(())
-}
-
-/// Only an already admitted exact private capture may request this within Accepted CAS.
-pub(super) fn apply_split_extraction_v3_layout(connection: &Connection) -> Result<()> {
-    ensure!(
-        !connection.is_autocommit(),
-        "split policy inheritance requires owning transaction"
-    );
-    apply_split_v2_layout(connection)?;
-    if validate_catalog_layout(connection)? == CatalogLayout::Schema12Policy2 {
-        connection.execute_batch(SPLIT_V3_SCHEMA)?;
-        connection.execute(
-            "UPDATE index_catalog_meta SET policy_contract=3,accepted_new_writes=1 WHERE id=1",
-            [],
-        )?;
-    }
-    ensure!(
-        validate_catalog_layout(connection)? == CatalogLayout::Schema12Policy3,
-        "split extraction capability layout differs"
-    );
-    Ok(())
-}
-
 /// Authority 1 adds no physical object since the grant tables were removed
 /// (change-log entry 68 part 3): its promotion is the marker update the
 /// caller makes in the same transaction. This checks the exact authority-0

@@ -18,14 +18,6 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-#[cfg(all(
-    windows,
-    debug_assertions,
-    feature = "test-i4-fixture",
-    feature = "test-support"
-))]
-mod split_fixture;
-
 enum ManagementReply {
     Control(oneshot::Sender<ControlResponse>),
 }
@@ -272,43 +264,6 @@ fn finalize_catalog_response(
 mod receipt_tests;
 
 impl CatalogRuntime {
-    fn advance_split(
-        &mut self,
-        registry: &mut ServiceRegistry,
-        root: &std::path::Path,
-        engine: airk_core::identity::Sha256Digest,
-        operation: Incarnation,
-    ) -> Result<bool> {
-        match airk_catalog_control::catalog_split_control::advance_pending(
-            registry, root, engine, operation,
-        )? {
-            airk_catalog_control::catalog_split_control::SplitAdvance::Waiting(snapshot) => {
-                snapshot.validate()?;
-                Ok(false)
-            }
-            airk_catalog_control::catalog_split_control::SplitAdvance::Advanced(snapshot) => {
-                snapshot.validate()?;
-                Ok(true)
-            }
-            airk_catalog_control::catalog_split_control::SplitAdvance::NeedOriginalFence(
-                snapshot,
-            ) => {
-                self.reconcile(registry)?;
-                // Resume an accepted native fence before constructing another
-                // request. The coordinator retains the original exact key.
-                if self.gate.pending_fence_key()?.is_some() {
-                    return Ok(false);
-                }
-                let (request, preview) =
-                    airk_catalog_control::catalog_source_change_control::split_cutover(
-                        registry, root, &snapshot,
-                    )?;
-                self.coordinator.apply_fenced(registry, &request, preview)?;
-                self.reconcile(registry)?;
-                Ok(true)
-            }
-        }
-    }
     fn initialize(
         mut binding: CatalogBinding,
         registry: &mut ServiceRegistry,
@@ -451,11 +406,6 @@ fn request_is_read_only(method: &ControlMethod) -> bool {
             | ControlMethod::CatalogPolicyStatus { .. }
             | ControlMethod::CatalogPolicyResumeReceipt { .. }
             | ControlMethod::CatalogIndexRetirementEvidence { .. }
-            | ControlMethod::CatalogSplitSourceState { .. }
-            | ControlMethod::CatalogSplitDraft { .. }
-            | ControlMethod::CatalogSplitStatus { .. }
-            | ControlMethod::CatalogSplitReceipt { .. }
-            | ControlMethod::CatalogSplitRecoveryReceipt { .. }
             | ControlMethod::CatalogIndexSetupDraft { .. }
             | ControlMethod::CatalogIndexSetupReceipt { .. }
             | ControlMethod::CatalogReceipt { .. }
@@ -1116,13 +1066,6 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::CatalogSourceChangeResolve { .. }
         | ControlMethod::CatalogIndexSetupApply { .. }
         | ControlMethod::CatalogIndexSetupReceipt { .. }
-        | ControlMethod::CatalogSplitSourceState { .. }
-        | ControlMethod::CatalogSplitDraft { .. }
-        | ControlMethod::CatalogSplitApply { .. }
-        | ControlMethod::CatalogSplitStatus { .. }
-        | ControlMethod::CatalogSplitReceipt { .. }
-        | ControlMethod::CatalogSplitRecover { .. }
-        | ControlMethod::CatalogSplitRecoveryReceipt { .. }
         | ControlMethod::EmbeddingStatus
         | ControlMethod::SourceStatus
         | ControlMethod::Resources
@@ -1195,13 +1138,6 @@ impl Management {
         ownership: Arc<airk_store::service::ServiceLease>,
         catalog_binding: Option<CatalogBinding>,
     ) -> Result<Self> {
-        #[cfg(all(
-            windows,
-            debug_assertions,
-            feature = "test-i4-fixture",
-            feature = "test-support"
-        ))]
-        let mut split_fixture = split_fixture::Observer::for_control(&root)?;
         let strict_catalog = catalog_binding.is_some();
         let (sender, receiver) = sync_channel::<Envelope>(32);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -1245,8 +1181,6 @@ impl Management {
                 let mut metadata_failed = false;
                 let mut missing_work = std::collections::VecDeque::<MissingWork>::new();
                 let mut next_catalog_resume=std::time::Instant::now();
-                let split_engine = airk_host::runtime_pair::engine_identity();
-                let mut split_cursor = None;
                 let mut clean_break = airk_installer::runtime_install::clean_break_background::Continuation::new(
                     std::env::current_exe().ok(), std::time::Instant::now());
                 let mut clean_break_failed = false;
@@ -1285,11 +1219,7 @@ impl Management {
                         // Unknown metadata state retains service ownership until a
                         // later bounded turn can establish whether work remains.
                         let fence_pending=catalog.as_ref().is_some_and(|native|native.policy_completions_pending||native.coordinator.has_pending_cleanup()||native.gate.pending_fence_key().map_or(true,|key|key.is_some()));
-                        let pending_splits = registry.as_ref().ok()
-                            .map(|registry| registry.catalog_pending_splits(8));
-                        let split_pending = pending_splits.as_ref()
-                            .is_some_and(|result| result.as_ref().map_or(true, |items| !items.is_empty()));
-                        runnable_plans.store(running.unwrap_or(true)||fence_pending||split_pending, Ordering::Release);
+                        runnable_plans.store(running.unwrap_or(true)||fence_pending, Ordering::Release);
                         next_tick = std::time::Instant::now()
                             + Duration::from_millis(if running.is_some() { 250 } else { 1000 });
                         if std::time::Instant::now()>=next_catalog_resume {
@@ -1302,47 +1232,6 @@ impl Management {
                             };
                             next_catalog_resume=std::time::Instant::now()+Duration::from_millis(if progressed.is_err(){1000}else{250});
                             if matches!(progressed,Ok(Some(_))) {source.changed();}
-                        }
-                        if let (Some(Ok(items)), Ok(engine), Ok(registry), Some(native)) =
-                            (pending_splits, split_engine.as_ref(), registry.as_mut(), catalog.as_mut())
-                        {
-                            let selected = items.iter().find(|snapshot| split_cursor.is_none_or(
-                                |cursor| snapshot.receipt.operation_id > cursor,
-                            )).or_else(|| items.first());
-                            if let Some(snapshot) = selected {
-                                split_cursor = Some(snapshot.receipt.operation_id);
-                                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
-                                let fixture_turn = match split_fixture::before_acknowledgment(&mut split_fixture, snapshot) {
-                                    Ok(turn) => turn,
-                                    Err(error) => {
-                                        eprintln!("split fixture acknowledgment gate: {error:#}");
-                                        return;
-                                    }
-                                };
-                                match native.advance_split(registry, &root, *engine, snapshot.receipt.operation_id) {
-                                    Ok(true) => source.changed(),
-                                    Ok(false) => {},
-                                    Err(_) => {
-                                        // Persist attention rather than spin on
-                                        // an unaccepted cutover failure. An
-                                        // already accepted fence retains its
-                                        // existing native resume owner.
-                                        if native.gate.pending_fence_key().is_ok_and(|key| key.is_none()) {
-                                            let _ = registry.catalog_note_split_failure(
-                                                snapshot.receipt.operation_id, snapshot.receipt_digest,
-                                                "split_native_advance_needs_attention",
-                                            );
-                                        }
-                                    },
-                                }
-                                #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture", feature = "test-support"))]
-                                if let Some(turn) = fixture_turn
-                                    && let Err(error) = turn.after_acknowledgment()
-                                {
-                                    eprintln!("split fixture acknowledgment observer: {error:#}");
-                                    return;
-                                }
-                            }
                         }
                         if let Some(mut work) = missing_work.pop_front() {
                             if std::time::Instant::now()<work.next_attempt {missing_work.push_back(work);continue;}
@@ -1475,15 +1364,9 @@ impl Management {
                                         );
                                     },
                                     || {
-                                        let routed = airk_catalog_control::catalog_split_control::execute(
+                                        let routed = airk_catalog_control::catalog_index_setup_control::execute(
                                             registry, &root, &method,
                                         )
-                                        .and_then(|split| match split {
-                                            Some(response) => Ok(Some(response)),
-                                            None => airk_catalog_control::catalog_index_setup_control::execute(
-                                                registry, &root, &method,
-                                            ),
-                                        })
                                         .and_then(|setup| match setup {
                                             Some(response) => Ok(Some(response)),
                                             None => {

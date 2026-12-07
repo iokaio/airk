@@ -129,18 +129,11 @@ pub struct Kernel {
     lexical_repair_timing: Arc<std::sync::Mutex<Option<LexicalRepairTiming>>>,
     lexical_audit:
         Arc<std::sync::Mutex<airk_store::service::collection::integrity::LexicalAuditCursor>>,
-    split_authority: Option<SplitKernelAuthority>,
     native_owner: Arc<
         std::sync::Mutex<
             Option<airk_store::service::collection::integrity::native_owner::NativeOwnerSession>,
         >,
     >,
-}
-
-#[derive(Clone)]
-struct SplitKernelAuthority {
-    permit: airk_store::service::collection::SplitBuildPermit,
-    funding: Option<airk_store::quota::funding::FundingUse>,
 }
 
 type ProgressObserver = Arc<dyn Fn(&airk_core::readiness::IndexProgress) + Send + Sync>;
@@ -404,18 +397,7 @@ impl Kernel {
                 )
                 .context("source unavailable and no matching retained service collection exists")?
             };
-            let sealed = matches!(
-                collection.split_evidence_constraint()?,
-                Some(
-                    airk_core::catalog_split::SplitEvidenceConstraint::SealedDestination
-                        | airk_core::catalog_split::SplitEvidenceConstraint::SealedCutover
-                )
-            );
-            ensure!(
-                !recover || !sealed,
-                "split recovery requires its exact native job owner"
-            );
-            if source_available && !sealed {
+            if source_available {
                 collection.recover_abandoned_replacement()?;
             }
             Some(collection)
@@ -452,7 +434,6 @@ impl Kernel {
             service_freshness: None,
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
-            split_authority: None,
             native_owner: Arc::new(std::sync::Mutex::new(None)),
         };
         if recover {
@@ -515,36 +496,10 @@ impl Kernel {
             service_freshness: None,
             lexical_audit: Arc::default(),
             lexical_repair_timing: Arc::default(),
-            split_authority: None,
             native_owner: Arc::new(std::sync::Mutex::new(None)),
         };
         kernel.observe_retained_source_policy()?;
         Ok(kernel)
-    }
-
-    /// A native job gets its own store context. The ordinary worker Kernel
-    /// retains no permit, and no serde or boolean can construct this authority.
-    pub fn with_split_job_access(
-        &self,
-        permit: airk_store::service::collection::SplitBuildPermit,
-        funding: Option<airk_store::quota::funding::FundingUse>,
-    ) -> Result<Self> {
-        let mut selected = self.clone();
-        let collection = self
-            .service_collection
-            .as_ref()
-            .context("split job requires a native collection")?
-            .clone()
-            .with_split_access(permit.clone())?;
-        selected.service_collection = Some(match &funding {
-            Some(owner) => collection.with_operation_funding(owner.clone())?,
-            None => collection,
-        });
-        selected.split_authority = Some(SplitKernelAuthority { permit, funding });
-        selected.store = selected.inherit_shared_models(self.store.clone())?;
-        selected.service_selection = None;
-        selected.native_owner = Arc::new(std::sync::Mutex::new(None));
-        Ok(selected)
     }
 
     fn root_id(&self) -> String {
@@ -738,11 +693,6 @@ impl Kernel {
     }
 
     fn reservation_headroom(&self, quota: &airk_store::quota::Quota) -> Result<u64> {
-        // The exact prepaid ledger is authoritative even at zero ordinary root
-        // headroom. Avoid an unrelated root inventory for each funded batch.
-        if let Some(free) = quota.operation_growth_headroom(&self.collection)? {
-            return Ok(free);
-        }
         let status = quota.status()?;
         let root_free = status
             .root_limit_bytes
@@ -1384,7 +1334,3 @@ impl Kernel {
         Ok(())
     }
 }
-
-pub mod split;
-mod split_execution;
-pub use split::SplitWitnessLimits;

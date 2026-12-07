@@ -2,8 +2,8 @@
 //! Bounded catalog operation records: the user's record cleanups of
 //! 23 November 2026, items 1 to 3 (local trust plan, decision 3).
 //!
-//! `index_operation_receipts` admits at most 1,024 rows and finished splits at
-//! most 64, and nothing evicted either, so the catalog refused every change
+//! `index_operation_receipts` admits at most 1,024 rows, and nothing evicted
+//! them, so the catalog refused every change
 //! after about 1,024 changes. Like the job receipts (`jobs::prune_job_receipts`),
 //! these records are now pruned under pressure inside the caller's immediate
 //! transaction, and the caller rotates the request epoch whenever a retry key
@@ -13,13 +13,11 @@
 //! classifier, the one owner of receipt stages) or when a live reader still
 //! needs it: a `RetireIndex` fence while its tombstone is retained (retirement
 //! evidence), a source-change begin until its completion is applied, the
-//! current source policy's fence, and a fence or final receipt of a split that
-//! is still retained. Of the other terminal receipts the newest
+//! current source policy's fence. Of the other terminal receipts the newest
 //! `KEPT_TERMINAL_RECEIPTS` stay.
 //!
-//! Regressions: `operations::tests::more_than_1024_catalog_mutations_succeed_and_unfinished_receipts_survive`,
-//! `split::tests::more_than_64_splits_succeed_and_an_unfinished_split_survives` and
-//! `source_change::tests::retirement_evidence::acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence`.
+//! Regressions: `operations::tests::more_than_1024_catalog_mutations_succeed_and_unfinished_receipts_survive`
+//! and `source_change::tests::retirement_evidence::acknowledged_retirement_cleanup_deletes_the_tombstone_and_frees_its_fence`.
 use super::super::checkpoint::receipts::terminal;
 use anyhow::{Result, ensure};
 use rusqlite::Connection;
@@ -35,13 +33,8 @@ const RECEIPT_HIGH_WATER: i64 = RECEIPT_CAPACITY - 128;
 /// is far beyond any real retry window, and it leaves at least 512 free rows
 /// under the cap when every other row is a protected one of a bounded owner.
 pub(in crate::service::registry) const KEPT_TERMINAL_RECEIPTS: usize = 256;
-/// Finished splits are pruned at this many retained splits (cap 64).
-const SPLIT_HIGH_WATER: i64 = 48;
-/// Finished splits kept: enough for the recent history Admin shows.
-pub(in crate::service::registry) const KEPT_FINISHED_SPLITS: usize = 8;
 
-/// Kinds whose terminal receipts are pruned by age. Split final receipts go
-/// with their split, never alone.
+/// Kinds whose terminal receipts are pruned by age.
 const PRUNABLE_KINDS: &[&str] = &[
     "catalog_management",
     "catalog_management_fenced",
@@ -100,9 +93,7 @@ pub(in crate::service::registry) fn pressure(db: &Connection) -> Result<bool> {
             [],
             |row| row.get(0),
         )?;
-    Ok(retired
-        || count(db, "index_operation_receipts")? >= RECEIPT_HIGH_WATER
-        || count(db, "index_split_operations")? >= SPLIT_HIGH_WATER)
+    Ok(retired || count(db, "index_operation_receipts")? >= RECEIPT_HIGH_WATER)
 }
 
 /// One pruning pass inside the caller's immediate transaction. Returns
@@ -118,9 +109,6 @@ pub(in crate::service::registry) fn prune(db: &Connection) -> Result<bool> {
     // Retired definitions first: their retirement fences become prunable.
     super::retirement_evidence::delete_retired_definitions(db)?;
     let mut keys_deleted = false;
-    if count(db, "index_split_operations")? >= SPLIT_HIGH_WATER {
-        keys_deleted |= super::split::prune_finished_splits(db, KEPT_FINISHED_SPLITS)? > 0;
-    }
     if count(db, "index_operation_receipts")? >= RECEIPT_HIGH_WATER {
         keys_deleted |= prune_receipts(db, KEPT_TERMINAL_RECEIPTS)? > 0;
     }
@@ -150,7 +138,6 @@ pub(in crate::service::registry) fn prune_receipts(db: &Connection, keep: usize)
         rows.len() as i64 <= RECEIPT_CAPACITY,
         "catalog receipt roster exceeds capacity"
     );
-    let mut classifier = super::split::CheckpointReceiptClassifier::default();
     let mut kept = 0;
     let mut doomed = Vec::new();
     for (id, kind, stage, revision, length, payload) in rows {
@@ -160,7 +147,7 @@ pub(in crate::service::registry) fn prune_receipts(db: &Connection, keep: usize)
         );
         if !PRUNABLE_KINDS.contains(&kind.as_str())
             || protected.contains(&id)
-            || !terminal(&mut classifier, db, &id, &kind, &stage, revision, &payload)?
+            || !terminal(&id, &kind, &stage, revision, &payload)?
         {
             continue;
         }
@@ -196,12 +183,6 @@ fn protected_by_readers(db: &Connection) -> Result<BTreeSet<String>> {
     if table(db, "index_source_policies")? {
         add(
             "SELECT json_extract(payload,'$.operation_id') FROM index_source_policies WHERE json_extract(payload,'$.operation_id') IS NOT NULL",
-        )?;
-    }
-    if table(db, "index_split_operations")? {
-        add(
-            "SELECT r.id FROM index_operation_receipts r JOIN index_split_operations s ON s.operation_id=json_extract(r.payload,'$.request.operation.change.split_operation') \
-             WHERE r.kind='catalog_management_fenced'",
         )?;
     }
     let mut statement = db.prepare(

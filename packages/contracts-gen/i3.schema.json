@@ -1373,11 +1373,6 @@
           "type": "string"
         },
         {
-          "const": "split_original_index",
-          "description": "`CatalogSplitApply`: the original index's name.",
-          "type": "string"
-        },
-        {
           "const": "plan_id",
           "description": "`PlanExecute`: the first 12 hexadecimal characters of the plan id.",
           "type": "string"

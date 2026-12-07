@@ -38,7 +38,6 @@ pub(super) fn impact(db: &Connection, request: &CatalogRequest) -> Result<Option
     };
     let roots = source_roots(db, *id)?;
     let selector = match change {
-        PolicyChange::SplitRemainder { .. } => return Ok(None),
         PolicyChange::Trim { selector, .. } => selector.clone(),
         PolicyChange::Unblock { rule_id } => snapshot(db, *id)?
             .context("unblock policy unavailable")?
@@ -208,11 +207,7 @@ pub(super) fn write_snapshot(db: &Connection, value: &PolicySnapshot) -> Result<
     Ok(())
 }
 
-pub(super) fn mutate(
-    db: &Connection,
-    request: &CatalogRequest,
-    context: super::operations::MutationContext,
-) -> Result<()> {
+pub(super) fn mutate(db: &Connection, request: &CatalogRequest) -> Result<()> {
     let CatalogOperation::ChangeIndexPolicy {
         id,
         expected_source_revision,
@@ -225,7 +220,6 @@ pub(super) fn mutate(
     else {
         anyhow::bail!("source policy operation required");
     };
-    super::split::require_policy_change(db, *id, change)?;
     let index = index_record(db, *id)?;
     ensure!(
         !index.tombstone
@@ -249,13 +243,7 @@ pub(super) fn mutate(
         }
         .into());
     }
-    let after = if let PolicyChange::SplitRemainder {
-        split_operation,
-        expected_split_receipt,
-    } = change
-    {
-        super::split::reviewed_remainder(db, *id, *split_operation, *expected_split_receipt)?
-    } else if let Some(current) = snapshot(db, *id)? {
+    let after = if let Some(current) = snapshot(db, *id)? {
         if current.application.is_none() {
             // A terminal removal failure keeps its deny active. Only a newly
             // reviewed exact Unblock may supersede that failed operation; a new
@@ -323,23 +311,6 @@ pub(super) fn mutate(
     };
     let digest = value.policy.identity()?;
     write_snapshot(db, &value)?;
-    // The preview savepoint projects the same policy/job/index transition, but
-    // cannot claim OriginalFenced before the native coordinator performs it.
-    // Actual commits still require the exact durable drain/fence and owner seal.
-    if context == super::operations::MutationContext::Commit
-        && let PolicyChange::SplitRemainder {
-            split_operation,
-            expected_split_receipt,
-        } = change
-    {
-        super::split::record_original_fence(
-            db,
-            request,
-            *split_operation,
-            *expected_split_receipt,
-            job,
-        )?;
-    }
     ensure!(db.execute("UPDATE index_definitions SET policy_epoch=?1,policy_digest=?2 WHERE id=?3 AND source_revision=?4 AND policy_epoch=?5",
         params![i64::try_from(value.policy.epoch.get())?,digest.to_string(),id.to_string(),i64::try_from(expected_source_revision.get())?,i64::try_from(*expected_policy_epoch)?])? == 1,
         "source policy review changed");

@@ -48,7 +48,6 @@
   ],
   "confirmation": [
    "catalog_target",
-   "split_original_index",
    "plan_id",
    "storage_target"
   ]
@@ -415,53 +414,6 @@
    }
   },
   {
-   "operation": "catalog.split_draft",
-   "method": "CatalogSplitDraft",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "key": "selection.key"
-   }
-  },
-  {
-   "operation": "catalog.split_status",
-   "method": "CatalogSplitStatus",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "session",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
    "operation": "catalog.retirement_evidence",
    "method": "CatalogIndexRetirementEvidence",
    "plane": "management",
@@ -592,79 +544,6 @@
     "P5",
     "P8"
    ]
-  },
-  {
-   "operation": "catalog.split_source_state",
-   "method": "CatalogSplitSourceState",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ]
-  },
-  {
-   "operation": "catalog.split_receipt",
-   "method": "CatalogSplitReceipt",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ],
-   "request_key": {
-    "mode": "review",
-    "caller": "caller",
-    "key": "key"
-   }
-  },
-  {
-   "operation": "catalog.split_recovery_receipt",
-   "method": "CatalogSplitRecoveryReceipt",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "read",
-   "idempotency": "read",
-   "conformance": [
-    "P3",
-    "P5",
-    "P8"
-   ],
-   "request_key": {
-    "mode": "review",
-    "caller": "caller",
-    "key": "key"
-   }
   },
   {
    "operation": "catalog.policy_resume_receipt",
@@ -1543,34 +1422,6 @@
    }
   },
   {
-   "operation": "catalog.split_apply",
-   "method": "CatalogSplitApply",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "destructive",
-   "idempotency": "operation_digest",
-   "conformance": [
-    "P2",
-    "P3",
-    "P5",
-    "P9"
-   ],
-   "request_key": {
-    "mode": "review",
-    "caller": "draft.request.caller",
-    "key": "draft.request.key"
-   },
-   "confirmation": "split_original_index"
-  },
-  {
    "operation": "catalog.policy_resume",
    "method": "CatalogPolicyResume",
    "plane": "management",
@@ -1596,34 +1447,6 @@
     "mode": "generate",
     "caller": "caller",
     "key": "key"
-   }
-  },
-  {
-   "operation": "catalog.split_recover",
-   "method": "CatalogSplitRecover",
-   "plane": "management",
-   "surfaces": [
-    "pipe",
-    "airkctl",
-    "admin"
-   ],
-   "authorization": [
-    "owner_pipe",
-    "admin_local"
-   ],
-   "effect": "mutation",
-   "idempotency": "request_key",
-   "conformance": [
-    "P1",
-    "P2",
-    "P3",
-    "P5",
-    "P9"
-   ],
-   "request_key": {
-    "mode": "generate",
-    "caller": "request.caller",
-    "key": "request.key"
    }
   },
   {

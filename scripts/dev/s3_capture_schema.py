@@ -57,18 +57,14 @@ GROUPS = {
         ("service-1.4.authority0", "CatalogGenesis::migrate (user_version 12, authority 0, inactive)"),
         ("service-1.4.authority1", "promote_authority_v1, record_authority_v1_readiness, settle_authority_v1; reopened by ServiceRegistry::open"),
         ("service-1.4.policy1", "settled registry, then apply_policy_v1_layout"),
-        ("service-1.4.policy2", "settled registry, then apply_split_v2_layout"),
-        ("service-1.4.policy3", "settled registry, then apply_split_extraction_v3_layout"),
         ("service-1.4.authority1-armed", "settled registry" + ARMED),
         ("service-1.4.policy1-armed", "settled registry" + ARMED + ", then apply_policy_v1_layout"),
-        ("service-1.4.policy2-armed", "settled registry" + ARMED + ", then apply_split_v2_layout"),
-        ("service-1.4.policy3-armed", "settled registry" + ARMED + ", then apply_split_extraction_v3_layout"),
     ],
     "adopted": [
         ("service-1.4.adopted-policy%d" % policy,
          "completed_authority_fixture%s, then apply_adopted_authority_layout (user_version 13)"
          % ("" if policy == 0 else ", policy layer %d" % policy))
-        for policy in range(4)
+        for policy in range(2)
     ],
     "current": [
         ("current.service", "collections-1.4 CurrentWriter::initialize (service WAL, user_version 140)"),
@@ -130,11 +126,9 @@ fn s3_dump(connection: &rusqlite::Connection, label: &str) -> anyhow::Result<()>
 }
 '''
 
-LAYERS = r'''[
-        ("policy1", super::super::apply_policy_v1_layout),
-        ("policy2", super::super::apply_split_v2_layout),
-        ("policy3", super::super::apply_split_extraction_v3_layout),
-    ]'''
+# Decision 85 (6 December 2026) removed index split: the baseline's policy-2
+# and policy-3 split layers are no longer retained captures.
+LAYERS = r'''[("policy1", super::super::apply_policy_v1_layout)]'''
 
 DRIVERS = {
     # Appended to genesis::tests: begin(), registry() and backup are in scope.
@@ -206,7 +200,7 @@ fn s3_capture_registry_layers() -> anyhow::Result<()> {
     if std::env::var_os("AIRK_S3_CAPTURE_DIR").is_none() {
         return Ok(());
     }
-    let layers: [(&str, fn(&rusqlite::Connection) -> anyhow::Result<()>); 3] = LAYERS;
+    let layers: [(&str, fn(&rusqlite::Connection) -> anyhow::Result<()>); 1] = LAYERS;
     for armed in [false, true] {
         let temp = tempfile::tempdir()?;
         let mut saved = s3_settled(temp.path(), !armed)?;
@@ -234,12 +228,9 @@ fn s3_capture_adopted_layouts() -> anyhow::Result<()> {
     if std::env::var_os("AIRK_S3_CAPTURE_DIR").is_none() {
         return Ok(());
     }
-    let layers: [fn(&rusqlite::Connection) -> anyhow::Result<()>; 3] = [
-        super::super::apply_policy_v1_layout,
-        super::super::apply_split_v2_layout,
-        super::super::apply_split_extraction_v3_layout,
-    ];
-    for policy in 0..=3usize {
+    let layers: [fn(&rusqlite::Connection) -> anyhow::Result<()>; 1] =
+        [super::super::apply_policy_v1_layout];
+    for policy in 0..=1usize {
         let (_temp, mut registry, _native) = fixture()?;
         let tx = registry.connection.transaction()?;
         if policy > 0 {

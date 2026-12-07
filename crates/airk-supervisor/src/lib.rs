@@ -13,7 +13,6 @@ pub use ipc::frame as service_ipc;
 pub mod derived_worker;
 pub mod project_supervisor;
 pub mod project_worker;
-pub mod project_worker_split;
 pub mod runtime_metadata;
 pub mod source_supervisor;
 pub mod source_worker;

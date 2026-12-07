@@ -29,11 +29,6 @@ pub(crate) use setup::initial_metadata as initial_setup_metadata;
 mod cleanup;
 pub mod integrity;
 mod purge;
-mod split;
-pub(crate) use split::{NativeTerminalPublication, TerminalSlot, initial_split_seal};
-pub use split::{SplitBuildPermit, clean_break_retained_source_roots, validate_split_store_access};
-mod retention_inheritance;
-pub use retention_inheritance::{CapturedSplitExtractionPolicy, SavedSplitExtractionPolicy};
 
 mod settings_capture;
 pub use settings_capture::CapturedCollectionSettings;
@@ -153,15 +148,20 @@ struct Owner {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     required_source_policy: Option<airk_core::index_catalog::PolicyReference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    required_split: Option<split::SplitOwnerPointer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     required_extraction_contract: Option<RequiredExtractionContract>,
+}
+
+fn owner_registration(owner: &Owner) -> Result<airk_core::service::ProjectRegistration> {
+    airk_core::service::ProjectRegistration::new(
+        owner.root.clone(),
+        owner.data_root.clone(),
+        owner.collection.clone(),
+    )
 }
 
 fn owner_digest(owner: &Owner) -> Result<Sha256Digest> {
     let mut identity = owner.clone();
     identity.required_source_policy = None;
-    identity.required_split = None;
     identity.required_extraction_contract = None;
     if let Some(original) = identity.identity_data_root.take() {
         identity.data_root = original;
@@ -280,8 +280,6 @@ struct Initial {
 #[derive(Clone)]
 pub struct Collection {
     directory: PathBuf,
-    split_access: Option<SplitBuildPermit>,
-    funding: Option<crate::quota::funding::FundingUse>,
     owner: Owner,
     binding: Sha256Digest,
 }
@@ -489,47 +487,14 @@ fn write<T: Serialize>(collection: &Collection, name: &str, value: &T) -> Result
 }
 
 impl Collection {
-    /// Runtime-only paid operation context; ordinary collection opens never
-    /// infer or adopt an operation merely from its backing directory.
-    pub fn with_operation_funding(
-        mut self,
-        funding: crate::quota::funding::FundingUse,
-    ) -> Result<Self> {
-        let permit = self
-            .split_access
-            .as_ref()
-            .context("collection funding requires its exact claimed split permit")?;
-        permit.validate_funding_use(&funding)?;
-        let store = self
-            .select_for_diagnostics()?
-            .with_split_access(permit.clone())?;
-        Quota::for_store(&store)?.validate_funding_store(&funding, &store)?;
-        self.funding = Some(funding);
-        Ok(self)
-    }
-    fn copy_store_context(&self, mut store: FileStore) -> FileStore {
-        store.split_access = self.split_access.clone();
-        store.funding = self.funding.clone();
+    fn copy_store_context(&self, store: FileStore) -> FileStore {
         store
     }
     fn context_store(&self, directory: PathBuf) -> Result<FileStore> {
-        let mut store = FileStore::new(directory);
-        if let Some(permit) = &self.split_access {
-            store = store.with_split_access(permit.clone())?;
-        }
-        if let Some(funding) = &self.funding {
-            store = store.with_operation_funding(funding.clone())?;
-        }
-        Ok(store)
+        Ok(FileStore::new(directory))
     }
     fn context_quota(&self) -> Result<Quota> {
-        let quota = Quota::open_service(Path::new(&self.owner.data_root))?;
-        if let Some(funding) = &self.funding {
-            quota.validate_funding_store(funding, &FileStore::new(&self.directory))?;
-            quota.with_funding(funding.clone())
-        } else {
-            Ok(quota)
-        }
+        Quota::open_service(Path::new(&self.owner.data_root))
     }
     /// Native reviewed migration barrier; excludes every recoverable slot reader.
     pub fn require_extraction_contract(
@@ -676,7 +641,7 @@ impl Collection {
                         "retirement ownership differs from receipt"
                     );
                 }
-                let gate = match Gate::exclusive(&store, &writer) {
+                let _gate = match Gate::exclusive(&store, &writer) {
                     Ok(gate) => gate,
                     Err(error)
                         if error
@@ -689,11 +654,6 @@ impl Collection {
                 };
                 let quota = Quota::for_store(&store)?;
                 let incarnation = retired.incarnation.unwrap_or(retired.slot);
-                for grant in quota.current_grants(&writer)? {
-                    if grant.scope().incarnation == incarnation {
-                        grant.require_release_authority()?;
-                    }
-                }
                 let (files, mut directories) = retirement_inventory(&directory)?;
                 for file in files
                     .iter()
@@ -708,9 +668,6 @@ impl Collection {
                 }
                 if files.len() > 4096 {
                     return Ok(report);
-                }
-                if self.funding.is_some() {
-                    store.retire_operation_current_grants(&writer, &quota, incarnation, &gate)?;
                 }
                 for grant in quota.current_grants(&writer)? {
                     if grant.scope().incarnation == incarnation {
@@ -765,8 +722,6 @@ impl Collection {
         }
         let owner = setup::initial_owner(&data_root, root, collection)?;
         let mut selected = Self {
-            split_access: None,
-            funding: None,
             binding: owner_digest(&owner)?,
             directory,
             owner,
@@ -862,8 +817,6 @@ impl Collection {
             "foreign service collection binding"
         );
         Ok(Self {
-            split_access: None,
-            funding: None,
             binding: owner_digest(&owner)?,
             owner,
             directory,
@@ -901,7 +854,6 @@ impl Collection {
     /// The OS object lease is acquired while manifest replacement is excluded.
     /// Keep it through the whole request, not in an idle kernel/session cache.
     pub fn select(&self) -> Result<Selection> {
-        self.check_split_access()?;
         // Concurrent readers only exclude manifest replacement, not each other.
         let _lock =
             retry_manifest_lock(|| super::acquire_shared_file(&self.directory, "manifest.lock"))?;
@@ -911,7 +863,6 @@ impl Collection {
         Ok(Selection { store, _gate: gate })
     }
     pub(crate) fn select_existing_locked(&self) -> Result<ExistingSelection> {
-        self.check_split_access()?;
         let lock =
             retry_manifest_lock(|| super::acquire_existing_file(&self.directory, "manifest.lock"))?;
         let manifest = self.manifest()?;
@@ -925,6 +876,20 @@ impl Collection {
     }
     pub fn selected_store(&self) -> Result<FileStore> {
         Ok(self.select()?.store)
+    }
+    /// Read-only diagnostics: the exact active slot under the shared manifest
+    /// lock, after checking that the saved ownership is unchanged.
+    pub fn select_for_diagnostics(&self) -> Result<FileStore> {
+        let owner: Owner = json(&self.directory.join("service-owner.json"))?;
+        ensure!(
+            owner_digest(&owner)? == self.binding
+                && owner_registration(&owner)? == owner_registration(&self.owner)?,
+            "diagnostic collection ownership changed"
+        );
+        let _lock = retry_manifest_lock(|| {
+            crate::store_fs::acquire_shared_file(&self.directory, "manifest.lock")
+        })?;
+        Ok(FileStore::new(self.slot(self.manifest()?.active)))
     }
     /// Pin the exact active slot with replacement ownership and its writer.
     /// Release this operation's shared selection before calling the operation,
@@ -1253,7 +1218,6 @@ fn settings_id(settings: &[(&str, Vec<u8>)]) -> Sha256Digest {
 /// Read-only native review uses the already existing writer advisory without
 /// creating or rewriting a writer marker.
 pub fn inspect_settings_digest(source: &FileStore, root: &str) -> Result<Sha256Digest> {
-    validate_split_store_access(source)?;
     let _writer = source.existing_writer_exclusion()?;
     Ok(settings_id(&settings(source, root)?))
 }

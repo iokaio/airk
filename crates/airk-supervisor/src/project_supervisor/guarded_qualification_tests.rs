@@ -1252,7 +1252,5 @@ async fn require_semantic_ready(stream: &mut local_ipc::Stream) -> Result<()> {
     Ok(())
 }
 
-mod split_tests;
-
 #[cfg(feature = "local-inference")]
 mod modern_checkpoint_tests;

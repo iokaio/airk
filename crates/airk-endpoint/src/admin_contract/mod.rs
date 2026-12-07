@@ -401,7 +401,6 @@ pub struct FailureEnvelope {
 pub fn recovery_receipt(operation: &str) -> Option<&'static str> {
     match operation {
         "catalog.policy_resume" => Some("catalog.policy_resume_receipt"),
-        "catalog.split_recover" => Some("catalog.split_recovery_receipt"),
         _ => None,
     }
 }
@@ -416,7 +415,6 @@ pub fn is_unknown_outcome_code(code: &str) -> bool {
             | "admin_prepared_reply_unavailable"
             | "catalog_apply_outcome_unknown"
             | "catalog_index_setup_outcome_unknown"
-            | "catalog_split_apply_outcome_unknown"
             | "catalog_metadata_saved_outcome_unknown"
             | "source_change_resolution_outcome_unknown"
     )
@@ -888,8 +886,6 @@ pub enum Confirmation {
     /// (a grant's id) at the request's expected revision. Operations that
     /// create, rename or add need no text.
     CatalogTarget,
-    /// `CatalogSplitApply`: the original index's name.
-    SplitOriginalIndex,
     /// `PlanExecute`: the first 12 hexadecimal characters of the plan id.
     PlanId,
     /// `StoragePurge`: the purged location's path as the inventory lists it.
@@ -900,12 +896,7 @@ impl KeyMode {
     pub const ALL: [Self; 2] = [Self::Generate, Self::Review];
 }
 impl Confirmation {
-    pub const ALL: [Self; 4] = [
-        Self::CatalogTarget,
-        Self::SplitOriginalIndex,
-        Self::PlanId,
-        Self::StorageTarget,
-    ];
+    pub const ALL: [Self; 3] = [Self::CatalogTarget, Self::PlanId, Self::StorageTarget];
 }
 
 fn is_key_path(path: &str) -> bool {

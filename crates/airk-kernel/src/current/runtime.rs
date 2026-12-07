@@ -738,9 +738,6 @@ impl Kernel {
         )
     }
 
-    pub(crate) fn current_file_info(&self, read: &CurrentRead, path: &str) -> Result<FileInfo> {
-        self.current_file_info_with_profile_families(read, path, false)
-    }
     pub(crate) fn current_file_info_with_profile_families(
         &self,
         read: &CurrentRead,

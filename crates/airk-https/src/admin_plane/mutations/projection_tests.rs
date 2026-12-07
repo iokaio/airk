@@ -251,48 +251,6 @@ fn r18_private_transport_response_is_refused_before_public_serialization() {
 }
 
 #[test]
-fn r18_split_recovery_retains_evidence_without_any_of_its_three_native_keys() {
-    use airk_core::catalog_split::{
-        SplitRecoveryAction, SplitRecoveryOutcome, SplitRecoveryReceipt, SplitRecoveryRequest,
-    };
-    let digest = Sha256Digest::from_bytes([0x35; 32]);
-    let operation = Incarnation::from_bytes([0x36; 16]);
-    let response = ControlResponse::CatalogSplitRecoveryReceipt {
-        operation_id: operation,
-        caller: Incarnation::from_bytes([0xb2; 16]),
-        key: key(0xb1),
-        receipt: Some(Box::new(SplitRecoveryReceipt {
-            request: SplitRecoveryRequest {
-                caller: Incarnation::from_bytes([0xc2; 16]),
-                key: key(0xc1),
-                operation_id: operation,
-                request_digest: digest,
-                expected_receipt_digest: digest,
-                expected_finalization_revision: None,
-                action: SplitRecoveryAction::Resume,
-            },
-            request_digest: digest,
-            outcome: SplitRecoveryOutcome::Unknown {
-                caller: Incarnation::from_bytes([0xd2; 16]),
-                key: key(0xd1),
-            },
-        })),
-        snapshot: None,
-        expired: false,
-    };
-    let (public, caller) = public_projection(&response, Some(&json!(key(0xc1)))).unwrap();
-    assert_eq!(caller, Some(json!(Incarnation::from_bytes([0xc2; 16]))));
-    assert_eq!(
-        public,
-        json!({"status":"catalog_split_recovery_receipt",
-        "operation_id":operation,"receipt":{"request":{"operation_id":operation,
-            "request_digest":digest,"expected_receipt_digest":digest,"action":"resume"},
-            "request_digest":digest,"outcome":{"outcome":"unknown"}},
-        "snapshot":null,"expired":false})
-    );
-}
-
-#[test]
 fn r18_read_only_lifecycle_status_does_not_reveal_a_prior_mutation_identity() {
     use airk_core::service_lifecycle::{
         LifecycleAction, LifecyclePhase, LifecycleRecord, LifecycleRequest,

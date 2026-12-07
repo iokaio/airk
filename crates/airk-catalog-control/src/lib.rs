@@ -11,5 +11,4 @@ pub mod catalog_host_context;
 pub mod catalog_index_setup;
 pub mod catalog_index_setup_control;
 pub mod catalog_source_change_control;
-pub mod catalog_split_control;
 pub mod registry_console;

@@ -1899,17 +1899,10 @@ def main():
             current_catalog, capabilities = reviewed_snapshot(new_rpc, selected_scope)
             if current_catalog != original_catalog:
                 raise RuntimeError("Upgrade changed the complete reviewed Index, Project, membership or grant snapshot")
-            if not isinstance(capabilities, dict) or capabilities.get("policy_contract", 0) < 2:
-                raise RuntimeError("Upgraded native host context did not report split capability")
+            if not isinstance(capabilities, dict) or capabilities.get("policy_contract", 0) < 1:
+                raise RuntimeError("Upgraded native host context did not report source-policy capability")
             receipt.update(reviewed_scope_preserved=True, native_host_capabilities=capabilities,
                            reviewed_scope_after=current_catalog)
-            split = new_rpc({"catalog_split_source_state": {"index_id": selected_scope["index_id"],
-                "expected_catalog_revision": current_catalog["revision"]}})
-            if (split.get("status") != "catalog_split_source_state"
-                    or split["state"]["index"]["id"] != selected_scope["index_id"]
-                    or split["capabilities"].get("policy_contract", 0) < 2):
-                raise RuntimeError("Upgraded existing Index did not support the canonical split baseline read")
-            receipt["existing_index_split_baseline"] = split
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             saved = connection.execute("SELECT payload,registered FROM projects WHERE binding=?", (project["binding"],)).fetchone()

@@ -4331,7 +4331,6 @@ fn permanent_policy_survives_owned_purge_and_corruption_never_authorizes_deletio
                 rule_id: DenyId::from_identity(Incarnation::from_bytes([72; 16])),
                 reason: DenyReason::Trim,
                 created_epoch: CatalogRevision::INITIAL,
-                inherited_from: None,
             }],
         },
     };

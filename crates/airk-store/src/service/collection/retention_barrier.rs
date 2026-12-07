@@ -106,7 +106,6 @@ pub(super) fn install(
 ) -> Result<()> {
     let required = RequiredExtractionContract::try_from(contract)?;
     crate::maintenance::check_writer(store, writer, quota)?;
-    quota.require_store_funding(store)?;
     // Same ordering as native replacement: no new/recovered target may appear
     // between this bounded roster and final lower-owner publication.
     let _replacement = acquire_file(&collection.directory, "replacement.lock")?;
@@ -192,27 +191,6 @@ pub(super) fn install(
         SetupDirectory::open_canonical(store.directory())?.identity()? == active_pin.identity()?,
         "retention migration requires exact active slot"
     );
-    // This is an idempotent already-installed capability check, NOT fresh
-    // absence or Ready proof. The exact native split owner may resume its own
-    // bootstrap; canonical current recovery still validates every existing byte.
-    if owner.required_extraction_contract == Some(required) && slots.len() == 1 {
-        match active_pin.open_file(OsStr::new("current-owner.json"), SetupFileMode::Read) {
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                if let Some(permit) = store.split_access.as_ref() {
-                    let _gate = Gate::exclusive_pinned_slot(store, writer, store, &pin)?;
-                    if permit.retained_policy_already_installed(store, &pin, &active_pin, quota)? {
-                        return Ok(());
-                    }
-                }
-            }
-            Ok(_) => (),
-            Err(error) => return Err(error),
-        }
-    }
     let context = RetentionOwnerContext {
         owning_store: store,
         writer,
@@ -232,22 +210,10 @@ pub(super) fn install(
             "retained slot pathname changed"
         );
         let marker = candidate.prepare_extraction_contract(&context, candidate_pin)?;
-        if slot == manifest.active && !marker.had_current() {
-            let permit = store
-                .split_access
-                .as_ref()
-                .context("fresh retention requires claimed DestinationBuild")?;
-            let funding = quota
-                .funding_use()
-                .context("fresh retention requires exact paid phase")?;
-            permit.validate_funding_use(funding)?;
-            ensure!(
-                funding.phase.purpose
-                    == airk_core::catalog_split::SplitJobPurpose::DestinationBuild,
-                "only exact DestinationBuild can initialize retained policy"
-            );
-            permit.validate_pinned_store(store, &pin)?;
-        }
+        ensure!(
+            slot != manifest.active || marker.had_current(),
+            "retention migration requires the active slot's current publication"
+        );
         markers.push(marker);
     }
     // Every native writer/Gate and exact expected header is held before ANY

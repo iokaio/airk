@@ -12,7 +12,6 @@ use std::{
 pub(super) enum View<'a> {
     Management(&'a Path),
     Exports(u64),
-    Recovery(&'a serde_json::Value),
 }
 
 pub(super) fn run(
@@ -21,19 +20,16 @@ pub(super) fn run(
     cli: &Path,
     view: View<'_>,
 ) -> Result<()> {
-    let (export_revision, setup, recovery) = match view {
+    let (export_revision, setup) = match view {
         View::Management(root) => (
             None,
             Some(json!({"source":root.join("source"),"data":root.join("data")})),
-            None,
         ),
-        View::Exports(revision) => (Some(revision), None, None),
-        View::Recovery(snapshot) => (None, None, Some(snapshot)),
+        View::Exports(revision) => (Some(revision), None),
     };
     ensure!(
-        (export_revision.is_none() && recovery.is_none())
-            || std::env::var_os("AIRK_TEST_CATALOG_CLIENT_PORT").is_some(),
-        "a rendered export or recovery requires a headless client"
+        export_revision.is_none() || std::env::var_os("AIRK_TEST_CATALOG_CLIENT_PORT").is_some(),
+        "a rendered export requires a headless client"
     );
     let launch = if std::env::var_os("AIRK_TEST_CATALOG_CLIENT_PORT").is_some() {
         let host = format!("127.0.0.1:{}", catalog.port);
@@ -93,7 +89,7 @@ pub(super) fn run(
     let mut descriptor = json!({"launch":launch,"settings":settings,
         "index":service.reviewed_scope().index_id,"binding":service.project.binding,
         "control":service.control,"version":env!("CARGO_PKG_VERSION"),"instance":observation.instance,
-        "cli":cli.canonicalize()?,"exportRevision":export_revision,"setup":setup,"recoverSnapshot":recovery,"members":2});
+        "cli":cli.canonicalize()?,"exportRevision":export_revision,"setup":setup,"members":2});
     if let Ok(port) = std::env::var("AIRK_TEST_CATALOG_CLIENT_PORT") {
         use std::io::Read;
         use std::net::{Ipv4Addr, Shutdown, TcpStream};
@@ -126,7 +122,7 @@ pub(super) fn run(
             .as_object_mut()
             .context("fixture descriptor")?
             .remove("nonce");
-        if export_revision.is_some() || recovery.is_some() {
+        if export_revision.is_some() {
             return Ok(());
         }
         descriptor["launch"] = serde_json::Value::Null;

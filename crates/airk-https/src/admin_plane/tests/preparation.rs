@@ -18,13 +18,13 @@ async fn call(
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-async fn prepare(plane: &AdminPlane, cookie: &str, csrf: &str, split: bool) -> String {
+async fn prepare(plane: &AdminPlane, cookie: &str, csrf: &str) -> String {
     let (status, reply) = call(
         plane,
         cookie,
         csrf,
-        r04_recovery_operation(split),
-        r04_recovery_body(split),
+        "catalog.policy_resume",
+        r04_recovery_body(),
     )
     .await;
     assert_eq!(status, 200, "{reply}");
@@ -34,24 +34,16 @@ async fn prepare(plane: &AdminPlane, cookie: &str, csrf: &str, split: bool) -> S
         serde_json::from_value(reply["result"].clone()).unwrap();
     assert_eq!(
         ack.receipt_operation.as_deref(),
-        Some(if split {
-            "catalog.split_recovery_receipt"
-        } else {
-            "catalog.policy_resume_receipt"
-        })
+        Some("catalog.policy_resume_receipt")
     );
     ack.preparation
 }
 
 #[tokio::test]
 async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_key() {
-    for split in [false, true] {
+    {
         let fixture = r04_fixture();
-        let name = if split {
-            "split_already_complete"
-        } else {
-            "policy_known_accepted"
-        };
+        let name = "policy_known_accepted";
         let case = fixture["recovery_receipts"]
             .as_array()
             .unwrap()
@@ -65,13 +57,13 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
             Some(r04_response(&case["response"])),
         ]);
         let (cookie, csrf) = private_slot(&plane);
-        let token = prepare(&plane, &cookie, &csrf, split).await;
+        let token = prepare(&plane, &cookie, &csrf).await;
         assert_eq!(sent.lock().unwrap().len(), 1, "prepare only reads epoch");
         let (status, unknown) = call(
             &plane,
             &cookie,
             &csrf,
-            r04_recovery_operation(split),
+            "catalog.policy_resume",
             json!({"prepared":token}),
         )
         .await;
@@ -86,7 +78,7 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
             &plane,
             &cookie,
             &csrf,
-            r04_recovery_operation(split),
+            "catalog.policy_resume",
             json!({"prepared":token}),
         )
         .await;
@@ -96,7 +88,7 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
             &plane,
             &cookie,
             &csrf,
-            r04_recovery_operation(split),
+            "catalog.policy_resume",
             json!({"recover":token}),
         )
         .await;
@@ -104,16 +96,8 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
         assert_eq!(recovered["result"], case["expect"]["native"]);
         let methods = sent.lock().unwrap();
         assert_eq!(methods.len(), 4);
-        let submitted = if split {
-            &methods[1]["catalog_split_recover"]["request"]
-        } else {
-            &methods[1]["catalog_policy_resume"]
-        };
-        let receipt = if split {
-            &methods[3]["catalog_split_recovery_receipt"]
-        } else {
-            &methods[3]["catalog_policy_resume_receipt"]
-        };
+        let submitted = &methods[1]["catalog_policy_resume"];
+        let receipt = &methods[3]["catalog_policy_resume_receipt"];
         assert_eq!(submitted["key"], receipt["key"]);
         assert_eq!(submitted["caller"], receipt["caller"]);
     }
@@ -123,7 +107,7 @@ async fn r17_ack_precedes_effects_and_lost_submit_recovers_the_original_native_k
 async fn r17_ready_recovery_and_changed_body_or_operation_never_dispatch() {
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7))]);
     let (cookie, csrf) = private_slot(&plane);
-    let token = prepare(&plane, &cookie, &csrf, false).await;
+    let token = prepare(&plane, &cookie, &csrf).await;
     let (status, ready) = call(
         &plane,
         &cookie,
@@ -137,9 +121,8 @@ async fn r17_ready_recovery_and_changed_body_or_operation_never_dispatch() {
     for (operation, body) in [
         (
             "catalog.policy_resume",
-            json!({"prepared":token,"method":r04_recovery_body(false)}),
+            json!({"prepared":token,"method":r04_recovery_body()}),
         ),
-        ("catalog.split_recover", json!({"prepared":token})),
         (
             "catalog.policy_resume",
             json!({"prepared":token,"recover":token}),
@@ -156,7 +139,7 @@ async fn r17_foreign_expired_and_logout_handles_refuse_before_dispatch() {
     for end in ["foreign", "expired", "logout"] {
         let (plane, sent, clock) = r04_recovery_plane(vec![Some(epoch(7))]);
         let (mut cookie, mut csrf) = private_slot(&plane);
-        let token = prepare(&plane, &cookie, &csrf, false).await;
+        let token = prepare(&plane, &cookie, &csrf).await;
         match end {
             "foreign" => (cookie, csrf) = private_slot(&plane),
             "expired" => clock.store(SESSION_IDLE_MS, Ordering::SeqCst),
@@ -180,14 +163,10 @@ async fn r17_foreign_expired_and_logout_handles_refuse_before_dispatch() {
 
 #[tokio::test]
 async fn r17_missing_receipt_remains_unknown_and_never_unlocks_replay() {
-    let (plane, sent, _) = r04_recovery_plane(vec![
-        Some(epoch(7)),
-        None,
-        None,
-        Some(r04_recovery_reply(false)),
-    ]);
+    let (plane, sent, _) =
+        r04_recovery_plane(vec![Some(epoch(7)), None, None, Some(r04_recovery_reply())]);
     let (cookie, csrf) = private_slot(&plane);
-    let token = prepare(&plane, &cookie, &csrf, false).await;
+    let token = prepare(&plane, &cookie, &csrf).await;
     call(
         &plane,
         &cookie,
@@ -234,7 +213,7 @@ async fn r17_known_reply_cache_is_bounded_without_truncating_original_delivery()
     assert!(serde_json::to_vec(&response).unwrap().len() > 65_536);
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7)), Some(response)]);
     let (cookie, csrf) = private_slot(&plane);
-    let token = prepare(&plane, &cookie, &csrf, false).await;
+    let token = prepare(&plane, &cookie, &csrf).await;
     let (status, reply) = call(
         &plane,
         &cookie,
@@ -395,14 +374,14 @@ async fn r17_prepared_slots_share_existing_capacity_and_cannot_be_evicted() {
     let (cookie, csrf) = private_slot(&plane);
     let mut tokens = Vec::new();
     for _ in 0..32 {
-        tokens.push(prepare(&plane, &cookie, &csrf, false).await);
+        tokens.push(prepare(&plane, &cookie, &csrf).await);
     }
     let (status, reply) = call(
         &plane,
         &cookie,
         &csrf,
         "catalog.policy_resume",
-        r04_recovery_body(false),
+        r04_recovery_body(),
     )
     .await;
     assert_eq!(status, 409);
@@ -434,7 +413,7 @@ async fn r17_explicit_known_acknowledgment_keeps_review_and_preparation_maps_bou
     let (cookie, csrf) = private_slot(&plane);
     let mut first = None;
     for iteration in 0..40 {
-        let token = prepare(&plane, &cookie, &csrf, false).await;
+        let token = prepare(&plane, &cookie, &csrf).await;
         first.get_or_insert(token.clone());
         let (status, retained) = call(
             &plane,
@@ -498,7 +477,7 @@ async fn r17_lost_ack_reply_is_idempotent_and_unknown_ack_never_releases_custody
         }),
     ]);
     let (cookie, csrf) = private_slot(&plane);
-    let token = prepare(&plane, &cookie, &csrf, false).await;
+    let token = prepare(&plane, &cookie, &csrf).await;
     assert_eq!(
         call(
             &plane,
@@ -542,7 +521,7 @@ async fn r17_lost_ack_reply_is_idempotent_and_unknown_ack_never_releases_custody
 
     let (plane, sent, _) = r04_recovery_plane(vec![Some(epoch(7)), None, None]);
     let (cookie, csrf) = private_slot(&plane);
-    let token = prepare(&plane, &cookie, &csrf, false).await;
+    let token = prepare(&plane, &cookie, &csrf).await;
     assert_eq!(
         call(
             &plane,

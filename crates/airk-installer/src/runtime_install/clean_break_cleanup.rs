@@ -224,14 +224,10 @@ fn capture(root: &Path, old_control: &Path, selected: &[ProjectRegistration]) ->
     let mut source_roots = BTreeSet::new();
     for registration in &registrations {
         source_roots.extend(
-            airk_store::service::collection::clean_break_retained_source_roots(
-                &registry,
-                registration,
-                namespace,
-                &registrations,
-            )?
-            .into_iter()
-            .map(PathBuf::from),
+            registry
+                .retained_source_roots(registration.binding)?
+                .into_iter()
+                .map(PathBuf::from),
         );
         ensure!(
             serde_json::to_vec(&source_roots)?.len() as u64 <= MAX_PLAN,

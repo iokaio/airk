@@ -649,7 +649,6 @@ async fn envelope(plane: &AdminPlane, request: Request<Full<Bytes>>) -> (u16, Va
                 operation,
                 "jobs.retry"
                     | "catalog.policy_resume"
-                    | "catalog.split_recover"
                     | "recovery.plan_create"
                     | "service.stop"
                     | "service.restart"
@@ -1387,27 +1386,11 @@ async fn r04_through_handler(name: &str) {
 
 #[test]
 fn r04_native_outcome_fixture_has_the_independent_case_roster() {
-    let mut fixture = r04_fixture();
+    let fixture = r04_fixture();
     // Opt-in fixture emission uses the owning Rust identity primitive and
     // native request serialization. It does not derive resolution/redaction
     // expectations from the adapter under test or qualify persisted lineage.
     if std::env::var_os("AIRK_WRITE_ADMIN_NATIVE_OUTCOMES").is_some_and(|value| value == "1") {
-        for case in fixture["recovery_receipts"].as_array_mut().unwrap() {
-            let native: ControlResponse = serde_json::from_value(case["response"].clone()).unwrap();
-            if let ControlResponse::CatalogSplitRecoveryReceipt {
-                receipt: Some(receipt),
-                ..
-            } = native
-            {
-                let digest = airk_core::identity::framed_digest(
-                    b"airk/catalog-split-recovery/1",
-                    &[&serde_json::to_vec(&receipt.request).unwrap()],
-                )
-                .to_string();
-                case["response"]["receipt"]["request_digest"] = json!(digest);
-                case["expect"]["native"]["receipt"]["request_digest"] = json!(digest);
-            }
-        }
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/split/i3/native_outcomes.json");
         std::fs::write(path, serde_json::to_string_pretty(&fixture).unwrap() + "\n").unwrap();
@@ -1433,16 +1416,7 @@ fn r04_native_outcome_fixture_has_the_independent_case_roster() {
         .iter()
         .map(|case| case["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "policy_known_accepted",
-            "policy_receipt_missing",
-            "split_already_complete",
-            "split_still_unknown",
-            "split_receipt_missing"
-        ]
-    );
+    assert_eq!(names, ["policy_known_accepted", "policy_receipt_missing"]);
     let identity = secrets::Review {
         token: "5f".repeat(16).parse().unwrap(),
         caller: Some(json!("04".repeat(16))),
@@ -1474,56 +1448,7 @@ fn r04_native_outcome_fixture_has_the_independent_case_roster() {
                 assert_eq!(*accepted_operation, *operation_id);
                 assert_eq!(receipt.job.project, policy.owner_binding);
             }
-            ControlResponse::CatalogSplitRecoveryReceipt {
-                operation_id,
-                caller,
-                key,
-                receipt: Some(receipt),
-                ..
-            } => {
-                assert_eq!(
-                    receipt.request_digest,
-                    airk_core::identity::framed_digest(
-                        b"airk/catalog-split-recovery/1",
-                        &[&serde_json::to_vec(&receipt.request).unwrap()]
-                    )
-                );
-                let held = &case["request"]["catalog_split_recover"]["request"];
-                assert_eq!(receipt.request.operation_id, *operation_id);
-                assert_eq!(receipt.request.caller, *caller);
-                assert_eq!(receipt.request.key, *key);
-                assert_eq!(
-                    serde_json::to_value(receipt.request.operation_id).unwrap(),
-                    held["operation_id"]
-                );
-                assert_eq!(
-                    serde_json::to_value(receipt.request.request_digest).unwrap(),
-                    held["request_digest"]
-                );
-                assert_eq!(
-                    serde_json::to_value(receipt.request.expected_receipt_digest).unwrap(),
-                    held["expected_receipt_digest"]
-                );
-                assert_eq!(
-                    serde_json::to_value(receipt.request.action).unwrap(),
-                    held["action"]
-                );
-                assert_eq!(receipt.request.expected_finalization_revision, None);
-                if let airk_core::catalog_split::SplitRecoveryOutcome::Unknown { caller, key } =
-                    &receipt.outcome
-                {
-                    assert_eq!(*caller, receipt.request.caller);
-                    assert_eq!(*key, receipt.request.key);
-                }
-                if let airk_core::catalog_split::SplitRecoveryOutcome::AlreadyComplete {
-                    receipt_digest,
-                } = &receipt.outcome
-                {
-                    assert_eq!(*receipt_digest, receipt.request.expected_receipt_digest);
-                }
-            }
-            ControlResponse::CatalogPolicyResumeReceipt { receipt: None, .. }
-            | ControlResponse::CatalogSplitRecoveryReceipt { receipt: None, .. } => {}
+            ControlResponse::CatalogPolicyResumeReceipt { receipt: None, .. } => {}
             _ => panic!("unexpected recovery receipt fixture {}", case["name"]),
         }
         let result = native_request(
@@ -1657,31 +1582,12 @@ async fn r04_unknown_apply_keeps_the_existing_receipt_identity_without_replay() 
     );
 }
 
-fn r04_recovery_body(split: bool) -> Value {
-    if split {
-        json!({"catalog_split_recover": {"request": {
-            "operation_id": "2b".repeat(16), "request_digest": "3c".repeat(32),
-            "expected_receipt_digest": "3d".repeat(32), "action": "resume"
-        }}})
-    } else {
-        json!({"catalog_policy_resume": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}})
-    }
+fn r04_recovery_body() -> Value {
+    json!({"catalog_policy_resume": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}})
 }
 
-fn r04_recovery_operation(split: bool) -> &'static str {
-    if split {
-        "catalog.split_recover"
-    } else {
-        "catalog.policy_resume"
-    }
-}
-
-fn r04_recovery_read(split: bool, token: &str) -> Value {
-    let method = if split {
-        json!({"catalog_split_recovery_receipt": {"operation_id": "2b".repeat(16)}})
-    } else {
-        json!({"catalog_policy_resume_receipt": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}})
-    };
+fn r04_recovery_read(token: &str) -> Value {
+    let method = json!({"catalog_policy_resume_receipt": {"index_id": GRANTED_INDEX, "operation_id": "2b".repeat(16)}});
     json!({"method": method, "review": token})
 }
 
@@ -1693,26 +1599,17 @@ fn r04_unknown_metadata() -> ControlResponse {
     }
 }
 
-fn r04_recovery_reply(split: bool) -> ControlResponse {
+fn r04_recovery_reply() -> ControlResponse {
     let key = json!({"namespace": "0a".repeat(16), "epoch": 7, "nonce": "05".repeat(16)});
-    let body = if split {
-        json!({"status": "catalog_split_recovery_receipt", "operation_id": "2b".repeat(16),
-            "caller": "04".repeat(16), "key": key, "expired": false, "receipt": null, "snapshot": null})
-    } else {
-        json!({"status": "catalog_policy_resume_receipt", "index_id": GRANTED_INDEX,
-            "operation_id": "2b".repeat(16), "caller": "04".repeat(16), "key": key,
-            "expired": false, "receipt": null})
-    };
+    let body = json!({"status": "catalog_policy_resume_receipt", "index_id": GRANTED_INDEX,
+        "operation_id": "2b".repeat(16), "caller": "04".repeat(16), "key": key,
+        "expired": false, "receipt": null});
     r04_response(&body)
 }
 
-fn r04_known_recovery_reply(split: bool) -> ControlResponse {
+fn r04_known_recovery_reply() -> ControlResponse {
     let fixture = r04_fixture();
-    let name = if split {
-        "split_already_complete"
-    } else {
-        "policy_known_accepted"
-    };
+    let name = "policy_known_accepted";
     r04_response(
         &fixture["recovery_receipts"]
             .as_array()
@@ -1746,9 +1643,6 @@ fn r04_recovery_plane(
     script: Vec<Option<ControlResponse>>,
 ) -> (AdminPlane, Arc<Mutex<Vec<Value>>>, Arc<AtomicU64>) {
     let (mut plane, sent, _) = scripted_plane(script);
-    // R04's saved recovery records belong to its deterministic fixture caller.
-    let identity_source = plane.random.clone();
-    plane.split_owner = Arc::new(move || mutations::identity(&identity_source));
     let clock = Arc::new(AtomicU64::new(0));
     let observed = clock.clone();
     plane.clock = Arc::new(move || observed.load(Ordering::SeqCst));
@@ -1787,14 +1681,14 @@ fn r04_handle(status: u16, reply: &Value, native: bool) -> String {
     token.to_owned()
 }
 
-async fn r04_unknown_generated_pair(split: bool, lost: bool) {
+async fn r04_unknown_generated_pair(lost: bool) {
     let mut script = vec![Some(epoch(7))];
     if lost {
         script.extend([None, None]);
     } else {
         script.push(Some(r04_unknown_metadata()));
     }
-    script.push(Some(r04_known_recovery_reply(split)));
+    script.push(Some(r04_known_recovery_reply()));
     let (plane, sent, _) = r04_recovery_plane(script);
     let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
@@ -1802,8 +1696,8 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
         api_call(
             &cookie,
             &csrf,
-            r04_recovery_operation(split),
-            &r04_recovery_body(split).to_string(),
+            "catalog.policy_resume",
+            &r04_recovery_body().to_string(),
         ),
     )
     .await;
@@ -1818,17 +1712,6 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
             "native resend retains the exact original identity"
         );
     }
-    let other_receipt = json!({"recover":token});
-    let other_operation = r04_recovery_operation(!split);
-    let (status, reply) = envelope(
-        &plane,
-        api_call(&cookie, &csrf, other_operation, &other_receipt.to_string()),
-    )
-    .await;
-    assert_eq!(
-        (status, error_code(&reply).as_str()),
-        (400, "admin_review_unknown")
-    );
     let mut mutation = r04_fixture()["review"]["apply"].clone();
     mutation["review"] = json!(token);
     let (status, reply) = envelope(
@@ -1842,7 +1725,7 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
     );
     let (foreign_cookie, foreign_csrf) = private_slot(&plane);
     let receipt = json!({"recover":token});
-    let receipt_operation = r04_recovery_operation(split);
+    let receipt_operation = "catalog.policy_resume";
     let (status, reply) = envelope(
         &plane,
         api_call(
@@ -1882,11 +1765,7 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
         sent_before + 1,
         "only the receipt was sent after the unknown outcome"
     );
-    let variant = if split {
-        "catalog_split_recovery_receipt"
-    } else {
-        "catalog_policy_resume_receipt"
-    };
+    let variant = "catalog_policy_resume_receipt";
     assert_eq!(sent.last().unwrap()[variant]["caller"], "04".repeat(16));
     assert_eq!(
         sent.last().unwrap()[variant]["key"],
@@ -1896,22 +1775,12 @@ async fn r04_unknown_generated_pair(split: bool, lost: bool) {
 
 #[tokio::test]
 async fn r04_policy_native_unknown_can_only_read_its_original_receipt() {
-    r04_unknown_generated_pair(false, false).await;
-}
-
-#[tokio::test]
-async fn r04_split_native_unknown_can_only_read_its_original_receipt() {
-    r04_unknown_generated_pair(true, false).await;
+    r04_unknown_generated_pair(false).await;
 }
 
 #[tokio::test]
 async fn r04_policy_double_lost_replies_keep_the_original_receipt_identity() {
-    r04_unknown_generated_pair(false, true).await;
-}
-
-#[tokio::test]
-async fn r04_split_double_lost_replies_keep_the_original_receipt_identity() {
-    r04_unknown_generated_pair(true, true).await;
+    r04_unknown_generated_pair(true).await;
 }
 
 #[tokio::test]
@@ -1929,7 +1798,7 @@ async fn r04_recovery_capacity_refuses_before_another_generated_effect() {
                 &cookie,
                 &csrf,
                 "catalog.policy_resume",
-                &r04_recovery_body(false).to_string(),
+                &r04_recovery_body().to_string(),
             ),
         )
         .await;
@@ -1941,7 +1810,7 @@ async fn r04_recovery_capacity_refuses_before_another_generated_effect() {
             &cookie,
             &csrf,
             "catalog.policy_resume",
-            &r04_recovery_body(false).to_string(),
+            &r04_recovery_body().to_string(),
         ),
     )
     .await;
@@ -2003,7 +1872,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
                 &plane,
                 &cookie,
                 "catalog.policy_resume",
-                r04_recovery_body(false),
+                r04_recovery_body(),
             )
             .await
         }));
@@ -2019,7 +1888,7 @@ async fn r04_competing_pending_reservations_refuse_before_the_extra_effect() {
         &plane,
         &cookie,
         "catalog.policy_resume",
-        r04_recovery_body(false),
+        r04_recovery_body(),
     )
     .await;
     release.send(true).unwrap();
@@ -2055,7 +1924,7 @@ async fn r04_ordinary_preview_pressure_never_evicts_pinned_recovery() {
             Some(r04_response(&fixture["review"]["response"])),
         ]);
     }
-    script.push(Some(r04_known_recovery_reply(false)));
+    script.push(Some(r04_known_recovery_reply()));
     let (plane, sent, _) = r04_recovery_plane(script);
     let (cookie, csrf) = private_slot(&plane);
     let (status, reply) = envelope(
@@ -2064,7 +1933,7 @@ async fn r04_ordinary_preview_pressure_never_evicts_pinned_recovery() {
             &cookie,
             &csrf,
             "catalog.policy_resume",
-            &r04_recovery_body(false).to_string(),
+            &r04_recovery_body().to_string(),
         ),
     )
     .await;
@@ -2135,7 +2004,7 @@ async fn r04_normal_success_releases_reservation_for_ordinary_eviction() {
                 &cookie,
                 &csrf,
                 "catalog.policy_resume",
-                &r04_recovery_body(false).to_string(),
+                &r04_recovery_body().to_string(),
             ),
         )
         .await;
@@ -2158,7 +2027,7 @@ async fn r04_normal_success_releases_reservation_for_ordinary_eviction() {
         status, 200,
         "normal success must not leave its custody pinned: {preview}"
     );
-    let old_receipt = r04_recovery_read(false, first.as_deref().unwrap());
+    let old_receipt = r04_recovery_read(first.as_deref().unwrap());
     let before = sent.lock().unwrap().len();
     let (status, reply) = envelope(
         &plane,
@@ -2202,7 +2071,7 @@ async fn r04_no_effect_refusal_releases_its_reserved_review_slot() {
                 &cookie,
                 &csrf,
                 "catalog.policy_resume",
-                &r04_recovery_body(false).to_string(),
+                &r04_recovery_body().to_string(),
             ),
         )
         .await;
@@ -2216,7 +2085,7 @@ async fn r04_no_effect_refusal_releases_its_reserved_review_slot() {
             &cookie,
             &csrf,
             "catalog.policy_resume",
-            &r04_recovery_body(false).to_string(),
+            &r04_recovery_body().to_string(),
         ),
     )
     .await;
@@ -2236,7 +2105,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
                 &cookie,
                 &csrf,
                 "catalog.policy_resume",
-                &r04_recovery_body(false).to_string(),
+                &r04_recovery_body().to_string(),
             ),
         )
         .await;
@@ -2251,7 +2120,7 @@ async fn r04_recovery_handle_lifetime_follows_its_session_and_service() {
             "service_end" | "restart" => plane.end(),
             _ => unreachable!(),
         }
-        let receipt = r04_recovery_read(false, &token);
+        let receipt = r04_recovery_read(&token);
         let (status, reply) = if end == "restart" {
             let (restarted, _) = self::plane(2);
             envelope(
@@ -2546,7 +2415,7 @@ async fn r04_observed_cancellation_releases_read_custody_but_pins_uncertain_muta
         let body = if read {
             fixture["review"]["body"].clone()
         } else {
-            r04_recovery_body(false)
+            r04_recovery_body()
         };
         let request = api_call(
             &cookie,

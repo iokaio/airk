@@ -371,15 +371,6 @@ impl SetupDirectory {
     ) -> Result<()> {
         self.publish_named(name, owned, destination, target, false, after_source_open)
     }
-    pub(crate) fn replace_file(
-        &self,
-        name: &OsStr,
-        owned: &File,
-        target: &OsStr,
-        expected: &File,
-    ) -> Result<()> {
-        self.replace_file_to(name, owned, self, target, expected)
-    }
     pub(crate) fn replace_file_to(
         &self,
         name: &OsStr,

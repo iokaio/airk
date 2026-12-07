@@ -127,7 +127,7 @@ fn recommendations_narrow_disjoint_prefixes_and_cover_all_decision_rows() -> Res
         (Situation::Reuse, "review_reuse"),
         (Situation::FocusedTask, "use_query_scope"),
         (Situation::SharedDependencies, "use_query_scope"),
-        (Situation::DifferentLifecycles, "review_split"),
+        (Situation::DifferentLifecycles, "use_query_scope"),
         (Situation::Overlap, "review_reuse"),
         (Situation::IrrelevantPath, "use_query_scope"),
         (Situation::NeverIndexPath, "removal_pending"),

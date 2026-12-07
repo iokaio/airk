@@ -227,9 +227,10 @@ fn windows_owner_replace_uses_mutation_handle_on_exact_rebound_directory() -> Re
         .context("write preserved foreign rebound fixture bytes")?;
     let original = retained.create_file(OsStr::new("owner"), b"previous owner")?;
     let prepared = retained.create_file(OsStr::new("prepared"), b"next owner")?;
-    retained.replace_file(
+    retained.replace_file_to(
         OsStr::new("prepared"),
         &prepared,
+        &retained,
         OsStr::new("owner"),
         &original,
     )?;
@@ -765,4 +766,50 @@ fn windows_same_saved_partial_legacy_stage_resumes_with_its_original_admission()
 fn windows_same_saved_complete_legacy_stage_resumes_without_discarding_native_metadata()
 -> Result<()> {
     resume_legacy_private_stage("complete")
+}
+
+/// Moved from the removed index split storage module (decision 85): the
+/// anchored replace is shared by retention migration.
+#[test]
+fn anchored_owner_replace_refuses_changed_target_then_publishes_exact_owned_file() -> Result<()> {
+    let temporary = tempfile::tempdir()?;
+    let path = temporary.path().canonicalize()?;
+    let pin = SetupDirectory::open_canonical(&path)?;
+    let original = pin.create_file(OsStr::new("service-owner.json"), b"old owner")?;
+    let prepared = pin.create_file(OsStr::new("prepared-owner"), b"new owner")?;
+    let foreign = pin.create_file(OsStr::new("foreign"), b"unrelated metadata")?;
+    assert!(
+        pin.replace_file_to(
+            OsStr::new("prepared-owner"),
+            &prepared,
+            &pin,
+            OsStr::new("service-owner.json"),
+            &foreign
+        )
+        .is_err()
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("service-owner.json"), 64)?,
+        b"old owner"
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("prepared-owner"), 64)?,
+        b"new owner"
+    );
+    pin.replace_file_to(
+        OsStr::new("prepared-owner"),
+        &prepared,
+        &pin,
+        OsStr::new("service-owner.json"),
+        &original,
+    )?;
+    assert_eq!(
+        pin.read_file(OsStr::new("service-owner.json"), 64)?,
+        b"new owner"
+    );
+    assert_eq!(
+        pin.read_file(OsStr::new("foreign"), 64)?,
+        b"unrelated metadata"
+    );
+    Ok(())
 }

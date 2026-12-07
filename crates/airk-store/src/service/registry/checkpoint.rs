@@ -763,8 +763,6 @@ fn capture_other_work(connection: &Connection, snapshot: &mut CheckpointSnapshot
 
 pub(in crate::service::registry) mod receipts;
 use receipts::capture_operation_receipts;
-#[cfg(test)]
-pub(crate) use receipts::terminal as terminal_operation_receipt;
 
 #[cfg(test)]
 mod history_tests;

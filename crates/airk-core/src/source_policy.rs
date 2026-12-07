@@ -48,9 +48,6 @@ fn native_path_components(path: &str) -> impl Iterator<Item = &str> {
 mod mutation;
 pub use mutation::{PolicyChange, PolicyChangePreview};
 
-mod split;
-pub use split::{SplitDestination, SplitPolicyPlan};
-
 #[cfg(test)]
 mod tests;
 
@@ -81,7 +78,6 @@ impl SourceRoot {
 #[serde(rename_all = "snake_case")]
 pub enum DenyReason {
     Trim,
-    SplitTransfer,
 }
 
 /// Syntax only. The native adapter establishes actual canonical host identity.
@@ -102,14 +98,6 @@ pub fn validate_root_path(path: &str) -> Result<()> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct InheritedDeny {
-    pub index_id: IndexId,
-    pub rule_id: DenyId,
-    pub epoch: CatalogRevision,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DenyRule {
     pub source_root_id: SourceRootId,
     pub kind: crate::index_catalog::PathScope,
@@ -117,8 +105,6 @@ pub struct DenyRule {
     pub rule_id: DenyId,
     pub reason: DenyReason,
     pub created_epoch: CatalogRevision,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inherited_from: Option<InheritedDeny>,
 }
 impl DenyRule {
     pub fn atom(&self) -> ScopeAtom {
@@ -205,12 +191,6 @@ impl SourcePolicy {
                 deny.created_epoch <= self.epoch,
                 "policy deny belongs to a future epoch"
             );
-            if let Some(inherited) = &deny.inherited_from {
-                ensure!(
-                    inherited.index_id != self.index_id,
-                    "policy deny cannot inherit from itself"
-                );
-            }
         }
         ensure!(
             crate::index_catalog::encoded_size(self, MAX_POLICY_BYTES)? <= MAX_POLICY_BYTES,

@@ -223,15 +223,7 @@ impl Kernel {
             (None, None) => Ok(store),
             _ => anyhow::bail!("incomplete service model binding"),
         }?;
-        if let Some(authority) = &self.split_authority {
-            let store = store.with_split_access(authority.permit.clone())?;
-            match &authority.funding {
-                Some(funding) => store.with_operation_funding(funding.clone()),
-                None => Ok(store),
-            }
-        } else {
-            Ok(store)
-        }
+        Ok(store)
     }
 }
 

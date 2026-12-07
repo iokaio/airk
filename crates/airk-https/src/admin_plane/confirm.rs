@@ -68,18 +68,6 @@ async fn expected(
                 }
             }
         }
-        (Confirmation::SplitOriginalIndex, ControlMethod::CatalogSplitApply { draft }) => {
-            let request = &draft.request;
-            entity_name(
-                dispatch,
-                CatalogEntity::Index {
-                    id: request.original_index,
-                },
-                request.expected_catalog_revision,
-            )
-            .await
-            .map(Some)
-        }
         (Confirmation::PlanId, ControlMethod::PlanExecute { id, .. }) => {
             Ok(Some(plan_confirmation_text(id)))
         }

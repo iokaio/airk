@@ -38,7 +38,6 @@ fn trim_request(namespace: Incarnation, authority: &Base) -> Result<CatalogReque
             rule_id,
             reason: DenyReason::Trim,
             created_epoch: CatalogRevision::INITIAL,
-            inherited_from: None,
         }],
     };
     let operation_id =

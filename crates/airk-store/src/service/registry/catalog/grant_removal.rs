@@ -136,8 +136,6 @@ pub(in crate::service::registry) fn upgrade(connection: &mut Connection) -> Resu
             (PredecessorLayout::Authority0, 0, 0)
                 | (PredecessorLayout::Authority1, 1, 0)
                 | (PredecessorLayout::Policy1, 1, 1)
-                | (PredecessorLayout::Policy2, 1, 2)
-                | (PredecessorLayout::Policy3, 1, 3 | 4)
         ),
         "index authority marker does not match the compiled registry layout"
     );

@@ -5,12 +5,7 @@
 //! the upgrade step recognizes them and removes their tables.
 use super::*;
 const SCHEMA: &str = include_str!("../../../service_catalog_adopted_authority.sql");
-const LAYOUTS: [PredecessorLayout; 4] = [
-    PredecessorLayout::Authority1,
-    PredecessorLayout::Policy1,
-    PredecessorLayout::Policy2,
-    PredecessorLayout::Policy3,
-];
+const LAYOUTS: [PredecessorLayout; 2] = [PredecessorLayout::Authority1, PredecessorLayout::Policy1];
 fn apply_raw(db: &Connection, layout: PredecessorLayout) -> Result<()> {
     // Restore only compiled triggers lost with the rebuilt tables. Never execute
     // schema text supplied by a database, even after a shape check.
@@ -45,7 +40,7 @@ fn apply_raw(db: &Connection, layout: PredecessorLayout) -> Result<()> {
     Ok(())
 }
 fn expected_adopted(layout: PredecessorLayout) -> Result<&'static Vec<SchemaObject>> {
-    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 4] = [const { OnceLock::new() }; 4];
+    static SLOTS: [OnceLock<Result<Vec<SchemaObject>, String>>; 2] = [const { OnceLock::new() }; 2];
     let n = LAYOUTS
         .iter()
         .position(|v| *v == layout)

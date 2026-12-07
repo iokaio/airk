@@ -322,7 +322,7 @@ export type CitationRefusal = "out_of_scope" | "invalid_snapshot" | "missing" | 
  * How a destructive row's typed text is checked (U98). The service reads
  * the target's current display name; the browser's text must equal it.
  */
-export type Confirmation = "catalog_target" | "split_original_index" | "plan_id" | "storage_target";
+export type Confirmation = "catalog_target" | "plan_id" | "storage_target";
 
 /**
  * Simplification-plan §4.6 properties.

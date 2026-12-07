@@ -89,9 +89,7 @@ pub(super) async fn fill_key(
     let Some(rule) = generate_rule(body) else {
         return Ok(Ok(None));
     };
-    Ok(generate(dispatch, random, &split_owner, rule, body)
-        .await?
-        .map(Some))
+    Ok(generate(dispatch, random, rule, body).await?.map(Some))
 }
 
 /// The method's own object (`{"<variant>": {..}}`) and its variant name.
@@ -142,17 +140,12 @@ fn named(inner: &Value, rule: &RequestKeyRule) -> bool {
             .is_some_and(|path| present(inner, path))
 }
 
-pub(super) fn split_owner() -> Result<Incarnation, AdminCode> {
-    airk_ipc::endpoint::caller_identity().map_err(|_| AdminCode::AdminInternal)
-}
-
 /// Generate mode refuses a browser-supplied identity, reads the epoch and
 /// fills the native caller (where the rule names one) and a fresh key.
 /// An epoch refusal returns before the mutation can be sent.
 pub(super) async fn generate(
     dispatch: &Dispatch,
     random: &Random,
-    owner: &(dyn Fn() -> Result<Incarnation, AdminCode> + Send + Sync),
     rule: &RequestKeyRule,
     body: &mut Value,
 ) -> Result<Result<Key, ControlResponse>, AdminCode> {
@@ -164,16 +157,8 @@ pub(super) async fn generate(
         Ok(other) => return Ok(Err(other)),
         Err(_) => return Err(AdminCode::AdminInternal),
     };
-    // Catalog split ownership is the authenticated local account. Both native
-    // recovery and its receipt enforce this identity. The private one-time
-    // nonce and session-bound preparation still distinguish each request.
-    let caller = if variant(body) == Some("catalog_split_recover") {
-        owner()?
-    } else {
-        identity(random)?
-    };
     let key = Key {
-        caller,
+        caller: identity(random)?,
         key: RequestKey {
             namespace,
             epoch,
@@ -271,10 +256,7 @@ pub(super) fn public_projection(
 /// Only exact identities learned here (or supplied by current custody) are
 /// removed from those opaque results, including the native `request_key` alias.
 fn public_keys(response: &ControlResponse) -> Vec<Value> {
-    use airk_core::{
-        catalog_fences::FenceObservation, catalog_split::SplitRecoveryOutcome,
-        service::CatalogOutcomeObservation,
-    };
+    use airk_core::{catalog_fences::FenceObservation, service::CatalogOutcomeObservation};
     #[derive(Default)]
     struct Keys(Vec<Value>);
     impl Keys {
@@ -306,40 +288,10 @@ fn public_keys(response: &ControlResponse) -> Vec<Value> {
                 self.receipt(receipt);
             }
         }
-        fn split_receipt(&mut self, receipt: &airk_core::catalog_split::SplitReceipt) {
-            for job in &receipt.jobs {
-                self.add(&job.key);
-            }
-        }
-        fn split(&mut self, snapshot: &airk_core::catalog_split::SplitSnapshot) {
-            self.add(&snapshot.request.key);
-            self.split_receipt(&snapshot.receipt);
-        }
-        fn recovery(&mut self, receipt: &airk_core::catalog_split::SplitRecoveryReceipt) {
-            self.add(&receipt.request.key);
-            match &receipt.outcome {
-                SplitRecoveryOutcome::Unknown { key, .. } => self.add(key),
-                SplitRecoveryOutcome::ResumeAccepted {
-                    resulting_receipt, ..
-                }
-                | SplitRecoveryOutcome::ContinuationAccepted {
-                    resulting_receipt, ..
-                }
-                | SplitRecoveryOutcome::CancelBeforeFenceAccepted {
-                    resulting_receipt, ..
-                } => self.split_receipt(resulting_receipt),
-                SplitRecoveryOutcome::FinalizationAccepted {
-                    terminal_receipt, ..
-                } => self.split_receipt(terminal_receipt),
-                SplitRecoveryOutcome::RestrictiveCompletionRequired { .. }
-                | SplitRecoveryOutcome::AlreadyComplete { .. } => {}
-            }
-        }
         fn observation(&mut self, observation: &CatalogOutcomeObservation) {
             match observation {
                 CatalogOutcomeObservation::AuthorityFence { fence } => self.fence(fence),
                 CatalogOutcomeObservation::IndexSetup { receipt } => self.add(&receipt.request.key),
-                CatalogOutcomeObservation::IndexSplit { snapshot } => self.split(snapshot),
             }
         }
     }
@@ -392,37 +344,6 @@ fn public_keys(response: &ControlResponse) -> Vec<Value> {
             }
             if let Some(fence) = fence {
                 keys.fence(fence);
-            }
-        }
-        ControlResponse::CatalogSplitDraft { draft } => keys.add(&draft.request.key),
-        ControlResponse::CatalogSplitAccepted { snapshot } => keys.split(snapshot),
-        ControlResponse::CatalogSplitStatus {
-            snapshot: Some(snapshot),
-            ..
-        } => keys.split(snapshot),
-        ControlResponse::CatalogSplitStatus { snapshot: None, .. } => {}
-        ControlResponse::CatalogSplitReceipt { key, snapshot, .. } => {
-            keys.add(key);
-            if let Some(snapshot) = snapshot {
-                keys.split(snapshot);
-            }
-        }
-        ControlResponse::CatalogSplitRecovered { receipt, snapshot } => {
-            keys.recovery(receipt);
-            keys.split(snapshot);
-        }
-        ControlResponse::CatalogSplitRecoveryReceipt {
-            key,
-            receipt,
-            snapshot,
-            ..
-        } => {
-            keys.add(key);
-            if let Some(receipt) = receipt {
-                keys.recovery(receipt);
-            }
-            if let Some(snapshot) = snapshot {
-                keys.split(snapshot);
             }
         }
         ControlResponse::CatalogPolicyResumeReceipt { key, .. } => keys.add(key),
@@ -506,13 +427,6 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::CatalogSourceChangeObservation { .. }
         | ControlResponse::CatalogPendingSourceChange { .. }
         | ControlResponse::CatalogPolicyStatus { .. }
-        | ControlResponse::CatalogSplitDraft { .. }
-        | ControlResponse::CatalogSplitSourceState { .. }
-        | ControlResponse::CatalogSplitAccepted { .. }
-        | ControlResponse::CatalogSplitStatus { .. }
-        | ControlResponse::CatalogSplitReceipt { .. }
-        | ControlResponse::CatalogSplitRecovered { .. }
-        | ControlResponse::CatalogSplitRecoveryReceipt { .. }
         | ControlResponse::CatalogPolicyResumed { .. }
         | ControlResponse::CatalogPolicyResumeReceipt { .. }
         | ControlResponse::CatalogIndexRetirementEvidence { .. }
