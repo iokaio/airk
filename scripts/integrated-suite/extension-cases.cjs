@@ -408,7 +408,7 @@ async function browseEditorRecords(c, fixture, notes) {
     expect(result.kind === 'records' && result.pages?.length === 1 && result.selection?.mode === 'complete',
         'Expected one complete retained Records page in the editor export');
     const editor = browsePage(result.pages[0].response, fixture.project, 50, 'full_text');
-    const cli = browsePage(await c.cli(['records', 'list', '--project', fixture.project, '--class', reviewClass]),
+    const cli = browsePage(await c.cli(['records', 'list', '--project', fixture.project, '--class', 'review-note']),
         fixture.project, 50, 'full_text');
     expect(editor.next_cursor === null && isDeepStrictEqual(editor, cli),
         'Editor and CLI returned different complete Records pages');

@@ -8207,6 +8207,21 @@ arguments to `10-same-library`. The comparison used those receipts and
 did not invoke the installed service. The fixture directory for the Python
 tests was empty at teardown.
 
+## 7 December 2026 · Use the native class spelling in editor case 13.11
+
+The Records parity step now passes `--class review-note` to
+`airk records list`. The `RecordReadClass` value enum on
+`prep/record-browse-r2` at `6bc9d2dd4` owns the spelling. The local debug
+client confirmed it with `records list --help`. The editor request still
+uses the wire class `review_note`.
+
+Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Node 24.15.0 ran
+`node --test scripts/integrated-suite/extension-suite.test.cjs` once.
+All 10 tests passed. The installed 13.11 journey awaits a candidate with
+decision 82 Records browsing.
+
 ### 7 December 2026 — Linux and macOS release rehearsal
 
 The isolated rehearsal uses source `88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`,
