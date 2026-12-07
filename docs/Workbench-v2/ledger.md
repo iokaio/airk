@@ -7086,3 +7086,34 @@ The release build has not run on the GPU: the elevated cuDNN 9.10.2 install was 
 - GPUs newer than 8.6 running through PTX;
 - the security review of 337caaa7f and the producer;
 - the version number for the next candidate.
+### 6 December 2026 · Release Windows CUDA route on the A6000
+
+The coordinator installed NVIDIA's cudnn_9.10.2_windows.exe elevated as TYAI\tdotn (SHA-256 5c2222e0...1536, NVIDIA Corporation signature valid, exit 0, the user approved UAC). The CUDA 12 images landed in `C:\Program Files\NVIDIA\CUDNN\v9.10\bin\12.9`, owned by BUILTIN\Administrators. All eight installed `cudnn*64_9.dll` files are byte-identical to the copies in NVIDIA's checksummed cuda12 zip (c1a4567d...af23) and match the descriptor pins in length and SHA-256. There were no mismatches.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| cudnn64_9.dll | 266,288 | 9edbcdff73b0af070eb160b2ce66e59feca04aa017351d8eedcc5e8e149967d2 |
+| cudnn_adv64_9.dll | 282,445,872 | f202e8ff36209ac4292fe2ef79d4539487495b3b948f0c978cc63298f43a1850 |
+| cudnn_cnn64_9.dll | 4,618,272 | 3f03dec3b81f137f049e1d1c06ff469248eef54ff9424b3b9045fc0f69559d1a |
+| cudnn_engines_precompiled64_9.dll | 513,926,688 | ebc2c1f74366b029a4350f7f9a3b109ccd5aa9b4ae02527950793dd29f7b74fb |
+| cudnn_engines_runtime_compiled64_9.dll | 20,201,008 | 93ab6351ca0f2b6ca842f83d284e56c427525778c14657229801a13cf8121bd8 |
+| cudnn_graph64_9.dll | 2,420,256 | a933efeb280a3252297f92d79f7e83003bcbc6f665872d11645d1dbbab9cb598 |
+| cudnn_heuristic64_9.dll | 56,823,328 | 458175f12771a35de0ea39c04250d727c2424d42a7ffe0bc987ae81204748fba |
+| cudnn_ops64_9.dll | 126,508,576 | 851d8f4191a24b322b0be738d191a3159455f0da4db47a19f5cc7ad6e55edf61 |
+
+From the extracted release portable (4576a8c7...33f0), `runtime\airksvc.exe --verify-workbench-scoring-runtime --gpu --timing` ran twice on the RTX A6000 with driver 597.06, with no debug hook:
+
+| Measure | Run 1 | Run 2 |
+| --- | --- | --- |
+| Backend | cuda | cuda |
+| FP16 logit (reference 3.265836, tolerance 0.01) | 3.263671875, passed | 3.263671875, passed |
+| Placement | 960 CUDA nodes; nine CPU shape helpers (Concat 1, Equal 1, Gather 4, Unsqueeze 2, Where 1) | same |
+| Session open | 8,294 ms | 8,193 ms |
+| First batch | 45.0 ms | 52.0 ms |
+| Warm batch, 4 × ~440 tokens, p50 (min–max) | 43.8 ms (42.5–45.0) | 44.2 ms (42.8–45.0) |
+| Peak RSS | 1.151 GB | 1.152 GB |
+| Whole command, wall | 9.27 s | 9.17 s |
+
+The same binary's CPU route scored 3.27062726, the exact INT8 reference. Its warm p50 for the same batch was 909 ms and its session open 512 ms. The GPU route is about 20× faster on the warm batch.
+
+Cold budget: the session open of 8.2–8.3 s includes the warm allocation at the eight-by-512 maximum shape. The whole command, including the bundle read, finished in 9.2–9.3 s, inside the 10 s `GTE_COLD_MS` budget but with only 0.7–1.8 s of margin. A slower disk or a busier GPU could push the first GPU attempt past the deadline. The read would then time out and score on CPU, and the next read would use the resident GPU session. This risk is open and not yet qualified in the installed service.
