@@ -953,17 +953,38 @@ fn reviewed(
             ),
         ));
     }
-    let applied = self::request(
-        cx,
-        control,
-        ControlMethod::CatalogApply {
-            request,
-            preview_digest,
-        },
+    let apply = ControlMethod::CatalogApply {
+        request,
+        preview_digest,
+    };
+    // A fenced apply can outlast the service's reply window and still commit.
+    // The coordinator returns the saved receipt for the exact keyed replay.
+    let applied = replay_unknown_apply(
+        || self::request(cx, control, apply.clone()),
+        std::time::Instant::now() + APPLY_REPLAY_BUDGET,
     )?;
     let has_receipt = matches!(applied, ControlResponse::CatalogApplied { .. });
     let code = output.response(cx, applied);
     Ok((code, code == 0 && has_receipt))
+}
+
+const APPLY_REPLAY_BUDGET: std::time::Duration = std::time::Duration::from_secs(15);
+const RESPONSE_UNKNOWN: &str = "registry_response_unknown_retry_with_key";
+
+/// Replays the identical keyed apply while only its outcome is unknown.
+fn replay_unknown_apply<E>(
+    mut send: impl FnMut() -> Result<ControlResponse, E>,
+    deadline: std::time::Instant,
+) -> Result<ControlResponse, E> {
+    loop {
+        let response = send()?;
+        let unknown =
+            matches!(&response, ControlResponse::Failure { code } if code == RESPONSE_UNKNOWN);
+        if !unknown || std::time::Instant::now() >= deadline {
+            return Ok(response);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 fn new_set_id(cx: &mut Context) -> Result<QueryProjectId, u8> {
@@ -1180,6 +1201,60 @@ fn set_create_with(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unknown_apply_outcome_replays_the_same_request_until_a_receipt() {
+        use airk_core::service::ControlResponse;
+        let failure = |code: &str| ControlResponse::Failure { code: code.into() };
+        let far = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        // Two unknown outcomes, then the saved answer: three identical sends.
+        let mut replies = vec![
+            failure("registry_response_unknown_retry_with_key"),
+            failure("registry_response_unknown_retry_with_key"),
+            failure("fixture_saved_answer"),
+        ]
+        .into_iter();
+        let mut sends = 0;
+        let last = super::replay_unknown_apply(
+            || -> Result<_, ()> {
+                sends += 1;
+                Ok(replies.next().expect("no extra replay"))
+            },
+            far,
+        )
+        .unwrap();
+        assert_eq!(sends, 3);
+        assert!(
+            matches!(last, ControlResponse::Failure { code } if code == "fixture_saved_answer")
+        );
+        // Any other refusal is final and never resent.
+        for code in ["registry_busy", "catalog_changed", "confirmation_mismatch"] {
+            let mut sends = 0;
+            let last = super::replay_unknown_apply(
+                || -> Result<_, ()> {
+                    sends += 1;
+                    Ok(failure(code))
+                },
+                far,
+            )
+            .unwrap();
+            assert_eq!(sends, 1, "{code}");
+            assert!(matches!(last, ControlResponse::Failure { code: got } if got == code));
+        }
+        // The budget bounds an outcome that stays unknown.
+        let mut sends = 0;
+        let last = super::replay_unknown_apply(
+            || -> Result<_, ()> {
+                sends += 1;
+                Ok(failure("registry_response_unknown_retry_with_key"))
+            },
+            std::time::Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(sends, 1);
+        assert!(matches!(last, ControlResponse::Failure { code }
+            if code == "registry_response_unknown_retry_with_key"));
+    }
+
     use super::{collection_from, whole_scope};
     use airk_core::{
         catalog_management::CatalogSource,
