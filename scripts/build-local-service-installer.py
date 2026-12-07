@@ -114,7 +114,10 @@ def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cud
     else:
         subprocess.run([sys.executable, str(ROOT / "scripts/license-notices.py"), "--output",
                         str(notices / "dependencies"), "--release"], cwd=ROOT, check=True)
-    if cuda is not None:
+    if cuda is not None and cuda.get("decision76"):
+        # The Decision 76 owner stages and rechecks its exact roster.
+        load_script("build-service-runtime").stage_cuda_projection(cuda, layout / "service")
+    elif cuda is not None:
         load_script("cuda-package-provenance").stage_native_projection(
             cuda["projection"], layout / "service", cuda["handoff"])
     embedded_scorer = load_script("package-workbench-model")
@@ -244,7 +247,8 @@ def main():
     args = parser.parse_args()
     cuda_requested = any(getattr(args, name) is not None for name in (
         "cuda_environment", "cuda_environment_sha256", "cuda_projection", "cuda_projection_sha256",
-        "cuda_native_execution_receipt", "cuda_native_execution_receipt_sha256"))
+        "cuda_native_execution_receipt", "cuda_native_execution_receipt_sha256",
+        "cuda_decision76", "cuda_decision76_sha256"))
     if cuda_requested and args.runtime_dir is None:
         parser.error("Optional CUDA installer inputs require --runtime-dir consume mode")
     cuda = (load_script("package-native").cuda_from_args(args, load_script("build-service-runtime"))
