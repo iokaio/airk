@@ -8980,3 +8980,75 @@ user, token owner and interactive Explorer matched `TYAI\tdotn` and SID
 isolated target with six Cargo jobs and incremental compilation. The
 commands, timings, source hashes and JUnit are retained in
 `temp/registry-register-decode/`.
+
+
+## 7 December 2026 · Decision 82 Records browsing on the integration head
+
+`prep/record-browse-r2` replays the five signed-off commits from
+`f323410b3..2cb9f15e5` onto `tylerje/wb-integ` at `88b73ac99`.
+The ledger retains both December 6 and December 7 histories. Self-review
+checked scoped reads, set and project admission, Admin index status, and the
+decision 85 contract after index split was removed. The Admin generator
+rebuilt the sealed assets. Its pinned drift check reproduced the bundle
+byte for byte. The JavaScript SHA-256 is
+`8a4a7df16af2dd92b865f5b1200a6bdfd8ecb34e42d6b19c80e2a332ab9c9ce4`.
+
+The review follow-ups are `de1158be3` for cursor reauthorization,
+`076aa9475` for private witness disclosure, and `2cb9f15e5` for the MCP
+regression. `1108d285f` records validation. The December 6 entries record
+Copilot's findings and recheck. A final Copilot verdict is still pending
+in the ledger.
+
+The Windows shell, token default owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Local sources and isolated I4 fixtures
+supplied the evidence. The installed service stayed outside the test.
+Cargo used `temp/gate-harness-native`, `CARGO_INCREMENTAL=1`, offline
+locked dependencies, eight build jobs, and the `test-i4-fixture` feature
+for the relevant crate. Logs are in `temp/record-browse-r2/` and timings
+in the target's `cargo-timings` directory.
+
+- `cargo fmt --all --check` passed. Warnings-denied Clippy passed all
+  targets in `airk-core`, `airk-store`, `airk-kernel`, `airk-frontend`,
+  `airk-https`, `airk-mcp`, `airk-service`, `airkctl` and `airk-cli`
+  in 164.190 s. Timing report `cargo-timing-20261207T152939849Z-95c2c067e81a40a9.html`.
+- The isolated CLI and I4 console built in 79.420 s. Timing report
+  `cargo-timing-20261207T153224007Z-95c2c067e81a40a9.html`.
+- Nextest's `ci` profile passed 287 tests across 14 binaries, with
+  3,494 filtered. It took 598.630 s end to end and 385.814 s to run the tests.
+  The isolated I4 cases exercised browser, editor and CLI browsing, v3
+  transfer, retained private witnesses and scope changes. A separate
+  HTTPS test checked grant revocation.
+  Nextest run `6881cffb-f2d1-4347-b893-c567c344685d`. Timing report
+  `cargo-timing-20261207T153350256Z-95c2c067e81a40a9.html`.
+- Admin and shared UI Node suites passed 297 and 253 cases in 134.728 s
+  and 75.222 s respectively, with three opt-in skips total. The 36 Edge
+  jobs left zero active members and zero fixture profiles. The Python Help
+  suites passed 17 cases with two skips.
+- Admin and editor TypeScript checks passed. The editor emitted the
+  existing CSS `@import` warning. The I2, I3 and Workbench Reads
+  generated contract checks passed. `scripts/check-repo.ps1` checked
+  5,187 public files, and `git diff --check 88b73ac99` passed.
+
+`fix/gate-harness` cases 6.10 and 13.11 exercise project record browsing.
+Cases 6.11 and 13.12 cover v3 transfer. Case 13.11 reaches the editor's
+`project_list` path, then passes the wire spelling `review_note` to the
+CLI parity command. The rebuilt CLI advertises `review-note`. That runner
+argument needs correction before the installed parity case can pass.
+
+The native checks ran on `a8607fa3fc2e48a243143191bab74c455262bb5f`.
+For the listed nine crates, Clippy used
+`--locked --offline --timings --no-default-features --all-targets --jobs 8 --features airk-cli/test-i4-fixture -- -D warnings`.
+The native client build used
+`--locked --offline --timings --no-default-features -p airkctl --bin airk --example i4_console --jobs 8 --features test-i4-fixture`.
+Nextest used the same nine crates and
+`--profile ci --locked --offline --timings --no-default-features --lib --test workbench_read_vectors --test workbench_record_contract_vectors --test workbench_lifecycle_cases --test workbench_transfer_v3 --test combined_reads --build-jobs 8 --test-threads 1 --features airk-cli/test-i4-fixture`.
+All three passed the target path above as `--target-dir`. The Nextest filter was
+`binary(=workbench_read_vectors) | binary(=workbench_record_contract_vectors) | binary(=workbench_lifecycle_cases) | binary(=workbench_transfer_v3) | test(workbench_records::) | test(service_runtime::workbench_reads::) | test(service_runtime::record_transfer::) | test(workbench_project_list_titles_filters_and_cursor_fence) | test(cli::workbench::) | test(cli::scope_selection::) | test(workbench::tests) | test(project_disposition::) | test(record_witnesses::) | test(project_record_browsing_preserves_pages_across_native_transports) | test(project_evidence_cursor_cannot_recover_an_old_grant) | test(workbench_record_commands_reopen_with_native_disclosure) | test(one_tree_cli_keeps_reads_and_controls_inside_the_catalog_scope) | test(isolated_i4_recipe_routes_compare_browser_editor_and_cli) | test(workbench_terminal_observes_the_live_window_scope_for_each_member_count) | test(management_scope_switches_through_browser_i2_and_cli) | test(per_index_counts_apply_to_window_and_open_reads_and_bind_cursors) | test(one_two_four_and_thirty_two_member_scopes_share_one_count_budget) | test(recording_retains_failed_console_witness_across_real_transports) | test(combined_frontend::tests) | test(scoped_reads::) | test(admin_plane::local::tests) | test(index_status) | test(help::) | test(ui_pilot_help_native_cases)`.
+
+The test service SHA-256 is
+`f1d330025d1c524e48338c724192824688e452ae43686fe3c3b948afbcde21e8`.
+The owner audit covered 24,845 entries in the retained warm Cargo target
+and 1,424 validation outputs. The I4 scratch was empty and removed after
+the native writers exited. C: had 595,004,129,280 bytes free and D: had
+1,952,433,885,184 bytes free after teardown.
