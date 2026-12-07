@@ -6720,3 +6720,24 @@ ordinary results are shown to remain.
 `npm test --prefix packages/vscode` ran 1,150 tests: 1,148 passed, 2 were
 skipped and none failed. The Admin build and check passed, and the sealed
 assets did not change.
+
+## 6 December 2026 — Stale marking for unscored Open replies
+
+The third Copilot recheck (`wb-install/temp/extension-gate/RECHECK3.md`)
+found no P1 and one P2. Workbench checked the request-time revision and stored
+default only when a reply carried scoring metadata. With scoring off, or with
+no candidates, a reply admitted after a catalog change or a replaced default
+was shown as current.
+
+Every Open reply is now checked, scored or not. `openRevisionChanged` compares
+the reply's admitted revision with the request-time resolution, and the
+stored default is re-resolved after the read. If either changed, the ordinary
+results are marked stale. The Explorer had the same gate and now applies the
+same check, with an out-of-date warning. A confirmation that fails marks the
+results stale. A host without the confirmation method does not.
+
+A new test sends unscored Workbench replies and checks the results at the
+same revision and default, after a revision race, and after a replaced
+default. `npm test --prefix packages/vscode` ran 1,151 tests: 1,149 passed, 2
+were skipped and none failed. The Admin build resealed its assets and the
+check passed.

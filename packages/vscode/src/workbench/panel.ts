@@ -13,7 +13,7 @@ import { IMPACT_COMMAND } from '../management/impact/impact';
 import type { AirkctlExplorerHost } from '../airkctl/features/explorerHost';
 import { projectEditorPassages } from './searchProjection';
 import type { OpenDefaultSelection } from '../explorerContracts';
-import { bindOpenScoring, combinedRows, openScoringWithheld, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
+import { bindOpenScoring, combinedRows, openRevisionChanged, openScoringWithheld, originArgs, scoredSearch, scoringMessage, scoringStatusLines, SEARCH_SCORING_META, windowSearchScope } from '../explorerSearch';
 import { displayPath } from '../explorerSource';
 import { nativeSavedSourceState } from '../sourceVerification';
 import { materializeNativeMetadata } from '../nativeMetadata';
@@ -218,7 +218,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const payload = toolBody(observed.observation.response);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const verified = materializeNativeMetadata(payload);
-            const { scoring, scoringWithheld, resultStale } = open && metadata !== undefined
+            const { scoring, scoringWithheld, resultStale } = open
                 ? await this.openScoring(route, captured, metadata, verified) : { scoring: scoredSearch(metadata, verified, expected), scoringWithheld: undefined, resultStale: undefined };
             const selection = record(payload.selection);
             const indexes = open
@@ -250,6 +250,12 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
     private async openScoring(route: { readonly state: string; readonly workspace?: string; readonly workspaceDefault?: string } | undefined,
         captured: OpenDefaultSelection | undefined, metadata: unknown, verified: Record<string, unknown>,
     ): Promise<{ scoring?: ReturnType<typeof scoredSearch>; scoringWithheld?: string; resultStale?: boolean }> {
+        // Every Open reply, scored or not, is checked against the request-time revision and stored default.
+        if (metadata === undefined) {
+            const stale = openRevisionChanged(verified, captured) || route?.state !== 'workspace'
+                || await Promise.resolve().then(() => this.deps.host.windowScope.confirmWorkspaceDefault(route)).then(same => !same, () => true);
+            return stale ? { resultStale: true } : {};
+        }
         const bound = bindOpenScoring(verified, captured);
         // As in the Explorer, a catalog or default change also marks the ordinary results stale.
         if ('withheld' in bound) return { scoringWithheld: openScoringWithheld(bound.withheld), resultStale: bound.withheld === 'catalog_changed' };
@@ -306,7 +312,7 @@ export class WorkbenchSearchPanel implements vscode.Disposable {
             const verified = materializeNativeMetadata(payload);
             const metadata = record(record(observed.observation.response)._meta)[SEARCH_SCORING_META];
             const { scoring, scoringWithheld, resultStale } = open
-                ? metadata !== undefined ? await this.openScoring(route, captured, metadata, verified) : { scoring: undefined, scoringWithheld: undefined, resultStale: undefined }
+                ? await this.openScoring(route, captured, metadata, verified)
                 : { scoring: scoredSearch(metadata, verified, summary && {...summary,indexes:[...indexes],projects}), scoringWithheld: undefined, resultStale: undefined };
             const byIndex = new Map<string,Set<string>>();
             const openRoots = new Map<string,Set<string>>();

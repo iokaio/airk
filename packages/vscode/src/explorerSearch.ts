@@ -85,6 +85,18 @@ export function scoredSearch(raw: unknown, payload: Value, expected?: SearchRead
 
 const sameIds = (observed: unknown, expected: readonly string[]) => Array.isArray(observed) && observed.length === expected.length
     && new Set(observed).size === observed.length && observed.every(id => typeof id === 'string' && expected.includes(id));
+/**
+ * Whether an Open reply was admitted at a catalog revision other than the one the stored default
+ * was resolved at before the request. Applies to every Open reply, scored or not.
+ */
+export function openRevisionChanged(payload: Value, expected: OpenDefaultSelection | undefined): boolean {
+    if (!expected) return false;
+    const observed = payload.schema === 'airk.combined-read/1' ? obj(payload.selection) : obj(payload.scope_observation);
+    const revision = obj(observed.selection).catalog_revision;
+    return typeof revision === 'number' && revision !== expected.revision;
+}
+/** Shown when an unscored Open reply is out of date. */
+export const OPEN_RESULTS_STALE = 'The index library or stored workspace default changed during the read. These results may be out of date; search again.';
 export type OpenScoringWithheld = 'catalog_changed' | 'default_changed' | 'selection_differs';
 /** Why local scoring was not shown for an Open read; the ordinary results still are. */
 export function openScoringWithheld(reason: OpenScoringWithheld): string {

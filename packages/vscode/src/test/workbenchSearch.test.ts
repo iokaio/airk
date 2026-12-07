@@ -1323,3 +1323,46 @@ test('Workbench search under a stored workspace default binds scoring only to th
         assert.equal(panel.snapshot().resultStale, true, 'a replaced default marks the ordinary results stale');
     } finally { panel.dispose(); }
 });
+
+test('an unscored Workbench Open reply is still marked stale after a catalog revision change or a replaced default', async () => {
+    const f = vscodeFixture(), { panelApi } = loadWithVscode(f.stub);
+    const workspace = path.resolve('/workspace');
+    const openScope = { ...selectedScope, project_ids: [], selection: { ...selectedScope.selection, owner: 'agent' } };
+    const stored = JSON.stringify({ folder: workspace, index_ids: [...indexIds], index_set_ids: [], applied_unix_ms: 1 });
+    const scope = { workspace, workspaceDefault: stored };
+    // Scoring is off: the native reply carries no scoring metadata. The reply is admitted at revision 1.
+    let confirmed = true, resolvedRevision = 1;
+    const log: unknown[] = [];
+    Object.assign(f.host.windowScope, {
+        readRoute: () => ({ state: 'workspace', ...scope }),
+        retryScope: () => scope,
+        searchScopeSummary: () => ({ active: false }),
+        openIndexRoots: async () => roots,
+        openDefaultSelection: async (value: string) => { log.push(['resolve', value]); return { revision: resolvedRevision, indexes: [...indexIds], projects: [], via: {} }; },
+        confirmWorkspaceDefault: async (captured: unknown) => { log.push(['confirm', captured]); return confirmed; },
+    });
+    f.session.invoke = async argv => {
+        f.invocations.push([...argv]); log.push(['send']);
+        const payload = combinedPayload();
+        payload.selection = openScope;
+        return { exitCode: 0, class: 'success', stderr: '', stdout: JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(payload) }] }) };
+    };
+    const panel = new panelApi.WorkbenchSearchPanel(f.context, { host: f.host, session: f.session, output: { appendLine() {} } });
+    const settled = (stale: true | undefined, label: string) => {
+        assert.equal(panel.snapshot().error, undefined, label);
+        assert.equal(panel.snapshot().results.length, 2, label + ': the ordinary results still show');
+        assert.equal(panel.snapshot().codeScoring, undefined, label);
+        assert.equal(panel.snapshot().resultStale, stale, label);
+    };
+    try {
+        await panel.open('settlement date');
+        settled(undefined, 'same revision and default');
+        assert.deepEqual(log, [['resolve', stored], ['send'], ['confirm', { state: 'workspace', ...scope }]], 'resolved before sending, confirmed after the read');
+        resolvedRevision = 2;
+        await panel.open('settlement date');
+        settled(true, 'catalog revision changed between request and reply');
+        resolvedRevision = 1; confirmed = false;
+        await panel.open('settlement date');
+        settled(true, 'stored default replaced during the read');
+    } finally { panel.dispose(); }
+});

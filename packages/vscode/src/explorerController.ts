@@ -16,7 +16,7 @@ import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
 import type { OpenDefaultSelection } from './explorerContracts';
-import { bindOpenScoring, openScoringWithheld, type OpenScoringWithheld, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
+import { bindOpenScoring, OPEN_RESULTS_STALE, openRevisionChanged, openScoringWithheld, type OpenScoringWithheld, originArgs, originatingResult, passageView, RefRegistry, scoredSearch, searchArgs, searchView, windowSearchScope } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
 import { displayPath } from './explorerSource';
 import { exportStrategy, importPlan, importRecipe, importStrategy, listWorkspaceFiles, loadWorkspaceFile, dirtyAt, openPlanDraft, openSource, savePlanInWorkspace } from './explorerWorkspaceIO';
@@ -1124,7 +1124,7 @@ export class ExplorerController implements vscode.Disposable {
                     const result = await this.session().call('airk_search', args, { supersede: 'search', timeout: READ_TRANSPORT_DEADLINE_MS });
                     if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     const status = this.statusFor === project && this.statusIdentity === this.control.observationIdentity ? this.status : undefined;
-                    let scoring: ReturnType<typeof scoredSearch>, withheld: OpenScoringWithheld | undefined;
+                    let scoring: ReturnType<typeof scoredSearch>, withheld: OpenScoringWithheld | undefined, stale = false;
                     if (open && result.scoring !== undefined) {
                         // Scoring is display enrichment: anything short of an exact binding withholds it and keeps the results.
                         const bound = bindOpenScoring(result.payload, captured);
@@ -1135,13 +1135,19 @@ export class ExplorerController implements vscode.Disposable {
                             catch { withheld = 'selection_differs'; }
                         }
                         if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
+                    } else if (open) {
+                        // An unscored Open reply is still checked against the request-time revision and stored default.
+                        stale = openRevisionChanged(result.payload, captured)
+                            || await Promise.resolve().then(() => owner?.confirmWorkspaceDefault?.(open)).then(same => same === false, () => true);
+                        if (!current()) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
                     } else {
                         scoring = scoredSearch(result.scoring, result.payload, scope);
                     }
                     let view = searchView(project, typed, result.payload, result.publication, this.refs,
                         { ...(status?.semantic ? { semantic: status.semantic } : {}), ...(status?.vectorsEnabled !== undefined ? { vectorsEnabled: status.vectorsEnabled } : {}) }, result.rawPayload, scoring, !!open);
                     if (withheld) view = { ...view, warnings: [openScoringWithheld(withheld), ...view.warnings] };
-                    const completed = { ...this.searchState!, result: view, resultStale: withheld === 'catalog_changed' || withheld === 'default_changed', page: 0, busy: false };
+                    else if (stale) view = { ...view, warnings: [OPEN_RESULTS_STALE, ...view.warnings] };
+                    const completed = { ...this.searchState!, result: view, resultStale: stale || withheld === 'catalog_changed' || withheld === 'default_changed', page: 0, busy: false };
                     if (serializedSearchViewBytes(completed) > 3 * 65_536 + 4_096) {
                         this.refs.clear();
                         throw new EvidenceFailure(explorerError('TOOL_ERROR', 'Search exceeded the presentation byte limit.'));
