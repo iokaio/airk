@@ -701,29 +701,34 @@ fn fixture_health(instance: Incarnation, uptime_ms: u64) -> Result<ControlRespon
 
 #[tokio::test]
 async fn warm_up_probe_is_bound_to_the_status_requests_service_incarnation() -> Result<()> {
-    use airk_mcp::remote::{RemoteTools, ServiceStartup};
+    use airk_mcp::remote::{RemoteTools, ServiceStartup, StatusDispatch};
     let (_owner, root, scope, backend) = fixture(true)?;
     let identity = test_identity(scope.project, 1, 121);
     let ipc = OwnedIpc::new(&root, identity)?;
-    // No status request yet: no incarnation, no probe, no observation.
-    let before = ipc.controls.health.load(Ordering::SeqCst);
-    assert_eq!(backend.service_startup().await, None);
-    assert_eq!(ipc.controls.health.load(Ordering::SeqCst), before);
-    // Only a status request's connection names the probe's incarnation.
-    let other = test_identity(scope.project, 1, 122);
+    // A request records only its own status connection, inside its own scope.
     let other = WorkerIdentity {
         service: Incarnation::from_bytes([88; 16]),
-        ..other
+        ..test_identity(scope.project, 1, 122)
     };
-    backend.record_status_connection("airk_read_file", other);
-    assert_eq!(backend.service_startup().await, None);
-    assert_eq!(ipc.controls.health.load(Ordering::SeqCst), before);
-    backend.record_status_connection("airk_status", identity);
-    backend.record_status_connection("airk_search", other);
+    let (first, second) = (StatusDispatch::default(), StatusDispatch::default());
+    first
+        .scope(async {
+            Backend::record_status_connection("airk_read_file", other);
+            Backend::record_status_connection("airk_status", identity);
+        })
+        .await;
+    second
+        .scope(async { Backend::record_status_connection("airk_status", other) })
+        .await;
+    Backend::record_status_connection("airk_status", other); // outside any request
+    assert_eq!(first.instance(), Some(identity.service));
+    assert_eq!(second.instance(), Some(other.service));
+    assert_eq!(StatusDispatch::default().instance(), None);
+    // The probe asks Health of exactly that incarnation.
     ipc.controls.health_expected.lock().unwrap().clear();
     *ipc.controls.health_response.lock().unwrap() = Some(fixture_health(identity.service, 42)?);
     assert_eq!(
-        backend.service_startup().await,
+        backend.service_startup(identity.service).await,
         Some(ServiceStartup { uptime_ms: 42 })
     );
     assert_eq!(
@@ -732,12 +737,11 @@ async fn warm_up_probe_is_bound_to_the_status_requests_service_incarnation() -> 
     );
     // A same-version, same-user peer of another incarnation is not observed,
     // whether it answers with its own Health or the service's typed refusal.
-    let foreign = Incarnation::from_bytes([77; 16]);
-    *ipc.controls.health_response.lock().unwrap() = Some(fixture_health(foreign, 0)?);
-    assert_eq!(backend.service_startup().await, None);
+    *ipc.controls.health_response.lock().unwrap() = Some(fixture_health(other.service, 0)?);
+    assert_eq!(backend.service_startup(identity.service).await, None);
     *ipc.controls.health_response.lock().unwrap() = Some(ControlResponse::Failure {
         code: "service_instance_changed".into(),
     });
-    assert_eq!(backend.service_startup().await, None);
+    assert_eq!(backend.service_startup(identity.service).await, None);
     drained(backend, ipc).await
 }

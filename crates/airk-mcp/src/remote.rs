@@ -46,6 +46,36 @@ pub type StartupFuture<'a> = Pin<Box<dyn Future<Output = Option<ServiceStartup>>
 pub struct ServiceStartup {
     pub uptime_ms: u64,
 }
+
+tokio::task_local! {
+    static STATUS_DISPATCH: StatusDispatch;
+}
+/// One scoped status request's own record of the service incarnation whose
+/// connection the request was dispatched on. The handler creates one per
+/// request and runs only that request's native call inside it; nothing is
+/// shared with another request. A request that never reached a connection
+/// records nothing.
+#[derive(Clone, Default)]
+pub struct StatusDispatch(Arc<std::sync::Mutex<Option<airk_core::identity::Incarnation>>>);
+impl StatusDispatch {
+    /// Run this request's native call with this record in scope.
+    pub async fn scope<F: Future>(&self, call: F) -> F::Output {
+        STATUS_DISPATCH.scope(self.clone(), call).await
+    }
+    /// The incarnation this request was dispatched on, if any.
+    pub fn instance(&self) -> Option<airk_core::identity::Incarnation> {
+        *self.0.lock().ok()?
+    }
+    /// Called by a backend on the connection it dispatches the current
+    /// status request on. Outside a status request's scope it does nothing.
+    pub fn record(instance: airk_core::identity::Incarnation) {
+        let _ = STATUS_DISPATCH.try_with(|dispatch| {
+            if let Ok(mut recorded) = dispatch.0.lock() {
+                *recorded = Some(instance);
+            }
+        });
+    }
+}
 #[derive(Debug)]
 pub struct PreparationExpired;
 impl std::fmt::Display for PreparationExpired {
@@ -103,7 +133,9 @@ pub trait RemoteTools: Send + Sync + 'static {
     /// The service's own uptime, read only after a scoped status deadline
     /// expires, to tell a starting service from a slow or failed read.
     /// Wrappers must forward it; `None` keeps the timeout refusal.
-    fn service_startup(&self) -> StartupFuture<'_> {
+    /// `instance` is the incarnation the timed-out request itself was
+    /// dispatched on ([`StatusDispatch`]).
+    fn service_startup(&self, _instance: airk_core::identity::Incarnation) -> StartupFuture<'_> {
         Box::pin(async { None })
     }
     /// Static catalog/help/initialize never invokes this owned setup hook.

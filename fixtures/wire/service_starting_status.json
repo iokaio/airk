@@ -10,28 +10,8 @@
    "stage": "setup",
    "uptime_ms": 0,
    "expected": {
-    "outcome": "starting",
-    "body": {
-     "health": "unknown",
-     "index_state": "unknown",
-     "publication": null,
-     "files": null,
-     "chunks": null,
-     "index_error": {
-      "code": "service_starting",
-      "stage": "setup",
-      "retryable": true,
-      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
-      "warm_up": {
-       "uptime_ms": 0,
-       "startup_window_ms": 300000
-      }
-     }
-    },
-    "headline": {
-     "word": "starting…",
-     "severity": "info"
-    }
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
    }
   },
   {
@@ -39,28 +19,8 @@
    "stage": "setup",
    "uptime_ms": 78000,
    "expected": {
-    "outcome": "starting",
-    "body": {
-     "health": "unknown",
-     "index_state": "unknown",
-     "publication": null,
-     "files": null,
-     "chunks": null,
-     "index_error": {
-      "code": "service_starting",
-      "stage": "setup",
-      "retryable": true,
-      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
-      "warm_up": {
-       "uptime_ms": 78000,
-       "startup_window_ms": 300000
-      }
-     }
-    },
-    "headline": {
-     "word": "starting…",
-     "severity": "info"
-    }
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
    }
   },
   {
@@ -68,28 +28,8 @@
    "stage": "setup",
    "uptime_ms": 299999,
    "expected": {
-    "outcome": "starting",
-    "body": {
-     "health": "unknown",
-     "index_state": "unknown",
-     "publication": null,
-     "files": null,
-     "chunks": null,
-     "index_error": {
-      "code": "service_starting",
-      "stage": "setup",
-      "retryable": true,
-      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
-      "warm_up": {
-       "uptime_ms": 299999,
-       "startup_window_ms": 300000
-      }
-     }
-    },
-    "headline": {
-     "word": "starting…",
-     "severity": "info"
-    }
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
    }
   },
   {

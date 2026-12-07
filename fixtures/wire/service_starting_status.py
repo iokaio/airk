@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the shared "service starting" status cases (decision of 6 December 2026).
 
-The rule under test: a scoped status read whose setup or observation deadline
-expired reports the typed `service_starting` status only when the service
-reported its own uptime and that uptime is below the five-minute startup
-window. An unknown uptime, an uptime at or above the window, and every typed
+The rule under test: a scoped status read whose observation deadline expired
+after it was dispatched on a connection reports the typed `service_starting`
+status only when that connection's service incarnation reported its own
+uptime and that uptime is below the five-minute startup window. A setup
+deadline has no connection of its own, so it sends no probe and keeps its
+refusal. An unknown uptime, an uptime at or above the window, and every typed
 native refusal keep the existing refusal. A starting status never observes an
 index: readiness is unknown and publication, files and chunks are null.
 
@@ -52,14 +54,19 @@ def refused(stage):
     return {"outcome": "refused", "code": REFUSAL[stage]}
 
 
+def young(stage, uptime_ms):
+    # Setup never reached a connection of its own: no probe, refusal stands.
+    return refused(stage) if stage == "setup" else starting(stage, uptime_ms)
+
+
 def cases():
     for stage in ("setup", "observation"):
         yield {"name": f"{stage}-just-started", "stage": stage, "uptime_ms": 0,
-               "expected": starting(stage, 0)}
+               "expected": young(stage, 0)}
         yield {"name": f"{stage}-model-warm-up", "stage": stage, "uptime_ms": 78_000,
-               "expected": starting(stage, 78_000)}
+               "expected": young(stage, 78_000)}
         yield {"name": f"{stage}-last-millisecond", "stage": stage, "uptime_ms": WINDOW_MS - 1,
-               "expected": starting(stage, WINDOW_MS - 1)}
+               "expected": young(stage, WINDOW_MS - 1)}
         yield {"name": f"{stage}-window-closed", "stage": stage, "uptime_ms": WINDOW_MS,
                "expected": refused(stage)}
         yield {"name": f"{stage}-long-running", "stage": stage, "uptime_ms": 86_400_000,

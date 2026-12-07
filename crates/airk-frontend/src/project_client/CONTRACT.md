@@ -69,25 +69,31 @@ or two-second observation deadline. It then returned the retryable
 `scoped_status_timeout` refusal. The user chose a typed starting status
 instead; the coordinator approved this wire change.
 
-When a scoped status setup or observation deadline expires, the scoped
-handler (`airk_mcp::unified::service_starting`) asks the backend for the
-service's own uptime through `RemoteTools::service_startup`. Wrappers
-forward the hook. `Backend` records the service incarnation
-(`WorkerIdentity.service`) of the connection each `airk_status` request
-is dispatched on. The probe sends `Health` with that `expected_instance`,
-so another incarnation answers `service_instance_changed`. The reply must
-also name that instance and the matched version. Without a recorded
-instance the probe sends nothing and the refusal stands. The probe is
-bounded to 500 ms. This is incarnation correlation over the existing
-same-account control channel (decision 24), not peer attestation. If the uptime is below the
+Each scoped status request gets its own `airk_mcp::remote::StatusDispatch`
+record, a task-local scoped around that request's native call only. When
+`Backend` dispatches an `airk_status` request on a connection, it records
+that connection's service incarnation (`WorkerIdentity.service`) in the
+current request's record. No backend-wide or latest-wins record exists.
+When the request's two-second observation deadline expires, the scoped
+handler (`airk_mcp::unified::service_starting`) passes the instance from
+that request's own record to `RemoteTools::service_startup`, and wrappers
+forward it. A request that reached no connection of its own records
+nothing, sends no probe and keeps its refusal. This includes every
+ten-second setup timeout.
+
+The probe sends `Health` with that `expected_instance`, so another
+incarnation answers `service_instance_changed`. The reply must also name
+that instance and the matched version. The probe is bounded to 500 ms.
+This is incarnation correlation over the existing same-account control
+channel (decision 24), not peer attestation. If the uptime is below the
 five-minute startup window, the read returns a successful status:
 
 - `health` and `index_state` are `unknown`.
 - `publication`, `files` and `chunks` are null.
 - There is no `scope_observation`. `requested_scope` is unconfirmed, as
   in a refusal.
-- `index_error` has `code: service_starting`, `stage` set to `setup` or
-  `observation`, `retryable: true`, a message, and
+- `index_error` has `code: service_starting`, `stage: observation`,
+  `retryable: true`, a message, and
   `warm_up: {uptime_ms, startup_window_ms}`.
 
 An unknown uptime, an uptime at or above the window, every typed native

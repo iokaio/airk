@@ -727,8 +727,11 @@ impl RemoteTools for Native {
     fn scoped_scope(&self) -> Option<airk_mcp::remote::ScopedScope> {
         self.backend.scoped_scope()
     }
-    fn service_startup(&self) -> airk_mcp::remote::StartupFuture<'_> {
-        self.backend.service_startup()
+    fn service_startup(
+        &self,
+        instance: airk_core::identity::Incarnation,
+    ) -> airk_mcp::remote::StartupFuture<'_> {
+        self.backend.service_startup(instance)
     }
     fn combined_scope(&self) -> Option<airk_mcp::remote::CombinedScope> {
         self.backend.combined_scope()

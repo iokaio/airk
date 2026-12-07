@@ -704,9 +704,6 @@ pub struct Backend {
     client: std::sync::Mutex<airk_core::usage::ClientFamily>,
     /// A window's W4 grant (selection authority §3.2 step 4).
     selection_session: Option<SelectionSession>,
-    /// The service incarnation of the connection the latest status request
-    /// was dispatched on. The warm-up probe is bound to it.
-    status_service: std::sync::Mutex<Option<airk_core::identity::Incarnation>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SourceFence {
@@ -856,14 +853,16 @@ impl airk_mcp::remote::RemoteTools for Backend {
                 scope_identity: session.scope_identity,
             })
     }
-    /// The uptime of the service incarnation the latest status request was
-    /// dispatched on. Health is requested with that `expected_instance`, so
-    /// another incarnation answers `service_instance_changed`; the reply must
-    /// also name it. Without a recorded instance, or on any other reply,
-    /// version or transport failure, the uptime is not observed.
-    fn service_startup(&self) -> airk_mcp::remote::StartupFuture<'_> {
+    /// The uptime of `instance`, the incarnation the timed-out status
+    /// request was itself dispatched on. Health is requested with that
+    /// `expected_instance`, so another incarnation answers
+    /// `service_instance_changed`; the reply must also name it. Any other
+    /// reply, version or transport failure is not observed.
+    fn service_startup(
+        &self,
+        instance: airk_core::identity::Incarnation,
+    ) -> airk_mcp::remote::StartupFuture<'_> {
         Box::pin(async move {
-            let instance = (*self.status_service.lock().ok()?)?;
             match control_client::request_for_instance(&self.root, ControlMethod::Health, instance)
                 .await
             {
@@ -913,13 +912,12 @@ impl airk_mcp::remote::RemoteTools for Backend {
 }
 
 impl Backend {
-    /// The warm-up probe's incarnation: the service of the connection an
-    /// `airk_status` request is dispatched on. Other tools leave it as is.
-    fn record_status_connection(&self, tool: &str, identity: airk_core::service::WorkerIdentity) {
-        if tool == "airk_status"
-            && let Ok(mut service) = self.status_service.lock()
-        {
-            *service = Some(identity.service);
+    /// Records, in the current status request's own dispatch record, the
+    /// service of the connection that `airk_status` request is dispatched
+    /// on. Other tools, and calls outside a status request, record nothing.
+    fn record_status_connection(tool: &str, identity: airk_core::service::WorkerIdentity) {
+        if tool == "airk_status" {
+            airk_mcp::remote::StatusDispatch::record(identity.service);
         }
     }
     /// A catalog or selection session: help, status and diagnostics go to
@@ -1222,7 +1220,7 @@ impl Backend {
                 };
             }
             if let Some(connection) = state.connection.as_ref() {
-                self.record_status_connection(&tool, connection.identity);
+                Self::record_status_connection(&tool, connection.identity);
             }
             if source_expires.is_some_and(|until| Instant::now() >= until)
                 || observed
@@ -1286,7 +1284,6 @@ pub(crate) fn source_tools(root: PathBuf, project: ProjectBinding) -> Arc<Backen
         status: Arc::new(StatusOwner::default()),
         client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Cli),
         selection_session: None,
-        status_service: std::sync::Mutex::new(None),
     })
 }
 
@@ -1321,7 +1318,6 @@ pub(crate) fn source_tools_owned(
         latest_source: std::sync::Mutex::new(None),
         status,
         selection_session: None,
-        status_service: std::sync::Mutex::new(None),
     })
 }
 
@@ -1356,7 +1352,6 @@ pub fn selection_tools(
         status,
         client: std::sync::Mutex::new(airk_core::usage::ClientFamily::Cli),
         selection_session: Some(session),
-        status_service: std::sync::Mutex::new(None),
     }))
 }
 

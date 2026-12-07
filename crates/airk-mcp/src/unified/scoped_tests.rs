@@ -17,13 +17,21 @@ struct Native {
     retained: std::sync::Mutex<Option<Value>>,
     contexts: std::sync::Mutex<Vec<crate::read_attempt::ReadAttemptContext>>,
     selected_scope: crate::remote::ScopedScope,
-    /// The service uptime this fake reports; `None` is not observed.
-    startup: std::sync::Mutex<Option<crate::remote::ServiceStartup>>,
+    /// Each incarnation's reported uptime; an absent one is not observed.
+    startup: std::sync::Mutex<std::collections::BTreeMap<Incarnation, u64>>,
+    /// Every incarnation the warm-up probe asked about, in order.
+    probes: std::sync::Mutex<Vec<Incarnation>>,
+    /// The connection incarnation a status call is dispatched on, by its
+    /// `response_mode` argument; `None` dispatches on no connection.
+    dispatch: std::sync::Mutex<std::collections::BTreeMap<String, Incarnation>>,
 }
 impl RemoteTools for Native {
-    fn service_startup(&self) -> crate::remote::StartupFuture<'_> {
-        let startup = *self.startup.lock().unwrap();
-        Box::pin(async move { startup })
+    fn service_startup(&self, instance: Incarnation) -> crate::remote::StartupFuture<'_> {
+        self.probes.lock().unwrap().push(instance);
+        let startup = self.startup.lock().unwrap().get(&instance).copied();
+        Box::pin(
+            async move { startup.map(|uptime_ms| crate::remote::ServiceStartup { uptime_ms }) },
+        )
     }
     fn call_with_read_context(
         &self,
@@ -52,6 +60,15 @@ impl RemoteTools for Native {
     fn call(&self, tool: String, args: Map<String, Value>) -> RemoteFuture<'_> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            let mode = args
+                .get("response_mode")
+                .and_then(Value::as_str)
+                .unwrap_or("terse")
+                .to_owned();
+            let dispatched = self.dispatch.lock().unwrap().get(&mode).copied();
+            if let Some(instance) = dispatched {
+                crate::remote::StatusDispatch::record(instance);
+            }
             match self.mode.load(Ordering::SeqCst) {
                 2 => anyhow::bail!("private/path/must-not-leak"),
                 3 => std::future::pending::<()>().await,
@@ -170,7 +187,9 @@ fn fixture_for(
         retained: std::sync::Mutex::new(None),
         contexts: std::sync::Mutex::new(Vec::new()),
         selected_scope,
-        startup: std::sync::Mutex::new(None),
+        startup: std::sync::Mutex::new(Default::default()),
+        probes: std::sync::Mutex::new(Vec::new()),
+        dispatch: std::sync::Mutex::new(Default::default()),
     });
     let ui = Arc::new(Ui::default());
     let unified = Unified::new(
@@ -777,17 +796,34 @@ async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_in
         service_starting::STARTUP_WINDOW_MS
     );
     let (_dir, unified, native, ui) = fixture()?;
+    let instance = Incarnation::from_bytes([0xa1; 16]);
     for case in shared["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
-        // Mode 5 expires setup; mode 3 holds the status read past its deadline.
-        let mode = if case["stage"] == "setup" { 5 } else { 3 };
-        native.mode.store(mode, Ordering::SeqCst);
+        native.probes.lock().unwrap().clear();
         *native.startup.lock().unwrap() = case["uptime_ms"]
             .as_u64()
-            .map(|uptime_ms| crate::remote::ServiceStartup { uptime_ms });
+            .map(|uptime| [(instance, uptime)].into())
+            .unwrap_or_default();
+        // Setup expires before any connection; an observation read is
+        // dispatched on `instance` and then held past its deadline.
+        let setup = case["stage"] == "setup";
+        native
+            .mode
+            .store(if setup { 5 } else { 3 }, Ordering::SeqCst);
+        *native.dispatch.lock().unwrap() = if setup {
+            Default::default()
+        } else {
+            [("terse".to_owned(), instance)].into()
+        };
         let reply = call(&unified, "index_status", json!({})).await?;
         let mut value = body(&reply).unwrap();
         let expected = &case["expected"];
+        let probes = native.probes.lock().unwrap().clone();
+        assert_eq!(
+            probes,
+            if setup { vec![] } else { vec![instance] },
+            "{name}"
+        );
         if expected["outcome"] == "starting" {
             assert_ne!(reply["isError"], true, "{name}: {reply}");
             assert_eq!(value["version"], env!("CARGO_PKG_VERSION"), "{name}");
@@ -812,10 +848,56 @@ async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_in
 }
 
 #[tokio::test]
+async fn concurrent_status_requests_probe_only_their_own_incarnation() -> Result<()> {
+    let (_dir, unified, native, _ui) = fixture()?;
+    let (first, second) = (
+        Incarnation::from_bytes([0xa1; 16]),
+        Incarnation::from_bytes([0xb2; 16]),
+    );
+    // Both requests are held past the deadline on different incarnations.
+    // Only the first incarnation reports a young uptime.
+    native.mode.store(3, Ordering::SeqCst);
+    *native.dispatch.lock().unwrap() =
+        [("terse".to_owned(), first), ("full".to_owned(), second)].into();
+    *native.startup.lock().unwrap() = [(first, 5_000)].into();
+    let (on_first, on_second) = tokio::join!(
+        call(&unified, "index_status", json!({"response_mode":"terse"})),
+        call(&unified, "index_status", json!({"response_mode":"full"})),
+    );
+    let (on_first, on_second) = (on_first?, on_second?);
+    assert_ne!(on_first["isError"], true, "{on_first}");
+    assert_eq!(
+        body(&on_first).unwrap()["index_error"]["warm_up"]["uptime_ms"],
+        5_000
+    );
+    // The second request never borrows the first one's young incarnation.
+    assert_eq!(on_second["isError"], true, "{on_second}");
+    assert_eq!(
+        body(&on_second).unwrap()["error"]["code"],
+        "scoped_status_timeout"
+    );
+    let mut probes = native.probes.lock().unwrap().clone();
+    probes.sort();
+    assert_eq!(probes, vec![first, second]);
+    // A later setup timeout on the same backend sends no probe at all.
+    native.probes.lock().unwrap().clear();
+    native.mode.store(5, Ordering::SeqCst);
+    let setup = call(&unified, "index_status", json!({"response_mode":"terse"})).await?;
+    assert_eq!(
+        body(&setup).unwrap()["error"]["code"],
+        "scoped_status_prepare_timeout"
+    );
+    assert!(native.probes.lock().unwrap().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse() -> Result<()> {
     let (_dir, unified, native, _ui) = fixture()?;
     // A young service whose status answers in time reports its real status.
-    *native.startup.lock().unwrap() = Some(crate::remote::ServiceStartup { uptime_ms: 1_000 });
+    let instance = Incarnation::from_bytes([0xa1; 16]);
+    *native.dispatch.lock().unwrap() = [("terse".to_owned(), instance)].into();
+    *native.startup.lock().unwrap() = [(instance, 1_000)].into();
     let expected = native.call("airk_status".into(), Map::new()).await?;
     assert_ne!(expected["isError"], true, "{expected}");
     *native.retained.lock().unwrap() = Some(expected.clone());

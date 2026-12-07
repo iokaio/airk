@@ -6294,3 +6294,16 @@ The Copilot review of `773d06938` had three findings, all fixed.
 - **P2, runner deadline.** The G1 warm-up wait now uses one absolute
   deadline. Each probe's wall limit is the time left, and a probe
   finishing after the deadline fails whatever it returns.
+
+### Per-request warm-up incarnation
+
+The recheck of `8ef3f9f63` found that the recorded status incarnation
+was backend-wide, with the latest write winning. A concurrent status
+request, or one whose setup timed out before reaching a connection,
+could probe another request's instance. Each scoped status request now
+carries its own `StatusDispatch` task-local. The backend records the
+dispatched connection's incarnation there, and the deadline handler
+passes that instance to `service_startup`. The global record is gone.
+A setup timeout reaches no connection, so it sends no probe and keeps
+its refusal; the starting status now comes only from the observation
+stage. The shared fixture's six setup cases now expect the refusal.

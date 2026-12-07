@@ -816,48 +816,34 @@ impl RemoteTools for Unified {
                                 if let Some(reply) = crate::response::typed_error_result(&error) {
                                     return Ok(serde_json::to_value(reply)?);
                                 }
-                                if error.is::<crate::remote::PreparationExpired>() {
-                                    let refusal = crate::remote::scoped_scope_setup_failure(
-                                        &selection,
-                                        "scoped_status_prepare_timeout",
-                                        true,
-                                        None,
-                                    );
-                                    return Ok(service_starting::or_refusal(
-                                        project.backend.as_ref(),
-                                        &selection,
-                                        "setup",
-                                        refusal,
-                                    )
-                                    .await);
-                                }
+                                // Setup never reached a connection of this
+                                // request's own: its refusal stands, unprobed.
                                 return Ok(crate::remote::scoped_scope_setup_failure(
                                     &selection,
-                                    "scoped_status_prepare_unavailable",
+                                    if error.is::<crate::remote::PreparationExpired>() {
+                                        "scoped_status_prepare_timeout"
+                                    } else {
+                                        "scoped_status_prepare_unavailable"
+                                    },
                                     true,
                                     None,
                                 ));
                             }
                             Err(_) => {
-                                let refusal = crate::remote::scoped_scope_setup_failure(
+                                return Ok(crate::remote::scoped_scope_setup_failure(
                                     &selection,
                                     "scoped_status_prepare_timeout",
                                     true,
                                     None,
-                                );
-                                return Ok(service_starting::or_refusal(
-                                    project.backend.as_ref(),
-                                    &selection,
-                                    "setup",
-                                    refusal,
-                                )
-                                .await);
+                                ));
                             }
                         }
+                        // This request's own dispatch record; never shared.
+                        let dispatch = crate::remote::StatusDispatch::default();
                         return Ok(
                             match tokio::time::timeout(
                                 std::time::Duration::from_secs(2),
-                                project.backend.call(native.name.to_string(), args),
+                                dispatch.scope(project.backend.call(native.name.to_string(), args)),
                             )
                             .await
                             {
@@ -882,7 +868,7 @@ impl RemoteTools for Unified {
                                     service_starting::or_refusal(
                                         project.backend.as_ref(),
                                         &selection,
-                                        "observation",
+                                        dispatch.instance(),
                                         refusal,
                                     )
                                     .await

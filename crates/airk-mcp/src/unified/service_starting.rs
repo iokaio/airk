@@ -2,12 +2,14 @@
 //! The typed "service starting" status of a scoped status read (decision of
 //! 6 December 2026, recorded in the project_client CONTRACT and docs/mcp.md).
 //!
-//! A scoped status read whose setup or observation deadline expires while the
-//! service itself reports an uptime inside the startup window is a successful
-//! status that says the service is starting. It observes no index: readiness
-//! is unknown and publication, files and chunks are null. Every typed native
-//! refusal, and every deadline outside the window or with an unknown uptime,
-//! keeps its existing refusal.
+//! A scoped status read whose observation deadline expires after it was
+//! dispatched on a connection, while that connection's service incarnation
+//! reports an uptime inside the startup window, is a successful status that
+//! says the service is starting. It observes no index: readiness is unknown
+//! and publication, files and chunks are null. A setup deadline (no
+//! connection of the request's own), every typed native refusal, and every
+//! deadline outside the window or with an unknown uptime keep the existing
+//! refusal.
 use crate::remote::{ScopedScope, ServiceStartup};
 use serde_json::{Value, json};
 
@@ -42,18 +44,21 @@ pub fn status(scope: &ScopedScope, stage: &str, startup: ServiceStartup) -> Opti
     })))
 }
 
-/// A deadline expired at `stage`: report starting when the service says it
-/// started inside the window, otherwise return the existing refusal.
+/// The observation deadline expired. Probe only the incarnation this same
+/// request was dispatched on; without one, send nothing and keep the refusal.
 pub(crate) async fn or_refusal(
     backend: &dyn crate::remote::RemoteTools,
     scope: &ScopedScope,
-    stage: &str,
+    dispatched: Option<airk_core::identity::Incarnation>,
     refusal: Value,
 ) -> Value {
-    tokio::time::timeout(STARTUP_PROBE, backend.service_startup())
+    let Some(instance) = dispatched else {
+        return refusal;
+    };
+    tokio::time::timeout(STARTUP_PROBE, backend.service_startup(instance))
         .await
         .ok()
         .flatten()
-        .and_then(|startup| status(scope, stage, startup))
+        .and_then(|startup| status(scope, "observation", startup))
         .unwrap_or(refusal)
 }
