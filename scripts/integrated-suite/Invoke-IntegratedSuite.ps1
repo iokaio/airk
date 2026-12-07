@@ -19,6 +19,7 @@ param(
     [ValidateRange(30, 86400)][int]$ReadinessSeconds = 7200,
     [ValidateRange(1, 120)][int]$PollSeconds = 15,
     [ValidateRange(1, 120)][int]$SearchDeadlineSeconds = 60,
+    [ValidateRange(10, 900)][int]$StartupDeadlineSeconds = 300,
     [int]$AdminDebugPort,
     [switch]$BeforeInstall,
     [switch]$VerifyInstalledOnly,
@@ -1337,6 +1338,24 @@ function In-Place-Upgrade {
         }
     })
     Capture-UpgradeCatalog '10-after-library'
+    # A just-started service answers status with the typed service_starting
+    # status (decision of 6 December 2026). Wait for it to end within a
+    # bounded deadline. A refusal fails its probe and is never retried, and a
+    # starting status may never carry an index observation.
+    $startup = [Diagnostics.Stopwatch]::StartNew()
+    for ($attempt = 1; ; $attempt++) {
+        $probe = Air "10-after-index-startup-$attempt" @('index','status') $repo {
+            param($d)
+            if ($d.index_error.code -eq 'service_starting') {
+                Require ($d.index_state -eq 'unknown' -and $null -eq $d.publication -and $null -eq $d.files -and
+                    $null -eq $d.scope_observation) 'A starting status claimed an index observation.'
+                Require ($startup.Elapsed.TotalSeconds -lt $StartupDeadlineSeconds) "The service was still starting after $StartupDeadlineSeconds seconds."
+            }
+        }
+        Need-Pass $probe
+        if ($WhatIf -or $probe.data.index_error.code -ne 'service_starting') { break }
+        Start-Sleep -Seconds 5
+    }
     Need-Pass (Air '10-after-index' @('index','status') $repo {
         param($d)
         & $readyCheck $d

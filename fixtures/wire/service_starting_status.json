@@ -1,0 +1,237 @@
+{
+ "schema": "airk.wire-fixture.service-starting-status/1",
+ "startup_window_ms": 300000,
+ "rust": "airk_mcp::unified::service_starting::status",
+ "typescript": "packages/vscode/src/explorerStatus.ts headline",
+ "generator": "fixtures/wire/service_starting_status.py",
+ "cases": [
+  {
+   "name": "setup-just-started",
+   "stage": "setup",
+   "uptime_ms": 0,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "setup",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 0,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "setup-model-warm-up",
+   "stage": "setup",
+   "uptime_ms": 78000,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "setup",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 78000,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "setup-last-millisecond",
+   "stage": "setup",
+   "uptime_ms": 299999,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "setup",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 299999,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "setup-window-closed",
+   "stage": "setup",
+   "uptime_ms": 300000,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
+   }
+  },
+  {
+   "name": "setup-long-running",
+   "stage": "setup",
+   "uptime_ms": 86400000,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
+   }
+  },
+  {
+   "name": "setup-uptime-unknown",
+   "stage": "setup",
+   "uptime_ms": null,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_prepare_timeout"
+   }
+  },
+  {
+   "name": "observation-just-started",
+   "stage": "observation",
+   "uptime_ms": 0,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "observation",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 0,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "observation-model-warm-up",
+   "stage": "observation",
+   "uptime_ms": 78000,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "observation",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 78000,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "observation-last-millisecond",
+   "stage": "observation",
+   "uptime_ms": 299999,
+   "expected": {
+    "outcome": "starting",
+    "body": {
+     "health": "unknown",
+     "index_state": "unknown",
+     "publication": null,
+     "files": null,
+     "chunks": null,
+     "index_error": {
+      "code": "service_starting",
+      "stage": "observation",
+      "retryable": true,
+      "message": "The AIRK service is starting, so index readiness is not observed yet. Check status again shortly.",
+      "warm_up": {
+       "uptime_ms": 299999,
+       "startup_window_ms": 300000
+      }
+     }
+    },
+    "headline": {
+     "word": "starting…",
+     "severity": "info"
+    }
+   }
+  },
+  {
+   "name": "observation-window-closed",
+   "stage": "observation",
+   "uptime_ms": 300000,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_timeout"
+   }
+  },
+  {
+   "name": "observation-long-running",
+   "stage": "observation",
+   "uptime_ms": 86400000,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_timeout"
+   }
+  },
+  {
+   "name": "observation-uptime-unknown",
+   "stage": "observation",
+   "uptime_ms": null,
+   "expected": {
+    "outcome": "refused",
+    "code": "scoped_status_timeout"
+   }
+  }
+ ]
+}

@@ -17,8 +17,14 @@ struct Native {
     retained: std::sync::Mutex<Option<Value>>,
     contexts: std::sync::Mutex<Vec<crate::read_attempt::ReadAttemptContext>>,
     selected_scope: crate::remote::ScopedScope,
+    /// The service uptime this fake reports; `None` is not observed.
+    startup: std::sync::Mutex<Option<crate::remote::ServiceStartup>>,
 }
 impl RemoteTools for Native {
+    fn service_startup(&self) -> crate::remote::StartupFuture<'_> {
+        let startup = *self.startup.lock().unwrap();
+        Box::pin(async move { startup })
+    }
     fn call_with_read_context(
         &self,
         tool: String,
@@ -164,6 +170,7 @@ fn fixture_for(
         retained: std::sync::Mutex::new(None),
         contexts: std::sync::Mutex::new(Vec::new()),
         selected_scope,
+        startup: std::sync::Mutex::new(None),
     });
     let ui = Arc::new(Ui::default());
     let unified = Unified::new(
@@ -741,6 +748,91 @@ async fn explorer_routing_obeys_original_deadline_and_cancellation() -> Result<(
         })
         .await?;
         assert_eq!(body(&reply?).unwrap()["error"]["code"], "UI_UNAVAILABLE");
+    }
+    Ok(())
+}
+
+fn requested_selection(native: &Native) -> Value {
+    match &native.selected_scope {
+        crate::remote::ScopedScope::Selection {
+            window_scope_selection,
+            scope_identity,
+        } => json!({
+            "window_scope_selection": window_scope_selection,
+            "scope_identity": scope_identity,
+        }),
+    }
+}
+
+/// Shared cases from fixtures/wire/service_starting_status.py, whose
+/// expectations are written from the rule, not from this builder.
+#[tokio::test]
+async fn status_deadlines_during_service_warm_up_report_starting_and_never_an_index() -> Result<()>
+{
+    let shared: Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/wire/service_starting_status.json"
+    ))?;
+    assert_eq!(
+        shared["startup_window_ms"],
+        service_starting::STARTUP_WINDOW_MS
+    );
+    let (_dir, unified, native, ui) = fixture()?;
+    for case in shared["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        // Mode 5 expires setup; mode 3 holds the status read past its deadline.
+        let mode = if case["stage"] == "setup" { 5 } else { 3 };
+        native.mode.store(mode, Ordering::SeqCst);
+        *native.startup.lock().unwrap() = case["uptime_ms"]
+            .as_u64()
+            .map(|uptime_ms| crate::remote::ServiceStartup { uptime_ms });
+        let reply = call(&unified, "index_status", json!({})).await?;
+        let mut value = body(&reply).unwrap();
+        let expected = &case["expected"];
+        if expected["outcome"] == "starting" {
+            assert_ne!(reply["isError"], true, "{name}: {reply}");
+            assert_eq!(value["version"], env!("CARGO_PKG_VERSION"), "{name}");
+            assert_eq!(
+                value["requested_scope"],
+                json!({"confirmed":false,"selection":requested_selection(&native)}),
+                "{name}"
+            );
+            for field in ["version", "requested_scope"] {
+                value.as_object_mut().unwrap().remove(field);
+            }
+            // Exact: nothing else, in particular no scope or index observation.
+            assert_eq!(value, expected["body"], "{name}");
+        } else {
+            assert_eq!(reply["isError"], true, "{name}: {reply}");
+            assert_eq!(value["error"]["code"], expected["code"], "{name}");
+            assert!(value.get("index_error").is_none(), "{name}");
+        }
+    }
+    assert_eq!(ui.0.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse() -> Result<()> {
+    let (_dir, unified, native, _ui) = fixture()?;
+    // A young service whose status answers in time reports its real status.
+    *native.startup.lock().unwrap() = Some(crate::remote::ServiceStartup { uptime_ms: 1_000 });
+    let expected = native.call("airk_status".into(), Map::new()).await?;
+    assert_ne!(expected["isError"], true, "{expected}");
+    *native.retained.lock().unwrap() = Some(expected.clone());
+    let actual = call(&unified, "index_status", json!({})).await?;
+    *native.retained.lock().unwrap() = None;
+    assert_eq!(actual, expected);
+    assert_eq!(body(&actual).unwrap()["index_state"], "available");
+    // Refusals that are not deadlines keep their codes inside the window.
+    for (mode, code) in [
+        (1, "scoped_status_prepare_unavailable"),
+        (2, "scoped_status_unavailable"),
+        (4, "grant_revoked"),
+    ] {
+        native.mode.store(mode, Ordering::SeqCst);
+        let reply = call(&unified, "index_status", json!({})).await?;
+        assert_eq!(reply["isError"], true, "{mode}: {reply}");
+        assert_eq!(body(&reply).unwrap()["error"]["code"], code);
     }
     Ok(())
 }

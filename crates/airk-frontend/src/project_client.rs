@@ -853,6 +853,22 @@ impl airk_mcp::remote::RemoteTools for Backend {
                 scope_identity: session.scope_identity,
             })
     }
+    /// The matched service's own uptime from its health reply. Any other
+    /// reply, version or transport failure is not observed.
+    fn service_startup(&self) -> airk_mcp::remote::StartupFuture<'_> {
+        Box::pin(async move {
+            match control_client::request(&self.root, ControlMethod::Health).await {
+                Ok(ControlResponse::Health { observation })
+                    if observation.version == env!("CARGO_PKG_VERSION") =>
+                {
+                    Some(airk_mcp::remote::ServiceStartup {
+                        uptime_ms: observation.uptime_ms,
+                    })
+                }
+                _ => None,
+            }
+        })
+    }
     fn query_concurrency(&self) -> usize {
         airk_host::service_resource_policy::query_concurrency(&self.root)
     }

@@ -6232,3 +6232,50 @@ decision. Clippy for `airk-https --all-targets -D warnings` passed, and
 `git diff --check` passed. Evidence is under `temp/base-suite/` in the child
 worktree. Retained fixtures, 843 MB, are under
 `wb-base-green-source-scratch`.
+
+## 6 December 2026 · Service-starting status for the 1.9 gate
+
+The G1 upgrade step `10-after-index` refused with `scoped_status_timeout`
+60 s after the 1.8.220 service started. The diagnosis on
+`prep/upgrade-status-fixes` showed that the 2 s scoped status deadline
+dates from 13 November. Status itself reads only the store. The failed
+read ran while the model helper was still warming up: it turned ready
+78 s after start on 1.8.220 and 153 s after start on 1.8.219. The
+cause is a correlation, not a proven lock. The user chose a typed
+starting status for 1.9. The coordinator approved the wire change as a
+contract decision, recorded in the
+[project connection contract](../../crates/airk-frontend/src/project_client/CONTRACT.md#service-starting-status-6-december-2026-coordinator-contract-decision).
+
+When the setup or observation deadline expires and the service reports
+an uptime under 300 s, the scoped status read returns a successful status
+with `index_error.code: service_starting`, the stage and
+`warm_up: {uptime_ms, startup_window_ms}`. Readiness is unknown and
+publication, files and chunks are null. Deadlines are unchanged. Other
+refusals keep their codes, and combined status keeps
+`combined_status_timeout`. The VS Code headline reads `starting…`. G1
+polls this status every 5 s, up to `-StartupDeadlineSeconds`
+(default 300), before `10-after-index`, and never retries a refusal.
+Branch commits: `f2ee7e357` normalizes the per-service grant digests in
+the `same` comparison, `f0857649c` gives an out-of-range
+`service logs --limit` a usage error, and the service-starting commit
+follows them.
+
+Validation used `TYAI	dotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, 16 Cargo jobs, the
+Windows incremental default and the worktree's own `target`.
+- Warnings-denied Clippy for `airk-mcp`, `airk-frontend` and
+  `airk-https` with all targets passed in 2 m 18 s.
+- `cargo test -p airk-mcp --lib unified::scoped_tests` passed 13 of 13
+  selected tests, with 198 filtered, in 2 m 59 s including compilation.
+- The VS Code compile passed, and `explorerStatus.test.js` passed 12 of
+  12.
+- `scripts.tests.test_compare_reads` passed 4 of 4.
+- The fixture generator `--check` passed.
+- The integrated runner's section 10 `-WhatIf` lists
+  `10-after-index-startup-1` and created no files.
+- `scripts.tests.test_container_inputs` has two failures that also occur
+  on the base: missing manifest entries for
+  `packages/admin/src/AgentRecovery.tsx` and
+  `fixtures/split/i2/workbench_lifecycle/copilot_trust_feedback.json`.
+
+Not run: the installed gate rerun, the full suites and macOS.

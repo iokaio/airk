@@ -60,3 +60,46 @@ collections; a publication still moving is `publication_busy`. A changed
 scope is still a failure. Test:
 `usage_client::pagination_tests::a_newer_publication_during_pagination_is_the_typed_restart`
 (the header comparison; the restart loop itself is not exercised).
+
+## Service-starting status (6 December 2026, coordinator contract decision)
+
+The 1.9 gate found that a scoped `index status` read during the first
+minutes after a service start or upgrade could miss its ten-second setup
+or two-second observation deadline. It then returned the retryable
+`scoped_status_timeout` refusal. The user chose a typed starting status
+instead; the coordinator approved this wire change.
+
+When a scoped status setup or observation deadline expires, the scoped
+handler (`airk_mcp::unified::service_starting`) asks the backend for the
+service's own uptime through `RemoteTools::service_startup`. Wrappers
+forward the hook. `Backend` answers it from a `Health` reply of the
+matched service version, bounded to 500 ms. If the uptime is below the
+five-minute startup window, the read returns a successful status:
+
+- `health` and `index_state` are `unknown`.
+- `publication`, `files` and `chunks` are null.
+- There is no `scope_observation`. `requested_scope` is unconfirmed, as
+  in a refusal.
+- `index_error` has `code: service_starting`, `stage` set to `setup` or
+  `observation`, `retryable: true`, a message, and
+  `warm_up: {uptime_ms, startup_window_ms}`.
+
+An unknown uptime, an uptime at or above the window, every typed native
+refusal and every non-deadline failure keep their existing refusals.
+The deadlines are unchanged. The window is an uptime bound, not proof
+that model warm-up is still running. The status never claims an index
+observation.
+
+CLI text and JSON, MCP and the Admin native call all return this one
+body. The VS Code headline shows `starting…`. Combined (multi-index)
+status keeps `combined_status_timeout`.
+
+The independent cases are in `fixtures/wire/service_starting_status.py`
+and the JSON it writes. Rust test:
+`status_deadlines_during_service_warm_up_report_starting_and_never_an_index`.
+After warm-up and refusal test:
+`status_after_warm_up_is_the_native_status_and_real_refusals_still_refuse`.
+TypeScript test: `explorerStatus.test.ts`. The installed suite's G1
+step `10-after-index` first polls this status every 5 s, up to
+`-StartupDeadlineSeconds` (300 by default), and fails on any refusal
+without retrying it.

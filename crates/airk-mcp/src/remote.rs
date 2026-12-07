@@ -39,6 +39,13 @@ pub fn takes_response_mode(tool: &str) -> bool {
 pub type RemoteFuture<'a> =
     Pin<Box<dyn Future<Output = anyhow::Result<serde_json::Value>> + Send + 'a>>;
 pub type ReadyFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
+/// The running service's own uptime, observed after a status deadline expired.
+/// `None` means not observed; it is never treated as warm-up.
+pub type StartupFuture<'a> = Pin<Box<dyn Future<Output = Option<ServiceStartup>> + Send + 'a>>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceStartup {
+    pub uptime_ms: u64,
+}
 #[derive(Debug)]
 pub struct PreparationExpired;
 impl std::fmt::Display for PreparationExpired {
@@ -67,7 +74,7 @@ pub enum ScopedScope {
     },
 }
 impl ScopedScope {
-    fn requested(&self) -> serde_json::Value {
+    pub(crate) fn requested(&self) -> serde_json::Value {
         match self {
             Self::Selection {
                 window_scope_selection,
@@ -92,6 +99,12 @@ pub trait RemoteTools: Send + Sync + 'static {
     }
     fn query_concurrency(&self) -> usize {
         airk_core::service_resources::DEFAULT_QUERY_CONCURRENCY
+    }
+    /// The service's own uptime, read only after a scoped status deadline
+    /// expires, to tell a starting service from a slow or failed read.
+    /// Wrappers must forward it; `None` keeps the timeout refusal.
+    fn service_startup(&self) -> StartupFuture<'_> {
+        Box::pin(async { None })
     }
     /// Static catalog/help/initialize never invokes this owned setup hook.
     fn prepare(&self) -> ReadyFuture<'_> {

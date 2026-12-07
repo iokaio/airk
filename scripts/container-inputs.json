@@ -323,6 +323,7 @@
     "fixtures/split/workbench_help/ranking.json",
     "fixtures/wire/read_retry_member_states.json",
     "fixtures/wire/workbench_scope_evidence_cases.json",
+    "fixtures/wire/service_starting_status.json",
     "fixtures/workbench-v2/workspace/contracts/export-contract.docx",
     "fixtures/workbench-v2/workspace/exporter/checks/test_csv_export.py",
     "fixtures/workbench-v2/workspace/exporter/docs/export.md",

@@ -93,7 +93,7 @@ CLI tool calls, dedicated read commands and Workbench plans share the MCP read h
 
 For explicit plans, put a JSON object in the `plan` field and pass the request through `rk tools call airk_parse --args-file request.json`. Do not encode the plan object as a string. Workbench's complete JSON/Markdown exports retain the full response; selected-evidence exports identify their selected subset.
 
-MCP-compatible status results can report `status_timeout` with `index_error.stage: setup`, unknown readiness and null evidence. Later polls preserve that explicit setup-deadline outcome after already accepted work drains. Apply the existing bounded read-retry contract with the same scope; genuine setup failures and ordinary session cancellation retain their failure handling. See the [status contract](mcp.md).
+MCP-compatible status results can report `status_timeout` with `index_error.stage: setup`, unknown readiness and null evidence. During the first five minutes after the service starts, `airk index status` reports `index_error.code: service_starting` with unknown readiness and null evidence instead of a timeout refusal, and exits 0; check again shortly. Later polls preserve that explicit setup-deadline outcome after already accepted work drains. Apply the existing bounded read-retry contract with the same scope; genuine setup failures and ordinary session cancellation retain their failure handling. See the [status contract](mcp.md).
 
 ## Per-file profile metadata — P11a
 

@@ -347,6 +347,7 @@ COPY fixtures/split/workbench_help/no-project.json ./fixtures/split/workbench_he
 COPY fixtures/split/workbench_help/ranking.json ./fixtures/split/workbench_help/ranking.json
 COPY fixtures/wire/read_retry_member_states.json ./fixtures/wire/read_retry_member_states.json
 COPY fixtures/wire/workbench_scope_evidence_cases.json ./fixtures/wire/workbench_scope_evidence_cases.json
+COPY fixtures/wire/service_starting_status.json ./fixtures/wire/service_starting_status.json
 COPY fixtures/workbench-v2/workspace/contracts/export-contract.docx ./fixtures/workbench-v2/workspace/contracts/export-contract.docx
 COPY fixtures/workbench-v2/workspace/exporter/checks/test_csv_export.py ./fixtures/workbench-v2/workspace/exporter/checks/test_csv_export.py
 COPY fixtures/workbench-v2/workspace/exporter/docs/export.md ./fixtures/workbench-v2/workspace/exporter/docs/export.md

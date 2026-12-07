@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, sync::Arc};
 mod scoped_tests;
 
 mod context;
+pub mod service_starting;
 
 pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. read_document returns indexed text from one current document with its original locations and revision. Typed retries are safe; never replay uncertain work.";
 
@@ -815,24 +816,42 @@ impl RemoteTools for Unified {
                                 if let Some(reply) = crate::response::typed_error_result(&error) {
                                     return Ok(serde_json::to_value(reply)?);
                                 }
+                                if error.is::<crate::remote::PreparationExpired>() {
+                                    let refusal = crate::remote::scoped_scope_setup_failure(
+                                        &selection,
+                                        "scoped_status_prepare_timeout",
+                                        true,
+                                        None,
+                                    );
+                                    return Ok(service_starting::or_refusal(
+                                        project.backend.as_ref(),
+                                        &selection,
+                                        "setup",
+                                        refusal,
+                                    )
+                                    .await);
+                                }
                                 return Ok(crate::remote::scoped_scope_setup_failure(
                                     &selection,
-                                    if error.is::<crate::remote::PreparationExpired>() {
-                                        "scoped_status_prepare_timeout"
-                                    } else {
-                                        "scoped_status_prepare_unavailable"
-                                    },
+                                    "scoped_status_prepare_unavailable",
                                     true,
                                     None,
                                 ));
                             }
                             Err(_) => {
-                                return Ok(crate::remote::scoped_scope_setup_failure(
+                                let refusal = crate::remote::scoped_scope_setup_failure(
                                     &selection,
                                     "scoped_status_prepare_timeout",
                                     true,
                                     None,
-                                ));
+                                );
+                                return Ok(service_starting::or_refusal(
+                                    project.backend.as_ref(),
+                                    &selection,
+                                    "setup",
+                                    refusal,
+                                )
+                                .await);
                             }
                         }
                         return Ok(
@@ -854,11 +873,20 @@ impl RemoteTools for Unified {
                                             true,
                                         )
                                     }),
-                                Err(_) => crate::remote::scoped_scope_observation_failure(
-                                    &selection,
-                                    "scoped_status_timeout",
-                                    true,
-                                ),
+                                Err(_) => {
+                                    let refusal = crate::remote::scoped_scope_observation_failure(
+                                        &selection,
+                                        "scoped_status_timeout",
+                                        true,
+                                    );
+                                    service_starting::or_refusal(
+                                        project.backend.as_ref(),
+                                        &selection,
+                                        "observation",
+                                        refusal,
+                                    )
+                                    .await
+                                }
                             },
                         );
                     }

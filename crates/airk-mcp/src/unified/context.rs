@@ -64,6 +64,10 @@ impl RemoteTools for BoundNative {
     fn client(&self, client: airk_core::usage::ClientFamily) {
         self.backend.client(client);
     }
+    /// A health probe, not a read: it does not draw on the read attempt.
+    fn service_startup(&self) -> crate::remote::StartupFuture<'_> {
+        self.backend.service_startup()
+    }
     fn prepare(&self) -> ReadyFuture<'_> {
         Box::pin(async move {
             self.context.require_live()?;

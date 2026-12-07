@@ -206,6 +206,8 @@ export function headline(connection: ConnectionState, status: StatusSummary | un
     if (status.combined?.partial) { return { word: status.combined.available ? 'partial indexes' : 'member status unknown', severity: 'warn' }; }
     if (status.indexState !== 'available') {
         if (work.pendingJobState === 'pending' || status.freshness === 'pending' || status.freshness === 'running') { return { word: 'indexing…', severity: 'info' }; }
+        // A starting service observed no index yet; it is not a read failure.
+        if (status.indexState === 'unknown' && status.indexError === 'service_starting') { return { word: 'starting…', severity: 'info' }; }
         if (status.indexState === 'unknown' && status.indexError) { return { word: `not readable (${status.indexError})`.slice(0, 96), severity: 'warn' }; }
         return { word: 'index unavailable', severity: 'warn' };
     }

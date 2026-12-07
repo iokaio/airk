@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { strict as assert } from 'node:assert';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test } from 'node:test';
 import { scalarWithRetainedDetails, headline, indexContents, semanticExplanation, sourceWorkExplanation, statusSummary, workProgressDisplay } from '../explorerStatus';
 import type { ProjectSummary, ProjectWorkView } from '../explorerContracts';
@@ -157,4 +159,18 @@ test('unavailable saved semantic pipelines retain native metadata without becomi
     const member=(state:string)=>({outcome:'complete',index_id:'idx_'+(state==='ready'?'b':'a').repeat(32),result:{index_state:'available',semantic_readiness:{state}}});
     assert.equal(statusSummary({schema:'airk.combined-read/1',members:[member('unavailable')]}).semantic,'unavailable');
     assert.equal(statusSummary({schema:'airk.combined-read/1',members:[member('unavailable'),member('ready')]}).semantic,'partial');
+});
+
+test('a service_starting status reads as starting, from the shared fixture', () => {
+    const shared = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../fixtures/wire/service_starting_status.json'), 'utf8'));
+    const starting = shared.cases.filter((entry: { expected: { outcome: string } }) => entry.expected.outcome === 'starting');
+    assert.ok(starting.length > 0);
+    for (const entry of starting) {
+        const summary = statusSummary(entry.expected.body);
+        assert.equal(summary.indexState, 'unknown', entry.name);
+        assert.equal(summary.publication, undefined, entry.name);
+        assert.deepEqual(headline('ready', summary, 1), entry.expected.headline, entry.name);
+    }
+    // Another unobserved status keeps its not-readable warning.
+    assert.equal(headline('ready', statusSummary({ index_state: 'unknown', index_error: { code: 'status_timeout' } }), 1).severity, 'warn');
 });
