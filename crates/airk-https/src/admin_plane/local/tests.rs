@@ -146,7 +146,7 @@ async fn bearer_scoring_status_is_read_only_and_matches_native() {
     let expected = json!({
         "status": "workbench_scoring",
         "scoring": {
-            "schema": "airk.workbench.scoring-status/2",
+            "schema": "airk.workbench.scoring-status/3",
             "configuration_revision": "fixture-revision",
             "search_enabled": true,
             "screen_context_enabled": false,

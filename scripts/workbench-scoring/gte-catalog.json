@@ -10,11 +10,6 @@
       "sha256": "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"
     },
     {
-      "path": "model_fp16.onnx",
-      "bytes": 299592530,
-      "sha256": "18acede2913b05211687cfd627d8b3d85bbb91ad36b44252263322760eb68d7b"
-    },
-    {
       "path": "tokenizer.json",
       "bytes": 3583499,
       "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd"

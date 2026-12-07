@@ -171,31 +171,18 @@ fn run_cli() -> Result<()> {
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--verify-workbench-scoring-runtime"))
     {
-        let (mut gpu, mut timing) = (false, false);
+        let mut timing = false;
         for value in std::env::args_os().skip(2) {
             match value.to_str() {
-                Some("--gpu") if !gpu => gpu = true,
                 Some("--timing") if !timing => timing = true,
                 _ => {
-                    anyhow::bail!("expected --verify-workbench-scoring-runtime [--gpu] [--timing]")
+                    anyhow::bail!("expected --verify-workbench-scoring-runtime [--timing]")
                 }
             }
         }
         println!(
             "{}",
-            airk_service::scoring_qualification::verify_runtime(gpu, timing)?
-        );
-        return Ok(());
-    }
-    #[cfg(feature = "local-inference")]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--verify-workbench-scoring-gpu"))
-    {
-        // Diagnostic-only Core ML variant options follow the flag.
-        let options = std::env::args().skip(2).collect::<Vec<_>>();
-        println!(
-            "{}",
-            airk_service::scoring_qualification::verify_gpu(&options)?
+            airk_service::scoring_qualification::verify_runtime(timing)?
         );
         return Ok(());
     }

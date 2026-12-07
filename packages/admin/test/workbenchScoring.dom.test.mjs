@@ -30,10 +30,10 @@ test('Workbench shows the two effective settings and opens local scoring without
       } }],
     });
     const status = { kind: 'ok', envelope: { result: { scoring: {
-      schema: 'airk.workbench.scoring-status/2', search_enabled: true, screen_context_enabled: false,
+      schema: 'airk.workbench.scoring-status/3', search_enabled: true, screen_context_enabled: false,
       configuration_revision: 'absent', target: 'x86_64-pc-windows-msvc', ordinary_retrieval: true,
       model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
-      catalog_sha256: 'c'.repeat(64), verification: 'verified', active_route: { vendor: 'nvidia', backend: 'cuda', availability: 'verified' },
+      catalog_sha256: 'c'.repeat(64), verification: 'verified', active_route: { vendor: 'other', backend: 'cpu', availability: 'verified' },
     } } } };
     await browser.evaluate('document.body.innerHTML=' + JSON.stringify('<div id="root"></div>') + ';window.calls=[];window.fixtureSession={};window.fixtureStatus=' + JSON.stringify(status) + ';');
     await browser.evaluate(bundle.outputFiles[0].text);
@@ -45,7 +45,7 @@ test('Workbench shows the two effective settings and opens local scoring without
     assert.match(body, /Built-in model Alibaba-NLP\/gte-reranker-modernbert-base/);
     assert.match(body, /Revision f7481e6055501a30fb19d090657df9ec1f79ab2c/);
     assert.match(body, /Verified: matches this build's fingerprints/);
-    assert.match(body, /Active route NVIDIA CUDA · shape helpers on CPU/);
+    assert.match(body, /Active route CPU/);
     assert.match(body, /Search reranking on \(default on\)/);
     assert.match(body, /Screen context selection off \(default on\)/);
     assert.match(body, /Reranking results may vary with the query, indexed content, and scoring model/);

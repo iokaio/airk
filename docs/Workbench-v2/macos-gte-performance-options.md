@@ -30,7 +30,7 @@ an inference from the graph and has not been confirmed on the Neo.
 
 ## Graph rewrite for 1.9
 
-[`coreml_graph.py`](../../scripts/workbench-scoring/gte-mac/coreml_graph.py)
+`coreml_graph.py` (removed by decision 86; `git show 88b73ac99:scripts/workbench-scoring/gte-mac/coreml_graph.py`)
 makes three exact rewrites of the catalog FP16 graph:
 
 1. Each `Neg` becomes `Mul` by an FP16 `-1`.
@@ -38,7 +38,7 @@ makes three exact rewrites of the catalog FP16 graph:
 3. The boolean sliding-window chain becomes a `Slice` of a constant
    512 × 512 table.
 
-The [script README](../../scripts/workbench-scoring/gte-mac/README.md#core-ml-placement-graph)
+The script README (the section was removed by decision 86; `git show 88b73ac99:scripts/workbench-scoring/gte-mac/README.md`)
 explains each change.
 
 | Item | Value |

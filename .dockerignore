@@ -301,7 +301,6 @@ packages/vscode/src/test/fixtures/**
 !scripts/signing-identity.json
 !scripts/workbench-scoring/
 scripts/workbench-scoring/**
-!scripts/workbench-scoring/gte-catalog-macos.json
 !scripts/workbench-scoring/gte-catalog.json
 !scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json
 !scripts/workbench-scoring/gte-panel-fp32.json

@@ -54,8 +54,6 @@ mod workbench_scoring;
 pub(crate) use workbench_scoring::CATALOG as SCORING_CATALOG;
 #[cfg(feature = "local-inference")]
 pub(crate) use workbench_scoring::qualification::run as verify_workbench_runtime;
-#[cfg(feature = "local-inference")]
-pub(crate) use workbench_scoring::qualification::run_gpu as verify_workbench_gpu;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error
@@ -87,8 +85,6 @@ struct State {
     draining: std::sync::atomic::AtomicBool,
     #[cfg(feature = "local-inference")]
     scoring_runtime: workbench_scoring::runtime::Owner,
-    #[cfg(feature = "gte-cuda")]
-    scoring_lease: Arc<airk_store::service::ServiceLease>,
     http: std::sync::OnceLock<Arc<http::Owner>>,
     checkpoint: Arc<checkpoint::Coordinator>,
     control_root: std::path::PathBuf,
@@ -1723,8 +1719,6 @@ async fn serve_with_admission(
         draining: std::sync::atomic::AtomicBool::new(false),
         #[cfg(feature = "local-inference")]
         scoring_runtime: Default::default(),
-        #[cfg(feature = "gte-cuda")]
-        scoring_lease: _ownership.clone(),
         http: std::sync::OnceLock::new(),
         checkpoint: Arc::new(checkpoint::Coordinator::new(root)?),
         control_root: root.canonicalize()?,

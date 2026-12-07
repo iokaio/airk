@@ -437,7 +437,7 @@ class SplitWindowsInstaller(unittest.TestCase):
     def test_compiled_installer_requires_exact_model_members(self):
         builder = windows.package.runtime_builder()
         model = builder.load_script("package-workbench-model")
-        payload = {"model_int8.onnx": b"graph", "model_fp16.onnx": b"graphics",
+        payload = {"model_int8.onnx": b"graph",
                    "tokenizer.json": b"{}", "config.json": b"{}",
                    "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"notice"}
         pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
@@ -540,7 +540,7 @@ class SplitWindowsInstaller(unittest.TestCase):
         windows.compiler_identity(iscc)
         builder = windows.package.runtime_builder()
         model = builder.load_script("package-workbench-model")
-        fake = {"model_int8.onnx": b"INT8 fixture", "model_fp16.onnx": b"FP16 fixture",
+        fake = {"model_int8.onnx": b"INT8 fixture",
                 "tokenizer.json": b"{}", "config.json": b"{ }",
                 "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"attribution"}
         pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in fake.items()}

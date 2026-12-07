@@ -11,22 +11,11 @@ use crate::service_runtime::SCORING_CATALOG as CATALOG;
 #[cfg(feature = "local-inference")]
 /// `timing` adds cold-open and warm batch timings at the route's shared
 /// four-pair, near-512-token shape, within a longer one-minute deadline.
-pub fn verify_runtime(gpu: bool, timing: bool) -> anyhow::Result<serde_json::Value> {
+pub fn verify_runtime(timing: bool) -> anyhow::Result<serde_json::Value> {
     GteCatalog::decode(CATALOG)?;
-    let mut report = crate::service_runtime::verify_workbench_runtime(gpu, timing)?;
+    let mut report = crate::service_runtime::verify_workbench_runtime(timing)?;
     report["catalog_sha256"] = serde_json::json!(raw_digest(CATALOG));
     report["model"] = serde_json::json!(GTE_MODEL);
     report["revision"] = serde_json::json!(GTE_REVISION);
-    Ok(report)
-}
-
-/// Diagnostic GPU route evidence: admission or typed fallback, session load
-/// and the frozen pair on GPU and CPU with warm timings. Never a gate.
-#[cfg(feature = "local-inference")]
-pub fn verify_gpu(args: &[String]) -> anyhow::Result<serde_json::Value> {
-    GteCatalog::decode(CATALOG)?;
-    let mut report = crate::service_runtime::verify_workbench_gpu(args)?;
-    report["catalog_sha256"] = serde_json::json!(raw_digest(CATALOG));
-    report["model"] = serde_json::json!(GTE_MODEL);
     Ok(report)
 }

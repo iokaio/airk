@@ -16,7 +16,7 @@ ATTEMPT = "static-aggregate-attempt.json"
 MAX_ARCHIVE = 2 * 1024 * 1024 * 1024
 
 
-def runtime_closure(text, components, windows, relative_name, providers=()):
+def runtime_closure(text, components, windows, relative_name):
     if len(text.encode()) > 64 * 1024 * 1024:
         raise ValueError("Ninja static target graph exceeds bound")
     suffix = ".lib" if windows else ".a"
@@ -50,9 +50,6 @@ def runtime_closure(text, components, windows, relative_name, providers=()):
     # roots, even when upstream's target graph treats their use as optional.
     roots += ["_deps/re2-build/" + prefix + "re2" + suffix,
               "_deps/pytorch_cpuinfo-build/" + prefix + "cpuinfo" + suffix]
-    # An optional provider archive is a separate upstream target. Its own
-    # graph edges bring in its generated proto library.
-    roots += [prefix + "onnxruntime_providers_" + provider + suffix for provider in providers]
     selected, visiting = set(), set()
 
     def visit(name):
@@ -79,9 +76,7 @@ def plan(destination, target, result, core):
     windows = core.TARGETS[target][0] == "Windows"
     build = destination / "b/Release"
     ninja = core.plain(build / "build.ninja", regular=True)
-    provider = core.provider_of(destination)
-    names = runtime_closure(ninja.read_text(encoding="utf-8"), core.STATIC_COMPONENTS, windows, core.relative_name,
-                            () if provider == "cpu" else (provider,))
+    names = runtime_closure(ninja.read_text(encoding="utf-8"), core.STATIC_COMPONENTS, windows, core.relative_name)
     rows = []
     for name in names:
         path = core.plain(core.child(build, name), regular=True)
@@ -95,7 +90,6 @@ def plan(destination, target, result, core):
     if sum(row["bytes"] for row in rows) > MAX_ARCHIVE:
         raise ValueError("Aggregate static inputs exceed 2 GiB bound")
     return {"schema": 1, "target": target, "ort_version": core.VERSION,
-            **({} if provider == "cpu" else {"provider": provider}),
             "original_build_receipt_sha256": core.digest(destination / "build-receipt.json"),
             "ninja_sha256": core.digest(ninja), "inputs": rows,
             "consumer": "ort-sys-2.0.0-rc.10", "layout": "genuine-monolithic-static",

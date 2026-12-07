@@ -197,18 +197,7 @@ fn isolated_i4_uses_the_private_pointer_for_start_recording_and_inventory() -> a
 ))]
 #[test]
 fn isolated_i4_scores_screen_context_from_the_built_in_cpu_model() -> anyhow::Result<()> {
-    scoring_through_private_installation(false)
-}
-
-#[cfg(all(
-    debug_assertions,
-    feature = "test-i4-fixture",
-    feature = "gte-model-tests",
-    feature = "gte-cuda",
-))]
-#[test]
-fn isolated_i4_starts_and_scores_on_cpu_without_the_optional_cuda_provider() -> anyhow::Result<()> {
-    scoring_through_private_installation(true)
+    scoring_through_private_installation()
 }
 
 #[cfg(all(
@@ -216,13 +205,12 @@ fn isolated_i4_starts_and_scores_on_cpu_without_the_optional_cuda_provider() -> 
     feature = "test-i4-fixture",
     feature = "gte-model-tests"
 ))]
-fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow::Result<()> {
+fn scoring_through_private_installation() -> anyhow::Result<()> {
     use airk_core::{
         identity::Incarnation,
         service::{ControlMethod, ControlResponse},
         workbench_scoring::{
-            Availability, Backend, ContextCandidate, ContextScoring, FallbackReason, Request,
-            Verification,
+            Availability, Backend, ContextCandidate, ContextScoring, Request, Verification,
         },
     };
     use anyhow::{Context, ensure};
@@ -247,14 +235,6 @@ fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow
         fixture.airkctl,
         fixture.root.join("program/runtime/airk.exe")
     );
-    if enable_unavailable_cuda {
-        assert!(
-            !fixture
-                .root
-                .join("program/runtime/onnxruntime_providers_cuda.dll")
-                .try_exists()?
-        );
-    }
     let service = fixture.start()?;
     // The worker publishes this observation once the startup attempt settles.
     let startup = (|| {
@@ -302,19 +282,7 @@ fn scoring_through_private_installation(enable_unavailable_cuda: bool) -> anyhow
     });
     service.shutdown()?;
     assert!(!owned.try_exists()?);
-    let ControlResponse::WorkbenchScoring { scoring: startup } = startup? else {
-        anyhow::bail!("fixture did not report startup scoring");
-    };
-    // The GPU route is on by default. A GPU build without the provider image
-    // falls back with a typed reason; a CPU-only build has no GPU route.
-    assert_eq!(
-        startup.fallback_reason,
-        Some(if cfg!(feature = "gte-cuda") {
-            FallbackReason::ProviderLoadFailed
-        } else {
-            FallbackReason::NoGpuRoute
-        })
-    );
+    startup?;
 
     let ControlResponse::WorkbenchContextScoring {
         scoring:

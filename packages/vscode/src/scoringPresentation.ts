@@ -8,7 +8,7 @@ const oneOf = (value: unknown, choices: readonly string[]) => typeof value === '
 
 export function nativeScoringStatus(value: unknown): WorkbenchScoringStatus | undefined {
     const status = object(value), route = object(status.active_route);
-    if (status.schema !== 'airk.workbench.scoring-status/2' || typeof status.model !== 'string' || !status.model
+    if (status.schema !== 'airk.workbench.scoring-status/3' || typeof status.model !== 'string' || !status.model
         || typeof status.model_revision !== 'string' || !/^[a-f0-9]{40}$/.test(status.model_revision)
         || typeof status.catalog_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(status.catalog_sha256)
         || typeof status.configuration_revision !== 'string' || !/^(absent|[a-f0-9]{16})$/.test(status.configuration_revision)
@@ -32,12 +32,12 @@ export function scoringStatusFacts(status: WorkbenchScoringStatus): [string, str
         integrity_failed: 'Failed: files differ from this build',
     } satisfies Record<WorkbenchScoringStatus['verification'], string>;
     const route = status.active_route;
-    const backend = { cpu: 'CPU', cuda: 'NVIDIA CUDA', d3d12: 'WebGPU (D3D12)', vulkan: 'WebGPU (Vulkan)', metal: 'Metal' };
     return [
         ['Built-in model', status.model],
         ['Revision', status.model_revision],
         ['Verification', verify[status.verification]],
-        ['Active route', !route ? 'No active route' : route.backend === 'cpu' ? 'CPU' : backend[route.backend] + ' · shape helpers on CPU'],
+        // Decision 86: 1.9 scores on CPU only. The wire enum keeps its other values.
+        ['Active route', !route ? 'No active route' : route.backend === 'cpu' ? 'CPU' : 'Other'],
         ['Search reranking', (status.search_enabled ? 'on' : 'off') + ' (default on)'],
         ['Screen context selection', (status.screen_context_enabled ? 'on' : 'off') + ' (default on)'],
     ];

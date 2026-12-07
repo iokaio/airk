@@ -18,18 +18,11 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "scripts/workbench-scoring"
 CATALOG = SOURCES / "gte-catalog.json"
-# macOS ships the Core ML placement rewrite of the FP16 graph in the same
-# model_fp16.onnx slot, under its own pinned digest (user decision, 6 December
-# 2026). The packager derives it from the pinned publisher graph.
-MACOS_CATALOG = SOURCES / "gte-catalog-macos.json"
-COREML_GRAPH_SCRIPT = SOURCES / "gte-mac/coreml_graph.py"
-COREML_CACHE_NAME = "model_fp16_coreml.onnx"
 MODEL = "Alibaba-NLP/gte-reranker-modernbert-base"
 REVISION = "f7481e6055501a30fb19d090657df9ec1f79ab2c"
 DIRECTORY = "models/workbench-scoring/gte-reranker-modernbert-base"
 PUBLISHER_FILES = {
     "model_int8.onnx": "onnx/model_int8.onnx",
-    "model_fp16.onnx": "onnx/model_fp16.onnx",
     "tokenizer.json": "tokenizer.json",
     "config.json": "config.json",
 }
@@ -47,13 +40,9 @@ def payload_directory(os_name):
     return DIRECTORY
 
 
-def catalog_path(os_name=None):
-    return MACOS_CATALOG if os_name == "macos" else CATALOG
-
-
-def read_catalog(path=None, *, os_name=None):
-    """Consume the scorer's canonical file roster for the target OS."""
-    path = catalog_path(os_name) if path is None else path
+def read_catalog(path=None):
+    """Consume the scorer's canonical file roster."""
+    path = CATALOG if path is None else path
     with path.open("rb") as source:
         raw = source.read((64 << 10) + 1)
     if len(raw) > (64 << 10):
@@ -120,7 +109,7 @@ def verify_file(path, pin):
 
 def verify_inventory(os_name, inventory, size, *, pins=None):
     """Require the exact pinned roster and lengths in an already hashed payload."""
-    pins = read_catalog(os_name=os_name) if pins is None else pins
+    pins = read_catalog() if pins is None else pins
     directory = payload_directory(os_name)
     expected = {f"{directory}/{name}": pin for name, pin in pins.items()}
     model_roots = (DIRECTORY + "/", payload_directory("macos") + "/")
@@ -164,7 +153,7 @@ def checked_model_directory(root, os_name, *, create=False):
 
 
 def verify_payload(root, os_name, *, pins=None):
-    pins = read_catalog(os_name=os_name) if pins is None else pins
+    pins = read_catalog() if pins is None else pins
     directory = checked_model_directory(root, os_name)
     if not directory.is_dir() or {path.name for path in directory.iterdir()} != pins.keys():
         raise ValueError("Workbench model directory differs from the catalog")
@@ -172,50 +161,15 @@ def verify_payload(root, os_name, *, pins=None):
         verify_file(directory / name, pin)
 
 
-def coreml_graph(cache, *, python=None, run=subprocess.run):
-    """Derive the macOS FP16 slot from the pinned publisher graph, or refuse.
-
-    The rewrite is deterministic; the output must match the macOS catalog pin.
-    The interpreter needs onnx and numpy, so it is named explicitly.
-    """
-    source = cache / "model_fp16.onnx"
-    verify_file(source, read_catalog()["model_fp16.onnx"])
-    pin = read_catalog(os_name="macos")["model_fp16.onnx"]
-    output = cache / COREML_CACHE_NAME
-    if output.exists() or output.is_symlink():
-        verify_file(output, pin)
-        return output
-    python = python or os.environ.get("AIRK_GTE_COREML_PYTHON")
-    if not python:
-        raise ValueError("Set AIRK_GTE_COREML_PYTHON to a Python with onnx and numpy "
-                         "to derive the macOS Core ML graph")
-    with TemporaryDirectory(prefix=".airk-gte-coreml-", dir=cache) as temporary:
-        candidate = Path(temporary) / COREML_CACHE_NAME
-        run([str(python), "-I", "-B", str(COREML_GRAPH_SCRIPT), "rewrite", str(source), str(candidate)],
-            check=True, stdout=subprocess.DEVNULL, timeout=1800)
-        try:
-            verify_file(candidate, pin)
-        except ValueError as error:
-            raise ValueError("Derived macOS Core ML graph differs from its pinned SHA-256") from error
-        try:
-            os.link(candidate, output)
-        except FileExistsError:
-            pass
-    verify_file(output, pin)
-    return output
-
-
 def stage(root, os_name, *, cache=None):
     """Stage the model with the runtime, before sealing or signing the app."""
-    pins = read_catalog(os_name=os_name)
+    pins = read_catalog()
     directory = checked_model_directory(root, os_name)
     if directory.exists():
         verify_payload(root, os_name, pins=pins)
         return
     cache = cache_directory() if cache is None else cache
     inputs = {name: (cache if name in PUBLISHER_FILES else SOURCES) / name for name in pins}
-    if os_name == "macos":
-        inputs["model_fp16.onnx"] = coreml_graph(cache)
     for name, source in inputs.items():
         try:
             verify_file(source, pins[name])
@@ -277,7 +231,7 @@ def verify_runtime(root, os_name, *, portable=False):
         raise ValueError("Workbench scoring verification reply exceeds its byte limit")
     report = json.loads(reply.stdout)
     identity = {
-        "catalog_sha256": hashlib.sha256(catalog_path(os_name).read_bytes()).hexdigest(),
+        "catalog_sha256": hashlib.sha256(CATALOG.read_bytes()).hexdigest(),
         "model": MODEL,
         "revision": REVISION,
     }

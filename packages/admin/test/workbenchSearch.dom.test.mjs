@@ -1612,7 +1612,7 @@ test('Admin Records and Local scoring admit only service reads until a project i
       : operation === 'catalog.page' ? { page: { namespace: 'af'.repeat(16), revision: 1, continuation: null,
         items: [{ kind: 'project', value: { id: project, name: 'Payout project' } }] } }
       : operation === 'workbench.scoring_status' ? { scoring: {
-        schema: 'airk.workbench.scoring-status/2', search_enabled: true, screen_context_enabled: true,
+        schema: 'airk.workbench.scoring-status/3', search_enabled: true, screen_context_enabled: true,
         model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
         catalog_sha256: 'c'.repeat(64),
         verification: 'verified', active_route: { backend: 'cpu', vendor: 'other', availability: 'unverified' },

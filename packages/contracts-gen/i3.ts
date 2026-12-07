@@ -741,7 +741,7 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
-export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "provider_unavailable" | "provider_placement" | "untrusted_library_location" | "prerequisite_missing" | "prerequisite_mismatch" | "driver_mismatch" | "insufficient_host_memory" | "insufficient_discrete_memory" | "insufficient_shared_memory" | "shared_budget_unavailable" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
+export type ReadRefusal = "unsupported" | "model_absent" | "integrity" | "insufficient_host_memory" | "budget" | "busy" | "timed_out" | "configuration_changed" | "runtime";
 
 export type RecipeMutation = {
     id: WorkbenchId;
@@ -1488,16 +1488,9 @@ export type WorkbenchScoringAvailability = "unavailable" | "unverified" | "verif
 
 export type WorkbenchScoringBackend = "cpu" | "cuda" | "d3d12" | "vulkan" | "metal";
 
-/**
- * The typed reason the built-in INT8 CPU route carries scoring instead of a
- * GPU route. Contract decision under decisions 76 and 83.
- */
-export type WorkbenchScoringFallbackReason = "no_gpu_route" | "disabled_by_setting" | "os_unsupported" | "prerequisite_missing" | "prerequisite_mismatch" | "provider_load_failed" | "model_verification_failed" | "device_unavailable" | "insufficient_memory" | "session_failed" | "gpu_warming";
-
 export type WorkbenchScoringRouteStatus = {
     availability: WorkbenchScoringAvailability;
     backend: WorkbenchScoringBackend;
-    detail?: string | null;
     vendor: WorkbenchScoringVendor;
 };
 
@@ -1505,10 +1498,6 @@ export type WorkbenchScoringStatus = {
     active_route: WorkbenchScoringRouteStatus | null;
     catalog_sha256: string;
     configuration_revision: string;
-    /**
-     * Why scoring is not using a GPU route. Absent while a GPU route is active.
-     */
-    fallback_reason?: WorkbenchScoringFallbackReason | null;
     model: string;
     model_revision: string;
     ordinary_retrieval: boolean;

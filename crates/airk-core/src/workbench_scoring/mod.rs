@@ -14,9 +14,9 @@ mod control;
 pub use assets::{Asset, AssetRole};
 pub use bundle::*;
 pub use control::{
-    Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, ContextSelection, FallbackReason,
-    GPU_KEY, ReadRefusal, Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA,
-    ScoredSearchPosition, ScoringUse, SearchScoring, Status, Verification,
+    Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, ContextSelection, ReadRefusal,
+    Request, RouteStatus, SEARCH_KEY, SEARCH_SCORING_META, STATUS_SCHEMA, ScoredSearchPosition,
+    ScoringUse, SearchScoring, Status, Verification,
 };
 
 #[derive(

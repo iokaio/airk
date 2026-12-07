@@ -554,7 +554,6 @@ dependencies = [
  "bytes",
  "clap",
  "flate2",
- "half",
  "http",
  "http-body",
  "http-body-util",

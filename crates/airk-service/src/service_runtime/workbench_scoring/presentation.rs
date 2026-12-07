@@ -90,9 +90,6 @@ impl Search {
             return Ok(());
         }
         self.require_scope_live(context)?;
-        #[cfg(feature = "local-inference")]
-        let limit = super::runtime::preferred_route(state).max_pairs();
-        #[cfg(not(feature = "local-inference"))]
         let limit = airk_core::workbench_scoring::GteRoute::Cpu.max_pairs();
         let Some((count, passages)) = self.passages(result, limit) else {
             return Err(SelectionRead::Refused(SCOPE_UNAVAILABLE));
@@ -281,7 +278,6 @@ impl Search {
             let job = super::runtime::Job {
                 owner: std::sync::Arc::downgrade(_state),
                 started: std::time::Instant::now(),
-                route: super::runtime::preferred_route(_state),
                 purpose: ScoringUse::Search,
                 expected_revision: self.revision.clone(),
                 ticket: self.ticket.clone(),
@@ -289,14 +285,13 @@ impl Search {
                 inputs: passages,
             };
             let score = _state.scoring_runtime.score(job, _context).await?;
-            if score.logits.len() != expected.min(score.route.max_pairs()) {
+            if score.logits.len() != expected {
                 return Err(ReadRefusal::Runtime);
             }
             Ok(SearchScoring::Scored {
                 scope: self.scope.observation(),
                 availability: airk_core::workbench_scoring::Availability::Verified,
-                profile_sha256: score
-                    .route
+                profile_sha256: airk_core::workbench_scoring::GteRoute::Cpu
                     .digest(airk_core::workbench_scoring::raw_digest(super::CATALOG)),
                 ordinary_count: _count,
                 scored: order(score.logits),

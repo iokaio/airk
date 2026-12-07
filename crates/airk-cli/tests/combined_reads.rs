@@ -8093,10 +8093,9 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
     // This is the core witness for both scoring defaults on and the (8, 8) child policy.
-    // The workbench.scoring.gpu row (a47e4b5fd, default true) changed this from
-    // 3b0e843fe869ee12; Python hashlib over the compact declared defaults
-    // reproduces both values.
-    assert_eq!(document.digest, "b97e52421895190f");
+    // Decision 86 removed the workbench.scoring.gpu row, which restores the
+    // digest recorded before a47e4b5fd added it.
+    assert_eq!(document.digest, "3b0e843fe869ee12");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);

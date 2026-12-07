@@ -564,11 +564,11 @@ fn workbench_console_non_terminal_input_refuses_with_one_shot_guidance() {
 #[test]
 fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
     let value = serde_json::json!({
-        "schema": "airk.workbench.scoring-status/2", "configuration_revision": "absent",
+        "schema": "airk.workbench.scoring-status/3", "configuration_revision": "absent",
         "search_enabled": false, "screen_context_enabled": true, "target": null,
         "model": "Alibaba-NLP/gte-reranker-modernbert-base", "model_revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
         "catalog_sha256": "b".repeat(64), "verification": "verified", "ordinary_retrieval": true,
-        "active_route": {"backend":"cuda", "vendor":"nvidia", "availability":"unverified"}
+        "active_route": {"backend":"cpu", "vendor":"other", "availability":"verified"}
     });
     let mut status = serde_json::from_value(value).unwrap();
     let text = super::scoring_status_text(&status);
@@ -576,7 +576,7 @@ fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
         "Built-in model: Alibaba-NLP/gte-reranker-modernbert-base",
         "Revision: f7481e6055501a30fb19d090657df9ec1f79ab2c",
         "Verification: Verified: matches this build's fingerprints",
-        "Active route: NVIDIA CUDA · shape helpers on CPU",
+        "Active route: CPU",
         "Search reranking off (default on)",
         "Screen context selection on (default on)",
     ] {
@@ -602,65 +602,8 @@ fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
     assert!(!text.contains("CPU fallback"));
     status.active_route = None;
     status.verification = airk_core::workbench_scoring::Verification::IntegrityFailed;
-    status.fallback_reason = Some(airk_core::workbench_scoring::FallbackReason::OsUnsupported);
     let text = super::scoring_status_text(&status);
-    assert!(text.lines().any(|line| line
-        == "CPU fallback: os_unsupported (the operating system is too old for the GPU route)"));
     assert!(text.contains("Active route: No active route"));
     assert!(text.contains("files differ from this build"));
     assert!(!text.contains("Verified:"));
-    assert!(!text.contains("GPU fallback"));
-    // Every contract code, with independent expected lines (coordinator
-    // ruling on the Core ML rebase, 7 December 2026).
-    for (code, line) in [
-        (
-            "no_gpu_route",
-            "CPU fallback: no_gpu_route (this build has no GPU route)",
-        ),
-        (
-            "disabled_by_setting",
-            "CPU fallback: disabled_by_setting (GPU scoring is off in settings)",
-        ),
-        (
-            "os_unsupported",
-            "CPU fallback: os_unsupported (the operating system is too old for the GPU route)",
-        ),
-        (
-            "prerequisite_missing",
-            "CPU fallback: prerequisite_missing (a GPU prerequisite is not installed)",
-        ),
-        (
-            "prerequisite_mismatch",
-            "CPU fallback: prerequisite_mismatch (a GPU prerequisite is not the required version)",
-        ),
-        (
-            "provider_load_failed",
-            "CPU fallback: provider_load_failed (the GPU provider could not be loaded)",
-        ),
-        (
-            "model_verification_failed",
-            "CPU fallback: model_verification_failed (the GPU model files failed verification)",
-        ),
-        (
-            "device_unavailable",
-            "CPU fallback: device_unavailable (no supported GPU was found)",
-        ),
-        (
-            "insufficient_memory",
-            "CPU fallback: insufficient_memory (not enough memory for the GPU route)",
-        ),
-        (
-            "session_failed",
-            "CPU fallback: session_failed (the GPU session failed)",
-        ),
-        (
-            "gpu_warming",
-            "CPU fallback: gpu_warming (the GPU route is still loading)",
-        ),
-    ] {
-        status.fallback_reason = Some(serde_json::from_value(Value::String(code.into())).unwrap());
-        let text = super::scoring_status_text(&status);
-        assert!(text.lines().any(|actual| actual == line), "{code}");
-        assert!(!text.contains("GPU fallback"), "{code}");
-    }
 }

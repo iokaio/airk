@@ -18,7 +18,7 @@ const { observeBrowserScoring, adoptBrowserSpace, dropSession } =
 
 test('browser scoring status sends only an empty read and preserves missing files and an inactive route', async t => {
   const scoring = {
-    schema: 'airk.workbench.scoring-status/2', configuration_revision: 'absent',
+    schema: 'airk.workbench.scoring-status/3', configuration_revision: 'absent',
     search_enabled: false, screen_context_enabled: true, ordinary_retrieval: true,
     model: 'Alibaba-NLP/gte-reranker-modernbert-base', model_revision: 'f7481e6055501a30fb19d090657df9ec1f79ab2c',
       catalog_sha256: 'c'.repeat(64), verification: 'missing', target: 'x86_64-pc-windows-msvc', active_route: null,

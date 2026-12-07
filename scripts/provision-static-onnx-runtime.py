@@ -26,11 +26,6 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "scripts/static-onnx-runtime-lock.json"
 LOCK = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-# The Core ML variant keeps its additions in a separate lock so the CPU lock
-# digest, and every CPU receipt bound to it, stays unchanged.
-COREML_LOCK_PATH = ROOT / "scripts/static-onnx-coreml-lock.json"
-COREML_TARGET = "aarch64-apple-darwin"
-PROVIDERS = ("cpu", "coreml")
 VERSION = "1.30.0"
 COMMIT = "f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7"
 TARGETS = {
@@ -248,81 +243,30 @@ def fetch(path, row, download=False, source=False, notice=False):
     temporary.rename(path)
 
 
-def coreml_lock():
-    """Additional pinned inputs for the Apple-silicon Core ML provider build."""
-    lock = read_json(COREML_LOCK_PATH)
-    rows = lock.get("dependencies") if isinstance(lock, dict) else None
-    if (lock.get("schema") != 1 or lock.get("provider") != "coreml" or lock.get("target") != COREML_TARGET
-            or lock.get("ort_version") != VERSION or lock.get("upstream_commit") != COMMIT
-            or not isinstance(rows, list) or [row.get("name") for row in rows] != ["coremltools", "psimd"]):
-        raise ValueError("Static ORT Core ML lock identity or roster differs")
-    for row in rows:
-        archive_url(row["url"])
-        if (not re.fullmatch(r"[0-9a-f]{64}", row["sha256"]) or not re.fullmatch(r"[0-9a-f]{40}", row["upstream_sha1"])
-                or not 0 < row["bytes"] <= 100 * 1024 * 1024):
-            raise ValueError("Invalid static ORT Core ML dependency bound/hash")
-    return lock
-
-
-def selected_dependencies(target, lock=LOCK, provider="cpu"):
+def selected_dependencies(target, lock=LOCK):
     if target not in TARGETS:
         raise ValueError("Unsupported static ORT target")
-    rows = lock["dependencies"] + (lock["mac_host_dependencies"] if TARGETS[target][0] == "Darwin" else [])
-    if provider == "coreml":
-        if target != COREML_TARGET:
-            raise ValueError("The Core ML provider build is Apple silicon only")
-        rows = rows + coreml_lock()["dependencies"]
-    elif provider != "cpu":
-        raise ValueError("Unsupported static ORT provider")
-    return rows
+    return lock["dependencies"] + (lock["mac_host_dependencies"] if TARGETS[target][0] == "Darwin" else [])
 
 
-def owner_value(target, provider="cpu"):
-    value = {"schema": 1, "owner": "AIRK-static-ORT", "target": target,
-             "upstream_commit": COMMIT, "lock_sha256": digest(LOCK_PATH)}
-    if provider == "coreml":
-        # Only the Core ML owner adds fields; CPU owners stay byte-identical.
-        coreml_lock()
-        if target != COREML_TARGET:
-            raise ValueError("The Core ML provider build is Apple silicon only")
-        value.update(provider="coreml", provider_lock_sha256=digest(COREML_LOCK_PATH))
-    elif provider != "cpu":
-        raise ValueError("Unsupported static ORT provider")
-    return value
+def owner_value(target):
+    return {"schema": 1, "owner": "AIRK-static-ORT", "target": target,
+            "upstream_commit": COMMIT, "lock_sha256": digest(LOCK_PATH)}
 
 
-def provider_of(destination):
-    """The provider recorded by the destination's verified ownership receipt.
-
-    Callers reach this only after owned_destination has admitted the
-    destination. A destination without a receipt carries no provider additions.
-    """
-    path = plain(destination) / "owner.json"
-    if not path.exists():
-        return "cpu"
-    owner = read_json(path)
-    provider = owner.get("provider", "cpu") if isinstance(owner, dict) else None
-    if provider not in PROVIDERS or owner != owner_value(owner.get("target"), provider):
-        raise ValueError("Static ORT destination has different owner/target/lock/provider")
-    return provider
-
-
-def owned_destination(destination, target, create=False, provider=None):
+def owned_destination(destination, target, create=False):
     if target not in TARGETS:
         raise ValueError("Unsupported static ORT target")
     destination = plain(destination)
     owner = destination / "owner.json"
     if owner.exists():
-        recorded = read_json(owner)
-        selected = recorded.get("provider", "cpu") if isinstance(recorded, dict) else None
-        if (selected not in PROVIDERS or (provider is not None and selected != provider)
-                or recorded != owner_value(target, selected)):
-            raise ValueError("Static ORT destination has different owner/target/lock/provider")
+        if read_json(owner) != owner_value(target):
+            raise ValueError("Static ORT destination has different owner/target/lock")
     elif create:
         if destination.exists() and any(destination.iterdir()):
             raise ValueError("Refusing to adopt a nonempty static ORT destination")
         destination.mkdir(parents=True, exist_ok=True)
-        write_json(owner, owner_value(target, provider or "cpu"))
+        write_json(owner, owner_value(target))
     else:
         raise ValueError("Static ORT destination has no ownership receipt")
     return destination
@@ -408,12 +352,11 @@ def verify_source(destination, target):
         if line and not line.startswith("#"):
             name, url, sha1 = line.split(";")
             actual[name] = (url, sha1)
-    selected = selected_dependencies(target, provider=provider_of(destination))
-    for row in selected:
+    for row in selected_dependencies(target):
         if actual.get(row["name"]) != (row["url"], row["upstream_sha1"]):
             raise ValueError("Pinned dependency disagrees with ORT deps.txt")
         verify_file(child(source / "mirror", mirror_relative(row)), row)
-    expected = {mirror_relative(row) for row in selected}
+    expected = {mirror_relative(row) for row in selected_dependencies(target)}
     actual_paths = {row["path"] for row in source_inventory(source / "mirror")}
     if actual_paths != expected:
         raise ValueError("Unexpected dependency mirror input")
@@ -425,14 +368,14 @@ def mirror_relative(row):
     return url.netloc + url.path
 
 
-def prepare(destination, target, download=False, provider="cpu"):
+def prepare(destination, target, download=False):
     validate_lock()
-    destination = owned_destination(destination, target, create=True, provider=provider)
+    destination = owned_destination(destination, target, create=True)
     archive = child(destination, "downloads/source.tar.gz")
     fetch(archive, LOCK["source"], download, source=True)
     if not (destination / "source-files.json").exists():
         extract_source(archive, destination, LOCK["source"])
-    for row in selected_dependencies(target, provider=provider):
+    for row in selected_dependencies(target):
         local = child(destination, "downloads/" + row["name"] + ".zip")
         fetch(local, row, download)
         mirror = child(destination / "source/mirror", mirror_relative(row))
@@ -1021,16 +964,7 @@ def configure_argv(destination, target, tools):
                "-DPatch_EXECUTABLE=" + tools["patch"]["path"],
                "-DPYTHON_EXECUTABLE=" + tools["python"]["path"],
                "-DPython3_EXECUTABLE=" + tools["python"]["path"]]
-    provider = provider_of(destination)
-    command.extend("-Donnxruntime_" + name + "=OFF" for name in OFF_OPTIONS
-                   if not (provider == "coreml" and name == "USE_COREML"))
-    if provider == "coreml":
-        # The pinned Core ML model.mm uses macOS 14.4 and 15.0 APIs without
-        # availability guards. AIRK keeps its 13.3 floor: the compiler weak-links
-        # those symbols, and the service admits Core ML only on macOS 15 or later.
-        # ORT compiles model.mm through the C++ rule, so the C++ flags carry it.
-        command.extend(["-Donnxruntime_USE_COREML=ON",
-                        "-DCMAKE_CXX_FLAGS=-Wno-error=unguarded-availability-new"])
+    command.extend("-Donnxruntime_" + name + "=OFF" for name in OFF_OPTIONS)
     operating_system, architecture = TARGETS[target]
     if operating_system == "Windows":
         command.extend(WINDOWS_CMAKE_DEBUG_FLAGS)
@@ -1108,8 +1042,7 @@ def notice_items(destination, target, source_root=None, dependency_root=None):
     for source_name in ("LICENSE", "ThirdPartyNotices.txt"):
         content = child(source_root or destination / "source", source_name).read_bytes()
         retain("notices/onnxruntime/" + source_name, content)
-    provider = "cpu" if dependency_root else provider_of(destination)
-    for dependency in selected_dependencies(target, provider=provider):
+    for dependency in selected_dependencies(target):
         archive = child(dependency_root, mirror_relative(dependency)) if dependency_root else child(destination, "downloads/" + dependency["name"] + ".zip")
         verify_file(archive, dependency)
         count = 0
@@ -1157,7 +1090,7 @@ def notice_items(destination, target, source_root=None, dependency_root=None):
         retain(license_row["path"], content, archive=license_row["dependency"], source_url=license_row["url"],
                source_commit=license_row["source_commit"], license_id=license_row["license_id"])
         covered.add(license_row["dependency"])
-    missing = (CPU_NAMES | ({row["name"] for row in coreml_lock()["dependencies"]} if provider == "coreml" else set())) - covered
+    missing = CPU_NAMES - covered
     if missing:
         raise ValueError("Pinned dependencies lack retained full license text: " + ", ".join(sorted(missing)))
     if sum(len(content) for _row, content in items) > 16 * 1024 * 1024:
@@ -1270,7 +1203,6 @@ def build(args, destination, target):
                "target": target, "lock_sha256": digest(LOCK_PATH), "toolchain": tools,
                "configure_argv": command, "build_argv": build_command,
                "source_inventory_sha256": digest(destination / "source-files.json"), "commands": [],
-               **({"provider": "coreml"} if provider_of(destination) == "coreml" else {}),
                "qualification": {"final_static_link": False, "actual_model": False, "cross_platform": False}}
     running = child(destination, "build-attempt.json")
     write_json(running, receipt)
@@ -1336,11 +1268,10 @@ def verify_original_build(destination, target):
         return verify_legacy_build(destination, target, receipt)
     if (receipt.get("schema") != 1 or receipt.get("result") != "libraries_built_not_yet_model_or_static_link_qualified"
             or receipt.get("ort_version") != VERSION or receipt.get("upstream_commit") != COMMIT
-            or receipt.get("target") != target or receipt.get("lock_sha256") != digest(LOCK_PATH)
-            or receipt.get("provider", "cpu") != provider_of(destination)):
+            or receipt.get("target") != target or receipt.get("lock_sha256") != digest(LOCK_PATH)):
         raise ValueError("Static ORT build receipt identity/result differs")
     fetch(destination / "downloads/source.tar.gz", LOCK["source"], source=True)
-    for row in selected_dependencies(target, provider=provider_of(destination)):
+    for row in selected_dependencies(target):
         verify_file(child(destination, "downloads/" + row["name"] + ".zip"), row)
     verify_source(destination, target)
     if receipt["source_inventory_sha256"] != digest(destination / "source-files.json"):
@@ -1569,8 +1500,6 @@ def main(argv=None):
     parser.add_argument("--recover-link-supplement", action="store_true", help="Adopt only the exact reviewed Neo supplemental archive after its owned runner failed; never build")
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--parallel", type=int, choices=[2, 8], default=2)
-    parser.add_argument("--provider", choices=PROVIDERS, default="cpu",
-                        help="coreml adds ORT's Core ML execution provider (aarch64-apple-darwin only)")
     parser.add_argument("--environment-file", type=Path)
     parser.add_argument("--github-env", action="store_true")
     parser.add_argument("--adopt-legacy-receipt", action="store_true", help="Import only the exact reviewed Windows C1 campaign; never rebuild it")
@@ -1608,7 +1537,7 @@ def main(argv=None):
     elif args.verify:
         result = verify_build(destination, target)
     else:
-        destination = prepare(destination, target, args.download, args.provider)
+        destination = prepare(destination, target, args.download)
         if args.download_tools:
             if args.cmake or args.ninja:
                 parser.error("--download-tools selects its own pinned CMake/Ninja; omit external tool overrides")

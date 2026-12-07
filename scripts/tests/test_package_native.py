@@ -358,7 +358,6 @@ def workbench_model_fixture():
     """Keep the real model verification path with a small, independent pin set."""
     payload = {
         "model_int8.onnx": b"fixture model graph",
-        "model_fp16.onnx": b"fixture GPU model graph",
         "tokenizer.json": b"fixture tokenizer",
         "config.json": b"fixture model configuration",
         "LICENSE-Apache-2.0.txt": b"fixture model license",

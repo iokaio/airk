@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise a packaged scorer on macOS using a disposable managed runtime.
-
-With --expect-route metal, the journey also proves the Core ML route and its
-settings-driven CPU fallback with the typed reason.
-"""
+"""Exercise a packaged CPU scorer on macOS using a disposable managed runtime."""
 
 import argparse
 import hashlib
@@ -41,7 +37,7 @@ def private_parent(path, uid):
     return resolved
 
 
-def run(clients, runtime, out, expect_route="cpu"):
+def run(clients, runtime, out):
     with clients.owned_client_fixture() as temporary:
         root = Path(temporary)
         source = root / "source"
@@ -80,38 +76,12 @@ def run(clients, runtime, out, expect_route="cpu"):
                         or sorted(row["ordinary_rank"] for row in ranked) != [1, 2, 3]
                         or not all(math.isfinite(row["score"]) for row in ranked)):
                     raise ValueError("Native search did not return three verified scored positions")
-                def scoring_status(name):
-                    status = json.loads(fixture.run(*fixture.open_service(), "--output", "json",
-                                                    "scoring", "status").stdout)
-                    retain(out, name, status)
-                    return status
-
-                status = scoring_status("scoring-status.json")
-                route = (status["active_route"] or {}).get("backend")
+                status = json.loads(fixture.run(*fixture.open_service(), "--output", "json",
+                                                "scoring", "status").stdout)
+                retain(out, "scoring-status.json", status)
                 if (status["verification"] != "verified" or status["search_enabled"] is not True
-                        or route != expect_route):
-                    raise ValueError(f"The active service reported {route}, not verified {expect_route} scoring")
-                if expect_route == "metal":
-                    if status.get("fallback_reason") is not None or status["active_route"]["vendor"] != "apple":
-                        raise ValueError("The Core ML route reported a fallback reason or another vendor")
-                    # Turn the GPU route off through the owner settings channel.
-                    change = {"expected_revision": status["configuration_revision"], "section": "",
-                              "changes": [{"key": "workbench.scoring.gpu", "value": False}],
-                              "restore_all": False, "remove_section": False}
-                    applied = fixture.run(*fixture.open_service(), "--output", "json", "settings", "apply",
-                                          input=json.dumps(change))
-                    retain(out, "gpu-off-apply.json", json.loads(applied.stdout))
-                    raw = fixture.run(*fixture.open_service(), "--output", "json", "search",
-                                      *fixture.open_selector(name), "--mode", "lexical", "--limit", "3",
-                                      "polar temperature", check=False)
-                    retain(out, "gpu-off-search.json", {"exit": raw.returncode, "stdout": raw.stdout,
-                                                        "stderr": raw.stderr})
-                    scored = json.loads(raw.stdout)["_meta"]["airk.workbench.search-scoring/1"]
-                    off = scoring_status("gpu-off-status.json")
-                    if (raw.returncode or scored["state"] != "scored"
-                            or (off["active_route"] or {}).get("backend") != "cpu"
-                            or off.get("fallback_reason") != "disabled_by_setting"):
-                        raise ValueError("GPU off did not score on CPU with disabled_by_setting")
+                        or (status["active_route"] or {}).get("backend") != "cpu"):
+                    raise ValueError("The active service did not report verified CPU scoring")
         finally:
             if fixture.managed_stop is not None:
                 retain(out, "stop.json", fixture.managed_stop)
@@ -133,7 +103,6 @@ def main():
     parser.add_argument("--source-root", type=Path, required=True)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--expect-route", choices=("cpu", "metal"), default="cpu")
     args = parser.parse_args()
     if sys.platform != "darwin" or os.geteuid() < 500 or Path("/dev/console").stat().st_uid != os.geteuid():
         raise ValueError("Run as the logged-in Mac user")
@@ -156,7 +125,7 @@ def main():
     runtime = args.runtime_dir.resolve(strict=True)
     started = time.monotonic()
     try:
-        run(clients, runtime, out, args.expect_route)
+        run(clients, runtime, out)
     finally:
         if os.path.lexists(pointer):
             raise RuntimeError("An unexpected per-user AIRK install pointer appeared")

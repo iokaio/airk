@@ -74,7 +74,6 @@ class PortablePackage(unittest.TestCase):
             for executable in (windows, macos, linux):
                 executable.write_bytes(b"inert fixture")
             with (mock.patch.object(scorer, "CATALOG", catalog),
-                  mock.patch.object(scorer, "MACOS_CATALOG", catalog),
                   mock.patch.object(scorer, "verify_payload") as payload,
                   mock.patch.object(scorer.subprocess, "run") as command):
                 command.return_value.stdout = json.dumps(report).encode("utf-8")
@@ -145,7 +144,6 @@ class PortablePackage(unittest.TestCase):
     def test_current_linux_bundle_binds_model_legal_files_extension_and_modes(self):
         model_files = {
             "model_int8.onnx": b"fixture CPU",
-            "model_fp16.onnx": b"fixture GPU",
             "tokenizer.json": b"fixture tokenizer",
             "config.json": b"fixture configuration",
             "LICENSE-Apache-2.0.txt": b"fixture license",
@@ -205,24 +203,16 @@ class PortablePackage(unittest.TestCase):
     def test_model_catalog_is_required_for_every_native_layout(self):
         model = package.native.runtime_builder().load_script("package-workbench-model")
         pins = model.read_catalog()
-        expected = {"model_int8.onnx", "model_fp16.onnx", "tokenizer.json", "config.json",
+        expected = {"model_int8.onnx", "tokenizer.json", "config.json",
                     "LICENSE-Apache-2.0.txt", "NOTICE.md"}
         self.assertEqual(set(pins), expected)
         self.assertEqual(pins["model_int8.onnx"], (150871837,
                          "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d"))
-        self.assertEqual(pins["model_fp16.onnx"], (299592530,
-                         "18acede2913b05211687cfd627d8b3d85bbb91ad36b44252263322760eb68d7b"))
-        self.assertEqual(sum(size for size, _ in pins.values()), 454061307)
-        # macOS pins the Core ML placement rewrite in the same FP16 slot.
-        mac = model.read_catalog(os_name="macos")
-        self.assertEqual(mac["model_fp16.onnx"], (299850484,
-                         "3a6ba3ca8f917579e483f9db2699622bfbbd49003b83ea1f974abafb39c20f3f"))
-        self.assertEqual({name: pin for name, pin in mac.items() if name != "model_fp16.onnx"},
-                         {name: pin for name, pin in pins.items() if name != "model_fp16.onnx"})
+        self.assertEqual(sum(size for size, _ in pins.values()), 154468777)
         for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
             with self.subTest(os_name=os_name):
                 directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"
-                rows = {directory + name: pin for name, pin in (mac if os_name == "macos" else pins).items()}
+                rows = {directory + name: pin for name, pin in pins.items()}
                 hashes = {name: pin[1] for name, pin in rows.items()}
                 size = lambda name: rows[name][0]
                 self.assertEqual(model.verify_inventory(os_name, hashes, size), set(rows))
@@ -240,7 +230,7 @@ class PortablePackage(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows directory junction")
     def test_stage_refuses_junctioned_model_directory_and_ancestor(self):
         model = package.native.runtime_builder().load_script("package-workbench-model")
-        payload = {"model_int8.onnx": b"graph", "model_fp16.onnx": b"graphics",
+        payload = {"model_int8.onnx": b"graph",
                    "tokenizer.json": b"{}", "config.json": b"{}",
                    "LICENSE-Apache-2.0.txt": b"license", "NOTICE.md": b"notice"}
         pins = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in payload.items()}
