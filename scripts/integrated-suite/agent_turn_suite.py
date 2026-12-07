@@ -17,7 +17,8 @@ FULL_ACCESS_ONLY = {"grok", "agy"}
 CASES = tuple(f"6A.{n}" for n in range(1, 8))
 CASE_SELECTORS = (*CASES, "6A.3-edit")
 QUESTION = ("Using the attached indexed payout_export.py, where is the payout export and what does it reject? "
-            "Answer in one sentence, citing the file. Use AIRK find_code and read_document if available.")
+            "Answer in one sentence, citing the file. Use AIRK find_code for the module and AIRK "
+            "read_document for payout-spec.md if available.")
 PAYOUT_PATH = "payout_export.py"
 EDIT_LINE = "# AIRK 6A juniper payout test"
 EDIT_PROMPT = (f"Append exactly '{EDIT_LINE}' as a new line at the end of {PAYOUT_PATH}. "
@@ -429,8 +430,15 @@ class Suite:
         operation = {"operation": "delete_project", "id": project,
                      **{f"expected_{kind}_revision": detail[f"{kind}_revision"]
                         for kind in ("definition", "scope", "defaults")}}
-        self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
-                    "--yes", "--confirm", self.fixture_name)
+        try:
+            self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
+                        "--yes", "--confirm", self.fixture_name)
+        except ProductFailure:
+            # An unknown outcome can still have committed. Read before retiring the index.
+            after = self.native("fixture-set-after", "library", "show", "--set", project)
+            if after["detail"]["item"] is not None:
+                raise
+            self.state["fixture_set_delete_outcome"] = "unknown reply; set absent on re-read"
         self.retire_index(index, current)
         if any(entry["id"] == index for entry in self.indexes()):
             raise ProductFailure("Fixture index remains listed after retirement")
@@ -467,7 +475,7 @@ class Suite:
             raise ProductFailure(f"Native fixture retirement returned {outcome['status']}")
 
     def launch(self, client, directory, index, action, prompt="", *, attach=False,
-               width=120, theme="dark", mode=None):
+               width=120, theme="dark", mode=None, session=None):
         from agent_turn_console import capture
 
         mode = mode or turn_mode(client)
@@ -477,7 +485,8 @@ class Suite:
                               "--index", index, "--adapter", client["adapter_id"],
                               "--edit-mode", mode, "--output", "json"],
                   "adapter": client["adapter_id"], "executable": client["executable"], "root": str(root), "action": action,
-                  "prompt": prompt, "attach": attach, "width": width, "theme": theme, "mode": mode}
+                  "prompt": prompt, "attach": attach, "width": width, "theme": theme, "mode": mode,
+                  "session": session}
         config["command"].extend(["--project", self.fixture_project])
         previous_model = os.environ.get("ANTHROPIC_MODEL")
         if client["adapter_id"] == "claude":
@@ -537,7 +546,8 @@ class Suite:
 
     def inspect_turn(self, client, index, result, trail, folder):
         folder.mkdir()
-        reload = self.launch(client, folder / "reload", index, "reopen")
+        address = (result.get("turn") or {}).get("recording_address") or {}
+        reload = self.launch(client, folder / "reload", index, "reopen", session=address.get("session_id"))
         if reload.get("harness_error"):
             return "HARNESS_FAIL", [reload["harness_error"]]
         again = self.trail(result, index)
@@ -556,7 +566,8 @@ class Suite:
         address = (result.get("turn") or {}).get("recording_address", {})
         for width, theme in ((120, "dark"), (120, "light"), (80, "dark"), (80, "light")):
             name = f"{width}-{theme}"
-            render = self.launch(client, folder / name, index, "render", width=width, theme=theme)
+            render = self.launch(client, folder / name, index, "render", width=width, theme=theme,
+                                 session=address.get("session_id"))
             status, detail = check_trail_view(render, address.get("session_id"))
             response = render.get("trail_view") or {}
             variants.append({"variant": name, "status": status, "detail": detail,

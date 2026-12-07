@@ -411,7 +411,10 @@ def reopen(console, config, result):
     def painted_trail(rows, frame):
         return "Trail" in frame.partition("\n")[0] and trail_view(rows) is not None
 
-    activity, frame = expect_view(console, "/trail", "reloaded-trail", painted_trail)
+    # A new console has no turn of its own; reopen the saved recording ID.
+    session = config.get("session")
+    command = f"/trail {session}" if session else "/trail"
+    activity, frame = expect_view(console, command, "reloaded-trail", painted_trail)
     result["reloaded"] = activity
     result["trail_view"] = trail_view(activity)
     if turn_notice(activity):

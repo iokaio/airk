@@ -962,8 +962,13 @@ function Review-IndexSet {
         param($s)
         Assert-Exit $s
         $document = Read-Json $s.stdout
-        Require ($document.status -eq 'catalog_change' -and $document.steps.Count -eq 3 -and
-            @($document.steps | Where-Object status -eq 'catalog_applied').Count -eq 3) 'Expected a set and two applied memberships.'
+        # Each operation reports its reviewed preview and then its applied receipt.
+        $operations = @($document.steps | Where-Object status -eq 'catalog_preview' | ForEach-Object { $_.preview.operation })
+        $members = @($operations | Where-Object operation -eq 'set_membership' | ForEach-Object { $_.membership.index_id })
+        Require ($document.status -eq 'catalog_change' -and $document.steps.Count -eq 6 -and
+            @($document.steps | Where-Object status -eq 'catalog_applied').Count -eq 3 -and
+            @($operations | Where-Object operation -eq 'create_project').Count -eq 1 -and
+            $members.Count -eq 2 -and $members -contains $ids[0] -and $members -contains $ids[1]) 'Expected a set and two applied memberships.'
     })
     Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set',$smokeSetName,'--mode','lexical') {
         param($d)
