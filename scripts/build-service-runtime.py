@@ -93,6 +93,9 @@ def cargo_binary(name, profile, features, package="airk-cli", environment=None):
 PAIR_FEATURES = "airk-cli/local-inference"
 # gpu-cuda carries the protected CUDA loader; gte-cuda builds the Workbench scorer's GPU route.
 CUDA_PAIR_FEATURES = "airk-cli/gpu-cuda,airk-cli/gte-cuda"
+# Apple silicon: the verified static ORT owner records the Core ML provider,
+# and only that verified variant compiles the service's Core ML route.
+COREML_SERVICE_FEATURES = "local-inference,gpu-coreml"
 CUDA_TARGET = "x86_64-pc-windows-msvc"
 CUDA_STATIC_KEYS = {"LIBONNXRUNTIME_NO_PKG_CONFIG", "ORT_SKIP_DOWNLOAD", "ORT_PREFER_DYNAMIC_LINK",
                     "ORT_LIB_LOCATION", "ORT_LIB_PROFILE"}
@@ -664,12 +667,13 @@ def source_identity():
         "scripts/provision-static-onnx-tools.py", "scripts/static-onnx-tools-lock.json",
         "scripts/provision-static-cmake-source.py", "scripts/static-cmake-source-lock.json",
         "scripts/adopt-neo-static-onnx-runtime.py",
-        "scripts/static-onnx-link-closure.py", "scripts/static-onnx-aggregate.py",
+        "scripts/static-onnx-link-closure.py", "scripts/static-onnx-aggregate.py", "scripts/static-onnx-coreml-lock.json",
         # airk-process::signature embeds this policy into both native images.
         "scripts/signing-identity.json", "fixtures/models/model-policy.json",
         "scripts/macho-identity.py",
         "scripts/license-notices.py", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "third_party",
         "scripts/package-workbench-model.py", "scripts/workbench-scoring/gte-catalog.json",
+        "scripts/workbench-scoring/gte-catalog-macos.json", "scripts/workbench-scoring/gte-mac/coreml_graph.py",
         "scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json",
         "scripts/workbench-scoring/LICENSE-Apache-2.0.txt", "scripts/workbench-scoring/NOTICE.md",
         *CUDA_SOURCE_INPUTS, *FRONTEND_INPUTS], cwd=ROOT)
@@ -1144,7 +1148,10 @@ def main():
             shutil.copy2(main_binary, staging / main_binary.name)
             shutil.copy2(cli_binary, staging / cli_binary.name)
         else:
-            main_binary = cargo_binary("airksvc", args.profile, "local-inference")
+            provider = load_script("provision-static-onnx-runtime").provider_of(
+                Path(os.environ["ORT_LIB_LOCATION"]).parent)
+            features = COREML_SERVICE_FEATURES if provider == "coreml" else "local-inference"
+            main_binary = cargo_binary("airksvc", args.profile, features)
             shutil.copy2(main_binary, staging / main_binary.name)
             if split:
                 cli_binary = cargo_binary("airk", args.profile, None, package="airkctl")

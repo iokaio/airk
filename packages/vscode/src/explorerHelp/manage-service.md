@@ -16,4 +16,4 @@ Start at sign-in and restart/stop are separate task sections.
 
 ## Local scoring
 
-Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in graphs work offline. INT8 runs on CPU on all platforms. NVIDIA CUDA on Windows and Linux uses FP16. macOS uses CPU. AIRK ships no vendor libraries and uses CPU when compatible CUDA or cuDNN libraries are absent. Search reranking and Screen context selection both default on. Turn either setting off independently here.
+Open Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in graphs work offline. INT8 runs on CPU on all platforms. NVIDIA CUDA on Windows and Linux, and Core ML on Apple silicon Macs with macOS 15 or later, use FP16. AIRK ships no vendor libraries and uses CPU when the GPU route is unavailable, with the reason in status. Search reranking and Screen context selection both default on. Turn either setting off independently here.

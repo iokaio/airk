@@ -7,13 +7,16 @@ use airk_core::{
     workbench_scoring::{
         Availability, CONTEXT_KEY, ContextCandidate, ContextScoring, FallbackReason, GPU_KEY,
         GTE_MODEL, GTE_REVISION, GteRoute, ReadRefusal, Request, RouteStatus, SEARCH_KEY,
-        STATUS_SCHEMA, ScoringUse, Status, Target, Vendor, Verification, raw_digest,
+        STATUS_SCHEMA, ScoringUse, Status, Target, Verification, raw_digest,
     },
 };
 use std::sync::Arc;
 
 pub(super) mod presentation;
 use crate::scoring_qualification::CATALOG;
+mod coreml;
+#[cfg(feature = "local-inference")]
+mod coreml_cache;
 #[cfg(all(
     feature = "gte-cuda",
     target_arch = "x86_64",
@@ -64,14 +67,11 @@ fn fallback_reason(
     gpu_refusal: Option<ReadRefusal>,
     gpu_warming: bool,
 ) -> Option<FallbackReason> {
-    if active == Some(GteRoute::Cuda) {
+    if active.is_some_and(GteRoute::is_gpu) {
         return None;
     }
-    if !gpu_route_built() {
-        return Some(FallbackReason::NoGpuRoute);
-    }
-    if !gpu_setting(settings) {
-        return Some(FallbackReason::DisabledBySetting);
+    if let Err(reason) = gpu_admission(settings) {
+        return Some(reason);
     }
     if gpu_warming && gpu_refusal.is_none() {
         return Some(FallbackReason::GpuWarming);
@@ -79,12 +79,69 @@ fn fallback_reason(
     gpu_refusal.map(refusal_reason)
 }
 
-const fn gpu_route_built() -> bool {
-    cfg!(all(
+/// The GPU route compiled into this build for this host, if any: CUDA on
+/// Windows and Linux x86-64 (decision 76), Core ML on Apple silicon
+/// (decision 83).
+pub(super) const fn built_gpu_route() -> Option<GteRoute> {
+    if cfg!(all(
         feature = "gte-cuda",
         target_arch = "x86_64",
         any(windows, all(target_os = "linux", target_env = "gnu"))
-    ))
+    )) {
+        Some(GteRoute::Cuda)
+    } else if cfg!(all(
+        feature = "gpu-coreml",
+        target_os = "macos",
+        target_arch = "aarch64"
+    )) {
+        Some(GteRoute::CoreMl)
+    } else {
+        None
+    }
+}
+
+/// Decide the GPU route before any GPU session is opened, from the build's
+/// route, the owner's `workbench.scoring.gpu` setting and the operating
+/// system version. Pure, so tests inject each input.
+pub(super) fn admit_gpu(
+    built: Option<GteRoute>,
+    gpu_setting: bool,
+    os_version: Option<(u32, u32)>,
+) -> Result<GteRoute, FallbackReason> {
+    let route = built.ok_or(FallbackReason::NoGpuRoute)?;
+    if !gpu_setting {
+        return Err(FallbackReason::DisabledBySetting);
+    }
+    match route {
+        GteRoute::Cuda => Ok(route),
+        GteRoute::CoreMl => match os_version {
+            Some(version) if version >= coreml::COREML_MIN_MACOS => Ok(route),
+            _ => Err(FallbackReason::OsUnsupported),
+        },
+        GteRoute::Cpu => Err(FallbackReason::NoGpuRoute),
+    }
+}
+
+/// The admitted GPU route for these settings on this host, or the typed
+/// reason CPU carries scoring. A failed Core ML cache cleanup after its
+/// sessions closed retires the route until the next scoring settings change.
+fn gpu_admission(settings: &SettingsDocument) -> Result<GteRoute, FallbackReason> {
+    gpu_admission_with(gpu_setting(settings))
+}
+
+fn gpu_admission_with(gpu_setting: bool) -> Result<GteRoute, FallbackReason> {
+    let route = admit_gpu(built_gpu_route(), gpu_setting, coreml::os_version())?;
+    #[cfg(feature = "local-inference")]
+    if route == GteRoute::CoreMl && coreml_cache::cleanup_failed() {
+        return Err(FallbackReason::SessionFailed);
+    }
+    Ok(route)
+}
+
+/// The admitted GPU route under the owner's current settings.
+#[cfg(feature = "local-inference")]
+pub(super) fn admitted_gpu_route() -> Option<GteRoute> {
+    gpu_admission_with(gpu_enabled()).ok()
 }
 
 const fn refusal_reason(refusal: ReadRefusal) -> FallbackReason {
@@ -162,13 +219,12 @@ fn status(_state: &super::State, settings: &SettingsDocument) -> Status {
         catalog_sha256: raw_digest(CATALOG),
         verification,
         active_route: active.map(|route: GteRoute| RouteStatus {
-            vendor: match route {
-                GteRoute::Cpu => Vendor::Other,
-                GteRoute::Cuda => Vendor::Nvidia,
-            },
+            vendor: route.vendor(),
             backend: route.backend(),
             availability: Availability::Verified,
-            detail: (route == GteRoute::Cuda).then(|| "shape helpers on CPU".into()),
+            // Core ML keeps this disclosure: its compute plan chooses devices
+            // internally (scoring contract, Core ML route).
+            detail: route.is_gpu().then(|| "shape helpers on CPU".into()),
         }),
         fallback_reason: fallback_reason(settings, active, gpu_refusal, gpu_warming),
         ordinary_retrieval: true,
@@ -298,5 +354,68 @@ mod fallback_tests {
             "prerequisite_mismatch"
         );
         assert_eq!(FallbackReason::GpuWarming.as_str(), "gpu_warming");
+    }
+
+    const COREML: Option<GteRoute> = Some(GteRoute::CoreMl);
+
+    #[test]
+    fn core_ml_is_admitted_from_macos_15_with_the_setting_on() {
+        for version in [(15, 0), (15, 6), (26, 5)] {
+            assert_eq!(admit_gpu(COREML, true, Some(version)), Ok(GteRoute::CoreMl));
+        }
+    }
+
+    #[test]
+    fn older_or_unknown_macos_falls_back_with_os_unsupported() {
+        for version in [Some((13, 3)), Some((14, 4)), Some((14, 99)), None] {
+            assert_eq!(
+                admit_gpu(COREML, true, version),
+                Err(FallbackReason::OsUnsupported),
+                "{version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cuda_admission_does_not_read_the_os_version() {
+        assert_eq!(
+            admit_gpu(Some(GteRoute::Cuda), true, None),
+            Ok(GteRoute::Cuda)
+        );
+    }
+
+    #[test]
+    fn the_setting_turns_the_gpu_route_off() {
+        for route in [COREML, Some(GteRoute::Cuda)] {
+            assert_eq!(
+                admit_gpu(route, false, Some((26, 5))),
+                Err(FallbackReason::DisabledBySetting)
+            );
+        }
+    }
+
+    #[test]
+    fn a_build_without_a_gpu_route_reports_no_gpu_route_first() {
+        for setting in [true, false] {
+            assert_eq!(
+                admit_gpu(None, setting, Some((26, 5))),
+                Err(FallbackReason::NoGpuRoute)
+            );
+        }
+    }
+
+    #[test]
+    fn core_ml_failures_map_to_their_typed_reasons() {
+        // Independent literals for the refusals the Core ML open returns.
+        for (refusal, reason) in [
+            (ReadRefusal::Integrity, "model_verification_failed"),
+            (ReadRefusal::ModelAbsent, "model_verification_failed"),
+            (ReadRefusal::InsufficientHostMemory, "insufficient_memory"),
+            (ReadRefusal::ProviderUnavailable, "provider_load_failed"),
+            (ReadRefusal::Runtime, "session_failed"),
+            (ReadRefusal::Unsupported, "no_gpu_route"),
+        ] {
+            assert_eq!(refusal_reason(refusal).as_str(), reason, "{refusal:?}");
+        }
     }
 }

@@ -207,7 +207,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 source.mkdir(); control.mkdir(); install.mkdir()
                 (control / "http-1").mkdir(mode=0o700)
                 native_transport = smoke.load_fixture("test_install_native_setup", "http_fixture.py")
-                (source / "sentinel.txt").write_bytes(b"Original source proof\n")
+                (source / "sentinel.md").write_bytes(b"Original source proof\n")
                 main = install / ("airksvc" if split else "airk")
                 main.write_bytes(b"fictional service image")
                 cli = install / "airk" if split else None
@@ -218,7 +218,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                 project = {"binding":"b" * 64,"root":str(source),"data_root":str(root / "data"),"collection":"fixture"}
                 health = {"instance":"c" * 32,"runtime_sha256":"d" * 64}
                 clients, calls, enrollments = [], [], []
-                body = {"hits":[{"citation":{"path":"sentinel.txt", "content_hash":smoke.sha256(source / "sentinel.txt")},"text":"Original source proof"}]}
+                body = {"schema":"airk.agent.document/1","path":"sentinel.md","locations":[{"text":"Original source proof"}]}
                 envelope = {"content":[{"type":"text","text":json.dumps(body)}],"isError":False}
                 class Client:
                     def __init__(self, endpoint, selected_control, *, scope):
@@ -233,11 +233,15 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         elif method == "ping":
                             self_outer.assertTrue(clients[0].closed)
                             result = {}
-                        elif method == "tools/call": result = envelope
+                        elif method == "tools/call":
+                            self_outer.assertEqual(message["params"]["name"], "read_document")
+                            self_outer.assertEqual(message["params"]["arguments"], {"path": "sentinel.md"})
+                            result = envelope
                         else: return
                         self.responses[message["id"]] = {"result":result}
                     def receive(self, identifier): return self.responses.pop(identifier)
-                    def api_read(self, *_):
+                    def api_read(self, tool, arguments, *_):
+                        self_outer.assertEqual((tool, arguments), ("read_document", {"path": "sentinel.md"}))
                         return {**envelope,"future_provenance":{"unselected":True}} if fault == "envelope" else envelope
                     def close(self): self.closed = True
                 self_outer = self
@@ -333,7 +337,7 @@ class ServiceInstallCheckTests(unittest.TestCase):
                         self.assertIn((main, smoke.INTERIM_SELECTOR), images)
                     else:
                         self.assertNotIn((main, smoke.INTERIM_SELECTOR), images, "Crossed endpoint refuses before a runtime mutation")
-                self.assertEqual((source / "sentinel.txt").read_bytes(),b"Original source proof\n")
+                self.assertEqual((source / "sentinel.md").read_bytes(),b"Original source proof\n")
 
     def test_complete_envelope_parity_normalizes_only_documented_timing(self):
         transport = smoke.load_fixture("installer_parity_transport", "http_fixture.py")

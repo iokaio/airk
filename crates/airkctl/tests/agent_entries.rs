@@ -81,7 +81,10 @@ fn command(project: &Path, action: &str, selectors: &[Value]) -> std::process::O
         .arg("--project-folder")
         .arg(project)
         .arg("--no-user")
-        .env_remove("AIRK_ERROR_FORMAT");
+        .env_remove("AIRK_ERROR_FORMAT")
+        // Opt-in process diagnostics write airk-process: lines to stderr. These
+        // fixtures assert the native reply alone, so they never inherit them.
+        .env_remove("AIRK_PROCESS_DIAGNOSTICS");
     for selector in selectors {
         command.arg("--entry").arg(selector.to_string());
     }
@@ -386,6 +389,7 @@ fn hook_action(
         }
     }
     ctl.env_remove("AIRK_ERROR_FORMAT")
+        .env_remove("AIRK_PROCESS_DIAGNOSTICS")
         .env("CLAUDE_CONFIG_DIR", homes[0])
         .env("CODEX_HOME", homes[1])
         .env("COPILOT_HOME", homes[2])

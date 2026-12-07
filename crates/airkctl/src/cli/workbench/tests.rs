@@ -599,18 +599,68 @@ fn scoring_status_text_reports_model_integrity_route_and_effective_settings() {
             assert_eq!(request.changes[0].value, Some(Value::Bool(enabled)));
         }
     }
+    assert!(!text.contains("CPU fallback"));
     status.active_route = None;
     status.verification = airk_core::workbench_scoring::Verification::IntegrityFailed;
+    status.fallback_reason = Some(airk_core::workbench_scoring::FallbackReason::OsUnsupported);
     let text = super::scoring_status_text(&status);
+    assert!(text.lines().any(|line| line
+        == "CPU fallback: os_unsupported (the operating system is too old for the GPU route)"));
     assert!(text.contains("Active route: No active route"));
     assert!(text.contains("files differ from this build"));
     assert!(!text.contains("Verified:"));
     assert!(!text.contains("GPU fallback"));
-    status.fallback_reason =
-        Some(airk_core::workbench_scoring::FallbackReason::PrerequisiteMissing);
-    let text = super::scoring_status_text(&status);
-    assert!(
-        text.lines()
-            .any(|line| line == "GPU fallback: prerequisite_missing")
-    );
+    // Every contract code, with independent expected lines (coordinator
+    // ruling on the Core ML rebase, 7 December 2026).
+    for (code, line) in [
+        (
+            "no_gpu_route",
+            "CPU fallback: no_gpu_route (this build has no GPU route)",
+        ),
+        (
+            "disabled_by_setting",
+            "CPU fallback: disabled_by_setting (GPU scoring is off in settings)",
+        ),
+        (
+            "os_unsupported",
+            "CPU fallback: os_unsupported (the operating system is too old for the GPU route)",
+        ),
+        (
+            "prerequisite_missing",
+            "CPU fallback: prerequisite_missing (a GPU prerequisite is not installed)",
+        ),
+        (
+            "prerequisite_mismatch",
+            "CPU fallback: prerequisite_mismatch (a GPU prerequisite is not the required version)",
+        ),
+        (
+            "provider_load_failed",
+            "CPU fallback: provider_load_failed (the GPU provider could not be loaded)",
+        ),
+        (
+            "model_verification_failed",
+            "CPU fallback: model_verification_failed (the GPU model files failed verification)",
+        ),
+        (
+            "device_unavailable",
+            "CPU fallback: device_unavailable (no supported GPU was found)",
+        ),
+        (
+            "insufficient_memory",
+            "CPU fallback: insufficient_memory (not enough memory for the GPU route)",
+        ),
+        (
+            "session_failed",
+            "CPU fallback: session_failed (the GPU session failed)",
+        ),
+        (
+            "gpu_warming",
+            "CPU fallback: gpu_warming (the GPU route is still loading)",
+        ),
+    ] {
+        status.fallback_reason = Some(serde_json::from_value(Value::String(code.into())).unwrap());
+        let text = super::scoring_status_text(&status);
+        assert!(text.lines().any(|actual| actual == line), "{code}");
+        assert!(!text.contains("GPU fallback"), "{code}");
+    }
 }

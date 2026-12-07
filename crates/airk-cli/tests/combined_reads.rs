@@ -151,6 +151,9 @@ fn source_fixture_owner() -> Result<SourceFixtureOwner> {
             .and_then(|path| path.strip_prefix(r"\\?\"))
             .context("fixture scratch needs a local Windows drive path")?,
     );
+    // Elsewhere the canonical path is used as is.
+    #[cfg(not(windows))]
+    let parent = parent.as_path();
     let owner = SourceFixtureOwner::new_in(parent)?;
     common::reviewed::git_configuration(owner.path())?;
     Ok(owner)

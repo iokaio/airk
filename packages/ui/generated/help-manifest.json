@@ -579,7 +579,7 @@
         "model-stages"
       ],
       "source": "packages/vscode/src/explorerHelp/manage-service.md",
-      "body": "# Service and runtime\n\nStopping the AIRK Service and reviewing its runtime are in Management → Service. **Stop for restart** records a restart request and stops the service; the management page does not start a replacement. After it stops, run `airk service start` locally or use AIRK: Start AIRK Service in VS Code. Then run `airk open` for a new browser session or reopen management in the editor after verifying the service connection.\n\nOpening **Service** reads current resources automatically. **Refresh resources** reads them again. Resource summaries distinguish observed CPU and memory from configured reservations; unavailable measurements remain unavailable. Complete native results, including diagnostic fields, stay in **Details**.\n\nStart at sign-in and restart/stop are separate task sections.\n\n## Local scoring\n\nOpen Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in graphs work offline. INT8 runs on CPU on all platforms. NVIDIA CUDA on Windows and Linux uses FP16. macOS uses CPU. AIRK ships no vendor libraries and uses CPU when compatible CUDA or cuDNN libraries are absent. Search reranking and Screen context selection both default on. Turn either setting off independently here."
+      "body": "# Service and runtime\n\nStopping the AIRK Service and reviewing its runtime are in Management → Service. **Stop for restart** records a restart request and stops the service; the management page does not start a replacement. After it stops, run `airk service start` locally or use AIRK: Start AIRK Service in VS Code. Then run `airk open` for a new browser session or reopen management in the editor after verifying the service connection.\n\nOpening **Service** reads current resources automatically. **Refresh resources** reads them again. Resource summaries distinguish observed CPU and memory from configured reservations; unavailable measurements remain unavailable. Complete native results, including diagnostic fields, stay in **Details**.\n\nStart at sign-in and restart/stop are separate task sections.\n\n## Local scoring\n\nOpen Management → Local scoring to inspect gte-reranker-modernbert-base, its revision, file verification and active execution route. The built-in graphs work offline. INT8 runs on CPU on all platforms. NVIDIA CUDA on Windows and Linux, and Core ML on Apple silicon Macs with macOS 15 or later, use FP16. AIRK ships no vendor libraries and uses CPU when the GPU route is unavailable, with the reason in status. Search reranking and Screen context selection both default on. Turn either setting off independently here."
     },
     {
       "id": "management.storage",
@@ -2752,7 +2752,7 @@
         "model-limits"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What determines whether the local gte scorer can run?\n\nLocal scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform. The FP16 graph supports NVIDIA CUDA on Windows and Linux. macOS uses CPU. CUDA requires the user's installed CUDA and cuDNN libraries. AIRK uses CPU if the GPU is unavailable. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection."
+      "body": "# What determines whether the local gte scorer can run?\n\nLocal scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform. The FP16 graph runs on NVIDIA CUDA on Windows and Linux, using the CUDA and cuDNN versions the user installs, and through Core ML on Apple silicon Macs with macOS 15 or later. AIRK uses CPU if the GPU is unavailable, and status gives the typed fallback reason. See workbench-local-scoring for what to install. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection."
     },
     {
       "id": "workbench-open-help",
@@ -3364,7 +3364,75 @@
         "workbench-local-scoring"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How does built-in Workbench scoring work?\n\n### Compare search order and screen context\n\nSearch reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.\n\n### Change the settings\n\nBoth settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.\n\n### Inspect local scoring status\n\nRun `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph supports NVIDIA CUDA on Windows and Linux. macOS uses CPU. AIRK ships no vendor libraries. CUDA uses the user's installed CUDA and cuDNN libraries. If a library is absent or the GPU cannot run the graph, AIRK uses CPU. A GPU status identifies the backend and discloses shape helpers on CPU. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.\n\n### Licence and attribution\n\nThe model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators."
+      "body": "# How does built-in Workbench scoring work?\n\n### Compare search order and screen context\n\nSearch reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.\n\n### Change the settings\n\nBoth settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.\n\n### Inspect local scoring status\n\nRun `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph runs on NVIDIA CUDA on Windows and Linux, and through Core ML on Apple silicon Macs. AIRK ships no vendor libraries. If the GPU route is unavailable, AIRK uses CPU and names the reason. See gpu-scoring-status. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.\n\n### Licence and attribution\n\nThe model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators."
+    },
+    {
+      "id": "engine.gpu-scoring-status",
+      "title": "Engine: How do I check whether local scoring uses the GPU?",
+      "area": "engine",
+      "aliases": [
+        "gpu-scoring-status",
+        "gpu",
+        "scoring",
+        "status"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "gpu-scoring-status"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# How do I check whether local scoring uses the GPU?\n\nRun `airk scoring status`. The active route shows NVIDIA CUDA or Metal when the GPU is in use, or CPU. A GPU status discloses shape helpers on CPU. When scoring uses CPU, a `CPU fallback:` line gives the reason. The JSON status carries it as `fallback_reason`:\n- prerequisite_missing: CUDA 12.8 or cuDNN 9.10.2 is not installed where AIRK looks.\n- prerequisite_mismatch: a different CUDA or cuDNN version is installed there. Install the exact versions.\n- device_unavailable: no NVIDIA GPU at compute capability 8.6 or newer, or the driver is older than CUDA 12.8.\n- os_unsupported: macOS is older than 15.\n- no_gpu_route: this build or computer has no GPU route, such as an Intel Mac.\n- model_verification_failed: the GPU graph failed its fingerprint check, or its scores did not match the reference on the built-in check pairs.\n- provider_load_failed, insufficient_memory, session_failed: the GPU could not load or run the model.\n- disabled_by_setting: workbench.scoring.gpu is off.\n- gpu_warming: the GPU route is still loading in the background. CPU scores until it is ready.\n\nScoring continues on the built-in INT8 CPU route in every case. The GPU route is on by default. To turn it off, set the Local model setting workbench.scoring.gpu to off. After the service starts or a scoring setting changes, the GPU route loads in the background while CPU scores, and status shows gpu_warming until it is ready."
+    },
+    {
+      "id": "engine.gpu-scoring-windows",
+      "title": "Engine: How do I set up GPU scoring on Windows?",
+      "area": "engine",
+      "aliases": [
+        "gpu-scoring-windows",
+        "gpu",
+        "scoring",
+        "windows"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "gpu-scoring-windows"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# How do I set up GPU scoring on Windows?\n\nOn Windows x64 with an NVIDIA GPU, Workbench scoring can run the FP16 gte graph on the GPU. AIRK ships its own signed ONNX Runtime CUDA provider files beside airksvc.exe, in service\\ for the installer and runtime\\ for the portable archive. No NVIDIA DLLs ship with AIRK. You install NVIDIA's CUDA and cuDNN yourself, at these exact versions:\n\n- GPU: NVIDIA, compute capability 8.6 or newer (for example RTX 30-series and newer GeForce, RTX A-series and newer workstation GPUs). Older GPUs use the CPU route.\n- Driver: an NVIDIA driver that supports CUDA 12.8 or newer (R570 or later).\n- CUDA Toolkit 12.8 Update 1 (12.8.1), from NVIDIA's CUDA 12.8.1 download page (developer.nvidia.com/cuda-12-8-1-download-archive), installed with NVIDIA's installer to its default folder, C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8.\n- cuDNN 9.10.2 for CUDA 12, from NVIDIA's cuDNN 9.10.2 download page (developer.nvidia.com/cudnn-9-10-2-download-archive, Windows, x86_64, exe (local)), installed with NVIDIA's installer to its default folder, C:\\Program Files\\NVIDIA\\CUDNN\\v9.10.\n- The Microsoft Visual C++ 2015-2022 x64 runtime (normally present; otherwise install it from Microsoft).\n\nOther CUDA or cuDNN versions, or copies in other folders, are not used. AIRK checks the exact files before loading them and never searches PATH.\n\nThen run a search and check the route. See gpu-scoring-status."
+    },
+    {
+      "id": "engine.gpu-scoring-linux",
+      "title": "Engine: How do I set up GPU scoring on Linux?",
+      "area": "engine",
+      "aliases": [
+        "gpu-scoring-linux",
+        "gpu",
+        "scoring",
+        "linux"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "gpu-scoring-linux"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# How do I set up GPU scoring on Linux?\n\nThe Linux x64 installer and portable archive include AIRK's own ONNX Runtime CUDA provider. They do not include NVIDIA CUDA or cuDNN, so install those once.\n\nRequirements:\n- Ubuntu 24.04 x86_64, or Ubuntu 24.04 in WSL2.\n- An NVIDIA GPU with compute capability 8.6 or newer (Ampere RTX 30-series or RTX A-series, or newer). Older GPUs use CPU.\n- An NVIDIA driver that supports CUDA 12.8 (version 570 or newer). In WSL2, use the Windows NVIDIA driver and do not install a Linux driver inside WSL.\n\nInstall CUDA 12.8 Update 1 and cuDNN 9.10.2.21 for CUDA 12 from NVIDIA's Ubuntu 24.04 repository:\n\n    wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb\n    sudo dpkg -i cuda-keyring_1.1-1_all.deb\n    sudo apt-get update\n    sudo apt-get install --no-install-recommends cuda-cudart-12-8=12.8.90-1 libcublas-12-8=12.8.4.1-1 libcufft-12-8=11.3.3.83-1 libcurand-12-8=10.3.9.90-1 cuda-nvrtc-12-8=12.8.93-1 libnvjitlink-12-8=12.8.93-1 libcudnn9-cuda-12=9.10.2.21-1\n\nThese packages put CUDA in /usr/local/cuda-12.8/targets/x86_64-linux/lib and cuDNN in /usr/lib/x86_64-linux-gnu. AIRK loads CUDA and cuDNN only from those two folders and checks each file's SHA-256. Other versions and other locations are not used. NVIDIA's redistributable tarballs of the same versions contain identical files. If LD_LIBRARY_PATH, LD_PRELOAD or another LD_ variable is set for the service, AIRK uses CPU.\n\nThen run `airk service restart`, run a search and check the route. See gpu-scoring-status."
+    },
+    {
+      "id": "engine.gpu-scoring-macos",
+      "title": "Engine: Does local scoring use the GPU on a Mac?",
+      "area": "engine",
+      "aliases": [
+        "gpu-scoring-macos",
+        "gpu",
+        "scoring",
+        "macos"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "gpu-scoring-macos"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Does local scoring use the GPU on a Mac?\n\nOn Apple silicon Macs with macOS 15 or later, the FP16 graph runs through Core ML on the GPU. Nothing extra is installed, because Core ML is part of macOS. Earlier macOS versions and Intel Macs use CPU.\n\nCheck the route with `airk scoring status`. An active route of Metal means Core ML is in use. See gpu-scoring-status for the fallback reasons."
     },
     {
       "id": "workbench-connect-editor",
@@ -18184,7 +18252,7 @@
       },
       {
         "id": "model-limits",
-        "text": "Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform. The FP16 graph supports NVIDIA CUDA on Windows and Linux. macOS uses CPU. CUDA requires the user's installed CUDA and cuDNN libraries. AIRK uses CPU if the GPU is unavailable. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.",
+        "text": "Local scoring status shows the model revision, verification, active provider and configuration revision. The built-in INT8 graph runs on CPU on every platform. The FP16 graph runs on NVIDIA CUDA on Windows and Linux, using the CUDA and cuDNN versions the user installs, and through Core ML on Apple silicon Macs with macOS 15 or later. AIRK uses CPU if the GPU is unavailable, and status gives the typed fallback reason. See workbench-local-scoring for what to install. A real failure such as a fingerprint mismatch, insufficient memory or an expired deadline returns a reason with the ordinary results or unscored selection.",
         "title": "What determines whether the local gte scorer can run?"
       },
       {
@@ -18369,8 +18437,28 @@
       },
       {
         "id": "workbench-local-scoring",
-        "text": "### Compare search order and screen context\n\nSearch reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.\n\n### Change the settings\n\nBoth settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.\n\n### Inspect local scoring status\n\nRun `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph supports NVIDIA CUDA on Windows and Linux. macOS uses CPU. AIRK ships no vendor libraries. CUDA uses the user's installed CUDA and cuDNN libraries. If a library is absent or the GPU cannot run the graph, AIRK uses CPU. A GPU status identifies the backend and discloses shape helpers on CPU. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.\n\n### Licence and attribution\n\nThe model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators.",
+        "text": "### Compare search order and screen context\n\nSearch reranking scores passages already found in your selected indexes. Choose Show ordinary order to compare the same results. Screen context identifies the items scored when suggesting attachments. You review the selection before Send. Reranking results may vary with the query, indexed content, and scoring model.\n\n### Change the settings\n\nBoth settings default on. Run `airk scoring off` for Search or `airk scoring off --screen-context` for Screen context. Use `on` to restore either setting. You can also change each switch in VS Code Management → Local scoring.\n\n### Inspect local scoring status\n\nRun `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph runs on NVIDIA CUDA on Windows and Linux, and through Core ML on Apple silicon Macs. AIRK ships no vendor libraries. If the GPU route is unavailable, AIRK uses CPU and names the reason. See gpu-scoring-status. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.\n\n### Licence and attribution\n\nThe model ships under Apache-2.0 with attribution to Alibaba-NLP for gte and to Answer.AI and LightOn for ModernBERT.\n\n### Activity instruction\n\nCompare scored and ordinary results using their original locators.",
         "title": "How does built-in Workbench scoring work?"
+      },
+      {
+        "id": "gpu-scoring-status",
+        "text": "Run `airk scoring status`. The active route shows NVIDIA CUDA or Metal when the GPU is in use, or CPU. A GPU status discloses shape helpers on CPU. When scoring uses CPU, a `CPU fallback:` line gives the reason. The JSON status carries it as `fallback_reason`:\n- prerequisite_missing: CUDA 12.8 or cuDNN 9.10.2 is not installed where AIRK looks.\n- prerequisite_mismatch: a different CUDA or cuDNN version is installed there. Install the exact versions.\n- device_unavailable: no NVIDIA GPU at compute capability 8.6 or newer, or the driver is older than CUDA 12.8.\n- os_unsupported: macOS is older than 15.\n- no_gpu_route: this build or computer has no GPU route, such as an Intel Mac.\n- model_verification_failed: the GPU graph failed its fingerprint check, or its scores did not match the reference on the built-in check pairs.\n- provider_load_failed, insufficient_memory, session_failed: the GPU could not load or run the model.\n- disabled_by_setting: workbench.scoring.gpu is off.\n- gpu_warming: the GPU route is still loading in the background. CPU scores until it is ready.\n\nScoring continues on the built-in INT8 CPU route in every case. The GPU route is on by default. To turn it off, set the Local model setting workbench.scoring.gpu to off. After the service starts or a scoring setting changes, the GPU route loads in the background while CPU scores, and status shows gpu_warming until it is ready.",
+        "title": "How do I check whether local scoring uses the GPU?"
+      },
+      {
+        "id": "gpu-scoring-windows",
+        "text": "On Windows x64 with an NVIDIA GPU, Workbench scoring can run the FP16 gte graph on the GPU. AIRK ships its own signed ONNX Runtime CUDA provider files beside airksvc.exe, in service\\ for the installer and runtime\\ for the portable archive. No NVIDIA DLLs ship with AIRK. You install NVIDIA's CUDA and cuDNN yourself, at these exact versions:\n\n- GPU: NVIDIA, compute capability 8.6 or newer (for example RTX 30-series and newer GeForce, RTX A-series and newer workstation GPUs). Older GPUs use the CPU route.\n- Driver: an NVIDIA driver that supports CUDA 12.8 or newer (R570 or later).\n- CUDA Toolkit 12.8 Update 1 (12.8.1), from NVIDIA's CUDA 12.8.1 download page (developer.nvidia.com/cuda-12-8-1-download-archive), installed with NVIDIA's installer to its default folder, C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8.\n- cuDNN 9.10.2 for CUDA 12, from NVIDIA's cuDNN 9.10.2 download page (developer.nvidia.com/cudnn-9-10-2-download-archive, Windows, x86_64, exe (local)), installed with NVIDIA's installer to its default folder, C:\\Program Files\\NVIDIA\\CUDNN\\v9.10.\n- The Microsoft Visual C++ 2015-2022 x64 runtime (normally present; otherwise install it from Microsoft).\n\nOther CUDA or cuDNN versions, or copies in other folders, are not used. AIRK checks the exact files before loading them and never searches PATH.\n\nThen run a search and check the route. See gpu-scoring-status.",
+        "title": "How do I set up GPU scoring on Windows?"
+      },
+      {
+        "id": "gpu-scoring-linux",
+        "text": "The Linux x64 installer and portable archive include AIRK's own ONNX Runtime CUDA provider. They do not include NVIDIA CUDA or cuDNN, so install those once.\n\nRequirements:\n- Ubuntu 24.04 x86_64, or Ubuntu 24.04 in WSL2.\n- An NVIDIA GPU with compute capability 8.6 or newer (Ampere RTX 30-series or RTX A-series, or newer). Older GPUs use CPU.\n- An NVIDIA driver that supports CUDA 12.8 (version 570 or newer). In WSL2, use the Windows NVIDIA driver and do not install a Linux driver inside WSL.\n\nInstall CUDA 12.8 Update 1 and cuDNN 9.10.2.21 for CUDA 12 from NVIDIA's Ubuntu 24.04 repository:\n\n    wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb\n    sudo dpkg -i cuda-keyring_1.1-1_all.deb\n    sudo apt-get update\n    sudo apt-get install --no-install-recommends cuda-cudart-12-8=12.8.90-1 libcublas-12-8=12.8.4.1-1 libcufft-12-8=11.3.3.83-1 libcurand-12-8=10.3.9.90-1 cuda-nvrtc-12-8=12.8.93-1 libnvjitlink-12-8=12.8.93-1 libcudnn9-cuda-12=9.10.2.21-1\n\nThese packages put CUDA in /usr/local/cuda-12.8/targets/x86_64-linux/lib and cuDNN in /usr/lib/x86_64-linux-gnu. AIRK loads CUDA and cuDNN only from those two folders and checks each file's SHA-256. Other versions and other locations are not used. NVIDIA's redistributable tarballs of the same versions contain identical files. If LD_LIBRARY_PATH, LD_PRELOAD or another LD_ variable is set for the service, AIRK uses CPU.\n\nThen run `airk service restart`, run a search and check the route. See gpu-scoring-status.",
+        "title": "How do I set up GPU scoring on Linux?"
+      },
+      {
+        "id": "gpu-scoring-macos",
+        "text": "On Apple silicon Macs with macOS 15 or later, the FP16 graph runs through Core ML on the GPU. Nothing extra is installed, because Core ML is part of macOS. Earlier macOS versions and Intel Macs use CPU.\n\nCheck the route with `airk scoring status`. An active route of Metal means Core ML is in use. See gpu-scoring-status for the fallback reasons.",
+        "title": "Does local scoring use the GPU on a Mac?"
       },
       {
         "id": "workbench-connect-editor",

@@ -7206,3 +7206,51 @@ outside packaging. Eleven results in `test_onnx_storage_paths`,
 Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
 module name clash under discovery. `test_installer_cli_alias` needs
 `AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.
+
+## 6 December 2026 · Core ML gte scoring on the Mac Neo
+
+Seat: macOS Metal, branch `prep/gpu-macos-metal` from `tylerje/wb-integ` at `f323410b3`. Windows identity `TYAI\tdotn`, SID and default owner `S-1-5-21-3678370870-3858642417-826968105-1002`. On the Neo, the SSH UID and the console UID were both 501 (`tylerjensen`). No paid model calls. No push.
+
+Route, as decided: ONNX Runtime's Core ML provider (decision 83). WebGPU on Metal was excluded by its 5 December constant-logit failure. The user amended decision 83 on 6 December 2026. Core ML is exempt from the nine-helper placement proof, on two conditions: it must match FP32 within 0.05, and it must be faster than INT8 CPU on the Neo. The user then chose the placement-rewritten graph with static buckets, and pinned its digest in a macOS catalog. The [scoring contract](scoring-contract.md#core-ml-route-on-apple-silicon) records the route and every measured variant.
+
+Shared contracts landed from this seat: the scoring status `fallback_reason` (`ea0d839da`), the `workbench.scoring.gpu` setting (`5a6245816`) and the shared GPU Help (`387172841`).
+
+Static ORT: `provision-static-onnx-runtime.py --provider coreml` built the pinned ORT 1.30.0 source with Core ML on the Neo in 979 s with two jobs. Aggregate `libonnxruntime.a` is 80,081,904 bytes, SHA-256 `ebd3abdf49939df9d97a3c0eb536dddc90a3f5ff3b3d3254f0b7c04b3f23a0db`. The environment file's SHA-256 is `4178f1c93bdf607613871893a8a1bdfad70d994b535859cbe0f2e6a5bd9dbac7`. The first attempt passed the availability flag through the Objective-C++ flags. ORT compiles `model.mm` as C++, so that attempt stopped on the eight unguarded-API errors. The C++ flag fixed it (`c5ae741b0`). The linked service binds `MLComputePlan` and `MLOptimizationHints` as weak imports. Its minimum OS is 13.3, built with SDK 26.5, and it links only the system CoreML framework.
+
+Runtime: release build at `1cb8f7b74` took 946 s (two jobs, incremental off). Service `airksvc` SHA-256 `6d60d67d60b5e398a6df4b754678988a873d803f36e8f7ac6da7a0f4a580f353`. The packager derived the rewritten graph on the Neo with the hash-pinned onnx 1.23.2 interpreter. Its SHA-256 equalled the Windows-generated pin, `3a6ba3ca…0f3f`. The CPU packaging gate passed, with the INT8 logit equal to the Darwin arm64 witness. The macOS catalog's SHA-256 is `634478eb607a3000b80fa8adf0e13c11db78191af18419ff8eeaa0ff3c571fba`.
+
+Measurements: see the contract table. Shipped route: 426.8 ms per 30-pair pass against 837.1 ms for INT8 CPU. Maximum error 0.0118 against FP32, all 10 groups in order. All 1,378 nodes ran in one Core ML partition. Admission took 8.0 s. The 256-token bucket took 1,551 ms per pass and the 512-token bucket 3,432 ms, both within the gate. The Neural Engine variant failed the gate (3.27 maximum error), and the rewritten graph under dynamic shapes aborted Core ML.
+
+Fallback evidence: `check-private-journey.py --expect-route metal` passed. The managed service reported Metal with vendor `apple` and no reason. After `workbench.scoring.gpu` was turned off through the owner channel, search still scored, and status reported CPU with `fallback_reason: disabled_by_setting`. Unit tests cover the macOS 15 gate with an injected OS version, the bucket choice and the reason mapping.
+
+Unsigned candidate: `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-installer.dmg`, 502,704,062 bytes, SHA-256 `5dbb97592e7403327b75422d0f14a6337b84e392d664041e00f34f6f0834eda3`. Native zip: `airk-1.8.219-aarch64-apple-darwin.zip`, 491,306,503 bytes, SHA-256 `b89151e94150ac1c533c761c425bab648bb66fd38abacfb762ff68b6bee8cdbd`. Both are under `~/airk-builds/gpu-coreml-20261206/src/artifacts/` on the Neo. The portable archive needs the universal VSIX that the release build will produce after the shared Help change.
+
+Cleanup: the Cargo target (3.3 GB) was removed after the batch, raising free space from 116.5 to 119.6 GB. Crash leftovers and the Core ML compiled-model cache from the measurement runs were removed (2.4 GB). Retained: the run root, the static ORT destination, receipts and the runtime.
+
+Unqualified: installed and signed macOS acceptance, Intel Macs, macOS 15 hardware other than the Neo, memory pressure on the 8 GB host during indexing, and the portable archive.
+
+## 7 December 2026 · Core ML branch rebased onto the combined CUDA stack
+
+Seat: Claude Code worker in worktree `wb-gpu-mac`, identity verified as TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002 (effective user, default owner and Explorer owner). `prep/gpu-macos-metal` (22 commits, `9df296a62..2273d15d4`) was replayed onto `679b7907e` (`tylerje/wb-integ` with decision 76 landed) as `prep/gpu-macos-metal-r2`. `2273d15d4` stays reachable on the old branch.
+
+**Shape.** The first two commits (the static ORT Core ML variant and its C++ availability flags) cherry-picked cleanly. The other 20 commits touch the same scoring files that the CUDA stack restructured, so they are one resolution commit against the CUDA owner. Their messages are listed in that commit.
+
+**One owner for the shared pieces.** The CUDA side is the base:
+
+- `FallbackReason` in `airk-core` keeps `gpu_warming` and its eleven codes.
+- `workbench.scoring.gpu` is read only by `gpu_setting`/`gpu_enabled` in `workbench_scoring/mod.rs` (default on). The Core ML branch's second reader, which defaulted off, is gone.
+- Route admission is one function, `admit_gpu` (build route, setting, OS floor), plus `gpu_admission`, which adds the Core ML cache-cleanup retirement. `fallback_reason` (status) and `preferred_route` (requests and warm-up) both use it. `built_gpu_route` replaces the CUDA-only `configured_gpu_route` and the Core ML `built_route`.
+- Background warm-up is the CUDA `warm_gpu` with its 30 s `GTE_GPU_COLD_MS` budget. Requests never open a GPU route; the Core ML branch's request-path open-with-fallback is removed. Core ML admission (about 8 s on the Neo) runs inside that warm-up.
+- Status uses the CUDA `Observation` fields (`gpu_refusal`, `gpu_warming`). The Core ML `gpu_failure` field is gone. Core ML opens return `ReadRefusal` values, which the shared `refusal_reason` maps: `Unsupported` to `no_gpu_route`, `InsufficientHostMemory` to `insufficient_memory`, `ProviderUnavailable` to `provider_load_failed`, `Integrity` (including the FP32 gate) to `model_verification_failed`, and `Runtime` to `session_failed`. `RouteStatus` takes `vendor()` from `GteRoute` (Apple for Core ML, NVIDIA for CUDA), and every GPU route discloses "shape helpers on CPU", as the scoring contract states for Core ML.
+- Scoring-local memory admission has one copy, `coreml::admit_bucket`, called before the first and every lazy bucket compile. In request scoring, a lazy bucket refused by it (`InsufficientHostMemory`) joins the CUDA list of GPU failures that rescore on CPU within the same deadline and record the reason.
+
+**Kept unchanged.** CUDA: the protected loader, lease, arena and headroom reservations, placement proof, eight-pair bound, FP16 reference qualification and fallback list. Core ML: the rewritten graph pinned in the macOS catalog (SHA-256 `3a6ba3ca…0f3f`), lazy buckets 32/64/128/256/512, CPUAndGPU, MLProgram, the four-row 0.05 FP32 admission gate, the E5RT cache purge under the process-wide lock with the cleanup-failure retirement, and `--verify-workbench-scoring-gpu`. `--verify-workbench-scoring-runtime --gpu` stays the CUDA FP16 qualification; on Core ML it refuses as before.
+
+**Coordinator rulings (7 December 2026).**
+
+1. `airk scoring status` prints one line on every platform, `CPU fallback: <code> (<plain text>)`. The CUDA `GPU fallback: <code>` line is replaced. `gpu_warming` reads "the GPU route is still loading". Every code has text, and the CLI test checks all eleven codes against independent expected lines. The codes stay the contract.
+2. Help topic `gpu-scoring-status` now says the route warms in the background after a start or settings change and lists `gpu_warming`. Its help case requires `gpu_warming`. `content.json`, the UI pilot Help payload, the shared Help manifest and the Admin bundle were regenerated. The Help content drift test, the pilot Help case, `check-workbench-help.py --check` (369 mappings, 0 errors) and `npm run check` in `packages/admin` pass.
+
+**Docs.** The Core ML runbook, the known-issues row and the scoring README now describe the shared owner and the background warm-up.
+
+**Tests moved or removed.** The Core ML admission tests moved from its `gpu.rs` to `workbench_scoring/mod.rs` against `admit_gpu`, plus a CUDA case that does not read the OS version. The version-parse and bucket-memory tests moved to `coreml.rs`. `refusals_map_to_typed_gpu_failures` was removed because its `failure()` mapping (which ignored deadline refusals) no longer exists. The shared `refusal_reason` replaces it, covered by `core_ml_failures_map_to_their_typed_reasons` and the existing CUDA mapping test.

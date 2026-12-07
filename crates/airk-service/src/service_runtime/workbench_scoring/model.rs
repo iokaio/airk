@@ -125,6 +125,95 @@ enum NativeSession {
         any(windows, all(target_os = "linux", target_env = "gnu"))
     ))]
     Gpu(super::gpu::GpuSession),
+
+    /// Lazily opened static Core ML buckets (decision 83).
+    CoreMl(CoreMlBuckets),
+}
+
+impl NativeSession {
+    /// Score one intact pair on a per-pair session. The CUDA session scores
+    /// whole batches through `GpuSession::score` instead.
+    fn run_pair(
+        &mut self,
+        route: GteRoute,
+        ids: &[i64],
+        mask: &[i64],
+        options: &RunOptions,
+    ) -> Result<f32, ReadRefusal> {
+        match self {
+            Self::Cpu(session) => run_pair(session, route, ids, mask, options),
+            Self::CoreMl(buckets) => buckets.run(route, ids, mask, options),
+            #[cfg(all(
+                feature = "gte-cuda",
+                target_arch = "x86_64",
+                any(windows, all(target_os = "linux", target_env = "gnu"))
+            ))]
+            Self::Gpu(_) => Err(ReadRefusal::Runtime),
+        }
+    }
+}
+
+/// Static Core ML width buckets, batch 1. On the Neo, dynamic Core ML
+/// sessions ran 25 times slower than INT8 CPU, and the placement-rewritten
+/// graph aborts Core ML under dynamic shapes; static buckets passed the FP32
+/// gate and ran faster than CPU.
+pub(super) const COREML_BUCKETS: [usize; 5] = [32, 64, 128, 256, 512];
+
+/// The smallest static bucket that holds a pair of this many tokens.
+pub(super) fn bucket_for(tokens: usize) -> Option<usize> {
+    COREML_BUCKETS.into_iter().find(|&width| width >= tokens)
+}
+
+struct CoreMlBuckets {
+    /// Retained until every bucket is open, so a bucket opens on first use.
+    graph: Vec<u8>,
+    sessions: Vec<(usize, Session)>,
+    /// Declared last: purges Core ML's compiled cache after the sessions close.
+    _purge: super::coreml_cache::PurgeOnDrop,
+}
+
+impl CoreMlBuckets {
+    fn run(
+        &mut self,
+        route: GteRoute,
+        ids: &[i64],
+        mask: &[i64],
+        options: &RunOptions,
+    ) -> Result<f32, ReadRefusal> {
+        full_pair(route, ids, mask)?;
+        let width = bucket_for(ids.len()).ok_or(ReadRefusal::Budget)?;
+        let index = match self
+            .sessions
+            .iter()
+            .position(|(bucket, _)| *bucket == width)
+        {
+            Some(index) => index,
+            None => {
+                // Scoring-local memory admission before every lazy bucket compile.
+                super::coreml::admit_bucket(super::coreml::memory_reading())
+                    .map_err(|_| ReadRefusal::InsufficientHostMemory)?;
+                // Every Core ML compile in the service holds the cache lock.
+                let lock = super::coreml_cache::lock();
+                let session =
+                    gpu_session_with(route, &self.graph, &CoreMlVariant::default(), Some(width))
+                        .map_err(|_| ReadRefusal::Runtime)?;
+                drop(lock);
+                self.sessions.push((width, session));
+                if self.sessions.len() == COREML_BUCKETS.len() {
+                    self.graph = Vec::new();
+                }
+                self.sessions.len() - 1
+            }
+        };
+        run_padded(
+            &mut self.sessions[index].1,
+            route,
+            ids,
+            mask,
+            width,
+            options,
+        )
+    }
 }
 
 pub(in crate::service_runtime) struct Resident {
@@ -179,6 +268,7 @@ impl Resident {
                 )))]
                 return Err(ReadRefusal::ProviderUnavailable);
             }
+            GteRoute::CoreMl => return Self::open_coreml(bundle, route, compiler, arena),
         };
         Ok(Self {
             route,
@@ -188,9 +278,80 @@ impl Resident {
         })
     }
 
+    /// Diagnostic only: the INT8 CPU route with a chosen intra-op thread count.
+    pub(super) fn open_cpu_threads(bundle: Bundle, threads: usize) -> Result<Self, ReadRefusal> {
+        let compiler =
+            GteCompiler::from_verified(&bundle.tokenizer).map_err(|_| ReadRefusal::Integrity)?;
+        airk_retrieval::ensure_runtime_environment().map_err(|_| ReadRefusal::Runtime)?;
+        let arena = CpuArena::register().map_err(|_| ReadRefusal::InsufficientHostMemory)?;
+        let builder = session_builder_threads(threads).map_err(|_| ReadRefusal::Runtime)?;
+        let session = cpu_session(builder, &bundle.graph).map_err(|_| ReadRefusal::Runtime)?;
+        Ok(Self {
+            route: GteRoute::Cpu,
+            session: NativeSession::Cpu(session),
+            compiler,
+            _arena: arena,
+        })
+    }
+
+    /// Open the FP16 graph on Core ML. Each refusal maps to its typed
+    /// `fallback_reason` through the shared owner (`refusal_reason`):
+    /// `Unsupported` no GPU route, `InsufficientHostMemory` insufficient
+    /// memory, `ProviderUnavailable` provider load failure, `Integrity` the
+    /// FP32 gate, and `Runtime` a session failure.
+    fn open_coreml(
+        bundle: Bundle,
+        route: GteRoute,
+        compiler: GteCompiler,
+        arena: CpuArena,
+    ) -> Result<Self, ReadRefusal> {
+        if route != GteRoute::CoreMl || !cfg!(feature = "gpu-coreml") {
+            return Err(ReadRefusal::Unsupported);
+        }
+        super::coreml::admit_bucket(super::coreml::memory_reading())
+            .map_err(|_| ReadRefusal::InsufficientHostMemory)?;
+        // Declared before the lock: on an early return the lock is released
+        // first, then the cleanup takes it.
+        let purge = super::coreml_cache::PurgeOnDrop::new();
+        // No compiled model from another process may be reused: purge and
+        // confirm an empty cache under the lock that also covers the compile.
+        let lock = super::coreml_cache::lock();
+        super::coreml_cache::prepare_first_compile(&lock).map_err(|_| ReadRefusal::Runtime)?;
+        // The first bucket opens here, so a provider or session failure is
+        // typed at admission; later buckets open on first use.
+        let first = gpu_session_with(
+            route,
+            &bundle.graph,
+            &CoreMlVariant::default(),
+            Some(COREML_BUCKETS[0]),
+        )?;
+        // The admission rows below open later buckets, which take the lock.
+        drop(lock);
+        let mut resident = Self {
+            route,
+            session: NativeSession::CoreMl(CoreMlBuckets {
+                graph: bundle.graph,
+                sessions: vec![(COREML_BUCKETS[0], first)],
+                _purge: purge,
+            }),
+            compiler,
+            _arena: arena,
+        };
+        // Correctness admission (decision 83 amendment): the GPU route must
+        // reproduce the frozen FP32 panel rows within the fixed tolerance.
+        let options = RunOptions::new().map_err(|_| ReadRefusal::Runtime)?;
+        let rows = resident
+            .score_panel(GPU_ADMISSION_ROWS, &options)
+            .map_err(|_| ReadRefusal::Runtime)?;
+        if rows.len() != GPU_ADMISSION_ROWS || panel_error(&rows) > GPU_FP32_TOLERANCE {
+            return Err(ReadRefusal::Integrity);
+        }
+        Ok(resident)
+    }
+
     pub(super) fn placement_report(&self) -> Option<serde_json::Value> {
         match &self.session {
-            NativeSession::Cpu(_) => None,
+            NativeSession::Cpu(_) | NativeSession::CoreMl(_) => None,
             #[cfg(all(
                 feature = "gte-cuda",
                 target_arch = "x86_64",
@@ -247,18 +408,9 @@ impl Resident {
             target_arch = "x86_64",
             any(windows, all(target_os = "linux", target_env = "gnu"))
         ))]
-        let session = match &mut self.session {
-            NativeSession::Cpu(session) => session,
-            NativeSession::Gpu(session) => {
-                return session.score(self.route, pairs, options, deadline);
-            }
-        };
-        #[cfg(not(all(
-            feature = "gte-cuda",
-            target_arch = "x86_64",
-            any(windows, all(target_os = "linux", target_env = "gnu"))
-        )))]
-        let NativeSession::Cpu(session) = &mut self.session;
+        if let NativeSession::Gpu(session) = &mut self.session {
+            return session.score(self.route, pairs, options, deadline);
+        }
         let mut logits = Vec::with_capacity(pairs.rows);
         for (ids, mask) in pairs
             .input_ids
@@ -274,8 +426,7 @@ impl Resident {
             if mask[actual..].iter().any(|&value| value != 0) {
                 return Err(ReadRefusal::Budget);
             }
-            logits.push(run_pair(
-                session,
+            logits.push(self.session.run_pair(
                 self.route,
                 &ids[..actual],
                 &mask[..actual],
@@ -369,9 +520,13 @@ fn cpu_memory_info() -> ort::Result<ort::memory::MemoryInfo> {
 }
 
 fn session_builder() -> ort::Result<SessionBuilder> {
+    session_builder_threads(4)
+}
+
+fn session_builder_threads(threads: usize) -> ort::Result<SessionBuilder> {
     Session::builder()?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
-        .with_intra_threads(4)?
+        .with_intra_threads(threads)?
         .with_inter_threads(1)?
         .with_parallel_execution(false)?
         .with_memory_pattern(false)?
@@ -386,6 +541,269 @@ fn cpu_session(builder: SessionBuilder, bytes: &[u8]) -> anyhow::Result<Session>
             .build()
             .error_on_failure()])?
         .commit_from_memory(bytes)?)
+}
+
+/// Decision 83 amendment (user, 6 December 2026): a GPU route must match the
+/// frozen FP32 panel reference within this absolute logit tolerance. The Neo
+/// Core ML probe measured 0.0101 maximum and 0.00207 mean error on the panel.
+pub(super) const GPU_FP32_TOLERANCE: f32 = 0.05;
+/// Admission scores the first rows of the panel; the recorded Neo
+/// qualification (`--verify-workbench-scoring-gpu`) scores all 30.
+pub(super) const GPU_ADMISSION_ROWS: usize = 4;
+
+#[derive(serde::Deserialize)]
+struct PanelPair {
+    indices: [usize; 1],
+    width: usize,
+    input_ids: Vec<i64>,
+    attention_mask: Vec<i64>,
+}
+
+#[derive(serde::Deserialize)]
+struct PanelReference {
+    scores_in_panel_order: Vec<f32>,
+}
+
+/// One scored panel row: its index, the observed logit, the FP32 reference
+/// and the inference time.
+pub(super) struct PanelRow {
+    pub(super) index: usize,
+    pub(super) logit: f32,
+    pub(super) reference: f32,
+    pub(super) elapsed: std::time::Duration,
+}
+
+impl Resident {
+    /// Score the first `rows` frozen panel pairs at their natural widths.
+    pub(super) fn score_panel(
+        &mut self,
+        rows: usize,
+        options: &RunOptions,
+    ) -> Result<Vec<PanelRow>, ReadRefusal> {
+        let route = self.route;
+        panel_rows(rows, |pair| {
+            self.session
+                .run_pair(route, &pair.input_ids, &pair.attention_mask, options)
+        })
+    }
+}
+
+/// Diagnostic Core ML sessions for one variant: a single dynamic session, or
+/// one static session per width bucket. They share one CPU arena.
+pub(super) struct VariantSet {
+    sessions: Vec<(Option<usize>, Session)>,
+    /// Per session: bucket width, load milliseconds, resident-size growth.
+    pub(super) loads: Vec<(Option<usize>, f64, Option<i64>)>,
+    _arena: CpuArena,
+    _purge: super::coreml_cache::PurgeOnDrop,
+}
+
+impl VariantSet {
+    pub(super) fn open(bundle: &Bundle, variant: &CoreMlVariant) -> Result<Self, ReadRefusal> {
+        Self::open_graph(&bundle.graph, variant)
+    }
+
+    /// Diagnostic only: open the variant over explicit graph bytes, such as
+    /// a rewritten graph that the caller has hashed and reported.
+    pub(super) fn open_graph(graph: &[u8], variant: &CoreMlVariant) -> Result<Self, ReadRefusal> {
+        let purge = super::coreml_cache::PurgeOnDrop::new();
+        let lock = super::coreml_cache::lock();
+        super::coreml_cache::prepare_first_compile(&lock).map_err(|_| ReadRefusal::Runtime)?;
+        airk_retrieval::ensure_runtime_environment().map_err(|_| ReadRefusal::Runtime)?;
+        let arena = CpuArena::register().map_err(|_| ReadRefusal::InsufficientHostMemory)?;
+        let widths: Vec<Option<usize>> = if variant.static_widths.is_empty() {
+            vec![None]
+        } else {
+            variant.static_widths.iter().copied().map(Some).collect()
+        };
+        let mut sessions = Vec::with_capacity(widths.len());
+        let mut loads = Vec::with_capacity(widths.len());
+        for width in widths {
+            let before = super::qualification::resident_bytes();
+            let started = Instant::now();
+            let session = gpu_session_with(GteRoute::CoreMl, graph, variant, width)?;
+            let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+            let after = super::qualification::resident_bytes();
+            let growth = before
+                .zip(after)
+                .map(|(before, after)| after as i64 - before as i64);
+            loads.push((width, elapsed, growth));
+            sessions.push((width, session));
+        }
+        drop(lock);
+        Ok(Self {
+            sessions,
+            loads,
+            _arena: arena,
+            _purge: purge,
+        })
+    }
+
+    /// Score panel rows, each on the smallest bucket that holds it.
+    pub(super) fn score_panel(
+        &mut self,
+        rows: usize,
+        options: &RunOptions,
+    ) -> Result<Vec<PanelRow>, ReadRefusal> {
+        let sessions = &mut self.sessions;
+        panel_rows(rows, |pair| {
+            let width = pair.input_ids.len();
+            let (bucket, session) = sessions
+                .iter_mut()
+                .filter(|(bucket, _)| bucket.is_none_or(|bucket| bucket >= width))
+                .min_by_key(|(bucket, _)| bucket.unwrap_or(usize::MAX))
+                .ok_or(ReadRefusal::Budget)?;
+            match bucket {
+                None => run_pair(
+                    session,
+                    GteRoute::CoreMl,
+                    &pair.input_ids,
+                    &pair.attention_mask,
+                    options,
+                ),
+                Some(bucket) => run_padded(
+                    session,
+                    GteRoute::CoreMl,
+                    &pair.input_ids,
+                    &pair.attention_mask,
+                    *bucket,
+                    options,
+                ),
+            }
+        })
+    }
+}
+
+fn panel_rows(
+    rows: usize,
+    mut score: impl FnMut(&PanelPair) -> Result<f32, ReadRefusal>,
+) -> Result<Vec<PanelRow>, ReadRefusal> {
+    let pairs: Vec<PanelPair> = serde_json::from_slice(include_bytes!(
+        "../../../../../scripts/workbench-scoring/gte-panel-tensors.json"
+    ))
+    .map_err(|_| ReadRefusal::Integrity)?;
+    let reference: PanelReference = serde_json::from_slice(include_bytes!(
+        "../../../../../scripts/workbench-scoring/gte-panel-fp32.json"
+    ))
+    .map_err(|_| ReadRefusal::Integrity)?;
+    if pairs.len() != reference.scores_in_panel_order.len() || rows > pairs.len() {
+        return Err(ReadRefusal::Integrity);
+    }
+    let mut scored = Vec::with_capacity(rows);
+    for pair in pairs.into_iter().take(rows) {
+        let [index] = pair.indices;
+        if pair.input_ids.len() != pair.width
+            || pair.attention_mask.len() != pair.width
+            || index >= reference.scores_in_panel_order.len()
+        {
+            return Err(ReadRefusal::Integrity);
+        }
+        let started = Instant::now();
+        let logit = score(&pair)?;
+        scored.push(PanelRow {
+            index,
+            logit,
+            reference: reference.scores_in_panel_order[index],
+            elapsed: started.elapsed(),
+        });
+    }
+    Ok(scored)
+}
+
+/// The largest absolute logit error against the FP32 reference. A non-finite
+/// error counts as infinite, so it can never pass the gate.
+pub(super) fn panel_error(rows: &[PanelRow]) -> f32 {
+    rows.iter()
+        .map(|row| (row.logit - row.reference).abs())
+        .map(|error| {
+            if error.is_finite() {
+                error
+            } else {
+                f32::INFINITY
+            }
+        })
+        .fold(0.0, f32::max)
+}
+
+/// Core ML session options. The shipped route uses `Default`; other values
+/// are reachable only through the `--verify-workbench-scoring-gpu` diagnostic.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CoreMlVariant {
+    /// computeUnits ALL (GPU and Neural Engine) instead of CPUAndGPU.
+    pub(super) all_units: bool,
+    /// Static input shapes: one session per width bucket, batch 1.
+    pub(super) static_widths: Vec<usize>,
+    /// Verbose ORT session logging, which prints Core ML partitioning.
+    pub(super) verbose: bool,
+    /// Diagnostic only: an unpinned graph file to measure instead of the
+    /// catalog FP16 graph. Its SHA-256 is reported.
+    pub(super) graph: Option<PathBuf>,
+    /// Diagnostic only: INT8 CPU intra-op thread counts to sweep.
+    pub(super) cpu_threads: Vec<usize>,
+}
+
+#[cfg(feature = "gpu-coreml")]
+fn gpu_session_with(
+    route: GteRoute,
+    bytes: &[u8],
+    variant: &CoreMlVariant,
+    static_width: Option<usize>,
+) -> Result<Session, ReadRefusal> {
+    use ort::execution_providers::coreml::{
+        CoreMLComputeUnits, CoreMLExecutionProvider, CoreMLModelFormat,
+    };
+
+    // The statically linked Core ML provider needs the system framework.
+    #[cfg_attr(target_os = "macos", link(name = "CoreML", kind = "framework"))]
+    unsafe extern "C" {}
+
+    if route != GteRoute::CoreMl {
+        return Err(ReadRefusal::Unsupported);
+    }
+    let builder = session_builder().map_err(|_| ReadRefusal::Runtime)?;
+    let builder = match static_width {
+        // Fixing the free dimensions lets ORT constant-fold the shape subgraph.
+        Some(width) => builder
+            .with_dimension_override("batch_size", 1)
+            .and_then(|builder| builder.with_dimension_override("sequence_length", width as i64))
+            .map_err(|_| ReadRefusal::Runtime)?,
+        None => builder,
+    };
+    let builder = if variant.verbose {
+        builder
+            .with_log_level(ort::logging::LogLevel::Verbose)
+            .map_err(|_| ReadRefusal::Runtime)?
+    } else {
+        builder
+    };
+    // MLProgram with CPUAndGPU is the route measured on the Mac Neo: it kept
+    // every panel order and top hit against FP32 (decision 83).
+    let units = if variant.all_units {
+        CoreMLComputeUnits::All
+    } else {
+        CoreMLComputeUnits::CPUAndGPU
+    };
+    let builder = builder
+        .with_execution_providers([CoreMLExecutionProvider::default()
+            .with_model_format(CoreMLModelFormat::MLProgram)
+            .with_compute_units(units)
+            .with_static_input_shapes(static_width.is_some())
+            .build()
+            .error_on_failure()])
+        .map_err(|_| ReadRefusal::ProviderUnavailable)?;
+    builder
+        .commit_from_memory(bytes)
+        .map_err(|_| ReadRefusal::Runtime)
+}
+
+#[cfg(not(feature = "gpu-coreml"))]
+fn gpu_session_with(
+    _route: GteRoute,
+    _bytes: &[u8],
+    _variant: &CoreMlVariant,
+    _static_width: Option<usize>,
+) -> Result<Session, ReadRefusal> {
+    Err(ReadRefusal::Unsupported)
 }
 
 fn full_pair(route: GteRoute, ids: &[i64], mask: &[i64]) -> Result<(), ReadRefusal> {
@@ -406,6 +824,38 @@ fn run_pair(
     options: &RunOptions,
 ) -> Result<f32, ReadRefusal> {
     full_pair(route, ids, mask)?;
+    run_tensor(session, ids, mask, options)
+}
+
+/// The gte tokenizer's [PAD] id, bound by the compiler's special-token check.
+const PAD_ID: i64 = 50283;
+
+/// Right-pad an intact pair to a static bucket width with a zero mask.
+fn run_padded(
+    session: &mut Session,
+    route: GteRoute,
+    ids: &[i64],
+    mask: &[i64],
+    width: usize,
+    options: &RunOptions,
+) -> Result<f32, ReadRefusal> {
+    full_pair(route, ids, mask)?;
+    if width < ids.len() || width > route.max_pair_tokens() {
+        return Err(ReadRefusal::Budget);
+    }
+    let mut padded_ids = ids.to_vec();
+    let mut padded_mask = mask.to_vec();
+    padded_ids.resize(width, PAD_ID);
+    padded_mask.resize(width, 0);
+    run_tensor(session, &padded_ids, &padded_mask, options)
+}
+
+fn run_tensor(
+    session: &mut Session,
+    ids: &[i64],
+    mask: &[i64],
+    options: &RunOptions,
+) -> Result<f32, ReadRefusal> {
     let shape = [1, ids.len()];
     let tensor =
         |values| TensorRef::from_array_view((shape, values)).map_err(|_| ReadRefusal::Runtime);
@@ -426,21 +876,6 @@ fn run_pair(
     }
 }
 
-pub(super) fn configured_gpu_route() -> Option<GteRoute> {
-    #[cfg(all(
-        feature = "gte-cuda",
-        target_arch = "x86_64",
-        any(windows, all(target_os = "linux", target_env = "gnu"))
-    ))]
-    return Some(GteRoute::Cuda);
-    #[cfg(not(all(
-        feature = "gte-cuda",
-        target_arch = "x86_64",
-        any(windows, all(target_os = "linux", target_env = "gnu"))
-    )))]
-    None
-}
-
 pub(super) fn executable() -> Result<PathBuf, ReadRefusal> {
     std::env::current_exe().map_err(file_error)
 }
@@ -448,6 +883,40 @@ pub(super) fn executable() -> Result<PathBuf, ReadRefusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_non_finite_panel_logit_never_passes_the_gate() {
+        let row = |logit: f32| PanelRow {
+            index: 0,
+            logit,
+            reference: 1.0,
+            elapsed: std::time::Duration::ZERO,
+        };
+        // The largest of 0.01 and 0.02, within FP32 rounding.
+        assert!((panel_error(&[row(1.01), row(0.98)]) - 0.02).abs() < 1e-6);
+        assert!(panel_error(&[row(1.01), row(0.98)]) <= GPU_FP32_TOLERANCE);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(
+                panel_error(&[row(1.0), row(bad)]) > GPU_FP32_TOLERANCE,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn core_ml_pairs_use_the_smallest_static_bucket_that_holds_them() {
+        for (tokens, bucket) in [
+            (4, Some(32)),
+            (32, Some(32)),
+            (33, Some(64)),
+            (111, Some(128)),
+            (129, Some(256)),
+            (512, Some(512)),
+            (513, None),
+        ] {
+            assert_eq!(bucket_for(tokens), bucket, "{tokens} tokens");
+        }
+    }
 
     #[cfg(not(target_os = "macos"))]
     #[test]

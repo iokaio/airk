@@ -70,6 +70,7 @@ class PortablePackage(unittest.TestCase):
             for executable in (windows, macos, linux):
                 executable.write_bytes(b"inert fixture")
             with (mock.patch.object(scorer, "CATALOG", catalog),
+                  mock.patch.object(scorer, "MACOS_CATALOG", catalog),
                   mock.patch.object(scorer, "verify_payload") as payload,
                   mock.patch.object(scorer.subprocess, "run") as command):
                 command.return_value.stdout = json.dumps(report).encode("utf-8")
@@ -208,10 +209,16 @@ class PortablePackage(unittest.TestCase):
         self.assertEqual(pins["model_fp16.onnx"], (299592530,
                          "18acede2913b05211687cfd627d8b3d85bbb91ad36b44252263322760eb68d7b"))
         self.assertEqual(sum(size for size, _ in pins.values()), 454061307)
+        # macOS pins the Core ML placement rewrite in the same FP16 slot.
+        mac = model.read_catalog(os_name="macos")
+        self.assertEqual(mac["model_fp16.onnx"], (299850484,
+                         "3a6ba3ca8f917579e483f9db2699622bfbbd49003b83ea1f974abafb39c20f3f"))
+        self.assertEqual({name: pin for name, pin in mac.items() if name != "model_fp16.onnx"},
+                         {name: pin for name, pin in pins.items() if name != "model_fp16.onnx"})
         for os_name, prefix in (("windows", ""), ("linux", ""), ("macos", "AIRK.app/Contents/Resources/")):
             with self.subTest(os_name=os_name):
                 directory = prefix + "models/workbench-scoring/gte-reranker-modernbert-base/"
-                rows = {directory + name: pin for name, pin in pins.items()}
+                rows = {directory + name: pin for name, pin in (mac if os_name == "macos" else pins).items()}
                 hashes = {name: pin[1] for name, pin in rows.items()}
                 size = lambda name: rows[name][0]
                 self.assertEqual(model.verify_inventory(os_name, hashes, size), set(rows))

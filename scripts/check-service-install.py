@@ -318,16 +318,17 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         ping = second.receive(2)
         if ping.get("error") or ping.get("result") != {}:
             raise RuntimeError("Closing one HTTP client interrupted another session")
-        arguments = {"path":"sentinel.txt","start_line":1,"end_line":1,"response_mode":"full"}
+        # read_document is the advertised MCP read (decision 64); read_file is not.
+        arguments = {"path":"sentinel.md"}
         proof["responses"].append({"surviving_ping":ping}); retain()
         def read(method):
             deadline = time.monotonic() + 60
             for attempt in range(41):
                 if method == "mcp":
-                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":arguments}})
+                    second.send({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_document","arguments":arguments}})
                     result = second.receive(3)["result"]
                 else:
-                    result = second.api_read("read_file", arguments)
+                    result = second.api_read("read_document", arguments)
                 proof["responses"].append({"transport":method,"attempt":attempt,"result":result}); retain()
                 delay = reads.read_retry_delay(result)
                 if delay is None:
@@ -339,9 +340,9 @@ def modern_client_lifecycle(invoke, binary, installed_main, install, control, so
         if envelope.get("isError") is True:
             raise RuntimeError("Surviving HTTPS client failed its source read")
         body = json.loads(envelope["content"][0]["text"])
-        original = (source / "sentinel.txt").read_bytes()
-        if not any(hit.get("citation",{}).get("path") == "sentinel.txt" and hit["citation"].get("content_hash") == hashlib.sha256(original).hexdigest()
-                   and original.decode().strip() in hit.get("text","") for hit in body.get("hits",[])):
+        original = (source / "sentinel.md").read_bytes()
+        if (body.get("schema") != "airk.agent.document/1" or body.get("path") != "sentinel.md"
+                or not any(original.decode().strip() in (row.get("text") or "") for row in body.get("locations") or [])):
             raise RuntimeError("Surviving HTTPS client lost exact original source evidence")
         api = read("json_api")
         if (api.get("isError") or parity_envelope(envelope, transport) != parity_envelope(api, transport)
@@ -482,7 +483,7 @@ def main():
                 print("Checking service-owned HTTPS sessions and instance-fenced Stop/Start...", flush=True)
                 http_source = fixture / "https-source"
                 http_source.mkdir()
-                (http_source / "sentinel.txt").write_bytes(original)
+                (http_source / "sentinel.md").write_bytes(original)
                 health = modern_client_lifecycle(invoke, binary, installed_main, install, control, http_source,
                                                  fixture / "index-state", health, fixture / "https-lifecycle-evidence.json",
                                                  cli=cli)
@@ -654,7 +655,7 @@ def main():
                 raise RuntimeError("Runtime uninstall changed project data")
             if not control.is_dir() or sha256(state_owner) != state_owner_digest:
                 raise RuntimeError("Runtime uninstall removed durable service state or ownership")
-            if modern and (http_source / "sentinel.txt").read_bytes() != original:
+            if modern and (http_source / "sentinel.md").read_bytes() != original:
                 raise RuntimeError("Native lifecycle changed the owned HTTPS source")
             check_payload_unchanged(payload, inventory, identity)
             if source_pair is not None:

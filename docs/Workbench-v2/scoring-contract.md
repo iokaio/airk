@@ -28,7 +28,33 @@ Coordinator contract decision of 6 December 2026, under decisions 76 and 83. The
 | `session_failed` | The GPU session failed to open, or its inference failed. |
 | `gpu_warming` | The GPU route is loading in the background. CPU carries scoring until the GPU session is resident. |
 
-Apple silicon Core ML reports backend `metal` with vendor `apple`. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
+Apple silicon Core ML reports backend `metal` with vendor `apple`. See [the Core ML route](#core-ml-route-on-apple-silicon) for the placement exemption and its conditions. The field is additive, and older readers ignore it. The semantic cases are in `crates/airk-core/tests/workbench_scoring_status.rs`.
+
+## Core ML route on Apple silicon
+
+**Decision 83 amendment, approved by the user on 6 December 2026, with correctness and speed conditions.** On Apple silicon with macOS 15 or later, the FP16 slot runs through ONNX Runtime's Core ML provider. The user chose the following route after the Neo measurements below:
+
+- **Graph.** The macOS catalog, `scripts/workbench-scoring/gte-catalog-macos.json`, pins the Core ML placement rewrite of the publisher FP16 graph in the `model_fp16.onnx` slot. It is 299,850,484 bytes, SHA-256 `3a6ba3ca8f917579e483f9db2699622bfbbd49003b83ea1f974abafb39c20f3f`. The rewrite (`scripts/workbench-scoring/gte-mac/coreml_graph.py`) replaces the 44 rotary `Neg` nodes with `Mul` by an FP16 `-1`, removes the redundant mask `Expand`, and replaces the boolean sliding-window chain with a slice of a constant table. Its logits are bitwise identical on ORT CPU. The packager derives it from the pinned publisher graph and refuses on any mismatch. The service verifies it at load like every other scoring file (decision 71). The other five catalog rows are unchanged.
+- **Session.** MLProgram with compute units CPUAndGPU. Static shapes only: one batch-1 session per width bucket, 32, 64, 128, 256 and 512 tokens. A bucket opens on first use, and each pair is right-padded to the smallest bucket that holds it, with a zero attention mask. Dynamic shapes and compute units ALL are never used.
+- **Correctness condition.** At admission, the route scores the first four frozen panel pairs. Each logit must be within 0.05 of the FP32 reference (`gte-panel-fp32.json`), or the route is refused with `model_verification_failed`, or with `session_failed` if it cannot score. Any later Core ML failure keeps scoring on INT8 CPU until the next settings change.
+- **Speed condition.** On the Neo, the route must be faster than INT8 CPU on the pinned timing plan: the 30-pair panel at natural widths, one warm-up pass, then five timed passes, comparing the medians. It is: 426.8 ms against 837.1 ms.
+- **Compiled-model cache and trust boundary.** Core ML keeps compiled bundles under `~/Library/Caches/io.iokaio.airk.service/com.apple.e5rt.e5bundlecache`, which is mutable user state outside the signed payload. Every Core ML compile and purge in the service holds one process-wide lock. Before a resident's first compile, the service purges the cache and confirms it is absent or empty, or refuses with `session_failed`. Removal refuses when the caches folder, the bundle directory or the cache is a link, or is not a directory owned by the user, at removal time, and it never traverses links inside the cache. The service purges again after the sessions close. A failed cleanup retires the route with `session_failed` until the owner changes a scoring setting. A process running as the same user can change this cache, the model files and AIRK's own state at any time. Such a process is outside AIRK's local trust model (decision 24 and the local trust simplification), so the purge is a consistency step, not an fd-bound filesystem transaction (coordinator ruling on the Copilot recheck, 7 December 2026).
+- **Placement.** With the rewrite and static shapes, ORT places all 1,378 nodes in one Core ML partition, with none on its CPU provider. Core ML's own compute plan still chooses devices internally, so status keeps the "shape helpers on CPU" disclosure, and the nine-helper placement proof below does not apply to Core ML in 1.9.
+
+Mac Neo measurements (A18 Pro, 8 GiB, macOS 26.5.1, static ORT 1.30.0 with Core ML, service `6d60d67d…f353`):
+
+| Variant | ORT placement | Panel pass, median | Max / mean error against FP32 | Groups in FP32 order | Result |
+| --- | --- | ---: | --- | ---: | --- |
+| INT8 CPU, 4 threads | CPU | 837.1 ms | 1.41 (INT8) | 10/10 | Baseline |
+| Original graph, dynamic, CPUAndGPU | 89 partitions, 316 CPU nodes | 20,422 ms | 0.0153 / 0.0053 | 10/10 | 25 times slower than CPU |
+| Original graph, dynamic, ALL | 89 partitions, 316 CPU nodes | 20,406 ms | 0.0153 / 0.0053 | 10/10 | Slower than CPU |
+| Original graph, static, CPUAndGPU | 23 partitions, 138 CPU nodes | 728 ms | 3.26 / 0.219 | 8/10 | Fails the gate |
+| Original graph, static, ALL | 23 partitions, 138 CPU nodes | 500 ms | 0.0252 / 0.0047 | 10/10 | Each bucket takes about 13 s to load |
+| Rewritten graph, dynamic, either | — | — | — | — | Core ML aborts the process |
+| Rewritten graph, static, ALL (Neural Engine) | 1 partition | 200 ms | 3.27 / 0.327 | 7/10 | Fails the gate |
+| **Rewritten graph, static, CPUAndGPU (shipped)** | **1 partition, 0 CPU nodes** | **426.8 ms** | **0.0118 / 0.0022** | **10/10** | **Shipped** |
+
+Each shipped bucket loaded in 1.7 to 2.6 s. Admission, including the bundle read and three buckets for the four gate pairs, took 8.0 s. With every panel pair padded to one bucket, a pass took 1,551 ms at 256 tokens and 3,432 ms at 512 tokens, both within the gate (0.0137 maximum error). That is about 52 and 114 ms per pair. The earlier probe measured INT8 CPU at about 315 ms per 512-token pair. Peak process memory with all five buckets and a CPU session was 2.43 GB. INT8 CPU with 2, 4 and 6 threads took 930, 833 and 770 ms per pass. The Neo reports `FEAT_SME2`, which the static ORT build does not use because KleidiAI is off.
 
 ## Linux CUDA prerequisites
 
@@ -43,7 +69,7 @@ Packaging checks each file against `scripts/workbench-scoring/gte-catalog.json` 
 
 The service uses static ONNX Runtime 1.30.0 through `ort` 2.0.0-rc.10. The INT8 graph (about 151 MB) runs on CPU on all platforms, with up to four 512-token pairs. Optional GPU routes use the FP16 graph (299,592,530 bytes) for up to eight 512-token pairs within the measured provider bound. AIRK owns padding and truncation. Embedded tokenizer padding stays disabled.
 
-NVIDIA CUDA on Windows and Linux uses the user's installed CUDA and cuDNN libraries. macOS uses CPU, as do Radeon and Intel systems on Windows and Linux. The Mac Neo provider measurements and follow-up are in [Known issues](known-issues.md). AIRK ships no vendor libraries. It falls back to CPU when libraries are missing or placement or memory admission fails. At session creation, each GPU provider must demonstrate that at most its nine pinned shape helpers can run on CPU and that the matrix, attention, activation and normalization work stays on GPU. GPU memory admission includes a margin above measured demand. GPU status names the actual backend and discloses shape helpers on CPU. If CPU scoring also cannot complete within the deadline, the result reports ordinary order or the unscored selection. [Decision 74](decisions.md)
+NVIDIA CUDA on Windows and Linux uses the user's installed CUDA and cuDNN libraries. On Apple silicon with macOS 15 or later, the FP16 graph runs through ONNX Runtime's Core ML provider (decision 83). Intel Macs, earlier macOS versions, and Radeon and Intel systems on Windows and Linux use CPU. The Mac Neo provider measurements and follow-up are in [Known issues](known-issues.md). AIRK ships no vendor libraries. It falls back to CPU when libraries are missing or placement or memory admission fails. At session creation, each GPU provider must demonstrate that at most its nine pinned shape helpers can run on CPU and that the matrix, attention, activation and normalization work stays on GPU. GPU memory admission includes a margin above measured demand. GPU status names the actual backend and discloses shape helpers on CPU. If CPU scoring also cannot complete within the deadline, the result reports ordinary order or the unscored selection. [Decision 74](decisions.md)
 
 ### Windows CUDA route (decision 76)
 

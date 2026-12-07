@@ -11,6 +11,8 @@ publish.workspace = true
 
 [features]
 gpu-cuda = ["local-inference", "airk-service/gpu-cuda"]
+# Apple-silicon gte scoring through ORT's Core ML provider (decision 83).
+gpu-coreml = ["local-inference", "airk-service/gpu-coreml"]
 default = []
 gte-cuda = ["local-inference", "airk-service/gte-cuda"]
 gte-model-tests = ["local-inference", "airk-service/gte-model-tests"]

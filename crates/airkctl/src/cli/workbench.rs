@@ -322,7 +322,7 @@ fn scoring_console_status(
 }
 
 fn scoring_status_text(status: &airk_core::workbench_scoring::Status) -> String {
-    use airk_core::workbench_scoring::{Backend, Verification};
+    use airk_core::workbench_scoring::{Backend, FallbackReason, Verification};
     let verification = match status.verification {
         Verification::Unchecked => "Pending file verification",
         Verification::Verified => "Verified: matches this build's fingerprints",
@@ -339,9 +339,31 @@ fn scoring_status_text(status: &airk_core::workbench_scoring::Status) -> String 
     };
     let setting = |enabled| if enabled { "on" } else { "off" };
     // The typed reason the CPU route carries scoring; absent while a GPU route is active.
+    // One line on every platform: the contract code, then plain text.
     let fallback = status
         .fallback_reason
-        .map(|reason| format!("\nGPU fallback: {}", reason.as_str()))
+        .map(|reason| {
+            let text = match reason {
+                FallbackReason::NoGpuRoute => "this build has no GPU route",
+                FallbackReason::DisabledBySetting => "GPU scoring is off in settings",
+                FallbackReason::OsUnsupported => {
+                    "the operating system is too old for the GPU route"
+                }
+                FallbackReason::PrerequisiteMissing => "a GPU prerequisite is not installed",
+                FallbackReason::PrerequisiteMismatch => {
+                    "a GPU prerequisite is not the required version"
+                }
+                FallbackReason::ProviderLoadFailed => "the GPU provider could not be loaded",
+                FallbackReason::ModelVerificationFailed => {
+                    "the GPU model files failed verification"
+                }
+                FallbackReason::DeviceUnavailable => "no supported GPU was found",
+                FallbackReason::InsufficientMemory => "not enough memory for the GPU route",
+                FallbackReason::SessionFailed => "the GPU session failed",
+                FallbackReason::GpuWarming => "the GPU route is still loading",
+            };
+            format!("\nCPU fallback: {} ({text})", reason.as_str())
+        })
         .unwrap_or_default();
     format!(
         "Built-in model: {}\nRevision: {}\nVerification: {verification}\nActive route: {route}{fallback}\nSearch reranking {} (default on)\nScreen context selection {} (default on)\nReranking results may vary with the query, indexed content, and scoring model.",

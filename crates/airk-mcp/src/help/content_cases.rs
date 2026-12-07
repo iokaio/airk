@@ -184,10 +184,37 @@ fn current_help_tasks_have_complete_native_guides_and_continuations() {
                 "INT8 runs on CPU",
                 "FP16 graph",
                 "NVIDIA CUDA on Windows and Linux",
-                "macOS uses CPU",
+                "Core ML on Apple silicon",
                 "Apache-2.0",
                 "ordinary order",
             ],
+        ),
+        (
+            "gpu-scoring-status",
+            vec![
+                "CPU fallback:",
+                "fallback_reason",
+                "disabled_by_setting",
+                "os_unsupported",
+                "gpu_warming",
+                "workbench.scoring.gpu",
+            ],
+        ),
+        (
+            "gpu-scoring-windows",
+            vec!["12.8.1", "cuDNN 9.10.2", "8.6", "never searches PATH"],
+        ),
+        (
+            "gpu-scoring-linux",
+            vec![
+                "Ubuntu 24.04",
+                "libcudnn9-cuda-12=9.10.2.21-1",
+                "LD_LIBRARY_PATH",
+            ],
+        ),
+        (
+            "gpu-scoring-macos",
+            vec!["macOS 15", "Nothing extra is installed"],
         ),
         (
             "model-enrollment",

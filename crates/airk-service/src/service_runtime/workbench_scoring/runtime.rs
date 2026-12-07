@@ -220,12 +220,11 @@ pub(in crate::service_runtime) fn resource_policy(
 }
 
 /// The GPU route is on by default; the owner's `workbench.scoring.gpu`
-/// setting turns it off. A recorded refusal keeps the CPU route until the
-/// next settings change revokes the session.
+/// setting turns it off, and Core ML also needs macOS 15. A recorded refusal
+/// keeps the CPU route until the next settings change revokes the session.
 pub(super) fn preferred_route(state: &super::super::State) -> GteRoute {
-    if super::gpu_enabled()
-        && state.scoring_runtime.observe().gpu_refusal.is_none()
-        && let Some(route) = model::configured_gpu_route()
+    if state.scoring_runtime.observe().gpu_refusal.is_none()
+        && let Some(route) = super::admitted_gpu_route()
     {
         return route;
     }
@@ -306,6 +305,8 @@ impl<T: Send + 'static> Owner<T> {
         if let ControlResponse::AgentSettings { document } = &response {
             let mut custody = self.custody();
             let retired = custody.revoke();
+            // A settings change retries an admitted GPU route and its cleanup.
+            super::coreml_cache::clear_cleanup_failure();
             if super::scoring_requested(document) {
                 custody.enable();
             }
@@ -504,6 +505,8 @@ impl<T: Send + 'static> Owner<T> {
                     | ReadRefusal::PrerequisiteMissing
                     | ReadRefusal::PrerequisiteMismatch
                     | ReadRefusal::DriverMismatch
+                    // A lazy Core ML bucket refused by scoring-local memory admission.
+                    | ReadRefusal::InsufficientHostMemory
                     | ReadRefusal::InsufficientDiscreteMemory
                     | ReadRefusal::InsufficientSharedMemory
                     | ReadRefusal::SharedBudgetUnavailable

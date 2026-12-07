@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Built-in gte payload and route limits shared by the service and retrieval.
 
-use super::Backend;
+use super::{Backend, Vendor};
 use crate::identity::{Sha256Digest, framed_digest};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
@@ -25,6 +25,8 @@ pub const GTE_GPU_COLD_MS: u64 = 30_000;
 pub enum GteRoute {
     Cpu,
     Cuda,
+    /// ONNX Runtime's Core ML provider on Apple silicon (decision 83).
+    CoreMl,
 }
 
 impl GteRoute {
@@ -34,19 +36,34 @@ impl GteRoute {
         match self {
             Self::Cpu => Backend::Cpu,
             Self::Cuda => Backend::Cuda,
+            Self::CoreMl => Backend::Metal,
         }
+    }
+
+    pub const fn vendor(self) -> Vendor {
+        match self {
+            Self::Cpu => Vendor::Other,
+            Self::Cuda => Vendor::Nvidia,
+            Self::CoreMl => Vendor::Apple,
+        }
+    }
+
+    pub const fn is_gpu(self) -> bool {
+        !matches!(self, Self::Cpu)
     }
 
     pub const fn graph(self) -> &'static str {
         match self {
             Self::Cpu => "model_int8.onnx",
-            Self::Cuda => "model_fp16.onnx",
+            Self::Cuda | Self::CoreMl => "model_fp16.onnx",
         }
     }
 
+    /// Core ML keeps the CPU pair bound: its measured peak at four 512-token
+    /// pairs was 2.1 GB of unified memory on the 8 GB Mac Neo.
     pub const fn max_pairs(self) -> usize {
         match self {
-            Self::Cpu => 4,
+            Self::Cpu | Self::CoreMl => 4,
             Self::Cuda => 8,
         }
     }
