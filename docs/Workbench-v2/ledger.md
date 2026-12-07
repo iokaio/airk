@@ -6512,3 +6512,41 @@ passed. Nextest run `edf9bc21-37ab-42d7-bae9-08bc7a06ffed` (airk-kernel,
 `--no-default-features`, `test(service_resources::)`) ran 20 tests, all passed,
 572 skipped. Run `bd10c50e-3ada-4cbd-9cc9-1bfa1b41b213` (airk-supervisor,
 `--no-default-features`) ran 92 tests, all passed, 2 skipped.
+
+## 6 December 2026 — Marketplace README and Help placeholder regressions
+
+- **12.6.** The 1.8.219 session was saved under the automatic window-scope
+  key. After the upgrade, 1.8.220 reads under the stored default and lists
+  `service.project` sessions, so the earlier session is not offered. It
+  remains on disk. The user decided on 6 December that 12.6 needs no
+  product change and no known issue, because no 1.8.2xx installation
+  exists outside this machine. Session-history keying stays as it is,
+  and the harness is unchanged.
+
+Two extension unit tests that the gate-fix run first treated as unrelated are
+regressions on the integration head.
+
+- **README opens with Requires AIRK Service.** a682628d9 (cherry-pick of
+  c38b1d030, the 1.9 Marketplace listing) put an introduction and a
+  screenshot ahead of the section. U59 (split plan) requires the listing to
+  open with the AIRK Service requirement, and no decision changed that. The
+  introduction now follows the requirement under **What AIRK does**.
+- **Every route has exactly one help topic.** That test also requires Help
+  bodies to contain no links or markup (`<[a-z]`). 3f9c47c7d (cherry-pick of
+  a9280071) added `<project-folder>`, `<indexed-path>` and `<hash>` to the
+  citation snapshot command. f8ed0a236 added `'<folder>'` to the Copilot
+  folder-trust commands and `/trail <session>` to the console guide. The
+  placeholders now use the uppercase form the Help already uses (`FOLDER`).
+  The native catalog, the shared manifest and the sealed Admin assets were
+  regenerated on the preparation branch. That branch also carried the
+  Explorer `searchView` change from 38460cd4c. Integration regenerates
+  the outputs from the reviewed text fixes and the integrated source.
+
+Run as `TYAI	dotn` in the `prep-extension-gate-fixes` worktree, with its own
+`target/`, 16 jobs and incremental compilation on.
+`cargo nextest run --profile ci -p airk-mcp --lib --no-default-features --locked --offline --timings -j 16 -E 'test(help_content_manifest_matches_native_owners) | test(ui_pilot_help_native_cases)'`
+with `AIRK_WRITE_HELP_CONTENT=1` and `AIRK_WRITE_UI_PILOT_HELP=1` passed 2
+tests with 207 skipped in 168 s including the build (run
+`d1286aa2-ad61-418b-9ca8-7f5de67b2669`). `build-explorer.cjs
+--write-help-manifest`, the Admin build and `npm run check --prefix
+packages/admin` exited 0.

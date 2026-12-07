@@ -947,7 +947,7 @@ Check the listed coverage and missing roots. Select Index this folder to open se
 
 The result opens at its cited location and the panel shows which selected roots answered. Search and indexing start zero agents.
 
-Run `{{client}} citation snapshot --root <project-folder> --path <indexed-path> --known-hash <hash>` to capture the saved local file and verify it against the citation's hash.
+Run `{{client}} citation snapshot --root PROJECT_FOLDER --path INDEXED_PATH --known-hash HASH` to capture the saved local file and verify it against the citation's hash.
 
 ## workbench-context
 title: How do I select search evidence for work in progress?
@@ -1411,7 +1411,7 @@ words: agent feedback, folder trust, copilot exit, permission prompts, sign in, 
 
 When a launched agent offers an approval through its protocol, read the request, check its target and choose an available answer. Workbench sends that choice to the agent. When the agent requires an interactive terminal action, Workbench shows the reason, a credential-screened diagnostic when available and what to do in the CLI.
 
-For Copilot folder trust, Workbench shows numbered steps. First, open a terminal and run the command shown. On Windows it is `Set-Location -LiteralPath '<folder>'; copilot` for PowerShell. On macOS and Linux it is `cd '<folder>' && copilot`. The web Workbench has a Copy button. Then, when Copilot asks "Confirm folder trust", choose "Yes, and remember this folder for future sessions"; plain "Yes" lasts only for that session. Finally, exit Copilot and retry. If startup access could not be verified, sign in if Copilot asks. A folder name that cannot be quoted safely gets a plain instruction instead of a command. Workbench does not pass Copilot's --trust-folder, because it activates the folder's hooks, MCP servers and plugin settings. Trust stays your one-time choice. Follow the corresponding instruction for sign-in, a usage limit or configuration.
+For Copilot folder trust, Workbench shows numbered steps. First, open a terminal and run the command shown. On Windows it is `Set-Location -LiteralPath 'FOLDER'; copilot` for PowerShell. On macOS and Linux it is `cd 'FOLDER' && copilot`. The web Workbench has a Copy button. Then, when Copilot asks "Confirm folder trust", choose "Yes, and remember this folder for future sessions"; plain "Yes" lasts only for that session. Finally, exit Copilot and retry. If startup access could not be verified, sign in if Copilot asks. A folder name that cannot be quoted safely gets a plain instruction instead of a command. Workbench does not pass Copilot's --trust-folder, because it activates the folder's hooks, MCP servers and plugin settings. Trust stays your one-time choice. Follow the corresponding instruction for sign-in, a usage limit or configuration.
 
 Select Retry in the web Workbench or use /retry in the console to prepare a fresh preview. Review and confirm Send as a separate step. If delivery was unconfirmed, check the earlier turn's activity first.
 
@@ -1525,7 +1525,7 @@ If Copilot needs folder trust, the console prints numbered steps and the command
 
 One explicit Send submits the approved live turn and the console reports its outcome or uncertainty. If the agent stops, follow the recovery step in the console. Enter /retry to prepare a fresh preview, then review and confirm Send separately.
 
-Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail <session> command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
+Use /turn-activity during the live console session to inspect the admitted AIRK reads. After reopening the console, enter the displayed /trail SESSION command to read the same recording and continue with its native cursor. A copied AIRK locator from an ended turn or recording service generation fails at transport and returns no data. The attempt leaves no trail row.
 
 Use /context to add, pin, edit, trim or remove evidence, /history to keep or exclude entries, and /skill to choose a release instruction or supply explicit text. Press F1 to see the available actions. Each edit gets a fresh draft revision. If the service is stopped, use `{{client}} service start`. If the catalog is empty, configure a project with an indexed scope.
 

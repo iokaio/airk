@@ -1,9 +1,5 @@
 # AIRK: Local Search for Coding Agents
 
-AIRK indexes your code and documents on your own machine. AIRK Workbench v2 lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
-
-![AIRK Workbench in VS Code with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-vscode.png)
-
 ## Requires AIRK Service
 
 This extension is the VS Code front end of **AIRK Service**, a separately installed local program that indexes your code and documents and answers searches on this computer. The extension contains no service and no native code. **Installing or updating this extension never installs, updates, repairs or removes AIRK Service.** The service has its own installer and uninstaller.
@@ -17,6 +13,12 @@ To install manually, download AIRK Service from **https://airk.ioka.io/** or the
 - **Linux:** extract the archive and run its `install.sh`.
 
 Each platform also has a portable archive that runs without an installer. Confirm the service with `airk service status`. The extension finds the service only through the installer's per-user install record, verifies the installed `airk` before running it, and reaches the service only through `airk`.
+
+## What AIRK does
+
+AIRK indexes your code and documents on your own machine. AIRK Workbench v2 lets you search that evidence from VS Code, send exactly the passages you choose to the coding agent you pick, and keep a record the next person can reopen. Indexing, search and scoring run locally, with no cloud service or API key.
+
+![AIRK Workbench in VS Code with cited search results from a fictional fixture](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-workbench-vscode.png)
 
 ## Workbench v2
 
