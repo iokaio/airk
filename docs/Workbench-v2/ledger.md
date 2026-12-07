@@ -7441,6 +7441,56 @@ Arbiter export scripts. Five `test_release_version` cases hit a `download_tests`
 module name clash under discovery. `test_installer_cli_alias` needs
 `AIRK_INSTALLER_ALIAS_TEST_ROOT`. These are left to their owners.
 
+## 7 December 2026 · Decision 85 integration-head rebase
+
+Replayed `aac104db6..92a5e16da` onto `679b7907e` on
+`prep/remove-index-split-r2`. The tested source was `636ab3269`, and
+`prep/remove-index-split` still points to `92a5e16da`. The Admin generator
+sealed the merged readiness and Help sources as `app.685effa7.js` and the
+three companion assets. The I3 fixture generator now emits the landed
+`indexes.status` operation, including its existing local-read conformance
+row. The two ledger histories are in date order.
+
+Windows shell, default owner and interactive Explorer were verified as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP was unavailable in the session, and local tools supplied the
+source and validation evidence. Cargo used the worktree's `target/`, Rust
+1.100.1, offline resolution, `CARGO_INCREMENTAL=1` and 16 build jobs.
+The verified static ORT input, MiniLM profile, GTE cache, matched companion
+hashes and exact commands are recorded under `temp/wb-remove-split-r2/`.
+
+- `cargo clippy --workspace --all-targets --locked --timings --jobs 16 -- -D warnings`
+  passed in 118.206 s with default features. The report is
+  `cargo-timing-20261207T100027211Z-719555f3e0ee951c.html`.
+- `cargo fmt --all --check`, VS Code TypeScript compilation, the four-file
+  Admin asset drift check, I3 semantic fixtures, 13 terminal registry
+  fixtures, and check-repo all passed. Check-repo verified 5,176 public
+  files, I2 and I3 TypeScript generation and 362 Help mappings with
+  four pending and zero errors. The branch whitespace command is
+  `git diff --check 679b7907e`.
+- Admin ran 299 tests with 297 passed and two skipped. Shared UI ran 254
+  with 253 passed and one skipped. The Help suite ran 22 cases. Its two
+  browser observer skips under host Node 24.21.0 passed when selected
+  against the retained Node 24.15.0.
+- A single all-features Nextest run across the 13 touched crates used
+  profile `ci`, `--locked --timings --build-jobs 16` and
+  `--ignore-default-filter`. It ran 5,585 tests across 105 binaries in
+  1,477.290 s, with 5,584 passed, one failed and 80 skipped. Total command
+  time was 1,807.873 s and the Cargo report is
+  `cargo-timing-20261207T100540769Z-719555f3e0ee951c.html`.
+- `management_workspace_defaults_cross_browser_cookie_native_i2_and_cli`
+  failed when the MCP response omitted `private/policy.md`. The assertion
+  is unchanged from `679b7907e`. The existing workspace-default entry in
+  [Known issues](known-issues.md) records a coverage and timing problem in
+  the same test. The cause of this earlier assertion failure is open.
+  Both kernel layout campaigns, the console citation parity test, the
+  typed split catalog refusal and the long store backlog test passed.
+
+The owned test processes settled. The UI cache, test scratch and temporary
+companion copies were removed. The build target and local receipts remain.
+Free space after cleanup was 780,244,094,976 bytes on C: and
+1,953,647,616,000 bytes on D:. The branch is local.
+
 ## 7 December 2026 · macOS gte catalog admitted as a container input
 
 The full Python packaging run on the landed head `8cbf45786` failed `test_container_inputs.test_all_external_rust_test_inputs_are_exact_manifest_files`. The Core ML route added `include_bytes!("../../../../scripts/workbench-scoring/gte-catalog-macos.json")` in `airk-service/src/scoring_qualification/mod.rs`. The container manifest, the Dockerfile and `.dockerignore` did not list that file. The cause was the landing recipe: the macOS landing ran all 14 decision 50 packaging modules, but `test_container_inputs` is not one of them, so the omission went unnoticed. The fix, on `prep/coreml-container-input`, admits the exact file beside `gte-catalog.json` in `scripts/container-inputs.json`, the `.dockerignore` allow list and the Dockerfile `COPY`. The other `include_bytes!` and `include_str!` inputs added in `679b7907e..8cbf45786` were checked against the manifest: `build-service-runtime.py`, `gte-panel-tensors.json` and `gte-panel-fp32.json` were already listed. Decision 50 now runs `test_container_inputs` in any batch that changes Rust sources containing `include_bytes!` or `include_str!`, or the container manifest, Dockerfile or `.dockerignore` (coordinator, 7 December 2026).
