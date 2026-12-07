@@ -1,6 +1,6 @@
 # AIRK 1.9.0
 
-**Status: TBD.** This is the release text for 1.9.0. It is not a published release. 1.9.0 is built only after the [release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.220 candidate. Until then every build is 1.8.x. The final version and build identities, the gate results and the platform packages below are marked `TBD`.
+**Status: TBD.** This is the release text for 1.9.0. It is not a published release. 1.9.0 is built only after the [release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.x candidate. Until then every build is 1.8.x. The final version and build identities, the gate results and the platform packages below are marked `TBD`.
 
 | Item | Value |
 | --- | --- |
@@ -8,7 +8,7 @@
 | Source commit on `feat/workbench2` | TBD |
 | Windows installer and SHA-256 | TBD |
 | VSIX and SHA-256 | TBD |
-| Gate candidate | TBD (installed 1.8.220) |
+| Gate candidate | TBD (installed 1.8.x candidate) |
 | Release gate result | TBD |
 
 AIRK 1.9 is the first release of AIRK Workbench v2. Workbench is where you check an agent's work against indexed evidence, in the browser, in VS Code and in the terminal. AIRK still indexes and searches on your own machine. The bundled scorer now ranks results offline as well.
@@ -99,13 +99,15 @@ The service installer and the portable archives include `Alibaba-NLP/gte-reranke
 - `airk scoring status` shows the model, its verification and the active route.
 - `airk scoring off` turns off Search reranking. `airk scoring off --screen-context` turns off Screen context selection.
 
-Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). Scoring uses the GPU where the machine supports it, and the built-in INT8 graph on CPU everywhere else:
+Model files are verified by exact length and SHA-256 against fingerprints compiled into the signed build (decision 71). GPU scoring is on by default. Turn it off with `workbench.scoring.gpu`.
 
-- **Windows and Linux with an NVIDIA GPU (decision 76).** The installers and portable archives ship AIRK's own signed ONNX Runtime CUDA provider images and a sealed closure descriptor. You install NVIDIA CUDA and cuDNN yourself, at the exact versions Help names (versions: **TBD**). AIRK ships no NVIDIA libraries. Before loading, AIRK checks the provider and prerequisite bytes and loads them only from validated locations.
-- **Apple silicon on macOS 15 or later (decision 83).** Scoring uses Core ML, which is part of macOS and uses the GPU and Neural Engine. Nothing extra is installed. Earlier macOS versions score on CPU.
-- **Everything else, or when a check fails.** When the prerequisites are missing or do not match, or Core ML or the model fails its checks, scoring uses the INT8 CPU route. `airk scoring status` reports the actual route and the typed reason, and Help says exactly what to install.
+- **Windows and Linux x64 with an NVIDIA GPU (decision 76).** The installers and portable archives include AIRK's ONNX Runtime CUDA providers and a sealed dependency descriptor. The Windows provider DLLs are signed. You need an NVIDIA GPU with compute capability 8.6 or later and a driver that supports CUDA 12.8. Install CUDA 12.8 Update 1 and cuDNN 9.10.2 for CUDA 12 (9.10.2.21 on Linux) as described in `airk help gpu-scoring-windows` or `airk help gpu-scoring-linux`. AIRK checks the provider and prerequisite files and loads them only from validated locations.
+- **Apple silicon on macOS 15 or later (decision 83, as amended).** Scoring uses the macOS Core ML provider in CPUAndGPU mode. Core ML chooses where work runs within that mode. It must pass a score check against the FP32 reference when the route opens. AIRK uses the built-in INT8 CPU route on earlier macOS versions and when Core ML is unavailable.
+- **CPU fallback on every platform.** The built-in INT8 CPU graph handles scoring when the GPU route is off, unavailable or fails its checks. It also handles scoring while the GPU session warms up in the background or while Core ML prepares a needed input size. `airk scoring status` reports the active route and prints `CPU fallback: <code> (<text>)`. During warm-up the code is `gpu_warming`.
 
-GPU qualification and timings: **TBD**. If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
+The ledger records a warm batch of four pairs at about 44 ms on an NVIDIA RTX A6000 on Windows and 909 ms on the same machine's CPU. The Linux CUDA candidate took about 44 ms for a warm four-pair batch under WSL2. On the Mac Neo, a pass over the 30-pair panel took about 430 ms with Core ML and about 840 ms with INT8 CPU. Final release GPU qualification and timings are **TBD**. [Workbench ledger](../Workbench-v2/ledger.md#6-december-2026--release-windows-cuda-route-on-the-a6000)
+
+If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernBERT) ship with the model. The old Arbiter and Focus models, `airk arbiter` commands, Answer and Gather Context are removed (decision 72).
 
@@ -132,7 +134,13 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 
 ### Index split removed
 
-Splitting an index into a new destination index is no longer available (decision 85). The Admin Index library split panel, the VS Code Explorer split review and split status read, the seven `catalog.split_*` Admin operations, split recovery and its Help topic are removed. The advice for groups with different lifecycles now recommends query filters or a separate index set up for the other group, instead of a split. Ordinary indexing, permanent exclusions, retirement and index sets are unchanged. [Decision 85](../Workbench-v2/decisions.md)
+Version 1.9 removes the operation that moved part of an index into a new destination index (decision 85). The Admin and VS Code controls, native operations, split jobs and recovery, and Help are removed with it. To work with groups that have different lifecycles, use query filters or set up a separate index. [Decision 85](../Workbench-v2/decisions.md)
+
+### Startup status and resident-project caps
+
+When a scoped index status read reaches its deadline during the service startup window, AIRK reports **Service starting** (decision 84). Index readiness and counts are unknown until the service supplies an observation. After the startup window, a read that reaches its deadline reports the timeout.
+
+AIRK applies the resident-project cap when admitting a new project. The available memory budget can lower the limit further. Balanced and Responsive cap resident projects at 1 below 15 GiB of detected RAM, 2 from 15 to below 30 GiB, 4 from 30 to below 60 GiB, and 8 at 60 GiB or more. Throughput doubles those caps. An explicit memory override uses the computed limit from its configured budget. The default Balanced preset keeps at most one project resident on an 8 GiB machine. [Resident-project caps](../Workbench-v2/ledger.md#6-december-2026--resident-project-caps-user-decision-prepmemory-reservation)
 
 ## Upgrade and compatibility
 
@@ -140,13 +148,13 @@ Splitting an index into a new destination index is no longer available (decision
 - **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../testing/integrated-suite.md#10-in-place-upgrade)
 - **Executable names.** The service is `airksvc` and the CLI is `airk` (decision 19). `airkctl` is no longer installed, and there are no compatibility aliases. Setup offers `rk` as a shortcut for `airk`. Update scripts that call `airkctl`.
 - **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Project-wide index pause and resume and cross-index record listing need `--index` in this release (decisions 32 and 34).
-- **Index split state.** An installation whose catalog recorded a split (source-policy contract 2 or higher, or the split tables) is refused as an old format with the code `index_catalog_split_retired`, and nothing in it is changed. A catalog that never ran a split, including every 1.8.220 installation checked, upgrades in place and keeps its indexes.
+- **Index split state.** Setup refuses a catalog with source-policy contract 2 or higher or with retired split tables. It reports `index_catalog_split_retired` and leaves the catalog unchanged. Current-format catalogs without these markers remain eligible for an in-place upgrade.
 - **Index store.** The plain index store is format 2. An index built before it reports that it needs a rebuild and is not migrated. AIRK keeps no change history, so use Git to see what changed.
 - **Workbench records.** Workbench records use their own versioned formats, separate from `airk-state/1`. A store of an unknown version is refused, not converted. Records from the old Explorer store are not migrated (decisions 11 and 37). An older v1 `imports.sqlite3` archive is refused for writing and recreated empty; import again from the original bundle (decision 43).
 - **Portable installations.** An earlier flat portable install record is refused with `install_file_malformed`. Set up from the new archive (decision 75).
 - **VS Code extension.** The extension needs AIRK Service installed separately and VS Code 1.140 or later. It checks compatibility by contract range rather than by equal versions (decision 13).
 - **Agent entries and hooks.** Regenerate an agent's MCP entry if the service port changes. Existing hook entries only record activity now.
-- **GPU prerequisites.** For NVIDIA GPU scoring on Windows and Linux, install the exact NVIDIA CUDA and cuDNN versions that Help names (**TBD**). Without them AIRK scores on CPU and says why.
+- **GPU prerequisites.** Install the pinned NVIDIA CUDA and cuDNN packages for your platform before using CUDA scoring. See `airk help gpu-scoring-windows` or `airk help gpu-scoring-linux` for the versions and installation paths.
 - **macOS.** Packages are for Apple silicon. The minimum is macOS 13.3. Core ML scoring needs macOS 15 or later; earlier versions score on CPU.
 
 ## Platforms and packages
@@ -170,7 +178,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 - **Grok and Antigravity.** Both run in Full access only. Workbench-managed child start and limits, vendor resume and read-only Help chat are unavailable for both. Antigravity's startup allowance is 45 seconds. [Agent CLI limits](../arbiter/knownissues.md#workbench-agent-cli-limits-in-the-19-candidate)
 - **Agent answer text in full-text trails.** The streamed answer is shown to you unchanged. With full-text recording on, the retained trail uses its existing partial secret filter rather than the shared diagnostic redactor. Deferred until after 1.9.
 - **URL guidance in the agent-decision trail.** A prompt or diagnostic that contains a URL is shown in full, but the retained decision trail keeps no text or labels for it. Text is lost, not disclosed. Deferred until after 1.9.
-- **GPU scoring.** GPU qualification and timings are **TBD**: CUDA on a host with the approved prerequisites, CPU fallback on a host without them, and Core ML on the Mac Neo. On CPU, four pairs took about 99 ms p50 on the reference workstation. AMD Radeon and Intel GPUs score on CPU. Intel Macs are not qualified.
+- **GPU coverage.** AMD Radeon and Intel GPUs on Windows and Linux use CPU scoring. Intel Macs are not qualified. [Core ML route limits](../Workbench-v2/known-issues.md)
 - **macOS packages.** Packages without a Developer ID signature and notarization are blocked by Gatekeeper until you allow them. Final signing status: **TBD**.
 - **One-way import archive.** The first multi-index import upgrades the private import archive to `airk.workbench.import-store/3`, which an older AIRK build refuses.
 - **Legacy v1 witness IDs.** v1 exports can carry local witness IDs in record bytes, although the witness rows stay on the machine. Scoped native export excludes them from new exports.
@@ -186,7 +194,7 @@ The full lists are in [Workbench known issues](../Workbench-v2/known-issues.md) 
 
 The [Workbench ledger](../Workbench-v2/ledger.md) records every build, test run and installed journey with its receipts. Local Windows results are not cross-platform qualification.
 
-- **Release gate (sections 5, 6 and 6A, 12, 13, 15 and the remaining sections of the integrated suite on installed 1.8.220): TBD.**
+- **Release gate (sections 5, 6 and 6A, 12, 13, 15 and the remaining sections of the integrated suite on the installed candidate): TBD.**
 - Section 6A gate results by agent: TBD.
 - Section 15 keep-data and copy-only results: TBD.
 - Sections 12 and 13 VSIX and extension results: TBD.

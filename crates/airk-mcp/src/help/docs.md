@@ -1473,7 +1473,7 @@ Both settings default on. Run `airk scoring off` for Search or `airk scoring off
 
 ### Inspect local scoring status
 
-Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph runs on NVIDIA CUDA on Windows and Linux, and through Core ML on Apple silicon Macs. AIRK ships no vendor libraries. If the GPU route is unavailable, AIRK uses CPU and names the reason. See gpu-scoring-status. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
+Run `airk scoring status` to see the model revision, verification and active route. “Verified: matches this build's fingerprints” means every checked file matched its pinned length and SHA-256. The service installer and portable archives include gte-reranker-modernbert-base. Scoring works offline with no download. INT8 runs on CPU on every platform. The built-in FP16 graph runs on NVIDIA CUDA on Windows and Linux, and through Core ML on Apple silicon Macs with macOS 15 or later. AIRK ships no vendor libraries. If the GPU route is unavailable, AIRK uses CPU and names the reason. See gpu-scoring-status. If scoring fails or misses its deadline, the result explains the fallback to ordinary order or the unscored selection.
 
 ### Licence and attribution
 
@@ -1542,9 +1542,9 @@ Then run `airk service restart`, run a search and check the route. See gpu-scori
 title: Does local scoring use the GPU on a Mac?
 words: Core ML, Metal, Apple silicon, GPU scoring, macOS 15, fallback reason
 
-On Apple silicon Macs with macOS 15 or later, the FP16 graph runs through Core ML on the GPU. Nothing extra is installed, because Core ML is part of macOS. Earlier macOS versions and Intel Macs use CPU.
+On Apple silicon Macs with macOS 15 or later, the FP16 graph runs through Core ML with the CPU and GPU available to the provider. Nothing extra is installed, because Core ML is part of macOS. Earlier macOS versions and Intel Macs use the built-in INT8 CPU route.
 
-Check the route with `airk scoring status`. An active route of Metal means Core ML is in use. Core ML prepares one size of input at a time in the background. A search with longer passages than the ones already prepared is scored on CPU, and status shows gpu_warming until that size is ready. See gpu-scoring-status for the fallback reasons.
+Check the route with `airk scoring status`. An active route of Metal means Core ML is in use. Core ML prepares one size of input at a time in the background. A request that needs an input size Core ML has yet to prepare uses CPU scoring. Status shows gpu_warming while that size opens in the background. See gpu-scoring-status for the fallback reasons.
 
 ## workbench-connect-editor
 title: How do I open the bundled editor Workbench?

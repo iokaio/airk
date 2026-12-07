@@ -71,7 +71,9 @@ Locations that `find_code` and `related_code` return are checked against the fil
 
 The service bundles two models and runs them offline. MiniLM builds the semantic index used for retrieval. gte-reranker-modernbert-base reranks Search results and selects suggested Screen context. Both scoring settings are on by default, and each can be turned off on its own with `airk scoring off` or `airk scoring off --screen-context`. `airk scoring status` shows the model, its verification and the active route.
 
-Release builds run the INT8 scoring graph on CPU on every platform. The source also has an optional NVIDIA CUDA route for the bundled FP16 graph on Windows and Linux, which uses the CUDA and cuDNN libraries you install, but release builds do not enable it; AIRK ships no vendor libraries. If scoring cannot run or misses its deadline, AIRK says why and falls back to ordinary order. Reranked results can vary with the query and the indexed content. [Scoring contract](docs/Workbench-v2/scoring-contract.md)
+On Windows and Linux x64, AIRK includes its own ONNX Runtime CUDA providers. GPU scoring needs an NVIDIA GPU with compute capability 8.6 or later, a driver that supports CUDA 12.8, and the user-installed CUDA 12.8 Update 1 and cuDNN 9.10.2 for CUDA 12 (9.10.2.21 on Linux). On Apple silicon with macOS 15 or later, Core ML is built into macOS. Run `airk help gpu-scoring-windows` or `airk help gpu-scoring-linux` for installation details.
+
+GPU scoring is on by default and can be turned off with `workbench.scoring.gpu`. On every platform, AIRK uses the built-in INT8 CPU scorer while the GPU warms up or whenever the GPU route is unavailable. `airk scoring status` shows `CPU fallback: <code> (<text>)`, with `gpu_warming` while the route loads. If scoring cannot finish, AIRK gives the reason and returns ordinary Search order or the unscored Screen context selection. Reranked results can vary with the query and the indexed content. [Scoring contract](docs/Workbench-v2/scoring-contract.md)
 
 ## Where to go next
 

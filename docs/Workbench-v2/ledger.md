@@ -7562,3 +7562,55 @@ are retained in `temp/wb-remove-split-r4/`.
   whitespace check used `git diff --check bb3c23cde`.
 
 The test fixture directory was empty at teardown.
+
+## 7 December 2026 · 1.9 GPU and index split documentation
+
+`docs/final-1.9-gpu` starts at `39eca5fc8e0d04d951cb20550a73789da1c4990e` in the
+`wb-docs-final` child worktree. The Windows shell, token default owner and
+interactive Explorer matched `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP tools were unavailable.
+Local sources and the verified same-user shell supplied the evidence. The
+announcement draft copied from the main checkout matched SHA-256
+`7f08981696847ddff50ec34f4ff3b09c5d23afcb47990d74a1e84b148f32331e` before editing.
+
+The READMEs, release notes and announcement describe CUDA prerequisites,
+Core ML, CPU fallback and background warm-up. The release records also
+describe the starting status, resident-project caps and removal of index split.
+The CUDA deferral is marked fixed at `f29c061ca`. The Neo comparison rounds
+the recorded 426.8 ms and 837.1 ms from the same run. The Linux CUDA figure
+comes from WSL2. Final package identities, qualification and timings are
+pending the release gate.
+
+Two native Help topics changed. The shared Help manifest and sealed Admin
+bundle were rebuilt. The native, CLI and I3 Help projection generators left
+the pilot fixtures byte-identical. Self-review compared the topic bodies and
+confirmed that the generated catalogs retain the same topic IDs and schemas.
+
+Windows Cargo validation used pinned Rust 1.100.1,
+`--lib --no-default-features --locked --offline --timings -j 8`,
+`CARGO_INCREMENTAL=1`, target `temp/docs-final-help/target` and Nextest's `ci`
+profile. Timing reports are retained in `temp/docs-final-help/timings/`.
+
+| Cargo selection with the common options above | Result |
+| --- | --- |
+| `cargo nextest run --profile ci -p airk-mcp -E 'test(help_content_manifest_matches_native_owners) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_HELP_CONTENT=1` and `AIRK_WRITE_UI_PILOT_HELP=1` | 2 passed, 210 filtered, 139.789 s. Nextest `0119a594-5b90-4a7e-8006-6bc4c2e0fa7e`. Timing `cargo-timing-20261207T125641636Z-ee1476d8c141e77e.html`. |
+| `cargo nextest run --profile ci -p airkctl -E 'test(ui_pilot_cli_semantic_cases) \| test(help_catalog)'` with `AIRK_WRITE_UI_PILOT_CLI=1` | 2 passed, 439 filtered, 96.975 s. Nextest `2b868ca8-1b1a-4878-80d9-86302837115a`. Timing `cargo-timing-20261207T130029637Z-ee1476d8c141e77e.html`. |
+| `cargo nextest run --profile ci -p airk-https -p airk-mcp -E 'test(ui_pilot_i3_semantic_cases) \| test(help::) \| test(ui_pilot_help_native_cases)'` with `AIRK_WRITE_UI_PILOT_I3=1` | 18 passed, 346 filtered, 105.050 s. Nextest `c9b20706-d94f-43ef-99c3-7e2b5f0ce172`. Timing `cargo-timing-20261207T130330004Z-ee1476d8c141e77e.html`. |
+
+Node 24.21.0 ran the existing TypeScript route prerequisite and
+`node packages/vscode/scripts/build-explorer.cjs --write-help-manifest`.
+`npm run build --prefix packages/admin`, `npm run check --prefix packages/admin`
+and `npm run compile --prefix packages/vscode` passed. The extension emitted
+the existing CSS `@import` warning. The frontend Help tests passed all 16
+cases with `node --test packages/ui/test/helpManifest.test.mjs packages/ui/test/helpPresentation.test.mjs packages/ui/test/helpRoute.test.mjs packages/ui/test/helpSearch.test.mjs packages/admin/test/helpSemantics.test.mjs`.
+The resulting sealed Admin JavaScript has SHA-256
+`bb7da90d6afe2eda501f4670a6cb61dc8847254a76b0f548c7b05031d18a93bd`.
+`pwsh -NoProfile -File scripts/check-repo.ps1` passed, including Markdown
+paths and Help coverage. `git diff --check HEAD` passed.
+
+The first Cargo reservation was 10 GiB on C: with 726,706,561,024 free bytes
+and a 50 GiB free-space floor. Node used a separate 1 GiB reservation.
+The I3 run reserved up to 10 GiB more with 714,089,299,968 free bytes.
+After the writers exited, the owner audit covered 14,143 entries. Cleanup
+removed 9,247,655,693 bytes of Cargo files and left 717,465,186,304 free bytes
+on C:. The three timing reports were retained with matching checksums.

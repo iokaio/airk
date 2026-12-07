@@ -72,7 +72,11 @@ The **AIRK Management (v2)** view and its commands cover indexes and sources, jo
 
 ![AIRK Admin in the browser showing a fictional fixture index](https://github.com/iokaio/airk/releases/download/v1.9.0/airk-admin-web.png)
 
-AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default; **AIRK: Local Scoring Status (v2)** shows the model and route and turns either setting off. The status shows where scoring runs and why.
+AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
+
+On Windows and Linux x64, CUDA scoring uses AIRK’s bundled ONNX Runtime providers. You need an NVIDIA GPU with compute capability 8.6 or later, a driver that supports CUDA 12.8, and the user-installed CUDA 12.8 Update 1 and cuDNN 9.10.2 for CUDA 12 (9.10.2.21 on Linux). See `airk help gpu-scoring-windows` or `airk help gpu-scoring-linux` for installation details. Apple silicon Macs use the built-in Core ML route on macOS 15 or later.
+
+GPU scoring is on by default. Turn it off with `workbench.scoring.gpu`. The built-in INT8 CPU route is available on every platform and handles scoring while the GPU warms up or whenever its route is unavailable. `airk scoring status` gives the reason as `CPU fallback: <code> (<text>)`.
 
 ## Code and documents in one index
 
@@ -84,8 +88,7 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 - An MCP agent needs a saved scope or folder default (`airk scope default`); otherwise its reads return `scope_required`.
 - Grok and Antigravity run only in Full access. Workbench-managed sub-agent limits are unavailable for both.
-- GPU scoring support and prerequisites: TBD.
-- macOS packages are for Apple silicon and Intel; Intel Macs have not been qualified.
+- macOS packages are for Apple silicon. Intel Macs have not been qualified.
 
 The complete list is in the [known issues](https://github.com/iokaio/airk/blob/main/docs/Workbench-v2/known-issues.md).
 
