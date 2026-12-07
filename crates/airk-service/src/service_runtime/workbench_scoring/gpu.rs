@@ -45,7 +45,21 @@ fn caused_by<T: std::error::Error + Send + Sync + 'static>(error: &anyhow::Error
     error.is::<T>() || error.chain().any(|cause| cause.is::<T>())
 }
 
+/// The last GPU admission error chain, for the verification command's
+/// diagnostics. Status and reads still carry only the typed reason.
+static LAST_ADMISSION_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(super) fn last_admission_error() -> Option<String> {
+    LAST_ADMISSION_ERROR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
 fn library_refusal(error: anyhow::Error) -> ReadRefusal {
+    *LAST_ADMISSION_ERROR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(format!("{error:#}"));
     if caused_by::<PrerequisiteMissing>(&error) {
         ReadRefusal::PrerequisiteMissing
     } else if caused_by::<PrerequisiteMismatch>(&error) {
@@ -107,9 +121,9 @@ impl GpuSession {
             .error_on_failure();
         let mut session = builder
             .with_execution_providers([provider])
-            .map_err(|_| ReadRefusal::ProviderUnavailable)?
+            .map_err(|error| library_refusal(anyhow::anyhow!("CUDA session registration: {error}")))?
             .commit_from_memory(graph)
-            .map_err(|_| ReadRefusal::ProviderUnavailable)?;
+            .map_err(|error| library_refusal(anyhow::anyhow!("CUDA session registration: {error}")))?;
         let native = (|| {
             let placement = device
                 .verified_placement(&session)

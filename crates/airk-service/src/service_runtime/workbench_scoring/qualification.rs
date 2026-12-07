@@ -118,7 +118,17 @@ pub(crate) fn run(gpu: bool, timing: bool) -> Result<serde_json::Value> {
         let options = RunOptions::new()?;
         let opening = Instant::now();
         let mut resident = Resident::open(bundle, route, lease, &options, deadline)
-            .map_err(|reason| anyhow::anyhow!("gte session refused: {reason:?}"))?;
+            .map_err(|reason| {
+                #[cfg(all(
+                    feature = "gte-cuda",
+                    target_arch = "x86_64",
+                    any(windows, all(target_os = "linux", target_env = "gnu"))
+                ))]
+                if let Some(detail) = super::gpu::last_admission_error() {
+                    return anyhow::anyhow!("gte session refused: {reason:?} ({detail})");
+                }
+                anyhow::anyhow!("gte session refused: {reason:?}")
+            })?;
         let open_ms = opening.elapsed().as_secs_f64() * 1000.0;
         let logit = resident.qualify_pair(QUERY, PASSAGE, &IDS, &options, deadline)?;
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
