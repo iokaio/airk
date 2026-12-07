@@ -27,7 +27,9 @@ use std::{
 
 mod host_activity;
 mod selection;
+mod workspace_changes;
 pub(crate) use selection::RecordingSelection;
+pub use workspace_changes::{HasherAdmission, WriteRoot};
 
 const MAX_TURNS: usize = 256;
 
@@ -46,6 +48,8 @@ pub struct TurnBinding {
     pub roots: BTreeSet<SourceRootId>,
     pub other_indexes: BTreeMap<IndexId, BTreeSet<SourceRootId>>,
     pub write_folder_outside_project: bool,
+    /// Decision 88: the recording root that contains the write folder.
+    pub write_root: Option<WriteRoot>,
     pub cwd: PathBuf,
     pub client: Client,
     pub expected_vendor_session: Option<String>,
@@ -117,6 +121,7 @@ pub struct Registry {
     instance: Incarnation,
     repo: RecordRepository,
     turns: Mutex<BTreeMap<TurnKey, LiveTurn>>,
+    workspace: Mutex<BTreeMap<WorkbenchId, workspace_changes::Slot>>,
 }
 
 impl Registry {
@@ -125,6 +130,7 @@ impl Registry {
             instance,
             repo: super::bind(control)?,
             turns: Mutex::new(BTreeMap::new()),
+            workspace: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -329,6 +335,9 @@ impl Registry {
 
     /// Owner loss, revoked scope, or drained turn. The retained key fences retries.
     pub fn close(&self, handle: TurnHandle) -> Result<()> {
+        // A witness that never settled records its missing change list while
+        // the registration can still write. Owner loss leaves only the gap.
+        let _ = self.workspace_abandon(handle);
         let mut turns = self.turns()?;
         if let Some(turn) = turns.get_mut(&(handle.owner, handle.conversation, handle.click))
             && turn.session == handle.session
@@ -367,8 +376,22 @@ impl Registry {
     /// Release tombstones only after the native issuer proves this owner
     /// generation has ended and cannot submit another click.
     pub fn discard_owner(&self, owner: Incarnation) -> Result<()> {
-        self.turns()?
-            .retain(|(generation, _, _), _| *generation != owner);
+        let sessions = {
+            let mut turns = self.turns()?;
+            let sessions = turns
+                .iter()
+                .filter(|((generation, _, _), _)| *generation == owner)
+                .map(|(_, turn)| turn.session)
+                .collect::<Vec<_>>();
+            turns.retain(|(generation, _, _), _| *generation != owner);
+            sessions
+        };
+        // Stop any background hasher that belonged to the discarded owner.
+        if let Ok(mut slots) = self.workspace.lock() {
+            for session in sessions {
+                slots.remove(&session);
+            }
+        }
         Ok(())
     }
 

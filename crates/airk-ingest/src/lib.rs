@@ -13,6 +13,7 @@ pub mod adapters;
 mod build_cmake;
 mod build_facts;
 mod build_make;
+pub mod change_witness;
 pub mod chunking;
 mod compose;
 mod composite;
@@ -1743,19 +1744,22 @@ fn read_source_with_budget(root: &Path, path: &Path, remaining: usize) -> Result
 
 /// Hard exclusions apply to every path component and cannot be re-included.
 pub fn excluded(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
+    build_excluded(name) || sensitive_name(name)
+}
+
+/// The hard exclusions for repository, build and dependency folders.
+pub fn build_excluded(name: &str) -> bool {
     matches!(
-        name.as_str(),
-        ".git"
-            | ".airk"
-            | "node_modules"
-            | "target"
-            | ".venv"
-            | "__pycache__"
-            | ".aws"
-            | ".ssh"
-            | ".env"
-    ) || name.starts_with(".env.")
+        name.to_ascii_lowercase().as_str(),
+        ".git" | ".airk" | "node_modules" | "target" | ".venv" | "__pycache__"
+    )
+}
+
+/// The hard exclusions for credential folders, environment files and keys.
+pub fn sensitive_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), ".aws" | ".ssh" | ".env")
+        || name.starts_with(".env.")
         || name.ends_with(".pem")
         || name.ends_with(".key")
 }

@@ -9,6 +9,7 @@ use super::{
 use crate::workbench_records::{
     binding::{
         HookParticipant, QualifiedReceipt, RecordingSelection, Registry, TurnBinding, TurnHandle,
+        WriteRoot,
     },
     recording_admission::{Admission, Issuer, LiveGrant, ProcessIdentity, WindowAuthorization},
 };
@@ -56,6 +57,7 @@ mod cases;
 mod children;
 mod evidence;
 mod hook_policy;
+mod workspace;
 
 const FIRST: Duration = Duration::from_secs(2);
 // Recording is optional and must leave time for Send under the 1C claim.
@@ -871,6 +873,12 @@ impl LiveConnection {
                     Some(Frame::Request(frame)) => {
                         let reply = match frame.request {
                             Request::TurnEvidence { binding, request } => self.evidence(&peer, binding, request).await,
+                            Request::WorkspaceBaseline { binding } => self.workspace_baseline(&peer, binding).await,
+                            Request::ReportHostActivity { binding, observation }
+                                if matches!(observation.activity, wire::HostActivity::TreeDrained { .. }) =>
+                            {
+                                self.workspace_settle(&peer, binding, observation).await
+                            }
                             request => self.request(request, &peer).unwrap_or_else(Reply::from),
                         };
                         channel.write(&ReplyFrame::new(frame.id, reply)).await?;
@@ -946,7 +954,7 @@ impl LiveConnection {
                 if !cwd.is_absolute() || cwd.canonicalize().ok().as_ref() != Some(&cwd) {
                     return Err(mismatch);
                 }
-                let (index, write_folder_outside_project) =
+                let (index, write_folder_outside_project, write_root) =
                     recording_owner(&grant.members, &cwd, admitted.read_only_turn)?;
                 let evidence = Arc::new(evidence::Grant::new(
                     grant.window_selection,
@@ -976,6 +984,7 @@ impl LiveConnection {
                             roots,
                             other_indexes: roots_by_index,
                             write_folder_outside_project,
+                            write_root,
                             cwd,
                             client: admitted.client,
                             expected_vendor_session: admitted.expected_vendor_session_id,
@@ -1244,19 +1253,19 @@ fn recording_owner(
     members: &[RecordingMember],
     cwd: &Path,
     read_only: bool,
-) -> Result<(IndexId, bool), Code> {
+) -> Result<(IndexId, bool, Option<WriteRoot>), Code> {
     use airk_process::directory::OpenedDirectory;
     let first = members.first().ok_or(Code::RecordingScopeStale)?.0;
     if read_only {
-        return Ok((first, false));
+        return Ok((first, false, None));
     }
     // Compare directory identities once per root. A missing root cannot
     // contain the live folder. An unreadable root gives no such proof.
     let mut identities = Vec::new();
     for (index, roots) in members {
-        for root in roots.values() {
+        for (root_id, root) in roots {
             match OpenedDirectory::open(root).and_then(|dir| dir.identity()) {
-                Ok(identity) => identities.push((*index, identity)),
+                Ok(identity) => identities.push((*index, *root_id, identity)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(_) => return Err(Code::RecordingScopeStale),
             }
@@ -1266,14 +1275,21 @@ fn recording_owner(
         let identity = OpenedDirectory::open(directory)
             .and_then(|dir| dir.identity())
             .map_err(|_| Code::RecordingScopeStale)?;
-        if let Some((index, _)) = identities
+        if let Some((index, root_id, _)) = identities
             .iter()
-            .find(|(_, candidate)| *candidate == identity)
+            .find(|(_, _, candidate)| *candidate == identity)
         {
-            return Ok((*index, false));
+            // Decision 88: the write folder relative to the matched root,
+            // in the canonical working directory's own spelling.
+            let write_root = cwd.strip_prefix(directory).ok().map(|relative| WriteRoot {
+                source_root_id: *root_id,
+                source_root: directory.to_path_buf(),
+                write_folder: relative.to_path_buf(),
+            });
+            return Ok((*index, false, write_root));
         }
     }
-    Ok((first, true))
+    Ok((first, true, None))
 }
 
 fn ordered_recording_indexes(

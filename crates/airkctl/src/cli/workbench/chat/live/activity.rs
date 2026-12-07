@@ -156,6 +156,11 @@ impl TurnActivity {
         let mut notices = std::collections::BTreeSet::new();
         let mut raw = Vec::new();
         let mut missing_revision = false;
+        // Decision 88: change paths display relative to the turn's write folder.
+        let write_folder = page.events.iter().find_map(|item| match &item.row.event {
+            Observation::WorkspaceCoverage(coverage) => coverage.write_folder.clone(),
+            _ => None,
+        });
         for item in &page.events {
             let row = &item.row;
             if item.disclosed_capture != Capture::Outline
@@ -272,6 +277,8 @@ impl TurnActivity {
                 }
                 Observation::Gap => "Some activity could not be recorded".into(),
                 Observation::CaseWitness(_) => return Err(unavailable()),
+                Observation::WorkspaceChange(change) => change.summary(write_folder.as_deref()),
+                Observation::WorkspaceCoverage(coverage) => coverage.summary(),
             };
             let summary = match row.publication {
                 Some(revision) => format!("{event} · Indexed revision {:.8}", revision.to_string()),

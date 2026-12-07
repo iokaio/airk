@@ -10,12 +10,14 @@ mod strict_json;
 mod trail;
 pub mod trail_management;
 pub mod transfer;
+mod workspace_change;
 
 pub use case::*;
 pub use disposition::*;
 pub use recipe::*;
 pub use record::*;
 pub use trail::*;
+pub use workspace_change::*;
 
 use crate::{
     identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},

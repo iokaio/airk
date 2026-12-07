@@ -122,7 +122,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                     native::project_event(db, scope.index, id)?.ok_or(Refusal::PreviewChanged)?;
                 ensure!(!private_witness(&row.event), Refusal::PreviewChanged);
                 let digest = airk_core::workbench_records::payload_digest(
-                    airk_core::workbench_records::TRAIL_SCHEMA,
+                    row.schema(),
                     &serde_json::to_vec(&row)?,
                 );
                 ensure!(

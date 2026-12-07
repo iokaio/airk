@@ -1,16 +1,21 @@
 # AIRK candidate known issues
 
-## Workbench does not record agent file edits (1.9 known issue)
+## Workbench does not record agent file edits (fixed in 1.9, decision 88)
 
-Approved by the user on 6 December 2026 for 1.9. A Workbench agent can edit
-files in Automatic, Ask or Full access mode, and the edit lands in the
-working tree, but the turn's trail has no edit row. No Workbench producer
-writes `FileAction { Edit }`. Only hook receipts could, and Workbench runs
-Claude in safe mode, which disables hooks. The trail still records AIRK tool
-calls, the command launch and exit, and the agent's statements. Integrated
-suite 6A.3 reports this gap as KNOWN when it is the only finding. Owner:
-Workbench records. Next action, 1.9.x: design and implement an edit witness
-from the client stream or a host observation.
+Recorded on 6 December 2026. Fixed for 1.9 by the user's decision on
+7 December 2026 ([decision 88](../Workbench-v2/decisions.md)). Before the
+fix, a Workbench agent could edit files and the turn's trail had no row for
+the change. Now the service compares the turn's write folder before the
+agent receives input with the same folder after its whole process tree has
+exited, and writes one `airk.workbench.trail-event/6` row per added,
+modified or removed file, labelled "Changed during this turn", plus a
+coverage row stating that only the write folder was observed and whether
+the list is complete. This is layer 1, a host observation that works for
+every agent. It does not say which agent or person made a change. Layer 2,
+attribution from each agent's own stream, is later work. Integrated suite
+6A.3 should now expect the change rows; a remaining 6A.3 finding is a
+failure, not this known issue. Owner: Workbench records.
+[Design](../Workbench-v2/decision-88-change-witness.md)
 
 ## Claude Workbench sub-agents are refused (1.9 known issue)
 

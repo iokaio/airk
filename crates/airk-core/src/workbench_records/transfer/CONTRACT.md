@@ -144,7 +144,7 @@ sizes and item digests. Verification establishes byte integrity only.
 | Kind | Source schema | Payload |
 | --- | --- | --- |
 | `record` | `airk.workbench.record/1` | Ordered `saved_at_ms, retention, body`. Use the existing class discriminator and fields, with the nested conversation version where present. |
-| `trail_event` | `airk.workbench.trail-event/1` | Ordered `session_id, turn_id, sequence, observed_at_ms, saved_at_ms, witness, status, capture, publication, gaps, retention, event`. Keep sender order and sequence as historical evidence. |
+| `trail_event` | `airk.workbench.trail-event/1` or `/6` | Ordered `session_id, turn_id, sequence, observed_at_ms, saved_at_ms, witness, status, capture, publication, gaps, retention, event`. Keep sender order and sequence as historical evidence. |
 
 Replace every structured 1D locator, including a nested record reference
 or an output assertion, with the portable object below. Preserve other
@@ -235,6 +235,14 @@ outside scope, the manifest carries the admitted locators and an
 ordinal and `outside_scope` reason for each withheld citation. The
 entire item body stays with the sender. A legacy reader signals
 `unsupported_bundle_version` before applying a v3 bundle.
+
+Decision 88 change and coverage rows (`airk.workbench.trail-event/6`) are
+portable inside `airk.workbench.transfer/3`, which had no released reader.
+The row's `source_root_id` becomes `root_scope` in the owning origin, and
+every other field keeps its native order and value. A `/6` row is never
+foreign evidence, so it never uses the multi-index encoding. Import maps the
+scope back to a surrogate root and runs the native `/6` validator. Existing
+v1 and v3 bundle bytes and digests are unchanged.
 
 Local case and MCP read witness rows are excluded before selection.
 They contribute no omission, receipt field or count to either native

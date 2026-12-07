@@ -25,6 +25,12 @@ locator. The byte counts and SHA-256 values were computed from the
 hand-specified compact objects with .NET SHA-256 and the published
 big-endian framing, independently of the Rust encoder.
 
+`trail-event-v6.jsonl` retains four decision 88 rows: a modified file with
+line counts, a sensitive addition, a modification whose before hash is
+withheld as `changed_before_hashed`, and a partial coverage row. Their
+framed SHA-256 digests were computed with .NET from the fixture bytes and
+are pinned in `tests/workbench_workspace_change_vectors.rs`.
+
 From the repository root, run the Rust contract vectors with
 
 ```console

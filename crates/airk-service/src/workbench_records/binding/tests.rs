@@ -29,6 +29,7 @@ fn binding(root: PathBuf) -> TurnBinding {
         .into(),
         other_indexes: BTreeMap::new(),
         write_folder_outside_project: false,
+        write_root: None,
         cwd: root,
         client: Client::ClaudeCode,
         expected_vendor_session: Some("fixture-vendor".into()),
@@ -363,6 +364,7 @@ fn recording_address_rechecks_the_registered_click_scope_and_activity_policy_aft
     let off = registry.register_fixture(
         TurnBinding {
             write_folder_outside_project: true,
+            write_root: None,
             click: id(19),
             process_owner: Incarnation::from_bytes([20; 16]),
             ..binding

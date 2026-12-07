@@ -22,6 +22,8 @@ enum TrailVersion {
     V4,
     #[serde(rename = "airk.workbench.trail-event/5")]
     AgentDecision,
+    #[serde(rename = "airk.workbench.trail-event/6")]
+    Workspace,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -375,6 +377,9 @@ pub enum Observation {
     McpRead(Box<McpReadWitness>),
     AgentDecision(AgentDecision),
     Gap,
+    WorkspaceChange(Box<WorkspaceChange>),
+    #[serde(rename = "workspace_change_coverage")]
+    WorkspaceCoverage(Box<WorkspaceCoverage>),
 }
 
 impl Observation {
@@ -384,7 +389,20 @@ impl Observation {
             Self::McpRead(read) if read.outcome.is_some() => TrailVersion::V4,
             Self::McpRead(_) => TrailVersion::V3,
             Self::AgentDecision(_) => TrailVersion::AgentDecision,
+            Self::WorkspaceChange(_) | Self::WorkspaceCoverage(_) => TrailVersion::Workspace,
             _ => TrailVersion::V1,
+        }
+    }
+
+    /// The source root and root-relative path a decision 88 row discloses.
+    /// Grant disclosure applies the same path test it applies to locators.
+    pub fn workspace_path(&self) -> Option<(SourceRootId, &str)> {
+        match self {
+            Self::WorkspaceChange(change) => Some((change.source_root_id, change.path.as_str())),
+            Self::WorkspaceCoverage(coverage) => coverage
+                .source_root_id
+                .zip(coverage.write_folder.as_deref()),
+            _ => None,
         }
     }
 
@@ -519,6 +537,24 @@ impl TrailDraft {
                     && self.publication.is_none(),
             )?;
             row.decision.validate()?;
+        }
+        if matches!(
+            self.event,
+            Observation::WorkspaceChange(_) | Observation::WorkspaceCoverage(_)
+        ) {
+            // Host observation of the write folder. It attributes nothing to
+            // a client or agent, so the witness carries no client.
+            require(
+                self.witness.kind == WitnessKind::WorkbenchHost
+                    && self.witness.client.is_none()
+                    && self.witness.observation_id == Some(self.id)
+                    && self.turn_id.is_some(),
+            )?;
+            match &self.event {
+                Observation::WorkspaceChange(change) => change.validate()?,
+                Observation::WorkspaceCoverage(coverage) => coverage.validate()?,
+                _ => {}
+            }
         }
         let has_gap = |kind| self.gaps.iter().any(|g| g.kind == kind);
         require(
@@ -657,6 +693,7 @@ impl TrailEvent {
                 | MCP_TRAIL_SCHEMA
                 | MCP_OUTCOME_TRAIL_SCHEMA
                 | AGENT_DECISION_TRAIL_SCHEMA
+                | WORKSPACE_TRAIL_SCHEMA
         ) {
             return Err(FormatRefusal::UnknownVersion);
         }
@@ -670,7 +707,13 @@ impl TrailEvent {
             TrailVersion::V3 => MCP_TRAIL_SCHEMA,
             TrailVersion::V4 => MCP_OUTCOME_TRAIL_SCHEMA,
             TrailVersion::AgentDecision => AGENT_DECISION_TRAIL_SCHEMA,
+            TrailVersion::Workspace => WORKSPACE_TRAIL_SCHEMA,
         }
+    }
+
+    /// Portable trail payloads: the original observations and decision 88 rows.
+    pub fn is_portable(&self) -> bool {
+        matches!(self.schema, TrailVersion::V1 | TrailVersion::Workspace)
     }
 
     pub fn has_foreign_evidence(&self) -> bool {

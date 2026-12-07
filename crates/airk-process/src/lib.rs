@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native process lifetime primitives shared by supervision and extraction.
+pub mod background_thread;
 pub mod bounded_command;
 pub mod cert_trust;
 pub mod child_job;

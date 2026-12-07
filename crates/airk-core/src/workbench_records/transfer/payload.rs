@@ -58,10 +58,44 @@ fn map_objects(
     Ok(output)
 }
 
+/// Replace one top-level field of a compact object, keeping every other byte.
+/// Decision 88 rows carry a source root without a full locator.
+fn rename_field(part: &str, from: &str, to: &str, value: Option<String>) -> Checked<String> {
+    let fields = object(part)?;
+    let raw = fields.get(from).ok_or(Refusal::BundleMalformed)?.get();
+    let value_start = offset(part, raw);
+    let key_start = value_start
+        .checked_sub(from.len() + 3)
+        .ok_or(Refusal::BundleMalformed)?;
+    require(
+        part.get(key_start..value_start) == Some(&format!("\"{from}\":")),
+        Refusal::BundleMalformed,
+    )?;
+    let replacement = match value {
+        Some(value) => serde_json::to_string(&value)?,
+        None => "null".into(),
+    };
+    Ok(format!(
+        "{}\"{to}\":{replacement}{}",
+        &part[..key_start],
+        &part[value_start + raw.len()..]
+    ))
+}
+
+fn is_workspace_row(fields: &BTreeMap<&str, &RawValue>) -> bool {
+    fields.get("kind").is_some_and(|kind| {
+        matches!(
+            kind.get(),
+            "\"workspace_change\"" | "\"workspace_change_coverage\""
+        )
+    })
+}
+
 pub(super) fn from_native(
     input: &str,
     kind: Kind,
     convert: impl Fn(&SourceLocator) -> Checked<PortableLocator>,
+    root: impl Fn(SourceRootId) -> Checked<Sha256Digest>,
 ) -> Checked<Box<RawValue>> {
     let fields = object(input)?;
     let first = match kind {
@@ -73,8 +107,23 @@ pub(super) fn from_native(
     let first_field = offset(input, first_value) - first.len() - 3;
     let payload = format!("{{{}", &input[first_field..]);
     let portable = map_objects(&payload, &mut |part| {
-        if !object(part)?.contains_key("source_root_id") {
+        let fields = object(part)?;
+        if !fields.contains_key("source_root_id") {
             return Ok(None);
+        }
+        if is_workspace_row(&fields) {
+            let native: Option<SourceRootId> =
+                serde_json::from_str(fields["source_root_id"].get())?;
+            let portable = native
+                .map(&root)
+                .transpose()?
+                .map(|scope| scope.to_string());
+            return Ok(Some(rename_field(
+                part,
+                "source_root_id",
+                "root_scope",
+                portable,
+            )?));
         }
         let native: SourceLocator = serde_json::from_str(part)?;
         let portable = convert(&native)?;
@@ -86,6 +135,9 @@ pub(super) fn from_native(
 pub(super) fn inspect(item: &Item) -> Checked<ItemFacts> {
     let schema = match item.kind {
         Kind::Record => super::super::RECORD_SCHEMA,
+        Kind::TrailEvent if item.source_schema == super::super::WORKSPACE_TRAIL_SCHEMA => {
+            super::super::WORKSPACE_TRAIL_SCHEMA
+        }
         Kind::TrailEvent => super::super::TRAIL_SCHEMA,
     };
     require(
@@ -114,6 +166,26 @@ pub(super) fn inspect(item: &Item) -> Checked<ItemFacts> {
         )?;
         if !fields.contains_key("root_scope") {
             return Ok(None);
+        }
+        if is_workspace_row(&fields) {
+            require(!item.is_multi_index(), Refusal::BundleMalformed)?;
+            let scope: Option<Sha256Digest> = serde_json::from_str(fields["root_scope"].get())?;
+            let native = scope.map(|scope| {
+                let next_root = SourceRootId::from_identity(Incarnation::from_bytes(
+                    (mapping.len() as u128 + 1).to_be_bytes(),
+                ));
+                let source_root_id = *mapping
+                    .entry((item.origin_scope, scope))
+                    .or_insert(next_root);
+                reverse.insert(source_root_id, (None, scope));
+                source_root_id.to_string()
+            });
+            return Ok(Some(rename_field(
+                part,
+                "root_scope",
+                "source_root_id",
+                native,
+            )?));
         }
         let locator: PortableLocator = serde_json::from_str(part)?;
         require(
@@ -212,13 +284,23 @@ pub(super) fn inspect(item: &Item) -> Checked<ItemFacts> {
                 )
             }
         };
-    let canonical = from_native(&canonical, item.kind, |locator| {
-        let (origin, root) = reverse
-            .get(&locator.source_root_id)
-            .copied()
-            .ok_or(Refusal::BundleMalformed)?;
-        Ok(PortableLocator::from_native(origin, root, locator))
-    })?;
+    let canonical = from_native(
+        &canonical,
+        item.kind,
+        |locator| {
+            let (origin, root) = reverse
+                .get(&locator.source_root_id)
+                .copied()
+                .ok_or(Refusal::BundleMalformed)?;
+            Ok(PortableLocator::from_native(origin, root, locator))
+        },
+        |source_root_id| {
+            reverse
+                .get(&source_root_id)
+                .map(|(_, root)| *root)
+                .ok_or(Refusal::BundleMalformed)
+        },
+    )?;
     require(
         canonical.get() == item.payload.get(),
         Refusal::BundleMalformed,

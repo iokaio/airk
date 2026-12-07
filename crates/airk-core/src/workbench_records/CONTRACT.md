@@ -139,6 +139,38 @@ The [case witness contract](CASE_WITNESS_CONTRACT.md) defines the versioned
 event under decision 60 and the evidence for acceptance under decision 59. Its version, digest and
 admission are separate from the original v1 observations.
 
+## Workspace change rows · airk.workbench.trail-event/6
+
+Decision 88 adds two observations, both witnessed by the Workbench host
+(`workbench_host`, null client, `observation_id` equal to the event ID,
+status `observed`, a turn ID). They record what changed in the turn's write
+folder between the baseline and the settlement. They never attribute a
+change to the agent: an edit by the person or another program during the
+turn produces the same row. Rows carry no file content, in either capture.
+
+| Kind | Fields | What the row establishes |
+| --- | --- | --- |
+| workspace_change | **source_root_id**, **path**, **change** (added, modified or removed), **sensitive**, **before_sha256** (nullable), **before_unavailable** (nullable: changed_before_hashed, budget or unreadable), **after_sha256** (nullable), **lines** (nullable **added, removed**) | The file at this source-root-relative path, in the indexer's exact walk spelling, changed during the turn. A rename is a removal plus an addition. |
+| workspace_change_coverage | **source_root_id** and **write_folder** (both null when the write folder is outside the project), **observed** (`write_folder_only`), **complete**, **limits**, **window** (nullable **baseline_started_ms, settled_ms**), **counts** | What the witness observed, and every reason the change list may be incomplete. |
+
+Validation: an added row has no before hash and no reason; a removed row has
+no after hash; a modified row has an after hash different from its before
+hash. A before hash and its reason are exclusive, and a known before hash is
+required for line counts on modified and removed rows. A sensitive row keeps
+only the path and change kind. Coverage `complete` is true exactly when
+`limits` is empty; limits are sorted and unique (time, files, bytes, rows,
+unreadable, drain_unconfirmed, baseline_unavailable, settlement_missing,
+write_folder_outside_project). Listed rows never exceed 500 or the counted
+changes. Every surface renders the fixed label "Changed during this turn"
+and the coverage sentence "Only the write folder was observed.", adding
+"Partial: some changes may be missing." and the reasons when incomplete
+(`WorkspaceChange::summary` and `WorkspaceCoverage::summary`).
+
+Grant disclosure applies the locator path test to the row's root and path.
+The trail `path` filter matches a change row's root and path. Formats `/1`
+to `/5` keep their bytes. `/6` is portable (see the transfer contract). The
+retained vector is `tests/fixtures/workbench_records/trail-event-v6.jsonl`.
+
 ## Record envelope · airk.workbench.record/1
 
 The fields are **schema, id, index_id, saved_at_ms, retention, body**. Schema

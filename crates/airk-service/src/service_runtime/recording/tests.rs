@@ -293,17 +293,26 @@ fn multi_index_recording_binds_write_turn_to_nearest_root_and_read_only_to_proje
         .zip([3, 2, 1])
         .map(|(name, n)| (index(n), [(root(n), temp.path().join(name))].into()))
         .collect();
+    // Decision 88: the write root is the nearest root and the folder below it.
     assert_eq!(
         recording_owner(&members, &child, false),
-        Ok((index(1), false))
+        Ok((
+            index(1),
+            false,
+            Some(WriteRoot {
+                source_root_id: root(1),
+                source_root: temp.path().join("workspace/code"),
+                write_folder: PathBuf::from("src"),
+            })
+        ))
     );
     assert_eq!(
         recording_owner(&members, &child, true),
-        Ok((index(3), false))
+        Ok((index(3), false, None))
     );
     assert_eq!(
         recording_owner(&members, temp.path(), false),
-        Ok((index(3), true))
+        Ok((index(3), true, None))
     );
     Ok(())
 }
@@ -351,7 +360,15 @@ fn unreadable_nested_root_refuses_a_readable_enclosing_recording_owner() -> Resu
     drop(exclusive);
     assert_eq!(
         recording_owner(&members, &nested, false),
-        Ok((index(2), false))
+        Ok((
+            index(2),
+            false,
+            Some(WriteRoot {
+                source_root_id: root(2),
+                source_root: nested.clone(),
+                write_folder: PathBuf::new(),
+            })
+        ))
     );
     Ok(())
 }
@@ -375,6 +392,7 @@ fn host_activity_requires_the_registered_connection_process_session_and_click() 
             roots: [root(8)].into(),
             other_indexes: Default::default(),
             write_folder_outside_project: false,
+            write_root: None,
             cwd: scratch.path().canonicalize()?,
             client: Client::ClaudeCode,
             expected_vendor_session: None,

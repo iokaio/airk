@@ -23,6 +23,11 @@ impl Registry {
             }
             turn.binding.write_folder_outside_project
         };
+        if let HostActivity::TreeDrained { confirmed } = observed.activity {
+            // Decision 88: settle the write-folder witness after drain.
+            self.workspace_settle(handle, confirmed)?;
+            return Ok(None);
+        }
         let execution = framed_digest(b"airk.workbench.host-process/1", &[process.as_bytes()]);
         let mut gaps = Vec::new();
         let (key, origin, event, invocation) = match observed.activity {
@@ -121,6 +126,7 @@ impl Registry {
                     None,
                 )
             }
+            HostActivity::TreeDrained { .. } => unreachable!("settled above"),
         };
         let id = correlate(handle.session(), b"host-process-observation", &key)?;
         let result = self.append_host_at_capture(

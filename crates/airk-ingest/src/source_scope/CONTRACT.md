@@ -98,3 +98,24 @@ format. Retained baseline File/Absent/Directory fixture bytes and identities mus
 remain exact. Adversarial injected security/alias observations and real owned
 suffix capture tests precede an actual read-only Mac anchor control and reference
 refresh. No root/system/ACL mutations or ignore-control omission is permitted.
+
+## Turn change witness (decision 88)
+
+`change_witness.rs` owns "what changed" in a Workbench turn's write folder.
+`source_scope::WitnessRules` classifies each path with the indexer's own
+rules, in walk order: hard build exclusions (`build_excluded`), the private
+data directory and permanent-policy exclusions are ignored and counted;
+sensitive names (`sensitive_name`) and the credential defaults are kept
+with path and change kind only; then the user's ignore files decide. The
+walk starts at the write folder, never follows links or junctions, and
+counts them. Reads use the no-follow, root-contained `source_read::read`,
+bracketed by size and modification-time checks. Paths keep the walk's
+exact spelling; a removal is reported only when the exact spelling is
+absent from its directory listing, so a case-only or Unicode-only rename
+on an insensitive or normalizing volume is a removal plus an addition.
+No content outlives a read. `excluded` keeps its behavior as the union of
+`build_excluded` and `sensitive_name`.
+
+```console
+cargo nextest run --profile ci -p airk-ingest --lib --locked --timings -E 'test(witness_) | test(line_counts_)'
+```

@@ -64,10 +64,9 @@ class ProductFailure(Exception):
         self.code = code
 
 
+EDIT_WITNESS_MISSING = "The edit to the payout module was absent from recorded activity"
 # Approved 1.9 known issues (docs/arbiter/knownissues.md). These cases report
 # KNOWN only when this exact gap is the case's sole finding.
-KNOWN_EDIT_WITNESS = "The edit to the payout module was absent from recorded activity"
-KNOWN_EDIT_NOTE = "Approved 1.9 known issue: Workbench does not record agent file edits in the trail"
 CLAUDE_CHILDREN_CODE = "workbench_claude_children_unavailable"
 KNOWN_CLAUDE_CHILDREN = ("Approved 1.9 known issue: Claude Code safe mode drops the airk-child server, "
                          "so Workbench refuses Claude children with workbench_claude_children_unavailable")
@@ -360,13 +359,14 @@ def check_live(case, result, client, root, index, mode):
             problems.append("One child with an enabled roster and a pinned limit of one was not witnessed")
         if not re.search(r"child.limit|limit (of|is|reached)|maximum", text, re.I):
             problems.append("No observed refusal of a second child at the configured limit")
+    # Decision 88 (fixed in 1.9): the write-folder witness records the edit as
+    # "changed during this turn", host-witnessed with no client attribution.
     if case == "6A.3-edit" and not any(
-        event["kind"] == "file_action" and event["action"] == "edit" and
-        event["source"]["source_relative_path"] == PAYOUT_PATH for event in activity_events(result)
+        event["kind"] == "workspace_change" and event["change"] == "modified"
+        and not event["sensitive"] and event["path"] == PAYOUT_PATH
+        and event["before_sha256"] != event["after_sha256"] for event in activity_events(result)
     ):
-        problems.append(KNOWN_EDIT_WITNESS)
-    if case == "6A.3-edit" and problems == [KNOWN_EDIT_WITNESS]:
-        return "KNOWN", [f"{KNOWN_EDIT_WITNESS}. {KNOWN_EDIT_NOTE}"]
+        problems.append(EDIT_WITNESS_MISSING)
     return ("PRODUCT_FAIL" if problems else "PASS"), problems
 
 

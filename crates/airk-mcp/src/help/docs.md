@@ -985,6 +985,16 @@ The row shows its witness and gaps, or the reader explains a missing session, un
 
 Use the turn's recording ID to reopen its trail after reload. Calls received from the attested turn record the tool, outcome, scope, revisions, digests and any citations. During Stop and drain, a request that reaches the service can leave a refusal entry. Once the turn credential or verified recording service generation is gone, a copied locator fails at transport. It returns no data and leaves no trail row.
 
+## workbench-file-changes
+title: Which files changed during a Workbench turn?
+words: file changes, edited files, changed during this turn, agent edits, what did the agent change, added modified removed, write folder, coverage
+
+Read the turn's trail. Each changed file has a row labelled "Changed during this turn" with the path, whether it was added, modified or removed, the SHA-256 before and after, and lines added and removed for text files. A rename shows as a removal and an addition. The rows never say the agent made the change: an edit you or another program made while the turn ran appears the same way. Rows hold no file content.
+
+AIRK compares the write folder before the agent starts with the same folder after every agent process has exited. It never runs git. It uses the indexer's rules, so build and dependency folders such as target and node_modules are ignored and counted, and links are not followed out of the folder. For secret files such as .env and key files, only the path and change kind are kept.
+
+The coverage row states that only the write folder was observed. When time, file count or hashing limits are reached, or the agent's exit was not confirmed, it says "Partial: some changes may be missing" and names the reasons. A missing before hash names its reason too. A write folder outside the indexed project gets only the coverage row.
+
 ## workbench-read-record
 title: What can read_work return when I reopen a saved record?
 words: read_work, titles only, record disclosure, full text, local access, citation trace, expired record

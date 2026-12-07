@@ -569,7 +569,9 @@ only when the owner and selected native trail read support it.
   the projection helper, including when the same scope is reselected.
 - The notice is `{event_id,index_id,session_id,turn_id,sequence,status,observation_kind}`.
   Its nullable `turn_id` is present as null for a session-level record.
-  Retain the admitted row's status and observation kind. The 1D owner
+  Retain the admitted row's status and observation kind. Decision 88 adds
+  the kinds `workspace_change` and `workspace_change_coverage`; their
+  root and path pass the same canonical root test as a locator. The 1D owner
   supplies detail under its own policy. Private output, prompts and
   permission answers are outside this projection.
 - Page to at most 32 notices under the existing I2 frame bound.

@@ -1048,6 +1048,17 @@ Under decision 62, an explicit read of a turn may return recording_address in th
 
 For a user-started turn, successful native process creation supplies the launch witness. Only text that the selected adapter attributes to the acknowledged assistant stream contributes to the output statement. The host reports the OS exit status observed while draining the exact process. Each fact uses the original private recording registration. The host collects at most one bounded statement, after the service acknowledges the launch with its admitted capture level. An unavailable recorder or a full queue cannot resend input to the agent. The browser, console and editor use this same host. [Recording admission and disclosure](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#host-observed-turn-activity-decision-65)
 
+### Write-folder change witness (decision 88)
+
+The host owns only the timing. For an edit turn it asks the recording
+service for the baseline after registration and before the vendor receives
+input, waiting at most 3.5 s, and queues `TreeDrained` after the exit fact
+once the whole tree has drained. The host never walks or reads the write
+folder and never runs `git`. The service owns the snapshots, the diff and
+the rows ([binding contract](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md#write-folder-change-witness-decision-88)).
+The console, browser and editor show the resulting rows through the one
+canonical trail read.
+
 ### Foreground terminal colors
 
 The color console samples its terminal before its first paint. On Windows it reads the active background attribute and its actual screen-buffer palette entry. On Unix it queries OSC 11 with an 80 ms deadline and preserves the keyboard input received during the query. If the terminal cannot supply its color, the final background index in `COLORFGBG` selects the theme. The default is dark. Set `AIRK_WORKBENCH_THEME=light` or `dark` to override detection. `NO_COLOR` and `AIRK_WORKBENCH_PLAIN` take precedence and skip the query.

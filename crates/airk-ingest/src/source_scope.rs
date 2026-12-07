@@ -150,6 +150,111 @@ impl SelectedSourcePolicy {
     }
 }
 
+/// How the turn change witness (decision 88) treats one path, using the same
+/// rules as indexing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WitnessClass {
+    /// An indexable path. Its change row carries hashes and line counts.
+    Admitted,
+    /// Excluded for privacy: credential folders, environment and key files,
+    /// and the credential defaults. Its change row carries path and kind only.
+    Sensitive,
+    /// Skipped by ignore rules, hard build exclusions or permanent policy.
+    /// It produces no row and is only counted.
+    Ignored,
+}
+
+/// One witness walk's classifier. Callers query parents before children,
+/// as a source walk does, so the incremental ignore matchers stay bounded.
+pub struct WitnessRules {
+    root: std::path::PathBuf,
+    root_text: String,
+    data: Option<std::path::PathBuf>,
+    matcher: SourceMatcher,
+    credentials: CredentialDefaults,
+    policy: Option<airk_core::source_policy::SourcePolicy>,
+}
+
+impl WitnessRules {
+    pub fn new(
+        root: &Path,
+        data: Option<&Path>,
+        policy: Option<&airk_core::source_policy::SourcePolicy>,
+    ) -> Result<Self> {
+        require_source_root(root)?;
+        let restricted = policy.is_some_and(crate::permanent_policy::restricts);
+        Ok(Self {
+            root: root.into(),
+            root_text: root
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("non-UTF-8 source root"))?
+                .into(),
+            data: data.map(Into::into),
+            matcher: SourceMatcher::new(root, policy)?,
+            credentials: if restricted {
+                CredentialDefaults::guarded(root)
+            } else {
+                CredentialDefaults::new(root)
+            },
+            policy: policy
+                .filter(|policy| crate::permanent_policy::restricts(policy))
+                .cloned(),
+        })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `relative` is root-relative with normal components only.
+    pub fn classify(&mut self, relative: &Path, directory: bool) -> Result<WitnessClass> {
+        ensure!(
+            relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+            "witness path is outside its source root"
+        );
+        let names = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        if names.iter().any(|name| crate::build_excluded(name))
+            || self
+                .data
+                .as_ref()
+                .is_some_and(|data| self.root.join(relative).starts_with(data))
+        {
+            return Ok(WitnessClass::Ignored);
+        }
+        if let Some(policy) = &self.policy {
+            let text = relative
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("non-UTF-8 witness path"))?
+                .replace('\\', "/");
+            if !crate::permanent_policy::allows_checked(policy, &self.root_text, &text, directory)?
+            {
+                return Ok(WitnessClass::Ignored);
+            }
+        }
+        if names.iter().any(|name| crate::sensitive_name(name)) {
+            return Ok(WitnessClass::Sensitive);
+        }
+        let matched = self.matcher.decision(relative, directory)?;
+        if self.credentials.excluded_with_whitelist(
+            relative,
+            directory,
+            matched == crate::policy_ignore::Decision::Whitelist,
+        ) {
+            return Ok(WitnessClass::Sensitive);
+        }
+        Ok(if matched == crate::policy_ignore::Decision::Ignore {
+            WitnessClass::Ignored
+        } else {
+            WitnessClass::Admitted
+        })
+    }
+}
+
 impl DirectoryIgnore {
     pub fn new(root: &Path) -> Self {
         Self {

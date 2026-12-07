@@ -206,6 +206,21 @@ pub(super) fn query(
         } else {
             Ok(None)
         };
+        // Decision 88 rows name a root-relative path without a locator. A
+        // path grant discloses only rows inside the granted paths.
+        let status = match (status, row.event.workspace_path()) {
+            (Ok(status), Some((root, path)))
+                if project_row
+                    && !scope
+                        .trail_members
+                        .get(&row.index_id)
+                        .is_some_and(|member| member.allows_path(root, path, false)) =>
+            {
+                let _ = status;
+                Err(airk_core::workbench_records::CitationRefusal::OutOfScope)
+            }
+            (status, _) => status,
+        };
         if status.is_ok() && !query.matches(&row) {
             processed = row.sequence;
             return Ok(true);

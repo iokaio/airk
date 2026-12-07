@@ -525,3 +525,40 @@ atom. Before an exact-session read exposes a partial index's trail metadata,
 the read owner verifies a retained MCP witness with the current scope identity.
 That page includes MCP witnesses for the exact scope. Ordinary execution and
 client observations still require whole-index trail authority.
+
+### Write-folder change witness (decision 88)
+
+For a registered edit turn, the host sends `WorkspaceBaseline` with the
+activity binding after `TurnRegistered` and before releasing vendor input,
+and waits at most 3.5 s. The service checks the binding, then takes the
+baseline on a blocking thread through the ingest owner
+(`airk_kernel::change_witness`, re-exported from `airk-ingest`): a
+stat-only walk of the write folder with the indexer's ignore rules,
+credential and sensitive-name exclusions, hard build exclusions, the
+recording index's permanent source policy (read from the catalog; an
+unreadable policy means no baseline) and the service control root
+excluded. Hot files, modified within 2 s of the baseline start or later,
+are hashed before the reply. The reply is `WorkspaceBaselineTaken { observed }`.
+A missing reply never blocks the turn.
+
+A background thread then hashes the remaining baseline files at low OS
+priority, holding a 48 MiB optional-compute reservation from the service
+resource owner, the same admission native scoring uses. Without the
+reservation it does not run. A hash is accepted only while the file keeps
+its baseline size and modification time; otherwise the before hash is
+withheld as `changed_before_hashed`. Settlement stops the hasher; files it
+had not reached report `budget`. The index never supplies a before hash:
+it stores no modification time or scan time.
+
+After the outer job, retained leaf and coordinator have drained, the host
+queues `HostActivity::TreeDrained { confirmed: true }` after the exit fact,
+with a 14 s reply allowance. The service settles: a second walk, hashing of
+changed and hot files, the diff and the `/6` rows, appended under the
+turn's recording grant with the host witness and no client. Closing the
+registration without a settlement records coverage with
+`settlement_missing`; a write folder outside the project records only the
+`write_folder_outside_project` coverage row. Budgets: 20,000 files per
+walk, 3 s baseline, 10 s settlement, 256 MiB hashed for the before state
+and 256 MiB at settlement, line counts for UTF-8 files up to 1 MiB within
+2,000,000 line hashes and a Myers edit distance of 10,000, and 500 rows.
+Every exhausted budget appears in the coverage limits.

@@ -1970,10 +1970,12 @@ impl Turn {
                     .is_none_or(|children| children.drain_coordinator()),
             };
             if outer_drained && retained_leaf_drained && coordinator_drained {
-                if let Ok(Some(recorded)) = &mut self.recorded
-                    && let Some(termination) = self.link.as_mut().and_then(Link::observed_exit)
-                {
-                    recorded.process_exited(termination);
+                if let Ok(Some(recorded)) = &mut self.recorded {
+                    if let Some(termination) = self.link.as_mut().and_then(Link::observed_exit) {
+                        recorded.process_exited(termination);
+                    }
+                    // Outer job, retained leaf and coordinator have drained.
+                    recorded.tree_drained();
                 }
                 self.link = None;
                 self.child_job = None;

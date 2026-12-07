@@ -153,6 +153,11 @@ pub enum Request {
         binding: HostActivityBinding,
         request: TurnEvidenceRequest,
     },
+    /// Decision 88. Sent after registration and before vendor input for a
+    /// turn with a write folder. The service takes the baseline snapshot.
+    WorkspaceBaseline {
+        binding: HostActivityBinding,
+    },
     BeginCaseWitness {
         expected_instance: Incarnation,
         owner_generation: Incarnation,
@@ -230,6 +235,11 @@ pub enum HostActivity {
     Exit {
         termination: airk_core::agent_assist::receipt::Termination,
     },
+    /// Decision 88. The turn's whole process tree has drained, or drain could
+    /// not be confirmed. The service settles the write-folder witness.
+    TreeDrained {
+        confirmed: bool,
+    },
 }
 
 // Leave room for worst-case JSON escaping and the frame and trail envelopes.
@@ -266,6 +276,10 @@ pub enum Reply {
     },
     TurnEvidence {
         result: serde_json::Value,
+    },
+    /// `observed` is false when no baseline was taken; the trail says why.
+    WorkspaceBaselineTaken {
+        observed: bool,
     },
     CaseWitnessReserved {
         run_id: WorkbenchId,

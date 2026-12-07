@@ -225,6 +225,13 @@ impl RecordedTurn {
         }
     }
 
+    /// Decision 88: settle the write-folder witness after the whole tree drained.
+    pub fn tree_drained(&mut self) {
+        if let Some(activity) = &mut self.activity {
+            activity.tree_drained(true);
+        }
+    }
+
     pub fn flush_activity(&mut self, recorder: &Recorder, finished: bool) -> bool {
         self.activity
             .as_mut()
@@ -287,7 +294,13 @@ enum Command {
         wire::TimedHostActivity,
         sync::SyncSender<Result<Option<airk_core::workbench_records::Capture>, Code>>,
     ),
+    WorkspaceBaseline(wire::HostActivityBinding, sync::SyncSender<bool>),
 }
+
+/// Decision 88: the baseline is capped at 3 s in the service.
+const WORKSPACE_BASELINE_WAIT: Duration = Duration::from_millis(3500);
+/// Settlement is capped at 10 s, plus the background hasher's stop.
+const WORKSPACE_SETTLE_WAIT: Duration = Duration::from_secs(14);
 
 struct State {
     notices: BTreeMap<TurnKey, (Incarnation, Incarnation)>,
@@ -476,6 +489,7 @@ impl Recorder {
             capture_child_policy: receipt.allow_subagents,
             expected_vendor_session_id,
         };
+        let admitted_read_only = admitted.read_only_turn;
         let (tx, rx) = sync::sync_channel(1);
         self.0
             .try_send(Command::Register(
@@ -486,13 +500,27 @@ impl Recorder {
             ))
             .map_err(|_| unavailable)?;
         let (session, child_policy) = rx.recv_timeout(LIMIT).map_err(|_| unavailable)??;
+        let binding = wire::HostActivityBinding {
+            conversation_id: claim.conversation_id,
+            click_id: claim.click_id,
+            process_owner_id: receipt.process_owner_id,
+            session_id: session,
+        };
+        if !admitted_read_only {
+            // Decision 88: the service takes the write-folder baseline before
+            // the vendor receives input. A missing reply never blocks the turn;
+            // the trail then says no baseline was taken.
+            let (tx, rx) = sync::sync_channel(1);
+            if self
+                .0
+                .try_send(Command::WorkspaceBaseline(binding, tx))
+                .is_ok()
+            {
+                let _ = rx.recv_timeout(WORKSPACE_BASELINE_WAIT);
+            }
+        }
         Ok(RecordedTurn {
-            activity: Some(ProcessActivity::new(wire::HostActivityBinding {
-                conversation_id: claim.conversation_id,
-                click_id: claim.click_id,
-                process_owner_id: receipt.process_owner_id,
-                session_id: session,
-            })),
+            activity: Some(ProcessActivity::new(binding)),
             target: RecordingTarget {
                 session,
                 child: None,
@@ -722,6 +750,20 @@ impl State {
 
     async fn exchange(&mut self, channel: &mut Channel, request: Request) -> anyhow::Result<Reply> {
         self.exchange_with_witness(channel, request, Witness::default())
+            .await
+    }
+
+    async fn exchange_for(
+        &mut self,
+        channel: &mut Channel,
+        request: Request,
+        wait: Duration,
+    ) -> anyhow::Result<Reply> {
+        let id = new_id().map_err(anyhow::Error::msg)?;
+        channel
+            .exchange_with_witness(id, request, Witness::default(), wait, |request, witness| {
+                Ok(self.reply(request, witness))
+            })
             .await
     }
 
@@ -1064,14 +1106,33 @@ impl State {
                     self.exchange(channel, request).await?;
                 }
             }
+            Command::WorkspaceBaseline(binding, reply) => {
+                let observed = matches!(
+                    self.exchange_for(
+                        channel,
+                        Request::WorkspaceBaseline { binding },
+                        WORKSPACE_BASELINE_WAIT,
+                    )
+                    .await?,
+                    Reply::WorkspaceBaselineTaken { observed: true }
+                );
+                let _ = reply.send(observed);
+            }
             Command::Activity(binding, observation, reply) => {
+                let wait = if matches!(observation.activity, wire::HostActivity::TreeDrained { .. })
+                {
+                    WORKSPACE_SETTLE_WAIT
+                } else {
+                    LIMIT
+                };
                 let outcome = match self
-                    .exchange(
+                    .exchange_for(
                         channel,
                         Request::ReportHostActivity {
                             binding,
                             observation,
                         },
+                        wait,
                     )
                     .await?
                 {

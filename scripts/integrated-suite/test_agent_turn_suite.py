@@ -217,12 +217,12 @@ class AgentTurnSuiteTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), original)
             self.assertTrue((receipt / "restored.json").is_file())
 
-    def test_missing_edit_witness_alone_is_the_approved_known_issue(self):
-        exe = r"C:ixture\claude.exe"
+    def test_edit_requires_the_decision_88_change_row(self):
+        exe = r"C:\fixture\claude.exe"
         client = {"adapter_id": "claude", "executable": exe}
         result = {
             "turn": {
-                "receipt": {"intended_write_folder": r"C:ixture", "adapter_id": "claude",
+                "receipt": {"intended_write_folder": r"C:\fixture", "adapter_id": "claude",
                             "executable": exe, "effective_edit_mode": "automatic"},
                 "recording_address": {"index_id": "isolated-index"},
                 "terminal_kind": "completed", "stop_status": "stopped",
@@ -231,22 +231,20 @@ class AgentTurnSuiteTests(unittest.TestCase):
                           "survivors": []},
             "activity": {"events": [{"row": {"event": {"kind": "command_exit"}}}]},
         }
-        args = ("6A.3-edit", result, client, r"C:ixture", "isolated-index", "automatic")
-        status, details = check_live(*args)
-        self.assertEqual(status, "KNOWN")
-        self.assertIn("absent from recorded activity", details[0])
-        self.assertIn("Approved 1.9 known issue", details[0])
-        # Any other finding keeps the case a product failure.
-        result["turn"]["terminal_kind"] = "failed"
-        status, details = check_live(*args)
-        self.assertEqual(status, "PRODUCT_FAIL")
-        self.assertIn("Turn settled as failed", details)
-        # A recorded edit passes outright.
-        result["turn"]["terminal_kind"] = "completed"
-        result["activity"]["events"].append({"row": {"event": {
-            "kind": "file_action", "action": "edit", "source": {"source_relative_path": "payout_export.py"}}}})
+        args = ("6A.3-edit", result, client, r"C:\fixture", "isolated-index", "automatic")
+        # Fixed in 1.9: a missing change row is a product failure, not KNOWN.
+        self.assertEqual(check_live(*args),
+                         ("PRODUCT_FAIL", ["The edit to the payout module was absent from recorded activity"]))
+        change = {"kind": "workspace_change", "source_root_id": "src_1", "path": "payout_export.py",
+                  "change": "modified", "sensitive": False, "before_sha256": "a" * 64,
+                  "before_unavailable": None, "after_sha256": "b" * 64, "lines": {"added": 1, "removed": 0}}
+        result["activity"]["events"].append({"row": {"event": change}})
         self.assertEqual(check_live(*args), ("PASS", []))
-
+        # Another file's change, or an unchanged hash, does not witness the edit.
+        change["path"] = "other.py"
+        self.assertEqual(check_live(*args)[0], "PRODUCT_FAIL")
+        change["path"], change["after_sha256"] = "payout_export.py", "a" * 64
+        self.assertEqual(check_live(*args)[0], "PRODUCT_FAIL")
     def test_claude_children_are_known_only_for_the_typed_refusal(self):
         refused = {"adapter_id": "claude", "children_available": False, "edit_modes": ["automatic"]}
         typed = {"code": "workbench_claude_children_unavailable", "message": "Claude Code cannot start"}

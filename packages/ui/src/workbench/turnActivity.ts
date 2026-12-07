@@ -52,9 +52,44 @@ const witnessNames: Record<WitnessKind,string> = {
   workbench_host:'Workbench',client_hook:'Client reported',client_stream:'Client reported',agent:'Agent statement',typed_receipt:'Typed receipt',
 };
 
-function describe(row:TrailEvent):string {
+// Decision 88. The wording matches the Rust owner (airk-core workspace_change.rs).
+type WorkspaceChangeEvent = Extract<TrailEvent['event'], {kind:'workspace_change'}>;
+type WorkspaceCoverageEvent = Extract<TrailEvent['event'], {kind:'workspace_change_coverage'}>;
+const changeLabels = {added:'Added',modified:'Modified',removed:'Removed'} as const;
+const beforeReasons = {changed_before_hashed:'changed before it could be hashed',budget:'hashing budget reached',unreadable:'could not be read'} as const;
+const coverageReasons = {time:'time budget reached',files:'file budget reached',bytes:'hashing budget reached',rows:'row limit reached',
+  unreadable:'some files could not be read',drain_unconfirmed:'agent process exit not confirmed',baseline_unavailable:'no snapshot before the turn',
+  settlement_missing:'no snapshot after the turn',write_folder_outside_project:'write folder is outside the project'} as const;
+
+export function workspaceChangeSummary(event:WorkspaceChangeEvent, writeFolder?:string|null):string {
+  const folder = writeFolder || '';
+  const path = folder && event.path.startsWith(folder + '/') ? event.path.slice(folder.length + 1) : event.path;
+  let line = 'Changed during this turn · ' + changeLabels[event.change] + ' · ' + path;
+  if (event.sensitive) return line + ' · contents withheld';
+  if (event.lines) line += ' · +' + event.lines.added + ' −' + event.lines.removed;
+  const short = (digest:string) => digest.slice(0, 8);
+  if (event.before_sha256 && event.after_sha256) return line + ' · ' + short(event.before_sha256) + ' → ' + short(event.after_sha256);
+  if (event.before_sha256) return line + ' · was ' + short(event.before_sha256);
+  if (event.before_unavailable) line += ' · before: ' + beforeReasons[event.before_unavailable];
+  if (event.after_sha256) line += ' · now ' + short(event.after_sha256);
+  return line;
+}
+
+export function workspaceCoverageSummary(event:WorkspaceCoverageEvent):string {
+  const c = event.counts;
+  const counts = c.added + ' added, ' + c.modified + ' modified, ' + c.removed + ' removed';
+  const observed = 'Only the write folder was observed.';
+  if (event.complete) return 'File changes: ' + counts + '. ' + observed;
+  const unlisted = c.unlisted > 0 ? ' ' + c.unlisted + ' not listed.' : '';
+  return 'File changes: ' + counts + '.' + unlisted + ' ' + observed + ' Partial: some changes may be missing. Reasons: '
+    + event.limits.map(limit => coverageReasons[limit]).join('; ') + '.';
+}
+
+function describe(row:TrailEvent, writeFolder?:string|null):string {
   const event=row.event;
   switch(event.kind){
+    case 'workspace_change':return workspaceChangeSummary(event, writeFolder);
+    case 'workspace_change_coverage':return workspaceCoverageSummary(event);
     case 'command_launch':return 'Command started';
     case 'command_exit':return event.termination.kind==='exit'?'Command exited with code '+event.termination.code:'Command ended · '+event.termination.kind;
     case 'file_action':return {read:'Read',edit:'Edited',search:'Searched'}[event.action]+' · '+event.source.source_relative_path;
@@ -87,10 +122,12 @@ export function turnActivityPage(turn:WorkbenchTurnSnapshot,page:TrailPage): {ro
   }
   if(page.recording==='off' || page.status==='recording_off') return {rows:[],notices:['Activity recording is off.']};
   const rows:ActivityRow[]=[];
+  const writeFolder = page.events.map(item => item.row?.event)
+    .find((event): event is WorkspaceCoverageEvent => event?.kind === 'workspace_change_coverage')?.write_folder;
   for(const {row,disclosed_capture,snapshot_status} of page.events){
     if(!row || disclosed_capture!=='outline' || row.index_id!==address.index_id || row.session_id!==address.session_id) throw Error('Recording unavailable in the current scope.');
     if(row.turn_id!==turn.receipt.click_id)continue;
-    const summary=describe(row), witness=witnessNames[row.witness.kind];
+    const summary=describe(row, writeFolder), witness=witnessNames[row.witness.kind];
     if(!summary || !witness)throw Error('The trail returned an unrecognized activity.');
     const gaps = row.gaps.filter(gap=>gap.kind!=='revision_unavailable').map(gap=>gap.kind.replaceAll('_',' '));
     const snapshot = snapshotNotice(snapshot_status);

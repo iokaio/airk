@@ -314,11 +314,8 @@ impl Item {
             !row.has_foreign_evidence(),
             Refusal::MultiIndexExportUnavailable,
         )?;
-        require(
-            row.schema() == super::TRAIL_SCHEMA,
-            Refusal::UnsupportedPayloadVersion,
-        )?;
-        Self::from_native(origin, Kind::TrailEvent, row.id, super::TRAIL_SCHEMA, row)
+        require(row.is_portable(), Refusal::UnsupportedPayloadVersion)?;
+        Self::from_native(origin, Kind::TrailEvent, row.id, row.schema(), row)
     }
 
     fn from_native(
@@ -373,18 +370,28 @@ impl Item {
         row: &impl Serialize,
         namespace: Option<Incarnation>,
     ) -> Checked<Self> {
-        let payload = payload::from_native(&serde_json::to_string(row)?, kind, |locator| {
-            Ok(namespace.map_or_else(
-                || {
-                    PortableLocator::from_native(
-                        None,
-                        root_scope(origin, locator.source_root_id),
-                        locator,
-                    )
-                },
-                |namespace| PortableLocator::project(namespace, locator),
-            ))
-        })?;
+        let payload = payload::from_native(
+            &serde_json::to_string(row)?,
+            kind,
+            |locator| {
+                Ok(namespace.map_or_else(
+                    || {
+                        PortableLocator::from_native(
+                            None,
+                            root_scope(origin, locator.source_root_id),
+                            locator,
+                        )
+                    },
+                    |namespace| PortableLocator::project(namespace, locator),
+                ))
+            },
+            // Decision 88 rows are never foreign evidence; their root belongs
+            // to the owning origin.
+            |root| {
+                require(namespace.is_none(), Refusal::BundleMalformed)?;
+                Ok(root_scope(origin, root))
+            },
+        )?;
         Ok(Self {
             origin_scope: origin,
             kind,

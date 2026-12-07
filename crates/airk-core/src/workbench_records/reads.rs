@@ -70,6 +70,9 @@ pub enum EventKind {
     McpRead,
     AgentDecision,
     Gap,
+    WorkspaceChange,
+    #[serde(rename = "workspace_change_coverage")]
+    WorkspaceCoverage,
 }
 
 impl From<&Observation> for EventKind {
@@ -85,6 +88,8 @@ impl From<&Observation> for EventKind {
             Observation::McpRead(_) => Self::McpRead,
             Observation::AgentDecision(_) => Self::AgentDecision,
             Observation::Gap => Self::Gap,
+            Observation::WorkspaceChange(_) => Self::WorkspaceChange,
+            Observation::WorkspaceCoverage(_) => Self::WorkspaceCoverage,
         }
     }
 }
@@ -190,7 +195,12 @@ impl TrailQuery {
                 event.event.locators().iter().any(|locator| {
                     locator.source_root_id == path.source_root_id
                         && locator.source_relative_path == path.source_relative_path
-                })
+                }) || event
+                    .event
+                    .workspace_path()
+                    .is_some_and(|(root, relative)| {
+                        root == path.source_root_id && relative == path.source_relative_path
+                    })
             })
     }
 

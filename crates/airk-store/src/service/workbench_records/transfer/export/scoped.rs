@@ -475,7 +475,7 @@ fn retain_portable_witnesses(db: &Connection, row: &mut WorkRecord) -> Result<()
     // A missing target may have been a private witness removed from the trail.
     for reference in std::mem::take(witnesses) {
         if native::project_event(db, row.index_id, reference.event_id)?
-            .is_some_and(|event| event.schema() == airk_core::workbench_records::TRAIL_SCHEMA)
+            .is_some_and(|event| event.is_portable())
         {
             witnesses.push(reference);
         }

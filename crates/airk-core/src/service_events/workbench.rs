@@ -406,6 +406,9 @@ impl WorkbenchTrailNotice {
                     root.matches_canonical(locator.source_root_id, &locator.source_relative_path)
                 })
         }) || row.has_foreign_evidence()
+            || row.event.workspace_path().is_some_and(|(root, path)| {
+                !roots.iter().any(|atom| atom.matches_canonical(root, path))
+            })
         {
             return None;
         }
@@ -420,6 +423,8 @@ impl WorkbenchTrailNotice {
             Observation::Gap => WorkbenchTrailObservationKind::Gap,
             Observation::McpRead(_) => WorkbenchTrailObservationKind::McpRead,
             Observation::CaseWitness(_) => return None,
+            Observation::WorkspaceChange(_) => WorkbenchTrailObservationKind::WorkspaceChange,
+            Observation::WorkspaceCoverage(_) => WorkbenchTrailObservationKind::WorkspaceCoverage,
         };
         Some(Self {
             event_id: row.id,
@@ -455,4 +460,7 @@ pub enum WorkbenchTrailObservationKind {
     FileAction,
     TestReceipt,
     Gap,
+    WorkspaceChange,
+    #[serde(rename = "workspace_change_coverage")]
+    WorkspaceCoverage,
 }

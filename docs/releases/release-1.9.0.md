@@ -77,6 +77,15 @@ When an agent that Workbench started needs a decision, or stops with a reason, W
 - Copilot asks to confirm folder trust only in its own terminal. Workbench shows numbered steps with the exact command: run Copilot in that folder, choose "Yes, and remember this folder for future sessions", exit and retry. Workbench does not pass Copilot's `--trust-folder`, because that also activates the folder's hooks, MCP servers and plugin settings. [Copilot folder trust steps](../Workbench-v2/ledger.md#copilot-folder-trust-steps)
 - The turn's trail records each prompt, your answer and the outcome.
 
+### Files changed during a turn
+
+The trail now lists the files that changed in the turn's write folder (decision 88). AIRK compares the folder just before the agent starts with the same folder after every agent process has exited, using the indexer's own rules. It never runs `git`. Each changed file gets a row labelled "Changed during this turn" with its path, whether it was added, modified or removed, its SHA-256 before and after, and lines added and removed for text files. A rename shows as a removal and an addition.
+
+- The rows say what changed, not who changed it. An edit you make while the agent works appears the same way. Per-agent attribution comes in a later release.
+- Rows hold no file content. Secret files such as `.env` and keys keep only the path and change kind. Build and dependency folders such as `target` and `node_modules` produce no rows.
+- A coverage row says that only the write folder was observed. When a time, file or hashing limit is reached, or the agent's exit was not confirmed, it says the list is partial and why.
+- The rows appear in the CLI, the console, MCP `trail_query`, Admin, the browser Workbench and VS Code, and travel in record exports.
+
 ### Agent tools over MCP
 
 The public MCP catalog has six tools: `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`. `read_document` is new in 1.9 (decision 64). It returns the indexed text of one Word, Excel, PDF or other extracted document, with page, section, sheet and cell, or paragraph locators and the revision. The CLI form is `airk read-document`. `read_work` returns record titles only over the tokenless MCP connection, unless an off-by-default setting enables full text (decision 8). [Agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md)

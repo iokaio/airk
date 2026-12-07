@@ -793,6 +793,7 @@ mod tests {
                 roots: Default::default(),
                 other_indexes: Default::default(),
                 write_folder_outside_project: false,
+                write_root: None,
                 cwd: temp.path().canonicalize()?,
                 client: Client::Codex,
                 expected_vendor_session: None,

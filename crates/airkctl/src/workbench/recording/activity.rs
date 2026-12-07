@@ -10,6 +10,7 @@ pub(super) struct ProcessActivity {
     pending: VecDeque<TimedHostActivity>,
     output: Option<TimedHostActivity>,
     exit: Option<TimedHostActivity>,
+    drained: Option<TimedHostActivity>,
     acknowledgement: Option<sync::Receiver<Result<Option<Capture>, Code>>>,
     capture: Option<Capture>,
     disabled: bool,
@@ -32,6 +33,7 @@ impl ProcessActivity {
             pending: VecDeque::new(),
             output: None,
             exit: None,
+            drained: None,
             acknowledgement: None,
             capture: None,
             disabled: false,
@@ -80,6 +82,12 @@ impl ProcessActivity {
         self.exit = Some(timed(HostActivity::Exit { termination }));
     }
 
+    /// Decision 88: the whole process tree drained. Sent after the exit so the
+    /// service settles the write-folder witness last.
+    pub(super) fn tree_drained(&mut self, confirmed: bool) {
+        self.drained = Some(timed(HostActivity::TreeDrained { confirmed }));
+    }
+
     /// A full recorder queue leaves the unsent fact for the next tick. Vendor I/O
     /// proceeds independently. The final statement precedes the witnessed OS exit.
     pub(super) fn flush(&mut self, recorder: &Recorder, finished: bool) -> bool {
@@ -116,6 +124,9 @@ impl ProcessActivity {
         }
         if finished && let Some(exit) = self.exit.take() {
             self.pending.push_back(exit);
+        }
+        if finished && let Some(drained) = self.drained.take() {
+            self.pending.push_back(drained);
         }
         let Some(observation) = self.pending.pop_front() else {
             return true;

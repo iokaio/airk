@@ -106,6 +106,10 @@ pub fn trail_event_visible(
             .locators()
             .iter()
             .all(|locator| locator_in_scope(locator, index, roots))
+        && row
+            .event
+            .workspace_path()
+            .is_none_or(|(root, _)| roots.contains(&root))
 }
 
 /// Scope checks precede release. Preserve accepted metadata and redact
@@ -131,6 +135,10 @@ pub fn project_event_with_source(
         || row.index_id != disclosure.index
         || row.retention.expired_at(now_ms)
         || !row.event.locators().iter().all(source_in_scope)
+        || row
+            .event
+            .workspace_path()
+            .is_some_and(|(root, _)| !disclosure.roots.contains(&root))
     {
         return None;
     }
