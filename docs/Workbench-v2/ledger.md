@@ -7491,6 +7491,52 @@ companion copies were removed. The build target and local receipts remain.
 Free space after cleanup was 780,244,094,976 bytes on C: and
 1,953,647,616,000 bytes on D:. The branch is local.
 
+## 7 December 2026 · Decision 85 rebase onto the Core ML head
+
+Replayed `679b7907e..7eae26444` onto `7f8b24a37` on
+`prep/remove-index-split-r3`. The tested source was `1a845d12e`, and
+`prep/remove-index-split-r2` still points to `7eae26444`. The Admin generator
+sealed the merged Help and Admin sources as `app.5bf18e0b.js` with its
+three companion files. Both ledger histories are preserved in date order.
+
+Windows shell, default owner and interactive Explorer were verified as
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+Cargo used Rust 1.100.1, the worktree's `target/`, the verified static ORT
+inputs, offline resolution, `CARGO_INCREMENTAL=1` and 16 build jobs.
+The exact commands, fixture and binary hashes, and output are retained in
+`temp/wb-remove-split-r3/`.
+
+- Warnings-denied workspace Clippy passed with default features in
+  49.306 s and with `airk-cli/gpu-cuda,airk-retrieval/test-support` in
+  74.886 s. The reports are
+  `cargo-timing-20261207T110314743Z-719555f3e0ee951c.html` and
+  `cargo-timing-20261207T110409290Z-719555f3e0ee951c.html`.
+- `cargo fmt --all --check`, TypeScript compilation, the four-file Admin
+  drift check and the I3 fixture check passed. Check-repo passed after
+  clearing the worker's Git literal-pathspec setting. It verified 5,186
+  public files, I2 and I3 TypeScript drift and 362 Help mappings with four
+  pending and zero errors. The whitespace check used `git diff --check 7f8b24a37`.
+- With Node 24.15.0 and Edge 158.0.4370.61, Admin passed 295, failed two
+  and skipped two. In `workbenchSearch.dom.test.mjs`,
+  `Evidence drops captures, cursors and late pages when its index or bookmark changes`
+  reached the DOM deadline while waiting for the refused watch observation.
+  `direct project bookmarks show approved metadata and fetch one record only on explicit expansion`
+  reached the same deadline waiting for the direct bookmark view. The
+  latter is tracked in [Known issues](known-issues.md). Shared UI passed
+  253 with one skip. All 22 Help tests passed.
+- The single Nextest run used profile `ci`, `--all-features`,
+  `--features airk-retrieval/test-support`, `--ignore-default-filter` and
+  packages `airk-cli`, `airk-mcp` and `airk-service`. It passed all 2,037
+  tests across 42 binaries with 19 skipped. That includes 668 CLI, 212 MCP
+  and 1,157 service passes. The run took 1,098.323 s after compilation,
+  1,379.332 s including compilation. The Cargo timing report is
+  `cargo-timing-20261207T110602287Z-719555f3e0ee951c.html`. The workspace-default
+  parity case passed in 9.518 s in the batch.
+
+The owned test processes settled. The test scratch, companion copies and UI
+compile cache were removed. Free space afterward was 735,891,632,128 bytes
+on C: and 1,953,641,394,176 bytes on D:.
+
 ## 7 December 2026 · macOS gte catalog admitted as a container input
 
 The full Python packaging run on the landed head `8cbf45786` failed `test_container_inputs.test_all_external_rust_test_inputs_are_exact_manifest_files`. The Core ML route added `include_bytes!("../../../../scripts/workbench-scoring/gte-catalog-macos.json")` in `airk-service/src/scoring_qualification/mod.rs`. The container manifest, the Dockerfile and `.dockerignore` did not list that file. The cause was the landing recipe: the macOS landing ran all 14 decision 50 packaging modules, but `test_container_inputs` is not one of them, so the omission went unnoticed. The fix, on `prep/coreml-container-input`, admits the exact file beside `gte-catalog.json` in `scripts/container-inputs.json`, the `.dockerignore` allow list and the Dockerfile `COPY`. The other `include_bytes!` and `include_str!` inputs added in `679b7907e..8cbf45786` were checked against the manifest: `build-service-runtime.py`, `gte-panel-tensors.json` and `gte-panel-fp32.json` were already listed. Decision 50 now runs `test_container_inputs` in any batch that changes Rust sources containing `include_bytes!` or `include_str!`, or the container manifest, Dockerfile or `.dockerignore` (coordinator, 7 December 2026).
