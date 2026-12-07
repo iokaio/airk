@@ -9106,3 +9106,20 @@ writers exited. C: started with 542,075,023,360 bytes free before the
 
 The installed browser and editor Records journeys await a candidate with
 this rebase and the harness fixes.
+
+## 7 December 2026 · Records rebase after the gate harness landed
+
+`prep/record-browse-r4` replays the seven signed-off commits from
+`prep/record-browse-r3` onto `bb2e9adf5fa960effe3be318c1263de3e864f761`.
+The integrated-suite plan uses the installed browser runner's case 6.10
+for Records browsing and 6.11 for the v3 download. Console and CLI parity,
+retention filters and detail reads are documented with their isolated I4
+and Admin DOM regressions. The ledger retains both histories.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. The replay matches r3 on all 62 affected
+paths outside the two merged documents, so the r3 code checks apply.
+The focused link check found 129 valid relative targets in the two
+documents. Browser cases 6.10 and 6.11 and editor cases 13.11 and 13.12
+passed their `-WhatIf` previews without creating receipts.
