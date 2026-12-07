@@ -46,7 +46,7 @@ COPY scripts/provision-static-cmake-source.py scripts/static-cmake-source-lock.j
 COPY scripts/static-onnx-link-closure.py ./scripts/
 COPY scripts/static-onnx-aggregate.py ./scripts/
 COPY scripts/build-service-runtime.py scripts/build-service-container.py scripts/package-workbench-model.py ./scripts/
-COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
+COPY scripts/workbench-scoring/gte-catalog.json scripts/workbench-scoring/gte-catalog-macos.json scripts/workbench-scoring/LICENSE-Apache-2.0.txt scripts/workbench-scoring/NOTICE.md ./scripts/workbench-scoring/
 COPY scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json ./scripts/workbench-scoring/gte-panel-darwin-arm64-int8.json
 COPY scripts/workbench-scoring/gte-panel-fp32.json ./scripts/workbench-scoring/gte-panel-fp32.json
 COPY scripts/workbench-scoring/gte-panel-int8.json ./scripts/workbench-scoring/gte-panel-int8.json

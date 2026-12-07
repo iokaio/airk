@@ -311,7 +311,7 @@ std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
     def test_gte_catalog_licence_and_reference_sources_exist_in_container_roster(self):
         parent = "scripts/workbench-scoring/"
         expected = {
-            "LICENSE-Apache-2.0.txt", "NOTICE.md", "gte-catalog.json",
+            "LICENSE-Apache-2.0.txt", "NOTICE.md", "gte-catalog.json", "gte-catalog-macos.json",
             "gte-panel-darwin-arm64-int8.json", "gte-panel-fp32.json",
             "gte-panel-int8.json", "gte-panel-tensors.json",
             "gte-panel.tsv", "gte-reference.json",
