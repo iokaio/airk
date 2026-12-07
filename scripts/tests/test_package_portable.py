@@ -47,6 +47,10 @@ def candidate(base, version="1.8.35", *, model_files=None):
 
 
 class PortablePackage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        (ROOT / "artifacts").mkdir(exist_ok=True)
+
     def test_service_probe_matches_the_packaged_runtime_and_catalog(self):
         scorer = package.module("portable_gte_probe_test", "package-workbench-model.py")
         with tempfile.TemporaryDirectory() as directory:

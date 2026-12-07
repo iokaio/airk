@@ -84,7 +84,9 @@ class PortableAssembly(unittest.TestCase):
         # targets real portable construction, assembly and final bundle rechecks.
         from scripts.tests import test_github_release as fixtures
         release=fixtures.release;owner=load('package-portable');version='1.8.35';producer=fixtures.split_producer()
-        with tempfile.TemporaryDirectory(dir=ROOT/'artifacts') as temporary:
+        artifacts = ROOT / 'artifacts'
+        artifacts.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
             root=Path(temporary);inputs=root/'inputs';inputs.mkdir()
             for target in ('x86_64-unknown-linux-gnu','x86_64-pc-windows-msvc','aarch64-apple-darwin','x86_64-apple-darwin'):
                 original=root/'originals'/target;fixtures.split_fixture(original,target,version=version)

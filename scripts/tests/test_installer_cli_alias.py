@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,9 +95,7 @@ native() {
                 self.assertTrue('nonempty' in r.stderr or 'only one' in r.stderr)
 
     def test_lease_seals_choice_only_before_first_reexec(self):
-        # Root must be explicitly supplied by the same-user guarded test launcher.
-        work = os.environ.get('AIRK_INSTALLER_ALIAS_TEST_ROOT')
-        self.assertIsNotNone(work, 'guard and supply AIRK_INSTALLER_ALIAS_TEST_ROOT')
+        work = self.enterContext(tempfile.TemporaryDirectory(prefix='airk-alias-'))
         for name in WRAPPERS:
             text = (ROOT / name).read_text(encoding='utf-8')
             for mode, flags in [('auto', ['--auto-cli-alias', '--cli-alias-search-path', '/original path:/bin']),

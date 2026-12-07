@@ -28,7 +28,9 @@ def seal_receipt(publish, receipt):
 
 class LinuxInstallerContracts(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=package.ROOT / "artifacts", prefix="linux-installer-contract-")
+        artifacts = package.ROOT / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=artifacts, prefix="linux-installer-contract-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
 
@@ -245,7 +247,9 @@ class ServiceLayoutNames(unittest.TestCase):
 
 class LinuxServiceInstaller(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(dir=package.ROOT / "artifacts", prefix="linux-service-installer-")
+        artifacts = package.ROOT / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(dir=artifacts, prefix="linux-service-installer-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name)
 

@@ -39,6 +39,12 @@ Repository checks run [the Linux peer custody lint](dev/check-native-peer-custod
 It checks the Workbench attestation sources for Linux start ticks or direct
 numeric process lookups outside the native peer owner.
 
+The Python suite under `scripts/tests/` runs with
+`python -m unittest discover -s scripts/tests -v`. The downloads-page and
+release-planner tests share `release_listing_fixture.py`. Its synthetic
+GitHub listing and serialized build record use an independently specified
+AIRK 1.9 asset roster and need no network credentials or installed service.
+
 ## Windows checkout permissions
 
 The [checkout permissions helper](dev/protect-airk-checkout.ps1) shows

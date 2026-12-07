@@ -7614,3 +7614,78 @@ The I3 run reserved up to 10 GiB more with 714,089,299,968 free bytes.
 After the writers exited, the owner audit covered 14,143 entries. Cleanup
 removed 9,247,655,693 bytes of Cargo files and left 717,465,186,304 free bytes
 on C:. The three timing reports were retained with matching checksums.
+
+## 7 December 2026 · Python release and CI test fixtures
+
+The Windows Python suite passed all 22 unittest invocations from CI, Downloads
+and GitHub release. Full discovery selected 1,824 tests, with 1,791 passed and
+33 skipped in 338.182 s (344.023 s wall). The installer alias lease case ran
+and passed. Qualification, Release tag and Extension release contain no
+unittest invocations. Those workflows use native runtime or release artifacts
+and were outside this run.
+
+| Failure | Cause | Fix |
+| --- | --- | --- |
+| Five cases in `test_release_version` | `7a115dcf8` replaced the test fixture's `split_release` helper when it rebuilt the downloads page. The planner dynamically loaded the downloads test module under the name `download_tests`, which the earlier discovery receipt identified as a clash. | Both test modules import the independently specified 1.9 release listing. The planner still checks version allocation, retry, partial publication, channel conflicts, drafts and legacy per-platform VSIX rejection. Missing portable packages and missing screenshots now have explicit rejection cases. |
+| `test_onnx_storage_paths` | The Context weight8 exporter and pinned storage normalizer were removed in `af034101d`. | Removed both test methods in `892b6c28e` under Decision 72. |
+| `test_qwen_asset_acquisition_paths` | Both Qwen acquisition entry points were removed in `af034101d`. | Removed four test methods in `892b6c28e` under Decision 72. One method exercised two subtests. |
+| `test_qwen_export_paths` | The Focus experiment, static and weight8 exporters were removed in `af034101d`. | Removed four test methods in `892b6c28e` under Decision 72. |
+| Alias lease case in `test_installer_cli_alias` | Contracts discovery selects the test without setting `AIRK_INSTALLER_ALIAS_TEST_ROOT`. | The test creates its own temporary directory and exercises both real wrapper functions with mocked native setup. |
+| Portable, standalone Linux, publication adapter and shell fixtures | A fresh checkout has no ignored `artifacts/` directory. The portable package case reproduced the missing-parent error. | Package fixtures create their required parent. Shell fixtures use the ordinary test temporary directory. |
+
+Validation ran on the fresh `fix/python-suite-green` child from
+`88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65` with Python 3.13.7 on Windows.
+The effective account, default owner and current-session Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP
+was unavailable. Native qualification and publication were outside this
+dispatch. The installed AIRK was left alone.
+
+Each filtered command used `python -m unittest discover -s scripts/tests -p
+<pattern> -v`. Full discovery used `python -m unittest discover -s
+scripts/tests -v`. Counts below include skips. Each command exited 0.
+
+| Workflow | Pattern | Selected | Skipped | Wall seconds |
+| --- | --- | ---: | ---: | ---: |
+| CI | `test_ci_plan.py` | 21 | 0 | 0.310 |
+| CI | `test_package_extension.py` | 36 | 4 | 4.695 |
+| Downloads | `test_downloads_site.py` | 13 | 0 | 0.560 |
+| Downloads | `test_help_site.py` | 13 | 2 | 4.128 |
+| Downloads | `test_published_help.py` | 3 | 0 | 0.511 |
+| GitHub release | `test_github_release.py` | 35 | 0 | 57.658 |
+| GitHub release | `test_ci_*_signing.py` | 20 | 0 | 4.283 |
+| GitHub release | `test_standalone_*.py` | 31 | 1 | 4.039 |
+| GitHub release | `test_split_receipts.py` | 9 | 0 | 0.510 |
+| GitHub release | `test_publication_contract.py` | 2 | 0 | 0.155 |
+| GitHub release | `test_publication_adapters.py` | 5 | 0 | 4.311 |
+| GitHub release | `test_verify_published_release.py` | 6 | 0 | 1.251 |
+| GitHub release | `test_package_portable.py` | 10 | 0 | 3.460 |
+| GitHub release | `test_release_authority.py` | 10 | 0 | 0.169 |
+| GitHub release | `test_campaign_release.py` | 10 | 0 | 0.486 |
+| GitHub release | `test_retained_publication.py` | 6 | 0 | 0.597 |
+| GitHub release | `test_model_build_inputs.py` | 6 | 0 | 0.485 |
+| GitHub release | `test_ci_candidates.py` | 24 | 0 | 0.579 |
+| GitHub release | `test_release_promotion.py` | 10 | 0 | 8.857 |
+| GitHub release | `test_release_version.py` | 16 | 0 | 0.940 |
+| GitHub release | `test_extension_release.py` | 2 | 0 | 0.871 |
+
+`python scripts/tests/test_release_version.py -v` passed all 16 cases in
+0.961 s wall. `python scripts/release-version.py check` passed for 1.8.219 in
+0.210 s. `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 5,185
+public files in 29.864 s, including the AGENTS/CLAUDE byte comparison.
+
+Two additional CI quick-job Python checks failed on paths unchanged from the
+base. `python scripts/dev/boundary_check.py` reported four orphan Rust
+files and six changed module cycles in 6.221 s. The Rust owners are
+`airk-cli`, `airk-kernel`, `airk-core`, `airk-mcp`, `airk-process`,
+`airk-service`, `airk-store` and `airkctl`. `python
+scripts/dev/d6_archive_docs.py --check` reported 14 missing in-document image
+references in `docs/Workbench-v2/design/alt-airk.original.md` in 2.775 s.
+Both checks remain open for integration.
+
+Full discovery log SHA-256
+`cea013cbef87f0e1fc343fcb13a9049a69838992583a5bbdf55563fbcd5d5799`.
+Command receipts are in `%TEMP%/airk-python-green-task_1300f2851589/logs/`.
+The task reserved 1 GiB of temporary space on C:, with floors of 150 GiB on C:
+and 200 GiB on D:. After test writers exited, cleanup removed 12 owned entries
+and 1,610 bytes from the disposable `artifacts/` tree. Free space after
+cleanup was 710,830,690,304 bytes on C: and 1,952,456,970,240 bytes on D:.

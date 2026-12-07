@@ -11,10 +11,13 @@ import zipfile
 SPEC = importlib.util.spec_from_file_location("release_version", Path(__file__).parents[1] / "release-version.py")
 version = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(version)
-SPEC = importlib.util.spec_from_file_location("download_tests", Path(__file__).with_name("test_downloads_site.py"))
-fixtures = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(fixtures)
-from scripts.tests.test_package_extension import universal_candidate
+
+if __package__:
+    from . import release_listing_fixture as fixtures
+    from .test_package_extension import universal_candidate
+else:
+    import release_listing_fixture as fixtures
+    from test_package_extension import universal_candidate
 
 
 def entries(number="1.8.24"):
@@ -23,49 +26,55 @@ def entries(number="1.8.24"):
 
 class VersionContracts(unittest.TestCase):
     def plan(self, destination="marketplace", market=None, releases=None, tags=None, **kwargs):
-        return version.plan("1.8.24", "stable", destination, market or [], releases or [], tags or [],
+        return version.plan(fixtures.VERSION, "stable", destination, market or [], releases or [], tags or [],
                             publish=kwargs.pop("publish", True), **kwargs)
 
     def test_unused_manual_version_stays_and_rehearsals_never_bump(self):
         self.assertEqual(self.plan(market=entries("0.0.9"))["action"], "publish")
-        self.assertEqual(self.plan(market=entries(), releases=[fixtures.split_release()[0]], publish=False)["action"], "rehearse")
+        published, _ = fixtures.release()
+        decision = self.plan(market=entries(fixtures.VERSION), releases=[published], publish=False)
+        self.assertEqual(decision["action"], "rehearse")
         self.assertEqual(self.plan()["next_version"], "")
 
     def test_only_both_completed_channels_allocate_the_next_unused_patch(self):
-        released = [fixtures.split_release()[0]]
+        released = [fixtures.release()[0]]
+        market = entries(fixtures.VERSION)
         for destination in ("marketplace", "github"):
-            decision = self.plan(destination, entries(), released)
-            self.assertEqual((decision["action"], decision["next_version"]), ("bump", "1.8.25"))
-            decision = self.plan(destination, entries() + entries("1.8.25"), released, ["v1.8.26", "v1.8.27-build.7"])
-            self.assertEqual(decision["next_version"], "1.8.28")
-            self.assertEqual(self.plan(destination, entries(), released, attempt=2)["action"], "skip")
+            decision = self.plan(destination, market, released)
+            self.assertEqual((decision["action"], decision["next_version"]), ("bump", "1.9.1"))
+            decision = self.plan(destination, market + entries("1.9.1"), released, ["v1.9.2", "v1.9.3-build.7"])
+            self.assertEqual(decision["next_version"], "1.9.4")
+            self.assertEqual(self.plan(destination, market, released, attempt=2)["action"], "skip")
 
     def test_partial_release_finishes_without_double_publication(self):
-        released = [fixtures.split_release()[0]]
-        self.assertEqual(self.plan("marketplace", entries())["action"], "skip")
-        self.assertEqual(self.plan("github", entries())["action"], "publish")
+        released = [fixtures.release()[0]]
+        market = entries(fixtures.VERSION)
+        self.assertEqual(self.plan("marketplace", market)["action"], "skip")
+        self.assertEqual(self.plan("github", market)["action"], "publish")
         self.assertEqual(self.plan("github", releases=released)["action"], "skip")
         self.assertEqual(self.plan("marketplace", releases=released)["action"], "publish")
         self.assertEqual(self.plan(market=[], releases=released)["action"], "publish")
         self.assertEqual(self.plan("github", [], released)["action"], "skip")
 
     def test_incomplete_releases_and_conflicting_channels_fail_closed(self):
-        broken = fixtures.split_release()[0]
-        broken["assets"].pop()
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            self.plan(market=entries(), releases=[broken])
+        published, _ = fixtures.release()
+        market = entries(fixtures.VERSION)
+        for name in ("airk-1.9.0-x86_64-unknown-linux-gnu-portable.tar.gz", "airk-workbench-console.png"):
+            broken = {**published, "assets": [asset for asset in published["assets"] if asset["name"] != name]}
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "incomplete"):
+                self.plan(market=market, releases=[broken])
         with self.assertRaisesRegex(ValueError, "conflicting"):
-            self.plan(releases=[fixtures.split_release(preview=True)[0]])
+            self.plan(releases=[fixtures.release(preview=True)[0]])
         with self.assertRaisesRegex(ValueError, "conflicting"):
-            self.plan(market=entries() + entries()[:1])
-        preview = entries()
+            self.plan(market=market + market[:1])
+        preview = entries(fixtures.VERSION)
         preview[0]["properties"] = [dict(key="Microsoft.VisualStudio.Code.PreRelease", value="true")]
         with self.assertRaisesRegex(ValueError, "conflicting"):
             self.plan(market=preview)
         with self.assertRaisesRegex(ValueError, "original run"):
-            self.plan("github", entries(), [{**fixtures.split_release()[0], "draft": True}])
+            self.plan("github", market, [{**published, "draft": True}])
         with self.assertRaisesRegex(ValueError, "Existing draft/tag"):
-            self.plan("github", tags=["v1.8.24"])
+            self.plan("github", tags=["v1.9.0"])
 
     def test_release_planner_refuses_the_old_platform_catalog(self):
         with self.assertRaisesRegex(ValueError, "current native and universal VSIX catalog"):
@@ -203,16 +212,15 @@ class VersionContracts(unittest.TestCase):
                 catalog.assert_not_called()
 
     def test_github_plan_reads_a_published_split_release(self):
-        split = "1.8.24"
-        complete, _ = fixtures.split_release()
-        served = [dict(version=split, properties=[])]
-        self.assertEqual(version.plan(split, "stable", "github", served, [complete], [], publish=True)["next_version"], "1.8.25")
-        self.assertEqual(version.plan(split, "stable", "github", [], [complete], [], publish=True)["action"], "skip")
-        # A split release published with the pre-split per-platform VSIX catalog is not complete.
-        legacy, _ = fixtures.split_release(names=fixtures.SPLIT_STABLE - {"airk-1.8.24.vsix", "airk-1.8.24.vsix-manifest.json"}
-                                           | {"airk-1.8.24-win32-x64.vsix"})
+        complete, _ = fixtures.release()
+        market = entries(fixtures.VERSION)
+        self.assertEqual(self.plan("github", market, [complete])["next_version"], "1.9.1")
+        self.assertEqual(self.plan("github", [], [complete])["action"], "skip")
+        old_vsix = {"airk-1.9.0-win32-x64.vsix"}
+        universal_vsix = {"airk-1.9.0.vsix", "airk-1.9.0.vsix-manifest.json"}
+        legacy, _ = fixtures.release(names=fixtures.STABLE_PACKAGES - universal_vsix | old_vsix)
         with self.assertRaisesRegex(ValueError, "incomplete or unexpected"):
-            version.plan(split, "stable", "github", [], [legacy], [], publish=True)
+            self.plan("github", releases=[legacy])
 
     def test_split_versions_publish_and_read_back_one_universal_package(self):
         split = "1.8.24"

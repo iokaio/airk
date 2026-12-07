@@ -23,7 +23,7 @@ def function(text, name):
 class ShellCanonicalOperation(unittest.TestCase):
     def test_both_real_serializers_preserve_unicode_quotes_and_backslashes(self):
         for name, requested_by in [('installers/linux/install.sh.in', 'install-sh'), ('installers/macos/Install AIRK.command.in', 'dmg')]:
-            with self.subTest(wrapper=name), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
+            with self.subTest(wrapper=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 (root / 'payload').mkdir()
                 (root / 'payload/payload-inventory.json').write_bytes(b'{}')
@@ -56,7 +56,7 @@ class ShellOriginalRecovery(unittest.TestCase):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
             for value in ['', '/original/root\n', '/original/root.\n\n', '/original/root.', '/original/\u00e9-\u65e5\U0001f642']:
                 for code in [0, 73]:
-                    with self.subTest(wrapper=wrapper, value=value, native_exit=code), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
+                    with self.subTest(wrapper=wrapper, value=value, native_exit=code), tempfile.TemporaryDirectory() as directory:
                         root = Path(directory)
                         (root / 'scalar').write_bytes(value.encode('utf-8'))
                         helper = function((ROOT / wrapper).read_text(encoding='utf-8'), 'recovery_location')
@@ -70,7 +70,7 @@ class ShellOriginalRecovery(unittest.TestCase):
     def test_native_wrapper_lease_reexec_preserves_original_and_silent_flag(self):
         for wrapper in ['installers/linux/install.sh.in','installers/macos/Install AIRK.command.in']:
             for silent in [False,True]:
-                with self.subTest(wrapper=wrapper,silent=silent), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
+                with self.subTest(wrapper=wrapper,silent=silent), tempfile.TemporaryDirectory() as directory:
                     root=Path(directory)
                     (root / 'native.sh').write_text('#!/bin/sh\nif [ "${5:-}" = --recovery-field ]; then printf false; else printf "%s\\n" "$@" > "$CASE_ROOT/observed-args"; fi\n',encoding='utf-8',newline='')
                     (root / 'native.sh').chmod(0o700)
@@ -86,7 +86,7 @@ class ShellOriginalRecovery(unittest.TestCase):
 
     def test_resume_refuses_option_overrides_before_native_execution(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
-            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
+            with self.subTest(wrapper=wrapper), tempfile.TemporaryDirectory() as directory:
                 root=Path(directory)
                 request=root / 'operation-request.json'
                 request.write_bytes(b'opaque original request')
@@ -149,7 +149,7 @@ class ShellOriginalRecovery(unittest.TestCase):
     def test_scalar_projection_preserves_original_and_completed_resume_skips_prepare(self):
         for wrapper, requested_by in [('installers/linux/install.sh.in', 'install-sh'), ('installers/macos/Install AIRK.command.in', 'dmg')]:
             for completed in [False, True]:
-                with self.subTest(wrapper=wrapper, completed=completed), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
+                with self.subTest(wrapper=wrapper, completed=completed), tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
                     original = b'original operation bytes remain opaque to the wrapper\n'
                     (root / 'operation-request.json').write_bytes(original)
