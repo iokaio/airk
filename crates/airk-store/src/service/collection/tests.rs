@@ -26,7 +26,7 @@ fn parallel_manifest_readers_exclude_replacement_until_every_reader_releases() -
     Ok(())
 }
 use crate::current::{
-    CurrentScope, map, plain_tests,
+    CurrentScope, plain_tests,
     plain_writer::{PlainChange, PlainCommit, PlainPublication, PlainResource, PlainUpsert},
 };
 use std::{
@@ -137,7 +137,7 @@ fn initialize_legacy(store: &FileStore, root: &str, slot: Incarnation) -> Result
         scope: scope.clone(),
         version: 2,
         sequence: 0,
-        artifact_root: map::empty_root(&scope)?,
+        artifact_root: crate::current::map::empty_root(&scope)?,
         lexical_sequence: 0,
         lexical_commit: lexical.digest()?,
         graph_head: GraphHead::empty(GraphScope {
