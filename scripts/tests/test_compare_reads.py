@@ -44,29 +44,38 @@ class UpgradeComparisonTests(unittest.TestCase):
     def run_same(self, before, after):
         self.run_comparison(COMPARE.check_same, before, after)
 
-    def test_upgrade_checks_the_target_version_policy_contract_on_every_page(self):
+    def test_upgrade_checks_each_versions_policy_contract_on_every_page(self):
         def catalog(contract, revision=3):
             return {"pages": [{"capabilities": {"policy_contract": contract, "authority_contract": 1},
                                "page": {"revision": revision}},
                               {"capabilities": {"policy_contract": contract, "authority_contract": 1},
                                "page": {"revision": revision}}]}
 
-        def run(before, after, version="1.8.221"):
-            self.run_comparison(lambda paths: COMPARE.check_upgrade_library(*paths, version), before, after)
+        def run(before, after, baseline="1.8.220", target="1.8.221"):
+            self.run_comparison(lambda paths: COMPARE.check_upgrade_library(*paths, baseline, target), before, after)
 
         run(catalog(4), catalog(1))
-        run(catalog(4), catalog(4), "1.8.220")
-        run(catalog(1), catalog(1), "1.9.0")
+        run(catalog(4), catalog(4), "1.8.217", "1.8.218")
+        run(catalog(4), catalog(4), "1.8.219", "1.8.220")
+        run(catalog(1), catalog(1), "1.8.221", "1.9.0")
         with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
             run(catalog(4), catalog(4))
         with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 4"):
-            run(catalog(4), catalog(1), "1.8.220")
+            run(catalog(4), catalog(1), "1.8.219", "1.8.220")
         inconsistent = catalog(1)
         inconsistent["pages"][1]["capabilities"]["policy_contract"] = 4
         with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
             run(catalog(4), inconsistent)
         with self.assertRaisesRegex(ValueError, "page/revision"):
             run(catalog(4), catalog(1, 4))
+
+    def test_upgrade_rejects_a_consistent_wrong_baseline_policy_contract(self):
+        baseline = {"pages": [{"capabilities": {"policy_contract": 3}} for _ in range(2)]}
+        target = {"pages": [{"capabilities": {"policy_contract": 1}} for _ in range(2)]}
+        with self.assertRaisesRegex(ValueError, "Baseline catalog policy contract expected 4 for AIRK 1.8.220"):
+            self.run_comparison(
+                lambda paths: COMPARE.check_upgrade_library(*paths, "1.8.220", "1.8.221"), baseline, target
+            )
 
     def test_scored_upgrade_accepts_profile_and_numeric_changes_but_checks_order(self):
         def scored(profile, scores):

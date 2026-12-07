@@ -1431,7 +1431,7 @@ function In-Place-Upgrade {
     Need-Pass (Air '10-after-search' $arguments $repo $searchCheck $SearchDeadlineSeconds)
     $compare = Join-Path $PSScriptRoot 'compare-reads.py'
     Need-Pass (Run-Native '10-same-library' 'python' @('-B',$compare,'upgrade-library',
-        (Join-Path $receipt '10-before-library.pages.json'),(Join-Path $receipt '10-after-library.pages.json'),$UpgradeVersion) $empty)
+        (Join-Path $receipt '10-before-library.pages.json'),(Join-Path $receipt '10-after-library.pages.json'),$version,$UpgradeVersion) $empty)
     Need-Pass (Run-Native '10-same-search' 'python' @('-B',$compare,'same',
         (Join-Path $receipt '10-before-search.stdout.txt'),(Join-Path $receipt '10-after-search.stdout.txt')) $empty)
 }

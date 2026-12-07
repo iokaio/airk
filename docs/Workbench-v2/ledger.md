@@ -8187,6 +8187,26 @@ headroom. D: had 1,952,434,774,016 bytes free. The verified human SID and
 owner matched the earlier run. The installed four-role preview remains a
 gate check.
 
+## 7 December 2026 · Verify the upgrade catalog contract on both releases
+
+Copilot review `ctx_b286193f8848` of `e57a7c0ef` found that R1 let
+a consistent but incorrect baseline policy contract through. Section 10
+now passes both release versions to `compare-reads.py`. Every catalog page
+must advertise its release's contract before the comparison normalizes
+that field. The campaign builds advertise 4 from 1.8.213 through 1.8.220
+and 1 from 1.8.221 under decision 85. The remaining capabilities and the
+complete paged catalog stay subject to the comparison.
+
+`python -B -m unittest -v scripts.tests.test_compare_reads` passed all 12
+tests, including the refusal of a 1.8.220 baseline that advertises 3 on
+every page. The `upgrade-library` command passed on the retained section 10
+catalog pairs from `wb-gate-ready` run `20261206T224026.2543766Z`
+(1.8.219 → 1.8.220) and `wb-gate-1821` run `20261207T132718.3297453Z`
+(1.8.220 → 1.8.221). The section 10 `-WhatIf` preview passed both version
+arguments to `10-same-library`. The comparison used those receipts and
+did not invoke the installed service. The fixture directory for the Python
+tests was empty at teardown.
+
 ### 7 December 2026 — Linux and macOS release rehearsal
 
 The isolated rehearsal uses source `88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`,

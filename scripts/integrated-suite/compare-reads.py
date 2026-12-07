@@ -153,31 +153,39 @@ def check_same(paths):
     print("Complete results match across upgrade after timing and read-owner normalization.")
 
 
-def check_upgrade_library(before_path, after_path, target_version):
-    """Validate the target's capabilities, then compare the complete catalog."""
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", target_version):
-        raise ValueError(f"Invalid target AIRK version: {target_version}")
+def expected_policy_contract(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError(f"Invalid AIRK version: {version}")
+    release = tuple(map(int, version.split(".")))
+    # These installed candidates advertised index split through 1.8.220.
+    # Decision 85 removed it and reset the advertised contract in 1.8.221.
+    if release >= (1, 8, 221):
+        return 1
+    if release >= (1, 8, 213):
+        return 4
+    raise ValueError(f"No recorded upgrade policy contract for AIRK {version}.")
+
+
+def check_upgrade_library(before_path, after_path, baseline_version, target_version):
+    """Validate each release's capabilities, then compare the complete catalog."""
     before, after = (upgrade_comparison_copy(load(path)) for path in (before_path, after_path))
-    # The 1.8.220 gate advertised the split policy. Decision 85 removed it
-    # in 1.8.221. Keep strict capability equality for earlier targets.
-    version = tuple(map(int, target_version.split(".")))
-    if version >= (1, 8, 220):
-        target_contract = 1 if version >= (1, 8, 221) else 4
-        for label, catalog in (("Baseline", before), ("Target", after)):
-            if not catalog["pages"]:
-                raise ValueError(f"{label} catalog did not retain any pages.")
-            contracts = [page["capabilities"]["policy_contract"] for page in catalog["pages"]]
-            if any(type(contract) is not int or contract < 1 for contract in contracts):
-                raise ValueError(f"{label} catalog did not advertise a valid policy contract.")
-            expected = target_contract if label == "Target" else contracts[0]
-            if any(contract != expected for contract in contracts):
-                raise ValueError(f"{label} catalog policy contract expected {expected}, got {contracts}.")
-            for page in catalog["pages"]:
-                page["capabilities"]["policy_contract"] = "<validated-policy-contract>"
+    for label, version, catalog in (("Baseline", baseline_version, before), ("Target", target_version, after)):
+        expected = expected_policy_contract(version)
+        if not catalog["pages"]:
+            raise ValueError(f"{label} catalog did not retain any pages.")
+        contracts = [page["capabilities"]["policy_contract"] for page in catalog["pages"]]
+        if any(type(contract) is not int or contract != expected for contract in contracts):
+            raise ValueError(
+                f"{label} catalog policy contract expected {expected} for AIRK {version}, got {contracts}."
+            )
+        for page in catalog["pages"]:
+            page["capabilities"]["policy_contract"] = "<validated-policy-contract>"
     if before != after:
         differences = ", ".join(difference_paths(before, after))
         raise ValueError(f"Complete catalog changed across upgrade at: {differences}")
-    print(f"Complete catalog matches after checking the AIRK {target_version} policy contract.")
+    print(
+        f"Complete catalogs match after checking the AIRK {baseline_version} and {target_version} policy contracts."
+    )
 
 
 def difference_paths(left, right, path=""):
@@ -433,7 +441,7 @@ if __name__ == "__main__":
             check_same(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
-    elif mode == "upgrade-library" and len(paths) == 3:
+    elif mode == "upgrade-library" and len(paths) == 4:
         try:
             check_upgrade_library(*paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
@@ -459,4 +467,9 @@ if __name__ == "__main__":
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     else:
-        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, upgrade-library BEFORE AFTER TARGET_VERSION, health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit(
+            "Expected text TEXT JSON, same BEFORE AFTER, "
+            "upgrade-library BEFORE AFTER BASELINE_VERSION TARGET_VERSION, "
+            "health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER "
+            "or parity CONTROL HEALTH CLI ADMIN."
+        )
