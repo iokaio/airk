@@ -8132,3 +8132,199 @@ bytes free at launch with a 3 GiB reservation plus 30 GiB of concurrency
 headroom. D: had 1,952,434,774,016 bytes free. The verified human SID and
 owner matched the earlier run. The installed four-role preview remains a
 gate check.
+
+### 7 December 2026 — Linux and macOS release rehearsal
+
+The isolated rehearsal uses source `88b73ac990a9d322e4c71cbbf6c1f8ef2be18e65`,
+tree `c2efc6de634982632e5a5965476388e93d6b002f`, on
+`prep/build-rehearsal`. Native, Admin, extension and lockfile versions agree at
+1.8.219. The CPU route on this source still packages the old gte FP16 slot and
+the separate pinned MiniLM FP16 weights. Repeat packaging from the final 1.9.0
+source after decision 86 lands.
+
+**Linux x64 under WSL.** Windows effective account, default owner and active
+desktop were `TYAI\tdotn`, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The Windows guard accepted the
+Ubuntu VHD and the swap parent. The human-owned VHD was 145,469,997,056 bytes
+at `C:\Users\tdotn\AppData\Local\Packages\CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc\LocalState\ext4.vhdx`.
+The configured 16 GB swap uses WSL's default
+`C:\Users\tdotn\AppData\Local\Temp\swap.vhdx`. The swap file was absent at the
+probe. C: and D: had 698,712,981,504 and 1,952,448,114,688 free bytes at launch.
+The Windows capacity reservation was 36 GiB of work and 16 GiB of swap on C:,
+with floors of 150 GiB on C: and 200 GiB on D:. The explicit Ubuntu launch
+`wsl.exe --distribution Ubuntu --user tyler --exec /usr/bin/id` exited 0 and
+returned UID 1000. The guest had 909,833,572,352 available bytes when the first
+source batch started.
+
+The sealed Admin inventory and both model-input checks passed. The official
+static-runtime verifier rejected the retained CPU ORT receipt because
+`/usr/bin/python3.12` now hashes to
+`6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410`.
+The prior receipt pins
+`e50d468e8b0adfb05733f5b87b3cff34829c4a8c1aea50c865aa8bdfe4bb150f`.
+A fresh CPU ORT build uses the checked source archive and dependency mirror,
+CMake 3.31.6 and Ninja 1.12.1 matched to their retained tool hashes, and the
+provisioned GCC 13.3 sysroot. The Git clone, npm and Cargo caches, temp,
+staging, targets and outputs are private to
+`/home/tyler/airk-builds/wb-rehearsal-88b73ac99`. Cargo is Rust 1.100.1,
+offline, incremental off and capped at eight jobs, with the runtime
+builder's timing reports enabled. Local receipts are under that lane's
+`evidence/`. [Linux build and packaging runbook](linux-cuda-release-runbook.md)
+
+The fresh ORT provision completed in 14m 10.774s. Its aggregate archive
+SHA-256 is `81d96f581fbdb5c5ab64895348f37fe871e94d37ed3cb60d1be6a914db9a1458`.
+`build-service-runtime.py --profile release` staged and checked the pair in
+19m 40.754s. Cargo took 12m 41s for `airk-cli --bin airksvc --features local-inference`
+and 5m 15s for `airkctl --bin airk`, both with
+`--no-default-features --locked --release --timings`. The private target was
+`/home/tyler/airk-builds/wb-rehearsal-88b73ac99/target`. Timing files
+`cargo-timing-20261207T150824957Z-e4619116bf357b71.html` and
+`cargo-timing-20261207T152153568Z-e4619116bf357b71.html` are retained.
+
+| Linux artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `airk-1.8.219-x86_64-unknown-linux-gnu-installer.tar.gz` | 495,006,804 | `8d77fd9ab3332c408626a31b3f0e5cde4ebc02b734c1aa32cccb5808c57e87d8` |
+| `airk-1.8.219-x86_64-unknown-linux-gnu-portable.tar.gz` | 497,340,049 | `9b8e360ab49c1fafae63f52a32919b394bc5723dd19be9744f85d5791ce25467` |
+
+The native ZIP packaged and verified in 41.190s, the installer in 68.849s,
+and the portable archive in 65.087s. The exact-source universal VSIX has
+SHA-256 `66008f03d65c2c04c29a615bf30af0eed3587b01a97551d1950c1f88a6b7b9d2`.
+The installer and portable tarballs passed their checksum rosters. The
+extracted installer, portable, and portable-derived installer layouts returned
+the same CPU logit as the Linux witness, 3.27062726020813. The archive rosters
+carried no CUDA provider files, and ELF linkage had no dynamic ORT or CUDA
+library dependency. The rehearsal covered the model gate and archive layouts.
+Installed I4 acceptance remains separate.
+
+
+The Linux packaging commands ran from the isolated checkout with `$lane`
+set to the Linux rehearsal directory above.
+
+```sh
+/usr/bin/python3.12 -B scripts/package-native.py --target x86_64-unknown-linux-gnu \
+  --runtime-dir "$lane/runtime" --output "$lane/src/artifacts/rehearsal-native"
+/usr/bin/python3.12 -B scripts/package-standalone-linux.py \
+  --native-dir "$lane/src/artifacts/rehearsal-native/publish" --output "$lane/src/artifacts/rehearsal-installer"
+/usr/bin/python3.12 -B scripts/package-portable.py \
+  --native-dir "$lane/src/artifacts/rehearsal-native/publish" --vsix-dir "$lane/src/artifacts/rehearsal-vsix/publish" \
+  --channel stable --output "$lane/src/artifacts/rehearsal-portable"
+```
+
+The `test_ci_plan`, `test_model_build_inputs`, `test_package_standalone_linux`
+and `test_package_portable` modules passed 55 cases and
+skipped the Windows junction case. The container-input and compiled extension
+package modules passed all 46 cases. The initial contract selection needed
+the generated `artifacts/` parent before the fixture directories could be
+created. The passing run supplied that parent without changing tests.
+
+After the lane's writers exited, cleanup authenticated the model originals,
+retained the package outputs and receipts, and reclaimed 12,635,201,536
+allocated bytes in the guest. The WSL target is absent. The VHD was still
+145,469,997,056 host bytes at the last sampled file-size check. Post-cleanup
+free space was 611,347,726,336 bytes on C: and 1,952,434,774,016 on D:.
+The receipts and outputs remain under the lane in `evidence/` and in the
+publish directories of `src/artifacts/rehearsal-{installer,portable,native,vsix}/`.
+
+**macOS arm64.** The historical SSH endpoints failed before login. The
+documented current route worked with the existing strict Ed25519 host-key
+alias. In the worker's session, the SSH and console user matched
+`tylerjensen`, UID 501, on macOS 26.5.1 (25F80), Apple Silicon and SDK 26.5.
+The source bundle SHA-256 was
+`01c8d6b5400e0dac310574afa5d63188647c02b444084788b1709d4889f3511d`.
+The shipped VSIX matched the Linux receipt. [macOS build runbook](../macos-build.md#19-mac-neo-readiness-build)
+
+The sealed Admin assets, MiniLM inputs and Workbench graph pins passed. CPU
+ORT used the retained `arbiter-final-20261116-r1` arm64 environment
+SHA-256 `e811e5facb90d2f919dd18ae78326ca05e1497e59e004c562a6e36616897d9fa`.
+The 13.3 deployment target build used Rust 1.100.1, Node 24.15.0 and Python
+3.13.18. The private Darwin temporary lane was
+`airk-wb-rehearsal-88b73ac99` with target `cargo/`, offline Cargo, two jobs
+and incremental off. The runtime builder ran the same two release Cargo
+selections as Linux and passed in 20m 24.759s. Cargo took 16m 08s for
+`airksvc` and 3m 49s for `airk`. The retained timing files are
+`cargo-timing-20261207T153456114Z-c76cc2a8169a3dcf.html` and
+`cargo-timing-20261207T155104907Z-c76cc2a8169a3dcf.html`.
+
+| macOS artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-installer.dmg` | 503,678,253 | `78f38fcd28fbbdfd7baf74bf9fec12801455fb71601ebb6ad857095585604932` |
+| `airk-1.8.219-aarch64-apple-darwin.zip` | 491,946,327 | `715aab0e27a6c78c1d7f18d3cfd5952465b2697804a6a584d7938b348cfd1275` |
+| `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-portable.zip` | 494,364,615 | `e3fb7b0a7f846dea31762ffea486b14ee9ea3048dcf27039bf7ac171308b8805` |
+
+The native ZIP verified in 28.349s. The unsigned DMG packaged, mounted and
+verified its payload in 39.371s. The unsigned portable ZIP with the exact
+universal VSIX verified in 25.087s. Both layout checks in the portable
+verification command matched the macOS CPU reference logit,
+3.306544065475464. The service had no dynamic ORT or Core ML dependency.
+The app had its development ad hoc seal. Developer ID signing,
+notarization and installed acceptance remain separate. [macOS known issue](known-issues.md)
+
+The Mac packaging commands ran from the matching checkout with `$lane` set
+to the Mac rehearsal directory and `$python` set to its pinned Python.
+
+```sh
+"$python" -B scripts/package-native.py --target aarch64-apple-darwin \
+  --runtime-dir "$lane/runtime" --output "$lane/src/artifacts/rehearsal-native"
+"$python" -B scripts/workbench-scoring/gte-mac/package-unsigned.py dmg --target aarch64-apple-darwin \
+  --runtime-dir "$lane/runtime" --native-dir "$lane/src/artifacts/rehearsal-native/publish" \
+  --output "$lane/src/artifacts/rehearsal-dmg"
+"$python" -B scripts/workbench-scoring/gte-mac/package-unsigned.py portable --target aarch64-apple-darwin \
+  --runtime-dir "$lane/runtime" --native-dir "$lane/src/artifacts/rehearsal-native/publish" \
+  --vsix-dir "$lane/transfer/vsix" --channel stable --output "$lane/src/artifacts/rehearsal-portable"
+```
+
+The pinned Rust toolchain's `rust-objcopy` emitted a nonfatal debug-strip
+warning for both shipping executables. Its `@loader_path/../lib` rpath
+misses `libLLVM.dylib` at the toolchain's top-level `lib/`.
+`rust-objcopy --version` succeeded with a process-local
+`DYLD_FALLBACK_LIBRARY_PATH` pointing to that directory. Both packaged
+arm64 Mach-Os had no DWARF segment in the load-command inspection.
+
+The Neo reserved 24 GiB above a 32 GiB floor on the APFS Data volume. It had
+120,718,999,552 free bytes at admission and 110,141,030,400 immediately
+before cleanup. After the writers exited, `cargo clean --target-dir` removed
+5,120 target files and the checked cleanup reclaimed 9,673,707,520 allocated
+bytes overall. The native temporary lane is absent and the APFS volume
+had 117,764,993,024 bytes free after cleanup. The packages and receipts are
+in `~/airk-builds/wb-rehearsal-88b73ac99/src/artifacts/rehearsal-*/` and
+`~/airk-builds/wb-rehearsal-88b73ac99/evidence/`. The Windows transfer copy
+was also removed after the Neo verified it.
+
+**Hosted CI and release inputs.** Authenticated GitHub reads found zero
+repository variables, zero organization variables, and no asset matching
+the model-input bundle across 26 releases and 510 assets. The candidate
+produced by `scripts/model-build-inputs.py bundle` is
+`airk-model-build-inputs.zip`, 45,947,927 bytes, SHA-256
+`4bb52f69035f59879f355d6fa6cda953fdc79860022c4b72df645cb6071d6b7e`.
+It contains `LICENSE`, `model.onnx` and `tokenizer.json` under
+`minilm-l6-v2-fp16-v1/`, the one profile in this source's catalog. The
+archive name is a local choice. The CI guide still describes the earlier
+two-profile roster. After an authorized upload to a release
+under `iokaio/airk`, the numeric value for
+`AIRK_MODEL_BUILD_INPUT_ASSET_ID` is the uploaded asset's API
+`id` from the release's assets list. No matching ID exists in the observed
+inventory. Manual runs can supply the same ID as `model_inputs_asset_id`.
+[Bundle and acquisition owner](../../scripts/model-build-inputs.py)
+
+With both inputs empty, acquisition exits before a download with
+`Authenticated official build-input asset ID is required`. This blocks fresh
+native CI rows, the container model layer and extended qualification before
+runtime compilation. A native row that successfully restores an authenticated
+candidate skips acquisition. CI jobs that never acquire model bytes can
+proceed. [CI](../../.github/workflows/ci.yml) · [Extended qualification](../../.github/workflows/qualification.yml)
+
+| Other release input | Evidence at this source |
+| --- | --- |
+| Standalone hosted macOS signing's MiniLM input | The workflow still invokes `provision-local-model.py --download`. The catalog's URLs are null and a fresh destination reproduces `Missing model.onnx; assets require explicit authenticated local inputs`. [Workflow](../../.github/workflows/macos-signing.yml) |
+| Hosted macOS graph input before decision 86 | The builder stages the macOS FP16 slot even when static ORT is CPU-only. The cold-cache derivation requires `AIRK_GTE_COREML_PYTHON` with ONNX and NumPy. The hosted workflows supply neither this interpreter nor a pinned derived graph. The derivation refusal was reproduced locally. [Package owner](../../scripts/package-workbench-model.py) |
+| 1.9.0 release media | The four required PNGs absent from `site/screenshots/` are `airk-admin-web.png`, `airk-workbench-web.png`, `airk-workbench-vscode.png` and `airk-workbench-console.png`. The release assembler's 1.9.0 screenshot preflight refused the missing Admin image. [Publication contract](../../scripts/publication-contract.py) |
+| Hosted candidate for release | GitHub reported zero Actions runs for this exact SHA. Releases consume a successful candidate and the matching universal VSIX. Release authority accepts main or the explicitly qualified legacy `feat/advanced-split` campaign. A direct release dispatch on the Workbench or rehearsal branch cannot satisfy it. [Candidate owner](../../scripts/ci-candidates.py) · [Source authority](../../scripts/release-authority.py) |
+
+The Azure signing and Marketplace identifiers exist at environment scope.
+The four Apple secret names exist in `macos-signing`. Those reads establish
+presence of the names. The scan covered 84 distinct literal repository paths
+across the workflows and their local action. The sole missing path is a CI
+comment documenting the removal of `packages/vscode/src/test/nativeSmoke.test.ts`.
+No executable reference in that scan points to a removed script. The
+workflow's SHA-pinned actionlint passed locally across all nine workflows.
+The worker self-reviewed the record. No GitHub writes or workflow runs were made.
