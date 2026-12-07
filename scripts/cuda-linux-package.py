@@ -99,6 +99,39 @@ def verify_handoff(path, expected_sha256, repo_root, *, deadline=None):
                             "ORT_LIB_LOCATION": str(root / "aggregate")}}
 
 
+DESCRIPTOR = "airk-cuda-runtime.json"
+PROVIDERS = ("libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so")
+NOTICE = re.compile(r"airk-linux-cuda-notice-[a-z0-9_.-]+\.(?:txt|html|md)")
+
+
+def product_roster(root, descriptor_sha256, deadline):
+    """The exact shipped roster from the Rust-emitted descriptor and provenance.
+
+    It contains the descriptor, its provenance, the two AIRK provider images at
+    their pinned size and SHA-256, and the provenance's original notices. NVIDIA
+    rows in the descriptor are machine prerequisites and never ship.
+    """
+    descriptor = read_file(root / DESCRIPTOR, descriptor_sha256, 128 << 10, deadline, metadata=True)
+    check(descriptor.get("schema") == "airk.native.linux-cuda-runtime-manifest/2",
+          "Linux CUDA package needs the product descriptor")
+    closure = descriptor["closure"]
+    roster = {DESCRIPTOR: ((root / DESCRIPTOR).stat().st_size, descriptor_sha256)}
+    providers = {row["name"]: (row["bytes"], row["sha256"]) for row in closure["files"] if row["name"] in PROVIDERS}
+    check(set(providers) == set(PROVIDERS), "descriptor lacks the two AIRK provider identities")
+    roster.update(providers)
+    provenance = closure["provenance"]
+    check(provenance["name"] == "airk-linux-cuda-build-provenance.json", "unexpected provenance name")
+    roster[provenance["name"]] = (provenance["bytes"], provenance["sha256"])
+    proof = read_file(root / provenance["name"], provenance["sha256"], 1 << 20, deadline, metadata=True,
+                      expected_bytes=provenance["bytes"])
+    for notice in proof["legal"]:
+        asset = notice["asset"]
+        check(NOTICE.fullmatch(asset["name"]) is not None and asset["name"] not in roster,
+              "invalid or duplicate Linux CUDA notice name")
+        roster[asset["name"]] = (asset["bytes"], asset["sha256"])
+    return roster
+
+
 def verify_execution(receipt_path, receipt_sha256, projection_path, projection_sha256, deadline):
     """Bind the linux_cuda_product.py execution receipt to its projection and staged runtime root."""
     execution = read_file(Path(receipt_path).absolute(), receipt_sha256, 1 << 20, deadline, metadata=True)
@@ -133,17 +166,23 @@ def require_native_activation_projection(projection_path, projection_sha256, ver
           "Linux native projection differs from its product execution or static producer")
     rows = native["files"]
     check(4 <= len(rows) <= 512 and sum(r["bytes"] for r in rows) <= 4 << 30, "Linux product inventory cap")
-    files = {}
+    files, sizes = {}, {}
     for row in rows:
         name = str(relative(row["name"]))
         check("/" not in name and name not in files, "invalid native Linux product basename")
-        check(not re.match(r"lib(cuda|cudart|cublas|cufft|curand|cudnn|nvrtc|nvJitLink|nvidia)", name),
-              "NVIDIA libraries are machine prerequisites and never ship")
         read_file(root / name, row["sha256"], 2 << 30, deadline, expected_bytes=row["bytes"])
-        files[name] = row["sha256"]
-    check(files == result["files"] and files.get("airk-cuda-runtime.json") == native["descriptor"]["sha256"]
-          and {"libonnxruntime_providers_shared.so", "libonnxruntime_providers_cuda.so"} <= set(files),
+        files[name], sizes[name] = row["sha256"], row["bytes"]
+    check(files == result["files"] and files.get(DESCRIPTOR) == native["descriptor"]["sha256"],
           "native product custody differs from original complete projection")
+    expected = product_roster(root, native["descriptor"]["sha256"], deadline)
+    check({name: (sizes[name], digest) for name, digest in files.items()} == expected,
+          "Linux package roster differs from the Rust-emitted descriptor, provenance and notices")
+    for name in files:
+        with (root / name).open("rb") as stream:
+            elf = stream.read(4) == b"\x7fELF"
+        # NVIDIA libraries are machine prerequisites. The only ELF images a package
+        # may carry are the two AIRK providers pinned by the descriptor.
+        check(elf == (name in PROVIDERS), "unexpected ELF image in a Linux CUDA package: " + name)
     return {"files": files, "source_root": root, "native_projection": result["projection"],
             "native_execution_receipt": result["execution"], "static_core_build": native["static_core_build"],
             "descriptor": native["descriptor"], "activation": False, "qualification": False}
