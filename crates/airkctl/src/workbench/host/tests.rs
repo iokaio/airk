@@ -796,6 +796,58 @@ fn claude_stop_after_prompt_fence_requires_the_matching_interrupt_reply() {
     }
 }
 
+#[test]
+fn claude_stop_keeps_the_first_terminal_outcome_in_either_frame_order() {
+    use crate::workbench::native::ChildJob;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    for (result_first, expected) in [(true, "completed"), (false, "cancelled")] {
+        let mut body = start_body(2);
+        let input = serde_json::from_value(body["send"].take()).unwrap();
+        let mut turn = Turn::admit(
+            identity(1),
+            input,
+            prepare(temp.path(), "not-launched"),
+            now,
+        )
+        .unwrap();
+        turn.prepared = None;
+        turn.fenced = true;
+        turn.child_job = Some((
+            Arc::new(ChildJob::unassigned().unwrap()),
+            Arc::new(ChildJob::unassigned().unwrap()),
+        ));
+        turn.snapshot.stop_status = StopStatus::Stopping;
+        turn.interrupt_deadline = Some(now + claude::INTERRUPT_LIMIT);
+        let result = json!({"type":"result","is_error":false,"session_id":"fixture-session"});
+        let interrupted = json!({"type":"control_response","response":{
+            "subtype":"success","request_id":turn.claude_interrupt_id(),
+        }});
+        let frames = if result_first {
+            [result, interrupted]
+        } else {
+            [interrupted, result]
+        };
+
+        let mut outcomes = Vec::new();
+        for frame in frames {
+            turn.vendor(frame, now, &mut outcomes);
+            assert_eq!(turn.reply()["turn"]["terminal_kind"], expected);
+        }
+        assert!(turn.interrupt_deadline.is_none());
+        assert!(turn.drain_deadline.is_some());
+        assert_eq!(turn.snapshot.stop_status, StopStatus::Stopping);
+        let read = turn.read(None).unwrap();
+        let moot = read["events"].as_array().unwrap().iter().any(|event| {
+            event["text"]
+                == "Workbench kept Claude's result because it arrived before the interrupt reply.\n"
+        });
+        assert_eq!(moot, result_first);
+    }
+}
+
 /// A Claude init that does not report the turn server connected refuses the
 /// turn with the typed evidence reason, and no call reaches the relay.
 #[test]

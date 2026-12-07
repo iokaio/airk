@@ -8027,3 +8027,30 @@ the next local check after Cargo ownership is transferred.
 Local logs are under `temp/agent-turns-gate/`; Cargo timing reports are under
 its target's `cargo-timings/`. Copilot review and installed qualification of
 the Claude Stop change remain pending.
+
+### Claude Stop review follow-up
+
+Copilot review of `966ed8f9e` identified a completed child turn that retained
+its interrupt deadline. The new regression delivered the completed result and
+then the matching interrupt success to the turn handler. Before the fix, the
+second frame changed `completed` to `cancelled`. The host now keeps the first
+terminal outcome. If the result arrives first, Workbench records that the
+interrupt is moot in the owner event stream and drains the child job. If the
+interrupt success arrives first, later vendor frames leave cancellation intact.
+
+Windows validation reused the checked account and target above with eight
+build jobs and incremental compilation enabled. The 10 GiB reservation on C:
+left its 150 GiB floor and a 100 GiB allowance for concurrent writers. C: had
+614,657,929,216 free bytes at baseline launch, 611,927,851,008 at the follow-up
+preflight and 610,589,609,984 after the audit. D: held 1,952,434,774,016 free
+bytes after validation. The owner audit covered 4,028 target entries and found
+fixture scratch empty. No Cargo processes remained on this target.
+
+- `cargo nextest run --profile ci -p airkctl --locked --offline --timings --build-jobs 8 --features test-support -E 'test(=workbench::host::tests::claude_stop_keeps_the_first_terminal_outcome_in_either_frame_order)'` reproduced the incorrect cancellation on the prior host code. One failed and 477 skipped. Nextest run `51fc00aa-741b-4baa-9b6e-27982bb93963`, 21.135 s end to end.
+- `cargo fmt --all -- --check` and `python -B scripts/dev-check.py -p airkctl --features test-support --offline --skip-fmt` passed. Clippy took 9.906 s end to end.
+- `cargo nextest run --profile ci -p airkctl --locked --offline --timings --build-jobs 8 --features test-support -E 'test(workbench::) | binary(workbench_lifecycle_cases) | binary(workbench_children_cases)'` passed 202 tests, including both arrival orders, with 276 skipped. Nextest run `b3979798-8389-4204-beff-49216674e016`, 21.556 s of tests and 41.298 s end to end.
+- `pwsh -NoProfile -File scripts/check-repo.ps1` and `git diff --check` passed.
+
+The logs are under `temp/agent-turns-gate/interrupt-order-*.log` and the Cargo
+timings are retained in the same target. Validation used local fixtures with
+zero paid calls. Installed Claude qualification remains pending.

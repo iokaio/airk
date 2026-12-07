@@ -1988,6 +1988,9 @@ impl Turn {
     }
 
     fn vendor(&mut self, frame: Value, now: Instant, outcomes: &mut Vec<Value>) {
+        if self.snapshot.phase == Phase::Terminal {
+            return;
+        }
         if let Some(session) = frame.get("session_id").filter(|value| !value.is_null()) {
             let Some(session) = session.as_str().filter(|value| valid_id(value)) else {
                 self.lost(now, outcomes);
@@ -2149,7 +2152,14 @@ impl Turn {
                 {
                     self.remember_diagnostic(issue);
                 }
+                let interrupt_pending = self.interrupt_deadline.is_some();
                 self.complete(error, now, outcomes);
+                if interrupt_pending && self.snapshot.phase == Phase::Terminal {
+                    self.event(json!({
+                        "kind":"output",
+                        "text":"Workbench kept Claude's result because it arrived before the interrupt reply.\n",
+                    }));
+                }
             }
             _ => {}
         }
@@ -2363,7 +2373,10 @@ impl Turn {
         } else {
             Terminal::Completed
         });
-        if !failed && self.child_job.is_some() {
+        // A completed child can accept more prompts only when the owner has not
+        // requested Stop. Drain still retires a pending interrupt without
+        // changing the recorded result.
+        if !failed && self.child_job.is_some() && self.interrupt_deadline.is_none() {
             self.changed();
         } else {
             self.begin_drain(now, outcomes);

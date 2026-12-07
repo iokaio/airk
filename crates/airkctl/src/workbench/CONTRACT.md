@@ -200,10 +200,13 @@ forwarding permissions or accepting a result. Bind `can_use_tool` and replay
 acknowledgments to the live request. Treat unexpected and late frames as diagnostics or refusal according
 to the active binding. If the owner stops a regular Claude turn after the send
 fence and before acknowledgment, revoke its evidence and send one SDK interrupt
-on that same stream. Only a matching success reply establishes cancellation.
-A refusal, lost stream or elapsed deadline preserves the uncertain outcome
-unless the vendor supplied a terminal result. Confirm native process drainage
-separately. A bare print result or EOF is insufficient confirmation of teardown.
+on that same stream. A matching success reply establishes cancellation if it
+arrives before the terminal result. If the result arrives first, keep that
+outcome, show that the interrupt is moot and continue the requested process
+drain. A refusal, lost stream or elapsed deadline preserves the uncertain
+outcome unless the vendor supplied a terminal result. Confirm native process
+drainage separately. A bare print result or EOF is insufficient confirmation
+of teardown.
 
 ### Agent feedback and retry (decision 81)
 
