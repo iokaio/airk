@@ -4473,8 +4473,12 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
             .as_str()
             .context("management tradeoff absent")?;
         ensure!(
-            tradeoff.contains("separate native review")
-                && tradeoff.contains("Advice does not prepare or apply"),
+            if action == "removal_pending" {
+                tradeoff.contains("separate native review")
+                    && tradeoff.contains("Advice does not prepare or apply")
+            } else {
+                tradeoff.contains("advice does not set one up")
+            },
             "management review boundaries absent: {tradeoff}"
         );
         assert_parity("management recommendations CLI", &result, &body(&cli)?)?;

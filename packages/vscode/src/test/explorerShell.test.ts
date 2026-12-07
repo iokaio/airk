@@ -303,7 +303,7 @@ function automaticContextFixture() {
     host.windowContextIdentity = () => String(windowGeneration);
     host.windowContextObservation = () => observation?.generation === windowGeneration ? observation.response : undefined;
     const observe = (generation: number) => {
-        observation = { generation, response: { status: 'catalog_host_context', capabilities: { policy_contract: 3 },
+        observation = { generation, response: { status: 'catalog_host_context', capabilities: { policy_contract: 1 },
             descriptor: { schema: 1, namespace: generation.toString(16).padStart(32, '0'), host: '22'.repeat(32), key: '33'.repeat(32), catalog_revision: 1, context: null } } };
     };
     return { ...f, host, instance, observe, generation: () => windowGeneration,
@@ -370,7 +370,7 @@ test('window-generation replacement fences a late capability retry even when the
         release(); await contextMicrotasks();
         assert.equal(reads, 3, 'the replacement window gets a fresh automatic read');
         assert.equal(f.explorer.snapshot().indexing?.capabilities!==undefined, true);
-        assert.equal(f.explorer.snapshot().indexing?.capabilities?.policy_contract, 3);
+        assert.equal(f.explorer.snapshot().indexing?.capabilities?.policy_contract, 1);
         t.mock.timers.tick(4000); await contextMicrotasks(); assert.equal(reads, 3); assert.deepEqual(f.runs, []);
     } finally { release(); f.explorer.dispose(); t.mock.timers.reset(); }
 });
@@ -429,7 +429,7 @@ test('retired window and control observations cannot satisfy a replacement nativ
             f.host.windowContextObservation=()=>payload?.owner===owner()?payload.response:undefined;completeAutomaticWindow(f);
             f.host.prepareWindowContext=async()=>{
                 reads++;const producer=owner();if(reads===1)throw new ServiceError('console_queue_full');if(reads===2)await held;
-                payload={owner:producer,response:{status:'catalog_host_context',capabilities:{policy_contract:3},descriptor:{schema:1,namespace:f.generation().toString(16).padStart(32,'0'),host:'22'.repeat(32),key:'33'.repeat(32),catalog_revision:1,context:null}}};
+                payload={owner:producer,response:{status:'catalog_host_context',capabilities:{policy_contract:1},descriptor:{schema:1,namespace:f.generation().toString(16).padStart(32,'0'),host:'22'.repeat(32),key:'33'.repeat(32),catalog_revision:1,context:null}}};
                 f.instance.observeConnectedContext();
             };
             try{

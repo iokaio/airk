@@ -625,8 +625,8 @@ fn exercise_native_catalog_transports(
     descriptor.validate()?;
     ensure!(
         capabilities == airk_store::service::registry::catalog::capabilities()
-            && capabilities.policy_contract >= 2,
-        "native host context lost the connected runtime's split capability"
+            && capabilities.policy_contract >= 1,
+        "native host context lost the connected runtime's source-policy capability"
     );
     ensure!(
         descriptor.namespace == namespace
