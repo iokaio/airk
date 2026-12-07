@@ -23,6 +23,10 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(90);
+/// The gateway closes a keep-alive connection that waits 15 s for a request
+/// head (`http_gateway` header read timeout). A request sent this long after
+/// the previous one uses a fresh TCP connection, as a pooling client would.
+const IDLE_REPLACE: Duration = Duration::from_secs(10);
 type Reply = mpsc::Sender<Result<Vec<Value>>>;
 enum Command {
     Send(Value, Instant, Reply),
@@ -409,6 +413,8 @@ struct Wire {
     configured_scope: Option<String>,
     evidence: PathBuf,
     sequence: u64,
+    /// When the previous request was sent on `sender`.
+    last_request: Instant,
 }
 impl Wire {
     async fn open(
@@ -484,6 +490,7 @@ impl Wire {
             configured_scope,
             evidence: control.to_path_buf(),
             sequence: 0,
+            last_request: Instant::now(),
         })
     }
     async fn connect(
@@ -505,6 +512,7 @@ impl Wire {
         self.task.abort();
         self.sender = sender;
         self.task = task;
+        self.last_request = Instant::now();
         Ok(())
     }
     async fn exchange(
@@ -552,6 +560,15 @@ impl Wire {
         if let Some(session) = &self.session {
             request = request.header("mcp-session-id", session);
         }
+        // Replace a connection the gateway closed or may close while idle.
+        // No byte of this request has been written, so nothing is replayed.
+        if self.sender.is_closed()
+            || self.task.is_finished()
+            || self.last_request.elapsed() >= IDLE_REPLACE
+        {
+            self.fresh_tcp().await?;
+        }
+        self.last_request = Instant::now();
         let response = self
             .sender
             .send_request(request.body(Full::new(Bytes::from(bytes)))?)

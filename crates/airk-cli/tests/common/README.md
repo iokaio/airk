@@ -41,3 +41,9 @@ services also require the explicit I4 fixture root before launch.
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --features test-i4-fixture
 cargo nextest run --profile ci -p airk-cli --locked --timings --test i4_fixture --no-default-features
 ```
+
+`HttpMcpSession` keeps one HTTP/1.1 connection, and the service gateway closes
+a connection that waits 15 s for a request head. Before a send, the session
+opens a fresh TCP connection when the old one is closed or the previous
+request is 10 s old. No byte of that request was sent, so nothing is
+replayed. A failed exchange is still reported and never resent.

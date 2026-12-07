@@ -1906,3 +1906,50 @@ async fn mcp_refuses_answer_and_completes_offered_read_with_progress_token() -> 
     f.gateway.close().await;
     Ok(())
 }
+
+/// The 15 s header read timeout also bounds an idle keep-alive connection:
+/// after one complete exchange the server keeps the connection open while
+/// it is briefly idle and closes it once 15 s pass without a request head.
+/// A client that holds one connection must replace it after that idle
+/// interval instead of reusing the closed socket.
+#[tokio::test(start_paused = true)]
+async fn idle_keep_alive_connection_closes_after_the_header_read_timeout() -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let f = fixture(57442)?;
+    let (socket, mut client) = tokio::io::duplex(65536);
+    let server = tokio::spawn(f.gateway.clone().serve_accepted(socket, None));
+    let request = format!(
+        "GET /not-a-route HTTP/1.1\r\nhost: {}\r\n\r\n",
+        f.gateway.0.authority
+    );
+    client.write_all(request.as_bytes()).await?;
+    // Read the complete first response; a short quiet read marks its end.
+    let mut response = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while let Ok(read) =
+        tokio::time::timeout(Duration::from_millis(100), client.read(&mut chunk)).await
+    {
+        let read = read?;
+        anyhow::ensure!(read > 0, "connection closed before the response completed");
+        response.extend_from_slice(&chunk[..read]);
+    }
+    let head = String::from_utf8_lossy(&response);
+    assert!(head.starts_with("HTTP/1.1 "), "{head}");
+    assert!(
+        !head.to_ascii_lowercase().contains("connection: close"),
+        "{head}"
+    );
+    // Still open well inside the idle bound.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(14), client.read(&mut chunk))
+            .await
+            .is_err(),
+        "the idle connection closed before the header read timeout"
+    );
+    // Closed once the bound passes without a new request head.
+    let closed = tokio::time::timeout(Duration::from_secs(2), client.read(&mut chunk)).await??;
+    assert_eq!(closed, 0, "the idle connection stayed open past 15 s");
+    tokio::time::timeout(Duration::from_secs(1), server).await??;
+    f.gateway.close().await;
+    Ok(())
+}
