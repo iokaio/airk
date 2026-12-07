@@ -6169,3 +6169,66 @@ reclaimed 1,145,176,913 logical target bytes on D: and 879,835,585 on C:.
 Automatic command review blocked the separate `Remove-Item` cleanup of the
 small C: scratch directories and copied test images. The Cargo targets were
 already absent. The retained Neo package and fixtures remain on the Neo.
+
+## Base suite at `0a2a09601` (7 December 2026, prep/base-suite-green)
+
+The lander held candidate `096125771` after the full native Nextest
+reported 11 failures. This worker ran the same selection on the base
+`0a2a09601` in a fresh child worktree and Cargo target. The run used
+`--profile ci`, `--no-default-features`, the `airk-cli/test-i4-fixture` and
+`airk-cli/local-inference` features, three test threads, no retries and 16
+build jobs, with incremental compilation on. The fixture client and console
+were debug `test-i4-fixture` images built in the same target.
+`AIRK_TEST_UI_PYTHON` was the runbook console venv. Identity was `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+
+The first base run set `TEMP` outside the checkout's `-source-scratch`
+sibling. A second combined_reads run left `AIRK_ISOLATED_FIXTURE_CLIENT`
+unset. Both are recorded as environment errors, not results. In the valid
+base runs (`d64e5d14` for the other packages and `88333e8f` for
+combined_reads), every package except combined_reads passed apart from the
+HTTPS mapping case. combined_reads ran 102 cases: 95 passed and 7 failed.
+
+| Case | On base | Cause | Fix |
+| --- | --- | --- | --- |
+| `admin_plane::tests::rows_without_a_control_method_follow_the_reviewed_mapping` | Fails | `503f0e1d9` added the admin-only `workbench.client_inventory` row. Its method names no ControlMethod, and the reviewed mapping did not list it. `admission_cases.py --check` also reported drift. | `5187374d1` |
+| `workbench_settings_owner_pipe_preserves_admin_boundary` | Fails | Stale digest after `a47e4b5fd` added `workbench.scoring.gpu`. An independent hashlib reconstruction gives `3b0e843fe869ee12` on `a47e4b5fd^` and `b97e52421895190f` now. | `f3a358a62` |
+| `split::split_semantic_ready_destination_has_real_paid_vectors_and_complete_transports` | Fails | Approved known issue | None |
+| `split::post_p14_completed_plain_shared_root_destination_retires_without_changing_original` | Fails in batches only | `registry_response_unknown_retry_with_key` under three threads. Passed alone (`4703a55a`). | None |
+| `permanent_trim::permanent_trim_quota_failure_supports_exact_resume_or_retirement` | Fails in batches only | Same code. Passed alone. | None |
+| `combined_reads::ui_review::console_refuses_stale_passages_after_live_publication_and_catalog_changes` | Fails in batches only | `workbench_preview_required` at `/evidence add`. Passed alone. | None |
+| `actual_helper_outage_keeps_fresh_selected_source_publications_under_fanout` | Fails in batches only | `registry_busy`. Passed alone. | None |
+| `recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples` | Fails in batches only | CLI slash advice reported a member failure. Passed alone. | None |
+
+These five cases pass on the base and fail only with the service-starting
+branch: `agent_reads_use_the_configured_scope_or_a_workspace_default`,
+`agent_code_combined_native_routes_preserve_origins_and_unpublished_members`,
+`all_native_read_families_keep_complete_results_through_cli_and_mcp`,
+`management_evidence_reads_the_same_owned_i4_publication` and
+`open_reads_keep_cli_and_pipe_results_and_expand_sets`. The branch author owns
+them.
+
+All eight base-failed cases were rerun once on the fixed tree (`4646335f`), and
+six passed. Both fixed cases passed. The two cases that still failed were
+the semantic split case and the post-p14 plain split case.
+
+The full suite was then run once at `5187374d1` (`0a1163e9`, 870.9 s). It
+selected 1,536 cases: 1,528 passed, 8 failed and 34 were skipped. All
+failures were in combined_reads:
+
+- the semantic split known issue;
+- the post-p14 plain split case;
+- `capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_frame`;
+- `all_native_read_families_keep_complete_results_through_cli_and_mcp`;
+- `management_evidence_reads_the_same_owned_i4_publication`;
+- `combined_subset_refuses_ambiguous_followup_and_routes_one_index`;
+- `post_p14_default_project_union_preserves_healthy_member_after_source_ancestor_loss`;
+- `permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_results`.
+
+The batch failure set changes from run to run, and every case checked alone
+passed. combined_reads is therefore load-sensitive at three threads, even
+without the branch. This is not yet a known issue. It needs an owner and a
+decision. Clippy for `airk-https --all-targets -D warnings` passed, and
+`git diff --check` passed. Evidence is under `temp/base-suite/` in the child
+worktree. Retained fixtures, 843 MB, are under
+`wb-base-green-source-scratch`.
