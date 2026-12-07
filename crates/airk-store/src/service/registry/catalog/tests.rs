@@ -307,9 +307,35 @@ fn ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them() -> 
             .unwrap()
             .activated
     );
+    // Markers 2 to 4 belonged to the removed index split (decision 85).
+    for policy in [2_i64, 4] {
+        registry.connection.execute(
+            "UPDATE index_catalog_meta SET policy_contract=?1 WHERE id=1",
+            [policy],
+        )?;
+        let before = std::fs::read(&path)?;
+        for error in [
+            ServiceRegistry::open_saved(root.path())
+                .err()
+                .context("expected saved-reader refusal")?,
+            ServiceRegistry::open(root.path(), namespace)
+                .err()
+                .context("expected writable refusal")?,
+        ] {
+            assert_eq!(
+                error.downcast_ref::<SplitCatalogRetired>(),
+                Some(&SplitCatalogRetired {
+                    policy_contract: Some(policy)
+                }),
+                "{error:#}"
+            );
+        }
+        assert_eq!(std::fs::read(&path)?, before);
+    }
+    // A marker no AIRK has written is a newer format, not split.
     registry.connection.execute(
-        "UPDATE index_catalog_meta SET policy_contract=?1 WHERE id=1",
-        [SUPPORTED_POLICY_CONTRACT + 1],
+        "UPDATE index_catalog_meta SET policy_contract=5 WHERE id=1",
+        [],
     )?;
     let before = std::fs::read(&path)?;
     assert!(
@@ -327,5 +353,100 @@ fn ordinary_opens_refuse_pending_or_unknown_catalogs_without_mutating_them() -> 
             .contains("upgrade required")
     );
     assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+/// Every file under the registry root, with its bytes.
+fn root_snapshot(root: &std::path::Path) -> Result<std::collections::BTreeMap<String, Vec<u8>>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in walkdir_files(root)? {
+        let name = entry.strip_prefix(root)?.to_string_lossy().into_owned();
+        files.insert(name, std::fs::read(&entry)?);
+    }
+    Ok(files)
+}
+fn walkdir_files(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut out = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Decision 85: a real catalog written by index split carries the split
+/// tables and policy contract 2. The tables are rebuilt from the retained
+/// policy-3 capture's DDL (`fixtures/split/agents`), independent of this
+/// code. Both opens return the exact typed refusal and change no file.
+#[test]
+fn split_written_policy_two_catalog_is_refused_typed_and_left_unchanged() -> Result<()> {
+    const CAPTURE: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/split/agents/registry-policy3-descriptions.objects.json"
+    ));
+    let root = tempfile::tempdir()?;
+    let namespace = {
+        let mut registry = super::genesis::tests::s3_settled(root.path(), false)?;
+        let tx = registry.connection.transaction()?;
+        apply_policy_v1_layout(&tx)?;
+        tx.commit()?;
+        let objects: Vec<serde_json::Value> = serde_json::from_str(CAPTURE)?;
+        // Policy 2 added every split table except the policy-3 extraction table.
+        let split = |object: &&serde_json::Value| {
+            object["tbl_name"]
+                .as_str()
+                .is_some_and(|table| table.starts_with("index_split_"))
+                && object["tbl_name"] != "index_split_extraction_policies"
+                && object["sql"].is_string()
+        };
+        let mut added = 0;
+        for kind in ["table", "index", "trigger"] {
+            for object in objects.iter().filter(split).filter(|o| o["type"] == kind) {
+                registry
+                    .connection
+                    .execute_batch(&format!("{};", object["sql"].as_str().unwrap()))?;
+                added += 1;
+            }
+        }
+        assert!(added >= 6, "retained capture lost its split DDL");
+        registry.connection.execute(
+            "UPDATE index_catalog_meta SET policy_contract=2 WHERE id=1",
+            [],
+        )?;
+        registry.incarnation()?
+    };
+    let before = root_snapshot(root.path())?;
+    let expected = SplitCatalogRetired {
+        policy_contract: Some(2),
+    };
+    let saved = ServiceRegistry::open_saved(root.path())
+        .err()
+        .context("expected saved-reader refusal")?;
+    assert_eq!(
+        saved.downcast_ref::<SplitCatalogRetired>(),
+        Some(&expected),
+        "{saved:#}"
+    );
+    assert_eq!(root_snapshot(root.path())?, before);
+    let writable = ServiceRegistry::open(root.path(), namespace)
+        .err()
+        .context("expected writable refusal")?;
+    assert_eq!(
+        writable.downcast_ref::<SplitCatalogRetired>(),
+        Some(&expected),
+        "{writable:#}"
+    );
+    assert_eq!(
+        writable.to_string(),
+        "index_catalog_split_retired: this index catalog was written by index split, which AIRK 1.9 removed; it was left unchanged. Remove the AIRK data folder, then set up the indexes again"
+    );
+    assert_eq!(root_snapshot(root.path())?, before);
     Ok(())
 }

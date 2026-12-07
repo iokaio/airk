@@ -44,6 +44,13 @@ impl std::fmt::Display for RuntimeContractUnsupported {
 impl std::error::Error for RuntimeContractUnsupported {}
 impl RequiredCapabilities {
     pub fn require_supported(&self, candidate: &CatalogCapabilities) -> Result<()> {
+        let policy = i64::from(self.policy_contract);
+        if super::catalog::SplitCatalogRetired::POLICY_CONTRACTS.contains(&policy) {
+            return Err(super::catalog::SplitCatalogRetired {
+                policy_contract: Some(policy),
+            }
+            .into());
+        }
         if !candidate.supports(
             self.minimum_registry_schema,
             self.authority_contract,

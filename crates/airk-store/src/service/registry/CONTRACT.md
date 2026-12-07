@@ -221,3 +221,14 @@ schema changes; only rows and dead files are deleted.
   `catalog_upgrade` owner fence it stays and the fence refuses on its own.
   `index-catalog-genesis.json` and the schema-11 backups are kept. Test:
   `genesis::tests::competing_intents_unexplained_fences_and_missing_owned_database_refuse`.
+
+## Split-written catalogs (decision 85)
+
+Index split was removed on 6 December 2026. Only an accepted split wrote
+policy contracts 2 to 4 and the `index_split_*` tables. `validate_catalog_layout`
+checks for either before matching a compiled shape, and `state` checks the
+marker, so every open path (saved reader, writable open and upgrade step)
+returns the typed `catalog::SplitCatalogRetired` with code
+`index_catalog_split_retired` and touches no file. The installer's
+`RequiredCapabilities::require_supported` returns the same error. Test:
+`catalog::tests::split_written_policy_two_catalog_is_refused_typed_and_left_unchanged`.

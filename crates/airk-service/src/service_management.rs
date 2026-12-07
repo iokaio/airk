@@ -260,6 +260,16 @@ fn finalize_catalog_response(
     response
 }
 
+/// A registry that refused to open keeps its typed old-format refusal
+/// (decision 85); every other open failure keeps the generic code.
+fn registry_failure_code(error: &anyhow::Error, fallback: &'static str) -> &'static str {
+    if error.is::<airk_store::service::registry::catalog::SplitCatalogRetired>() {
+        airk_store::service::registry::catalog::SplitCatalogRetired::CODE
+    } else {
+        fallback
+    }
+}
+
 #[cfg(test)]
 mod receipt_tests;
 
@@ -1172,7 +1182,10 @@ impl Management {
                             Ok(native) => (Some(native), Ok(())),
                             Err(_) => (None, Err("catalog_bootstrap_unavailable".into())),
                         },
-                        Err(_) => (None, Err("catalog_registry_unavailable".into())),
+                        Err(error) => (
+                            None,
+                            Err(registry_failure_code(error, "catalog_registry_unavailable").into()),
+                        ),
                     },
                 };
                 let _ = ready.send(bootstrap);
@@ -1388,8 +1401,8 @@ impl Management {
                                     },
                                 )
                             }
-                            Err(_) => ControlResponse::Failure {
-                                code: "registry_unavailable".into(),
+                            Err(error) => ControlResponse::Failure {
+                                code: registry_failure_code(error, "registry_unavailable").into(),
                             },
                         },
                     };
@@ -1556,6 +1569,26 @@ impl Management {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Decision 85: the typed old-format refusal keeps its own code through
+    /// every management reply; other open failures keep the generic code.
+    #[test]
+    fn split_catalog_refusal_keeps_its_typed_code() {
+        let retired = anyhow::Error::new(
+            airk_store::service::registry::catalog::SplitCatalogRetired {
+                policy_contract: Some(2),
+            },
+        )
+        .context("open service registry");
+        assert_eq!(
+            registry_failure_code(&retired, "registry_unavailable"),
+            "index_catalog_split_retired"
+        );
+        assert_eq!(
+            registry_failure_code(&anyhow::anyhow!("damaged"), "registry_unavailable"),
+            "registry_unavailable"
+        );
+    }
     use airk_core::{
         identity::Incarnation,
         service::ProjectRegistration,
