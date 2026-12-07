@@ -64,7 +64,6 @@ class ProductFailure(Exception):
         self.code = code
 
 
-RESPONSE_UNKNOWN = "registry_response_unknown_retry_with_key"
 # Approved 1.9 known issues (docs/arbiter/knownissues.md). These cases report
 # KNOWN only when this exact gap is the case's sole finding.
 KNOWN_EDIT_WITNESS = "The edit to the payout module was absent from recorded activity"
@@ -385,6 +384,8 @@ class Suite:
         self.fixture_name = "payout-agent-" + uuid4().hex
         self.fixture_entry = None
         self.fixture_project = None
+        self.fixture_source = None
+        self.fixture_namespace = None
 
     def native(self, label, *args, timeout=40):
         self.native_sequence += 1
@@ -433,6 +434,8 @@ class Suite:
                 not matches_path(entry["backing"]["data_root"], self.data)):
             raise ProductFailure("Applied fixture identity differs from the catalog")
         self.fixture_entry = entry
+        self.fixture_source = receipt["source_ids"][0]
+        self.fixture_namespace = request["key"]["namespace"]
         membership = self.native("fixture-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
         [link] = rows_of(membership, "membership")
         if link["index_id"] != index or len(link["scope"]) != 1 or link["scope"][0]["source_root_id"] != receipt["source_ids"][0]:
@@ -452,39 +455,94 @@ class Suite:
             time.sleep(.6)
         raise ProductFailure("The isolated fixture index did not publish within 75 seconds")
 
+    def fixture_catalog(self, label, kind, *args):
+        document = self.native(label, "library", "list", "--kind", kind, *args, "--all")
+        pages = document["pages"]
+        if (document["status"] != "catalog_list" or not pages or pages[-1]["page"]["continuation"] is not None
+                or any(page["status"] != "catalog_page" or page["page"]["namespace"] != self.fixture_namespace
+                       or page["page"]["revision"] != pages[0]["page"]["revision"] for page in pages)):
+            raise Blocked("Cleanup could not verify a complete catalog from the fixture installation")
+        return pages
+
     def retire_fixture(self):
-        if not self.fixture_entry:
-            return
-        index = self.fixture_entry["id"]
-        current = next((entry for entry in self.indexes() if entry["id"] == index), None)
+        cleanup = {
+            "name": self.fixture_name,
+            "source": str(self.fixture),
+            "data": str(self.data),
+            "index": self.fixture_entry and self.fixture_entry["id"],
+            "set": self.fixture_project,
+            "index_state": "unverified",
+            "set_state": "unverified",
+        }
+        self.state["fixture_cleanup"] = cleanup
+        try:
+            if self.fixture_entry:
+                self.cleanup_registered_fixture(cleanup)
+        finally:
+            cleanup["source_exists"] = self.fixture.exists()
+            cleanup["data_exists"] = self.data.exists()
+
+    def cleanup_registered_fixture(self, cleanup):
+        index = cleanup["index"]
+        indexes = self.fixture_catalog("fixture-index-before", "indexes")
+        current = next((entry for entry in rows_of({"pages": indexes}, "index") if entry["id"] == index), None)
         if (not current or current["name"] != self.fixture_name or
                 current["backing"] != self.fixture_entry["backing"] or
                 current["definition_revision"] != self.fixture_entry["definition_revision"]):
-            raise Blocked("Retirement refused because the fixture scope changed")
-        members = self.native("fixture-members", "library", "list", "--kind", "memberships", "--index", index, "--all")
-        [link] = rows_of(members, "membership")
-        project = link["project_id"]
-        detail = self.native("fixture-set", "library", "show", "--set", project)["detail"]["item"]["value"]
-        links = self.native("fixture-set-members", "library", "list", "--kind", "memberships", "--set", project, "--all")
-        if detail["name"] != self.fixture_name or rows_of(links, "membership") != [link]:
-            raise Blocked("Retirement refused because the fixture index set has other members")
-        operation = {"operation": "delete_project", "id": project,
-                     **{f"expected_{kind}_revision": detail[f"{kind}_revision"]
-                        for kind in ("definition", "scope", "defaults")}}
-        try:
-            self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
-                        "--yes", "--confirm", self.fixture_name)
-        except ProductFailure as error:
-            # Only an unknown outcome can still have committed. Read before retiring the index.
-            if error.code != RESPONSE_UNKNOWN:
-                raise
-            after = self.native("fixture-set-after", "library", "show", "--set", project)
-            if after["detail"]["item"] is not None:
-                raise
-            self.state["fixture_set_delete_outcome"] = "unknown reply; set absent on re-read"
-        self.retire_index(index, current)
-        if any(entry["id"] == index for entry in self.indexes()):
-            raise ProductFailure("Fixture index remains listed after retirement")
+            raise Blocked("Retirement refused because the fixture identity changed")
+        cleanup["index_state"] = "retired" if current["tombstone"] else "live"
+
+        projects = self.fixture_catalog("fixture-set-before", "projects")
+        matches = [entry for entry in rows_of({"pages": projects}, "project")
+                   if entry["name"] == self.fixture_name or entry["id"] == self.fixture_project]
+        if len(matches) > 1:
+            raise Blocked("Retirement refused because the fixture set identity is ambiguous")
+        if matches:
+            [detail] = matches
+            project = detail["id"]
+            cleanup.update(set=project, set_state="live")
+            if detail["name"] != self.fixture_name or (self.fixture_project and project != self.fixture_project):
+                raise Blocked("Retirement refused because the fixture set identity changed")
+            revision = projects[0]["page"]["revision"]
+            links = self.fixture_catalog("fixture-set-members", "memberships", "--set", project, "--revision", revision)
+            expected_scope = [{"source_root_id": self.fixture_source, "kind": "subtree", "path": ""}]
+            memberships = rows_of({"pages": links}, "membership")
+            if (len(memberships) != 1 or memberships[0]["project_id"] != project
+                    or memberships[0]["index_id"] != index or memberships[0]["scope"] != expected_scope):
+                raise Blocked("Retirement refused because the fixture index set has different members")
+            operation = {"operation": "delete_project", "id": project,
+                         **{f"expected_{kind}_revision": detail[f"{kind}_revision"]
+                            for kind in ("definition", "scope", "defaults")}}
+            try:
+                self.native("fixture-set-delete", "library", "change", "--operation", json.dumps(operation),
+                            "--yes", "--confirm", self.fixture_name)
+            except (ProductFailure, subprocess.TimeoutExpired) as error:
+                cleanup["set_delete_error"] = str(error)
+
+        project = cleanup["set"]
+        sets_after = self.fixture_catalog("fixture-set-after", "projects")
+        if any(entry["id"] == project or entry["name"] == self.fixture_name
+               for entry in rows_of({"pages": sets_after}, "project")):
+            cleanup["set_state"] = "live"
+            raise ProductFailure("Fixture set is still listed after deletion")
+        cleanup["set_state"] = "absent"
+
+        links = self.fixture_catalog("fixture-members-after", "memberships", "--index", index)
+        if rows_of({"pages": links}, "membership"):
+            raise Blocked("Retirement refused because the fixture index still belongs to a set")
+        if not current["tombstone"]:
+            try:
+                self.retire_index(index, current)
+            except (ProductFailure, subprocess.TimeoutExpired) as error:
+                cleanup["index_retire_error"] = str(error)
+
+        indexes_after = self.fixture_catalog("fixture-index-after", "indexes")
+        after = [entry for entry in rows_of({"pages": indexes_after}, "index")
+                 if entry["id"] == index or entry["name"] == self.fixture_name]
+        if len(after) != 1 or after[0]["id"] != index or not after[0]["tombstone"]:
+            cleanup["index_state"] = "live" if any(not entry["tombstone"] for entry in after) else "unverified"
+            raise ProductFailure("Could not verify the fixture index tombstone after retirement")
+        cleanup["index_state"] = "retired"
         self.state["retired_fixture"] = index
 
     def rpc(self, label, method):
@@ -862,6 +920,12 @@ class Suite:
             rows.append(f"| {row['agent']} | {row['case']} | {row['status']} | {details} |")
         if policy := self.state.get("munarium_edit"):
             rows.extend(["", f"Munarium edit {policy['status']}. {policy['reason']}"])
+        if cleanup := self.state.get("fixture_cleanup"):
+            rows.extend(["", f"Fixture set {cleanup['set']} is {cleanup['set_state']}. "
+                         f"Index {cleanup['index']} is {cleanup['index_state']}.",
+                         f"Source directory {'remains' if cleanup['source_exists'] else 'is absent'}. "
+                         f"Data directory {'remains' if cleanup['data_exists'] else 'is absent'}."
+                         " See fixture_cleanup in summary.json for paths and mutation errors."])
         if self.state["errors"]:
             rows.append("")
             rows.extend(f"- {error}" for error in self.state["errors"])

@@ -130,8 +130,10 @@ async function runCase(input, id, preflightIssue) {
         if (id === '12.4' && !input.allowServiceRemoval) throw new CaseError('skipped', 'Destructive journey requires -AllowServiceRemoval');
         if (preflightIssue) throw preflightIssue;
         if (id === '12.6') verifyUpgradePair(input);
-        if (id.startsWith('13.') && id !== '13.6') requireInput(input.index, 'Munarium has no ready index on the installed service');
-        await write(path.join(c.profile, 'User', 'settings.json'), { ...EDITOR_SETTINGS });
+        if (id.startsWith('13.') && !['13.6', '13.11', '13.12'].includes(id)) requireInput(input.index, 'Munarium has no ready index on the installed service');
+        await write(path.join(c.profile, 'User', 'settings.json'), {
+            ...EDITOR_SETTINGS, ...(id === '13.11' ? { 'files.simpleDialog.enable': true } : {}),
+        });
         if (!installMoreThanOnce.has(id)) {
             c.installed = await c.install();
         } else if (id === '12.6' && input.previous) {

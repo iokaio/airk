@@ -146,7 +146,20 @@ async function retireOwnedFixture(c, name, root, storage) {
     normalFixturePath(row.backing?.root) === normalFixturePath(root) &&
     normalFixturePath(row.backing?.data_root) === normalFixturePath(storage));
   assert.ok(located, 'A retained index matching the exact fixture backing was not found');
+  const projects = await c.cli(['library','list','--kind','projects','--all']);
+  const candidates = catalogRows(projects,'project').filter(project => project.name === name);
+  let generated;
   if (!located.tombstone) {
+    const memberships = await c.cli(['library','list','--kind','memberships','--index',located.id,'--all']);
+    const links = catalogRows(memberships,'membership');
+    assert.ok(links.length <= 1, 'The private fixture unexpectedly belongs to several index sets');
+    if (links.length) {
+      generated = candidates.find(project => project.id === links[0].project_id);
+      assert.equal(links[0].index_id,located.id);
+      assert.ok(generated, 'The private fixture belongs to an unrelated index set');
+      const members = await c.cli(['library','list','--kind','memberships','--set',generated.id,'--all']);
+      assert.deepEqual(catalogRows(members,'membership'),links,'The private fixture set contains unrelated members');
+    }
     const {page} = c;
     await open(c,'index-library');
     await page.locator('li.item').filter({hasText:located.id}).getByRole('button',{name:'Open',exact:true}).first().click();
@@ -162,17 +175,19 @@ async function retireOwnedFixture(c, name, root, storage) {
   }
   const after = await catalog(c);
   assert.ok(indexes(after).some(row => row.id === located.id && row.tombstone), 'Fixture retirement was not verified');
-  const projects = await c.cli(['library','list','--kind','projects','--all']);
-  const generated = catalogRows(projects,'project').find(project => project.name === name);
+  if (located.tombstone) {
+    assert.ok(candidates.length <= 1,'Cannot identify one retired fixture set to recover');
+    [generated] = candidates;
+  }
   if (generated) {
     const remaining = await c.cli(['library','list','--kind','memberships','--set',generated.id,'--all']);
     assert.deepEqual(catalogRows(remaining,'membership'),[], 'The fixture index set still has members');
-    await c.cli(['library','set-delete','--set',generated.id,'--yes','--confirm',name],{name:'fixture-set-retirement'});
+    await c.cli(['library','set-delete','--set',generated.id,'--yes','--confirm',name],{name:'fixture-set-retirement-' + generated.id});
     const settled = await c.cli(['library','list','--kind','projects','--all']);
     assert.ok(!catalogRows(settled,'project').some(project => project.id === generated.id),'The fixture set is still accessible');
   }
-  await c.record('catalog-cleanup',after);
-  await c.record('fixture-retirement',{index:located.id,retired:true,fixtureSet:generated?.id ?? null});
+  await c.record('catalog-cleanup-' + located.id,after);
+  await c.record('fixture-retirement-' + located.id,{index:located.id,retired:true,fixtureSet:generated?.id ?? null});
 }
 
 async function recoverOwnedFixture(c) {

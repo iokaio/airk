@@ -46,7 +46,7 @@ Run these from a folder that is not indexed, such as `D:\`.
 | --- | --- | --- |
 | 2.1 | `airk help` and `airk help <topic>` for two topics. | The topic list and guides appear. No project is required. |
 | 2.2 | `airk library list`, `airk projects`, `airk settings show`. | Empty or default results, exit 0. |
-| 2.3 | `airk admin url`, then `airk open --page overview`. | The bookmark prints. `airk open` opens a signed-in Admin session. |
+| 2.3 | Run `airk admin url`. In the operator-only check, also run `airk open --page overview`. | The bookmark prints. The operator verifies that `airk open` opens a signed-in Admin session. |
 | 2.4 | A read command such as `airk read` or `airk find` outside any index. | A clear typed refusal that names the reason. No crash. |
 
 ## 3. Indexing munarium
@@ -71,7 +71,7 @@ Run every command from inside `D:\code\github\munarium`. Run them again with `--
 | 4.4 | `airk imports`, `airk facts`, `airk code-facts`, `airk relationships` on representative files. | Output appears, or a typed reason if the language is unsupported. |
 | 4.5 | Search mode with `--mode lexical`, `vector` and `hybrid`. | Each mode reports the mode it served. Lexical uses AND semantics, as documented. |
 | 4.6 | Scoring: run the same five queries with `airk scoring on`, then with `airk scoring off`. Record the order, the "Scored order" line and the latency. | Scoring on reorders results and discloses the original positions. Scoring off returns the ordinary order. Both stay within the deadlines. |
-| 4.7 | Combined reads: create a second small index (`airk-smoke` under `%TEMP%`) and search across both with an index set. | Per-member results, coverage and publication vector for each index. |
+| 4.7 | Combined reads: create a second small index (`airk-smoke` under `%TEMP%`) and search across both with an index set. | Per-member results, coverage and publication vector for each index. The disposable set is absent after cleanup. |
 | 4.8 | Read the same items through the CLI, Admin's HTTP API (I3) and the MCP `tools call` route. | Equivalent full results. Only documented transport fields differ. |
 
 ## 5. Admin web UI (automated)
@@ -122,6 +122,8 @@ The web cases use the same private Edge instance, sign-in method and evidence ru
 | 6.7 | `airk workbench clients`. | The installed agent CLIs are listed with their sign-in status. No agent starts. |
 | 6.8 | Service restart while a web search runs. | A typed retryable state appears, and the page recovers after the restart without stale results. |
 | 6.9 | Phone-width layout (390 × 844), and light and dark themes, for the search, note and role views. | No horizontal page scroll and no clipped controls. Text is readable. |
+| 6.10 | Open the Records page for a disposable two-index project in a fresh browser context. Filter by class, then request one-row pages and a narrowed scope through the same Admin route. | The page finds the seeded notes without known IDs. The continuation yields both notes once. A withheld row exposes only the typed omission. |
+| 6.11 | Review and download the mixed-index note from Records. Repeat the download through a narrowed Admin grant. | The full download preserves both source snapshots in v3. The narrower download contains the typed omission and withholds the note body and foreign snapshot. |
 
 ### Portable record transfer (automated)
 
@@ -134,7 +136,7 @@ complete item through the owner CLI. It checks an unchanged review,
 changed-scope refusal, partial destination resolution and retry. The
 retained byte vectors cover the mixed-index trail, the legacy reader
 format, omission payloads and the one-way archive marker. These cases
-use local fixtures and no agent model calls.
+use local fixtures and no agent model calls. The installed client cases above and in section 13 exercise the browser and VS Code entry points with their own disposable projects.
 
 ### 6A. Real agent turns from the Workbench console and web (automated)
 
@@ -180,7 +182,7 @@ Run these in an isolated profile created with `--user-data-dir` and `--extension
 | --- | --- | --- |
 | 8.1 | `airk service stop`, `airk service status`, `airk service start`, `airk service health`. | It stops cleanly and starts again with health OK. |
 | 8.2 | `airk service restart` while a search is running. | The search completes, or reports a typed interruption. No hang. |
-| 8.3 | Sign out and back in, or simulate login start. | The service starts at sign-in, as registered. |
+| 8.3 | Operator only. Sign out and back in, or simulate login start. | The service starts at sign-in, as registered. |
 | 8.4 | `airk service logs`. | Logs are bounded, contain no source text or secrets, and record the actions above. |
 
 ## 9. Uninstall and reinstall
@@ -240,7 +242,7 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 
 | # | Test | Pass condition |
 | --- | --- | --- |
-| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. If needed, index a private fictional fixture, wait for readiness and retire it after the case. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
+| 13.1 | Open munarium as a single folder. Then open a multi-root workspace with munarium and a second indexed folder. Create a private fictional fixture for the second index, wait for readiness and retire it after the case. | The AIRK views list the right indexes with ready status. The service install ID matches `airk version`. |
 | 13.2 | Search through the extension's search command for three munarium queries from `scripts/integrated-suite/munarium-queries.json`. | The results match `airk search` for the same scope, after timing normalization. The citations include path, line and revision. Scoring disclosure appears when reranking is on. |
 | 13.3 | Open a cited result. | The editor opens the cited file at the cited line. |
 | 13.4 | Select an identifier in an open munarium file, then run the selection search command. | The results and citations are equivalent to the CLI `find` for that identifier. |
@@ -250,6 +252,8 @@ Drive the real VS Code build with `@vscode/test-electron`, in an isolated profil
 | 13.8 | Scoring off and on through the extension's settings. | The state matches `airk scoring status`, and the search order changes as it does in the CLI. |
 | 13.9 | Complete a baseline search. Stop AIRK Service, run a different search, then Start and choose **Retry search** when it becomes available. | The editor marks the failure retryable and retains the complete baseline result while it waits. The receipt preserves the original native diagnostic. A fresh search completes after Start, replaces the baseline result and clears the failure. |
 | 13.10 | Scope inside an index set: munarium belongs to a set. | Extension searches from munarium use its covering index, the same as the CLI rule landed in `06e04abef`. |
+| 13.11 | Select a disposable two-index project in VS Code and export its Records listing. Supply the class and project without a record ID. | The retained window result matches the complete owner CLI page and includes the notes from both indexes. |
+| 13.12 | Through Run Workbench Record Request, review and export the mixed-index note, then review and import the bundle with a narrower destination. | The v3 bundle retains both snapshots, a changed scope refuses the stale review, the narrower review explains the missing citation, and a repeat Apply reports the existing import. |
 
 ## 15. Keep-data uninstall and copy-only setup (decision 77)
 

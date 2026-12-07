@@ -4,10 +4,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test } = require('node:test');
 const { verifyUpgradePair, verifyVersionPair } = require('./extension-suite.cjs');
-const { retireFixtureIndex, selectSecondIndex } = require('./extension-fixture.cjs');
-const { coveringWorkspace, settledSearchAfterBusy } = require('./extension-cases.cjs');
+const { retireFixtureIndex, createFixtureIndex } = require('./extension-fixture.cjs');
+const { cases, coveringWorkspace, settledSearchAfterBusy } = require('./extension-cases.cjs');
+const { withRecordProject } = require('./records-cases.cjs');
 
 const currentSchema = 'airk-install-record/2';
+
+test('section 13 includes browsing and portable transfer in the installed editor', () => {
+    assert.deepEqual(Object.keys(cases).filter(id => id.startsWith('13.')).sort(),
+        Array.from({ length: 12 }, (_, i) => '13.' + (i + 1)).sort());
+});
 
 test('a live version mismatch requires an explicit diagnostic override', () => {
     const input = { candidate: { version: '1.8.218' }, version: { version: '1.8.219' } };
@@ -85,7 +91,7 @@ test('13.5, 13.7 and 13.10 choose a disposable covering route when scope resolve
     }
 });
 
-function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {}) {
+function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet, lostDelete } = {}) {
     const namespace = 'a'.repeat(32);
     const digest = 'b'.repeat(64);
     const id = 'idx_' + 'c'.repeat(32);
@@ -145,8 +151,13 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {
                         }
                         return catalogPage(items);
                     }
-                    return { status: 'catalog_list', pages: [catalogPage(index ? [{ kind: 'index', value: index }] : [])] };
+                    return { status: 'catalog_list', pages: [catalogPage([existing, index === existing ? null : index].filter(Boolean)
+                        .map(value => ({ kind: 'index', value })))] };
                 case 'show':
+                    if (setDeleted) {
+                        assert.deepEqual(args, ['library', 'show', '--set', projectId]);
+                        return { status: 'catalog_detail', detail: { namespace, item: null } };
+                    }
                     assert.deepEqual(args, ['library', 'show', '--set', projectId, '--revision', '7']);
                     return { status: 'catalog_detail', detail: { namespace, item: { kind: 'project', value: {
                         id: projectId, name: fixtureName, definition_revision: 1, scope_revision: 2, defaults_revision: 1,
@@ -156,6 +167,7 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {
                         expected_definition_revision: 1, expected_scope_revision: 2, expected_defaults_revision: 1 });
                     assert.deepEqual(args.slice(4), ['--yes', '--confirm', fixtureName]);
                     setDeleted = true;
+                    if (lostDelete) throw Error('set deletion acknowledgment lost');
                     return applied;
                 case 'setup':
                     request = {
@@ -183,20 +195,47 @@ function fixtureCase(t, { existing, failedReadiness, lostApply, changedSet } = {
     return { c, commands, records, writes };
 }
 
-test('13.1 reuses a ready second index and leaves its catalog entry alone', async t => {
+test('each Records slot supplies its checked source name to the shared fixture setup', async t => {
+    const writes = t.mock.method(fs, 'writeFile', async () => {});
+    const directory = path.resolve('fake-records-case');
+    for (const [slot, suffix] of [['records-a', 'a'], ['records-b', 'b']]) {
+        const fixtureName = 'editor-fixture-' + suffix.repeat(32);
+        const slotDirectory = path.join(directory, slot);
+        const records = new Map();
+        const stop = new Error('Stop before applying setup');
+        const c = {
+            input: { health: { observation: { catalog_clock: { namespace: 'c'.repeat(32) } } } },
+            async cli(args) {
+                assert.equal(args[1], 'setup');
+                assert.equal(args[3], fixtureName);
+                assert.equal(args[5], path.join(slotDirectory, 'fixture', fixtureName));
+                throw stop;
+            },
+            async record(label, value) { records.set(label, value); },
+        };
+        await assert.rejects(withRecordProject(c, [{ slot, fixtureName, directory: slotDirectory }],
+            () => assert.fail('A Records case needs applied setup')), stop);
+        assert.equal(records.get(slot + '-fixture-cleanup').removable, true);
+        assert.equal(records.get('records-fixture-cleanup').removable, true);
+    }
+    assert.equal(writes.mock.callCount(), 2);
+});
+
+test('13.1 ignores an unrelated ready index and retires its own fixture', async t => {
     const existing = { id: 'idx_' + 'd'.repeat(32), tombstone: false, source_import: 'complete',
         backing: { root: path.resolve('fake-existing') } };
     const { c, commands, records, writes } = fixtureCase(t, { existing });
-    assert.equal(await selectSecondIndex(c), existing);
+    const fixture = await createFixtureIndex(c);
+    assert.notEqual(fixture.id, existing.id);
     await retireFixtureIndex(c);
-    assert.deepEqual(commands, [['library', 'list', '--all'], ['index', 'status', '--index', existing.id]]);
-    assert.equal(writes.mock.callCount(), 0);
-    assert.deepEqual(records.get('fixture-cleanup'), { removable: true });
+    assert.equal(commands.some(args => args.includes(existing.id)), false);
+    assert.equal(writes.mock.callCount(), 1);
+    assert.equal(records.get('fixture-cleanup').index, fixture.id);
 });
 
 test('13.1 creates one reviewed private index and proves retirement before permitting deletion', async t => {
     const { c, commands, records, writes } = fixtureCase(t);
-    const index = await selectSecondIndex(c);
+    const index = await createFixtureIndex(c);
     assert.equal(index.backing.root, path.join(c.directory, 'fixture', c.fixtureName));
     assert.equal(index.backing.data_root, path.join(c.directory, 'fixture', 'data'));
     assert.equal(writes.mock.callCount(), 1);
@@ -209,16 +248,24 @@ test('13.1 creates one reviewed private index and proves retirement before permi
 
 test('13.1 retires its registered fixture after a failed readiness probe', async t => {
     const { c, commands, records } = fixtureCase(t, { failedReadiness: true });
-    await assert.rejects(selectSecondIndex(c), /Native index readiness failed/);
+    await assert.rejects(createFixtureIndex(c), /Native index readiness failed/);
     await retireFixtureIndex(c);
     assert.equal(commands.filter(args => args[0] === 'index').length, 1);
     assert.equal(commands.filter(args => args[1] === 'retire').length, 1);
     assert.equal(records.get('fixture-cleanup').removable, true);
 });
 
+test('13.1 verifies a committed set deletion after an unsuccessful reply', async t => {
+    const { c, records } = fixtureCase(t, { lostDelete: true });
+    await createFixtureIndex(c);
+    await retireFixtureIndex(c);
+    assert.match(records.get('fixture-set-delete-error').error, /acknowledgment lost/);
+    assert.equal(records.get('fixture-cleanup').removable, true);
+});
+
 test('13.1 preserves a set that gained another member before cleanup', async t => {
     const { c, commands, records } = fixtureCase(t, { changedSet: true });
-    await selectSecondIndex(c);
+    await createFixtureIndex(c);
     await assert.rejects(retireFixtureIndex(c), /other sources or members/);
     assert.equal(commands.some(args => ['change', 'retire'].includes(args[1])), false);
     assert.equal(records.has('fixture-cleanup'), false);
@@ -226,7 +273,7 @@ test('13.1 preserves a set that gained another member before cleanup', async t =
 
 test('13.1 reconciles an unknown setup reply by receipt and never replays Apply', async t => {
     const { c, commands, records } = fixtureCase(t, { lostApply: true });
-    await assert.rejects(selectSecondIndex(c), /setup acknowledgment lost/);
+    await assert.rejects(createFixtureIndex(c), /setup acknowledgment lost/);
     await retireFixtureIndex(c);
     assert.equal(commands.filter(args => args[1] === 'setup-apply').length, 1);
     assert.equal(commands.filter(args => args[1] === 'rpc').length, 1);

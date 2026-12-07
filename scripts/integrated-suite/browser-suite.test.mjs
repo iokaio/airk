@@ -8,6 +8,8 @@ import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
 import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
+import { browserRecordCases } from './browser-records.mjs';
+import records from './records-cases.cjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -18,7 +20,18 @@ const entry = origin + '/admin/enter?l=' + proof;
 
 test('selector IDs exactly cover the two release-gate sections', () => {
   assert.deepEqual(Object.keys(adminCases), Array.from({length:10},(_,index)=>'5.'+(index+1)));
-  assert.deepEqual(Object.keys(workbenchCases), Array.from({length:9},(_,index)=>'6.'+(index+1)));
+  assert.deepEqual(Object.keys({...workbenchCases,...browserRecordCases}), Array.from({length:11},(_,index)=>'6.'+(index+1)));
+});
+test('Records browsing refuses a leaked omission, a leaked body and an overfull page', () => {
+  const project = 'prj_' + 'a'.repeat(32);
+  const withheld = {status:'omitted',reason:'outside_scope'};
+  const found = {status:'found',record:{full_text:null}};
+  const page = records => ({schema:'airk.workbench.read-work-list/2',
+    result:{project_id:project,disclosure:'titles_only',records,next_cursor:null}});
+  assert.deepEqual(records.browsePage(page([withheld]),project,1).records,[withheld]);
+  assert.throws(() => records.browsePage(page([{...withheld,ref:{id:'secret'}}]),project,1));
+  assert.throws(() => records.browsePage(page([{...found,record:{full_text:'secret'}}]),project,1));
+  assert.throws(() => records.browsePage(page([found,found]),project,1));
 });
 test('the AIRK process probe excludes Orca seats, unrelated service instances and reused parent PIDs', () => {
   const processes = [

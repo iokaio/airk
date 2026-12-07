@@ -5,7 +5,9 @@ const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { createReadStream } = require('node:fs');
 const { CaseError, expect, requireInput, samePath } = require('./extension-window.cjs');
-const { createFixtureIndex, selectSecondIndex } = require('./extension-fixture.cjs');
+const { createFixtureIndex } = require('./extension-fixture.cjs');
+const { withRecordProject, seedRecords, browsePage, assertBrowsedNotes, transferFromEditor, reviewClass } =
+    require('./records-cases.cjs');
 
 const EXPLORER = '!!document.querySelector(".airk-explorer") && document.visibilityState === "visible"';
 const WORKBENCH = 'document.title.includes("Workbench") && !!document.querySelector("#query") && document.visibilityState === "visible"';
@@ -356,6 +358,77 @@ async function readProcessRoster(c) {
     return JSON.parse(receipt.stdout || '[]');
 }
 
+async function withEditorRecords(c, exercise) {
+    const dirs = c.input.recordFixtures[c.id].map(({ slot, fixtureName }) => ({
+        slot, fixtureName, directory: path.join(c.directory, slot),
+    }));
+    await withRecordProject(c, dirs, async fixture => {
+        const notes = await seedRecords(c, fixture);
+        try {
+            await boot(c);
+            await exercise(fixture, notes);
+        } finally {
+            try {
+                await c.close();
+            } catch (error) {
+                c.fixtureWindowUnverified = true;
+                throw error;
+            }
+        }
+    });
+}
+
+async function writeRetainedRecords(c, file) {
+    await c.ui.quickPick('Complete retained result', 'Workbench export');
+    await c.ui.quickPick('Save JSON', 'Copy or save Workbench export');
+    const selector = '.quick-input-widget input';
+    const target = await c.ui.until(async () => {
+        const result = await c.ui.workbench('(() => { const input = document.querySelector(' + JSON.stringify(selector) +
+            '); if (!input?.getBoundingClientRect().height) return false; input.focus(); input.select(); return true; })()');
+        return result?.value && result;
+    }, 'the private editor save prompt');
+    await target.client.call('Input.insertText', { text: file });
+    await renderer(c, 'document.querySelector(' + JSON.stringify(selector) + ')?.value === ' + JSON.stringify(file),
+        'the exact private Records output path');
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await target.client.call('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
+    await target.client.call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+}
+
+async function browseEditorRecords(c, fixture, notes) {
+    await c.command('airk.explorer.open', '#indexing/window');
+    const selected = await c.ui.indexing({ action: 'scopeSelect', setName: fixture.name, project: fixture.project });
+    await c.record('records-window-selection', selected.outcome);
+    const args = { view: 'project_list', project_id: fixture.project, classes: [reviewClass] };
+    const file = path.join(c.directory, 'retained-record-list.json');
+    const request = await c.record('browse-records-request', args);
+    await c.request('recordInput', { file: path.basename(request) });
+    await Promise.all([c.command('airk.workbench2.exportRecords'), writeRetainedRecords(c, file)]);
+    const result = JSON.parse(await fs.readFile(file, 'utf8'));
+    expect(result.kind === 'records' && result.pages?.length === 1 && result.selection?.mode === 'complete',
+        'Expected one complete retained Records page in the editor export');
+    const editor = browsePage(result.pages[0].response, fixture.project, 50, 'full_text');
+    const cli = browsePage(await c.cli(['records', 'list', '--project', fixture.project, '--class', reviewClass]),
+        fixture.project, 50, 'full_text');
+    expect(editor.next_cursor === null && isDeepStrictEqual(editor, cli),
+        'Editor and CLI returned different complete Records pages');
+    assertBrowsedNotes(editor.records, notes);
+    await c.record('records-cli', cli);
+    await c.takeScreenshot('records-browsing');
+}
+
+async function editorRecordRequest(c, label, request) {
+    const file = await c.record(label + '-request', request);
+    await c.request('recordInput', { file: path.basename(file) });
+    await Promise.all([
+        c.command('airk.workbench2.runRecordRequest'),
+        c.ui.confirm('Run request', ['Run the Workbench record request in the active editor']),
+    ]);
+    const reply = await c.request('recordReply');
+    await c.record(label + '-editor', reply);
+    return reply;
+}
+
 const cases = {
     async '12.1'(c) {
         const check = await c.process('python', ['-B', path.join(__dirname, 'extension-inventory.py'),
@@ -504,9 +577,9 @@ const cases = {
         await c.record('single-folder', await projectViews(c, [c.input.index.name]));
         await c.takeScreenshot('single-folder');
         await c.close();
-        const second = await selectSecondIndex(c);
-        const secondRoot = c.fixture?.source ?? second.backing.root.replace(/^\\\\\?\\/, '');
-        await c.record('second-index', { index: second, temporary: Boolean(c.fixture) });
+        const second = await createFixtureIndex(c);
+        const secondRoot = c.fixture.source;
+        await c.record('second-index', { index: second, temporary: true });
         const folders = [c.input.munarium, secondRoot];
         const file = path.join(c.directory, 'indexed.code-workspace');
         await fs.writeFile(file, JSON.stringify({ folders: folders.map(root => ({ path: root })) }), { flag: 'wx' });
@@ -709,6 +782,15 @@ const cases = {
             await c.takeScreenshot('recovered');
             expect(recovered.result?.query === next && !recovered.error && !recovered.failure && !recovered.nativeFailure,
                 'Fresh search after Start did not replace the retained result and clear the failure');
+        });
+    },
+    async '13.11'(c) {
+        await withEditorRecords(c, (fixture, notes) => browseEditorRecords(c, fixture, notes));
+    },
+    async '13.12'(c) {
+        await withEditorRecords(c, async (fixture, [note]) => {
+            await transferFromEditor(c, fixture, note, (label, request) => editorRecordRequest(c, label, request));
+            await c.takeScreenshot('records-transfer');
         });
     },
     async '13.10'(c) {

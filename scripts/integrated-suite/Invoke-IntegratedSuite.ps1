@@ -4,7 +4,7 @@
 param(
     [ValidateSet(1, 2, 3, 4, 8, 9, 10)][int[]]$Section = @(1, 2, 3, 4, 8),
     [ValidateSet('1','1.1','1.2','1.3','1.4','1.4-path','1.4-version-flag','1.4-version','1.5','1.6','1.7',
-        '2','2.1','2.2','2.3','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
+        '2','2.1','2.2','2.3','2.3-signed-in','2.4','3','3.4','3.5','4','4.1','4.2','4.3','4.4','4.5','4.6','4.7','4.8',
         '8','8.1','8.2','8.3','8.4','9','10')]
     [string[]]$Skip = @(),
     [string]$InstallerPath,
@@ -553,8 +553,10 @@ function No-Project {
     Air '2.3-url' @('admin','url','--page','overview') $empty {
         param($d) Require ($d.url -match '^http://127\.0\.0\.1:[1-9][0-9]*/admin/spaces/service/manage/overview$') 'Expected the service Admin bookmark.'
     } | Out-Null
-    Run-Native '2.3-open' $cli @('open','--page','overview') $empty | Out-Null
-    Operator '2.3-signed-in' 'Verify Overview opened in a signed-in Admin browser session.' | Out-Null
+    if (($Interactive -or $WhatIf) -and !(Test-OperatorSkip '2.3-signed-in')) {
+        Run-Native '2.3-open' $cli @('open','--page','overview') $empty | Out-Null
+    }
+    Operator '2.3-signed-in' 'Operator only. Verify Overview opened in a signed-in Admin browser session.' | Out-Null
     Run-Native '2.4' $cli @('find',$cases.symbols[1].name,'--output','json') $empty {
         param($s) Refusal $s '(scope|project|index).*(required|unavailable|not_found|unindexed)|catalog_scope|scoped_read_unavailable'
     } | Out-Null
@@ -907,6 +909,61 @@ function Search-Cases([string]$Id, [string]$Scoring = '') {
     }
 }
 
+function Assert-SmokeSetApply($Document, [string]$Name, [string[]]$Indexes) {
+    $steps = @($Document.steps)
+    Require ($Document.status -eq 'catalog_change' -and $steps.Count -eq 6) 'Expected three preview and Apply pairs.'
+    for ($i = 0; $i -lt $steps.Count; $i += 2) {
+        $review = $steps[$i]
+        $applied = $steps[$i + 1]
+        Require ($review.status -eq 'catalog_preview' -and $review.preview.request_digest -and
+            $applied.status -eq 'catalog_applied' -and $applied.receipt.request_digest -eq $review.preview.request_digest -and
+            $applied.receipt.catalog_revision -eq $review.preview.next_revision) 'An Apply receipt did not bind its preview.'
+    }
+    $created = $steps[0].preview.operation
+    $members = @($steps[2].preview.operation, $steps[4].preview.operation)
+    Require ($created.operation -eq 'create_project' -and $created.name -ceq $Name -and
+        $created.id -match '^prj_[a-f0-9]{32}$' -and
+        @($members | Where-Object { $_.operation -eq 'set_membership' -and $_.membership.project_id -eq $created.id }).Count -eq 2 -and
+        @($members | ForEach-Object { $_.membership.index_id } | Where-Object { $_ -in $Indexes } |
+            Sort-Object -Unique).Count -eq 2) 'Expected the named set and its two applied memberships.'
+}
+
+function Remove-SmokeSet([string]$Name, [string[]]$Indexes) {
+    $arguments = @('library','list','--kind','projects','--all','--output','json')
+    $found = Run-Native '4.7-set-cleanup-find' $cli $arguments $empty {
+        param($s)
+        $pages = @(Read-CatalogPages $s)
+        $matches = @($pages.page.items | Where-Object { $_.kind -eq 'project' -and $_.value.name -ceq $Name })
+        Require ($matches.Count -le 1) 'Fixture set identity is ambiguous.'
+        if ($matches.Count) { @{ project = $matches[0].value; revision = $pages[0].page.revision } }
+    }
+    Need-Pass $found
+    if (!$WhatIf -and !$found.data.project) {
+        Skip-Step '4.7-set-cleanup-delete' 'The run-owned set is absent.'
+        return
+    }
+    $project = $found.data.project
+    $id = if ($WhatIf) { '<run-owned set ID>' } else { $project.id }
+    $revision = if ($WhatIf) { '<catalog revision>' } else { [string]$found.data.revision }
+    Need-Pass (Run-Native '4.7-set-cleanup-members' $cli @('library','list','--kind','memberships',
+        '--set',$id,'--revision',$revision,'--all','--output','json') $empty {
+        param($s)
+        $pages = @(Read-CatalogPages $s)
+        Require (@($pages.page.items | Where-Object { $_.kind -ne 'membership' -or
+            $_.value.project_id -ne $id -or $_.value.index_id -notin $Indexes }).Count -eq 0) 'Fixture set has unexpected members.'
+    })
+    $operation = @{ operation = 'delete_project'; id = $id; expected_definition_revision = $project.definition_revision
+        expected_scope_revision = $project.scope_revision; expected_defaults_revision = $project.defaults_revision }
+    Run-Native '4.7-set-cleanup-delete' $cli @('library','change','--operation',
+        (ConvertTo-Json -InputObject $operation -Compress),'--yes','--confirm',$Name,'--output','json') $empty | Out-Null
+    Need-Pass (Run-Native '4.7-set-cleanup-verify' $cli $arguments $empty {
+        param($s)
+        $pages = @(Read-CatalogPages $s)
+        Require (@($pages.page.items | Where-Object { $_.kind -eq 'project' -and
+            ($_.value.id -eq $id -or $_.value.name -ceq $Name) }).Count -eq 0) 'The run-owned set still exists.'
+    })
+}
+
 function Review-IndexSet {
     $catalog = Run-Native '4.7-catalog' $cli @('library','list','--all','--output','json') $empty {
         param($s) Read-IndexCatalog $s
@@ -958,25 +1015,22 @@ function Review-IndexSet {
     Wait-Index '4.7-smoke' $smoke $clock $smokeId -Existing:([bool]$resumeRoot)
     $setArgs = @('library','set-create','--name',$smokeSetName,'--index',$ids[0],'--index',$ids[1])
     Need-Pass (Air '4.7-set-review' $setArgs)
-    Need-Pass (Run-Native '4.7-set-apply' $cli ($setArgs + @('--yes','--output','json')) $empty {
-        param($s)
-        Assert-Exit $s
-        $document = Read-Json $s.stdout
-        # Each operation reports its reviewed preview and then its applied receipt.
-        $operations = @($document.steps | Where-Object status -eq 'catalog_preview' | ForEach-Object { $_.preview.operation })
-        $members = @($operations | Where-Object operation -eq 'set_membership' | ForEach-Object { $_.membership.index_id })
-        Require ($document.status -eq 'catalog_change' -and $document.steps.Count -eq 6 -and
-            @($document.steps | Where-Object status -eq 'catalog_applied').Count -eq 3 -and
-            @($operations | Where-Object operation -eq 'create_project').Count -eq 1 -and
-            $members.Count -eq 2 -and $members -contains $ids[0] -and $members -contains $ids[1]) 'Expected a set and two applied memberships.'
-    })
-    Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set',$smokeSetName,'--mode','lexical') {
-        param($d)
-        Require ($d.schema -eq 'airk.combined-read/1' -and @($d.members).Count -eq 2 -and
-            @($d.members | Where-Object { $_.index_id -notin $ids -or $_.outcome -ne 'complete' }).Count -eq 0 -and
-            @($d.members.index_id | Sort-Object -Unique).Count -eq 2) 'Combined response lacks complete results for the selected indexes.'
-        Require-Search $d $false 'lexical' | Out-Null
-    } | Out-Null
+    try {
+        Need-Pass (Run-Native '4.7-set-apply' $cli ($setArgs + @('--yes','--output','json')) $empty {
+            param($s)
+            Assert-Exit $s
+            Assert-SmokeSetApply (Read-Json $s.stdout) $smokeSetName $ids
+        })
+        Comparable-Read '4.7-search' @('search',$cases.search[0].query,'--set',$smokeSetName,'--mode','lexical') {
+            param($d)
+            Require ($d.schema -eq 'airk.combined-read/1' -and @($d.members).Count -eq 2 -and
+                @($d.members | Where-Object { $_.index_id -notin $ids -or $_.outcome -ne 'complete' }).Count -eq 0 -and
+                @($d.members.index_id | Sort-Object -Unique).Count -eq 2) 'Combined response lacks complete results for the selected indexes.'
+            Require-Search $d $false 'lexical' | Out-Null
+        } | Out-Null
+    } finally {
+        Remove-SmokeSet $smokeSetName $ids
+    }
 }
 
 function Read-Parity {
@@ -1275,10 +1329,10 @@ function Check-LoginStartup {
     }
     Need-Pass $registration
     if (!$Interactive -and !$WhatIf) {
-        Skip-Step '8.3' 'The installed CLI saves an explicit Stop, so observe a real sign-out/sign-in with the operator runbook.'
+        Skip-Step '8.3' 'Operator only. Use the runbook to observe a real sign-in or a verified scheduled task start.'
     } else {
         $taskLabel = if ($WhatIf) { '<verified AIRK login task>' } else { $registration.data.path + $registration.data.name }
-        Operator '8.3' "Capture health and task details for $taskLabel. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.service.health.instance)." | Out-Null
+        Operator '8.3' "Operator only. Capture health and task details for $taskLabel. Sign out and in, or use Task Scheduler Run after separately confirming the service has exited without a saved Stop. Capture the new service identity and login task history. Prior instance: $($before.data.service.health.instance)." | Out-Null
     }
 }
 
@@ -1375,11 +1429,11 @@ function In-Place-Upgrade {
         Require ($d.files -eq $beforeIndex.data.files) 'Upgrade changed the published file count.'
     })
     Need-Pass (Air '10-after-search' $arguments $repo $searchCheck $SearchDeadlineSeconds)
-    foreach ($read in 'library','search') {
-        $suffix = if ($read -eq 'library') { '.pages.json' } else { '.stdout.txt' }
-        Need-Pass (Run-Native "10-same-$read" 'python' @('-B',(Join-Path $PSScriptRoot 'compare-reads.py'),
-            'same',(Join-Path $receipt "10-before-$read$suffix"),(Join-Path $receipt "10-after-$read$suffix")) $empty)
-    }
+    $compare = Join-Path $PSScriptRoot 'compare-reads.py'
+    Need-Pass (Run-Native '10-same-library' 'python' @('-B',$compare,'upgrade-library',
+        (Join-Path $receipt '10-before-library.pages.json'),(Join-Path $receipt '10-after-library.pages.json'),$UpgradeVersion) $empty)
+    Need-Pass (Run-Native '10-same-search' 'python' @('-B',$compare,'same',
+        (Join-Path $receipt '10-before-search.stdout.txt'),(Join-Path $receipt '10-after-search.stdout.txt')) $empty)
 }
 
 

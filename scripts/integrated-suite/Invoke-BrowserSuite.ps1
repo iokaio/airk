@@ -12,7 +12,7 @@ param(
     [string]$ExpectedSid = 'S-1-5-21-3678370870-3858642417-826968105-1002'
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..10 | ForEach-Object { "5.$_" }); (1..9 | ForEach-Object { "6.$_" }))
+$cases = @((1..10 | ForEach-Object { "5.$_" }); (1..11 | ForEach-Object { "6.$_" }))
 if ($Case) {
     foreach ($id in $Case) {
         if ($id -isnot [string]) { throw 'Quote each case ID, including 5.10, when calling from PowerShell.' }
@@ -80,6 +80,20 @@ $tmp = Join-Path $run 'tmp'
 $startFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($run)).AvailableFreeSpace
 foreach ($directory in @((Join-Path $root 'temp'), $base, $run, $profile, $tmp)) { Add-Directory $directory }
 foreach ($id in $cases) { Add-Directory (Join-Path $run $id) }
+$recordFixtures = @{}
+foreach ($id in $cases | Where-Object { $_ -in '6.10','6.11' }) {
+    $recordFixtures[$id] = @(foreach ($slot in 'records-a','records-b') {
+        @{ slot = $slot; fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N') }
+    })
+    $caseScratch = Join-Path $tmp $id
+    Add-Directory $caseScratch
+    foreach ($fixture in $recordFixtures[$id]) {
+        $parent = Join-Path $caseScratch $fixture.slot
+        foreach ($relative in '', 'fixture', 'fixture/data', ('fixture/' + $fixture.fixtureName)) {
+            Add-Directory (Join-Path $parent $relative)
+        }
+    }
+}
 if ('5.2' -in $cases) { Add-Directory (Join-Path $tmp 'cancel-root') }
 if ('5.3' -in $cases -or '6.4' -in $cases) {
     foreach ($name in @('fixture-root','fixture-data')) { Add-Directory (Join-Path $tmp $name) }
@@ -99,7 +113,7 @@ if ('6.1' -in $cases) {
 $config = Join-Path $run 'inputs.json'
 Assert-AirkOutputPathObservation $config $root $identity | Out-Null
 [IO.File]::WriteAllText($config, (ConvertTo-Json -Depth 5 -InputObject @{
-    root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases
+    root = $root; run = $run; profile = $profile; tmp = $tmp; cases = $cases; recordFixtures = $recordFixtures
     airk = $Airk; edge = $Edge; signInAirk = $SignInAirk; python = $Python; munarium = $Munarium
     pwsh = (Get-Process -Id $PID).Path; recoverFixtureRun = $RecoverFixtureRun; recoverFixtureCase = $recoverFixtureCase
     recoverFixtureData = $recoverFixtureData

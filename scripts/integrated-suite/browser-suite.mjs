@@ -5,12 +5,14 @@ import { join, win32 } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { adminCases, withOwnedFixture } from './browser-admin.mjs';
 import { workbenchCases } from './browser-workbench.mjs';
+import { browserRecordCases } from './browser-records.mjs';
+import records from './records-cases.cjs';
 import { command, caseIO, catalogRows, HarnessFailure, i3, MissingInput, visit } from './browser-common.mjs';
 import { evidence, watchPage } from './browser-evidence.mjs';
 import { openPrivateEdge, privateContext } from './browser-edge.mjs';
 import { mintBrowserEntry, navigateEntry, withoutEntry } from './browser-signin.mjs';
 
-const journeys = {...adminCases,...workbenchCases};
+const journeys = {...adminCases,...workbenchCases,...browserRecordCases};
 const input = JSON.parse(await readFile(process.argv[2], 'utf8'));
 const controls = JSON.parse(await readFile(new URL('./munarium-queries.json', import.meta.url),'utf8'));
 const queries = ['identifier','config','markdown'].map(id => controls.search.find(query => query.id === id));
@@ -55,7 +57,7 @@ const sharedNoteFixture = input.cases.includes('5.3') && input.cases.includes('6
 async function runCase(id, fixture) {
   const started = performance.now();
   const receipt = {id, verdict:'PASS', elapsed_ms:0, commands:[], evidence:[], problems:[]};
-  const c = {...caseIO(input,receipt), input, queries, fixtureName, fixture};
+  const c = {...caseIO(input,receipt), input: {...input, health: { observation: service }}, queries, fixtureName, fixture};
   if (id === '5.3' && sharedNoteFixture) {
     c.runFixtureNote = fixture => runCase('6.4',fixture);
   }
@@ -122,7 +124,7 @@ async function runCase(id, fixture) {
       c.page = await c.newPage();
       if (id !== '5.9') {
         if (!input.signInAirk) throw new MissingInput('Supply -SignInAirk for authenticated browser coverage');
-        const projectRead = id.startsWith('6.') && id !== '6.4';
+        const projectRead = id.startsWith('6.') && id !== '6.4' && !Object.hasOwn(browserRecordCases,id);
         const needsHelper = id === '6.5' || id === '6.8';
         let project;
         if (projectRead) {
@@ -149,7 +151,12 @@ async function runCase(id, fixture) {
         }
       }
     }
-    if (id === '6.4' && !fixture) {
+    if (Object.hasOwn(browserRecordCases,id)) {
+      const dirs = input.recordFixtures[id].map(({slot,fixtureName}) => ({
+        slot, fixtureName, directory: join(input.tmp,id,slot),
+      }));
+      await records.withRecordProject(c, dirs, owned => journeys[id](c,owned));
+    } else if (id === '6.4' && !fixture) {
       await withOwnedFixture(c, async owned => {
         const page = await c.newPage();
         const ticket = await c.mint('admin');
@@ -168,7 +175,10 @@ async function runCase(id, fixture) {
       await journeys[id](c);
     }
   } catch (cause) {
-    if (cause instanceof MissingInput) receipt.verdict = 'BLOCKED';
+    if (cause.recordsCleanup) {
+      unsafeCleanup = true;
+      receipt.verdict = 'HARNESS_FAIL';
+    } else if (cause instanceof MissingInput) receipt.verdict = 'BLOCKED';
     else if (cause instanceof HarnessFailure) receipt.verdict = 'HARNESS_FAIL';
     else if (cause.name === 'TimeoutError') receipt.verdict = 'UNRESOLVED';
     else receipt.verdict = 'FAIL';

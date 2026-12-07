@@ -34,12 +34,55 @@ def envelope(fingerprint, scope_digest, *, generation=54, revision=43, observed=
 
 
 class UpgradeComparisonTests(unittest.TestCase):
-    def run_same(self, before, after):
+    def run_comparison(self, comparator, before, after):
         with tempfile.TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ("before.json", "after.json")]
             for path, value in zip(paths, (before, after)):
                 path.write_text(json.dumps(value), encoding="utf-8")
-            COMPARE.check_same([str(path) for path in paths])
+            comparator([str(path) for path in paths])
+
+    def run_same(self, before, after):
+        self.run_comparison(COMPARE.check_same, before, after)
+
+    def test_upgrade_checks_the_target_version_policy_contract_on_every_page(self):
+        def catalog(contract, revision=3):
+            return {"pages": [{"capabilities": {"policy_contract": contract, "authority_contract": 1},
+                               "page": {"revision": revision}},
+                              {"capabilities": {"policy_contract": contract, "authority_contract": 1},
+                               "page": {"revision": revision}}]}
+
+        def run(before, after, version="1.8.221"):
+            self.run_comparison(lambda paths: COMPARE.check_upgrade_library(*paths, version), before, after)
+
+        run(catalog(4), catalog(1))
+        run(catalog(4), catalog(4), "1.8.220")
+        run(catalog(1), catalog(1), "1.9.0")
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
+            run(catalog(4), catalog(4))
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 4"):
+            run(catalog(4), catalog(1), "1.8.220")
+        inconsistent = catalog(1)
+        inconsistent["pages"][1]["capabilities"]["policy_contract"] = 4
+        with self.assertRaisesRegex(ValueError, "Target catalog policy contract expected 1"):
+            run(catalog(4), inconsistent)
+        with self.assertRaisesRegex(ValueError, "page/revision"):
+            run(catalog(4), catalog(1, 4))
+
+    def test_scored_upgrade_accepts_profile_and_numeric_changes_but_checks_order(self):
+        def scored(profile, scores):
+            value = envelope("a" * 64, "1" * 64)
+            value["_meta"] = {COMPARE.SCORING_META: {
+                "state": "scored", "ordinary_count": 3, "profile_sha256": profile,
+                "scored": [{"ordinary_rank": rank, "score": score} for rank, score in scores],
+            }}
+            return value
+
+        before = scored("e" * 64, [(1, 0.8), (3, 0.7)])
+        self.run_same(before, scored("f" * 64, [(1, 0.9), (3, 0.4)]))
+        with self.assertRaisesRegex(ValueError, "ordinary_rank"):
+            self.run_same(before, scored("f" * 64, [(3, 0.9), (1, 0.4)]))
+        with self.assertRaisesRegex(ValueError, "Invalid read-owner digest"):
+            self.run_same(before, scored("invalid", [(1, 0.9), (3, 0.4)]))
 
     def test_new_service_instance_grant_digests_match(self):
         self.run_same(envelope("a" * 64, "1" * 64, observed=1), envelope("b" * 64, "2" * 64, observed=2))

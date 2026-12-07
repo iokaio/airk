@@ -3,6 +3,7 @@
 
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -101,6 +102,28 @@ def cli_comparison_copy(raw):
     return parity_value(value)
 
 
+SCORING_META = "airk.workbench.search-scoring/1"
+
+
+def normalize_upgrade_scoring(envelope):
+    scoring = (envelope.get("_meta") or {}).get(SCORING_META)
+    if not isinstance(scoring, dict) or scoring.get("state") != "scored":
+        return
+    if not isinstance(scoring.get("profile_sha256"), str):
+        raise ValueError("Scored Search did not advertise a profile digest.")
+    owner_digest(scoring, "profile_sha256")
+    count = scoring["ordinary_count"]
+    ranks = [row["ordinary_rank"] for row in scoring["scored"]]
+    if (type(count) is not int or not all(type(rank) is int and 1 <= rank <= count for rank in ranks)
+            or len(set(ranks)) != len(ranks)):
+        raise ValueError("Search scoring does not refer to distinct retained ordinary ranks.")
+    for row in scoring["scored"]:
+        score = row.get("score")
+        if type(score) not in (int, float) or not math.isfinite(score):
+            raise ValueError("Search scoring omitted a finite score for a retained rank.")
+        row["score"] = "<score-for-profile>"
+
+
 def upgrade_comparison_copy(envelope):
     """Compare one read before and after an upgrade or service restart.
 
@@ -112,6 +135,8 @@ def upgrade_comparison_copy(envelope):
     members, publication and results stay exact.
     """
     value = parity_envelope(envelope)
+    if isinstance(value, dict):
+        normalize_upgrade_scoring(value)
     for block in value.get("content", []) if isinstance(value, dict) else []:
         if isinstance(block, dict) and isinstance(block.get("text"), dict):
             normalize_cli_member(block["text"])
@@ -126,6 +151,33 @@ def check_same(paths):
         differences = ", ".join(difference_paths(before, after))
         raise ValueError(f"Complete result changed across upgrade at: {differences}")
     print("Complete results match across upgrade after timing and read-owner normalization.")
+
+
+def check_upgrade_library(before_path, after_path, target_version):
+    """Validate the target's capabilities, then compare the complete catalog."""
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", target_version):
+        raise ValueError(f"Invalid target AIRK version: {target_version}")
+    before, after = (upgrade_comparison_copy(load(path)) for path in (before_path, after_path))
+    # The 1.8.220 gate advertised the split policy. Decision 85 removed it
+    # in 1.8.221. Keep strict capability equality for earlier targets.
+    version = tuple(map(int, target_version.split(".")))
+    if version >= (1, 8, 220):
+        target_contract = 1 if version >= (1, 8, 221) else 4
+        for label, catalog in (("Baseline", before), ("Target", after)):
+            if not catalog["pages"]:
+                raise ValueError(f"{label} catalog did not retain any pages.")
+            contracts = [page["capabilities"]["policy_contract"] for page in catalog["pages"]]
+            if any(type(contract) is not int or contract < 1 for contract in contracts):
+                raise ValueError(f"{label} catalog did not advertise a valid policy contract.")
+            expected = target_contract if label == "Target" else contracts[0]
+            if any(contract != expected for contract in contracts):
+                raise ValueError(f"{label} catalog policy contract expected {expected}, got {contracts}.")
+            for page in catalog["pages"]:
+                page["capabilities"]["policy_contract"] = "<validated-policy-contract>"
+    if before != after:
+        differences = ", ".join(difference_paths(before, after))
+        raise ValueError(f"Complete catalog changed across upgrade at: {differences}")
+    print(f"Complete catalog matches after checking the AIRK {target_version} policy contract.")
 
 
 def difference_paths(left, right, path=""):
@@ -150,9 +202,6 @@ def check_text(argv):
     if differences:
         raise ValueError("Native bodies differ at: " + ", ".join(differences))
     print("Complete native bodies match after read-owner and timing normalization.")
-
-
-SCORING_META = "airk.workbench.search-scoring/1"
 
 
 def search_citations(envelope):
@@ -384,6 +433,11 @@ if __name__ == "__main__":
             check_same(paths)
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
+    elif mode == "upgrade-library" and len(paths) == 3:
+        try:
+            check_upgrade_library(*paths)
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            raise SystemExit(str(error)) from None
     elif mode == "health" and len(paths) == 2:
         try:
             check_health(paths)
@@ -405,4 +459,4 @@ if __name__ == "__main__":
         except (KeyError, OSError, TypeError, ValueError) as error:
             raise SystemExit(str(error)) from None
     else:
-        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")
+        raise SystemExit("Expected text TEXT JSON, same BEFORE AFTER, upgrade-library BEFORE AFTER TARGET_VERSION, health CLI BROWSER, citations CLI BROWSER, workbench-search CLI BROWSER or parity CONTROL HEALTH CLI ADMIN.")

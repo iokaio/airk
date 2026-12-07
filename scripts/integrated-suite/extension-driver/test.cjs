@@ -8,6 +8,7 @@ const extensionId = 'iokaio.airk';
 const commands = new Set([
     'airk.checkAgain', 'airk.dashboard.focus', 'airk.explorer.open', 'airk.explorer.search',
     'airk.workbench2.open', 'airk.workbench2.searchSelection', 'airk.workbench.focus',
+    'airk.workbench2.exportRecords', 'airk.workbench2.runRecordRequest',
     'airk.management2.help', 'airk.management2.indexes', 'airk.management2.scoring',
     'airk.management2.service', 'airk.downloadService',
 ]);
@@ -69,6 +70,22 @@ async function execute(request, extension, api, bootstrap) {
                 path: extension.extensionPath, pid: process.pid, folders: vscode.workspace.workspaceFolders?.map(folder => folder.uri.fsPath) ?? [] };
         case 'editor':
             return editorLocation();
+        case 'recordInput': {
+            if (typeof request.file !== 'string' || !/^[a-z-]+-request\.json$/.test(request.file)) {
+                throw Error('Expected a named Records request in the private suite mailbox');
+            }
+            const file = path.join(process.env.AIRK_INTEGRATED_MAILBOX, request.file);
+            const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+            await vscode.window.showTextDocument(document);
+            return;
+        }
+        case 'recordReply': {
+            const document = vscode.window.activeTextEditor?.document;
+            if (!document?.isUntitled || document.languageId !== 'json') throw Error('Expected an untitled JSON Records reply');
+            const reply = JSON.parse(document.getText());
+            await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+            return reply;
+        }
         case 'bootstrap':
             if (!bootstrap) throw Error('Offline bootstrap trace is available only in the empty-release case');
             return bootstrap.trace;

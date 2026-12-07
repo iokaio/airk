@@ -7,7 +7,6 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PreviousVsixSha256,
     [string]$Editor = (Join-Path $env:LOCALAPPDATA 'Programs/Microsoft VS Code/Code.exe'),
     [string]$Munarium = 'D:/code/Github/munarium',
-    [string]$SecondIndexedFolder,
     [string]$Airk = (Join-Path $env:LOCALAPPDATA 'AIRK Service/program/bin/airk.exe'),
     [string]$ExpectedServiceVersion,
     [switch]$AllowVersionSkew,
@@ -16,7 +15,7 @@ param(
     [switch]$AllowServiceRemoval
 )
 $ErrorActionPreference = 'Stop'
-$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..10 | ForEach-Object {"13.$_"}))
+$cases = @((1..8 | ForEach-Object {"12.$_"}); (1..12 | ForEach-Object {"13.$_"}))
 if ($Case) {
     foreach ($id in $Case) {
         if ($id -notin $cases) { throw "Unknown case $id." }
@@ -62,10 +61,10 @@ if (!$AllowServiceRemoval) {
     $Airk = Resolve-Input $Airk
     $Munarium = Resolve-Input $Munarium
 }
-if ($SecondIndexedFolder) { $SecondIndexedFolder = Resolve-Input $SecondIndexedFolder }
 
 $run = Join-Path $root ('temp/integrated-suite/editor-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmss.fffffffZ'))
 $fixtureNames = @{}
+$recordFixtures = @{}
 Add-OwnedDirectory (Join-Path $root 'temp')
 Add-OwnedDirectory (Join-Path $root 'temp/integrated-suite')
 Add-OwnedDirectory $run
@@ -82,6 +81,17 @@ foreach ($id in $cases) {
         $fixtureNames[$id] = 'editor-fixture-' + [Guid]::NewGuid().ToString('N')
         foreach ($relative in @('fixture', "fixture/$($fixtureNames[$id])", 'fixture/data')) {
             Add-OwnedDirectory (Join-Path $folder $relative)
+        }
+    }
+    if ($id -in '13.11','13.12') {
+        $recordFixtures[$id] = @(foreach ($slot in 'records-a','records-b') {
+            @{ slot = $slot; fixtureName = 'editor-fixture-' + [Guid]::NewGuid().ToString('N') }
+        })
+        foreach ($fixture in $recordFixtures[$id]) {
+            $parent = Join-Path $folder $fixture.slot
+            foreach ($relative in '', 'fixture', 'fixture/data', ('fixture/' + $fixture.fixtureName)) {
+                Add-OwnedDirectory (Join-Path $parent $relative)
+            }
         }
     }
     if ($id -eq '12.5') {
@@ -103,7 +113,8 @@ $pointer = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'AppData/Loca
 Write-OwnedJson $config @{
     root = $root; run = $run; cases = $cases; vsix = $Vsix; vsixSha256 = $VsixSha256
     previousVsix = $PreviousVsix; previousVsixSha256 = $PreviousVsixSha256
-    editor = $Editor; airk = $Airk; munarium = $Munarium; second = $SecondIndexedFolder; fixtureNames = $fixtureNames
+    editor = $Editor; airk = $Airk; munarium = $Munarium
+    fixtureNames = $fixtureNames; recordFixtures = $recordFixtures
     expectedServiceVersion = $ExpectedServiceVersion; allowVersionSkew = [bool]$AllowVersionSkew
     allowServiceRemoval = [bool]$AllowServiceRemoval
     pointer = $pointer; identity = ($identity | Select-Object UserName, UserSid, OwnerSid, SessionId)
@@ -143,8 +154,28 @@ if ('13.1' -in $cases) {
         $result = 1
     }
 }
+$recordFixtureCleanup = @{}
+foreach ($id in $cases | Where-Object { $_ -in '13.11','13.12' }) {
+    $cleanupReceipt = Join-Path $run "$id/records-fixture-cleanup.json"
+    $paths = @($recordFixtures[$id] | ForEach-Object { Get-AirkCheckedPath (Join-Path $run "$id/$($_.slot)") $run })
+    $removable = if (Test-Path -LiteralPath $cleanupReceipt -PathType Leaf) {
+        (Get-Content -LiteralPath $cleanupReceipt -Raw | ConvertFrom-Json).removable -eq $true
+    } else {
+        @(Get-ChildItem -LiteralPath $paths -Recurse -Force -File).Count -eq 0
+    }
+    if ($removable) {
+        foreach ($path in $paths) {
+            Assert-AirkOutputPathObservation $path $root $identity | Out-Null
+            Remove-Item -LiteralPath $path -Recurse -Force
+        }
+    } else {
+        Write-Warning "Records fixtures retained under $run/$id. See the native cleanup receipts."
+        $result = 1
+    }
+    $recordFixtureCleanup[$id] = @($paths | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0
+}
 Write-OwnedJson (Join-Path $run 'output-audit.json') @{
-    owner = $ExpectedSid; entries = $entries.Count; fixtureRemoved = $fixtureRemoved
+    owner = $ExpectedSid; entries = $entries.Count; fixtureRemoved = $fixtureRemoved; recordFixturesRemoved = $recordFixtureCleanup
     endFreeBytes = [IO.DriveInfo]::new($volume).AvailableFreeSpace
 }
 Write-Host "Extension suite receipts: $run"

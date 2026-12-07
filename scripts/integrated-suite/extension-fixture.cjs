@@ -21,7 +21,7 @@ function catalogIndexes(document, namespace) {
 function body(envelope) {
     return envelope.structuredContent ?? envelope;
 }
-function readyStatus(envelope, id, fixture) {
+function readyStatus(envelope, id) {
     let status = body(envelope);
     if (status.schema === 'airk.combined-read/1') {
         const [member] = status.members;
@@ -30,8 +30,7 @@ function readyStatus(envelope, id, fixture) {
     }
     if (status.discovery_readiness?.failure || status.semantic_readiness?.failure ||
         ['failed', 'blocked'].includes(status.freshness?.state)) {
-        if (fixture) throw Error('Native index readiness failed for ' + id);
-        return false;
+        throw Error('Native index readiness failed for ' + id);
     }
     return !envelope.isError && status.index_state === 'available' && Boolean(status.publication) &&
         status.discovery_readiness?.state === 'ready' &&
@@ -39,9 +38,9 @@ function readyStatus(envelope, id, fixture) {
         !['pending', 'running'].includes(status.freshness?.state);
 }
 
-async function liveIndexes(c) {
+async function indexes(c) {
     const list = await c.cli(['library', 'list', '--all']);
-    return catalogIndexes(list, c.input.health.observation.catalog_clock.namespace).filter(row => row.tombstone === false);
+    return catalogIndexes(list, c.input.health.observation.catalog_clock.namespace);
 }
 function matchesFixture(index, fixture) {
     return index.name === fixture.name && index.backing?.collection === fixture.name &&
@@ -59,9 +58,9 @@ function requireFixtureReceipt(fixture, receipt) {
     fixture.index = receipt.index_id;
     fixture.sourceId = receipt.source_ids[0];
 }
-async function observeIndex(c, index, timeout, fixture = false) {
+async function observeIndex(c, index, timeout) {
     const response = await c.cli(['index', 'status', '--index', index], { timeout });
-    return readyStatus(response, index, fixture);
+    return readyStatus(response, index);
 }
 
 async function createFixtureIndex(c) {
@@ -76,7 +75,7 @@ async function createFixtureIndex(c) {
     };
     c.fixture = fixture;
     await fs.writeFile(path.join(fixture.source, 'observatory.md'),
-        '# Juniper Observatory\n\nThe fictional archive records a green lantern and a brass telescope.\n', { flag: 'wx' });
+        '# Juniper Observatory\n\nThe fictional archive records a green lantern and a brass telescope.\n' + name + '\n', { flag: 'wx' });
 
     const review = await c.cli(['library', 'setup', '--name', fixture.name, '--root', fixture.source,
         '--data-dir', fixture.data, '--index-collection', fixture.name]);
@@ -98,25 +97,14 @@ async function createFixtureIndex(c) {
     const deadline = performance.now() + readinessMs;
     while (performance.now() < deadline) {
         const timeout = Math.max(1, Math.min(45_000, Math.floor(deadline - performance.now())));
-        if (await observeIndex(c, fixture.index, timeout, true)) {
-            const live = (await liveIndexes(c)).find(index => index.id === fixture.index);
+        if (await observeIndex(c, fixture.index, timeout)) {
+            const live = (await indexes(c)).find(index => index.id === fixture.index && !index.tombstone);
             requireInput(live && matchesFixture(live, fixture), 'Ready fixture no longer matches its setup receipt');
             return live;
         }
         await delay(Math.max(0, Math.min(1000, deadline - performance.now())));
     }
     throw Error('The private index did not reach readiness before the deadline');
-}
-
-async function selectSecondIndex(c) {
-    const indexes = (await liveIndexes(c)).filter(row => row.id !== c.input.index.id &&
-        indexId.test(row.id) && row.source_import === 'complete' && row.backing?.root &&
-        !samePath(row.backing.root, c.input.munarium));
-    for (const index of indexes.filter(row => !c.input.second || samePath(row.backing.root, c.input.second))) {
-        if (await observeIndex(c, index.id, 45_000)) return index;
-    }
-    requireInput(!c.input.second, 'The requested second indexed folder has no ready index');
-    return createFixtureIndex(c);
 }
 
 async function removeFixtureSet(c, fixture) {
@@ -146,9 +134,16 @@ async function removeFixtureSet(c, fixture) {
         operation: 'delete_project', id: project.id, expected_definition_revision: project.definition_revision,
         expected_scope_revision: project.scope_revision, expected_defaults_revision: project.defaults_revision,
     };
-    const result = await c.cli(['library', 'change', '--operation', JSON.stringify(operation), '--yes', '--confirm', fixture.name]);
-    requireInput(result.status === 'catalog_change' && result.steps?.some(step => step.status === 'catalog_applied' && step.receipt),
-        'Native fixture index-set removal receipt is missing');
+    try {
+        const result = await c.cli(['library', 'change', '--operation', JSON.stringify(operation), '--yes', '--confirm', fixture.name]);
+        requireInput(result.status === 'catalog_change' && result.steps?.some(step => step.status === 'catalog_applied' && step.receipt),
+            'Native fixture index-set removal receipt is missing');
+    } catch (error) {
+        await c.record('fixture-set-delete-error', { set: project.id, error: error.message });
+    }
+    const settled = await c.cli(['library', 'show', '--set', project.id]);
+    requireInput(settled.status === 'catalog_detail' && settled.detail?.namespace === fixture.namespace &&
+        settled.detail.item === null, 'The private index set still has a live catalog entry');
     return project.id;
 }
 
@@ -169,17 +164,22 @@ async function retireFixtureIndex(c) {
         requireFixtureReceipt(fixture, lookup.receipt);
     }
 
-    const before = (await liveIndexes(c)).find(index => index.id === fixture.index);
-    requireInput(fixture.index !== c.input.index.id && before && matchesFixture(before, fixture),
+    const before = (await indexes(c)).find(index => index.id === fixture.index && !index.tombstone);
+    requireInput(fixture.index !== c.input.index?.id && before && matchesFixture(before, fixture),
         'The index to retire differs from the owned fixture');
     const set = await removeFixtureSet(c, fixture);
-    const outcome = await c.cli(['library', 'retire', '--index', fixture.index, '--yes', '--confirm', fixture.name]);
-    const receipt = outcome.steps?.find(step => step.status === 'catalog_applied')?.receipt;
-    requireInput(outcome.status === 'catalog_change' && receipt, 'Native retirement receipt is missing');
-    const after = await liveIndexes(c);
-    requireInput(!after.some(index => index.id === fixture.index || matchesFixture(index, fixture)),
-        'The private index still has a live catalog entry');
+    let receipt;
+    try {
+        const outcome = await c.cli(['library', 'retire', '--index', fixture.index, '--yes', '--confirm', fixture.name]);
+        receipt = outcome.steps?.find(step => step.status === 'catalog_applied')?.receipt;
+        requireInput(outcome.status === 'catalog_change' && receipt, 'Native retirement receipt is missing');
+    } catch (error) {
+        await c.record('fixture-index-retire-error', { index: fixture.index, error: error.message });
+    }
+    const matches = (await indexes(c)).filter(index => index.id === fixture.index || matchesFixture(index, fixture));
+    requireInput(matches.length === 1 && matches[0].id === fixture.index && matches[0].tombstone,
+        'Could not verify the private index tombstone');
     await c.record('fixture-cleanup', { removable: true, index: fixture.index, set, receipt });
 }
 
-module.exports = { catalogIndexes, createFixtureIndex, retireFixtureIndex, selectSecondIndex };
+module.exports = { catalogIndexes, catalogRows, retireFixtureIndex, createFixtureIndex };

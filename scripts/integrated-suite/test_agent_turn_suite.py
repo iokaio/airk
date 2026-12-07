@@ -8,10 +8,81 @@ import unittest
 from unittest.mock import patch
 
 from agent_turn_suite import (
-    EDIT_LINE, FIXTURE, Suite, auth_refusal, case_plan, check_live, check_trail_view, client_skip,
+    EDIT_LINE, FIXTURE, ProductFailure, Suite, auth_refusal, case_plan, check_live, check_trail_view, client_skip,
     cited_mcp_tools, connection_timing, file_tree, fixture_permission,
     project_acp_observations, turn_mode, usage_from,
 )
+
+
+class FixtureCleanupTests(unittest.TestCase):
+    def fixture(self, *, delete_commits, delete_fails):
+        suite = Suite(SimpleNamespace(directory=Path(".")))
+        index = "idx_" + "a" * 32
+        project = "prj_" + "b" * 32
+        source = "src_" + "c" * 32
+        namespace = "d" * 32
+        suite.fixture_project = project
+        suite.fixture_source = source
+        suite.fixture_namespace = namespace
+        suite.fixture_entry = {"id": index, "name": suite.fixture_name, "backing": {},
+                               "definition_revision": 1, "tombstone": False}
+        project_row = {"id": project, "name": suite.fixture_name,
+                       "definition_revision": 1, "scope_revision": 2, "defaults_revision": 1}
+        link = {"index_id": index, "project_id": project,
+                "scope": [{"source_root_id": source, "kind": "subtree", "path": ""}]}
+        history = []
+        deleted = retired = False
+
+        def page(kind, value):
+            return {"status": "catalog_list", "pages": [{"status": "catalog_page", "page": {
+                "namespace": namespace, "revision": 4, "continuation": None,
+                "items": [{"kind": kind, "value": value}] if value else [],
+            }}]}
+
+        def native(label, *args, **kwargs):
+            nonlocal deleted
+            history.append(label)
+            if label in ("fixture-index-before", "fixture-index-after"):
+                return page("index", {**suite.fixture_entry, "tombstone": retired})
+            if label in ("fixture-set-before", "fixture-set-after"):
+                return page("project", None if deleted else project_row)
+            if label in ("fixture-set-members", "fixture-members-after"):
+                return page("membership", None if deleted else link)
+            if label == "fixture-set-delete":
+                deleted = delete_commits
+                if delete_fails:
+                    raise ProductFailure("fixture-set-delete returned 1")
+                return {}
+            self.fail(f"Unexpected command {label}")
+
+        def retire(index_id, current):
+            nonlocal retired
+            self.assertTrue(deleted)
+            self.assertEqual(index_id, index)
+            self.assertEqual(current, suite.fixture_entry)
+            history.append("retire")
+            retired = True
+
+        suite.native = native
+        suite.retire_index = retire
+        return suite, history
+
+    def test_failed_delete_reply_reconciles_absence_before_retiring(self):
+        suite, history = self.fixture(delete_commits=True, delete_fails=True)
+        suite.retire_fixture()
+        self.assertLess(history.index("fixture-set-after"), history.index("retire"))
+        self.assertLess(history.index("retire"), history.index("fixture-index-after"))
+        cleanup = suite.state["fixture_cleanup"]
+        self.assertEqual((cleanup["set_state"], cleanup["index_state"]), ("absent", "retired"))
+        self.assertIn("returned 1", cleanup["set_delete_error"])
+
+    def test_successful_reply_with_live_set_leaves_the_index_and_reports_it(self):
+        suite, history = self.fixture(delete_commits=False, delete_fails=False)
+        with self.assertRaisesRegex(ProductFailure, "Fixture set is still listed"):
+            suite.retire_fixture()
+        self.assertNotIn("retire", history)
+        cleanup = suite.state["fixture_cleanup"]
+        self.assertEqual((cleanup["set_state"], cleanup["index_state"]), ("live", "live"))
 
 
 class AgentTurnSuiteTests(unittest.TestCase):
@@ -208,52 +279,6 @@ class AgentTurnSuiteTests(unittest.TestCase):
         self.assertEqual((status, launches), ("PRODUCT_FAIL", []))
         other_client = {"adapter_id": "codex", "children_available": False, "edit_modes": ["automatic"]}
         self.assertEqual(run(other_client, {})[0], "SKIPPED")
-
-    def test_fixture_set_delete_accepts_only_an_unknown_outcome_that_committed(self):
-        from agent_turn_suite import ProductFailure
-
-        def run(code, absent):
-            with tempfile.TemporaryDirectory() as path:
-                suite = Suite(SimpleNamespace(directory=Path(path)))
-                suite.fixture_entry = {"id": "idx_1", "backing": "b", "definition_revision": 1}
-                suite.fixture_name = "payout-agent-x"
-                current = {"id": "idx_1", "name": "payout-agent-x", "backing": "b", "definition_revision": 1}
-                link = {"kind": "membership", "value": {"project_id": "prj_1", "index_id": "idx_1"}}
-                calls = []
-
-                def native(label, *args, **_):
-                    calls.append(label)
-                    if label == "fixture-members" or label == "fixture-set-members":
-                        return {"pages": [{"page": {"items": [link]}}]}
-                    if label == "fixture-set":
-                        return {"detail": {"item": {"value": {"name": "payout-agent-x", "definition_revision": 1,
-                                                              "scope_revision": 2, "defaults_revision": 1}}}}
-                    if label == "fixture-set-delete":
-                        raise ProductFailure("fixture-set-delete returned 1", code)
-                    if label == "fixture-set-after":
-                        return {"detail": {"item": None if absent else {"kind": "project"}}}
-                    raise AssertionError(label)
-
-                retired = []
-                indexes = [[current], []]
-                with patch.object(suite, "native", side_effect=native),                         patch.object(suite, "indexes", side_effect=lambda: indexes.pop(0)),                         patch.object(suite, "retire_index", side_effect=lambda *a: retired.append(a)):
-                    try:
-                        suite.retire_fixture()
-                    except ProductFailure as error:
-                        return "raised", error.code, calls, retired
-                return "retired", None, calls, retired
-
-        outcome, _, calls, retired = run("registry_response_unknown_retry_with_key", True)
-        self.assertEqual(outcome, "retired")
-        self.assertEqual(calls[-1], "fixture-set-after")
-        self.assertEqual(len(retired), 1)
-        outcome, code, calls, retired = run("confirmation_mismatch", True)
-        self.assertEqual((outcome, code), ("raised", "confirmation_mismatch"))
-        self.assertNotIn("fixture-set-after", calls)
-        self.assertEqual(retired, [])
-        outcome, _, _, retired = run("registry_response_unknown_retry_with_key", False)
-        self.assertEqual(outcome, "raised")
-        self.assertEqual(retired, [])
 
     def test_empty_painted_trail_is_a_product_failure(self):
         result = {"trail_view": {"status": "no_session", "events": [], "session_id": None}}

@@ -7957,6 +7957,60 @@ or fixture process. It recorded the debug image hashes and retained the
 warm 14,077,279,848-byte logical target. Copilot review and a new installed
 gate run remain pending.
 
+### 7 December 2026 · Integrated gate harness corrections
+
+The dispatch used the fresh `wb-fix-harness` child checkout on
+`fix/gate-harness` from `88b73ac99`. The shell, Explorer and default owner
+matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+AIRK MCP tools were unavailable. Local source and retained gate receipts
+supplied the evidence. Copilot review follows this worker handoff.
+
+| Case | Receipt and correction |
+| --- | --- |
+| R1 / 10 | `wb-gate-1821/temp/integrated-suite/20261207T132718.3297453Z` failed library equality only at `policy_contract`. The comparator checks the target version's policy contract on each page and preserves comparison of the remaining fields. Search accepts the changed scoring profile and values while comparing the ranked sequence and the complete retained results. Both retained pairs now pass. |
+| 4.7 | `wb-gate-ready/temp/integrated-suite/20261206T235336.6821245Z/4.7-set-apply.stdout.txt` contains three reviewed operations and three matching Apply receipts. The corrected check accepts those bytes and rejects a mismatched receipt. Cleanup finds the run-owned set, verifies its members and deletes it even after Search fails. It verifies set absence and retains the smoke index for later cases. |
+| 5.3 | `browser-20261207T142002.3344611Z/5.3/receipt.json` shows two successful set deletions followed by a receipt-path collision. Cleanup binds the set to the fixture membership and names each receipt by the affected set or index. |
+| 6A | The 1.8.220 delete returned exit 1 after committing, leaving the payout index live without its set. Both 1.8.221 cleanup calls returned 0. The runner now verifies set absence before retirement and checks the index tombstone afterward. Its summary records set and index state, mutation errors, and whether the source and data directories remain. |
+| 13.1 | `editor-20261207T135708.5276907Z/13.1/second-index.json` selected the orphaned payout index `idx_8c60ff704f8b60a0aa88f6299b57c80a`. The rerun `editor-20261207T141833.1408977Z` selected `airk-smoke`. The case now creates its own index and verifies set deletion and index retirement before removing its files. |
+| 6.10, 6.11, 13.11, 13.12 | The browser and editor selectors now cover decision 82 with two disposable indexes per case. The browser verifies browsing, continuation, typed omissions and download bytes. The editor compares the retained Records page to the owner CLI and exercises v3 export, changed-scope refusal, partial import and retry. |
+| 2.3-signed-in and 8.3 | The previews and runbook identify these observations as operator-only. The unattended run still checks the Admin bookmark and login task registration. |
+
+The harness checks passed 21 Node tests, 11 Python comparator tests and 17
+Python section 6A tests. PowerShell parsed the five wrappers and previewed
+sections 2, 4, 8 and 10, browser cases 5.3, 6.10 and 6.11, editor cases 13.1,
+13.11 and 13.12, and all seven 6A IDs. The repository check and whitespace
+check passed. The installed gate, scoring assertions and H5 were untouched.
+The new browser and editor journeys still need installed runs on a candidate
+that contains the browsing implementation from `prep/record-browse`.
+
+The scoped Windows native check used Rust 1.100.1, the dedicated
+`temp/gate-harness-native` target, `CARGO_INCREMENTAL=1` and eight build
+jobs. C: had 690,130,788,352 free bytes before the native reservation of
+16 GiB. Floors were 150 GiB on C: and 200 GiB on D:. The companion build
+ran `cargo build -p airkctl --bin airk --no-default-features --features test-i4-fixture --locked --offline --timings --target-dir $target --jobs 8`
+in 123.334 s. The companion SHA-256 was
+`bfea0d450e2125657ddf741fa29129805978b7da9e816d57c79d8fef65edc841`.
+The service SHA-256 was
+`803df540ac8c0720af2ca7a3df748f609ad216309b00ec7fbb7778aaf87c89d3`.
+
+`cargo nextest run --profile ci -p airk-cli -p airk-core -p airk-store --no-default-features --features airk-cli/test-i4-fixture --lib --test combined_reads --test workbench_transfer_v3 --locked --offline --timings --target-dir $target --build-jobs 8 --test-threads 1 -E 'test(workbench_transfer_v3)'`
+selected seven tests with 1,361 filtered in 298.018 s including compilation.
+The six Core and Store cases passed. The I4 test refused scratch under the
+checkout, then refused the native Temp parent because foreign principals
+could write there. The same command filtered to
+`test(workbench_transfer_v3_on_project_admin_and_owner_routes)` passed the
+one I4 case with 1,367 filtered in 17.418 s under the new same-owner
+`wb-fix-harness-source-scratch` sibling. No permissions changed. The fixture
+directory was empty after teardown and was removed. Receipts are
+`temp/gate-harness-nextest.log`, `temp/gate-harness-i4.log` and
+`temp/gate-harness-i4-source-scratch.log`. Cargo timing reports remain in
+the dedicated target. The owner audit checked 13,876 target entries and
+10,580,381,687 logical file bytes. The two empty temporary directories
+were removed. The branch retains its warm Cargo target. At audit close,
+C: had 644,453,048,320 free bytes and D: had 1,952,443,731,968.
+The native tests covered isolated I4, Core and Store transfer. The installed
+AIRK instance did not participate.
+
 ## 7 December 2026 · Edge startup tab and profile teardown follow-up
 
 The landing batch at `c09da6b71` and the earlier worker batches all used Edge
