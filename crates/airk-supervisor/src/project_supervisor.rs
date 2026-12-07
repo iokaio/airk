@@ -65,7 +65,13 @@ pub type NativeCatalogCoordinator =
 pub enum ConnectionSetupPending {
     Queue,
     Draining,
+    /// Memory budget, pressure or policy refused another resident.
     ResidentCapacity,
+    /// The resident-project cap is reached; others are resident. Same code as
+    /// `ResidentCapacity`, plus the cap for the user-facing message.
+    ResidentCap {
+        resident_limit: usize,
+    },
     RestartBackoff,
 }
 impl ConnectionSetupPending {
@@ -73,8 +79,17 @@ impl ConnectionSetupPending {
         match self {
             Self::Queue => "catalog_connection_busy",
             Self::Draining => "previous_workers_draining",
-            Self::ResidentCapacity => "project_capacity_busy",
+            Self::ResidentCapacity | Self::ResidentCap { .. } => "project_capacity_busy",
             Self::RestartBackoff => "project_restart_backoff",
+        }
+    }
+    /// The Rust-owned user-facing text, only when the cap is the reason.
+    pub fn message(self) -> Option<String> {
+        match self {
+            Self::ResidentCap { resident_limit } => Some(
+                airk_core::service_resources::resident_capacity_message(resident_limit),
+            ),
+            _ => None,
         }
     }
 }
@@ -1657,10 +1672,19 @@ fn start_worker(
     {
         backoff.remove(&project);
     }
-    ensure!(
-        resources.may_start_resident(),
-        ConnectionSetupPending::ResidentCapacity
-    );
+    if !resources.may_start_resident() {
+        // Only a full cap names the cap; memory refusals stay the bare code.
+        return Err(if resources.resident_wait_reason()
+            == Some(airk_core::service_resources::WaitReason::ResidentCapacity)
+        {
+            ConnectionSetupPending::ResidentCap {
+                resident_limit: resources.snapshot().resident_limit,
+            }
+        } else {
+            ConnectionSetupPending::ResidentCapacity
+        }
+        .into());
+    }
     if backoff
         .get(&project)
         .is_some_and(|(_, attempts)| *attempts >= 3)

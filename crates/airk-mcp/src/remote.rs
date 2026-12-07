@@ -211,6 +211,24 @@ pub fn scoped_scope_setup_failure(
     }
     scoped_failure_envelope(body)
 }
+/// A retryable setup failure because the resident-project cap is reached. The
+/// advisory `message` (Core's `resident_capacity_message`) and
+/// `resident_limit` are for people; retry decisions read only the code and
+/// retry fields, which are unchanged.
+pub fn scoped_scope_resident_cap_failure(
+    scope: &ScopedScope,
+    code: &str,
+    resident_limit: usize,
+) -> serde_json::Value {
+    let mut envelope = scoped_scope_setup_failure(scope, code, true, None);
+    let body = &mut envelope["structuredContent"];
+    body["error"]["message"] =
+        airk_core::service_resources::resident_capacity_message(resident_limit).into();
+    body["error"]["resident_limit"] = resident_limit.into();
+    let text = body.to_string();
+    envelope["content"][0]["text"] = text.into();
+    envelope
+}
 /// Transport loss or a deadline after dispatch cannot prove whether a query
 /// was submitted. Preserve that uncertainty without replaying the read.
 pub fn scoped_scope_observation_failure(

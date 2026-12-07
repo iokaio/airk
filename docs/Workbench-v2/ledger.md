@@ -6468,3 +6468,29 @@ passed. `cargo nextest run --profile ci -p airk-kernel --no-default-features
 --locked --timings -E 'test(service_resources::)'`, run
 `ee5d0ab5-295b-44e1-8546-3d32b0a2c26e`, ran 18 tests, all passed, 572 skipped.
 The new expectations are worked by hand.
+## 6 December 2026 · Resident-cap refusal message (contract decision)
+
+User decision: carry the cap message only on the MCP agent path for this
+release, with Help. `airk_core::service_resources::resident_capacity_message`
+owns the text. The supervisor raises `ConnectionSetupPending::ResidentCap {
+resident_limit }` only when the admission wait reason is `resident_capacity`.
+Memory budget, pressure and policy refusals keep `ResidentCapacity`, and both
+keep the code `project_capacity_busy`. For a cap, the MCP scoped setup-failure
+envelope (`airk_mcp::remote::scoped_scope_resident_cap_failure`) adds the
+advisory `error.message` and `error.resident_limit`. Its retry fields are
+unchanged. The Help source `recovering-errors.md` gains a "Project capacity
+busy" case in the same words. VS Code, Admin and the CLI keep the bare code;
+a known issue defers them to 1.9.x. The generated Help manifest and Admin
+assets are not regenerated in this commit. The Help source change is handed to the coordinator for the macOS seat's
+shared Help regeneration.
+
+Validation on Windows (`TYAI\tdotn`): `python scripts/dev-check.py -p
+airk-core -p airk-mcp -p airk-supervisor -p airk-frontend` passed. Nextest run
+`2d31b714-4ec5-4faa-8a71-a53ee6ec7732` (`--no-default-features`, packages
+airk-core, airk-frontend and airk-kernel, filter: message tests, both setup
+rejection tests, setup log codes and `service_resources::`) ran 32 tests, all
+passed, 1,189 skipped. The message text for N=1 and N=2, the exact cap envelope
+in its structured and text views, and the bare memory refusal are checked
+against hand-written expectations. `airk-service` and `airkctl` were not
+compiled for this change. A grep found no exhaustive match on
+`ConnectionSetupPending` in them.

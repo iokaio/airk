@@ -3,7 +3,7 @@ id: recovering-errors
 title: Recover from an error
 route:
 area: guidance
-aliases: error, retry, disconnected, timeout, stale, failure, recover, invalid file, permission, lost acknowledgment
+aliases: error, retry, disconnected, timeout, stale, failure, recover, invalid file, permission, lost acknowledgment, project_capacity_busy, project capacity, projects in memory
 related_airk_help: ts-not-indexed, index-health, request-recovery, ts-stale, index-rebuild
 ---
 # Recover from an error
@@ -23,6 +23,7 @@ Errors keep their diagnostic code while the UI explains the next useful step. Qu
 - **Save refused**: choose a local workspace destination, resolve unsaved editor changes or review a changed/linked target. Remote folders use Open as draft and the editor's Save command. A refused save is not permission to bypass containment or overwrite another editor's work.
 - **Expired/conflicted suggestion or share token**: ask for a new proposal or explicitly share a fresh reviewed snapshot. Keep the current draft when its revision changed.
 - **Request queue full**: wait for pending work, narrow queries or review/discard unneeded Inbox proposals. Repeated clicks do not increase capacity.
+- **Project capacity busy** (`project_capacity_busy`): this machine keeps a limited number of projects in memory at a time, and another project is in use. With the Balanced or Responsive memory preset, AIRK keeps 1 project on machines with less than 16 GB of memory, 2 with 16 GB, 4 with 32 GB and 8 with 64 GB or more; Throughput keeps twice as many. Try again when the other project is idle, or choose a larger memory preset in AIRK's service resources. An explicit memory limit replaces these caps with what that budget allows. When memory is actually short, the same code appears without the cap; wait for running work to finish.
 - **Agent cannot connect after reinstalling AIRK**: inspect the native agent verification report, current discovered HTTP address (an `https://` entry from an older AIRK needs Reconnect). Use the reviewed native connect or repair flow for the original connection and configuration entry. Stdio entries and the old launcher are retired. Preserve unrelated entries and any displaced file recovery receipt. A refusal, unknown outcome or changed file requires inspection of its original identity; do not rewrite it blindly. Reconnect the external agent separately after a successful file update; AIRK never claims that a running agent loaded new configuration.
 
 ## A read timed out

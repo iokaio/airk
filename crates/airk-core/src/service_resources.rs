@@ -24,6 +24,21 @@ pub fn validate_query_concurrency(value: usize) -> Result<()> {
     Ok(())
 }
 
+/// The one user-facing text for a project refused because the resident-project
+/// cap is reached (user decision, 6 December 2026). Every surface shows this
+/// text; none composes its own.
+pub fn resident_capacity_message(resident_limit: usize) -> String {
+    let projects = if resident_limit == 1 {
+        "1 project".to_string()
+    } else {
+        format!("{resident_limit} projects")
+    };
+    format!(
+        "This machine keeps {projects} in memory at a time and another project is in use. \
+         Try again when it is idle, or choose a larger memory preset in AIRK's service resources."
+    )
+}
+
 /// Observed native scheduling/execution exclusion, never inferred work progress.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -256,6 +271,23 @@ impl ResourceSnapshot {
 
 #[cfg(test)]
 mod gpu_opt_in_tests;
+
+#[cfg(test)]
+mod resident_capacity_message_tests {
+    #[test]
+    fn names_the_cap_another_project_and_the_next_step() {
+        assert_eq!(
+            super::resident_capacity_message(1),
+            "This machine keeps 1 project in memory at a time and another project is in use. \
+             Try again when it is idle, or choose a larger memory preset in AIRK's service resources."
+        );
+        assert_eq!(
+            super::resident_capacity_message(2),
+            "This machine keeps 2 projects in memory at a time and another project is in use. \
+             Try again when it is idle, or choose a larger memory preset in AIRK's service resources."
+        );
+    }
+}
 
 #[cfg(test)]
 mod concurrency_tests {

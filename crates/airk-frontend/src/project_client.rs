@@ -62,11 +62,22 @@ fn selection_setup_rejection(
     error: &anyhow::Error,
 ) -> serde_json::Value {
     (session.log_setup_failure)(&setup_log_code(error));
+    let scope = airk_mcp::remote::ScopedScope::Selection {
+        window_scope_selection: session.window_selection.clone(),
+        scope_identity: session.scope_identity,
+    };
+    if let Some(airk_supervisor::project_supervisor::ConnectionSetupPending::ResidentCap {
+        resident_limit,
+    }) = error.downcast_ref().copied()
+    {
+        return airk_mcp::remote::scoped_scope_resident_cap_failure(
+            &scope,
+            "scoped_connection_unavailable",
+            resident_limit,
+        );
+    }
     airk_mcp::remote::scoped_scope_setup_failure(
-        &airk_mcp::remote::ScopedScope::Selection {
-            window_scope_selection: session.window_selection.clone(),
-            scope_identity: session.scope_identity,
-        },
+        &scope,
         "scoped_connection_unavailable",
         setup_retryable(error),
         None,
@@ -1855,6 +1866,66 @@ mod selection_session_tests {
         let echoed: serde_json::Value =
             serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(echoed, expected);
+    }
+
+    /// User decision (6 December 2026): a full resident cap tells the user
+    /// the cap and the next step. The structured and text views match, and
+    /// the retry fields are the ordinary retryable setup failure's. A memory
+    /// refusal keeps the bare code with no cap message.
+    #[test]
+    fn a_resident_cap_refusal_carries_the_cap_message_and_memory_refusals_do_not() {
+        use airk_supervisor::project_supervisor::ConnectionSetupPending;
+        let selection = json!({
+            "namespace": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+            "expected_catalog_revision": 12,
+            "index_ids": ["idx_01010101010101010101010101010101"],
+            "project_ids": ["prj_02020202020202020202020202020202"],
+        });
+        let codes = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured = Arc::clone(&codes);
+        let session = SelectionSession {
+            log_setup_failure: Arc::new(move |code| captured.lock().unwrap().push(code.to_owned())),
+            window_selection: serde_json::from_value(selection.clone()).unwrap(),
+            scope_identity: airk_core::identity::Sha256Digest::from_bytes([0x5c; 32]),
+            index_id: "idx_01010101010101010101010101010101".parse().unwrap(),
+            connect: Arc::new(|| -> SelectionGrantFuture {
+                Box::pin(async {
+                    Result::<airk_core::service::ConnectionGrant>::Err(anyhow::anyhow!("unused"))
+                })
+            }),
+        };
+        let capped = anyhow::Error::new(ConnectionSetupPending::ResidentCap { resident_limit: 2 })
+            .context("connection admission");
+        let body = selection_setup_rejection(&session, &capped);
+        let expected = json!({
+            "error": {"code": "scoped_connection_unavailable", "retryable": true,
+                "query_submitted": false, "retry_after_ms": 100,
+                "fresh_brokerage_required": true,
+                "message": "This machine keeps 2 projects in memory at a time and another project is in use. Try again when it is idle, or choose a larger memory preset in AIRK's service resources.",
+                "resident_limit": 2},
+            "requested_scope": {"confirmed": false, "selection": {
+                "window_scope_selection": selection, "scope_identity": "5c".repeat(32)}},
+        });
+        assert_eq!(body["structuredContent"], expected);
+        let echoed: serde_json::Value =
+            serde_json::from_str(body["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(echoed, expected);
+        let memory = anyhow::Error::new(ConnectionSetupPending::ResidentCapacity);
+        let body = selection_setup_rejection(&session, &memory);
+        assert_eq!(body["structuredContent"]["error"]["retryable"], true);
+        assert!(body["structuredContent"]["error"].get("message").is_none());
+        assert!(
+            body["structuredContent"]["error"]
+                .get("resident_limit")
+                .is_none()
+        );
+        assert_eq!(
+            &*codes.lock().unwrap(),
+            &[
+                "scoped_connect_project_capacity_busy_os_none",
+                "scoped_connect_project_capacity_busy_os_none"
+            ]
+        );
     }
 }
 
