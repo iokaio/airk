@@ -136,12 +136,12 @@ fn recommendations_narrow_disjoint_prefixes_and_cover_all_decision_rows() -> Res
         assert_eq!(result["cards"][0]["action"], action);
         let guidance = result["cards"][0]["tradeoff"].as_str().unwrap();
         assert!(!guidance.contains("until P10") && !guidance.contains("pending P10"));
-        if matches!(
-            situation,
-            Situation::DifferentLifecycles | Situation::NeverIndexPath
-        ) {
+        if situation == Situation::NeverIndexPath {
             assert!(guidance.contains("separate native review"));
             assert!(guidance.contains("Advice does not prepare or apply"));
+        }
+        if situation == Situation::DifferentLifecycles {
+            assert!(guidance.contains("advice does not set one up"));
         }
         assert_eq!(result["omitted_index_ids"], json!([index(2)]));
         assert_eq!(result["available"][0]["readiness"]["state"], "unknown");

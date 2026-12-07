@@ -60,7 +60,7 @@ pub(super) fn require_request_capacity(connection: &Connection) -> Result<()> {
 // Unregister changes registration metadata only. It must not require resuming
 // source work to remove a paused project. Reviewed retained-only source policy
 // removal also runs while paused; it never captures or indexes source bytes.
-const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy'))))";
+const RUN_WHILE_PAUSED: &str = "(j.kind IN('inspect','plan_inspect') OR (j.kind='configure' AND EXISTS(SELECT 1 FROM service_configuration c WHERE c.job=j.id AND (json_extract(CAST(c.payload AS TEXT),'$.request.configuration.operation') IN('unregister','prepare_derived_cleanup','delete_derived','apply_source_policy')))))";
 
 fn runs_while_paused(
     kind: JobKind,
