@@ -49,7 +49,7 @@ The folders under `campaigns/` and `history/campaigns/` use the names the work w
 
 | Name | What it was | Status |
 | --- | --- | --- |
-| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision | Active since 1 December 2026 |
+| [Workbench v2](campaigns/workbench-v2/implementation-plan.md) | One Workbench in the browser, the editor and the terminal, where a person gathers evidence, asks a chosen agent CLI for help and saves a decision. Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. [Workbench decisions](campaigns/workbench-v2/decisions.md) | Active since 1 December 2026 |
 | [Bearing](history/campaigns/bearing/FAILURE.md) | Putting one relevant repository fact into an agent's context through agent hooks | Closed as a failure, 1 December 2026 |
 | [Arbiter](history/campaigns/arbiter/README.md) | Optional local models that rerank and gather evidence, with the agent-cost studies that tested them | Closed 29 November 2026; the legacy model stack was removed on 4 December 2026 |
 | [Split](split/split-plan.md) | Separating the service, the command-line client and a UI-only extension | Closed, November 2026 |
@@ -80,4 +80,4 @@ Product terms such as index, index set, publication and grant are defined in the
 
 ## Rules for contributors and agents
 
-Contributor policy is in [AGENTS.md](../AGENTS.md), which is identical to `CLAUDE.md`, and in [CONTRIBUTING.md](../CONTRIBUTING.md). The index this page replaced is kept as a [dated record](history/superseded/documentation-index-2026-12-06.md).
+Contributor policy is in [AGENTS.md](../AGENTS.md), the standing rules for repository agents, and [CONTRIBUTING.md](../CONTRIBUTING.md). The index this page replaced is kept as a [dated record](history/superseded/documentation-index-2026-12-06.md).

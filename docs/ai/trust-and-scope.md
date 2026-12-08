@@ -25,7 +25,7 @@ The accepted consequence, in the owner's terms: **any local process running as t
 
 - **[current]** An *index* has an immutable identity and its own source roots. An *index set* is a named selection of indexes, not a merged store. Source: [architecture guide, principles](../architecture/airk-architecture.md#principles-and-vocabulary).
 - **[current]** Every read names its scope: `index_ids`, `index_set_ids`, or `workspace`, which resolves to the saved default for the most specific containing folder. A read with no resolvable scope is refused with `scope_required`. From the command line, a read with no scope may select the one index covering the current folder. Source: [MCP tools](../product/interfaces/mcp.md), [release 1.8.219](../releases/release-1.8.219.md).
-- **[current]** A combined read keeps each member's publication identity. Permission for one member does not extend to another. Source: [combined reads](../product/interfaces/combined-reads.md).
+- **[current]** A combined read keeps each member's publication identity and checks revocation, grant replacement, source policy and scope again before delivery. An admitted Window read pauses the idle timeout while it runs, up to its original deadline. The Window owner renews independently while calls are outstanding. Closing the Window or revoking its authority immediately blocks delivery. [Combined-read design (decision 89)](../campaigns/workbench-v2/combined-read-rework.md)
 - **[current]** Permanent source exclusions are enforced natively before capture. Source: [source policy](../product/indexing/source-policy.md).
 
 ## What leaves the machine

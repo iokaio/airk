@@ -22,6 +22,7 @@ Tool inputs and limits are in the [agent tool contract](../../crates/airk-core/s
 - **Use `airk_help` for questions about AIRK itself.** It answers from Help bundled with the installed build, so it matches that build. Source: [Help contract](../../crates/airk-mcp/src/help/CONTRACT.md).
 - **Keep the citation.** A locator and revision let a second reader check your claim. A saved record without them is an opinion.
 - **Expect snapshots.** Saved evidence may be out of date, and AIRK says so. Re-read the source before acting on an old record. Source: decision 69.
+- **Check trail coverage.** A file change row shows that a file changed during the turn. Read its coverage row before treating the list as complete. Per-agent attribution is future work. [Decision 88](../campaigns/workbench-v2/decisions.md)
 - **Do not expect pushed context.** AIRK adds nothing to your context through hooks. Source: decision 9.
 
 ## What to read to evaluate AIRK in each role

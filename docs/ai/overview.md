@@ -8,7 +8,7 @@ Part of the [agent entry set](README.md). Labels: **[current]**, **[plan]**, **[
 - **[current]** A command-line client (`airk`, shortcut `rk`) that carries the full command interface, including the interactive `airk workbench` console. Source: decisions 19, 31 and 32; [CLI reference](../cli-reference.md).
 - **[current]** Six MCP tools for coding agents: `find_code`, `related_code`, `airk_help`, `read_document`, `trail_query` and `read_work`. Source: [agent tool contract](../../crates/airk-core/src/agent_assist/CONTRACT.md), decisions 8 and 64.
 - **[current]** A browser Admin and Workbench served by the service on loopback, and a VS Code extension that ships as one universal VSIX with no native binaries. The service works without VS Code. Source: [installation](../product/setup/service-installation.md), [extension guide](../product/setup/vscode-extension.md).
-- **[current]** A bundled reranker (gte-reranker-modernbert-base) that reorders Search results and selects Screen context offline, on by default, and a bundled MiniLM encoder for indexed retrieval. Source: decision 74, [scoring contract](../campaigns/workbench-v2/scoring-contract.md).
+- **[current]** Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform. Scoring is on by default and runs offline to reorder Search results and select Screen context. Indexed retrieval uses a separate bundled MiniLM encoder, also on CPU. [Workbench decisions 74 and 86](../campaigns/workbench-v2/decisions.md)
 
 ## Why it was created
 

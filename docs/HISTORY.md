@@ -2,7 +2,7 @@
 
 This page is for a reviewer who needs to know what the repository holds today and how it came to be that way. The first part describes the current structure. The second part lists each significant effort in order, with its dates, the problem it addressed, what shipped or was decided, and where its records live. The last part lists every release record.
 
-Written 6 December 2026 from `docs/releases/`, the campaign plans and ledgers, [the current assignment](campaigns/agent-current-work.md) and `git log` on `feat/workbench2` at `e5291f222`. Each statement names its source. Where the records disagree or are silent, this page says so.
+Written 6 December 2026 from `docs/releases/`, the campaign plans and ledgers, [the current assignment](campaigns/agent-current-work.md) and `git log` on `feat/workbench2` at `e5291f222`. The Workbench section was updated against integration commit `d2f2e69b7`. Each statement names its source. Where the records disagree or are silent, this page says so.
 
 The repository's first commit is dated 13 October 2026, and it held 2,992 commits when this page was written: 200 in October, 1,994 in November and 798 in the first six days of December (`git log`).
 
@@ -170,7 +170,7 @@ The version numbers below are source versions. A version with a release record w
 ### Workbench v2 (1 December 2026 to the present)
 
 - **Problem.** Give a person one place to gather indexed evidence, ask a chosen agent CLI for help and leave a decision another person can verify, in the browser, the editor and the terminal.
-- **Outcome so far.** Decisions are numbered to 80. Among them: the service is renamed `airksvc` and the client becomes `airk` (19); browser pages use a per-user local token (20, 25); the MCP catalog has six tools (8, 64); a built-in gte reranker replaces the earlier scoring models and is on by default (74). Candidates 1.8.214 to 1.8.219 were built from 5 to 6 December. The work is on `feat/workbench2` and is not merged or published.
+- **Outcome so far.** The service becomes `airksvc` and the client becomes `airk` (19). Browser pages use a per-user local token (20, 25), and the MCP catalog has six tools (8, 64). Workbench scoring in 1.9 runs the built-in INT8 gte model on CPU on every platform (86). `AGENTS.md` becomes the sole standing agent rules file (87). The turn trail records observed changes in the write folder (88). Combined reads use one membership-aware request plan with per-member published readers and delivery checks (89). Candidates 1.8.214 to 1.8.219 were built from 5 to 6 December. Workbench v2 remains in development on `feat/workbench2`. [Workbench decisions](campaigns/workbench-v2/decisions.md)
 - **Records.** [Implementation plan](campaigns/workbench-v2/implementation-plan.md), [decisions](campaigns/workbench-v2/decisions.md), [ledger](campaigns/workbench-v2/ledger.md), [known issues](campaigns/workbench-v2/known-issues.md), [installer notes](releases/workbench-v2-installer.md).
 
 ## 3. Release records
