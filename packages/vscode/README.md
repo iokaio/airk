@@ -35,8 +35,8 @@ How an agent turn works:
 
 - Searching, indexing, editing evidence and reopening a record start no agent. An agent runs only when you click **Send**, under its own signed-in profile. Sub-agents start only while **Allow sub-agents** is on.
 - Before Send, Workbench shows the destination and the exact evidence that will leave, with secrets filtered out.
-- AIRK writes nothing to your workspace. The agent's permission level decides what it can change. **Full access** is the default after you acknowledge the risk, and you can lower an agent to **Auto** or **Ask before editing** and save that level per agent.
-- Each turn gets its own private AIRK tool connection, limited to the indexes approved for that turn and closed when the turn ends. The turn's trail records every AIRK tool call.
+- AIRK writes nothing to your workspace. The agent's permission level decides what it can change. **Full access** is the default after you acknowledge the risk, and you can save **Auto**, **Ask before editing** or **Read-only** where the client supports them.
+- Each turn gets its own private AIRK tool connection, limited to the indexes approved for that turn and closed when the turn ends. The turn's trail records every AIRK tool call and lists file changes observed in the turn's write folder. The trail says when that view is incomplete.
 - When an agent asks about folder trust, a permission or sign-in, or stops with a reason, Workbench shows the agent's own message and relays only the option you pick.
 - Saved evidence is a snapshot. A citation whose source has changed shows "may be out of date".
 
@@ -74,7 +74,7 @@ The **AIRK Management (v2)** view and its commands cover indexes and sources, jo
 
 AIRK Service bundles the gte reranker. Search reranking and Screen context selection work offline and are on by default. **AIRK: Local Scoring Status (v2)** shows the model and active route. You can turn off either scoring setting independently.
 
-Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be installed. Search scores up to eight leading results in rank order. A passage longer than the model's 512-token input is scored on its first tokens, and the result says so for that item. If the time limit ends scoring early, the result says how many results were scored and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
+Scoring runs the built-in INT8 model on the CPU. Nothing else needs to be installed. Search and Screen context offer up to eight leading candidates for scoring. If a query and passage exceed the model's 512-token input, AIRK scores the leading passage tokens that fit and reports the shortened span. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and keeps the rest in ordinary order. If scoring cannot run at all, AIRK gives the reason and keeps ordinary order.
 
 ## Code and documents in one index
 

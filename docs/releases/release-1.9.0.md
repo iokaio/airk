@@ -79,9 +79,9 @@ When an agent that Workbench started needs a decision, or stops with a reason, W
 
 ### Files changed during a turn
 
-The trail now lists the files that changed in the turn's write folder (decision 88). AIRK compares the folder just before the agent starts with the same folder after every agent process has exited, using the indexer's own rules. It never runs `git`. Each changed file gets a row labelled "Changed during this turn" with its path, whether it was added, modified or removed, its SHA-256 before and after, and lines added and removed for text files. A rename shows as a removal and an addition.
+The trail now lists the files that changed in the turn's write folder (decision 88). AIRK compares the folder just before the agent starts with the same folder after every agent process has exited, using the indexer's own rules. It never runs `git`. Each changed file gets a row labelled "Changed during this turn" with its path, whether it was added, modified or removed, and the available before and after SHA-256 values and text line counts. A rename shows as a removal and an addition.
 
-- The rows say what changed, not who changed it. An edit you make while the agent works appears the same way. Per-agent attribution comes in a later release.
+- The rows describe changes by any process or person during the turn. Per-agent attribution is future work.
 - Rows hold no file content. Secret files such as `.env` and keys keep only the path and change kind. Build and dependency folders such as `target` and `node_modules` produce no rows.
 - A coverage row says that only the write folder was observed. When a time, file or hashing limit is reached, or the agent's exit was not confirmed, it says the list is partial and why.
 - The rows appear in the CLI, the console, MCP `trail_query`, Admin, the browser Workbench and VS Code, and travel in record exports.
@@ -112,14 +112,14 @@ Model files are verified by exact length and SHA-256 against fingerprints compil
 
 Scoring runs the built-in INT8 model on the CPU. The user decided this on 7 December 2026 (decision 86). Nothing else needs to be installed, and the installers are smaller than the earlier candidates because they carry one model file.
 
-- **Up to eight results, in rank order.** Search scores up to eight leading results, and Screen context up to eight eligible items, one after another in their ordinary order.
+- **Up to eight candidates.** Search and Screen context offer their first eight eligible candidates in ordinary rank order.
 - **Long passages are scored on their first tokens.** The model reads 512 tokens for each pair of query and passage. A longer passage is scored on the leading tokens that fit, and a query on its first 256. The result names each item scored this way. Every result keeps its full text, location and ordinary position.
-- **The time limit keeps what was scored.** Scoring has 2 seconds once the model is loaded, and 10 seconds when it must load first. If the limit arrives part-way, AIRK keeps the results already scored, says how many that was, and leaves the rest in ordinary order.
-- **Threads follow the service preset.** Scoring uses at most half of the logical processors, or a quarter under the Responsive preset, and never more than eight threads. Indexing always keeps the rest.
+- **The time limit keeps the scored prefix.** Scoring has 2 seconds once the model is loaded, and 10 seconds when a request must load it. At the deadline, AIRK keeps the scores for the consecutive leading candidates that finished, reports how many scored, and leaves the rest in ordinary order.
+- **Threads follow the service preset.** Scoring uses up to half the logical processors under Balanced and Throughput, or a quarter under Responsive, with a minimum of one and a maximum of eight threads. Two sessions can score in parallel from four threads up when the memory budget permits.
 
 On the development workstation (Threadripper PRO 5975WX), a warm request of eight 512-token pairs took about 1.2 s with the shipped policy. Limited to 4 cores, it took about 1.9 s. A real service run over eight long munarium passages scored all eight on shortened spans in about 1.5 s. Slower machines will reach the 2 s limit sooner and report a shorter scored prefix. [Workbench ledger](../Workbench-v2/ledger.md) · [Scoring contract](../Workbench-v2/scoring-contract.md)
 
-If scoring cannot finish within its deadline, AIRK reports why and returns ordinary Search order or the unscored Screen context selection. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
+If scoring produces zero scores, AIRK gives the reason and returns ordinary Search order or unscored Screen context. Relevance can vary with the query and the indexed content (decision 52). MiniLM still builds the semantic index. [Scoring contract](../Workbench-v2/scoring-contract.md)
 
 The licence and attribution to Alibaba-NLP (gte), Answer.AI and LightOn (ModernBERT) ship with the model. The old Arbiter and Focus models, `airk arbiter` commands, Answer and Gather Context are removed (decision 72).
 
@@ -133,9 +133,7 @@ Copy-only setup runs AIRK from an extracted archive with no installer. The archi
 
 ### Record browsing and multi-index transfer (portable v3)
 
-Multi-index transfer is on the integration branch. **TBD: confirm that record browsing (`prep/record-browse`) has landed before publishing the Browsing item.**
-
-- **Browsing.** The browser Records page, the console and `airk records` list a project's saved records across its indexes. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each row is rechecked against the live scope. A record outside your scope shows a typed reason and is never silently dropped (decision 82).
+- **Browsing.** The browser Records page, the console and `airk records` list a project's saved records across its indexes. You no longer need recent local history or a record ID. The list is filtered, paged and bounded. Each continuation and detail read rechecks the live scope. The browse result reports any covered index it could not read and presents scoped record details when you open a row (decision 82).
 - **Transfer.** A record that cites several indexes can be exported and imported on its own or in bulk. Each cited index's identity and snapshot are kept. Bundles that need this use the new portable v3 schema, `airk.workbench.transfer/3`. A citation to an index outside the exporting scope is disclosed only as a typed omission. Local case witnesses and MCP read witnesses stay on the machine. [Recorded transfer contract](../Workbench-v2/record-transfer-v3-proposal.md) · [Decision 82](../Workbench-v2/decisions.md)
 - **Import.** Import previews against the destination project and your live scope. It resolves each citation separately, as an exact revision, matching bytes or a typed unresolved reason. It creates no index, grant or source root.
 - **Compatibility.** Existing bundles (schema `airk.workbench.transfer/1`, called portable v2 in the Workbench documents) still import. A bundle with no multi-index content can still be written in the old schema.
@@ -148,6 +146,12 @@ The private archive of imported records moves to `airk.workbench.import-store/3`
 
 Version 1.9 removes the operation that moved part of an index into a new destination index (decision 85). The Admin and VS Code controls, native operations, split jobs and recovery, and Help are removed with it. To work with groups that have different lifecycles, use query filters or set up a separate index. [Decision 85](../Workbench-v2/decisions.md)
 
+### Reads across indexes
+
+Each read across indexes resolves its approved selection once, including source restrictions when an index belongs to more than one selected set. Eligible indexes read from their pinned published views. An index with work to do starts its share of execution time when it is ready, within the overall request deadline. A read in progress keeps its Window alive until it finishes or reaches that deadline. Closing the Window or changing its grant prevents delivery under the old grant. Status and job queries can use committed data during storage maintenance. CLI, MCP, Admin and both Workbench hosts preserve native ranks, qualified locations and per-index coverage, including why an index could not contribute. [Decision 89](../Workbench-v2/combined-read-rework.md)
+
+The three full-workspace Windows load proofs are complete. Three runs on unchanged inputs each passed 6,083 of 6,083 active tests with zero retries, including all 106 combined-read cases in each run. The installed 1.8.222 gate is **TBD**. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
+
 ### Startup status and resident-project caps
 
 When a scoped index status read reaches its deadline during the service startup window, AIRK reports **Service starting** (decision 84). Index readiness and counts are unknown until the service supplies an observation. After the startup window, a read that reaches its deadline reports the timeout.
@@ -156,11 +160,16 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 ### Contributor guidance
 
-`AGENTS.md` is the repository’s standing agent rules file. Claude Code 2.1.277 and later can read it directly. [Workbench decision 87](../Workbench-v2/decisions.md)
+`AGENTS.md` is the repository’s sole agent rules file. The root `CLAUDE.md` was removed. Claude Code 2.1.277 and later can read `AGENTS.md` directly. [Workbench decision 87](../Workbench-v2/decisions.md)
 
 ## Fixes
 
-- A read across several indexes resolves its selection once. Selecting an index set keeps the selected projects’ source scope, even when an index belongs to several sets. An index with work to do starts its execution allowance when it is ready. The overall request deadline still applies. A read in progress keeps its Window alive until it completes or reaches that deadline. Closing the Window or changing its grant still prevents delivery under the old grant. [Combined-read decision](../Workbench-v2/combined-read-rework.md)
+- **Index sets.** Reads respect the selected memberships, including when a direct index and an index set overlap. A failed set creation clears the incomplete registration.
+- **VS Code.** Search can recover after a saved selection becomes unavailable. The installed test now exercises current-folder covering-index selection and checks the resulting scope.
+- **Agent turns and Trail.** Claude Stop can interrupt a turn while its prompt awaits acknowledgment and preserves the first terminal outcome in a race. The gate observes the selected process and its descendants, recognizes Copilot's streamed read-only refusal, and checks browser and Trail behavior against the installed service.
+- **Registry requests.** CLI and session clients report when a mutation's result is unknown and recover with the original request key where supported. Registry fixtures now settle every request against its original service instance and report the exact outcome.
+- **Scoring readiness.** A resource or settings change during warm-up queues a replacement load after the previous session releases its reservation. Native fixtures wait for warm-up to settle before comparing scoring results.
+- **Help and qualification.** Records Help explains browsing and opening saved records. The Admin Edge test harness fixes the bookmark and Evidence watch deadlines. The hook evidence recheck now uses a controlled clock in its regression test.
 - AIRK publishes quota reservations atomically so readers see only complete
   records. Reinstall can retire an owned index root after a stopped writer
   leaves an unfinished quota reservation or an empty lease. It reports torn
@@ -171,7 +180,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 - **From 1.8.213 or earlier.** Uninstall the old version through Windows Settings or its own uninstaller first. If Setup finds verified leftovers, it describes the reset and asks for consent in the wizard, or `/ACKNOWLEDGE-RESET=1` for silent setup. The new installation starts with an empty catalog. Index your source folders again. [1.8.218 notes](release-1.8.218.md)
 - **From a current-format installation.** Windows Setup upgrades an `airk-install-record/2` installation in place. It keeps the install ID and the indexes, and refuses a downgrade. [In-place upgrade](../testing/integrated-suite.md#10-in-place-upgrade)
 - **Executable names.** The service is `airksvc` and the CLI is `airk` (decision 19). `airkctl` is no longer installed, and there are no compatibility aliases. Setup offers `rk` as a shortcut for `airk`. Update scripts that call `airkctl`.
-- **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Project-wide index pause and resume and cross-index record listing need `--index` in this release (decisions 32 and 34).
+- **CLI tree.** General commands are top-level `airk` commands, and `--index` narrows the scope. `--output json` replaces `--json`. Index pause and resume still require `--index` (decisions 32 and 34). `airk records` can now browse the selected project across its indexes (decision 82).
 - **Index split state.** Setup refuses a catalog with source-policy contract 2 or higher or with retired split tables. It reports `index_catalog_split_retired` and leaves the catalog unchanged. Current-format catalogs without these markers remain eligible for an in-place upgrade.
 - **Index store.** The plain index store is format 2. An index built before it reports that it needs a rebuild and is not migrated. AIRK keeps no change history, so use Git to see what changed.
 - **Workbench records.** Workbench records use their own versioned formats, separate from `airk-state/1`. A store of an unknown version is refused, not converted. Records from the old Explorer store are not migrated (decisions 11 and 37). An older v1 `imports.sqlite3` archive is refused for writing and recreated empty; import again from the original bundle (decision 43).
@@ -182,7 +191,7 @@ AIRK applies the resident-project cap when admitting a new project. The availabl
 
 ## Platforms and packages
 
-**TBD.** List each published installer, portable archive and the VSIX with its SHA-256, signature and provenance status.
+**TBD.** List each published installer, portable archive and the VSIX with its size, SHA-256, signature and provenance status.
 
 The downloads page at https://airk.ioka.io/ lists every installer, portable archive and native payload with the size and SHA-256 from the release record, so this table only needs the final values for the release notes.
 

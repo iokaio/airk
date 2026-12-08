@@ -2,7 +2,7 @@
 
 Merge `feat/workbench2` into `main` for the AIRK 1.9.0 release.
 
-> **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on an installed 1.8.220 candidate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.
+> **Not ready to open.** This PR is opened only after the [1.9.0 release gate](../testing/integrated-suite.md#11-release-gate-for-190) passes on the installed 1.8.x candidate specified by the release gate, and the user authorizes the PR. Items marked `TBD` are filled in at that point.
 
 ## Summary
 
@@ -13,11 +13,22 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 - **Agent CLIs and permission levels.** Full access, Auto and Ask before editing, mapped to Claude Code, Codex, GitHub Copilot, Grok and Antigravity. Grok and Antigravity are offered in Full access only.
 - **Agent prompts and feedback.** Folder trust, permission, sign-in, usage and configuration prompts reach the user. AIRK relays only the user's choice and never answers for them.
 - **Six-tool MCP catalog.** `find_code`, `related_code`, `read_document`, `airk_help`, `trail_query` and `read_work`, over plain HTTP on loopback with no token.
-- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, verified by build-pinned fingerprints. Scoring runs the built-in INT8 model on the CPU. Up to eight results are scored in rank order; a long passage is scored on its first tokens and says so; at the time limit the scored results are kept (decision 86).
+- **Bundled gte scorer.** Offline Search reranking and Screen context selection, on by default, verified by build-pinned fingerprints. The built-in CPU INT8 model scores up to eight leading candidates and discloses shortened passages. At the deadline it keeps the scores for the consecutive leading candidates that finished. The preset and logical processor count determine the thread budget, capped at eight (decision 86).
 - **Installation.** `airk` and `airksvc` replace `airkctl` with a clean break. Windows upgrades current-format installations in place. Uninstall can keep data, and installer or copy-only setup adopts it.
-- **Records.** Saved dispositions, case acceptance, saved queries and read plans. Portable v3 multi-index transfer with a one-way import-archive upgrade, and record browsing across indexes (TBD: landing of `prep/record-browse`).
+- **Records.** Saved dispositions, case acceptance, saved queries and read plans. Browse project records across indexes in the browser, console or CLI. Portable v3 transfers multi-index records and triggers a one-way import-archive upgrade on the first such import (decision 82).
+- **File changes in Trail.** AIRK compares the turn's write folder before and after the process tree runs. The trail shows changes by any person or process in that folder and discloses incomplete coverage (decision 88).
+- **Combined reads.** Phases 1–7 resolve membership once, read pinned publications, let status reads proceed during maintenance and allocate execution time to runnable indexes. The CLI, MCP, Admin and both Workbench hosts preserve native results and coverage. Phase 8 separated frozen parity comparisons from live fixture timing, and phase 9 completed the full-workspace Windows load proof (decision 89).
 - **Release media.** The downloads page lists only 1.9.0 files, with sizes and SHA-256 values from the release record, and four product screenshots. The release bundle carries the same four PNGs beside `release.json`; the Marketplace README links them.
-- **Removals.** The legacy Arbiter and Focus stack, Answer, Gather Context, change history, hook-added context and the Qwen scorer.
+- **Removals.** Index split and its recovery paths (decision 85), the legacy Arbiter and Focus stack, Answer, Gather Context, change history, hook-added context and the Qwen scorer. The repository now has one agent rules file, `AGENTS.md`, which Claude Code reads directly (decision 87).
+
+## Fixes and build inputs
+
+- Index-set reads enforce the selected memberships. Failed set creation clears the incomplete registration. VS Code Search recovers stale selections, and the gate verifies covering-index selection.
+- Claude Stop interrupts the pending acknowledgment and preserves the first terminal outcome. The process observer checks the selected adapter tree. The turn harness recognizes Copilot's read-only refusal, and the browser and Trail harnesses check settled records and native receipts.
+- Admin Edge bookmark and Evidence watch deadline fixes preserve the original assertions. The hook evidence recheck uses a controlled clock in its regression.
+- Registry clients surface unknown outcomes and check recovery with the original key where supported. Fixtures settle every registry request. The service publishes quota reservations atomically and can retire owned roots after a writer leaves a partial reservation.
+- The background scorer reloads when settings or resources change during warm-up. Native fixture reads wait for readiness. Records Help explains cross-index browsing and opening record details.
+- Hosted workflows acquire authenticated model build inputs using `AIRK_MODEL_BUILD_INPUT_ASSET_ID`. [Build-input asset receipt](../Workbench-v2/ledger.md#8-december-2026--hosted-model-build-input-asset)
 
 ## Version and build identities
 
@@ -25,8 +36,8 @@ This branch delivers AIRK Workbench v2 and the release work around it. [Release 
 | --- | --- |
 | Version | TBD (1.9.0) |
 | Head commit | TBD |
-| Gate candidate | TBD (installed 1.8.220) |
-| Installer, portable archive and VSIX SHA-256 values | TBD |
+| Gate candidate | TBD (decision 89 calls for installed 1.8.222) |
+| Installer, portable archive and VSIX sizes and SHA-256 values | TBD |
 | Product screenshots in `site/screenshots/` (captured with `scripts/release-screenshots`) | TBD |
 
 ## Decisions included
@@ -52,9 +63,12 @@ All decisions are in [Workbench decisions](../Workbench-v2/decisions.md). Rows t
 | Grok and Antigravity | 79, 80 |
 | Agent prompts and feedback | 81 |
 | Record browsing and multi-index transfer | 82 |
+| Index split removal | 85 |
+| CPU-only INT8 scoring | 86 |
+| Sole repository agent rules file | 87 |
+| Turn file-change witness | 88 |
+| Combined reads | 89 |
 | Process | 14, 15, 39, 50 |
-
-Decision 86 (user, 7 December 2026) made 1.9 scoring CPU-only with the INT8 model. It supersedes the earlier scoring decisions 74, 76, 83 and 84 where they differ, which the [decisions record](../Workbench-v2/decisions.md) keeps as history.
 
 ## Validation performed
 
@@ -83,7 +97,8 @@ These receipts are scoped evidence. None of them is a gate pass.
 - **Decision 81** ([validation](../Workbench-v2/ledger.md#decision-81-validation), [rebase](../Workbench-v2/ledger.md#decision-81-rebase-and-validation), [landing regressions](../Workbench-v2/ledger.md#decision-81-landing-regressions), [permission decoding](../Workbench-v2/ledger.md#decision-81-permission-resolution-decoding), [Copilot trust steps](../Workbench-v2/ledger.md#copilot-folder-trust-steps)). Clippy, adapter, console, contract, service, Help and Edge batches passed. The rebase Nextest selected 115 and passed 114. The remaining case expected the old sign-in refusal and passed after correction.
 - **Decision 77** ([keep-data adoption](../Workbench-v2/ledger.md#6-december-2026--decision-77-keep-data-uninstall-and-adoption), [suite tooling](../Workbench-v2/ledger.md#6-december-2026--decision-77-installed-suite-tooling)). Clippy and 118 Nextest cases passed, including native setup-role journeys on disposable I4 roots. Installed section 15 is part of the gate.
 - **Installer and upgrade** ([schema-1 predecessor reset](../Workbench-v2/ledger.md#5-december-2026--windows-schema-1-predecessor-reset), [current-format upgrade](../Workbench-v2/ledger.md#5-december-2026--current-format-windows-upgrade)). The native fixture advanced 1.8.217 to 1.8.218 with the same catalog namespace, revision, index bytes and lexical results.
-- **Scorer packaging** ([GTE-S2 packaging and portable phase 1](../Workbench-v2/ledger.md#5-december-2026--gte-s2-packaging-and-portable-phase-1), [macOS CPU decision](../Workbench-v2/ledger.md#5-december-2026--core-ml-diagnostic-and-macos-cpu-decision)).
+- **Decision 89, phases 6–7.** The Windows gate on `40af85ba3` passed all 5,664 selected native cases, including all 104 combined-read cases, in one batch with three test threads and zero retries. [Windows batch receipt](../Workbench-v2/ledger.md#8-december-2026--decision-89--combined-gate-for-phases-6-and-7)
+- **Decision 89, phases 8–9.** Three full-workspace Windows runs on unchanged inputs each passed 6,083 of 6,083 active tests, including 106 of 106 combined-read cases, with zero retries. The installed 1.8.222 gate remains TBD. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
 - **Native suites** ([CLEAN-TESTS Windows validation](../Workbench-v2/ledger.md#5-december-2026--clean-tests-windows-validation), [1.8.215 native failure triage](../Workbench-v2/ledger.md#5-december-2026--18215-native-failure-triage), [four native scope-landing failures](../Workbench-v2/ledger.md#6-december-2026--four-native-scope-landing-failures)). The remaining failures have owners and are listed in the known issues.
 
 Not performed yet: macOS and Linux installed journeys, Intel Mac qualification and macOS signing and notarization.
@@ -95,7 +110,7 @@ The release notes summarize them. The full lists with owners and receipts are:
 - [Workbench known issues](../Workbench-v2/known-issues.md), covering product limits and accepted Windows native test exceptions.
 - [Candidate known issues](../arbiter/knownissues.md), covering the 1.9 agent CLI limits, the two deferred trail redaction items and the native scope-landing failures.
 
-The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, unsigned macOS packages, the deferred trail redaction and URL-guidance items, and intermittent combined-read failures under load.
+The most significant are MCP `scope_required` without a saved default, Grok and Antigravity in Full access only, unsigned macOS packages, the deferred trail redaction and URL-guidance items, and the remaining timing and installed-gate evidence for combined reads.
 
 ## Reviewer guide
 

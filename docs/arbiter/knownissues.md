@@ -2,9 +2,9 @@
 
 ## Workbench does not record agent file edits (fixed in 1.9, decision 88)
 
-Recorded on 6 December 2026. Fixed for 1.9 by the user's decision on
-7 December 2026 ([decision 88](../Workbench-v2/decisions.md)). Before the
-fix, a Workbench agent could edit files and the turn's trail had no row for
+Recorded on 6 December 2026. The decision 88 fix landed in `c00cdce93`,
+with review fixes in `dacd41957` and regenerated surfaces in `6a3082fd4`.
+Before the fix, a Workbench agent could edit files and the turn's trail had no row for
 the change. Now the service compares the turn's write folder before the
 agent receives input with the same folder after its whole process tree has
 exited, and writes one `airk.workbench.trail-event/6` row per added,
@@ -86,13 +86,15 @@ The inferred `index status` call exhausted its deadline during observation
 and returned `combined_status_timeout`. The same assertion failed with
 the same code at `b6f6e9178`. The filtered run passed.
 
-**Next action** Record the observation phase, remaining budget and selected
-member readiness at refusal to find what consumed the deadline.
+**Status** Decision 89 resolves membership once (`d1f3deced`) and applies
+member execution limits after readiness (`39216404b`, `b968418c1`).
+The case passed in the phases 6–7 Windows batch and all three full-workspace
+Windows runs. The installed 1.8.222 gate remains pending. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
 
 **Receipts** Landing line 109, filtered line 88 and
 `UI-gte-final-combined-check/full-native.log:1716`.
 
-### Semantic split destination — pre-existing
+### Semantic split destination — retired by decision 85
 
 **Owner** Native split destination Configure execution in
 airk-supervisor (removed by decision 85).
@@ -102,8 +104,8 @@ during `building`, leaving the split at `split_child_needs_attention`.
 The filtered run and five pre-scope runs show that same signature.
 The underlying Configure error is absent from those receipts.
 
-**Next action** Capture the original Configure error alongside the
-destination job receipt and trace the failing configuration step.
+**Status** Decision 85 removed the split path and this test in `77a7a519d`.
+The receipts describe the retired feature.
 
 **Receipts** Landing line 342, filtered line 90 and
 `UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log:255` at
@@ -118,15 +120,18 @@ returned `window_unknown` after the fixture left its 30-second lease idle
 while exercising a second window. The timing is consistent with lease
 expiry. The case passed alone and on earlier integration revisions.
 
-**Next action** Use the fixture's existing lease renewal while exercising
-the comparison window and record lease age at the public search.
+**Status** Decision 89 holds a Window through an in-flight read
+(`63d34ad46`) and renews leases independently of foreground calls
+(`660a80857`, `b97d52484`). The case passed in the phases 6–7 Windows
+batch. Phase 8 added fixed-lease upkeep, and the case passed all three
+full-workspace Windows runs. [Full-workspace proof receipts](../Workbench-v2/ledger.md#8-december-2026--decision-89-phases-8-and-9--three-full-workspace-windows-runs)
 
 **Receipts** Landing line 65, filtered line 87,
 `UI-gte-clean-follow-up-landing/airk-cli-combined-and-runtime.log:65` at
 `d67b746d4` and `UI-gte-1.8.215-native-qualification/workspace-native.log:333`
 at `ae107333c`.
 
-### Interrupted split funding acknowledgment — intermittent
+### Interrupted split funding acknowledgment — retired by decision 85
 
 **Owner** Native Job status in
 [airk-service](../../crates/airk-service/src/service_management.rs).
@@ -135,18 +140,17 @@ The existing Job status read returned `registry_busy` in the landing
 batch before the funding acknowledgment checks. The case passed alone.
 A pre-scope run failed at the ordinary-credit verification step.
 
-**Next action** Capture registry contention and management queue timing
-for the original job ID to distinguish a busy registry from an unavailable
-Job reply.
+**Status** Decision 85 removed the split funding path and this test in
+`77a7a519d`. The receipts describe the retired feature.
 
 **Receipts** Landing line 165, filtered line 89,
 `UI-native-failures-b-qualified-landing/combined-parallel.log:64` at
 `030593388` and `UI-native-failures-b-landing/combined-parallel.log:180`.
 ## Workbench Windows browser validation
 
-| Issue | Owner | Reason | Next action |
+| Issue | Owner | Reason | Status |
 | --- | --- | --- | --- |
-| Intermittent direct-project bookmark test deadline under full Admin Edge load | Browser Admin test harness | The bookmark metadata wait charged CDP click delivery to the request deadline. The first detail wait used server closure as its timeout path. The failure on `25ed1c170` only named the Node abort and left the affected stage unknown. | Browser Admin harness owner. Keep the clock-controlled and out-of-order disclosure checks in the full suite. If a labeled deadline recurs, inspect that loopback request and its browser action. |
+| Intermittent direct-project bookmark test deadline under full Admin Edge load | Browser Admin test harness | The bookmark metadata wait charged CDP click delivery to the request deadline. The first detail wait used server closure as its timeout path. The failure on `25ed1c170` only named the Node abort and left the affected stage unknown. | Fixed by `efa729c71`, with the Windows Edge batch fixes in `15a6108e9` and `879a77b95`. The same Edge fixes cover the Evidence refused-watch timeout. [Batch receipts](../Workbench-v2/known-issues.md#windows-batch-deadline-receipts) |
 
 ## Agent hooks in the 1.9 candidate
 
