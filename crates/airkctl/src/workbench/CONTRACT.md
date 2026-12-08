@@ -495,6 +495,16 @@ Ask before editing requires Agent mode and manual permissions. Read-only
 uses the read tool subset. Full access sets `allow_all=on` with the admitted
 tool list. An Auto request resolves to Ask.
 
+When Workbench starts the Copilot ACP child, it sets
+`COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES=true` in that child's environment.
+This forces HTTP for Copilot inference and works around an upstream ACP
+WebSocket 400. With the same Copilot 1.0.123 read-only arguments and explicit
+`mai-code-2`, the default transport returned 400 (request
+`b69a5789-52b6-461b-ba72-eafa9c7f9a72`) and HTTP returned a model reply (request
+`ea1703ce-489c-4aa1-a809-57b90a73dce4`). The override is scoped to the spawned
+Copilot ACP process. Remove it after GitHub resolves the upstream failure and
+the installed Workbench Copilot 6A cases pass with the override unset.
+
 The Grok and Antigravity ACP adapters resolve the user's installed executable
 and pass the normal Windows profile environment through the bounded launch
 allowlist. They supply no alternate vendor home, account key or endpoint,

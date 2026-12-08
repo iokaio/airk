@@ -745,10 +745,16 @@ impl Link {
     fn spawn_command(
         launch: &Launch,
         mut args: Vec<String>,
-        environment: BTreeMap<String, String>,
+        mut environment: BTreeMap<String, String>,
         containment: Option<(&ChildJob, std::sync::Arc<ChildJob>)>,
         evidence: Option<super::recording::EvidenceRelay>,
     ) -> anyhow::Result<Self> {
+        if launch.acp == Some(acp::Client::Copilot) {
+            environment.insert(
+                "COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES".into(),
+                "true".into(),
+            );
+        }
         let (outer, job) = match containment {
             Some((outer, leaf)) => (Some(outer), leaf),
             None => (None, std::sync::Arc::new(ChildJob::unassigned()?)),
@@ -1217,6 +1223,64 @@ mod tests {
             fixture_args: None,
             canary: None,
         }
+    }
+
+    #[test]
+    fn copilot_http_override_reaches_only_the_acp_child() {
+        let key = "COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES";
+        let parent_value = std::env::var_os(key);
+        for (client, codex, expected) in [
+            (Some(acp::Client::Copilot), false, json!([[key, "true"]])),
+            (Some(acp::Client::Grok), false, json!([])),
+            (Some(acp::Client::Antigravity), false, json!([])),
+            (None, true, json!([])),
+            (None, false, json!([])),
+        ] {
+            let mut launch = base_launch(client);
+            launch.codex = codex;
+            launch
+                .environment
+                .extend(std::env::vars().filter(|(name, _)| {
+                    matches!(name.to_ascii_uppercase().as_str(), "SYSTEMROOT" | "WINDIR")
+                }));
+            launch.fixture_args = Some(
+                [
+                    "--ignored",
+                    "--exact",
+                    "workbench::claude::tests::observe_copilot_http_override",
+                    "--nocapture",
+                ]
+                .map(str::to_owned)
+                .into(),
+            );
+            let link = Link::spawn_in(
+                &launch,
+                EditMode::FullAccess,
+                &History::Fresh,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(link.enqueue(json!({}), None));
+            let Ok(Event::Frame(actual)) = link.rx.recv_timeout(Duration::from_secs(5)) else {
+                panic!("missing child environment observation for {client:?}, Codex={codex}");
+            };
+            assert_eq!(actual, expected, "{client:?}, Codex={codex}");
+        }
+        assert_eq!(std::env::var_os(key), parent_value);
+    }
+
+    #[test]
+    #[ignore = "launched by the Workbench adapter environment process test"]
+    fn observe_copilot_http_override() {
+        assert_ne!(std::io::stdin().read_line(&mut String::new()).unwrap(), 0);
+        let variables: Vec<_> = std::env::vars()
+            .filter(|(name, _)| {
+                name.eq_ignore_ascii_case("COPILOT_CLI_DISABLE_WEBSOCKET_RESPONSES")
+            })
+            .collect();
+        eprintln!("{}", json!(variables));
     }
 
     #[test]

@@ -66,6 +66,8 @@ These versions were checked on Windows x64 on 6 December 2026. [Current adapter 
 
 Grok and Antigravity are offered only in Full access, after the risk acknowledgement (decision 80). Their AIRK connection is still limited to the approved turn scope. Workbench never signs in for you. A CLI that is not signed in shows as unavailable, with the command to run (decision 22).
 
+Workbench uses HTTP for Copilot ACP model requests to avoid an upstream WebSocket error that can stop a turn.
+
 Installed qualification of real agent turns (gate section 6A): **TBD.**
 
 ### Agent prompts and feedback
