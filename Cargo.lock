@@ -116,6 +116,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "notify",
  "ring",
  "rusqlite",
  "schemars",

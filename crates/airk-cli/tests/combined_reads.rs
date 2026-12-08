@@ -25,6 +25,7 @@ mod combined_reads {
     mod case_witness;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     mod catalog_cli_scope;
+    pub(crate) mod fixture_changes;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
     pub(super) mod management_evidence;
     #[cfg(all(windows, debug_assertions, feature = "test-i4-fixture"))]
@@ -1802,11 +1803,17 @@ impl Fixture {
         // This enclosing fixture job contains the service, source watcher,
         // in-process inference provider and all 32 admitted resident workers. Each native
         // owner retains its own unchanged admission and descendant limits.
+        let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&self.control)?;
         let mut service = OwnedProcess::start_with_process_limit(command, 32 + 3)?;
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let response =
-                crate::common::registry::request(&self.control, ControlMethod::RequestEpoch).await;
+            let response = crate::common::registry::request_until(
+                &self.control,
+                None,
+                ControlMethod::RequestEpoch,
+                deadline.into(),
+            )
+            .await;
             if matches!(response, Ok(ControlResponse::RequestEpoch { .. })) {
                 if self.registrations.len() == 3 {
                     // Cover the startup inference reservation, query working
@@ -1857,16 +1864,16 @@ impl Fixture {
                 "service exited: {}",
                 fs::read_to_string(&log)?
             );
-            ensure!(
-                Instant::now() < deadline,
-                "service startup failed: {}; {}",
-                match &response {
-                    Ok(response) => serde_json::to_string(response)?,
+            changes.changed(deadline).await.with_context(|| {
+                let observation = match &response {
+                    Ok(reply) => serde_json::to_string(reply).unwrap_or_else(|e| e.to_string()),
                     Err(error) => format!("{error:#}"),
-                },
-                fs::read_to_string(&log)?
-            );
-            tokio::time::sleep(Duration::from_millis(25)).await;
+                };
+                format!(
+                    "service startup failed: {observation}; {}",
+                    fs::read_to_string(&log).unwrap_or_default()
+                )
+            })?;
         }
     }
 
@@ -2014,11 +2021,14 @@ impl Fixture {
     async fn session_read_pair(&self, tool: &str, arguments: &Value) -> Result<(Value, Value)> {
         let window = self.session_window().await?;
         let args = self.session_arguments(&window, arguments);
-        let native = pipe_read(self, window.tool_selection(), tool, &args)
-            .await?
-            .map_err(|failure| anyhow::anyhow!("{tool} native M3 Window refused: {failure}"))?;
-        let cli = self.cli_on_window(window, tool, &args).await?;
-        Ok((native, cli))
+        pipe::while_owned(&self.control, &window, async {
+            let native = pipe_read(self, window.tool_selection(), tool, &args)
+                .await?
+                .map_err(|failure| anyhow::anyhow!("{tool} native M3 Window refused: {failure}"))?;
+            let cli = self.cli_on_window(window.clone(), tool, &args).await?;
+            Ok((native, cli))
+        })
+        .await
     }
 
     async fn cli_on_window(
@@ -3741,6 +3751,48 @@ async fn combined_subset_refuses_ambiguous_followup_and_routes_one_index() -> Re
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn fixed_window_owner_settles_an_outstanding_renewal_and_surfaces_its_first_refusal()
+-> Result<()> {
+    for refusal in [false, true] {
+        let started = tokio::sync::Notify::new();
+        let reply = tokio::sync::Notify::new();
+        let (end_work, work_done) = tokio::sync::oneshot::channel();
+        let cadence = Duration::from_secs(10);
+        let owned = pipe::renew_during(cadence, async { Ok(work_done.await?) }, || async {
+            started.notify_one();
+            reply.notified().await;
+            ensure!(!refusal, "window_unknown");
+            Ok(())
+        });
+        tokio::pin!(owned);
+        tokio::select! {
+            biased;
+            _ = &mut owned => anyhow::bail!("owner settled before its first tick"),
+            _ = std::future::ready(()) => {}
+        }
+        tokio::time::advance(cadence).await;
+        tokio::select! {
+            biased;
+            _ = &mut owned => anyhow::bail!("owner lost outstanding work"),
+            _ = started.notified() => {}
+        }
+        end_work.send(17).unwrap();
+        tokio::select! {
+            biased;
+            _ = &mut owned => anyhow::bail!("owner discarded its outstanding W2"),
+            _ = std::future::ready(()) => {}
+        }
+        reply.notify_one();
+        if refusal {
+            assert_eq!(owned.await.unwrap_err().to_string(), "window_unknown");
+        } else {
+            assert_eq!(owned.await?, 17);
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() -> Result<()> {
     let mut f = Fixture::new(true)?;
@@ -4820,10 +4872,16 @@ async fn one_two_four_and_thirty_two_member_scopes_share_one_count_budget() -> R
 
 #[cfg(feature = "local-inference")]
 async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::service::JobRecord> {
+    let mut changes = combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let response =
-            crate::common::registry::request(&f.control, ControlMethod::Job { id }).await?;
+        let response = crate::common::registry::request_until(
+            &f.control,
+            None,
+            ControlMethod::Job { id },
+            deadline.into(),
+        )
+        .await?;
         let ControlResponse::Job { job } = response else {
             anyhow::bail!(
                 "native fixture job observation refused: {}",
@@ -4837,7 +4895,9 @@ async fn wait_fixture_job(f: &Fixture, id: Sha256Digest) -> Result<airk_core::se
             Instant::now() < deadline,
             "native fixture job remained pending: {job:?}"
         );
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        changes.changed(deadline).await.with_context(|| {
+            format!("awaiting terminal record for {id}; last native job: {job:?}")
+        })?;
     }
 }
 

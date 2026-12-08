@@ -123,7 +123,15 @@ impl RemoteTools for Retained {
 fn id(n: u8) -> Incarnation {
     Incarnation::from_bytes([n; 16])
 }
-async fn native_composition() -> anyhow::Result<(tempfile::TempDir, Arc<Retained>, String)> {
+struct PublishedPair {
+    _owner: tempfile::TempDir,
+    selection: CombinedScope,
+    request: CompositionRequest,
+    inputs: Vec<MemberInput>,
+    binding: String,
+}
+
+async fn publish_pair() -> anyhow::Result<PublishedPair> {
     let owner = tempfile::tempdir()?;
     let project = QueryProjectId::from_identity(id(1));
     let shared_project = QueryProjectId::from_identity(id(2));
@@ -257,8 +265,12 @@ async fn native_composition() -> anyhow::Result<(tempfile::TempDir, Arc<Retained
         });
         tools.close().await?;
     }
-    let composition = compose(
-        &CompositionRequest {
+    Ok(PublishedPair {
+        _owner: owner,
+        selection,
+        inputs,
+        binding: first_binding.unwrap(),
+        request: CompositionRequest {
             selection: resolved,
             budgets: SharedBudgets {
                 limit: 6,
@@ -274,29 +286,39 @@ async fn native_composition() -> anyhow::Result<(tempfile::TempDir, Arc<Retained
             observed_to_unix_ms: 2,
             index_names: Default::default(),
         },
-        inputs,
-    )?;
-    assert_eq!(composition.ranking.len(), 5);
-    assert_eq!(
-        composition
-            .ranking
-            .iter()
-            .filter(|row| row.index_id == indexes[0])
-            .count(),
-        2
-    );
-    let result = crate::unified::success(serde_json::to_value(composition)?);
-    Ok((
-        owner,
-        Arc::new(Retained {
-            selection,
+    })
+}
+
+impl Retained {
+    fn new(selection: &CombinedScope, result: Value) -> Arc<Self> {
+        Arc::new(Self {
+            selection: selection.clone(),
             result,
             calls: AtomicUsize::new(0),
             failed: AtomicBool::new(false),
             typed_failure: AtomicBool::new(false),
             arguments: Mutex::new(Vec::new()),
-        }),
-        first_binding.unwrap(),
+        })
+    }
+}
+
+async fn native_composition() -> anyhow::Result<(tempfile::TempDir, Arc<Retained>, String)> {
+    let published = publish_pair().await?;
+    let composition = compose(&published.request, published.inputs)?;
+    assert_eq!(composition.ranking.len(), 5);
+    assert_eq!(
+        composition
+            .ranking
+            .iter()
+            .filter(|row| row.index_id == IndexId::from_identity(id(3)))
+            .count(),
+        2
+    );
+    let result = crate::unified::success(serde_json::to_value(composition)?);
+    Ok((
+        published._owner,
+        Retained::new(&published.selection, result),
+        published.binding,
     ))
 }
 
@@ -497,5 +519,306 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
     }
     client.close().await?;
     server.close().await?;
+    Ok(())
+}
+
+/// Replay the same kernel publications through both public adapters. Each row changes
+/// only the second worker's observation. Cold startup, clocks and worker admission
+/// have their own integration cases.
+#[tokio::test]
+async fn frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp()
+-> anyhow::Result<()> {
+    use airk_core::combined_reads::agent_evidence::{AgentCodeMemberRead, AgentCodeOperation};
+    use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
+
+    let pair = publish_pair().await?;
+    let published = compose(&pair.request, pair.inputs.clone())?;
+    let mut reads = Vec::new();
+    for (offset, input) in pair.inputs.iter().enumerate() {
+        let proof = published.publication_vector.members[offset]
+            .current()
+            .unwrap();
+        let range = json!({"start":2, "end":2});
+        let reply = json!({"result":{"schema":"airk.agent.find/1","query":"MarkerApi",
+            "kind":"definition","revision":proof.token.to_string(),"outcome":"found",
+            "total":1,"dropped":0,"results":[{"path":"public/api/a.rs","line":2,"range":range,
+                "kind":"definition","role":"source","live":"current"}]},
+            "projection":{"publication":proof,"scope_fingerprint":pair.request.authority,
+                "sources":input.sources},"indexed_ranges":[range],"source_check_limited":false});
+        reads.push(serde_json::from_value::<AgentCodeMemberRead>(reply)?);
+    }
+    // Expected coverage, failure and cardinality follow the declared script,
+    // independently of the composer, the delivery formatter and the tool catalog.
+    for (script, coverage, reasons, second_outcome, ranks, outer_error) in [
+        ("published", "complete", vec![], "complete", 2, None),
+        (
+            "no_budget",
+            "unqueried",
+            vec!["shared_budget_exhausted"],
+            "unqueried",
+            1,
+            None,
+        ),
+        (
+            "deadline",
+            "unavailable",
+            vec!["deadline"],
+            "failed",
+            1,
+            None,
+        ),
+        (
+            "require_deadline",
+            "unavailable",
+            vec!["deadline"],
+            "failed",
+            1,
+            Some("member_unavailable"),
+        ),
+        (
+            "source_check_limit",
+            "partial",
+            vec!["source_check_limit"],
+            "complete",
+            2,
+            None,
+        ),
+        (
+            "scope_refused",
+            "unavailable",
+            vec!["member_unavailable"],
+            "failed",
+            1,
+            None,
+        ),
+        (
+            "origin_publication_expired",
+            "unavailable",
+            vec!["member_unavailable"],
+            "failed",
+            1,
+            None,
+        ),
+    ] {
+        let mut request = pair.request.clone();
+        request.budgets.max_bytes = 16_384;
+        let mut observations = reads.clone();
+        match script {
+            "no_budget" => {
+                request.budgets.limit = 1;
+                observations.pop();
+            }
+            "published" => {}
+            "source_check_limit" => observations[1].source_check_limited = true,
+            code => {
+                let code = if matches!(code, "deadline" | "require_deadline") {
+                    "member_deadline_exhausted"
+                } else {
+                    code
+                };
+                observations[1] = serde_json::from_value(json!({"result":{"error":{"code":code}},
+                    "projection":null,"indexed_ranges":[],"source_check_limited":false}))?;
+            }
+        }
+        if script == "require_deadline" {
+            request.selection.member_availability = MemberAvailability::Require;
+        }
+        let inputs = pair
+            .inputs
+            .iter()
+            .zip(observations)
+            .map(|(member, read)| AgentMemberInput {
+                index_id: member.index_id,
+                read,
+                elapsed_ms: None,
+            })
+            .collect();
+        let result = compose_agent(&request, AgentCodeOperation::FindCode, inputs)?;
+        let body = serde_json::to_value(&result)?;
+        assert_eq!(body["members"][0]["outcome"], "complete", "{script}");
+        assert_eq!(body["members"][1]["outcome"], second_outcome, "{script}");
+        assert_eq!(body["members"].as_array().unwrap().len(), 2);
+        assert_eq!(body["error"]["code"].as_str(), outer_error, "{script}");
+        assert_eq!(body["ranking"].as_array().unwrap().len(), ranks, "{script}");
+        assert_eq!(
+            body["partial"],
+            !matches!(script, "published" | "source_check_limit"),
+            "{script}"
+        );
+        if matches!(
+            script,
+            "deadline" | "require_deadline" | "scope_refused" | "origin_publication_expired"
+        ) {
+            let expected = if matches!(script, "deadline" | "require_deadline") {
+                "member_deadline_exhausted"
+            } else {
+                script
+            };
+            assert_eq!(
+                body["members"][1]["result"]["error"]["code"], expected,
+                "{script}"
+            );
+            assert_eq!(
+                body["publication_vector"]["members"][1]["state"], "unobserved",
+                "{script}"
+            );
+        }
+        for (i, member) in body["members"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(
+                member["index_id"],
+                json!(IndexId::from_identity(id(3 + i as u8)))
+            );
+            if member["outcome"] == "complete" {
+                assert_eq!(
+                    body["publication_vector"]["members"][i]["publication"],
+                    json!(published.publication_vector.members[i].current().unwrap()),
+                    "{script}"
+                );
+                assert_eq!(member["result"]["results"][0]["path"], "public/api/a.rs");
+            }
+        }
+        let evidence = &body["agent_evidence"];
+        assert_eq!(evidence["members"][1]["coverage"], coverage, "{script}");
+        assert_eq!(
+            evidence["members"][1]["reasons"],
+            json!(reasons),
+            "{script}"
+        );
+        assert_eq!(
+            evidence["continuation"]["state"],
+            if script == "published" {
+                "complete"
+            } else {
+                "unavailable"
+            }
+        );
+        let mut envelope = crate::unified::success(body);
+        envelope["isError"] = json!(outer_error.is_some());
+        let backend = Retained::new(&pair.selection, envelope.clone());
+        let args = json!({"query":"MarkerApi","kind":"definition","response_mode":"full"})
+            .as_object()
+            .unwrap()
+            .clone();
+        let direct = call_observed(backend.as_ref(), "airk_find_code".into(), args.clone()).await?;
+        assert_eq!(direct, envelope, "{script} direct");
+        let bridge = ReadSessionFactory::default().session(
+            backend.clone(),
+            ReadSessionPreferences {
+                response_mode: crate::response::ResponseMode::Full,
+                client: airk_core::usage::ClientFamily::Unknown,
+            },
+        );
+        let (client_io, server_io) = tokio::io::duplex(128 * 1024);
+        let (mut client, mut server) = tokio::try_join!(
+            async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
+            async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
+        )?;
+        let reply = client
+            .call_tool(CallToolRequestParams::new("find_code").with_arguments(args.clone()))
+            .await?;
+        assert_eq!(serde_json::to_value(reply)?, envelope, "{script} MCP");
+        assert_eq!(
+            *backend.arguments.lock().unwrap(),
+            vec![
+                ("airk_find_code".to_owned(), args.clone()),
+                ("airk_find_code".to_owned(), args)
+            ]
+        );
+        client.close().await?;
+        server.close().await?;
+        if script == "published" {
+            assert_cancellation_before_delivery(envelope).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn assert_cancellation_before_delivery(published: Value) -> anyhow::Result<()> {
+    use crate::read_attempt::ReadAttemptContext;
+    use rmcp::{model::CallToolRequest, service::PeerRequestOptions};
+    use tokio_util::sync::CancellationToken;
+
+    struct Held {
+        published: Value,
+        observed: tokio::sync::mpsc::UnboundedSender<&'static str>,
+    }
+    impl RemoteTools for Held {
+        fn call(&self, _: String, _: Map<String, Value>) -> RemoteFuture<'_> {
+            panic!("the admitted call must carry its cancellation context")
+        }
+        fn call_with_read_context(
+            &self,
+            _: String,
+            _: Map<String, Value>,
+            _: usize,
+            context: ReadAttemptContext,
+        ) -> RemoteFuture<'_> {
+            Box::pin(async move {
+                self.observed.send("admitted")?;
+                context.cancellation().cancelled().await;
+                self.observed.send("canceled")?;
+                Ok(self.published.clone())
+            })
+        }
+    }
+    let (events, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let backend = Arc::new(Held {
+        published,
+        observed: events,
+    });
+    let canceled = CancellationToken::new();
+    let context = ReadAttemptContext::for_tool("airk_find_code", canceled.clone());
+    let args = json!({"query":"MarkerApi","response_mode":"full"})
+        .as_object()
+        .unwrap()
+        .clone();
+    // Bound a broken test harness. Admission and cancellation below are both
+    // ordered by the reader's acknowledgements.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let direct = call_observed_with_context(
+            backend.as_ref(),
+            "airk_find_code".into(),
+            args.clone(),
+            context,
+        );
+        let cancel_direct = async {
+            assert_eq!(observed.recv().await, Some("admitted"));
+            canceled.cancel();
+            assert_eq!(observed.recv().await, Some("canceled"));
+        };
+        let (value, ()) = tokio::join!(direct, cancel_direct);
+        assert!(
+            value
+                .unwrap_err()
+                .is::<crate::read_attempt::ReadAttemptClosed>()
+        );
+        let bridge = ReadSessionFactory::default().session(
+            backend,
+            ReadSessionPreferences {
+                response_mode: crate::response::ResponseMode::Full,
+                client: airk_core::usage::ClientFamily::Unknown,
+            },
+        );
+        let (client_io, server_io) = tokio::io::duplex(128 * 1024);
+        let (mut client, mut server) = tokio::try_join!(
+            async { Ok::<_, anyhow::Error>(().serve(client_io).await?) },
+            async { Ok::<_, anyhow::Error>(bridge.serve(server_io).await?) }
+        )?;
+        let request =
+            CallToolRequest::new(CallToolRequestParams::new("find_code").with_arguments(args));
+        let handle = client
+            .send_request_with_option(request.into(), PeerRequestOptions::no_options())
+            .await?;
+        assert_eq!(observed.recv().await, Some("admitted"));
+        handle
+            .cancel(Some("cancel the admitted read".to_owned()))
+            .await?;
+        assert_eq!(observed.recv().await, Some("canceled"));
+        client.close().await?;
+        server.close().await?;
+        assert!(observed.try_recv().is_err());
+        Ok::<(), anyhow::Error>(())
+    })
+    .await??;
     Ok(())
 }

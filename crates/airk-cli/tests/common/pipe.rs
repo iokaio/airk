@@ -184,21 +184,68 @@ async fn grant(control: &Path, window: &mut Window) -> Result<()> {
 
 /// W2: keep the window alive between reads, as an editor session does.
 pub async fn renew(control: &Path, window: &Window) -> Result<()> {
-    if let Some(code) = renew_window(control, window).await? {
+    if let Some(code) = renew_window(control, window, "fixed_reader").await? {
         bail!("window was not renewed: {code}");
     }
     Ok(())
 }
 
+/// Keep the exact fixture lease while waiting for external work or comparing
+/// two transports. W2 cannot replace a Window or refresh a fenced W4 grant.
+pub async fn while_owned<T>(
+    control: &Path,
+    window: &Window,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let cadence = std::time::Duration::from_millis((window.open_ttl_ms / 3).max(1));
+    renew_during(cadence, work, || async {
+        if let Some(code) = renew_window(control, window, "lease_owner").await? {
+            bail!("fixture lease owner lost its Window: {code}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+pub(crate) async fn renew_during<T, R: std::future::Future<Output = Result<()>>>(
+    cadence: std::time::Duration,
+    work: impl std::future::Future<Output = Result<T>>,
+    mut renew: impl FnMut() -> R,
+) -> Result<T> {
+    let start = tokio::time::Instant::now();
+    let mut ticks = tokio::time::interval_at(start + cadence, cadence);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (done, mut finished) = tokio::sync::oneshot::channel();
+    let owned = async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut finished => return Ok::<(), anyhow::Error>(()),
+                _ = ticks.tick() => renew().await?,
+            }
+        }
+    };
+    let foreground = async {
+        let result = work.await;
+        let _ = done.send(());
+        // Keep polling any W2 already submitted before returning its result.
+        Ok(result)
+    };
+    let (result, ()) = tokio::try_join!(foreground, owned)?;
+    result
+}
+
 /// A session can open a new Window after close, expiry or service replacement.
 /// Transport failures and other refusals must reach the caller.
 pub async fn renew_if_known(control: &Path, window: &Window) -> Result<bool> {
-    Ok(renew_window(control, window).await?.is_none())
+    Ok(renew_window(control, window, "cached_session")
+        .await?
+        .is_none())
 }
 
 /// Return the closed Window's native code so a fixed reader can report it
 /// while a session can acquire a new Window on the current service.
-async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>> {
+async fn renew_window(control: &Path, window: &Window, purpose: &str) -> Result<Option<String>> {
     let started = Instant::now();
     let last_ack = *window.last_lease_ack.lock().unwrap();
     let renewed = super::registry::request_for_instance(
@@ -232,7 +279,7 @@ async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>>
         "catalog_revision":window.catalog_revision, "pid":std::process::id(),
         "test_thread":std::thread::current().name(),
         "observed_unix_ms":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-        "open_ttl_ms":window.open_ttl_ms,
+        "open_ttl_ms":window.open_ttl_ms, "renewal_purpose":purpose,
         "ms_since_fixture_lease_ack_at_start":started.saturating_duration_since(last_ack).as_millis(),
         "request_elapsed_ms":request_elapsed_ms, "reason":reason
     });

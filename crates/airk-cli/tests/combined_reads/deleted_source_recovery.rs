@@ -1193,12 +1193,7 @@ async fn union_read(
     // This selector enables the public availability input. The combined session
     // still freezes precisely this one Project and leaves index_ids absent.
     args["project_ids"] = json!(f.session.project_ids);
-    let backend = f.resolve(&f.session).await?;
-    let native = native_read(backend.as_ref(), "airk_search", &args).await;
-    backend.close();
-    backend.shutdown().await?;
-    let native = native?;
-    let cli = f.cli("airk_search", &args).await?;
+    let (native, cli) = f.session_read_pair("airk_search", &args).await?;
     // U110: the MCP read names the union's two indexes (read whole), not the
     // Project; it compares with the same open read through the pipe.
     let mut open_args = args.clone();
@@ -1338,6 +1333,7 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         union_member(&before["value"], f.indexes[2])?["outcome"] == "complete",
         "affected A never had real baseline evidence: {before}"
     );
+    let warm_window = f.session_window().await?;
     if data_lost {
         drop(mcp);
         stop_deletion_service(&f, &mut service).await?;
@@ -1349,6 +1345,35 @@ async fn deleted_default_union_case(data_lost: bool) -> Result<()> {
         stop_deletion_service(&f, &mut service).await?;
     }
     service = Some(f.start().await?);
+    // Restart removed every old lease. The cached session's first W2 must
+    // identify the new incarnation before opening its replacement.
+    let cold_window = f.session_window().await?;
+    ensure!(warm_window.service_instance != cold_window.service_instance);
+    ensure!(warm_window.window_id != cold_window.window_id);
+    let mut evidence = Vec::new();
+    for entry in fs::read_dir(pipe::renewal_receipt_directory(&warm_window)?)? {
+        let receipt: Value = serde_json::from_slice(&fs::read(entry?.path())?)?;
+        if receipt["renewal_purpose"] == "cached_session" {
+            evidence.push(receipt);
+        }
+    }
+    ensure!(
+        evidence.len() == 1,
+        "expected one W2 at the cold boundary: {evidence:?}"
+    );
+    let refusal = &evidence[0];
+    assert_eq!(
+        refusal["reason"],
+        json!({"status":"failure","code":"service_instance_changed"})
+    );
+    assert_eq!(
+        refusal["service_instance_at_open"],
+        json!(warm_window.service_instance)
+    );
+    assert_eq!(
+        refusal["service_instance_after_refusal"],
+        json!(cold_window.service_instance)
+    );
     let mut mcp = McpSession::start_scope(&f, union_scope)?;
     union_loss_observations(&f, &mut mcp, &expected_b, data_lost, 220).await?;
     ensure!(
@@ -1406,28 +1431,12 @@ fn retired_union_refusal(reply: &Value, window: &pipe::Window) -> Result<()> {
     Ok(())
 }
 
-async fn retire_default_union_and_review_same_project(
-    f: &mut Fixture,
-    expected_b: &Value,
-) -> Result<()> {
-    use airk_core::catalog_management::{CatalogEntity, CatalogItem};
-    let old_session = f.session.clone();
-    let old_native = f.resolve(&old_session).await?;
-    let old_window = f.session_window().await?;
-    let mut registry = ServiceRegistry::open_saved(&f.control)?;
-    let project_before = registry
-        .catalog_detail(
-            &CatalogEntity::Project { id: f.projects[2] },
-            Some(policy_revision(f)?),
-        )?
-        .item
-        .context("default Project absent")?;
-    drop(registry);
-    let CatalogItem::Project(project_before) = project_before else {
-        anyhow::bail!("default Project kind changed");
-    };
-    let b_path = Path::new(&f.registrations[1].root).join("api/policy.md");
-    let b_source = fs::read(&b_path)?;
+async fn retire_and_check_fixed_window(
+    f: &Fixture,
+    old_window: &pipe::Window,
+    project_before: &airk_core::index_catalog::QueryProject,
+) -> Result<Value> {
+    use airk_core::catalog_management::CatalogItem;
     let retirement = policy_draft(f, 223, SourceMutationSelection::RetireIndex).await?;
     let expected_scope_revision = project_before.scope_revision.next()?;
     let expected_defaults_revision = project_before.defaults_revision.next()?;
@@ -1444,6 +1453,7 @@ async fn retire_default_union_and_review_same_project(
         && value.defaults_revision==expected_defaults_revision)),
         "Retire review omitted the resulting same-Project default scope"
     );
+    let mut changes = crate::combined_reads::fixture_changes::FixtureChanges::watch(&f.control)?;
     apply_policy(f, &retirement).await?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
@@ -1456,14 +1466,18 @@ async fn retire_default_union_and_review_same_project(
             "default-union A physical cleanup did not settle"
         );
         drop(registry);
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        changes
+            .changed(deadline)
+            .await
+            .context("awaiting the retired Index's exact Store removal record")?;
     }
     // A restrictive catalog change expires the OLD exact window selection. Do
     // not silently shrink it, reuse its transport, or convert this into a
     // healthy read.
     let args = deletion_query();
-    if let Some(native) = old_authority_reply(old_native.as_ref(), "airk_search", &args).await? {
-        retired_union_refusal(&native, &old_window)?;
+    let fixed = pipe::PipeTools::window(&f.control, old_window.clone());
+    if let Some(native) = old_authority_reply(fixed.as_ref(), "airk_search", &args).await? {
+        retired_union_refusal(&native, old_window)?;
     }
     // The CLI session route under the old window cannot construct the old
     // scoped backend either. Its documented setup refusal is a terminal code
@@ -1488,6 +1502,38 @@ async fn retire_default_union_and_review_same_project(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    Ok(args)
+}
+
+async fn retire_default_union_and_review_same_project(
+    f: &mut Fixture,
+    expected_b: &Value,
+) -> Result<()> {
+    use airk_core::catalog_management::{CatalogEntity, CatalogItem};
+    let old_session = f.session.clone();
+    let old_window = f.session_window().await?;
+    let mut registry = ServiceRegistry::open_saved(&f.control)?;
+    let project_before = registry
+        .catalog_detail(
+            &CatalogEntity::Project { id: f.projects[2] },
+            Some(policy_revision(f)?),
+        )?
+        .item
+        .context("default Project absent")?;
+    drop(registry);
+    let CatalogItem::Project(project_before) = project_before else {
+        anyhow::bail!("default Project kind changed");
+    };
+    let b_path = Path::new(&f.registrations[1].root).join("api/policy.md");
+    let b_source = fs::read(&b_path)?;
+    // W2 owns the original lease across the catalog mutation and physical cleanup.
+    // W4 stays fixed so the two reads must see the restrictive fence.
+    let args = pipe::while_owned(
+        &f.control,
+        &old_window,
+        retire_and_check_fixed_window(f, &old_window, &project_before),
+    )
+    .await?;
     let mut registry = ServiceRegistry::open_saved(&f.control)?;
     let detail = registry.catalog_detail(&CatalogEntity::Project { id: f.projects[2] }, None)?;
     ensure!(
@@ -1519,12 +1565,7 @@ async fn retire_default_union_and_review_same_project(
         f.session.project_ids == old_session.project_ids && f.session.index_ids.is_none(),
         "cleanup test narrowed the default Project selection"
     );
-    let backend = f.resolve(&f.session).await?;
-    let native = native_read(backend.as_ref(), "airk_search", &args).await;
-    backend.close();
-    backend.shutdown().await?;
-    let native = native?;
-    let cli = f.cli("airk_search", &args).await?;
+    let (native, cli) = f.session_read_pair("airk_search", &args).await?;
     // U110: MCP names the surviving index B per call (read whole).
     let mut fresh = McpSession::start_scope(f, http::Scope::indexes([f.indexes[1]]))?;
     let wire = fresh.call(241, "airk_search", args.clone())?;

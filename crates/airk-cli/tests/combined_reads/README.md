@@ -59,3 +59,12 @@ recording registry. It compares the retained outline through the owner
 pipe, CLI, framed window session, authenticated project HTTP API and MCP.
 Run with `test-i4-fixture` and select
 `test(recording_retains_failed_console_witness_across_real_transports)`.
+
+
+## Reproducing parity and lease failures
+
+The MCP regression `frozen_find_observations_preserve_exact_results_through_native_and_framed_mcp` publishes two local indexes once, then drives the same Find evidence through the direct adapter and an in-memory framed MCP connection. The test scripts the second member's response and checks the complete envelope, member coverage, rank count and continuation against each case. A cancellation message reaches an admitted reader before the test releases its response. Run it with `cargo nextest run -p airk-mcp --lib -E 'test(frozen_find_observations)' --locked --timings`.
+
+The CLI family matrix and the source-loss cases still start real services. Each native/CLI pair holds one Window across both calls. The retirement cases keep W2 active across cleanup while retaining the original W4 grant for the stale-scope assertions. A failed W2 writes its purpose (`cached_session`, `fixed_reader`, or `lease_owner`), native refusal, service incarnation and lease timing to `artifacts/testing/combined-reads/window-renewals/<window-id>/`.
+
+`fixture_changes` subscribes to the fixture's control directory before observing startup, a Job or physical removal. A directory change wakes the test to check the native RequestEpoch, exact Job ID or the Store's removed-project record. The original deadlines bound these waits.

@@ -2060,6 +2060,35 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn first_renewal_after_an_idle_gap_distinguishes_kept_and_abandoned_windows() {
+        let clock = Arc::new(AtomicU64::new(0));
+        let (_, _, mut plane) = registering_plane(&clock);
+        let abandoned = open(&mut plane, "pair without a lease owner");
+        let owned = open(&mut plane, "fixed selection during retirement");
+        grant(&mut plane, &owned, INDEX);
+        let generation = plane
+            .windows
+            .iter()
+            .find(|w| w.id == owned.0)
+            .unwrap()
+            .grant_sequence;
+        for now in [10_000, 20_000, 30_000, 40_000] {
+            clock.store(now, Ordering::SeqCst);
+            assert_eq!(renew(&mut plane, owned.clone())["status"], "window_renewed");
+        }
+        assert_eq!(renew(&mut plane, abandoned), failure(WINDOW_UNKNOWN));
+        assert_eq!(
+            plane
+                .windows
+                .iter()
+                .find(|w| w.id == owned.0)
+                .unwrap()
+                .grant_sequence,
+            generation
+        );
+    }
+
+    #[tokio::test]
     async fn concurrent_reads_pause_idle_expiry_and_the_last_completion_restarts_the_full_ttl() {
         let clock = Arc::new(AtomicU64::new(0));
         let (plane, window) = granted_window(&clock);
