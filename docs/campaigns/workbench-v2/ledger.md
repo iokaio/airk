@@ -10433,3 +10433,17 @@ and the module boundary and whitespace checks passed. The output audit
 checked 4,085 worktree entries and Cargo cache metadata, found zero writers
 and no files in test scratch, and retained the warm target at 3,306,366,606
 bytes. The C: volume had 535,402,524,672 free bytes at settlement.
+
+### 8 December 2026 · Installed gate runner corrections for 1.8.224
+
+- **5.3** registers one expected conflict for each negative setup review. The browser monitor requires HTTP 409, POST, the exact `catalog.index_setup_draft` route and the corresponding `index_name_conflict` or `index_setup_storage_occupied` code. It saves failed response bodies and the requested index ID for `indexes.status`. The historical status refusal came after the two setup conflicts. An in-flight status read crossing fixture retirement could produce `scoped_read_unavailable`. The historical receipt lacks both the body and selector, so the cause remains unverified and this operation remains an unexpected failure.
+- **5.8** waits for the combined lifecycle status, then mints a fresh sign-in and checks authenticated health against the replacement instance.
+- **6.5** opens Exact outgoing attachment and reads the visible attachment before checking its contents and index provenance for each of the four roles.
+- **13.11** applies the exact fixture set through Search scope and retains the actual grant reply and fresh choices. The Records listing still requires equality with the complete CLI page and both seeded notes.
+- **13.12** uses the harness's ordinary private VS Code window to click the shipping modal. The mailbox admits the versioned `export-v3` and `import-v3` request names. The transfer assertions still cover exact v3 content, stale-scope refusal, the narrower import and repeat Apply.
+
+The dispatched worktree started at `0689e7333c9b29e3766053a4b343f53920d97df6` and switched to `fix/gate-runner-1824`. The shell verified `TYAI\tdotn` and matching token, default owner and interactive Explorer SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable. C: had 535,398,965,248 bytes free before the isolated Node and Python checks. Node dependencies and test outputs were audited under the worktree. There were no Cargo or installed gate runs.
+
+With `AIRK_TEST_BROWSER_FIXTURES=1`, `node --test scripts/integrated-suite/browser-suite.test.mjs` passed all 19 tests. `npm.cmd test --prefix packages/vscode` passed 1,130 tests with two skips after provisioning Admin's pinned dependencies. `node --test scripts/tests/editor-ui.test.cjs scripts/integrated-suite/extension-suite.test.cjs` passed all 53 tests after the extension compile. The provisioned console Python passed all 22 tests with `-B -m unittest discover -s scripts/integrated-suite -p 'test_*.py' -v`. The repository check passed for 5,230 public files in 53.444 seconds and `git diff --check` passed. The private logs are in `temp/gate-runner-validation/`.
+
+The next installed gate should exercise all five cases and retain the body and index ID if the additional `indexes.status` 409 recurs.

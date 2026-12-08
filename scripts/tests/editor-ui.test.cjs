@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),vm=requir
 const {formFillExpressions,checkboxFillExpressions,appliedReviewMatches,observeReviewedApply,privateEditorEnvironment,privateClientEnvironment,openUsageAdministration,retainUiDiagnostic,beginUiDiagnostic,editorActionDeadline,editorRemainingBudget}=require('../editor-ui.cjs');
 const label='New index storage folder';
 const {clickDispatchExpression,retryUnclicked}=require('../editor-ui.cjs');
-const {clearedSearchScope}=require('../editor-ui.cjs');
+const {clearedSearchScope,scopeCommandResult}=require('../editor-ui.cjs');
 const {editorUi}=require('../editor-ui.cjs');
 
 function cdpHandshakeFixture(t,{recheck='gone',enableFailure=false,largeCause=false,clock}={}){
@@ -141,6 +141,21 @@ test('cached CDP client observes each current action deadline after the first ac
     assert.equal(sockets.length,1,'The second action must reuse its existing live CDP connection');
     assert.equal(calls.filter(call=>call.method==='Runtime.enable').length,1);
     assert.equal(ui.diagnostics().dispatches,0,'Both actions remain read-only');
+});
+
+test('Search scope waits for the native apply and its subsequent complete choices', () => {
+    const stale = {searchScope:{active:false,selectedIndexIds:[],selectedProjectIds:[]}};
+    const fresh = {searchScope:{active:true,selectedIndexIds:[],selectedProjectIds:['prj_fixture'],responses:[{page:{items:[]}}]}};
+    const outcome = {status:'scope',scope_identity:'scope-fixture',catalog_revision:12,expires_at_ms:12345};
+    const reply = data => ({ok:true,data});
+    assert.deepEqual(scopeCommandResult([reply(stale)]), {view:stale});
+    assert.equal(scopeCommandResult([reply(stale),reply(outcome)], 'scope'), undefined);
+    assert.equal(scopeCommandResult([reply(stale),{ok:false,data:outcome},reply(fresh)], 'scope'), undefined);
+    assert.deepEqual(scopeCommandResult([reply(stale),reply(outcome),reply(fresh)], 'scope'), {view:fresh,outcome});
+    assert.deepEqual(scopeCommandResult([reply(outcome),reply(stale),reply(fresh)], 'scope'), {view:fresh,outcome});
+    assert.equal(scopeCommandResult([reply(outcome),reply(fresh)], 'scope_released'), undefined);
+    const cleared = {status:'scope_released'};
+    assert.deepEqual(scopeCommandResult([reply(cleared),reply(stale)], 'scope_released'), {view:stale,outcome:cleared});
 });
 
 test('cleared scope accepts the canonical active empty choice and rejects retained authority',()=>{

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { test } from 'node:test';
-import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus } from './browser-admin.mjs';
+import { adminCases, checkRenderedIndexStatus, checkStatusParity, renderedIndexStatus, restartedServiceStatus } from './browser-admin.mjs';
 import { body } from './browser-common.mjs';
 import { watchPage } from './browser-evidence.mjs';
 import { browserEntryArgs, isEntry, publicUrl, withoutEntry, navigateEntry } from './browser-signin.mjs';
-import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
+import { citeWorkbench, fixtureRecipePanel, observePreviewProcesses, readPreviewAttachment, serviceProcessTree, workbenchCases } from './browser-workbench.mjs';
 import { browserRecordCases, readOneRowRecordPages } from './browser-records.mjs';
 import records from './records-cases.cjs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -128,7 +128,7 @@ test('the preview process check refuses a child that starts and exits inside the
     assert.deepEqual(receipts.get('new-service-agent-processes').map(row => row.pid),[childPid]);
   });
 
-test('the browser runner opens the cited publication and selects the recipe fixture by its accessible name',
+test('the browser runner opens the cited publication and recipe fixture and follows the preview and restart UI',
   {skip:process.env.AIRK_TEST_BROWSER_FIXTURES !== '1' && 'Set AIRK_TEST_BROWSER_FIXTURES=1 with a private Windows temp root'},
   async () => {
     const {openPrivateEdge, privateContext} = await import('./browser-edge.mjs');
@@ -166,6 +166,23 @@ test('the browser runner opens the cited publication and selects the recipe fixt
         const panel = await fixtureRecipePanel(c,index);
         assert.equal(await panel.getByRole('combobox').inputValue(),index);
         assert.equal(await panel.getByRole('button',{name:'List saved recipes',exact:true}).isVisible(),true);
+
+        await page.setContent(`<section aria-label="Service lifecycle">
+          <p role="status">Stop accepted. Service restarted. Sign in again.</p>
+        </section>
+        <details><summary>Exact outgoing attachment</summary>
+          <pre aria-label="Attachment text">{"items":[{"origin":{"index_id":"${index}"}}]}</pre>
+        </details>`);
+        const status = restartedServiceStatus(page);
+        await status.waitFor({state:'visible'});
+        await status.evaluate(node => { node.textContent = 'Stop outcome unknown. Check service status. Service restarted. Sign in again.'; });
+        assert.equal(await status.isVisible(), true);
+        await status.evaluate(node => { node.textContent = 'Service restarted. Sign in again.'; });
+        assert.equal(await status.count(), 0);
+        assert.equal(await page.getByLabel('Attachment text').isVisible(), false);
+        const attachment = {items:[{origin:{index_id:index}}]};
+        assert.deepEqual(await readPreviewAttachment(page), attachment);
+        assert.deepEqual(await readPreviewAttachment(page), attachment);
       } finally { await context.close(); }
     } finally {
       await edge?.close();
@@ -206,6 +223,58 @@ test('browser diagnostics retain same-origin refusals and strip entry URLs', () 
   assert.deepEqual(data.console.map(row=>row.type),['error','pageerror']);
   assert.ok(!JSON.stringify(data).includes(proof));
 });
+test('each exact typed setup conflict explains one response and one console error', async () => {
+  const page = new EventEmitter();
+  const data = watchPage(page, origin);
+  const draft = '/admin/api/v1/call/catalog.index_setup_draft';
+  const status = '/admin/api/v1/call/indexes.status';
+  const envelope = code => JSON.stringify({schema:'airk-admin/1',ok:false,error:{code}});
+  function respond(path, text, {code = 409, method = 'POST'} = {}) {
+    if (code === 409) page.emit('console', {type:()=> 'error', location:()=>({url:origin + path}),
+      text:()=> 'Failed to load resource: the server responded with a status of 409 (Conflict)'});
+    page.emit('response', {url:()=>origin + path, status:()=>code, text,
+      request:()=>({method:()=>method, postDataJSON:()=>({index_id:'idx_fixture'})})});
+  }
+  const endDuplicate = data.expectConflict('catalog.index_setup_draft', 'index_name_conflict');
+  const endOccupied = data.expectConflict('catalog.index_setup_draft', 'index_setup_storage_occupied');
+  respond(draft, async () => envelope('index_name_conflict_other'));
+  let completeDuplicate;
+  respond(draft, () => new Promise(resolve => { completeDuplicate = resolve; }));
+  respond(draft, async () => envelope('index_setup_storage_occupied'));
+  respond(status, async () => envelope('index_name_conflict'));
+  respond(draft, async () => envelope('index_name_conflict'), {method:'GET'});
+  respond(draft, async () => envelope('index_name_conflict'), {code:500});
+  endDuplicate();
+  endOccupied();
+  respond(draft, async () => envelope('index_name_conflict'));
+  respond(status, async () => { throw Error('response lost: ' + entry); });
+  const settled = data.settle();
+  assert.equal(data.failed[1].body, undefined);
+  completeDuplicate(envelope('index_name_conflict'));
+  await settled;
+  assert.deepEqual(data.failed.map(row => row.expected), [false,true,true,false,false,false,false,false]);
+  assert.deepEqual(data.console.map(row => row.expected), [false,true,true,false,false,false,false]);
+  assert.equal(data.failed[3].body, envelope('index_name_conflict'));
+  assert.equal(data.failed[3].index_id, 'idx_fixture');
+  assert.equal(data.failed[7].body_error, 'response lost: [browser entry omitted]');
+});
+
+test('only one matching response can use a declared conflict', async () => {
+  const page = new EventEmitter();
+  const data = watchPage(page, origin);
+  data.expectConflict('catalog.index_setup_draft', 'index_name_conflict');
+  for (const body of [
+    {schema:'other',ok:false,error:{code:'index_name_conflict'}},
+    {schema:'airk-admin/1',ok:true,error:{code:'index_name_conflict'}},
+    ...Array.from({length:2}, () => ({schema:'airk-admin/1',ok:false,error:{code:'index_name_conflict'}})),
+  ]) {
+    page.emit('response', {url:()=>origin + '/admin/api/v1/call/catalog.index_setup_draft', status:()=>409,
+      request:()=>({method:()=> 'POST'}), text:async()=>JSON.stringify(body)});
+  }
+  await data.settle();
+  assert.deepEqual(data.failed.map(row => row.expected), [false,false,true,false]);
+});
+
 test('only declared unauthorized navigations are recorded as expected', () => {
   const page = new EventEmitter();
   const data = watchPage(page, origin, ['/admin/enter']);

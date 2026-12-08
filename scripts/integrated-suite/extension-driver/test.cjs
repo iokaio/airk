@@ -71,7 +71,7 @@ async function execute(request, extension, api, bootstrap) {
         case 'editor':
             return editorLocation();
         case 'recordInput': {
-            if (typeof request.file !== 'string' || !/^[a-z-]+-request\.json$/.test(request.file)) {
+            if (typeof request.file !== 'string' || !/^[a-z]+(?:-[a-z0-9]+)*-request\.json$/.test(request.file)) {
                 throw Error('Expected a named Records request in the private suite mailbox');
             }
             const file = path.join(process.env.AIRK_INTEGRATED_MAILBOX, request.file);
@@ -108,8 +108,8 @@ async function execute(request, extension, api, bootstrap) {
 
 exports.activate = function activate() {
     if (process.env.AIRK_INTEGRATED_PERSISTENT_WINDOW !== '1') return;
-    // The persistent renderer survives Reload Window. This driver is loaded
-    // again by the replacement extension host and announces its new PID.
+    // An ordinary private window starts this driver on activation. On reload
+    // the replacement extension host announces its own PID.
     void exports.run().catch(error => console.error(error)).finally(() =>
         vscode.commands.executeCommand('workbench.action.quit'));
 };

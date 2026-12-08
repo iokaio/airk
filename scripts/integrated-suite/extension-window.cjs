@@ -48,9 +48,9 @@ function windowsArgument(value) {
 
 async function electron(config) {
     if (config.persistent) {
-        // VS Code's --extensionTestsPath asks the main process to exit when
-        // Reload Window tears down its test host. Keep the same private
-        // development driver in an ordinary window for that one operation.
+        // VS Code's --extensionTestsPath exits on Reload Window and rejects
+        // modal dialogs. Use the same private driver in an ordinary window
+        // for reload and for the real Records confirmation.
         await new Promise((resolve, reject) => {
             const child = spawn(config.editor, [...config.args, '--disable-workspace-trust',
                 '--extensionDevelopmentPath=' + driver], { stdio: 'inherit' });
@@ -156,7 +156,7 @@ class EditorCase {
         const development = fixtureHome ? [driver, installed] : [driver];
         const launch = { editor: this.input.editor, args, development, persistent };
         const index = ++this.windows;
-        this.commands.push({ command: persistent ? 'VS Code persistent reload window' : '@vscode/test-electron runTests', ...launch });
+        this.commands.push({ command: persistent ? 'VS Code private ordinary window' : '@vscode/test-electron runTests', ...launch });
         const file = path.join(this.directory, 'window-' + index + '.log');
         const log = openSync(file, 'wx');
         try {

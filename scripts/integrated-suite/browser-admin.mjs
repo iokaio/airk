@@ -92,7 +92,7 @@ async function verifyCatalog(c, expected, name) {
   await c.compare('same', await c.record(name + '-cli', cli), await c.record(name + '-i3', actual));
 }
 
-async function review(c, name, root, dataRoot, receipt) {
+async function review(c, name, root, dataRoot, receipt, refusalCode) {
   const { page } = c;
   await open(c, 'index-library');
   await button(page, 'Create an index').click();
@@ -106,11 +106,19 @@ async function review(c, name, root, dataRoot, receipt) {
     await storage.press('Tab');
     assert.equal(await storage.inputValue(),dataRoot,'The setup form changed the explicit fixture storage path');
   }
-  const [response] = await Promise.all([
-    page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_draft')),
-    button(page, 'Review setup').click(),
-  ]);
-  const packet = await response.json();
+  const operation = 'catalog.index_setup_draft';
+  const stopExpecting = refusalCode ? c.expectConflict(operation, refusalCode) : () => {};
+  let response, packet;
+  try {
+    [response] = await Promise.all([
+      page.waitForResponse(reply => reply.url() === c.origin + '/admin/api/v1/call/' + operation &&
+        reply.request().method() === 'POST'),
+      button(page, 'Review setup').click(),
+    ]);
+    packet = await response.json();
+  } finally {
+    stopExpecting();
+  }
   const request = response.request().postDataJSON();
   if (receipt) {
     const {ok,result,error} = packet;
@@ -127,6 +135,11 @@ async function review(c, name, root, dataRoot, receipt) {
       assert.equal(normalFixturePath(reviewed.registration.root),normalFixturePath(root));
       assert.equal(normalFixturePath(reviewed.registration.data_root),normalFixturePath(dataRoot),'Setup returned a draft for a different storage path');
     }
+  }
+  if (refusalCode) {
+    assert.equal(response.status(), 409, 'Expected a conflict for ' + refusalCode);
+    assert.equal(packet.ok, false, 'Expected a typed refusal for ' + refusalCode);
+    assert.equal(packet.error?.code, refusalCode);
   }
   return packet;
 }
@@ -250,6 +263,11 @@ export async function withOwnedFixture(c, exercise) {
   await verifyCatalog(c,await catalog(c),'catalog-retired');
 }
 
+export function restartedServiceStatus(page) {
+  return page.getByRole('region', {name: 'Service lifecycle', exact: true}).getByRole('status')
+    .filter({hasText: /^Stop (?:accepted\.|outcome unknown\. Check service status\.) Service restarted\. Sign in again\.$/});
+}
+
 export const adminCases = {
   '5.1': async c => {
     const version = await c.cli(['version'], {name: 'version'});
@@ -329,27 +347,17 @@ export const adminCases = {
   '5.3': async c => {
     if (c.input.recoverFixtureRun) return recoverOwnedFixture(c);
     await withOwnedFixture(c, async ({name,index,query}) => {
-      const {page} = c;
       if (c.runFixtureNote) await c.runFixtureNote({name,index,query});
       await writeFile(join(c.input.tmp, 'occupied-data', 'occupied.txt'), 'Private occupied-storage control\n', {flag: 'wx'});
       for (const [label, indexName, code] of [
-        ['duplicate', name, /name.*(?:taken|in_use|exists|conflict|duplicate)|duplicate.*name/i],
-        ['occupied', name + '-occupied', /storage_occupied/i],
+        ['duplicate', name, 'index_name_conflict'],
+        ['occupied', name + '-occupied', 'index_setup_storage_occupied'],
       ]) {
         const candidateRoot = join(c.input.tmp,label + '-root');
         const candidateData = join(c.input.tmp,label + '-data');
-        let refused = await review(c,indexName,candidateRoot,candidateData);
-        if (refused.ok) {
-          const [applied] = await Promise.all([
-            page.waitForResponse(reply => reply.url().endsWith('/catalog.index_setup_apply')),
-            button(page,'Create index').click(),
-          ]);
-          refused = await applied.json();
-          if (refused.ok) await c.restore(() => retireOwnedFixture(c,indexName,candidateRoot,candidateData));
-        }
+        const refused = await review(c,indexName,candidateRoot,candidateData,label + '-setup-review',code);
         await c.record(label + '-refusal', refused);
-        assert.equal(refused.ok, false, 'Expected a typed refusal for ' + label);
-        assert.match(JSON.stringify(refused), code);
+        if (label === 'duplicate') assert.equal(refused.error.native?.index_id,index);
         await c.capture(label + '-refusal');
       }
       await c.record('negative-reviews-completed',{name});
@@ -450,7 +458,7 @@ export const adminCases = {
     const running = (await c.cli(['service', 'health'], {name:'after'})).observation;
     outageEnded();
     assert.notEqual(running.instance, old);
-    await c.page.getByText('Service restarted. Sign in again.', {exact:true}).waitFor();
+    await restartedServiceStatus(c.page).waitFor({state:'visible'});
     await c.capture('restart-requires-sign-in');
     const ticket = await c.mint('admin');
     await navigateEntry(c.page,ticket.entry,c.origin);

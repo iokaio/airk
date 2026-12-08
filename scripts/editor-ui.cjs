@@ -27,6 +27,15 @@ function checkboxFillExpressions(button,groups){
     const lookup=`const buttons=[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()===${JSON.stringify(button)});const form=buttons.length===1?buttons[0].closest('form'):null;if(!form)return false;const rows=[];for(const group of ${JSON.stringify(groups)}){const fields=[...form.querySelectorAll('fieldset')].filter(f=>f.querySelector('legend')?.textContent.trim()===group.legend);if(fields.length!==1||fields[0].disabled)return false;const labels=[...fields[0].querySelectorAll('label')].map(label=>({name:(label.querySelector('strong')?.textContent??label.textContent).trim(),node:label.querySelector('input[type="checkbox"]')}));if(labels.some(row=>!row.node||row.node.disabled)||group.names.some(name=>labels.filter(row=>row.name===name).length!==1))return false;rows.push(...labels.map(row=>({...row,value:group.names.includes(row.name)})));}`;
     return {ready:`(()=>{${lookup}return true;})()`,apply:`(()=>{${lookup}for(const {node,value}of rows){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'checked').set.call(node,value);node.dispatchEvent(new Event('change',{bubbles:true}));}return true;})()`,readback:`(()=>{${lookup}return rows.every(({node,value})=>node.checked===value);})()`};
 }
+// Search scope publishes the real command result and then reads choices again.
+function scopeCommandResult(messages, status) {
+    const outcome = status ? messages.find(reply => reply.ok === true && reply.data?.status === status) : undefined;
+    if (status && !outcome) return;
+    const view = messages.slice(outcome ? messages.indexOf(outcome) + 1 : 0)
+        .findLast(reply => reply.ok === true && reply.data?.searchScope)?.data;
+    if (view) return { view, ...(outcome ? { outcome: outcome.data } : {}) };
+}
+
 function clearedSearchScope(value){
     const scope=value?.searchScope;
     return value?.outcome?.status==='search_scope_cleared'&&
@@ -354,6 +363,72 @@ async function editorUi(port,deadline=Date.now()+600000){
         await dispatch(explorerPredicate,`!!${query}`,`(()=>{const b=${query};if(!b)return false;b.click();return true;})()`);
         return settled(v=>v.detail?.detail?.item?.value?.id===id);
     }
+    async function selectWindowScope(request) {
+        const state = 'window.__airkSuiteScopeReplies';
+        const panel = `[...document.querySelectorAll('.indexing-screen article')].find(a=>a.querySelector('h2')?.textContent==='Search scope')`;
+        const refreshEnabled = `[...(${panel})?.querySelectorAll('button')??[]]
+            .some(button=>button.textContent==='Refresh choices'&&!button.disabled)`;
+        await until(async () => (await service(`!!(${panel})`))?.value, 'the Search scope panel');
+        const attached = await service(`(()=>{
+            const replies=[];
+            const listener=({data})=>{
+                if(data?.v!==1||data.type!=='result'||!/^w[0-9]+$/.test(data.requestId))return;
+                replies.push(data);
+                if(replies.length>16)replies.shift();
+            };
+            window.addEventListener('message',listener);
+            ${state}={replies,listener};
+            return true;
+        })()`);
+        if (!attached?.value) throw Error('Search scope renderer is unavailable');
+        const diagnostic = activeReadDiagnostic;
+        async function perform(label, status) {
+            // Wait for automatic choice hydration before starting a new action's observation.
+            await until(async () => (await service(refreshEnabled))?.value, 'Search scope ready for ' + label);
+            const reset = await service(`${state}&&(${state}.replies.length=0,true)`);
+            if (!reset?.value) throw Error('Search scope renderer changed before ' + label);
+            await click(label, 'Search scope');
+            return until(async () => {
+                const observed = (await service(`({replies:${state}?.replies,settled:${refreshEnabled},
+                    error:document.querySelector('.indexing-screen [role="alert"]')?.innerText})`))?.value;
+                if (!observed?.replies) throw Error('Search scope renderer changed after ' + label);
+                if (!observed.settled) return;
+                const result = scopeCommandResult(observed.replies, status);
+                if (result) {
+                    retainUiDiagnostic(diagnostic.native, result);
+                    return result;
+                }
+                const refusal = observed.replies.find(reply => reply.ok === false);
+                if (refusal || observed.error) {
+                    const failure = refusal?.error ?? observed.error;
+                    retainUiDiagnostic(diagnostic.native, failure);
+                    throw Error('Search scope ' + label + ' failed: ' + JSON.stringify(failure));
+                }
+            }, 'the Search scope result after ' + label);
+        }
+        try {
+            const { view } = await perform('Refresh choices');
+            const target = view.searchScope.projects.filter(project => project.name === request.setName);
+            if (target.length !== 1 || target[0].id !== request.project) throw Error('The exact fixture index set is missing from Search scope');
+            if (view.searchScope.active) {
+                const cleared = await perform('Clear search scope', 'scope_released');
+                const scope = cleared.view.searchScope;
+                if (scope.active || scope.selectedIndexIds.length || scope.selectedProjectIds.length) {
+                    throw Error('Search scope retained a selection after Clear');
+                }
+            }
+            await checkboxes('Apply selection',[{legend:'Indexes',names:[]},{legend:'Index sets',names:[request.setName]}]);
+            const selected = await perform('Apply selection', 'scope');
+            const scope = selected.view.searchScope;
+            if (!scope.active || scope.outOfDate || scope.selectedIndexIds.length ||
+                scope.selectedProjectIds.length !== 1 || scope.selectedProjectIds[0] !== request.project) {
+                throw Error('The applied Search scope does not match the exact fixture index set');
+            }
+            return selected;
+        } finally {
+            await service(`(()=>{if(${state}){window.removeEventListener('message',${state}.listener);delete ${state};}})()`);
+        }
+    }
     async function indexing(request){
         const previous=actionDeadline,previousDiagnostic=activeReadDiagnostic;actionDeadline=editorActionDeadline(deadline);
         const diagnostic=activeReadDiagnostic=beginUiDiagnostic(readDiagnostics,{action:request.action,sequence:request.sequence,native:[],rendered:[]});
@@ -453,6 +528,7 @@ async function editorUi(port,deadline=Date.now()+600000){
                 await openDetails('Create an index set');await fill('Create index set',{'Index set name':request.name});
                 await checkboxes('Create index set',[{legend:'Include indexes',names:[request.indexName]}]);
                 return afterClick('Create index set',v=>v.outcome?.status==='index_set_saved'&&v.detail?.detail?.item?.value?.id===v.outcome.id);
+            case 'windowScopeSelect':return selectWindowScope(request);
             case 'scopeSelect':{
                 await afterClick('Refresh choices',v=>!!v.searchScope);
                 // Each explicit selection gets its actual new native grant. Retained
@@ -511,4 +587,4 @@ async function editorUi(port,deadline=Date.now()+600000){
     }
     return {dispatch,dispatchReceipts:()=>structuredClone(dispatchLog),diagnostics:()=>({picker:structuredClone(pickerDiagnostics),mutations:structuredClone(mutationDiagnostics),read_observations:structuredClone(readDiagnostics),reads,dispatches}),document,workbench,service,quickPick,confirm,indexing,catalog,click,approveRepair,responseMode,until,close(){for(const client of clients.values())client.close();}};
 }
-module.exports={editorUi,until,formFillExpressions,checkboxFillExpressions,clearedSearchScope,appliedReviewMatches,observeReviewedApply,privateEditorEnvironment,privateClientEnvironment,openUsageAdministration,retainUiDiagnostic,beginUiDiagnostic,editorActionDeadline,editorRemainingBudget,clickDispatchExpression,retryUnclicked};
+module.exports={editorUi,until,formFillExpressions,checkboxFillExpressions,scopeCommandResult,clearedSearchScope,appliedReviewMatches,observeReviewedApply,privateEditorEnvironment,privateClientEnvironment,openUsageAdministration,retainUiDiagnostic,beginUiDiagnostic,editorActionDeadline,editorRemainingBudget,clickDispatchExpression,retryUnclicked};

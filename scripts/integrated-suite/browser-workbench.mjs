@@ -395,6 +395,16 @@ async function saveAndReopenFixtureNote(c, fixture, base, database, note) {
 
 export {search as searchWorkbench, cite as citeWorkbench};
 
+export async function readPreviewAttachment(page) {
+  const summary = page.locator('summary').filter({hasText: /^Exact outgoing attachment$/});
+  await summary.waitFor({state:'visible'});
+  const disclosure = summary.locator('..');
+  if (await disclosure.getAttribute('open') === null) await summary.click();
+  const packet = disclosure.getByLabel('Attachment text', {exact:true});
+  await packet.waitFor({state:'visible'});
+  return JSON.parse(await packet.textContent());
+}
+
 export const workbenchCases = {
   '6.1': async c => {
     const query = c.queries[0];
@@ -465,9 +475,7 @@ export const workbenchCases = {
         await folder.selectOption(choices.find(value => value.toLowerCase() === c.input.munarium.toLowerCase()) ?? choices[0]);
       }
       await c.page.locator('[data-help-action=prepare-turn]:visible').click();
-      const packet = c.page.getByLabel('Attachment text',{exact:true});
-      await packet.waitFor();
-      const attachment = JSON.parse(await packet.textContent());
+      const attachment = await readPreviewAttachment(c.page);
       assert.ok(attachment.items.length, 'Preview omitted the attached evidence');
       const primary = catalogRows(await c.cli(['library','list','--all']),'index').find(row=>row.name==='munarium');
       for (const item of attachment.items) assert.equal(item.origin.index_id,primary.id);

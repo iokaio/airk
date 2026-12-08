@@ -358,14 +358,14 @@ async function readProcessRoster(c) {
     return JSON.parse(receipt.stdout || '[]');
 }
 
-async function withEditorRecords(c, exercise) {
+async function withEditorRecords(c, exercise, options) {
     const dirs = c.input.recordFixtures[c.id].map(({ slot, fixtureName }) => ({
         slot, fixtureName, directory: path.join(c.directory, slot),
     }));
     await withRecordProject(c, dirs, async fixture => {
         const notes = await seedRecords(c, fixture);
         try {
-            await boot(c);
+            await boot(c, options);
             await exercise(fixture, notes);
         } finally {
             try {
@@ -397,8 +397,8 @@ async function writeRetainedRecords(c, file) {
 
 async function browseEditorRecords(c, fixture, notes) {
     await c.command('airk.explorer.open', '#indexing/window');
-    const selected = await c.ui.indexing({ action: 'scopeSelect', setName: fixture.name, project: fixture.project });
-    await c.record('records-window-selection', selected.outcome);
+    const selected = await c.ui.indexing({ action: 'windowScopeSelect', setName: fixture.name, project: fixture.project });
+    await c.record('records-window-selection', selected);
     const args = { view: 'project_list', project_id: fixture.project, classes: [reviewClass] };
     const file = path.join(c.directory, 'retained-record-list.json');
     const request = await c.record('browse-records-request', args);
@@ -422,7 +422,7 @@ async function editorRecordRequest(c, label, request) {
     await c.request('recordInput', { file: path.basename(file) });
     await Promise.all([
         c.command('airk.workbench2.runRecordRequest'),
-        c.ui.confirm('Run request', ['Run the Workbench record request in the active editor']),
+        c.ui.confirm('Run request', ['Run the Workbench record request in the active editor using your local AIRK installation?']),
     ]);
     const reply = await c.request('recordReply');
     await c.record(label + '-editor', reply);
@@ -791,7 +791,7 @@ const cases = {
         await withEditorRecords(c, async (fixture, [note]) => {
             await transferFromEditor(c, fixture, note, (label, request) => editorRecordRequest(c, label, request));
             await c.takeScreenshot('records-transfer');
-        });
+        }, { persistent: true });
     },
     async '13.10'(c) {
         const { workspace, index, query } = await coveringWorkspace(c);
