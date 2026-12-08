@@ -38,7 +38,7 @@ Commit the result of `apply` as its own commit. Keep hand-written documents in s
 
 ### Applying it to a newer branch
 
-To rebase the reorganization, start from the newer `feat/workbench2`, restore this folder, and run `apply` again. Then commit, and cherry-pick the hand-written document commits on top. A run on a tree where the moves are already made changes nothing. It still repoints any reference to an old path that arrived later.
+To rebase the reorganization, start from the newer `feat/workbench2`, restore this folder, and run `apply` again. Then commit, and cherry-pick the hand-written commits on top, in this order: `31af938fb` (documentation hub and history), `b6fab1395` (documents for AI agents, `llms.txt` and README pointers) and `f6e0e1dd9` (the pointer sentence in `CLAUDE.md` and `AGENTS.md`). The pointer commit links `docs/ai/README.md`, so it must follow the commit that adds that file. A run on a tree where the moves are already made changes nothing. It still repoints any reference to an old path that arrived later.
 
 `docs/README.md` is a special case. The map moves the old index to `docs/history/superseded/` with the `no-retarget` flag, so links to `docs/README.md` keep pointing at that path. The new hub is added there by a hand-written commit. Until that commit is applied, links to `docs/README.md` do not resolve and `check` reports them.
 
