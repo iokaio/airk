@@ -5,3 +5,6 @@
 scripts/dev/d6_archive_docs.py :: (../simplify-plan.md) => (campaigns/simplify/simplify-plan.md)
 # A path built from parts.
 scripts/dev/extract_crate.py :: ROOT / "docs" / "simplify" / "airk-cli-groups.json" => ROOT / "docs" / "history" / "campaigns" / "simplify" / "airk-cli-groups.json"
+# A test tree built from path parts, for the context files named in scripts/dev/simplify_metrics.py.
+scripts/tests/test_simplify_metrics.py :: (root / "docs").mkdir() => (root / "docs" / "architecture").mkdir(parents=True)
+scripts/tests/test_simplify_metrics.py :: (root / "docs" / "architecture.md") => (root / "docs" / "architecture" / "architecture.md")

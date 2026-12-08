@@ -117,7 +117,7 @@ class Config:
                 self.literals.append((path.strip(), old.encode("utf-8"), new.encode("utf-8")))
 
     def excluded(self, path):
-        return path.startswith(SELF_DIR) or any(fnmatch.fnmatchcase(path, glob) for glob in self.no_edit)
+        return any(fnmatch.fnmatchcase(path, glob) for glob in self.no_edit)
 
     def is_frozen(self, path):
         return any(fnmatch.fnmatchcase(path, glob) for glob in self.frozen)
@@ -296,7 +296,7 @@ def build_plan(root, config, layout):
         if not full.is_file() or full.stat().st_size > MAX_BYTES:
             continue
         data = full.read_bytes()
-        if not is_text(path, data) or config.is_frozen(path):
+        if not is_text(path, data) or config.is_frozen(path) or path.startswith(SELF_DIR):
             continue
         suffix = posixpath.splitext(path)[1].lower()
         final = layout.pending.get(path, path)
