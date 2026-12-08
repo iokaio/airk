@@ -246,7 +246,7 @@ async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>>
                 _ => serde_json::Value::Null,
             };
     }
-    let path = renewal_receipt_directory(window).join(format!(
+    let path = renewal_receipt_directory(window)?.join(format!(
         "{}.json",
         airk_kernel::service_broker::new_instance_id()?
     ));
@@ -271,10 +271,10 @@ async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>>
 }
 
 /// Failure receipts survive private installation and source fixture teardown.
-pub fn renewal_receipt_directory(window: &Window) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../artifacts/testing/combined-reads/window-renewals")
-        .join(window.window_id.to_string())
+pub fn renewal_receipt_directory(window: &Window) -> Result<PathBuf> {
+    Ok(super::combined_read_output_root()?
+        .join("window-renewals")
+        .join(window.window_id.to_string()))
 }
 
 pub async fn close_window(control: &Path, window: &Window) -> Result<()> {

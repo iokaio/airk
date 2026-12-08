@@ -3179,11 +3179,7 @@ fn parity_difference(label: &str, left: &Value, right: &Value) -> Result<Option<
 }
 
 fn save_replies(label: &str, replies: &Value) -> Result<PathBuf> {
-    let output = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .context("workspace root missing")?
-        .join("artifacts/testing/combined-reads");
+    let output = common::combined_read_output_root()?;
     fs::create_dir_all(&output)?;
     let path = output.join(format!(
         "{}.json",
@@ -3799,7 +3795,7 @@ async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() ->
     let missing = f.control.join("missing-renewal-endpoint");
     assert!(pipe::renew_if_known(&missing, &old).await.is_err());
     let mut reasons = Vec::new();
-    for entry in fs::read_dir(pipe::renewal_receipt_directory(&old))? {
+    for entry in fs::read_dir(pipe::renewal_receipt_directory(&old)?)? {
         let raw = fs::read_to_string(entry?.path())?;
         assert!(!raw.contains(old.lease.as_str()) && !raw.contains(wrong_lease.lease.as_str()));
         let report: Value = serde_json::from_str(&raw)?;

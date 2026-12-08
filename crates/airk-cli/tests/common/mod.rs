@@ -33,6 +33,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Retained diagnostics from combined-read fixtures survive private runtime teardown.
+pub(crate) fn combined_read_output_root() -> anyhow::Result<PathBuf> {
+    Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .context("workspace root missing")?
+        .join("artifacts/testing/combined-reads"))
+}
+
 pub(crate) type FixtureForeground = reviewed::FixtureForeground;
 type Scope = (PathBuf, PathBuf, String);
 static FIXTURES: OnceLock<Mutex<HashMap<Scope, Weak<Service>>>> = OnceLock::new();
