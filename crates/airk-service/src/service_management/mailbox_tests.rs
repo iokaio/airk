@@ -57,3 +57,136 @@ fn blocked_maintenance_preserves_fifo_capacity_and_its_completion_slot() {
         Event::Closed
     ));
 }
+
+#[test]
+fn retirement_draft_after_restart_waits_for_the_writable_registry() -> anyhow::Result<()> {
+    use airk_core::{
+        catalog_management::CatalogOperation,
+        catalog_setup::SetupSource,
+        catalog_source_change::IndexRetirementReason,
+        catalog_source_draft::{SourceMutationDraftSelection, SourceMutationSelection},
+        identity::Incarnation,
+        service::{ControlResponse, ProjectRegistration, RequestKey},
+    };
+    use airk_host::catalog_test_fixture::{authority_one, reviewed_index};
+    use std::sync::atomic::AtomicUsize;
+
+    let dir = tempfile::tempdir()?;
+    let base = dir.path().canonicalize()?;
+    let root = base.join("control");
+    let previous = Incarnation::from_bytes([11; 16]);
+    let current = Incarnation::from_bytes([12; 16]);
+    let mut registry = authority_one(&root, previous)?;
+    let old_lease = airk_store::service::ServiceLease::acquire(&root)?;
+    registry.record_service_instance(&old_lease, previous)?;
+    let project = ProjectRegistration::new(
+        base.join("source").to_str().unwrap().into(),
+        base.join("storage").to_str().unwrap().into(),
+        "retirement".into(),
+    )?;
+    reviewed_index(
+        &mut registry,
+        &project,
+        vec![SetupSource {
+            canonical_path: project.root.clone(),
+            aliases: Vec::new(),
+            owner: true,
+        }],
+        36,
+    )?;
+    let index = registry
+        .catalog_index_for_binding(project.binding)?
+        .unwrap();
+    drop(registry);
+    drop(old_lease);
+
+    let lease = airk_store::service::ServiceLease::acquire(&root)?;
+    let mut registry = super::ServiceRegistry::open(&root, current)?;
+    registry.record_service_instance(&lease, current)?;
+    airk_host::install_layout::record_registry_root(&lease, registry.incarnation()?)?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    assert_eq!(registry.recorded_service_instance()?, Some(current));
+    assert_eq!(namespace, previous);
+    let key = RequestKey {
+        namespace,
+        epoch,
+        nonce: Incarnation::from_bytes([144; 16]),
+    };
+    let revision = registry.catalog_state()?.unwrap().revision;
+    let selection = SourceMutationDraftSelection {
+        key: key.clone(),
+        expected_catalog_revision: revision,
+        index_id: index.id,
+        change: SourceMutationSelection::RetireIndex,
+    };
+    // The receiver is in the same state as the actor during an exclusive
+    // maintenance turn. No other process can invalidate this saved observation.
+    let registry = Ok(registry);
+    let observations = super::observation::SavedObservations::new(&registry, None, current);
+    let mut registry = registry?;
+    let (sender, inbox) = mailbox::channel(2);
+    let submit = |method| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let entry = Envelope::Request(Box::new(method), ManagementReply::Control(tx), None);
+        assert!(sender.try_send(entry).is_ok());
+        rx
+    };
+    let mut rx = submit(ControlMethod::CatalogSourceMutationDraft { selection });
+    let mut status = submit(ControlMethod::CatalogPolicyStatus { index_id: index.id });
+    let pending = AtomicUsize::new(2);
+    let Event::Request(next) = inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now()))
+    else {
+        anyhow::bail!("committed policy status was unavailable during maintenance");
+    };
+    inbox.settle_observation(observations.serve(&root, next, &pending, false));
+    if let Ok(premature) = rx.try_recv() {
+        anyhow::bail!(
+            "source draft answered during maintenance: {}",
+            serde_json::to_string(&premature)?
+        );
+    }
+    assert!(
+        matches!(status.try_recv()?, ControlResponse::CatalogPolicyStatus {
+        index_id, snapshot: None, job: None,
+    } if index_id == index.id)
+    );
+    assert!(matches!(
+        inbox.next(mailbox::WaitFor::Maintenance, Some(Instant::now())),
+        Event::Timeout
+    ));
+    let Event::Request(next) = inbox.next(mailbox::WaitFor::Requests, Some(Instant::now())) else {
+        anyhow::bail!("draft lost its original mailbox slot");
+    };
+    let Envelope::Request(method, reply, _) = next.request else {
+        anyhow::bail!("expected the original draft");
+    };
+    let response = super::registry_request(&mut registry, &root, *method, None);
+    assert!(reply.send(response).is_ok());
+    let reply = rx.try_recv()?;
+    let ControlResponse::CatalogSourceMutationDraft { draft } = reply else {
+        anyhow::bail!(
+            "source draft refused on the returned owner: {}",
+            serde_json::to_string(&reply)?
+        );
+    };
+    draft.validate()?;
+    assert_eq!(draft.request.key, key);
+    assert_eq!(draft.request.expected_catalog_revision, revision);
+    assert_eq!(
+        draft.request.operation,
+        CatalogOperation::RetireIndex {
+            id: index.id,
+            expected_definition_revision: index.definition_revision,
+            expected_source_revision: index.source_revision,
+            reason: IndexRetirementReason::Explicit,
+        },
+    );
+    assert_eq!(registry.catalog_state()?.unwrap().revision, revision);
+    assert!(registry.is_registered(project.binding)?);
+    assert!(
+        registry
+            .catalog_receipt(draft.request.caller, &key)?
+            .is_none()
+    );
+    Ok(())
+}

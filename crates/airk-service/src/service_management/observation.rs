@@ -2,8 +2,8 @@
 //! Observe committed metadata independently while the mutable registry and
 //! coordinator belong to maintenance. Only that owner can reconcile a clock.
 use super::{
-    CatalogRuntime, ControlMethod, ControlResponse, Envelope, ServiceRegistry, effect_refusal,
-    mailbox::Queued, registry_failure_code, registry_request, request_is_read_only,
+    CatalogRuntime, ControlResponse, Envelope, ServiceRegistry, effect_refusal, mailbox::Queued,
+    registry_failure_code, registry_request, request_can_use_saved_registry,
 };
 use airk_catalog_control::catalog_admission::NativeCatalogAdmission;
 use airk_core::identity::Incarnation;
@@ -17,10 +17,7 @@ pub(super) const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Envelope {
     pub(super) fn is_saved_observation(&self) -> bool {
-        // A CatalogReceipt can settle a retained native fence and its cleanup.
-        // A request for a scoped worker connection also changes live admission.
-        matches!(self, Self::Request(method, _, _) if
-            request_is_read_only(method) && !matches!(**method, ControlMethod::CatalogReceipt { .. }))
+        matches!(self, Self::Request(method, _, _) if request_can_use_saved_registry(method))
     }
 }
 

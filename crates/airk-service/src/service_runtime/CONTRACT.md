@@ -184,9 +184,13 @@ A saved observation checks the original registry namespace and service
 instance. For an active catalog it also checks the live gate clock. Store
 discards an observation if a concurrent commit changes its database view.
 Requests needing reconciliation retain their original place and identity.
-Mutations, native connection issues and fence-reconciling catalog receipts
-wait for the exclusive owner. A worker completion wakes the actor even when
-all 32 request slots are occupied. Recovery and checkpoint freezes fence
+Mutations, native connection issues, fence-reconciling catalog receipts and
+source mutation drafts wait for the exclusive owner. A source draft previews
+its requested change inside a write transaction and rolls it back. When
+maintenance returns the writable registry, the original draft keeps its
+request key, selected index, catalog revision and reply deadline. A worker
+completion wakes the actor even when all 32 request slots are occupied.
+Recovery and checkpoint freezes fence
 admission. The service retains its ownership lease and pending-work charge
 until the maintenance turn settles, including during shutdown.
 

@@ -423,8 +423,17 @@ fn execute_request(registry: &mut ServiceRegistry, method: ControlMethod) -> Con
     execute(registry, method).unwrap_or_else(|error| failure_response(error, read_only))
 }
 fn request_is_read_only(method: &ControlMethod) -> bool {
-    // A failed observation has no effects to replay. RequestEpoch prunes receipts,
-    // and all mutations remain outside this whitelist, even when receipt-keyed.
+    // Source previews roll back their writes. A receipt can reconcile a native
+    // fence. Both retain their existing read-contention response on the owner.
+    request_can_use_saved_registry(method)
+        || matches!(
+            method,
+            ControlMethod::CatalogSourceMutationDraft { .. } | ControlMethod::CatalogReceipt { .. }
+        )
+}
+
+fn request_can_use_saved_registry(method: &ControlMethod) -> bool {
+    // Every listed handler can run on a query-only connection during maintenance.
     matches!(
         method,
         ControlMethod::CatalogPage { .. }
@@ -432,7 +441,6 @@ fn request_is_read_only(method: &ControlMethod) -> bool {
             | ControlMethod::CatalogContext { .. }
             | ControlMethod::CatalogHostContext { .. }
             | ControlMethod::CatalogLegacyBinding { .. }
-            | ControlMethod::CatalogSourceMutationDraft { .. }
             | ControlMethod::CatalogSourceChangeObservation { .. }
             | ControlMethod::CatalogPendingSourceChange { .. }
             | ControlMethod::CatalogPolicyStatus { .. }
@@ -440,7 +448,6 @@ fn request_is_read_only(method: &ControlMethod) -> bool {
             | ControlMethod::CatalogIndexRetirementEvidence { .. }
             | ControlMethod::CatalogIndexSetupDraft { .. }
             | ControlMethod::CatalogIndexSetupReceipt { .. }
-            | ControlMethod::CatalogReceipt { .. }
             | ControlMethod::Job { .. }
             | ControlMethod::RequestReceipt { .. }
             | ControlMethod::ConfigurationResult { .. }
