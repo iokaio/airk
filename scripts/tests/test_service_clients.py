@@ -1174,9 +1174,14 @@ class ServiceClientTests(unittest.TestCase):
                     self.assertEqual([call.args for call in transport.call_args_list],
                                      [(json.dumps(method), 1.0)] * 2)
             for method in ({"connect": {"project": "original"}},
-                           {"admin_native_open": {"deadline_ns": 10}}):
+                           {"admin_native_open": {"deadline_ns": 10}},
+                           {"workbench_scoring": {"request": {
+                               "operation": "score_screen_context", "query": "Fixture",
+                               "ordinary_count": 0, "candidates": [],
+                           }}}):
                 with self.subTest(method=method):
-                    transport = unittest.mock.Mock(return_value=unknown)
+                    transport = unittest.mock.Mock(
+                        side_effect=[unknown, AssertionError("unexpected registry replay")])
                     with self.assertRaisesRegex(AssertionError, "outcome unknown"):
                         CLIENTS.metadata_rpc(transport, method, deadline=1.0)
                     transport.assert_called_once_with(json.dumps(method), 1.0)

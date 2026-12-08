@@ -2504,6 +2504,9 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             ToolsCatalogDetail, WindowLease,
         },
         usage::ClientFamily,
+        workbench_scoring::{
+            ContextCandidate, Request as Scoring, STATUS_SCHEMA, Status, Verification,
+        },
     };
     use common::registry;
     use std::{collections::VecDeque, future::pending, time::Duration};
@@ -2558,6 +2561,34 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
     let catalog = serde_json::to_value(Response::ToolsCatalog {
         document: r#"{"tools":[]}"#.into(),
     })?;
+    let scoring_status = Method::WorkbenchScoring {
+        request: Scoring::Status,
+    };
+    let observed_status = serde_json::to_value(Response::WorkbenchScoring {
+        scoring: Status {
+            schema: STATUS_SCHEMA.into(),
+            configuration_revision: "1111111111111111".into(),
+            search_enabled: true,
+            screen_context_enabled: true,
+            target: None,
+            model: "Fixture model".into(),
+            model_revision: "fixture-revision".into(),
+            catalog_sha256: project,
+            verification: Verification::Unchecked,
+            active_route: None,
+            ordinary_retrieval: true,
+        },
+    })?;
+    let screen_context = Method::WorkbenchScoring {
+        request: Scoring::ScoreScreenContext {
+            query: "Where is the fixture scope?".into(),
+            ordinary_count: 1,
+            candidates: vec![ContextCandidate {
+                item_id: nonce,
+                text: "The fixture owns this scope.".into(),
+            }],
+        },
+    };
     let section = "[profile:fixture]";
     let settings_request = SettingsApply {
         expected_revision: "1111111111111111".into(),
@@ -2605,6 +2636,16 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             Ok(serde_json::to_value(&prepared)?),
         ),
         (tools.clone(), Some((tools, catalog.clone())), Ok(catalog)),
+        (
+            scoring_status.clone(),
+            Some((scoring_status, observed_status.clone())),
+            Ok(observed_status),
+        ),
+        (
+            screen_context,
+            None,
+            Err("fixture registry outcome unknown"),
+        ),
         (
             Method::AgentSettingsApply {
                 request: settings_request.clone(),
