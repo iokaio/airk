@@ -295,6 +295,7 @@ COPY packages/contracts-gen/i3.ts ./packages/contracts-gen/i3.ts
 COPY scripts/build-admin-assets.py ./scripts/build-admin-assets.py
 COPY scripts/combined_evidence.py ./scripts/combined_evidence.py
 COPY scripts/http_fixture.py ./scripts/http_fixture.py
+COPY scripts/registry-settlements.json ./scripts/registry-settlements.json
 COPY scripts/split_receipts.py ./scripts/split_receipts.py
 COPY scripts/standalone-installer-contract.py ./scripts/standalone-installer-contract.py
 # Additional exact Workbench source and test inputs.
