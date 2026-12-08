@@ -4,6 +4,16 @@
 owns scope admission and the native worker checks the selected authority.
 The closed Query envelope refuses unrecognized fields.
 
+## Combined member deadlines
+
+The original request bounds readiness and delivery for the whole selection.
+An ordinary member starts its execution share after admission to its scoped
+worker channel. The earlier of that share and the original parent deadline
+bounds execution. A combined Find or Related read starts the share inside
+the worker after acquiring its publication reader. Count and byte limits,
+admission capacity, cancellation, settlement and source-policy fences still
+apply at their respective boundaries. [Decision 89](../../../../docs/Workbench-v2/combined-read-rework.md)
+
 ## D06 accepted read and connection admission are separate clocks
 
 The existing55-second client reuse cutoff and60-second native broker/worker

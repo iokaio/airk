@@ -1309,6 +1309,70 @@ fn agent_code_clock_requires_i4_admission() -> Result<()> {
     Ok(())
 }
 
+fn set_memberships(
+    project_id: QueryProjectId,
+    count: u8,
+) -> Vec<airk_core::index_catalog::GrantedMembership> {
+    use airk_core::index_catalog::{
+        GrantedMembership, Membership, PathScope, ScopeAtom, SourceRootId,
+    };
+
+    (1..=count)
+        .map(|n| GrantedMembership {
+            membership: Membership {
+                project_id,
+                index_id: IndexId::from_identity(Incarnation::from_bytes([n; 16])),
+                revision: CatalogRevision::INITIAL,
+                scope: vec![ScopeAtom {
+                    source_root_id: SourceRootId::from_identity(Incarnation::from_bytes([n; 16])),
+                    kind: PathScope::Subtree,
+                    path: String::new(),
+                }],
+            },
+            source_revision: CatalogRevision::INITIAL,
+            policy_epoch: 0,
+            policy_digest: None,
+        })
+        .collect()
+}
+
+fn open_find_request(
+    member_count: u8,
+    limit: usize,
+) -> Result<airk_kernel::combined_reads::CompositionRequest> {
+    use airk_core::scoped_reads::{ScopeSelectionObservation, SelectionOwnerKind};
+
+    let project_id = QueryProjectId::from_identity(Incarnation::from_bytes([99; 16]));
+    let basis = set_memberships(project_id, member_count);
+    let observation = ScopeSelectionObservation {
+        owner: SelectionOwnerKind::Agent,
+        scope_identity: Sha256Digest::from_bytes([42; 32]),
+        catalog_revision: CatalogRevision::INITIAL,
+    };
+    let selection = QuerySelection {
+        project_ids: vec![project_id],
+        index_ids: None,
+        member_availability: MemberAvailability::Report,
+    }
+    .resolve_selection(&basis, observation)?;
+    Ok(airk_kernel::combined_reads::CompositionRequest {
+        selection,
+        authority: observation.scope_identity,
+        observed_from_unix_ms: 1,
+        observed_to_unix_ms: 2,
+        index_names: Default::default(),
+        budgets: SharedBudgets {
+            limit,
+            max_bytes: 16384,
+            deadline_ms: 5000,
+            limit_per_index: None,
+            verification_max_sources: 8,
+            verification_max_bytes: 16777216,
+            verification_deadline_ms: 2000,
+        },
+    })
+}
+
 /// Poll the real receiver while its resource is still unavailable. If its timer
 /// fires before readiness, retain that result even after the gate opens.
 async fn release_at<T>(
@@ -1333,6 +1397,131 @@ async fn release_at<T>(
         Some(value) => value,
         None => read.await,
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_open_find_members_preserve_rank_or_disclose_both_deadlines() -> Result<()> {
+    use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
+    use airk_core::{evidence::RevisionEnvelope, identity::RevisionToken};
+    use airk_kernel::combined_reads::{AgentMemberInput, compose_agent};
+    use tokio::time::Instant;
+
+    let request = open_find_request(2, 8)?;
+    let allocations = request.budgets.allocate(&request.selection)?;
+    let root = std::env::current_dir()?;
+    // Index A has one definition and index B has no match. In each case
+    // reading after publication readiness is immediate. The third case
+    // spends 3 s waiting for readiness and no time executing the query.
+    for ready_ms in [0, 5001, 3000] {
+        let held = ready_ms > 5000;
+        let started = Instant::now();
+        let parent = started + Duration::from_secs(5);
+        let read = |position: usize, ready: tokio::sync::oneshot::Receiver<()>| {
+            let member = &request.selection.members[position];
+            let (run, due) = agent::member_deadline(started, parent, allocations[position]);
+            assert!(run);
+            let token = RevisionToken {
+                incarnation: member.index_id.identity(),
+                generation: 1,
+                revision: Sha256Digest::from_bytes([7; 32]),
+            };
+            let range = json!({"start":1,"end":1});
+            let (outcome, hits, indexed) = if position == 0 {
+                (
+                    "found",
+                    vec![json!({"path":"probe.rs","line":1,"range":range,
+                    "kind":"definition","role":"source","live":"current"})],
+                    vec![range],
+                )
+            } else {
+                ("nothing_found", vec![], vec![])
+            };
+            let reply = json!({
+                "result":{"schema":"airk.agent.find/1","query":"probe","kind":"definition",
+                    "revision":token.to_string(),"outcome":outcome,"total":hits.len(),"dropped":0,"results":hits},
+                "projection":{"publication":RevisionEnvelope::new("probe".into(),token),
+                    "scope_fingerprint":request.authority,
+                    "sources":[{"source_root_id":member.scope[0].source_root_id,
+                        "original_root":root,"primary":true,"aliases":[]}]},
+                "indexed_ranges":indexed,"source_check_limited":false
+            });
+            agent::receive_member(due, run, async move {
+                ready.await?;
+                Ok(reply)
+            })
+        };
+        let (open_a, ready_a) = tokio::sync::oneshot::channel();
+        let (open_b, ready_b) = tokio::sync::oneshot::channel();
+        let reads = async { tokio::try_join!(read(0, ready_a), read(1, ready_b)) };
+        let (a, b) = release_at(reads, Duration::from_millis(ready_ms), || {
+            let _ = open_a.send(());
+            let _ = open_b.send(());
+        })
+        .await?;
+        let inputs = [a, b]
+            .into_iter()
+            .zip(&allocations)
+            .map(|(read, allocation)| AgentMemberInput {
+                index_id: allocation.index_id,
+                read,
+                elapsed_ms: None,
+            })
+            .collect();
+        let body = serde_json::to_value(compose_agent(
+            &request,
+            AgentCodeOperation::FindCode,
+            inputs,
+        )?)?;
+        assert_eq!(
+            body["partial"], held,
+            "set publications ready at {ready_ms} ms of 5000 ms: coverage {}, continuation {}",
+            body["agent_evidence"]["members"], body["agent_evidence"]["continuation"]
+        );
+        assert_eq!(body["members"].as_array().unwrap().len(), 2);
+        for (i, allocation) in allocations.iter().enumerate() {
+            assert_eq!(body["members"][i]["index_id"], json!(allocation.index_id));
+            assert_eq!(
+                body["members"][i]["outcome"],
+                if held { "failed" } else { "complete" }
+            );
+            let evidence = &body["agent_evidence"]["members"][i];
+            assert_eq!(
+                evidence["coverage"],
+                if held { "unavailable" } else { "complete" }
+            );
+            assert_eq!(
+                evidence["reasons"],
+                if held { json!(["deadline"]) } else { json!([]) }
+            );
+            assert_eq!(
+                body["publication_vector"]["members"][i]["state"],
+                if held { "unobserved" } else { "published" }
+            );
+        }
+        let ranking = body["ranking"].as_array().unwrap();
+        if held {
+            assert!(ranking.is_empty());
+            assert_eq!(
+                body["agent_evidence"]["continuation"],
+                json!({"state":"unavailable","reason":"incomplete_member_coverage"})
+            );
+        } else {
+            assert_eq!(ranking.len(), 1);
+            assert_eq!(
+                ranking[0]["origin"]["index_id"],
+                json!(allocations[0].index_id)
+            );
+            assert_eq!(
+                ranking[0]["origin"]["project_ids"],
+                json!(request.selection.project_ids)
+            );
+            assert_eq!(
+                body["agent_evidence"]["continuation"],
+                json!({"state":"complete"})
+            );
+        }
+    }
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
@@ -1384,7 +1573,8 @@ async fn one_runnable_member_among_32_exposes_unused_request_time() -> Result<()
 }
 
 #[tokio::test(start_paused = true)]
-async fn held_agent_member_crosses_its_allocation_without_observing_publication() -> Result<()> {
+async fn held_agent_member_crosses_the_parent_deadline_without_observing_publication() -> Result<()>
+{
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;
     use airk_kernel::combined_reads::{AgentMemberInput, CompositionRequest, compose_agent};
     use tokio::time::{Instant as TimerInstant, advance};
@@ -1412,19 +1602,19 @@ async fn held_agent_member_crosses_its_allocation_without_observing_publication(
     let parent = started + Duration::from_millis(3200);
     let (ran, due) = agent::member_deadline(started, parent, allocation);
     assert!(ran);
-    assert_eq!(due, started + Duration::from_millis(100));
+    assert_eq!(due, parent);
 
     let held = agent::receive_member(due, ran, std::future::pending());
     tokio::pin!(held);
     let poll_pending = |_: &airk_core::combined_reads::agent_evidence::AgentCodeMemberRead| {
-        panic!("member resolved before its allocation elapsed")
+        panic!("member resolved before the request deadline")
     };
     tokio::select! {
         biased;
         result = &mut held => poll_pending(&result?),
         () = std::future::ready(()) => (),
     }
-    advance(Duration::from_millis(99)).await;
+    advance(Duration::from_millis(3199)).await;
     tokio::select! {
         biased;
         result = &mut held => poll_pending(&result?),
@@ -1440,7 +1630,7 @@ async fn held_agent_member_crosses_its_allocation_without_observing_publication(
         vec![AgentMemberInput {
             index_id: allocation.index_id,
             read,
-            elapsed_ms: Some(100),
+            elapsed_ms: Some(3200),
         }],
     )?)?;
     assert_eq!(body["members"][0]["outcome"], "failed");

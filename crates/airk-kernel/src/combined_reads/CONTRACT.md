@@ -6,6 +6,11 @@ grant no source access, model work, retry, allocation or current eligibility.
 
 ## Workbench combined agent-code reads
 
+Waiting for a member publication uses the original request deadline. Once the
+kernel acquires the selected publication reader, the member's execution cutoff
+is the earlier of the parent deadline and readiness time plus its allocated
+execution share. [Decision 89](../../../../docs/Workbench-v2/combined-read-rework.md)
+
 The combined frontend admits `find_code` and `related_code` through their
 closed native argument shapes and the existing combined selector. A name
 or described change can query all selected members. A `find_code` path

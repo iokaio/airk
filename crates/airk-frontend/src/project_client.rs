@@ -891,6 +891,42 @@ fn status_scope(
         },
     )
 }
+/// Combined tool reads charge their execution share once their scoped worker
+/// channel is ready. Native agent-code reads charge it inside the kernel
+/// after acquiring the publication reader.
+enum ChildOperation {
+    Tool,
+    CombinedTool(Duration),
+    Native(airk_core::native_reads::NativeRead),
+}
+
+#[derive(Debug)]
+pub(crate) struct MemberExecutionExpired;
+impl std::fmt::Display for MemberExecutionExpired {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("combined member execution deadline exhausted")
+    }
+}
+impl std::error::Error for MemberExecutionExpired {}
+
+async fn execute_ready_member<T, F: Future<Output = Result<T>>>(
+    context: airk_mcp::read_attempt::ReadAttemptContext,
+    allowance: Duration,
+    execute: impl FnOnce(airk_mcp::read_attempt::ReadAttemptContext) -> F,
+) -> Result<T> {
+    let ready = tokio::time::Instant::now();
+    let deadline = (ready + allowance).min(context.deadline().into());
+    anyhow::ensure!(ready < deadline, MemberExecutionExpired);
+    let result = tokio::time::timeout_at(deadline, execute(context.narrowed(deadline.into_std())))
+        .await
+        .map_err(|_| MemberExecutionExpired)?;
+    anyhow::ensure!(
+        tokio::time::Instant::now() < deadline,
+        MemberExecutionExpired
+    );
+    result
+}
+
 impl airk_mcp::remote::RemoteTools for Backend {
     fn local_help(&self) -> bool {
         !self.scoped()
@@ -948,7 +984,7 @@ impl airk_mcp::remote::RemoteTools for Backend {
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(tool, arguments, None, None, None, None)
+        self.call_bound(tool, arguments, None, None, ChildOperation::Tool, None)
     }
     fn call_with_read_context(
         &self,
@@ -957,7 +993,14 @@ impl airk_mcp::remote::RemoteTools for Backend {
         _limit: usize,
         context: airk_mcp::read_attempt::ReadAttemptContext,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(tool, arguments, None, None, None, Some(context))
+        self.call_bound(
+            tool,
+            arguments,
+            None,
+            None,
+            ChildOperation::Tool,
+            Some(context),
+        )
     }
 }
 
@@ -1013,7 +1056,14 @@ impl Backend {
         arguments: serde_json::Map<String, serde_json::Value>,
         fence: SourceFence,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(tool, arguments, Some(fence), None, None, None)
+        self.call_bound(
+            tool,
+            arguments,
+            Some(fence),
+            None,
+            ChildOperation::Tool,
+            None,
+        )
     }
     #[cfg(test)]
     pub(crate) fn call_observed_until(
@@ -1023,7 +1073,14 @@ impl Backend {
         fence: SourceFence,
         expires: Instant,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
-        self.call_bound(tool, arguments, Some(fence), Some(expires), None, None)
+        self.call_bound(
+            tool,
+            arguments,
+            Some(fence),
+            Some(expires),
+            ChildOperation::Tool,
+            None,
+        )
     }
     pub(crate) fn call_observed_with_context(
         &self,
@@ -1038,7 +1095,7 @@ impl Backend {
             arguments,
             Some(fence),
             Some(expires),
-            None,
+            ChildOperation::Tool,
             Some(context),
         )
     }
@@ -1054,17 +1111,34 @@ impl Backend {
             Default::default(),
             None,
             None,
-            Some(request),
+            ChildOperation::Native(request),
             Some(context),
         )
     }
+    pub(crate) fn call_member(
+        &self,
+        tool: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+        allowance: Duration,
+        context: airk_mcp::read_attempt::ReadAttemptContext,
+    ) -> airk_mcp::remote::RemoteFuture<'_> {
+        self.call_bound(
+            tool,
+            arguments,
+            None,
+            None,
+            ChildOperation::CombinedTool(allowance),
+            Some(context),
+        )
+    }
+
     fn call_bound(
         &self,
         tool: String,
         arguments: serde_json::Map<String, serde_json::Value>,
         observed: Option<SourceFence>,
         source_expires: Option<Instant>,
-        native: Option<airk_core::native_reads::NativeRead>,
+        operation: ChildOperation,
         context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
     ) -> airk_mcp::remote::RemoteFuture<'_> {
         let context = context.unwrap_or_else(|| {
@@ -1293,12 +1367,20 @@ impl Backend {
                 Ok(permit) => permit,
                 Err(_) => return Ok(source_scope_superseded()),
             };
-            let result = match native {
-                Some(request) => connection.read_native_with_context(request, context).await,
-                None => {
+            let result = match operation {
+                ChildOperation::Native(request) => {
+                    connection.read_native_with_context(request, context).await
+                }
+                ChildOperation::Tool => {
                     connection
                         .call_with_read_context(tool, arguments, context)
                         .await
+                }
+                ChildOperation::CombinedTool(allowance) => {
+                    execute_ready_member(context, allowance, |ctx| {
+                        connection.call_with_read_context(tool, arguments, ctx)
+                    })
+                    .await
                 }
             };
             if result.is_ok() {
@@ -1407,6 +1489,47 @@ pub fn selection_tools(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(start_paused = true)]
+    async fn ready_member_charges_execution_after_waiting_and_times_out_at_the_parent() -> Result<()>
+    {
+        use airk_mcp::read_attempt::ReadAttemptContext;
+        use tokio::time::Instant as Timer;
+        let start = Timer::now();
+        let parent = start + Duration::from_secs(5);
+        let context = ReadAttemptContext::new(parent.into_std(), Default::default());
+        tokio::time::advance(Duration::from_secs(3)).await;
+        let result = execute_ready_member(
+            context.clone(),
+            Duration::from_millis(100),
+            |ctx| async move {
+                assert_eq!(
+                    ctx.deadline(),
+                    (start + Duration::from_millis(3100)).into_std()
+                );
+                Ok(17)
+            },
+        )
+        .await?;
+        assert_eq!(result, 17);
+        let held =
+            execute_ready_member(context.clone(), Duration::from_secs(3), |ctx| async move {
+                assert_eq!(ctx.deadline(), parent.into_std());
+                std::future::pending::<Result<usize>>().await
+            })
+            .await
+            .unwrap_err();
+        assert!(held.is::<MemberExecutionExpired>());
+        let later = execute_ready_member(
+            context,
+            Duration::from_secs(1),
+            |_| -> std::future::Ready<Result<usize>> { panic!("late member must not start") },
+        )
+        .await
+        .unwrap_err();
+        assert!(later.is::<MemberExecutionExpired>());
+        Ok(())
+    }
+
     #[test]
     fn status_cache_is_success_only_expires_at_five_seconds_and_fences_recreated_registries() {
         let scope = airk_core::identity::Incarnation::from_bytes([1; 16]);

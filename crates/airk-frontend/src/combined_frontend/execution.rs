@@ -17,7 +17,6 @@ struct MemberPlan<'a> {
     verification_budget: Option<airk_core::verification::VerificationBudget>,
     verification_deadline: &'a std::sync::Mutex<Option<Instant>>,
     member_count: usize,
-    capacity: usize,
     context: &'a airk_mcp::read_attempt::ReadAttemptContext,
 }
 
@@ -50,6 +49,9 @@ pub(super) async fn observe_member(
 ) -> Value {
     match tokio::time::timeout(remaining, read).await {
         Ok(Ok(result)) => result,
+        Ok(Err(error)) if error.is::<crate::project_client::MemberExecutionExpired>() => {
+            failure("member_deadline_exhausted", None, requested)
+        }
         Ok(Err(_)) => failure("member_observation_unavailable", None, requested),
         Err(_) => failure("member_deadline_exhausted", None, requested),
     }
@@ -130,7 +132,7 @@ impl<S: Session> Backend<S> {
         let fingerprint = member.authority.member_fingerprint()?;
         let remaining = Duration::from_millis(budgets.deadline_ms)
             .saturating_sub(started.elapsed())
-            .min(Duration::from_millis(allocation.deadline_ms));
+            .min(context.deadline().saturating_duration_since(Instant::now()));
         let capture = airk_mcp::read_attempt::MemberReadCapture::new(
             member.index.id,
             member.index.backing.binding,
@@ -139,10 +141,10 @@ impl<S: Session> Backend<S> {
         );
         let mut result = observe_member(
             remaining,
-            child.call_with_read_context(
+            child.call_member(
                 plan.tool.into(),
                 child_args,
-                plan.capacity,
+                Duration::from_millis(allocation.deadline_ms),
                 context
                     .narrowed(Instant::now() + remaining)
                     .with_member_capture(capture.clone()),
@@ -591,7 +593,6 @@ impl<S: Session> Backend<S> {
             verification_budget,
             verification_deadline: &verification_deadline,
             member_count: before.members.len(),
-            capacity,
             context: &context,
         };
         // U107: member reads run concurrently, at most the read's query

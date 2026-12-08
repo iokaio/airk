@@ -68,17 +68,30 @@ impl CodeDeadline {
         }
     }
 
-    fn member(wall: std::time::Instant, _allocation_ms: u64) -> Self {
+    fn member(wall: std::time::Instant, allocation_ms: u64) -> Self {
         #[cfg(all(debug_assertions, feature = "test-support"))]
         if let Some(now) = fixture_clock::frozen_now() {
             // On the fixture path the member request carries the narrowed
             // logical allowance and the ordinary read context carries its watchdog.
             return Self {
                 wall,
-                fixture: Some((now, now + std::time::Duration::from_millis(_allocation_ms))),
+                fixture: Some((now, now + std::time::Duration::from_millis(allocation_ms))),
             };
         }
-        Self::real(wall)
+        Self::member_at(std::time::Instant::now(), wall, allocation_ms)
+    }
+
+    fn member_at(
+        ready: std::time::Instant,
+        parent: std::time::Instant,
+        allocation_ms: u64,
+    ) -> Self {
+        let cap = std::time::Duration::from_millis(allocation_ms);
+        Self::real(
+            ready
+                .checked_add(cap)
+                .map_or(parent, |deadline| parent.min(deadline)),
+        )
     }
 
     fn narrow(self, allowance: std::time::Duration) -> Self {
@@ -818,6 +831,30 @@ fn all_paths(read: &CurrentRead, lookup: Lookup<'_>) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::{identifiers, package_name, usable_name};
+
+    #[test]
+    fn member_execution_starts_at_publication_readiness_and_keeps_the_parent_deadline() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let parent = start + Duration::from_millis(5000);
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(
+            super::CodeDeadline::member_at(at(3000), parent, 100).wall,
+            at(3100)
+        );
+        assert_eq!(
+            super::CodeDeadline::member_at(at(3000), parent, 2500).wall,
+            parent
+        );
+        assert_eq!(
+            super::CodeDeadline::member_at(at(5001), parent, 100).wall,
+            parent
+        );
+        assert_eq!(
+            super::CodeDeadline::member_at(at(2500), parent, 0).wall,
+            at(2500)
+        );
+    }
 
     #[test]
     fn package_names_come_from_the_package_table_only() {

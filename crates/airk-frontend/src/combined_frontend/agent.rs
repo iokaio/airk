@@ -182,8 +182,10 @@ impl<S: Session> Backend<S> {
             // The worker uses the same frozen origin with the narrowed
             // allowance carried by the existing typed member request.
             let allocation = MemberAllocation {
-                deadline_ms: u64::try_from(deadline.saturating_duration_since(started).as_millis())
-                    .unwrap_or_default(),
+                deadline_ms: allocation.deadline_ms.min(
+                    u64::try_from(deadline.saturating_duration_since(started).as_millis())
+                        .unwrap_or(u64::MAX),
+                ),
                 ..allocation
             };
             (
@@ -244,12 +246,9 @@ pub(super) fn member_deadline(
     allocation: MemberAllocation,
 ) -> (bool, TimerInstant) {
     let run_query = allocation.admits_read() && started < parent;
-    let deadline = if run_query {
-        parent.min(started + Duration::from_millis(allocation.deadline_ms))
-    } else {
-        parent
-    };
-    (run_query, deadline)
+    // The exchange includes admission and publication readiness. The kernel
+    // starts the member's execution allowance after acquiring its reader.
+    (run_query, parent)
 }
 
 pub(super) async fn receive_member(
