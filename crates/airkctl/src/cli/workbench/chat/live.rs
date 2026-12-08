@@ -962,7 +962,7 @@ impl Chat {
 
     fn renew(&mut self) -> Result<(), ErrorLine> {
         self.owner
-            .renew(&self.scope)
+            .check_renewal()
             .map_err(|error| unknown_if_active(error, self.active.is_some()))?;
         self.scope.renew()
     }

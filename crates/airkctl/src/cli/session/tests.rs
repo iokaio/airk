@@ -880,6 +880,91 @@ fn editor_session_renews_its_original_window_while_a_read_and_assistance_poll_ar
     service.finished(&script);
 }
 
+#[cfg(windows)]
+#[test]
+fn editor_renews_the_host_channel_and_window_while_a_workbench_request_is_pending() {
+    use crate::contract::workbench_owner::WorkbenchOwnerRequestFrame;
+    use crate::workbench::broker::Broker;
+    use airk_ipc::frame::{read_frame_limited, write_frame_limited};
+    let (mut requests, input) = std::io::pipe().unwrap();
+    let (output, mut replies) = std::io::pipe().unwrap();
+    let broker = Broker::with_owner_streams(input, output).unwrap();
+    let (seen, waiting) = channel();
+    let (release, done) = channel();
+    let host = std::thread::spawn(move || {
+        let mut next = || -> WorkbenchOwnerRequestFrame {
+            read_frame_limited(&mut requests, MAX_REQUEST_FRAME_BYTES)
+                .unwrap()
+                .unwrap()
+        };
+        let mut reply = |id: Incarnation, outcome: Value| {
+            write_frame_limited(
+                &mut replies,
+                &json!({"id":id,"outcome":outcome}),
+                MAX_RESPONSE_FRAME_BYTES,
+            )
+            .unwrap();
+            replies.flush().unwrap();
+        };
+        let hello = next();
+        assert!(hello.request.get().contains("vscode_panel"));
+        reply(
+            hello.id,
+            json!({"status":"hello","protocol":1,"owner_id":id(99),"lease_ms":30000}),
+        );
+        let slow = next();
+        assert_eq!(
+            serde_json::from_str::<Value>(slow.request.get()).unwrap(),
+            json!({"capabilities":{}})
+        );
+        seen.send(()).unwrap();
+        let renew = next();
+        assert_eq!(
+            serde_json::from_str::<Value>(renew.request.get()).unwrap(),
+            json!({"renew_owner":{}})
+        );
+        reply(renew.id, json!({"status":"owner_renewed","lease_ms":30000}));
+        done.recv_timeout(OBSERVE).unwrap();
+        reply(
+            slow.id,
+            json!({"status":"refused","code":"fixture_original_reply","retryable":false}),
+        );
+    });
+    let clock = Arc::new(ManualClock::default());
+    let mut script = pipe("open_lease_held_by_session", &["window_open"], 1);
+    script.extend(pipe("renew_and_expiry", &["window_renew"], 1));
+    script.extend(close_a0());
+    let service = FakeService::new(E1, script.clone());
+    let mut options = options(&clock, Some(service.clone()), unused);
+    options.owner = Some(Box::new(|| false));
+    let mut client = Client::start_with(options, |input, output, options| {
+        serve_streams_with(input, output, options, broker)
+    });
+    client.ask(&hello());
+    let hello = client.ask(&frame(
+        2,
+        json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}),
+    ));
+    assert_eq!(hello["outcome"]["status"], "hello");
+    client.send(&frame(3, json!({"capabilities":{}})));
+    waiting.recv_timeout(OBSERVE).unwrap();
+    clock.advance(10_000);
+    service.wait_calls(2);
+    let renewal = client.ask(&frame(4, json!({"renew_owner":{}})));
+    assert_eq!(renewal["id"], id(4));
+    assert_eq!(
+        renewal["outcome"],
+        json!({"status":"owner_renewed","lease_ms":30000})
+    );
+    release.send(()).unwrap();
+    let original = client.next();
+    assert_eq!(original["id"], id(3));
+    assert_eq!(original["outcome"]["code"], "fixture_original_reply");
+    assert_eq!(client.eof().1, 0);
+    service.finished(&script);
+    host.join().unwrap();
+}
+
 #[test]
 fn scope_grant_release_and_the_control_relay_follow_the_window_plane() {
     let clock = Arc::new(ManualClock::default());

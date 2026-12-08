@@ -3,26 +3,23 @@
 
 use super::{ErrorLine, Incarnation, Outcome, Request, Scope, invalid_owner_reply, owner_error};
 use crate::{contract::workbench_owner::WorkbenchOwnerKind, workbench::broker::Broker};
-use std::{
-    io::IsTerminal,
-    time::{Duration, Instant},
-};
+use std::{io::IsTerminal, time::Duration};
 
 pub(super) struct Owner {
     broker: Broker,
     pub owner_id: Incarnation,
-    renew_at: Instant,
+    renewal: Option<crate::workbench::window::LeaseRenewal>,
     #[cfg(all(test, windows))]
     pub(super) fixture_exchange: Option<Box<dyn FnMut(Request) -> Outcome + Send>>,
 }
 
 impl Owner {
     #[cfg(all(windows, test))]
-    pub(super) fn fixture(owner_id: Incarnation, renew_at: Instant) -> Self {
+    pub(super) fn fixture(owner_id: Incarnation) -> Self {
         Self {
             broker: Broker::default(),
             owner_id,
-            renew_at,
+            renewal: None,
             fixture_exchange: None,
         }
     }
@@ -31,7 +28,7 @@ impl Owner {
         let mut owner = Self {
             broker: Broker::default(),
             owner_id: Incarnation::from_bytes([0; 16]),
-            renew_at: Instant::now(),
+            renewal: None,
             #[cfg(all(test, windows))]
             fixture_exchange: None,
         };
@@ -50,7 +47,34 @@ impl Owner {
             return Err(invalid_owner_reply());
         };
         owner.owner_id = owner_id;
-        owner.schedule_renew();
+        let renewals = owner.broker.renewals.clone();
+        let authority = scope.authority();
+        let (epoch, generation) = (authority.epoch, authority.generation);
+        let period = Duration::from_secs(8);
+        owner.renewal = Some(crate::workbench::window::LeaseRenewal::schedule(
+            "airk-workbench-owner",
+            period,
+            |error| {
+                matches!(
+                    error.code.as_str(),
+                    crate::workbench::broker::BUSY | crate::workbench::broker::CAPACITY
+                )
+                .then_some(Duration::from_secs(1))
+            },
+            move || match renewals.renew(epoch, generation, || std::io::stdin().is_terminal()) {
+                Outcome::OwnerRenewed { lease_ms: 30_000 } => Ok(period),
+                Outcome::Refused { code, retryable } => {
+                    let mut error = if code == "workbench_owner_closed" {
+                        super::channel_lost()
+                    } else {
+                        owner_error(&code, crate::workbench::owner_refusal_message(&code))
+                    };
+                    error.retryable = retryable;
+                    Err(error)
+                }
+                _ => Err(invalid_owner_reply()),
+            },
+        )?);
         Ok(owner)
     }
 
@@ -85,31 +109,15 @@ impl Owner {
         self.broker.take_recording_refusal()
     }
 
-    pub fn renew(&mut self, scope: &Scope) -> Result<(), ErrorLine> {
-        if Instant::now() >= self.renew_at {
-            match self.exchange(scope, Request::RenewOwner {}) {
-                Ok(Outcome::OwnerRenewed { lease_ms: 30_000 }) => self.schedule_renew(),
-                Ok(_) => return Err(invalid_owner_reply()),
-                Err(error) => {
-                    if matches!(
-                        error.code.as_str(),
-                        crate::workbench::broker::BUSY | crate::workbench::broker::CAPACITY
-                    ) {
-                        self.renew_at = Instant::now() + Duration::from_secs(1);
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
+    pub fn check_renewal(&self) -> Result<(), ErrorLine> {
+        self.renewal
+            .as_ref()
+            .map_or(Ok(()), crate::workbench::window::LeaseRenewal::check)
     }
 
     pub fn close(&mut self, scope: &Scope) {
+        drop(self.renewal.take());
         let _ = self.exchange(scope, Request::CloseOwner {});
         self.broker.close();
-    }
-
-    fn schedule_renew(&mut self) {
-        self.renew_at = Instant::now() + Duration::from_secs(8);
     }
 }

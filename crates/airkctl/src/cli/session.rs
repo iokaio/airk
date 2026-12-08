@@ -415,6 +415,8 @@ where
             scope: Mutex::new(ScopeState::default()),
             admin: admin::Admin::default(),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            owner_renewals: workbench.renewals.clone(),
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             workbench: Mutex::new(workbench),
             clock: timing.clock.clone(),
         }),
@@ -445,6 +447,8 @@ where
         workbench_pending: None,
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         workbench_feedback_pending: None,
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+        workbench_renew_pending: None,
         admin_closing: 0,
     };
     session.run(&receiver)
@@ -1067,6 +1071,8 @@ fn split_error_line(stderr: String) -> (String, Option<ErrorLine>) {
 
 struct Shared {
     admin: admin::Admin,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    owner_renewals: crate::workbench::broker::OwnerRenewals,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     workbench: Mutex<crate::workbench::broker::Broker>,
     clock: Arc<dyn Clock>,
@@ -1794,6 +1800,8 @@ struct Session {
     workbench_pending: Option<Incarnation>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     workbench_feedback_pending: Option<Incarnation>,
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    workbench_renew_pending: Option<Incarnation>,
 }
 
 impl Session {
@@ -1874,7 +1882,9 @@ impl Session {
                 }
                 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
                 Some(Event::WorkbenchFinished(reply)) => {
-                    if self.workbench_feedback_pending == Some(reply.id) {
+                    if self.workbench_renew_pending == Some(reply.id) {
+                        self.workbench_renew_pending = None;
+                    } else if self.workbench_feedback_pending == Some(reply.id) {
                         self.workbench_feedback_pending = None;
                     } else if self.workbench_pending == Some(reply.id) {
                         self.workbench_pending = None;
@@ -1896,7 +1906,8 @@ impl Session {
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         let count = count
             + usize::from(self.workbench_pending.is_some())
-            + usize::from(self.workbench_feedback_pending.is_some());
+            + usize::from(self.workbench_feedback_pending.is_some())
+            + usize::from(self.workbench_renew_pending.is_some());
         count
     }
 
@@ -2329,7 +2340,10 @@ impl Session {
         };
         let id = request.id;
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-        if self.workbench_pending == Some(id) || self.workbench_feedback_pending == Some(id) {
+        if self.workbench_pending == Some(id)
+            || self.workbench_feedback_pending == Some(id)
+            || self.workbench_renew_pending == Some(id)
+        {
             return self.respond(id, failed(SessionFailure::SessionInvalidRequest));
         }
         if self.entries.contains_key(&id) {

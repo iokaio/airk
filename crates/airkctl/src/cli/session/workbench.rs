@@ -26,6 +26,7 @@ impl Session {
         if self.entries.contains_key(&id)
             || self.workbench_pending == Some(id)
             || self.workbench_feedback_pending == Some(id)
+            || self.workbench_renew_pending == Some(id)
         {
             self.workbench_reply(WorkbenchOwnerReply {
                 id,
@@ -36,7 +37,12 @@ impl Session {
         let (snapshot, shared, sender) =
             (self.snapshot(), self.shared.clone(), self.sender.clone());
         let feedback = matches!(request, Request::FeedbackSubmit(_));
-        let lane_busy = if feedback {
+        // The normal idle route also reconciles a newly selected scope. Only
+        // an outstanding broker call needs the independent, already-bound route.
+        let renew = matches!(request, Request::RenewOwner {}) && self.workbench_pending.is_some();
+        let lane_busy = if matches!(request, Request::RenewOwner {}) {
+            self.workbench_renew_pending.is_some()
+        } else if feedback {
             self.workbench_feedback_pending.is_some()
         } else {
             self.workbench_pending.is_some()
@@ -53,6 +59,30 @@ impl Session {
                 id,
                 outcome: refused(code),
             });
+            return;
+        }
+        if renew {
+            let task = std::thread::Builder::new()
+                .name("airkctl-session-owner-renewal".into())
+                .spawn(move || {
+                    let outcome = shared.owner_renewals.renew(
+                        snapshot.epoch,
+                        snapshot.scope_generation,
+                        || shared.scope_current(snapshot.epoch, snapshot.scope_generation),
+                    );
+                    let _ = sender.send(Event::WorkbenchFinished(Box::new(WorkbenchOwnerReply {
+                        id,
+                        outcome,
+                    })));
+                });
+            if task.is_ok() {
+                self.workbench_renew_pending = Some(id);
+            } else {
+                self.workbench_reply(WorkbenchOwnerReply {
+                    id,
+                    outcome: refused("workbench_admission_capacity"),
+                });
+            }
             return;
         }
         if let Request::FeedbackSubmit(input) = request {
@@ -133,6 +163,7 @@ impl Session {
     }
 
     pub(super) fn close_workbench(&self) {
+        self.shared.owner_renewals.close();
         if let Ok(mut broker) = self.shared.workbench.try_lock() {
             broker.close();
         }

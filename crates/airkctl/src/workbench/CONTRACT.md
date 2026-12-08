@@ -603,6 +603,22 @@ confirmation separate from draft and preview input. Terminal claims
 use the same W4 scope and owner-generation checks as panel claims.
 [Owner frames](../contract/CONTRACT.md#owner-frames)
 
+The physical Window owner renews W2 on a separate I1 connection while a
+Tool call, subscription poll, recording request or host frame is outstanding.
+The editor session owns that timer for its panel. The terminal and its live
+chat own theirs. The Case command holds the same timer through its witness.
+Owner-stdio binds the host channel. The evidence-mcp leaf receives an opaque
+locator and uses its generation-bound recording relay. Both depend on the
+physical owner for W2.
+
+The terminal also sends the host's eight-second `RenewOwner` on its bound
+host channel from a separate timer. The editor sends that frame while its
+panel is live. If another Workbench request holds the foreground broker, the
+renewal uses the existing host's reply router and checks the original epoch
+and generation. Closing the owner invalidates this route. A renewal cannot
+create a host, restore a closed owner or transfer a grant.
+[Decision 89](../../../../docs/Workbench-v2/combined-read-rework.md)
+
 An OS process guard handles abrupt launcher exit,
 and a monotonic lease covers tab closure while the browser stays alive. Renew
 on the bound channel only, with a 30-second ceiling measured from the last

@@ -142,7 +142,7 @@ fn console_with_active_turn(
 ) -> Chat {
     let renew_at = Instant::now() + Duration::from_secs(3600);
     Chat {
-        owner: Owner::fixture(cursor.owner_id, renew_at),
+        owner: Owner::fixture(cursor.owner_id),
         scope: Scope::fixture(root.join("no-service"), renew_at),
         conversation: cursor.conversation_id,
         draft: TurnDraft {

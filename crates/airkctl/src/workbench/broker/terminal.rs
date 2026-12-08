@@ -5,7 +5,7 @@ use crate::contract::{
     ErrorLine, ExitClass,
     workbench_owner::{WorkbenchOwnerKind, WorkbenchOwnerOutcome, WorkbenchOwnerRequest},
 };
-use crate::workbench::window::WindowRenewal;
+use crate::workbench::window::LeaseRenewal;
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
     service::{
@@ -26,7 +26,7 @@ pub struct TerminalWorkbenchOwner {
     generation: u64,
     scope: Option<GrantedScope>,
     broker: Broker,
-    renewal: Option<WindowRenewal>,
+    renewal: Option<LeaseRenewal>,
 }
 
 impl TerminalWorkbenchOwner {
@@ -84,7 +84,7 @@ impl TerminalWorkbenchOwner {
             broker: Broker::default(),
             renewal: None,
         };
-        owner.renewal = Some(WindowRenewal::start(
+        owner.renewal = Some(LeaseRenewal::window(
             &owner.root,
             instance,
             id,
@@ -125,8 +125,11 @@ impl TerminalWorkbenchOwner {
         (self.instance, self.id, self.lease.clone())
     }
 
+    #[cfg(windows)]
     pub(crate) fn check_renewal(&self) -> Result<(), ErrorLine> {
-        self.renewal.as_ref().map_or(Ok(()), WindowRenewal::check)
+        self.renewal
+            .as_ref()
+            .map_or(Ok(()), LeaseRenewal::check_after_pending)
     }
 
     pub fn scope_identity(&self) -> Option<Sha256Digest> {
@@ -250,7 +253,7 @@ async fn terminal_owner_renews_on_a_second_connection_while_its_read_is_pending(
     let instance = Incarnation::from_bytes([1; 16]);
     let id = Incarnation::from_bytes([2; 16]);
     let lease = WindowLease::from_bytes([3; 32]);
-    let renewal = WindowRenewal::start(&root, instance, id, &lease, 30_000).unwrap();
+    let renewal = LeaseRenewal::window(&root, instance, id, &lease, 30_000).unwrap();
     let tick = renewal.tick_handle();
     let owner = std::sync::Arc::new(std::sync::Mutex::new(TerminalWorkbenchOwner {
         root: root.clone(),

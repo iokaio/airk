@@ -142,8 +142,71 @@ impl WindowAuthority<'_> {
     }
 }
 
+/// A physical owner may renew its already negotiated host while another
+/// broker call is still holding its foreground lock. This route only sends
+/// RenewOwner and retains no host, Window lease or previous generation.
+#[derive(Clone, Default)]
+pub(crate) struct OwnerRenewals(Arc<Mutex<Option<RenewalTarget>>>);
+
+struct RenewalTarget {
+    epoch: u64,
+    generation: u64,
+    output: std::sync::Weak<Mutex<Replies>>,
+}
+
+impl OwnerRenewals {
+    fn install(&self, epoch: u64, generation: u64, host: &Host) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(RenewalTarget {
+            epoch,
+            generation,
+            output: Arc::downgrade(&host.output),
+        });
+    }
+
+    pub(crate) fn close(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
+    pub(crate) fn renew(&self, epoch: u64, generation: u64, current: impl Fn() -> bool) -> Outcome {
+        let submit = || {
+            let guard = self.0.lock().map_err(|_| LOST)?;
+            let target = guard.as_ref().ok_or(LOST)?;
+            if !current() || target.epoch != epoch || target.generation != generation {
+                return Err(LOST);
+            }
+            let routes = target.output.upgrade().ok_or(LOST)?;
+            Ok((
+                Host::write_to(&routes, Request::RenewOwner {}, None)?,
+                target.output.clone(),
+            ))
+        };
+        let (reply, original) = match submit() {
+            Ok(submitted) => submitted,
+            Err(code) => return refused(code),
+        };
+        let result = reply.recv_timeout(DEADLINE);
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !current()
+            || !guard.as_ref().is_some_and(|target| {
+                target.epoch == epoch
+                    && target.generation == generation
+                    && std::sync::Weak::ptr_eq(&original, &target.output)
+            })
+        {
+            return refused(LOST);
+        }
+        match result {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(code)) => refused(code),
+            Err(mpsc::RecvTimeoutError::Timeout) => refused(BUSY),
+            Err(mpsc::RecvTimeoutError::Disconnected) => refused(LOST),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Broker {
+    pub(crate) renewals: OwnerRenewals,
     host: Option<Host>,
     owner: Option<Incarnation>,
     epoch: Option<u64>,
@@ -224,6 +287,17 @@ impl Broker {
     }
 
     #[cfg(all(test, windows))]
+    pub(crate) fn with_owner_streams(
+        input: impl io::Write + Send + 'static,
+        output: impl io::Read + Send + 'static,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            next_host: Some(Host::attach(None, input, output)?),
+            ..Self::default()
+        })
+    }
+
+    #[cfg(all(test, windows))]
     pub(crate) fn with_feedback_fixture(mut child: Child) -> io::Result<Self> {
         let output = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let input = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -272,6 +346,10 @@ impl Broker {
         if self.generation != authority.generation {
             self.invalidate(deadline)?;
             self.generation = authority.generation;
+            if let Some(host) = &self.host {
+                self.renewals
+                    .install(authority.epoch, authority.generation, host);
+            }
         }
         match request {
             Request::Hello {
@@ -302,6 +380,8 @@ impl Broker {
                     ..
                 } = &hello
                 {
+                    self.renewals
+                        .install(authority.epoch, authority.generation, &host);
                     self.owner = Some(*owner_id);
                     self.host = Some(host);
                 }
@@ -493,6 +573,7 @@ impl Broker {
             }
             Request::FeedbackSubmit(_) => Err("feedback_dispatch_unavailable"),
             Request::CloseOwner {} => {
+                self.renewals.close();
                 let reply = self.relay(Request::CloseOwner {}, deadline);
                 self.close();
                 reply
@@ -585,6 +666,7 @@ impl Broker {
     }
 
     pub(crate) fn close(&mut self) {
+        self.renewals.close();
         self.host.take();
         self.owner = None;
         self.prepared.clear();
@@ -860,13 +942,18 @@ impl Host {
         request: Request,
         feedback: Option<Instant>,
     ) -> Result<mpsc::Receiver<RoutedReply>, &'static str> {
+        Self::write_to(&self.output, request, feedback)
+    }
+
+    fn write_to(
+        output: &Mutex<Replies>,
+        request: Request,
+        feedback: Option<Instant>,
+    ) -> Result<mpsc::Receiver<RoutedReply>, &'static str> {
         let id = super::protocol::new_id().map_err(|_| "workbench_owner_unverified")?;
         let request =
             serde_json::value::to_raw_value(&request).map_err(|_| "workbench_protocol_mismatch")?;
-        let mut routes = self
-            .output
-            .lock()
-            .map_err(|_| "workbench_owner_unverified")?;
+        let mut routes = output.lock().map_err(|_| "workbench_owner_unverified")?;
         if let Some(code) = routes.failure {
             return Err(code);
         }

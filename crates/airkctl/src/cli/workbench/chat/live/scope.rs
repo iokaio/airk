@@ -3,7 +3,7 @@
 
 use super::{ErrorLine, SelectedScopeObservation, VERSION, owner_error};
 use crate::workbench::broker::WindowAuthority;
-use crate::workbench::window::{GrantedScope, WindowRenewal};
+use crate::workbench::window::{GrantedScope, LeaseRenewal};
 use airk_core::{
     identity::Incarnation,
     index_catalog::{IndexId, QueryProjectId},
@@ -26,7 +26,7 @@ pub(super) struct Scope {
     lease: WindowLease,
     grant: Option<GrantedScope>,
     selection_arguments: Map<String, Value>,
-    renewal: Option<WindowRenewal>,
+    renewal: Option<LeaseRenewal>,
     refresh_at: Instant,
     last_busy_report: Option<Instant>,
 }
@@ -126,7 +126,7 @@ impl Scope {
             refresh_at: next_renew(ttl_ms),
             last_busy_report: None,
         };
-        scope.renewal = Some(WindowRenewal::start(
+        scope.renewal = Some(LeaseRenewal::window(
             &scope.root,
             instance,
             window_id,
@@ -484,7 +484,7 @@ impl Scope {
         if self.renewal_due() {
             self.refresh_at = next_renew(30_000);
         }
-        self.renewal.as_ref().map_or(Ok(()), WindowRenewal::check)
+        self.renewal.as_ref().map_or(Ok(()), LeaseRenewal::check)
     }
 
     pub(super) fn report_connection(
@@ -547,7 +547,7 @@ async fn live_chat_and_console_send_w2_during_their_window_search() -> anyhow::R
     let root = temp.path().join("control");
     let mut scope = Scope::fixture(root.clone(), Instant::now());
     scope.renewal = Some(
-        WindowRenewal::start(&root, scope.instance, scope.window, &scope.lease, 30_000).unwrap(),
+        LeaseRenewal::window(&root, scope.instance, scope.window, &scope.lease, 30_000).unwrap(),
     );
     let scope = Arc::new(scope);
     let call = scope.clone();

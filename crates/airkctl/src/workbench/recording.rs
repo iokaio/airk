@@ -1564,6 +1564,94 @@ mod tests {
         })
     }
 
+    #[tokio::test]
+    async fn evidence_mcp_waits_on_its_recording_relay_while_the_physical_window_renews()
+    -> anyhow::Result<()> {
+        use crate::workbench::window::LeaseRenewal;
+        use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, WindowLease};
+        use airk_ipc::endpoint::{
+            Listener, connect, endpoint, prepare_root, read_message, write_message,
+        };
+
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("window");
+        prepare_root(&root)?;
+        let mut control = Listener::bind(&endpoint(&root, "control")?)?;
+        let instance = Incarnation::from_bytes([1; 16]);
+        let window = Incarnation::from_bytes([2; 16]);
+        let lease = WindowLease::from_bytes([3; 32]);
+        let renewal = LeaseRenewal::window(&root, instance, window, &lease, 30_000).unwrap();
+        let tick = renewal.tick_handle();
+        let address = format!(
+            r"\\.\pipe\airk-1.4-wb-evidence-window-{}",
+            new_id().map_err(anyhow::Error::msg)?
+        );
+        let mut recording = Listener::bind(&address)?;
+        let (client, service) = tokio::try_join!(connect(&address), recording.accept())?;
+        let relay = fixture_relay(Channel::new(client), 6);
+        let mut server = Channel::new(service);
+        let job = Arc::new(ChildJob::unassigned()?);
+        let leaf = super::super::evidence_mcp::bind(job.clone(), relay.clone())?;
+        let mut reading = tokio::spawn(call_from_leaf(job, leaf.locator().to_owned()));
+        let stage = fixture_request(&mut server).await?;
+        let Request::TurnEvidence {
+            binding,
+            request:
+                TurnEvidenceRequest::Call {
+                    id: original,
+                    revoked: false,
+                    ..
+                },
+        } = stage.request
+        else {
+            anyhow::bail!("no pending evidence call")
+        };
+        assert_eq!(binding, relay.binding);
+        tick();
+        let wait = Duration::from_secs(5);
+        let mut w2 = tokio::time::timeout(wait, control.accept()).await??;
+        let observed: ControlRequest = read_message(&mut w2, wait).await?.expect("owner's W2");
+        assert_eq!(observed.expected_instance, Some(instance));
+        assert!(
+            matches!(observed.method, ControlMethod::WindowRenew{window_id, lease: held, connection_class: None}
+            if window_id == window && held.as_str() == lease.as_str())
+        );
+        write_message(
+            &mut w2,
+            &ControlResponse::WindowRenewed { ttl_ms: 30_000 },
+            wait,
+        )
+        .await?;
+        assert!(!reading.is_finished());
+        server
+            .write(&ReplyFrame::new(
+                stage.id,
+                Reply::TurnEvidence {
+                    result: serde_json::Value::Null,
+                },
+            ))
+            .await?;
+        let finish = fixture_request(&mut server).await?;
+        assert!(
+            matches!(finish.request, Request::TurnEvidence{binding: source,request:TurnEvidenceRequest::Finish{id,revoked:false}} if source == binding && id == original)
+        );
+        let evidence =
+            serde_json::json!({"isError":false,"structuredContent":{"result":"held evidence"}});
+        server
+            .write(&ReplyFrame::new(
+                finish.id,
+                Reply::TurnEvidence {
+                    result: evidence.clone(),
+                },
+            ))
+            .await?;
+        assert_eq!(
+            tokio::time::timeout(wait, &mut reading).await???["result"],
+            evidence
+        );
+        Ok(())
+    }
+
     #[test]
     fn evidence_stdio_refuses_crossed_locator_stop_end_and_service_restart() -> anyhow::Result<()> {
         use airk_ipc::endpoint::{Listener, connect};

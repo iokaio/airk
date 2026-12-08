@@ -26,10 +26,10 @@ impl GrantedScope {
     }
 }
 
-/// W2 runs on its own connection while the owner can be blocked on M3,
-/// the host pipe, or the terminal. Dropping the owner settles this writer
-/// before W3. A refusal is retained for the foreground owner to disclose.
-pub(crate) struct WindowRenewal {
+/// Independent upkeep for a Window or a bound Workbench host. The owner
+/// settles this writer before closing its lease and retains failure details
+/// for the foreground client.
+pub(crate) struct LeaseRenewal {
     wake: std::sync::mpsc::Sender<RenewalWake>,
     thread: Option<std::thread::JoinHandle<()>>,
     failure: std::sync::Arc<std::sync::Mutex<Option<crate::contract::ErrorLine>>>,
@@ -37,65 +37,86 @@ pub(crate) struct WindowRenewal {
 
 enum RenewalWake {
     Stop,
-    #[cfg(test)]
+    #[cfg(windows)]
+    Observe(std::sync::mpsc::Sender<()>),
+    #[cfg(all(test, windows))]
     Tick,
 }
 
-impl WindowRenewal {
-    pub(crate) fn start(
+impl LeaseRenewal {
+    pub(crate) fn window(
         root: &std::path::Path,
         instance: airk_core::identity::Incarnation,
         window_id: airk_core::identity::Incarnation,
         lease: &airk_core::service::WindowLease,
         ttl_ms: u64,
     ) -> Result<Self, crate::contract::ErrorLine> {
+        use airk_core::service::{ControlMethod, ControlResponse};
         let root = root.to_owned();
-        Self::with_request(window_id, lease.clone(), ttl_ms, move |method| {
-            crate::service::request_fenced(&root, method, env!("CARGO_PKG_VERSION"), Some(instance))
-        })
+        let lease = lease.clone();
+        let interval =
+            |ttl: u64| std::time::Duration::from_millis((ttl.clamp(1, 30_000) / 3).max(1));
+        Self::schedule(
+            "airk-workbench-window",
+            interval(ttl_ms),
+            |_| None,
+            move || {
+                let method = ControlMethod::WindowRenew {
+                    window_id,
+                    lease: lease.clone(),
+                    connection_class: None,
+                };
+                match crate::service::request_fenced(
+                    &root,
+                    method,
+                    env!("CARGO_PKG_VERSION"),
+                    Some(instance),
+                )? {
+                    ControlResponse::WindowRenewed { ttl_ms } => Ok(interval(ttl_ms)),
+                    reply => Err(crate::service::refusal(&reply)),
+                }
+            },
+        )
     }
 
-    fn with_request(
-        window_id: airk_core::identity::Incarnation,
-        lease: airk_core::service::WindowLease,
-        ttl_ms: u64,
-        request: impl Fn(
-            airk_core::service::ControlMethod,
-        )
-            -> Result<airk_core::service::ControlResponse, crate::contract::ErrorLine>
-        + Send
-        + 'static,
+    pub(crate) fn schedule(
+        name: &'static str,
+        first: std::time::Duration,
+        retry: fn(&crate::contract::ErrorLine) -> Option<std::time::Duration>,
+        renew: impl Fn() -> Result<std::time::Duration, crate::contract::ErrorLine> + Send + 'static,
     ) -> Result<Self, crate::contract::ErrorLine> {
-        use airk_core::service::{ControlMethod, ControlResponse};
         use std::sync::{Arc, Mutex, mpsc};
         let (wake, ticks) = mpsc::channel();
         let failure = Arc::new(Mutex::new(None));
         let error = failure.clone();
         let thread = std::thread::Builder::new()
-            .name("airk-workbench-window".into())
+            .name(name.into())
             .spawn(move || {
-                let mut ttl = ttl_ms;
+                let mut next_tick = std::time::Instant::now() + first;
                 loop {
-                    let interval =
-                        std::time::Duration::from_millis((ttl.clamp(1, 30_000) / 3).max(1));
-                    match ticks.recv_timeout(interval) {
+                    match ticks.recv_timeout(
+                        next_tick.saturating_duration_since(std::time::Instant::now()),
+                    ) {
                         Ok(RenewalWake::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-                        #[cfg(test)]
+                        #[cfg(windows)]
+                        Ok(RenewalWake::Observe(answer)) => {
+                            let _ = answer.send(());
+                            continue;
+                        }
+                        #[cfg(all(test, windows))]
                         Ok(RenewalWake::Tick) => {}
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
                     }
-                    match request(ControlMethod::WindowRenew {
-                        window_id,
-                        lease: lease.clone(),
-                        connection_class: None,
-                    }) {
-                        Ok(ControlResponse::WindowRenewed { ttl_ms }) => ttl = ttl_ms,
-                        other => {
-                            *error.lock().unwrap_or_else(|e| e.into_inner()) = Some(match other {
-                                Ok(reply) => crate::service::refusal(&reply),
-                                Err(err) => err,
-                            });
-                            return;
+                    match renew() {
+                        Ok(next) => {
+                            *error.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                            next_tick = std::time::Instant::now() + next;
+                        }
+                        Err(refusal) => {
+                            let next = retry(&refusal);
+                            *error.lock().unwrap_or_else(|e| e.into_inner()) = Some(refusal);
+                            let Some(next) = next else { return };
+                            next_tick = std::time::Instant::now() + next;
                         }
                     }
                 }
@@ -105,7 +126,7 @@ impl WindowRenewal {
                     crate::contract::ExitClass::Refused,
                     "window_plane_unavailable",
                     true,
-                    "The Window renewal timer could not start.",
+                    "The lease renewal timer could not start.",
                 )
             })?;
         Ok(Self {
@@ -127,14 +148,31 @@ impl WindowRenewal {
         }
     }
 
-    #[cfg(test)]
+    /// The Case witness must account for a W2 already in progress when
+    /// its executable exits. Subsequent W2s still run during final recording.
+    #[cfg(windows)]
+    pub(crate) fn check_after_pending(&self) -> Result<(), crate::contract::ErrorLine> {
+        let (answer, settled) = std::sync::mpsc::channel();
+        if self.wake.send(RenewalWake::Observe(answer)).is_err() || settled.recv().is_err() {
+            self.check()?;
+            return Err(crate::contract::ErrorLine::new(
+                crate::contract::ExitClass::Refused,
+                "window_plane_unavailable",
+                true,
+                "The Window renewal worker ended before confirming the lease.",
+            ));
+        }
+        self.check()
+    }
+
+    #[cfg(all(test, windows))]
     pub(crate) fn tick_handle(&self) -> impl FnOnce() + Send + 'static {
         let wake = self.wake.clone();
         move || wake.send(RenewalWake::Tick).expect("live Window timer")
     }
 }
 
-impl Drop for WindowRenewal {
+impl Drop for LeaseRenewal {
     fn drop(&mut self) {
         let _ = self.wake.send(RenewalWake::Stop);
         if let Some(thread) = self.thread.take() {
@@ -151,6 +189,45 @@ pub(crate) mod renewal_test {
     };
     use airk_ipc::endpoint::{Listener, endpoint, prepare_root, read_message, write_message};
     use std::time::Duration;
+
+    #[test]
+    fn case_completion_observes_a_pending_renewal_failure_before_recording() {
+        use crate::contract::{ErrorLine, ExitClass};
+        use std::sync::{Arc, mpsc};
+        let wait = Duration::from_secs(5);
+        let (admitted, inside) = mpsc::channel();
+        let (finish, allow) = mpsc::channel();
+        let timer = Arc::new(
+            super::LeaseRenewal::schedule(
+                "case-renewal-test",
+                Duration::from_secs(10),
+                |_| None,
+                move || {
+                    admitted.send(()).unwrap();
+                    allow.recv_timeout(wait).unwrap();
+                    Err(ErrorLine::new(
+                        ExitClass::Refused,
+                        "window_unknown",
+                        false,
+                        "Window closed",
+                    ))
+                },
+            )
+            .unwrap(),
+        );
+        timer.tick_handle()();
+        inside.recv_timeout(wait).unwrap();
+        let observer = timer.clone();
+        let (entered, ready) = mpsc::channel();
+        let result = std::thread::spawn(move || {
+            entered.send(()).unwrap();
+            observer.check_after_pending()
+        });
+        ready.recv_timeout(wait).unwrap();
+        assert!(!result.is_finished());
+        finish.send(()).unwrap();
+        assert_eq!(result.join().unwrap().unwrap_err().code, "window_unknown");
+    }
 
     /// Keep the production client's M3 frame unanswered, then require W2 on a
     /// second connection for the identical instance and Window.

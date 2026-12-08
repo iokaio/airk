@@ -304,6 +304,15 @@ permission payloads stay out of unredacted application and transport logs.
 
 ### Owner frames
 
+The native I2 session schedules Window W2 independently of reads, Assistance
+drain and event polling. A panel's bound host can accept one outstanding
+`RenewOwner` while another Workbench request awaits its reply. It uses the
+original bound channel and scope generation. Closing, regranting and
+disposal still invalidate the corresponding authority. The original request
+and the renewal retain their own response IDs.
+[Workbench owner contract](../workbench/CONTRACT.md)
+
+
 The connection negotiates version 1 in `hello`. Requests are
 `{"id":...,"request":{method:{...}}}`. Replies are
 `{"id":...,"outcome":{"status":...}}`. Events are `{"event":{"kind":...}}`.
