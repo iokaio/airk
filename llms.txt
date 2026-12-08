@@ -1,0 +1,38 @@
+# AIRK
+
+> AIRK (Artifact Indexing and Retrieval Kernel) is a local service that indexes a user's code and documents on their own machine and returns bounded, cited evidence to people and coding agents over MCP, a command line, a browser Workbench and a VS Code extension. Source files are read-only inputs. AIRK runs no planning loop, starts no agent on its own and routes no model.
+
+Read `docs/ai/README.md` first. The pages under `docs/ai/` are written for AI agents: they are short, mark each claim as current, plan or historical, and link to the authoritative contracts, decisions and code. Many other documents in this repository are dated records of past work; `docs/ai/current-and-historical.md` says which.
+
+Source version 1.8.219 on branch `feat/workbench2`. Version 1.9.0 is reserved and unreleased.
+
+## Start here
+
+- [Agent entry file](docs/ai/README.md): reading order, how claims are marked, and where each kind of fact is owned
+- [What AIRK is and why it exists](docs/ai/overview.md): the product, its commitments, and what two closed campaigns taught
+- [How AIRK works](docs/ai/how-it-works.md): processes, the 19 crates, and the data flow from indexing to retrieval to the Workbench
+- [Trust and scope](docs/ai/trust-and-scope.md): who may read what, what leaves the machine, and the limits the owner accepted
+- [What is current and what is historical](docs/ai/current-and-historical.md): status of each folder and campaign, and names that changed
+- [Using AIRK by role](docs/ai/by-role.md): architect, developer, QA engineer and technical writer
+
+## Authoritative sources
+
+- [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md): the six MCP tools, their inputs, replies and limits
+- [CLI reference](docs/cli-reference.md): every `airk` command, generated from the parser
+- [Architecture guide](docs/architecture/airk-architecture.md): components, dependency direction, contract map and glossary
+- [Workbench v2 decisions](docs/campaigns/workbench-v2/decisions.md): the numbered decisions that define the current product
+- [Workbench v2 implementation plan](docs/campaigns/workbench-v2/implementation-plan.md): the active work and its phases
+- [Release index](docs/releases/README.md): one record per version
+
+## Contributing
+
+- [AGENTS.md](AGENTS.md): standing rules for any agent that changes this repository; identical to `CLAUDE.md`
+- [Current assignment](docs/campaigns/agent-current-work.md): the active campaign, its scope and authority
+- [CONTRIBUTING.md](CONTRIBUTING.md): build, validation matrix and commit requirements
+
+## Optional
+
+- [Documentation hub](docs/README.md): the map of every documentation folder
+- [Project history](docs/HISTORY.md): each effort and release in order, with sources
+- [Bearing closure record](docs/history/campaigns/bearing/FAILURE.md): why pushing facts into an agent's context through hooks failed
+- [Known issues](docs/campaigns/workbench-v2/known-issues.md): current limitations and workarounds

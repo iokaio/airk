@@ -1,0 +1,56 @@
+# What is current and what is historical
+
+Part of the [agent entry set](README.md). Use this page to decide how much weight a document carries before you quote it.
+
+## By location
+
+| Path | Status | How to use it |
+| --- | --- | --- |
+| `crates/**/CONTRACT.md` | Current, authoritative | The owner of a component's behavior. Prefer it over any prose elsewhere |
+| [AGENTS.md](../../AGENTS.md), [CONTRIBUTING.md](../../CONTRIBUTING.md) | Current policy | Binding on contributors |
+| [docs/campaigns/workbench-v2/](../campaigns/workbench-v2/implementation-plan.md) | Active | Decisions and plan for the current product. A later decision supersedes an earlier one; the table says which |
+| [docs/campaigns/agent-current-work.md](../campaigns/agent-current-work.md) | Active | The current assignment at the top; earlier entries below it are history |
+| [docs/cli-reference.md](../cli-reference.md) | Current, generated | Exact commands of the source build |
+| [docs/product/](../product/), [docs/architecture/](../architecture/airk-architecture.md), [docs/development/](../development/) | Current in intent, uneven in fact | Many pages open with dated notices and keep text from earlier versions. Check the date in the page and confirm against a contract or the decisions |
+| [docs/releases/](../releases/README.md) | Dated | Each record is true of its version. Most versions were local candidates, not published releases |
+| [docs/history/](../history/README.md) | Historical | Closed campaigns, reviews and superseded plans. Evidence of what was tried, never of current behavior |
+| [docs/split/](../split/split-plan.md), [docs/research/](../research/plan-v190.md), [docs/indexing/performance-plan.md](../indexing/performance-plan.md) | Historical campaigns kept at their paths | Their contracts are still cited by fixtures. Later decisions amend them |
+
+## Campaign records
+
+| Campaign | Status | Entry record |
+| --- | --- | --- |
+| Workbench v2 | **Active** since 1 December 2026 | [Implementation plan](../campaigns/workbench-v2/implementation-plan.md) |
+| Bearing | **Historical.** Closed as a failure, 1 December 2026 | [FAILURE.md](../history/campaigns/bearing/FAILURE.md) |
+| Arbiter | **Historical.** Closed 29 November 2026; legacy stack removed 4 December 2026 | [Overview](../history/campaigns/arbiter/README.md) |
+| Split | **Historical.** November 2026 | [Split plan](../split/split-plan.md) |
+| Simplify, one resident process | **Historical.** November 2026 | [Simplification plan](../history/campaigns/simplify/simplify-plan.md) |
+| One AIRK | **Historical.** November 2026 | [Plan](../history/campaigns/one-airk/one-airk.md) |
+| Research for 1.9.0 | **Historical.** November 2026 | [Plan](../research/plan-v190.md) |
+| Explorer, Workbench 1.7, Sidebar 1.1 | **Historical.** October 2026 | [Explorer](../history/campaigns/explorer/README.md), [Workbench 1.7](../history/campaigns/workbench-1.7/design.md) |
+
+Three historical records still carry live duties. The [subscription and CLI guide](../history/campaigns/bearing/subscription-dispatch.md) governs how work is delegated to agent CLIs. The [study data retention list](../history/campaigns/arbiter/study-data-retention.md) names data that must never be deleted. The Arbiter [known issues](../history/campaigns/arbiter/knownissues.md) page still receives entries.
+
+The [project history](../HISTORY.md) gives dates, outcomes and records for each campaign and release.
+
+## Names that changed
+
+Older documents use earlier names, and an automated rename left some passages ambiguous.
+
+| You may read | Current meaning | Source |
+| --- | --- | --- |
+| `airk` as the service | `airksvc` | [Workbench decision 19](../campaigns/workbench-v2/decisions.md) |
+| `airkctl` | `airk`, shortcut `rk`. The crate folder is still `crates/airkctl` | Decision 19 |
+| "`airk` is the service only and `airk` is the client" | The first is `airksvc`, the second `airk` | Decision 19 |
+| collection, project | Usually an index; see the [terms](../architecture/airk-architecture.md#9-terms-used-in-this-guide) | Architecture guide |
+| Answer, Gather Context, Focus, Arbiter | Retired model features. The surviving piece is "scoring" with the gte reranker | Decisions 72 and 74 |
+| `answer`, and catalogs of 16, 27, 28 or 29 MCP tools | Earlier tool catalogs. The current agent catalog has six tools | Decisions 8 and 64 |
+| Explorer | The VS Code interface since 1.5.0 | [Extension guide](../product/setup/vscode-extension.md) |
+
+## Rules of thumb
+
+1. When two documents disagree, the order of authority is: the owning `CONTRACT.md` and the code, then the Workbench decisions by number, then product and architecture pages, then everything dated.
+2. A date in a page's opening lines is a warning. Text below a "historical" or "dated" notice describes that date.
+3. "Implemented", "candidate" and "built" do not mean published. Section 3 of the [history](../HISTORY.md#3-release-records) states what each release record claims.
+4. The root [README.md](../../README.md) keeps a long block of historical notices under a collapsed heading. Only the text above it describes the current candidate.
+5. Version 1.9.0 appears in many older documents as if imminent or current. It is unreleased.
