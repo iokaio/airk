@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// One open window of this test process, granted a scope.
@@ -27,6 +28,8 @@ pub struct Window {
     /// The current W4 grant's identity and catalog revision.
     pub scope_identity: Sha256Digest,
     pub catalog_revision: CatalogRevision,
+    open_ttl_ms: u64,
+    last_lease_ack: Arc<Mutex<Instant>>,
 }
 
 /// The lease is never printed.
@@ -107,7 +110,7 @@ pub async fn open_window(
         window_id,
         lease,
         service_instance,
-        ..
+        ttl_ms,
     } = opened
     else {
         bail!("window did not open: {}", serde_json::to_string(&opened)?);
@@ -124,6 +127,8 @@ pub async fn open_window(
         },
         scope_identity: Sha256Digest::from_bytes([0; 32]),
         catalog_revision: clock.revision,
+        open_ttl_ms: ttl_ms,
+        last_lease_ack: Arc::new(Mutex::new(Instant::now())),
     };
     grant(control, &mut window)
         .await
@@ -173,6 +178,7 @@ async fn grant(control: &Path, window: &mut Window) -> Result<()> {
     };
     window.scope_identity = scope_identity;
     window.catalog_revision = catalog_revision;
+    *window.last_lease_ack.lock().unwrap() = Instant::now();
     Ok(())
 }
 
@@ -184,7 +190,7 @@ pub async fn renew(control: &Path, window: &Window) -> Result<()> {
     Ok(())
 }
 
-/// A closed or expired Window may be reopened between session reads.
+/// A session can open a new Window after close, expiry or service replacement.
 /// Transport failures and other refusals must reach the caller.
 pub async fn renew_if_known(control: &Path, window: &Window) -> Result<bool> {
     Ok(renew_window(control, window).await?.is_none())
@@ -193,6 +199,8 @@ pub async fn renew_if_known(control: &Path, window: &Window) -> Result<bool> {
 /// Return the closed Window's native code so a fixed reader can report it
 /// while a session can acquire a new Window on the current service.
 async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>> {
+    let started = Instant::now();
+    let last_ack = *window.last_lease_ack.lock().unwrap();
     let renewed = super::registry::request_for_instance(
         control,
         ControlMethod::WindowRenew {
@@ -202,16 +210,71 @@ async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>>
         },
         window.service_instance,
     )
-    .await?;
+    .await;
+    let reason = match &renewed {
+        Ok(ControlResponse::WindowRenewed { .. }) => {
+            *window.last_lease_ack.lock().unwrap() = Instant::now();
+            return Ok(None);
+        }
+        Ok(reply @ (ControlResponse::Failure { .. } | ControlResponse::Retry(_))) => {
+            serde_json::to_value(reply)?
+        }
+        Ok(reply) => serde_json::json!({"status":"unexpected_response",
+            "response_status":serde_json::to_value(reply)?["status"]}),
+        Err(error) => serde_json::json!({"status":"transport_error",
+            "detail":format!("{error:#}").replace(window.lease.as_str(), "[redacted]")}),
+    };
+    let request_elapsed_ms = started.elapsed().as_millis();
+    // A new service has no record of the old service's Windows. Observe the
+    // answering installation once, after W2, without changing the W2 result.
+    let mut receipt = serde_json::json!({
+        "window_id":window.window_id, "service_instance_at_open":window.service_instance,
+        "catalog_revision":window.catalog_revision, "pid":std::process::id(),
+        "test_thread":std::thread::current().name(),
+        "observed_unix_ms":SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+        "open_ttl_ms":window.open_ttl_ms,
+        "ms_since_fixture_lease_ack_at_start":started.saturating_duration_since(last_ack).as_millis(),
+        "request_elapsed_ms":request_elapsed_ms, "reason":reason
+    });
+    if matches!(&renewed, Ok(ControlResponse::Failure { code }) if matches!(code.as_str(), "window_unknown" | "service_instance_changed"))
+    {
+        receipt["service_instance_after_refusal"] =
+            match super::registry::request(control, ControlMethod::Health).await {
+                Ok(ControlResponse::Health { observation }) => {
+                    serde_json::json!(observation.instance)
+                }
+                _ => serde_json::Value::Null,
+            };
+    }
+    let path = renewal_receipt_directory(window).join(format!(
+        "{}.json",
+        airk_kernel::service_broker::new_instance_id()?
+    ));
+    std::fs::create_dir_all(path.parent().context("renewal receipt directory missing")?)
+        .and_then(|()| std::fs::write(&path, receipt.to_string()))
+        .with_context(|| {
+            format!(
+                "could not save failed Window renewal {reason} to {}",
+                path.display()
+            )
+        })?;
+    eprintln!("Window renewal {reason} (receipt {})", path.display());
     match renewed {
-        ControlResponse::WindowRenewed { .. } => Ok(None),
-        ControlResponse::Failure { code }
+        Ok(ControlResponse::Failure { code })
             if matches!(code.as_str(), "window_unknown" | "service_instance_changed") =>
         {
             Ok(Some(code))
         }
-        other => bail!("window was not renewed: {}", serde_json::to_string(&other)?),
+        Err(error) => Err(error),
+        _ => bail!("window was not renewed: {reason}"),
     }
+}
+
+/// Failure receipts survive private installation and source fixture teardown.
+pub fn renewal_receipt_directory(window: &Window) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../artifacts/testing/combined-reads/window-renewals")
+        .join(window.window_id.to_string())
 }
 
 pub async fn close_window(control: &Path, window: &Window) -> Result<()> {

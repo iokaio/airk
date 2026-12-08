@@ -3739,6 +3739,17 @@ async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() ->
     f.session.project_ids = f.projects.clone();
     let _service = f.start().await?;
     let old = f.session_window().await?;
+    let mut previous_instance = old.clone();
+    previous_instance.service_instance = Incarnation::from_bytes([0; 16]);
+    assert_ne!(previous_instance.service_instance, old.service_instance);
+    let fixed = pipe::renew(&f.control, &previous_instance)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        fixed.to_string(),
+        "window was not renewed: service_instance_changed"
+    );
+    assert!(!pipe::renew_if_known(&f.control, &previous_instance).await?);
     let mut wrong_lease = old.clone();
     wrong_lease.lease = airk_core::service::WindowLease::from_bytes([0; 32]);
     let invalid = pipe::renew_if_known(&f.control, &wrong_lease)
@@ -3784,6 +3795,64 @@ async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() ->
         assert_eq!(body(&native)?, expected, "{tool} native");
         assert_eq!(body(&cli)?, expected, "{tool} CLI");
     }
+
+    let missing = f.control.join("missing-renewal-endpoint");
+    assert!(pipe::renew_if_known(&missing, &old).await.is_err());
+    let mut reasons = Vec::new();
+    for entry in fs::read_dir(pipe::renewal_receipt_directory(&old))? {
+        let raw = fs::read_to_string(entry?.path())?;
+        assert!(!raw.contains(old.lease.as_str()) && !raw.contains(wrong_lease.lease.as_str()));
+        let report: Value = serde_json::from_str(&raw)?;
+        assert_eq!(report["window_id"], json!(old.window_id));
+        let reason = &report["reason"];
+        let at_open = if reason["code"] == "service_instance_changed" {
+            previous_instance.service_instance
+        } else {
+            old.service_instance
+        };
+        assert_eq!(report["service_instance_at_open"], json!(at_open));
+        assert_eq!(report["catalog_revision"], json!(old.catalog_revision));
+        assert!(report["open_ttl_ms"].as_u64().is_some_and(|ms| ms > 0));
+        for key in [
+            "ms_since_fixture_lease_ack_at_start",
+            "request_elapsed_ms",
+            "observed_unix_ms",
+        ] {
+            assert!(report[key].is_u64(), "missing {key}");
+        }
+        if matches!(
+            reason["code"].as_str(),
+            Some("window_unknown" | "service_instance_changed")
+        ) {
+            assert_eq!(
+                report["service_instance_after_refusal"],
+                json!(old.service_instance)
+            );
+        }
+        if reason["status"] == "transport_error" {
+            assert!(reason["detail"].as_str().is_some_and(|s| !s.is_empty()));
+            reasons.push("transport_error".to_owned());
+        } else {
+            assert_eq!(reason["status"], "failure");
+            reasons.push(
+                reason["code"]
+                    .as_str()
+                    .context("renewal failure code")?
+                    .to_owned(),
+            );
+        }
+    }
+    reasons.sort();
+    assert_eq!(
+        reasons,
+        [
+            "service_instance_changed",
+            "service_instance_changed",
+            "transport_error",
+            "window_lease_invalid",
+            "window_unknown"
+        ]
+    );
     Ok(())
 }
 
