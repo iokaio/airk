@@ -742,13 +742,18 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
     }
     // native read: a blocked native management pin must refuse before hashing.
     let blocked_pin = crate::common::registry::request(&f.control, pin_method(&blocked)).await?;
-    let blocked_pin = serde_json::to_value(blocked_pin)?;
+    let ControlResponse::NativeRead { result } = blocked_pin else {
+        anyhow::bail!(
+            "blocked native pin returned no read result: {}",
+            serde_json::to_string(&blocked_pin)?
+        );
+    };
     assert_eq!(
-        blocked_pin["result"]["error"]["code"], "source_policy_unavailable",
-        "blocked native pin did not preserve its typed refusal: {blocked_pin}"
+        result["error"]["code"], "source_policy_unavailable",
+        "blocked native pin did not preserve its typed refusal: {result}"
     );
-    assert!(blocked_pin["result"].get("sha256").is_none());
-    forbid_trimmed_bytes(&blocked_pin)?;
+    assert!(result.get("sha256").is_none());
+    forbid_trimmed_bytes(&result)?;
 
     let cases = [
         ("airk_search", query.clone()),

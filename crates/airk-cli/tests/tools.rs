@@ -2493,6 +2493,180 @@ async fn delayed_fixture_catalog_detail_observes_the_retained_registration() -> 
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result<()> {
+    use airk_core::{
+        agent_assist::settings::{SettingChange, SettingsApply},
+        identity::{Incarnation, Sha256Digest},
+        native_reads::NativeRead,
+        service::{
+            ControlMethod as Method, ControlResponse as Response, JobKind, RequestKey, WindowLease,
+        },
+        usage::ClientFamily,
+    };
+    use common::registry;
+    use std::{collections::VecDeque, future::pending, time::Duration};
+    use tokio::time::{Instant, timeout};
+
+    let nonce = Incarnation::from_bytes([0x61; 16]);
+    let caller = Incarnation::from_bytes([0x62; 16]);
+    let project = Sha256Digest::from_bytes([0x65; 32]);
+    let key = RequestKey {
+        namespace: Incarnation::from_bytes([0x63; 16]),
+        epoch: 7,
+        nonce,
+    };
+    let prepare = Method::ClientRequestPrepare {
+        caller,
+        key: key.clone(),
+        request: Box::new(Method::Enqueue {
+            project,
+            caller,
+            key,
+            kind: JobKind::Inspect,
+        }),
+    };
+    let read = Method::NativeRead {
+        project,
+        request: NativeRead::PrepareInputFile {
+            path: "/fixture/private.rs".into(),
+            max_source_bytes: 4096,
+        },
+        usage_client: ClientFamily::Unknown,
+    };
+    let close = Method::WindowClose {
+        window_id: nonce,
+        lease: WindowLease::from_bytes([0x64; 32]),
+    };
+    let release = Method::WindowScopeRelease {
+        window_id: nonce,
+        lease: WindowLease::from_bytes([0x64; 32]),
+    };
+    let refusal = Response::NativeRead {
+        result: json!({"error": {"code": "source_policy_unavailable"}}),
+    };
+    let prepared = Response::ClientRequestPrepared {
+        nonce,
+        project,
+        kind: JobKind::Inspect,
+        duplicate: true,
+    };
+    let section = "[profile:fixture]";
+    let settings_apply = Method::AgentSettingsApplyOwner {
+        request: SettingsApply {
+            expected_revision: "1111111111111111".into(),
+            section: section.into(),
+            changes: vec![SettingChange {
+                key: "hooks.facts.claimSources".into(),
+                value: Some(json!(false)),
+            }],
+            restore_all: false,
+            remove_section: false,
+        },
+    };
+    // The owner removes explicit defaults from the selected section, so this
+    // view correctly exposes the inherited setting even after the change.
+    let settings = json!({
+        "status": "agent_settings",
+        "document": {
+            "schema": "airk.agent.settings/1",
+            "path": "/fixture/agent-settings.json",
+            "exists": true,
+            "revision": "2222222222222222",
+            "section": section,
+            "digest": "3333333333333333",
+            "entries": [{
+                "key": "hooks.facts.claimSources", "group": "Hook facts",
+                "description": "Claim sources", "kind": "boolean",
+                "default": false, "value": true, "stored": false, "global_only": false
+            }],
+            "sections": [{"name": section, "kind": "profile", "values": {}}],
+            "problems": []
+        }
+    });
+
+    for (method, recovery, result) in [
+        (
+            read.clone(),
+            Some((read, serde_json::to_value(&refusal)?)),
+            Ok(serde_json::to_value(&refusal)?),
+        ),
+        (
+            prepare.clone(),
+            Some((prepare, serde_json::to_value(&prepared)?)),
+            Ok(serde_json::to_value(&prepared)?),
+        ),
+        (
+            settings_apply,
+            Some((
+                Method::AgentSettings {
+                    section: section.into(),
+                },
+                settings.clone(),
+            )),
+            Ok(settings),
+        ),
+        (
+            close,
+            Some((
+                Method::AssistanceWindows {},
+                serde_json::to_value(Response::AssistanceWindows {
+                    windows: Vec::new(),
+                })?,
+            )),
+            Ok(serde_json::to_value(Response::WindowClosed {})?),
+        ),
+        (
+            release.clone(),
+            Some((
+                release,
+                serde_json::to_value(Response::WindowScopeReleased {})?,
+            )),
+            Ok(serde_json::to_value(Response::WindowScopeReleased {})?),
+        ),
+        (
+            Method::ClientRequestForget { nonce },
+            None,
+            Err("fixture client request forget outcome unknown"),
+        ),
+    ] {
+        let mut exchanges = VecDeque::from([(method.clone(), None)]);
+        exchanges.extend(recovery.map(|(method, response)| (method, Some(response))));
+        let reply = registry::settle(method, Instant::now() + Duration::from_secs(10), |method| {
+            let (expected, reply) = exchanges.pop_front().expect("unexpected registry send");
+            async move {
+                assert_eq!(
+                    serde_json::to_value(method)?,
+                    serde_json::to_value(expected)?
+                );
+                if let Some(reply) = reply {
+                    Ok(serde_json::from_value(reply)?)
+                } else {
+                    assert!(
+                        timeout(Duration::from_secs(3), pending::<()>())
+                            .await
+                            .is_err()
+                    );
+                    Ok(Response::Failure {
+                        code: registry::UNKNOWN.into(),
+                    })
+                }
+            }
+        })
+        .await;
+        assert!(exchanges.is_empty(), "fixture skipped the recovery request");
+        match result {
+            Ok(expected) => assert_eq!(serde_json::to_value(reply?)?, expected),
+            Err(expected) => {
+                let error = reply.err().expect("lost reply was treated as data");
+                assert!(error.to_string().starts_with(expected), "{error:#}");
+                assert!(error.to_string().contains(registry::UNKNOWN), "{error:#}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// M5-M8 on a live service follow the journal rules of contracts §2.4
 /// (split step 3c.3b): duplicate, conflict, expiry, key mismatch and capacity
 /// for M5; listing; key-idempotent submission; forgetting.
@@ -2547,14 +2721,42 @@ fn the_request_journal_follows_its_contract_rules() -> anyhow::Result<()> {
         ),
     };
     let (caller, nonce) = (id(0x0c), id(0x0b));
-    let first = request(prepare(caller, key(nonce, epoch), JobKind::Index));
-    assert!(matches!(
-        first,
-        Response::ClientRequestPrepared {
-            duplicate: false,
-            ..
-        }
-    ));
+    let prepare_fresh = |nonce, kind| -> anyhow::Result<()> {
+        let uncertain = std::cell::Cell::new(false);
+        let response = runtime.block_on(common::registry::settle(
+            prepare(caller, key(nonce, epoch), kind),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(60),
+            |method| async {
+                let response = airk_cli::service_runtime::request(&service.control, method).await?;
+                uncertain.set(uncertain.get() || common::registry::unknown(&response));
+                Ok(response)
+            },
+        ))?;
+        let Response::ClientRequestPrepared {
+            nonce: actual_nonce,
+            project: actual_project,
+            kind: actual_kind,
+            duplicate,
+        } = response
+        else {
+            anyhow::bail!(
+                "fresh journal request refused: {}",
+                serde_json::to_string(&response)?
+            );
+        };
+        assert_eq!(
+            (actual_nonce, actual_project, actual_kind),
+            (nonce, project, kind)
+        );
+        // Only a lost reply can turn the first prepare of this key into a
+        // duplicate. The explicit duplicate test below still requires it.
+        assert!(
+            !duplicate || uncertain.get(),
+            "fresh nonce was already present: {nonce}"
+        );
+        Ok(())
+    };
+    prepare_fresh(nonce, JobKind::Index)?;
     let again = request(prepare(caller, key(nonce, epoch), JobKind::Index));
     assert!(
         matches!(again, Response::ClientRequestPrepared { duplicate: true, nonce: n, .. } if n == nonce)
@@ -2601,21 +2803,7 @@ fn the_request_journal_follows_its_contract_rules() -> anyhow::Result<()> {
     };
     assert_eq!((job.id, job.kind), (replayed.id, JobKind::Index));
     for filler in 1..64u8 {
-        let filled = request(prepare(
-            caller,
-            key(id(0x40 + filler), epoch),
-            JobKind::Inspect,
-        ));
-        assert!(
-            matches!(
-                filled,
-                Response::ClientRequestPrepared {
-                    duplicate: false,
-                    ..
-                }
-            ),
-            "{filler}"
-        );
+        prepare_fresh(id(0x40 + filler), JobKind::Inspect)?;
     }
     assert_eq!(
         code(request(prepare(
@@ -3274,6 +3462,8 @@ fn airkctl_tools_shell_matches_airk() -> anyhow::Result<()> {
 /// kind; nonces normalized).
 #[test]
 fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
+    use anyhow::Context;
+
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let service = common::Service::reviewed(root.path(), state.path(), "ctl-config");
@@ -3455,13 +3645,34 @@ fn airkctl_configuration_matches_airk() -> anyhow::Result<()> {
             "{arguments:?}"
         );
         let guidance = regex_free_configuration_nonce(&parity.canonical(&new_stderr));
-        // A lost prerequisite inspection precedes the first configuration key.
-        if unknown.is_none() || !guidance.is_empty() {
-            assert_eq!(
-                guidance,
-                regex_free_configuration_nonce(&old_stderr),
-                "{arguments:?}"
+        let expected_guidance = regex_free_configuration_nonce(&old_stderr);
+        assert_eq!(expected_guidance.len(), 1, "{arguments:?}: {old_stderr}");
+        if let Some(error) = unknown.as_ref().filter(|_| guidance.is_empty()) {
+            // The CLI adds this instruction only when submitting the saved
+            // prerequisite inspection, before preparing a configuration key.
+            assert!(
+                error.message.ends_with(
+                    " Wait for the inspection job to succeed before running configure again."
+                ),
+                "{arguments:?}: missing configuration nonce without a pending inspection: {new_stderr}"
             );
+            common::saved_nonce(error)?;
+        } else {
+            assert_eq!(guidance, expected_guidance, "{arguments:?}");
+            if let Some(error) = unknown {
+                let saved_line = new_stderr
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Saved CLI configuration request "))
+                    .context("missing saved configuration request")?;
+                let (nonce, _) = saved_line
+                    .split_once(';')
+                    .context("missing nonce separator")?;
+                assert_eq!(
+                    nonce,
+                    common::saved_nonce(&error)?.to_string(),
+                    "{arguments:?}: {new_stderr}"
+                );
+            }
         }
     }
 

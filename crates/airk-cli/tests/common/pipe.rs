@@ -70,7 +70,7 @@ impl Window {
 }
 
 pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
-    let health = airk_cli::service_runtime::request(control, ControlMethod::Health)
+    let health = super::registry::request(control, ControlMethod::Health)
         .await
         .context("Health request")?;
     let ControlResponse::Health { observation } = health else {
@@ -94,7 +94,7 @@ pub async fn open_window(
     let clock = clock(control)
         .await
         .context("window open: reading the service catalog clock (Health)")?;
-    let opened = airk_cli::service_runtime::request(
+    let opened = super::registry::request(
         control,
         ControlMethod::WindowOpen {
             label: label.into(),
@@ -150,13 +150,14 @@ pub async fn regrant(control: &Path, window: &mut Window) -> Result<()> {
 }
 
 async fn grant(control: &Path, window: &mut Window) -> Result<()> {
-    let granted = airk_cli::service_runtime::request(
+    let granted = super::registry::request_for_instance(
         control,
         ControlMethod::WindowScopeGrant {
             window_id: window.window_id,
             lease: window.lease.clone(),
             selection: window.selection.clone(),
         },
+        window.service_instance,
     )
     .await?;
     let ControlResponse::WindowScopeGranted {
@@ -177,13 +178,14 @@ async fn grant(control: &Path, window: &mut Window) -> Result<()> {
 
 /// W2: keep the window alive between reads, as an editor session does.
 pub async fn renew(control: &Path, window: &Window) -> Result<()> {
-    let renewed = airk_cli::service_runtime::request(
+    let renewed = super::registry::request_for_instance(
         control,
         ControlMethod::WindowRenew {
             connection_class: None,
             window_id: window.window_id,
             lease: window.lease.clone(),
         },
+        window.service_instance,
     )
     .await?;
     ensure!(
@@ -195,12 +197,13 @@ pub async fn renew(control: &Path, window: &Window) -> Result<()> {
 }
 
 pub async fn close_window(control: &Path, window: &Window) -> Result<()> {
-    let closed = airk_cli::service_runtime::request(
+    let closed = super::registry::request_for_instance(
         control,
         ControlMethod::WindowClose {
             window_id: window.window_id,
             lease: window.lease.clone(),
         },
+        window.service_instance,
     )
     .await?;
     ensure!(
@@ -282,7 +285,7 @@ impl PipeTools {
         if let Some(window) = self.current_window() {
             renew(&self.control, &window).await?;
         }
-        let response = airk_cli::service_runtime::request(
+        let response = super::registry::request(
             &self.control,
             ControlMethod::ToolsCall {
                 tool,

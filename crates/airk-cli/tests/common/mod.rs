@@ -196,7 +196,7 @@ pub fn block_on<T: Send>(
 pub(crate) async fn set_agent_tool(control: &Path, key: &str, enabled: bool) -> anyhow::Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
 
-    let Response::AgentSettings { document } = airk_cli::service_runtime::request(
+    let Response::AgentSettings { document } = registry::request(
         control,
         Method::AgentSettings {
             section: String::new(),
@@ -206,7 +206,7 @@ pub(crate) async fn set_agent_tool(control: &Path, key: &str, enabled: bool) -> 
     else {
         anyhow::bail!("fixture agent settings unavailable")
     };
-    let response = airk_cli::service_runtime::request(
+    let response = registry::request(
         control,
         Method::AgentSettingsApplyOwner {
             request: SettingsApply {

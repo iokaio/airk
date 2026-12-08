@@ -10473,12 +10473,13 @@ mod surface_closure {
         .map_err(|refusal| anyhow::anyhow!("cursor issue refused: {refusal}"))?;
         issued_request["cursor"] = json!(cursor(&issued["structuredContent"])?);
         assert!(matches!(
-            airk_cli::service_runtime::request(
+            crate::common::registry::request_for_instance(
                 &fixture.control,
                 ControlMethod::WindowScopeRelease {
                     window_id: window.window_id,
                     lease: window.lease.clone(),
                 },
+                window.service_instance,
             )
             .await?,
             ControlResponse::WindowScopeReleased {}

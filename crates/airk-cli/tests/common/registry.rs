@@ -51,6 +51,16 @@ pub fn observation(method: &Method) -> bool {
             | Method::Console { .. }
             | Method::InactiveConsole { .. }
             | Method::Logs { .. }
+            | Method::Health
+            | Method::NativeRead { .. }
+            | Method::WorkbenchScoring { .. }
+            | Method::AgentSettings { .. }
+            | Method::EmbeddingStatus
+            | Method::Resources
+            | Method::WorkspaceScopeDefaults {}
+            | Method::AssistanceWindows {}
+            | Method::ToolsCall { .. }
+            | Method::ClientRequestList {}
     )
 }
 
@@ -143,14 +153,21 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
                 | Method::ConfigureProject { .. }
                 | Method::PlanCreate { .. }
                 | Method::Retry { .. }
+                | Method::ClientRequestPrepare { .. }
                 | Method::ClientRequestSubmit { .. }
+                // Split contracts §2.5 W4b specifies an idempotent release.
+                | Method::WindowScopeRelease { .. }
         )
     {
-        // These keyed methods admit the same request, or the same saved nonce
-        // (split contracts §2.4). Do not construct a replacement intent.
+        // Retain the complete observation, saved key or nonce, or exact W4b
+        // lease. Split contracts §§2.2, 2.4 and 2.5 define these replays.
         while unknown(&response) && next_observation(until).await {
             response = send(until, &mut request, method.clone()).await?;
         }
+        anyhow::ensure!(
+            !unknown(&response),
+            "fixture registry outcome unknown ({UNKNOWN}) at the settlement deadline"
+        );
         return Ok(response);
     }
     if !unknown(&response) {
@@ -379,6 +396,119 @@ async fn settle_request<Fut: Future<Output = Result<Response>>>(
         return Ok(response);
     }
 
+    // The settings revision check, resource status and window roster can
+    // establish the requested state. None is a license to resend the write.
+    let status = match &method {
+        Method::AgentSettingsApplyOwner { request }
+            if !request.restore_all && !request.remove_section && !request.changes.is_empty() =>
+        {
+            Method::AgentSettings {
+                section: request.section.clone(),
+            }
+        }
+        Method::ConfigureResources { .. } => Method::Resources,
+        Method::StopEmbedding { .. } => Method::EmbeddingStatus,
+        Method::WindowClose { .. } => Method::AssistanceWindows {},
+        Method::AgentSettingsApplyOwner { .. } => return outcome_unknown("agent settings apply"),
+        // M8 exposes whether the nonce existed before forget. A list can
+        // establish current absence, but cannot recover that original answer.
+        Method::ClientRequestForget { .. } => return outcome_unknown("client request forget"),
+        // These have no key or equivalent status for their original reply.
+        // In particular W5 omits leases, renewal deadlines and grant identity.
+        Method::WindowOpen { .. } => return outcome_unknown("window open"),
+        Method::WindowRenew { .. } => return outcome_unknown("window renew"),
+        Method::WindowScopeGrant { .. } => return outcome_unknown("window scope grant"),
+        Method::AgentHook { .. } => return outcome_unknown("agent hook"),
+        // The owning process can observe exit, but the pipe has no stop receipt.
+        Method::Shutdown => return outcome_unknown("shutdown"),
+        _ => return settle_existing_status(method, until, request, response).await,
+    };
+    while next_observation(until).await {
+        let current = send(until, &mut request, status.clone()).await?;
+        if transient_observation(&current) {
+            continue;
+        }
+        match (&method, &current) {
+            (Method::AgentSettingsApplyOwner { request }, Response::AgentSettings { document })
+                if document.section == request.section =>
+            {
+                if document.revision != request.expected_revision
+                    && document.problems.is_empty()
+                    && request.changes.iter().all(|change| {
+                        document.entries.iter().any(|entry| {
+                            entry.key == change.key
+                                && match &change.value {
+                                    // The settings owner removes explicit defaults.
+                                    // In a profile, clearing can reveal an inherited value.
+                                    Some(value) if *value != entry.default => {
+                                        entry.stored && entry.value == *value
+                                    }
+                                    _ => !entry.stored,
+                                }
+                        })
+                    })
+                {
+                    return Ok(current);
+                }
+            }
+            (
+                Method::ConfigureResources { configuration },
+                Response::Resources {
+                    observation,
+                    configuration_error: false,
+                    ..
+                },
+            ) => {
+                if observation.configuration == *configuration {
+                    return Ok(current);
+                }
+            }
+            (
+                Method::StopEmbedding { worker, .. },
+                Response::EmbeddingStatus {
+                    available: false,
+                    process_id: None,
+                    worker: None,
+                    provider: None,
+                    ..
+                },
+            ) => return Ok(Response::EmbeddingStopped { worker: *worker }),
+            (
+                Method::StopEmbedding { worker, .. },
+                Response::EmbeddingStatus {
+                    worker: Some(current),
+                    ..
+                },
+            ) if worker == current => {}
+            (Method::StopEmbedding { .. }, Response::Failure { code })
+                if code == "embedding_observation_busy" => {}
+            (Method::WindowClose { window_id, .. }, Response::AssistanceWindows { windows }) => {
+                if windows.iter().all(|window| window.window_id != *window_id) {
+                    return Ok(Response::WindowClosed {});
+                }
+            }
+            _ => break,
+        }
+    }
+    outcome_unknown(match status {
+        Method::AgentSettings { .. } => "agent settings apply",
+        Method::Resources => "resource configuration",
+        Method::EmbeddingStatus => "embedding stop",
+        Method::AssistanceWindows {} => "window close",
+        _ => unreachable!("unexpected fixture settlement observation"),
+    })
+}
+
+fn outcome_unknown(operation: &str) -> Result<Response> {
+    anyhow::bail!("fixture {operation} outcome unknown ({UNKNOWN})")
+}
+
+async fn settle_existing_status<Fut: Future<Output = Result<Response>>>(
+    method: Method,
+    until: Instant,
+    mut request: impl FnMut(Method) -> Fut,
+    response: Response,
+) -> Result<Response> {
     let status = match method {
         Method::ConfigureWatch { project, .. } => Method::Watch { project },
         Method::CatalogSourceChangeResolve { begin_operation } => {
