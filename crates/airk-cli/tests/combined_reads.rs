@@ -1978,7 +1978,7 @@ impl Fixture {
         if let Some((scope, mut window)) = cached
             && scope == self.session
             && window.selection.index_ids == indexes
-            && pipe::renew(&self.control, &window).await.is_ok()
+            && pipe::renew_if_known(&self.control, &window).await?
         {
             if let Err(error) = pipe::regrant(&self.control, &mut window).await {
                 eprintln!("fixture CLI window keeps its previous grant: {error:#}");
@@ -1991,16 +1991,42 @@ impl Fixture {
         Ok(window)
     }
 
-    async fn cli(&self, tool: &str, arguments: &Value) -> Result<Value> {
-        let window = self.session_window().await?;
+    fn session_arguments(&self, window: &pipe::Window, arguments: &Value) -> Value {
         let mut arguments = arguments.clone();
         if let (Some(defaults), Some(fields)) = (
-            session_defaults(&self.session, &window),
+            session_defaults(&self.session, window),
             arguments.as_object_mut(),
         ) {
             with_session_defaults(fields, &defaults);
         }
-        let arguments = &arguments;
+        arguments
+    }
+
+    async fn cli(&self, tool: &str, arguments: &Value) -> Result<Value> {
+        let window = self.session_window().await?;
+        let args = self.session_arguments(&window, arguments);
+        self.cli_on_window(window, tool, &args).await
+    }
+
+    /// Resolve the current session once per comparison. Both M3 and the CLI
+    /// use that exact Window lease and the same arguments, even if a previous
+    /// case used a Window that has since expired.
+    async fn session_read_pair(&self, tool: &str, arguments: &Value) -> Result<(Value, Value)> {
+        let window = self.session_window().await?;
+        let args = self.session_arguments(&window, arguments);
+        let native = pipe_read(self, window.tool_selection(), tool, &args)
+            .await?
+            .map_err(|failure| anyhow::anyhow!("{tool} native M3 Window refused: {failure}"))?;
+        let cli = self.cli_on_window(window, tool, &args).await?;
+        Ok((native, cli))
+    }
+
+    async fn cli_on_window(
+        &self,
+        window: pipe::Window,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Value> {
         let mut command = Ctl::new();
         command
             .window(window)
@@ -3708,6 +3734,60 @@ async fn combined_subset_refuses_ambiguous_followup_and_routes_one_index() -> Re
 }
 
 #[tokio::test]
+async fn partial_corpus_refusals_match_after_the_session_window_is_replaced() -> Result<()> {
+    let mut f = Fixture::new(true)?;
+    f.session.project_ids = f.projects.clone();
+    let _service = f.start().await?;
+    let old = f.session_window().await?;
+    let mut wrong_lease = old.clone();
+    wrong_lease.lease = airk_core::service::WindowLease::from_bytes([0; 32]);
+    let invalid = pipe::renew_if_known(&f.control, &wrong_lease)
+        .await
+        .unwrap_err();
+    assert!(
+        invalid.to_string().contains("window_lease_invalid"),
+        "{invalid}"
+    );
+    pipe::close_window(&f.control, &old).await?;
+    let args = json!({"project_ids":f.projects[..2],"index_ids":[f.indexes[0]],"member_availability":"require","response_mode":"full"});
+    let closed = pipe_read(&f, old.tool_selection(), "airk_status", &args).await?;
+    let refused = json!({"status":"failure","code":"window_unknown"});
+    assert_eq!(closed.unwrap_err(), refused);
+    let (code, stdout, stderr) = airkctl_routed(
+        &f,
+        Some(&old),
+        &[
+            "--output",
+            "json",
+            "tools",
+            "call",
+            "airk_status",
+            "--args",
+            &args.to_string(),
+        ],
+    )
+    .await?;
+    assert_ne!(code, 0);
+    assert!(stdout.is_empty(), "{stdout}");
+    let diagnostic: Value = serde_json::from_str(&stderr)?;
+    assert_eq!(diagnostic["code"], "window_unknown");
+    assert_eq!(diagnostic["native"], refused);
+    for tool in ["airk_status", "airk_diagnostics"] {
+        let (native, cli) = f.session_read_pair(tool, &args).await?;
+        let current = f.session_window().await?;
+        assert_ne!(current.window_id, old.window_id);
+        let expected = json!({
+            "error":{"code":"scoped_read_unavailable","retryable":false,"query_submitted":false,"query_replay_safe":false},
+            "requested_scope":{"confirmed":false,"selection":{"scope_identity":current.scope_identity,
+                "window_scope_selection":current.selection}}
+        });
+        assert_eq!(body(&native)?, expected, "{tool} native");
+        assert_eq!(body(&cli)?, expected, "{tool} CLI");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() -> Result<()> {
     let mut f = Fixture::new(true)?;
     f.session.project_ids = f.projects.clone();
@@ -3722,7 +3802,6 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
         .index()?;
     }
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
     let mut mcp = McpSession::start(&f)?;
     let cases = [
         (
@@ -3829,8 +3908,7 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
         };
         // Collect every family result before reporting a shared contract or
         // framing failure; no symptom is hidden by abandoning later families.
-        let native = native_read(backend.as_ref(), tool, &arguments).await?;
-        let cli = f.cli(tool, &arguments).await?;
+        let (native, cli) = f.session_read_pair(tool, &arguments).await?;
         // U110: MCP names the same indexes per call and reads them whole on
         // the open path; it compares with the same open read through the pipe.
         let wire = match mcp
@@ -3986,8 +4064,7 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
     // (U110: an MCP read names whole indexes, so it has no partial scope.)
     for tool in ["airk_status", "airk_diagnostics"] {
         let arguments = json!({"project_ids":f.projects[..2],"index_ids":[f.indexes[0]],"member_availability":"require","response_mode":"full"});
-        let native = native_read(backend.as_ref(), tool, &arguments).await?;
-        let cli = f.cli(tool, &arguments).await?;
+        let (native, cli) = f.session_read_pair(tool, &arguments).await?;
         for (route, envelope) in [("native", &native), ("CLI", &cli)] {
             let observed = body(envelope)?;
             if envelope["isError"] != true
@@ -4031,8 +4108,6 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
             ));
         }
     }
-    backend.close();
-    backend.shutdown().await?;
     f.assert_sources_unchanged()?;
     for registration in f.registrations.iter().take(2) {
         assert_eq!(
@@ -4054,7 +4129,6 @@ async fn capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_
     const OUTPUT_BYTES: usize = 262144;
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
     let mut mcp = McpSession::start(&f)?;
     for count in [1usize, 2] {
         let selection = json!({
@@ -4067,7 +4141,12 @@ async fn capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_
         eprintln!(
             "actual {count}-member capabilities/parse transport iteration: direct native read"
         );
-        let direct = native_read(backend.as_ref(), "airk_capabilities", &arguments).await?;
+        let direct = native_read(
+            f.resolve(&f.session).await?.as_ref(),
+            "airk_capabilities",
+            &arguments,
+        )
+        .await?;
         ensure!(
             direct["isError"] != true,
             "{count}-member direct capabilities failed: {direct}"
@@ -4090,8 +4169,7 @@ async fn capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_
             "plan":{"steps":[{"id":"form","tool":"capabilities","args":{}}],
                     "output":{"view":"raw","max_bytes":OUTPUT_BYTES}}
         });
-        let native = native_read(backend.as_ref(), "airk_parse", &request).await?;
-        let cli = f.cli("airk_parse", &request).await?;
+        let (native, cli) = f.session_read_pair("airk_parse", &request).await?;
         // U110: MCP names the same indexes per call (read whole) on the open
         // path. Use the actual MCP alias used by client hosts, retaining its
         // JSON-RPC envelope when checking the existing one-MiB transport bound,
@@ -4183,8 +4261,6 @@ async fn capabilities_plans_keep_complete_native_cli_and_mcp_results_above_read_
             }
         }
     }
-    backend.close();
-    backend.shutdown().await?;
     f.assert_sources_unchanged()?;
     Ok(())
 }
@@ -4194,7 +4270,6 @@ async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_par
 {
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
     let mut mcp = McpSession::start(&f)?;
     let mut id = 1000;
     for (view, mut arguments, expected_total) in [
@@ -4237,8 +4312,7 @@ async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_par
         let mut items = Vec::new();
         let mut cursors = std::collections::BTreeSet::new();
         loop {
-            let native = native_read(backend.as_ref(), "airk_query_scope", &arguments).await?;
-            let cli = f.cli("airk_query_scope", &arguments).await?;
+            let (native, cli) = f.session_read_pair("airk_query_scope", &arguments).await?;
             ensure!(
                 native["isError"] != true && cli["isError"] != true,
                 "{view}: scoped discovery returned an error; complete replies: {}",
@@ -4289,7 +4363,9 @@ async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_par
         );
     }
     // native read: deliberate out-of-session discovery is dispatched once.
-    let denied = backend
+    let denied = f
+        .resolve(&f.session)
+        .await?
         .call(
             "airk_query_scope".into(),
             json!({"view":"indexes","project_id":f.projects[2]})
@@ -4306,8 +4382,6 @@ async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_par
         let untouched = ProjectLease::acquire(&f.control, registration.binding)?;
         drop(untouched);
     }
-    backend.close();
-    backend.shutdown().await?;
     f.assert_sources_unchanged()?;
     Ok(())
 }
@@ -4316,7 +4390,6 @@ async fn actual_query_scope_discovery_keeps_three_views_and_continuations_in_par
 async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples() -> Result<()> {
     let f = Fixture::new(true)?;
     let _service = f.start().await?;
-    let backend = f.resolve(&f.session).await?;
     let mut mcp = McpSession::start(&f)?;
     let mut id = 4000;
     let mut subset_observations = Vec::new();
@@ -4331,8 +4404,7 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
         if let Some(selection) = selection {
             args["selection"] = selection;
         }
-        let native = native_read(backend.as_ref(), "airk_query_scope", &args).await?;
-        let cli = f.cli("airk_query_scope", &args).await?;
+        let (native, cli) = f.session_read_pair("airk_query_scope", &args).await?;
         ensure!(
             native["isError"] != true && cli["isError"] != true,
             "advice failed: {native} {cli}"
@@ -4461,8 +4533,7 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
         ("never_index_path", "removal_pending"),
     ] {
         let args = json!({"view":"recommendations","situation":situation,"max_bytes":65536});
-        let native = native_read(backend.as_ref(), "airk_query_scope", &args).await?;
-        let cli = f.cli("airk_query_scope", &args).await?;
+        let (native, cli) = f.session_read_pair("airk_query_scope", &args).await?;
         ensure!(
             native["isError"] != true && cli["isError"] != true,
             "management advice failed: {native} {cli}"
@@ -4522,7 +4593,9 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
         json!({"view":"recommendations","cursor":"stale"}),
     ] {
         // native read: deliberate invalid/budget calls must be observed once.
-        let reply = backend
+        let reply = f
+            .resolve(&f.session)
+            .await?
             .call("airk_query_scope".into(), args.as_object().unwrap().clone())
             .await?;
         ensure!(
@@ -4530,8 +4603,6 @@ async fn recommendations_keep_native_cli_mcp_parity_and_execute_copied_examples(
             "invalid advice was accepted: {reply}"
         );
     }
-    backend.close();
-    backend.shutdown().await?;
     f.assert_sources_unchanged()?;
     Ok(())
 }

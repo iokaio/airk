@@ -178,6 +178,21 @@ async fn grant(control: &Path, window: &mut Window) -> Result<()> {
 
 /// W2: keep the window alive between reads, as an editor session does.
 pub async fn renew(control: &Path, window: &Window) -> Result<()> {
+    if let Some(code) = renew_window(control, window).await? {
+        bail!("window was not renewed: {code}");
+    }
+    Ok(())
+}
+
+/// A closed or expired Window may be reopened between session reads.
+/// Transport failures and other refusals must reach the caller.
+pub async fn renew_if_known(control: &Path, window: &Window) -> Result<bool> {
+    Ok(renew_window(control, window).await?.is_none())
+}
+
+/// Return the closed Window's native code so a fixed reader can report it
+/// while a session can acquire a new Window on the current service.
+async fn renew_window(control: &Path, window: &Window) -> Result<Option<String>> {
     let renewed = super::registry::request_for_instance(
         control,
         ControlMethod::WindowRenew {
@@ -188,12 +203,15 @@ pub async fn renew(control: &Path, window: &Window) -> Result<()> {
         window.service_instance,
     )
     .await?;
-    ensure!(
-        matches!(renewed, ControlResponse::WindowRenewed { .. }),
-        "window was not renewed: {}",
-        serde_json::to_string(&renewed)?
-    );
-    Ok(())
+    match renewed {
+        ControlResponse::WindowRenewed { .. } => Ok(None),
+        ControlResponse::Failure { code }
+            if matches!(code.as_str(), "window_unknown" | "service_instance_changed") =>
+        {
+            Ok(Some(code))
+        }
+        other => bail!("window was not renewed: {}", serde_json::to_string(&other)?),
+    }
 }
 
 pub async fn close_window(control: &Path, window: &Window) -> Result<()> {
