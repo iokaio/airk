@@ -9924,3 +9924,75 @@ CI, hosted macOS signing and extended qualification use the repository variable 
 The documentation branch starts at integration head `f17a06107`. Explorer, the shell and the default owner matched `TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`. AIRK MCP was unavailable, so the pass used local Git history and source. The review separated source fixes from the outstanding decision 89 load proof and installed gate.
 
 `pwsh -NoProfile -File scripts/check-repo.ps1` passed for 5,214 public files, including local link targets and 361 Help mappings, with four existing pending mappings. A focused link check verified 22 local links and their heading targets on changed lines. `python -B scripts/dev/d6_archive_docs.py --check` reported zero problems, `git diff --check` passed, and `python -B scripts/release-version.py check --expected 1.8.219` confirmed version agreement. `python -B -m unittest scripts.tests.test_workbench_help_coverage -v` passed six cases. Node passed eight shared Help route, search and presentation cases and one selected Help manifest case. The shared manifest matched its generator byte for byte using the two editor route and feature modules compiled in memory. The source and generated Help needed no changes. This was a documentation validation pass without Cargo or installed-client runs.
+
+### 8 December 2026 — CPU-only macOS arm64 package rehearsal
+
+The Neo built and verified the unsigned DMG, native ZIP and portable ZIP from
+`f17a06107895695684137a2f48601f774e73f79c`, tree
+`0e038a02a187d2c02e58073f7f20ea37216e1f55`, on `prep/build-rehearsal-2`.
+Native, Admin, extension and lockfile versions agreed at 1.8.219. This
+rehearsal covers the decision 86 payload and the integration source through
+decision 89. Developer ID signing, notarization and installed acceptance
+remain separate. [Mac build procedure](../macos-build.md#19-mac-neo-readiness-build)
+
+The documented SSH route and strict host-key alias authenticated the Neo.
+Before each batch, the SSH UID and console UID matched `tylerjensen`, UID
+501. The host ran arm64 macOS 26.5.1 (25F80), with SDK 26.5. On Windows
+the effective account, desktop and default owner matched `TYAI\tdotn`,
+SID `S-1-5-21-3678370870-3858642417-826968105-1002`. The first Git status
+and revision probes preceded successful identity verification. The branch,
+checkout and transfer writes followed the checked identity and owner
+preflights. Windows Cargo and WSL were outside this run.
+
+The isolated Neo checkout verified the 1,840,977-byte incremental Git bundle,
+SHA-256 `89573282c0188a399babe3893179d7207184fe8bddedd40ccce4c40e30498401`,
+against the retained `88b73ac99` history before checkout. CPU ORT reused the
+verified arm64 environment receipt
+`e811e5facb90d2f919dd18ae78326ca05e1497e59e004c562a6e36616897d9fa`.
+The Neo used Rust 1.100.1, Python 3.13.18, Node 24.15.0 and deployment target
+13.3. Cargo ran offline with two jobs, incremental off, and target
+`$DARWIN_USER_TEMP_DIR/airk-wb-rehearsal-f17a06107/cargo`. The release
+builder passed in 21m 07.973s using `airk-cli --bin airksvc` with
+`local-inference`, and `airkctl --bin airk`. Both Cargo selections used
+`--locked --release --no-default-features --timings`. The service took
+16m 46s and the CLI 3m 56s. The retained HTML reports are
+`cargo-timing-20261208T142801810Z-da32aa2d4c87c16e.html` and
+`cargo-timing-20261208T144448280Z-da32aa2d4c87c16e.html`.
+
+The CPU Workbench model, MiniLM inputs and sealed Admin bundle verified.
+The exact-source stable VSIX was compiled and packaged on the Neo. Its
+2,340,772 bytes hash to
+`b9529de68e94adad9518dbe3b51a2b34e51847d3e9f08f8dd1b937e1b63a4564`.
+The portable packager bound that VSIX by commit, tree and digest.
+
+| Verified macOS arm64 artifact | Bytes | SHA-256 | Package elapsed |
+| --- | ---: | --- | ---: |
+| `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-installer.dmg` | 228,386,337 | `95c61092751843be70c145c84cd74ee765e0243825f53c1f281fec806e09f53b` | 26.967s |
+| `airk-1.8.219-aarch64-apple-darwin.zip` | 217,673,437 | `3eec1b68b5a11d9a47f9695aef42abfcf5fac19fb31f2f1b32b49bfd6edd855d` | 17.660s |
+| `airk-1.8.219-aarch64-apple-darwin-UNSIGNED-portable.zip` | 220,079,576 | `079b422bbe6b46fec2815c410b6489b28a57b82bce372b6e411652d630b856a7` | 13.714s |
+
+The DMG mounted and matched the verified payload. The native and portable
+ZIP inventories matched their manifests. The DMG and portable receipts
+set `signed_distribution` and `notarized` to false, and inspection found
+the development ad hoc app seal. The service carried exactly the five gte
+files, with the INT8 graph as its only Workbench scoring graph, and had
+no dynamic ORT or Core ML link. Both CPU checks from the extracted portable
+ZIP matched the reference logit, 3.306544065475464. The new DMG is 54.7%
+smaller than the 7 December rehearsal DMG. The two ZIPs are 55.8% and
+55.5% smaller, respectively.
+
+No package check failed. The known `rust-objcopy` lookup warning for
+`@rpath/libLLVM.dylib` recurred. Both shipped arm64 executables had no
+DWARF segment. VS Code compilation retained its CSS `@import` warning.
+The packagers and runtime probes exited successfully.
+
+The APFS Data volume had 118,417,874,944 free bytes at admission. The lane
+reserved 24 GiB above a 32 GiB floor. Checked cleanup started at
+110,312,099,840 free bytes, after the lane's writers exited. Cargo removed
+5,120 target files, and cleanup reclaimed 8,312,029,184 allocated bytes
+within the lane. The Darwin temporary lane is absent and the volume had
+116,596,977,664 bytes free after cleanup. The Windows bundle copy was
+removed after verification on the Neo. The exact traced commands, outputs,
+model and signature checks, timings and cleanup receipt are under
+`~/airk-builds/wb-rehearsal-f17a06107/evidence/`. The retained packages
+are under `~/airk-builds/wb-rehearsal-f17a06107/src/artifacts/rehearsal-*/`.
