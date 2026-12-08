@@ -1003,7 +1003,7 @@ words: read_work, titles only, record disclosure, full text, local access, citat
 
 Choose a project in Admin Records, or open the project's Workbench Records page. Filter by class or retention and use Next page. Each withheld row shows a reason without identifying the record.
 
-Use `{{client}} records list --project <id>` or the console's `/records`. Both take `--class`, `--retention` and `--cursor`. Continue with the same project, scope and filters. Ask for detail to read one record or trace to follow its references. Check the locator and saved revision.
+Run `{{client}} records list --project PROJECT_ID` with your project ID, or use the console's `/records`. Both take `--class`, `--retention` and `--cursor`. Continue with the same project, scope and filters. Ask for detail to read one record or trace to follow its references. Check the locator and saved revision.
 
 Tokenless loopback defaults to titles only. It returns record existence, class, title, status, owner, citations and locators with exact revisions. It excludes saved prose and evidence excerpts. The full-text setting starts off. The owner setting warns, “Local programs running as you can read saved records when full text is enabled.” If enabled, it allows full text for admitted roots only. Turning it off revokes that access and invalidates older loopback cursors.
 

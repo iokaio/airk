@@ -9528,3 +9528,27 @@ of 813,282,643,968 bytes. The test writers exited. Tool policy blocked
 the cleanup commands, so the 154,468,777-byte staged CPU payload and
 82,192,384 bytes of companion copies remain in the receipt directory.
 Grok's resolution review is pending.
+
+## 7 December 2026 · Records Help replay after decision 88
+
+`fix/records-help-placeholder-r2` reapplies the Help sentence from
+`6a4f0d832` on `eb8c46151`. The original commit records the failure and
+validation on the earlier base. This replay retains the decision 88
+ledger and regenerates the native Help export, shared manifest and
+embedded Admin assets. Both Help exports differ from the decision 88
+base only in the Records example. The Admin generator sealed
+`app.a8eca8e2.js`.
+
+The Windows shell, token owner and interactive Explorer matched
+`TYAI\tdotn`, SID `S-1-5-21-3678370870-3858642417-826968105-1002`.
+The native Help emitter passed in 95.475 s with compilation. Native Help
+and the UI pilot passed 17 tests with 195 filtered in 4.584 s. Both used
+four Cargo jobs, incremental builds and `temp/gate-harness-native`.
+The Python Help suite passed 22 tests. Admin asset, I2, I3 and Workbench
+Reads drift checks passed.
+
+Pinned Node 24.15.0 compiled VS Code. Its full serialized suite passed
+1,127 tests with two opt-in fixture skips in 35.500 s. The original Help
+assertion passed, and the one audited browser job drained with no fixture
+profile remaining. Exact commands, timings and receipts are in
+`temp/records-help-placeholder-r2/`.
