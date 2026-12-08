@@ -6,6 +6,16 @@ catalog expansion and active caller state remain with their service/client
 owners. See [combined reads](../../../../docs/combined-reads.md) for the full
 result, provenance, budget and delivery contract.
 
+## Member execution time
+
+The count and byte budgets assign their remainders in canonical index ID order.
+Only members with both a positive count and a positive byte allowance share
+the execution deadline. Each receives the integer quotient in milliseconds.
+The first eligible members receive one additional millisecond each until the remainder
+is exhausted. Other members receive zero milliseconds. A zero-time member
+cannot run a query. Every launch is bounded by its allowance and the remaining
+parent deadline. Verification keeps its own source, byte and time budgets.
+
 ## Member publication observations
 
 Each member of a publication vector reports a typed `state`. A successful observation

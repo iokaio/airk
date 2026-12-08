@@ -326,7 +326,7 @@ fn cli_reference() -> String {
         }
     };
     let mut text = String::from(
-        "# AIRK CLI reference\n\n<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\n## Contents\n\n",
+        "# AIRK CLI reference\n\n<!-- Generated from the client parser by `cargo test -p airkctl --lib cli_reference`; do not edit. Set AIRK_WRITE_CLI_REFERENCE=1 to regenerate. -->\n\nEvery public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).\n\nFor combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.\n\n## Contents\n\n",
     );
     for name in catalog.keys() {
         let title = title(name);

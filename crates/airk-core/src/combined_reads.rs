@@ -654,7 +654,13 @@ impl SharedBudgets {
                 LimitPerIndexTooLarge
             );
         }
-        let part = |total: u64, offset: usize| total / n + u64::from((offset as u64) < total % n);
+        // Both ordinary counts and bytes go to the first canonical members
+        // when scarce. An explicit per-index count has already fit every member.
+        let runnable = members.len().min(self.limit).min(self.max_bytes) as u64;
+        let share = |total: u64, count: u64, offset: usize| {
+            total / count + u64::from((offset as u64) < total % count)
+        };
+        let part = |total, offset| share(total, n, offset);
         Ok(members
             .into_iter()
             .enumerate()
@@ -664,7 +670,11 @@ impl SharedBudgets {
                     .limit_per_index
                     .unwrap_or_else(|| part(self.limit as u64, offset) as usize),
                 max_bytes: part(self.max_bytes as u64, offset) as usize,
-                deadline_ms: part(self.deadline_ms, offset),
+                deadline_ms: if (offset as u64) < runnable {
+                    share(self.deadline_ms, runnable, offset)
+                } else {
+                    0
+                },
                 verification_max_sources: part(self.verification_max_sources as u64, offset)
                     as usize,
                 verification_max_bytes: part(self.verification_max_bytes, offset),

@@ -4,6 +4,8 @@
 
 Every public `airk` command and subcommand, exactly as `airk <command> --help` prints it. For concepts and workflows, see [Running AIRK headless](headless-cli.md) and [the CLI guide](cli.md).
 
+For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member.
+
 ## Contents
 
 - [`airk`](#airk)

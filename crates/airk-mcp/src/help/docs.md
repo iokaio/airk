@@ -288,7 +288,7 @@ Query filters such as airk search --exclude-path-prefix apply to that query only
 title: What is an index set?
 words: index set, project set, group indexes, set create, memberships, combine indexes, list indexes, library list, library show
 
-An index set groups indexes under one name. Reading a set reads each member index whole. Setup creates a set named after a new index. Deleting a set keeps its indexes.
+An index set groups indexes under one name. Reading a set uses the source scope of each membership. For combined reads, `members[].allocation.deadline_ms` is the member’s share of execution time. AIRK divides the time among indexes with a positive count and byte allowance, in index ID order. An index with no count or bytes gets zero time. The original request deadline still bounds every member. Setup creates a set named after a new index. Deleting a set keeps its indexes.
 - airk library list --kind indexes|projects|memberships|sources lists the catalog (projects are index sets).
 - airk library show --index ID or --set ID shows one entry.
 - airk library set-create --name NAME --index ID adds indexes; add --yes to apply the previewed change.

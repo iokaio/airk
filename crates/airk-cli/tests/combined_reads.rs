@@ -2439,17 +2439,29 @@ fn normalize_member_allocation_timing(logical: &mut Value) -> Result<()> {
         total = total
             .checked_add(allocation.deadline_ms)
             .context("allocation clock overflow")?;
-        deadlines.push(allocation.deadline_ms);
+        deadlines.push((
+            allocation.limit > 0 && allocation.max_bytes > 0,
+            allocation.deadline_ms,
+        ));
     }
     ensure!(
         (1..=120_000).contains(&total),
         "remaining member clocks exceed original request deadline or have no admitted clock"
     );
-    let count = members.len() as u64;
-    for (offset, deadline) in deadlines.into_iter().enumerate() {
+    let count = deadlines.iter().filter(|(eligible, _)| *eligible).count() as u64;
+    ensure!(count > 0, "no member has a count and byte allocation");
+    let mut rank = 0;
+    for (eligible, deadline) in deadlines {
+        let expected = if eligible {
+            let share = total / count + u64::from(rank < total % count);
+            rank += 1;
+            share
+        } else {
+            0
+        };
         ensure!(
-            deadline == total / count + u64::from((offset as u64) < total % count),
-            "member clocks do not preserve the canonical shared remainder split"
+            deadline == expected,
+            "invalid runnable-member clock allocation"
         );
     }
     for member in members {
@@ -9872,7 +9884,11 @@ async fn management_workspace_defaults_cross_browser_cookie_native_i2_and_cli() 
     use hyper_util::rt::TokioIo;
 
     let f = Fixture::new(false)?;
-    let _service = f.start().await?;
+    // Compare the stored selection across real transports at the same member
+    // clock. The outer service deadline still bounds each actual request.
+    let _service = f
+        .start_with_env(&[(airk_kernel::agent_code_fixture_clock::ENV, "1".into())])
+        .await?;
     let listener = http::HttpMcpSession::start(&f.control, http::Scope::none())?;
     let token = http_access::load(&f.control, &listener.endpoint)?;
     let port = listener.endpoint.url.port();

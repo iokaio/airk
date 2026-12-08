@@ -1309,6 +1309,80 @@ fn agent_code_clock_requires_i4_admission() -> Result<()> {
     Ok(())
 }
 
+/// Poll the real receiver while its resource is still unavailable. If its timer
+/// fires before readiness, retain that result even after the gate opens.
+async fn release_at<T>(
+    read: impl std::future::Future<Output = T>,
+    elapsed: Duration,
+    release: impl FnOnce(),
+) -> T {
+    tokio::pin!(read);
+    tokio::select! {
+        biased;
+        _ = &mut read => panic!("member completed before observing its readiness gate"),
+        _ = std::future::ready(()) => {}
+    }
+    tokio::time::advance(elapsed).await;
+    let before_ready = tokio::select! {
+        biased;
+        value = &mut read => Some(value),
+        _ = std::future::ready(()) => None,
+    };
+    release();
+    match before_ready {
+        Some(value) => value,
+        None => read.await,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_runnable_member_among_32_exposes_unused_request_time() -> Result<()> {
+    use tokio::time::Instant;
+
+    let (_, _, snapshot, _) = expired_projection_fixture()?;
+    let budgets = SharedBudgets {
+        limit: 1,
+        max_bytes: 16384,
+        deadline_ms: 5000,
+        limit_per_index: None,
+        verification_max_sources: 8,
+        verification_max_bytes: 16777216,
+        verification_deadline_ms: 2000,
+    };
+    let allocations = budgets.allocate(&snapshot.resolved)?;
+    assert_eq!(allocations.len(), 32);
+    assert_eq!(allocations[0].limit, 1);
+    assert!(
+        allocations[1..]
+            .iter()
+            .all(|a| !a.admits_read() && a.limit == 0)
+    );
+    let started = Instant::now();
+    let parent = started + Duration::from_secs(5);
+    let (run, due) = agent::member_deadline(started, parent, allocations[0]);
+    assert!(run);
+    assert_eq!(due, parent);
+    let short_parent = started + Duration::from_millis(75);
+    assert_eq!(
+        agent::member_deadline(started, short_parent, allocations[0]),
+        (true, short_parent)
+    );
+    let (release, wait) = tokio::sync::oneshot::channel::<Value>();
+    let read = agent::receive_member(due, run, async { Ok(wait.await?) });
+    let delivered = json!({"observed":"only runnable index","index_id":allocations[0].index_id});
+    let result = release_at(read, Duration::from_millis(200), || {
+        let _ = release.send(json!({"result":delivered, "projection":null,
+            "indexed_ranges":[], "source_check_limited":false}));
+    })
+    .await?;
+    assert_eq!(
+        result.result, delivered,
+        "one of 32 runnable, ready at 200 ms of 5000 ms, admitted for {} ms",
+        allocations[0].deadline_ms
+    );
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn held_agent_member_crosses_its_allocation_without_observing_publication() -> Result<()> {
     use airk_core::combined_reads::agent_evidence::AgentCodeOperation;

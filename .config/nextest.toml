@@ -13,12 +13,6 @@ path = "junit.xml"
 store-success-output = false
 store-failure-output = false
 
-# Both workspace-default reads must observe the same three-member fixture.
-# Keep the native read deadlines while excluding competing test processes.
-[[profile.ci.overrides]]
-filter = 'package(=airk-cli) & binary(=combined_reads) & test(=management_workspace_defaults_cross_browser_cookie_native_i2_and_cli)'
-threads-required = "num-test-threads"
-
 [test-groups.storage-heavy]
 max-threads = 2
 

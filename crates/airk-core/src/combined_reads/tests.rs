@@ -520,6 +520,59 @@ fn all_shared_allocations_sum_to_one_total_in_canonical_index_order() -> Result<
 }
 
 #[test]
+fn execution_time_is_reserved_for_count_and_byte_eligible_members() -> Result<()> {
+    for (members, limit, bytes, per_index, time, expected) in [
+        (1, 1, 1, None, 5, vec![5]),
+        (2, 2, 2, None, 5, vec![3, 2]),
+        (4, 2, 4, None, 9, vec![5, 4, 0, 0]),
+        (4, 8, 2, Some(2), 9, vec![5, 4, 0, 0]),
+        (4, 4, 4, None, 2, vec![1, 1, 0, 0]),
+        (32, 1, 32, None, 5000, [&[5000][..], &[0; 31]].concat()),
+    ] {
+        let snapshot = frozen((1..=members).rev().map(|n| member(1, n, "src")).collect());
+        let resolved = selection(vec![project(1)], None).resolve(&snapshot)?;
+        let budgets = SharedBudgets {
+            limit,
+            max_bytes: bytes,
+            limit_per_index: per_index,
+            deadline_ms: time,
+            verification_max_sources: 8,
+            verification_max_bytes: 1024,
+            verification_deadline_ms: 97,
+        };
+        let allocations = budgets.allocate(&resolved)?;
+        assert_eq!(
+            allocations
+                .iter()
+                .map(|a| a.deadline_ms)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            allocations.iter().filter(|a| a.admits_read()).count(),
+            expected.iter().filter(|&&ms| ms > 0).count()
+        );
+        assert!(
+            SharedBudgets {
+                limit: 0,
+                ..budgets
+            }
+            .allocate(&resolved)
+            .is_err()
+        );
+        assert!(
+            SharedBudgets {
+                max_bytes: 0,
+                ..budgets
+            }
+            .allocate(&resolved)
+            .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn publication_vectors_compare_only_the_same_authority_and_selected_set() {
     use PublicationRelation::*;
     assert_eq!(vector([1, 2]).compare(&vector([1, 2])), Equal);
