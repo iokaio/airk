@@ -288,6 +288,39 @@ impl Catalog<'_> {
                     assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
                     assert_eq!(responses.as_slice(), std::slice::from_ref(&expected));
                 }
+                let indexes = self.http_ok(
+                    "catalog.page",
+                    json!({"catalog_page":{"request":{
+                    "kind":"indexes","index_id":null,"project_id":null,"after":null,
+                    "expected_catalog_revision":revision,"limit":32,"max_bytes":49152}}}),
+                )?;
+                let other = indexes["result"]["page"]["items"]
+                    .as_array()
+                    .context("catalog index page")?
+                    .iter()
+                    .map(|item| &item["value"])
+                    .find(|value| value["id"].is_string() && value["id"] != id)
+                    .context("rename target distinct from the newly created index")?;
+                let other_id = other["id"].as_str().context("rename target ID")?;
+                let rename = json!({"catalog_preview":{"request":{"expected_catalog_revision":revision,
+                    "operation":{"operation":"rename_index","id":other_id,
+                        "expected_definition_revision":other["definition_revision"],"name":"NEW MANAGEMENT INDEX"}}}});
+                let (status, refusal) = self.both("catalog.preview", &rename)?;
+                assert_index_name_refusal(status, &refusal, &expected);
+                let (code, responses) = self.cli(
+                    &[
+                        "library",
+                        "rename",
+                        "--index",
+                        other_id,
+                        "--name",
+                        "NEW MANAGEMENT INDEX",
+                    ],
+                    &Value::Null,
+                )?;
+                assert_eq!(code, airkctl::contract::ExitClass::Refused.code());
+                assert_eq!(responses, [expected]);
+
                 assert_eq!(self.revision()?, revision);
                 assert!(!duplicate_data.exists());
                 return Ok(());

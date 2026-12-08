@@ -48,6 +48,30 @@ function setupFixture(){
     return {selection,draft,response,reserved,prepared,ready};
 }
 
+test('index setup and rename preserve a name conflict as a definitive native refusal', async () => {
+    const { selection, draft } = setupFixture();
+    const rename: CatalogRequest = {
+        ...request,
+        operation: { operation: 'rename_index', id: 'idx_' + '90'.repeat(16), expected_definition_revision: 1, name: selection.name },
+    };
+    const refusal = { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: index };
+    const calls: unknown[] = [];
+    const client = new ServiceClient({ async request(method) { calls.push(method); return refusal; }, dispose() {} });
+    const refused = (error: unknown) => error instanceof ServiceError &&
+        error.code === 'index_name_conflict' && !error.outcomeUnknown && error.nativeResponse === refusal;
+    await assert.rejects(client.catalogIndexSetupDraft(selection), refused);
+    await assert.rejects(client.submitIndexSetup({ catalog_index_setup_apply: { draft }, request_digest: requestDigest }), refused);
+    await assert.rejects(client.rpc({ catalog_preview: { request: rename } }, 'catalog_preview'), refused);
+    await assert.rejects(client.submitCatalog({ ...intent, catalog_apply: { ...intent.catalog_apply, request: rename } }), refused);
+    assert.deepEqual(calls.map(method => Object.keys(method as object)[0]),
+        ['catalog_index_setup_draft', 'catalog_index_setup_apply', 'catalog_preview', 'catalog_apply']);
+
+    const malformed = { ...refusal, index_id: 'missing' };
+    const malformedClient = new ServiceClient({ async request() { return malformed; }, dispose() {} });
+    await assert.rejects(malformedClient.submitIndexSetup({ catalog_index_setup_apply: { draft }, request_digest: requestDigest }),
+        error => isNativeReplyValidationFailure(error) && error.outcomeUnknown && error.nativeResponse === malformed);
+});
+
 test('advice can complete during setup apply without changing management ownership or its receipt',async()=>{
     const f=controller(),setup=setupFixture();let release!:()=>void,valid!:()=>boolean,applies=0;
     f.control.catalogIndexSetupDraft=async()=>validateNativeIndexSetupDraft(setup.response,setup.selection);

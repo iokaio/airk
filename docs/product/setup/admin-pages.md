@@ -98,6 +98,8 @@ sets, with their sources, memberships and policy state.
   complete result kept.
 - **Index sets:** create, rename, add or remove member indexes, delete.
 - **Index changes:** rename, source changes, policy resume and retire.
+  Rename checks the same name rule as setup. If another live index uses
+  the requested name, regardless of case, the refusal identifies that index.
 
 Every change is drafted or previewed by the service and shown in full before
 it is applied. The request identity stays in the service session, so the

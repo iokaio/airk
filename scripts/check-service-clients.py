@@ -393,6 +393,12 @@ def remaining(deadline, ceiling):
 
 
 REGISTRY_REPLY_UNKNOWN = {"status": "failure", "code": "registry_response_unknown_retry_with_key"}
+
+
+def is_metadata_refusal(response):
+    return response.get("status") in ("failure", "incompatible", "catalog_index_name_conflict")
+
+
 def registry_settlements():
     """Read the fixture table generated from the exhaustive Rust classification."""
     table_path = Path(__file__).with_name("registry-settlements.json")
@@ -482,7 +488,7 @@ def metadata_rpc(invoke, method, deadline=None, *, expected_failure=None):
         break
     if value == REGISTRY_REPLY_UNKNOWN:
         raise AssertionError(f"Native metadata outcome unknown for {operation}: {value['code']}")
-    if (value.get("status") in ("failure", "incompatible")
+    if (is_metadata_refusal(value)
             and (expected_failure is None or value != {"status": "failure", "code": expected_failure})):
         raise AssertionError(f"Native metadata refused: {value}")
     return value
@@ -1188,12 +1194,14 @@ class Fixture:
         if document.get("status") == "catalog_index_setup_draft" and result.returncode != 0:
             # The predecessor can lose the apply reply after printing the draft.
             document = {"status": "catalog_index_setup", "draft": document, "outcome": None}
+        response = document.get("outcome", document)
+        if response is not None and is_metadata_refusal(response) and response != REGISTRY_REPLY_UNKNOWN:
+            raise AssertionError(f"Native index setup refused: {response}")
         draft = document.get("draft", {})
         assert document.get("status") == "catalog_index_setup" and draft.get("status") == "catalog_index_setup_draft", (
             f"Native setup did not return a reviewed draft: {result.stderr[-4096:]} {document}")
         request = draft["draft"]["request"]
         lookup = {"caller": request["caller"], "key": request["key"]}
-        response = document["outcome"]
         while True:
             if response is not None:
                 status = response.get("status")

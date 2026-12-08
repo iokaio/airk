@@ -994,6 +994,8 @@ def reviewed_fixture(rpc, source, data, collection="upgrade", *, persistent_gran
                  "name": "Previous-version upgrade fixture", "primary_root": str(source),
                  "data_root": str(data), "collection": collection, "additional_roots": [], "setup_watch": False}
     review = rpc({"catalog_index_setup_draft": {"selection": selection}})
+    if not isinstance(review.get("draft"), dict):
+        raise RuntimeError("Reviewed predecessor fixture draft was refused: " + json.dumps(review))
     setup = rpc({"catalog_index_setup_apply": {"draft": review["draft"]}})
     if setup.get("status") != "catalog_index_setup_applied" or setup["receipt"]["stage"] != "ready":
         raise RuntimeError("Reviewed predecessor fixture setup did not reach ready: " + json.dumps(setup))

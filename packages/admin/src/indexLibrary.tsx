@@ -732,8 +732,9 @@ function previewOf(revision: number | null, operation: CatalogRequestBody['opera
 const DATA_ROOT_HINT =
   "Each index keeps its storage in its own folder. By default that is a folder named after the collection inside the installation's data location; the setup creates it, so it does not need to exist yet.";
 
-/** Readable reasons for the setup review's refusal codes (service `IndexSetupRefused`). */
+/** Readable reasons for definitive setup refusals. */
 const SETUP_FAILURES: Record<string, string> = {
+  index_name_conflict: 'An existing index already uses this name. Choose a different name.',
   catalog_revision_changed: 'The index library changed after review. Refresh the library and review the setup again.',
   index_setup_already_registered: 'This storage is already registered. Refresh the library to find the existing index.',
   index_setup_path_missing:
@@ -748,6 +749,20 @@ const SETUP_FAILURES: Record<string, string> = {
   index_setup_alias_unavailable:
     "An additional folder's alias is already taken inside the folder to index (it holds a folder named @alias). Change the alias.",
 };
+
+function setupFailure(state: CallState): string | undefined {
+  if (state.phase !== 'done' || state.result.kind !== 'failed') return undefined;
+  const { code, native } = state.result.envelope.error;
+  if (code === 'index_name_conflict') {
+    const conflict = rec(native);
+    const indexId = str(conflict?.index_id);
+    if (conflict?.status === 'catalog_index_name_conflict' && conflict.code === code &&
+        indexId !== null && isCatalogId('idx_', indexId)) {
+      return `Index ${indexId} already uses this name. Choose a different name.`;
+    }
+  }
+  return SETUP_FAILURES[code];
+}
 
 function DraftSummary(props: { draft: Rec }): JSX.Element {
   const d = props.draft;
@@ -821,7 +836,7 @@ function ApplySetup(props: {
   const [apply, runApply] = useCall();
   const [receipt, runReceipt] = useCall();
   const applied = okResult(apply);
-  const refusal = SETUP_FAILURES[failedCode(apply) ?? ''];
+  const refusal = setupFailure(apply);
   const indexId = applied !== null ? findString(applied, 'index_id', (v) => isCatalogId('idx_', v)) : null;
   return (
     <div class="apply">
@@ -890,6 +905,7 @@ function SetupIndex(props: {
   const [dataBase, setDataBase] = useState<string | null>(null);
   const [picking, setPicking] = useState<'primary' | 'data' | 'additional' | null>(null);
   const [draft, runDraft] = useCall();
+  const refusal = setupFailure(draft);
 
   const applyRoot = (root: string, force: boolean): void => {
     setPrimary(root);
@@ -1096,9 +1112,7 @@ function SetupIndex(props: {
         />
       ) : null}
       {draftValue !== null ? <DraftSummary draft={draftValue} /> : null}
-      {SETUP_FAILURES[failedCode(draft) ?? ''] !== undefined ? (
-        <p class="error">{SETUP_FAILURES[failedCode(draft) ?? '']}</p>
-      ) : null}
+      {refusal !== undefined ? <p class="error">{refusal}</p> : null}
       <Outcome state={draft} />
       {result !== null && token === null ? (
         <p class="error">The service answered without a review token, so this setup cannot be applied here.</p>

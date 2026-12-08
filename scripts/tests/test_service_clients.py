@@ -1270,6 +1270,21 @@ class ServiceClientTests(unittest.TestCase):
                     with self.assertRaises(AssertionError): CLIENTS.metadata_rpc(transport, method, deadline=1.0)
                     transport.assert_called_once()
 
+    def test_index_name_conflict_is_definitive_and_never_reconciles_or_replays(self):
+        index_id = "idx_" + "2b" * 16
+        response = {"status": "catalog_index_name_conflict", "code": "index_name_conflict",
+                    "index_id": index_id}
+        for operation in ("catalog_index_setup_draft", "catalog_index_setup_apply",
+                          "catalog_preview", "catalog_apply"):
+            method = {operation: {"original": "request"}}
+            transport = unittest.mock.Mock(return_value=response)
+            with self.subTest(operation=operation), patch.object(CLIENTS.time, "sleep") as sleep:
+                with self.assertRaisesRegex(AssertionError, f"Native metadata refused: .*{index_id}"):
+                    CLIENTS.metadata_rpc(transport, method)
+                transport.assert_called_once()
+                self.assertEqual(json.loads(transport.call_args.args[0]), method)
+                sleep.assert_not_called()
+
     def test_native_registry_busy_exhaustion_is_one_invocation_with_original_deadline(self):
         fixture, clock = self.metadata_fixture(), [0.0]
         busy = subprocess.CompletedProcess([], 0, json.dumps({"status": "failure", "code": "registry_busy"}), "")

@@ -10202,3 +10202,48 @@ review rejected recursive cleanup of that directory. The verified Windows
 Cargo target is retained for warm builds. Windows private-fixture
 validation is complete.
 Installed case 5.3 remains to be run against a rebuilt candidate.
+
+### 8 December 2026 · Decision 90 · Review follow-up
+
+Grok's review of `5754d4b63` and `997fd565d` found gaps in Admin setup
+copy, I1 refusal handling, Store regressions and the rename documentation.
+Admin now shows the conflicting index ID during Draft or Apply. The editor I1
+client preserves the complete native refusal and treats a valid
+`catalog_index_name_conflict` as definitive. Malformed replies retain their
+diagnostic evidence. The Rust CLI and Admin I3 already carried the typed
+refusal. Generated I2 and I3 envelopes carry the native object as opaque
+data. The generated Python settlement table is keyed by request operation,
+and the Python clients now recognize the definitive response before any
+receipt recovery. The Store tests exercise a real tombstone awaiting cleanup
+and read two preexisting duplicates through page and detail before verifying
+the first conflicting ID. The Admin HTTP, framed editor and CLI catalog
+test also exercises rename refusal. [Admin Index library](../../product/setup/admin-pages.md)
+
+The follow-up starts at `997fd565d9a69df9e09a28f84f89e8e154fb5a3b`.
+Effective user, default owner and active Explorer SID matched `TYAI\tdotn`,
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The Windows runs reuse
+`temp/duplicate-index-name/target` with incremental compilation and eight
+Cargo jobs. Admission measured 577,300,348,928 free C bytes with a 100 GiB
+task reservation, a 110 GiB allowance for other writers and a 170 GiB floor.
+Native fixtures use the isolated `d90-review` child of the approved sibling
+scratch directory.
+
+| Check | Observed result |
+| --- | --- |
+| Warnings-denied Clippy for all targets of `airk-cli`, `airk-store` and `airk-kernel`, and `cargo fmt --all --check` | Passed. Clippy took 69.505 s. Timing `cargo-timing-20261208T200501541Z-67e28977fcb418fc.html`. |
+| Focused Windows Nextest `ci`, same crates with `airk-cli/local-inference,airk-cli/test-i4-fixture` | 3 passed with 2,191 skipped by the selection or test declarations. Run `54a7efc2-3921-440c-a5ee-16a110edc9a5` took 18.380 s for tests and 256.201 s end to end. |
+| Admin build, bundle check and full Admin suite | Bundle current. 291 passed and 2 skipped pending a native capture. |
+| VS Code TypeScript compile and indexing catalog, service client and intent tests | 79 passed. |
+| Python service-client, upgrade, container, Admin asset and decision 50 packaging modules | 381 passed and 18 skipped in the batch. One default-mode fixture test rejected the inherited opt-in Windows SID setting. The same test passed separately in its default mode with the same verified shell identity and an audited scratch parent. |
+| `scripts/check-repo.ps1`, `scripts/dev/boundary_check.py` and `git diff --check` | Passed. |
+
+The full Windows Nextest run `7dbfcae5-7afa-49d4-9332-833907aadcf3` passed
+2,161 tests across 70 binaries with 33 skipped and zero retries. Counts were
+677 CLI runtime, 589 Kernel and 895 Store. The run took 1,576.211 s for tests
+and 1,583.401 s end to end. Timing
+`cargo-timing-20261208T201035400Z-67e28977fcb418fc.html`. JUnit SHA-256
+`6b45a0f92225562ac6a526b201f5579d3de4fc7d9d1417e9e5fe960c469b7af9`.
+The audit verified ownership of 14,064 build and test outputs and the
+shared Cargo cache database. The native writers exited. Exact commands,
+source and input digests and test receipts are under
+`temp/duplicate-index-name/d90-review/`.

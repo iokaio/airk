@@ -1352,6 +1352,60 @@ mod tests {
         Ok((index, source))
     }
     #[test]
+    fn preexisting_duplicate_index_names_remain_readable_in_id_order() -> Result<()> {
+        let (_temp, mut registry) = setup()?;
+        let (second, _) = seed_index(&registry, 2)?;
+        let (first, _) = seed_index(&registry, 1)?;
+        registry.connection.execute(
+            "UPDATE index_definitions SET name='FIXTURE' WHERE id=?1",
+            [second.to_string()],
+        )?;
+        let page = registry.catalog_page(&CatalogPageRequest {
+            kind: CatalogKind::Indexes,
+            index_id: None,
+            project_id: None,
+            after: None,
+            expected_catalog_revision: None,
+            limit: 2,
+            max_bytes: MAX_PAGE_BYTES,
+        })?;
+        assert!(page.continuation.is_none());
+        assert_eq!(page.items.len(), 2);
+        for (item, (id, name)) in page
+            .items
+            .into_iter()
+            .zip([(first, "Fixture"), (second, "FIXTURE")])
+        {
+            let CatalogItem::Index(index) = &item else {
+                anyhow::bail!("expected an index definition");
+            };
+            assert_eq!(index.id, id);
+            assert_eq!(index.name, name);
+            assert!(!index.tombstone);
+            let detail =
+                registry.catalog_detail(&CatalogEntity::Index { id }, Some(page.revision))?;
+            assert_eq!(detail.item, Some(item));
+        }
+
+        let (other, _) = seed_index(&registry, 3)?;
+        let rename = request(
+            &registry,
+            43,
+            CatalogOperation::RenameIndex {
+                id: other,
+                expected_definition_revision: CatalogRevision::INITIAL,
+                name: "fixture".into(),
+            },
+        )?;
+        let refusal = registry.catalog_preview(&rename).unwrap_err();
+        assert_eq!(
+            refusal.downcast_ref::<super::super::IndexNameConflict>(),
+            Some(&super::super::IndexNameConflict { index_id: first }),
+        );
+        Ok(())
+    }
+
+    #[test]
     fn rename_refuses_a_live_names_owner_and_allows_case_only_edits() -> Result<()> {
         let (_temp, mut registry) = setup()?;
         let (first, _) = seed_index(&registry, 1)?;

@@ -68,7 +68,7 @@ class NativeConsole:
         if reply.get("id") != identifier:
             raise RuntimeError("Crossed native console reply")
         response = reply["response"]
-        if response.get("status") == "failure":
+        if catalog_clients.is_metadata_refusal(response):
             raise RuntimeError(f"Native console refused fixture request: {response}")
         return response
 

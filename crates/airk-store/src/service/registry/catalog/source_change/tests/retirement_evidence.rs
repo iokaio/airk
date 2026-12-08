@@ -35,6 +35,60 @@ fn id(request: &CatalogRequest) -> IndexId {
 }
 
 #[test]
+fn retired_index_name_is_available_before_backing_cleanup() -> Result<()> {
+    use airk_core::catalog_setup::{IndexSetupRequest, SetupSource};
+
+    let (temp, mut registry, original) = fixture()?;
+    let retirement = retire_request(&mut registry, &original)?;
+    let retired_id = id(&retirement);
+    apply(&mut registry, &retirement)?;
+    let retired = registry
+        .catalog_index_retirement_evidence(retired_id)?
+        .context("retired definition missing before cleanup")?;
+    assert!(retired.index.tombstone);
+    assert_eq!(retired.index.name, "Source fixture");
+    assert!(!registry.pending_project_removals(None, 1)?.is_empty());
+
+    let base = temp.path().canonicalize()?;
+    let (namespace, epoch) = registry.request_epoch()?;
+    let registration = ProjectRegistration::new(
+        base.join("extra").to_str().unwrap().into(),
+        base.join("replacement-data").to_str().unwrap().into(),
+        "replacement".into(),
+    )?;
+    let setup = IndexSetupRequest {
+        caller: retirement.caller,
+        key: RequestKey {
+            namespace,
+            epoch,
+            nonce: Incarnation::from_bytes([107; 16]),
+        },
+        expected_catalog_revision: registry
+            .catalog_state()?
+            .context("catalog missing")?
+            .revision,
+        name: "SOURCE FIXTURE".into(),
+        sources: vec![SetupSource {
+            canonical_path: registration.root.clone(),
+            owner: true,
+            aliases: Vec::new(),
+        }],
+        registration,
+        setup_watch: false,
+    };
+    registry.preflight_index_setup_name(&setup)?;
+    let reservation = registry.reserve_index_setup(&setup)?;
+    assert_ne!(reservation.index_id, retired_id);
+    assert_eq!(reservation.request.name, "SOURCE FIXTURE");
+    assert!(
+        registry
+            .catalog_index_retirement_evidence(retired_id)?
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
 fn full_native_retirement_evidence_preserves_pending_source_state_and_current_clock() -> Result<()>
 {
     let (_temp, mut registry, original) = fixture()?;

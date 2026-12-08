@@ -283,7 +283,9 @@ for (const [name, component, props, operation, label] of [
 }
 
 test('setup Apply displays definitive refusal reasons', async () => {
-  for (const [code, reason] of [
+  for (const [code, reason, native] of [
+    ['index_name_conflict', new RegExp(`Index ${indexId} already uses this name`),
+      { status: 'catalog_index_name_conflict', code: 'index_name_conflict', index_id: indexId }],
     ['index_setup_already_registered', /storage is already registered/],
     ['catalog_revision_changed', /library changed after review/],
     ['index_setup_storage_occupied', /already holds files/],
@@ -291,7 +293,7 @@ test('setup Apply displays definitive refusal reasons', async () => {
     const f = host();
     try {
       const props = { token, draft: {}, onRefresh() {}, onActivity() {}, onReviewAgain() {} };
-      f.queue('catalog.index_setup_apply', failed(code, { status: 409 }));
+      f.queue('catalog.index_setup_apply', failed(code, { status: 409, native }));
       click(f.render(actual.ApplySetup, props), 'Create index');
       await f.idle();
       const tree = f.render(actual.ApplySetup, props);

@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { requireNativeExecution } from './nativeGate';
 import {ServiceError,validateNativeReply,retainUnvalidatedNativeReply} from './nativeOutcome';
 export {ServiceError} from './nativeOutcome';
-import { CatalogApplyIntent, CatalogObject, CatalogRequest, CatalogReview, IndexSetupApplyIntent, IndexSetupReview, catalogBound, catalogFenceObservation, catalogHex, catalogObject, catalogRevision, sameCatalogValue, CATALOG_RECEIPT_BYTES, validateCatalogApply,  validateNativeHostContext, validateIndexSetupSelection, validateIndexSetupApply, validateNativeIndexSetupDraft, validateIndexSetupReceipt, indexSetupObservation, validateNativeLegacyBinding } from './indexingCatalog';
+import { CatalogApplyIntent, CatalogObject, CatalogRequest, CatalogReview, IndexSetupApplyIntent, IndexSetupReview, catalogBound, catalogFenceObservation, catalogHex, catalogId, catalogObject, catalogRevision, sameCatalogValue, CATALOG_RECEIPT_BYTES, validateCatalogApply,  validateNativeHostContext, validateIndexSetupSelection, validateIndexSetupApply, validateNativeIndexSetupDraft, validateIndexSetupReceipt, indexSetupObservation, validateNativeLegacyBinding } from './indexingCatalog';
 import { SourceResolveIntent, PolicyResumeIntent, validatePolicyResumeIntent, validateNativeSourceDraft, validateSourceMutationSelection, validateSourceResolveIntent, sourceChangeObservation, validateNativeRetirementRequest } from './indexingCatalog';
 import { validatePolicyStatus, validateNativePolicyConfiguration } from './indexingCatalog';
 
@@ -212,6 +212,13 @@ export class ServiceClient {
             const error = new ServiceError(code, code.endsWith('_outcome_unknown') || code === 'registry_response_unknown_retry_with_key'||['catalog_apply','catalog_index_setup_apply','catalog_source_change_resolve','catalog_policy_resume'].includes(String(name))&&code==='invalid_registry_request',response);
             if(code==='invalid_service_failure')error.cause=new Error(`Invalid native failure code: ${String(JSON.stringify(response.code)).slice(0,2048)}`);
             throw error;
+        }
+        if (response.status === 'catalog_index_name_conflict') {
+            validateNativeReply(response, () => {
+                if (response.code !== 'index_name_conflict') throw new Error('invalid_index_name_conflict');
+                catalogId(response.index_id, 'idx_');
+            });
+            throw new ServiceError('index_name_conflict', false, response);
         }
         if(response.status==='source_change_busy')this.rejectSourceChangeBusy(method,response);
         if (expected && response.status !== expected) { throw new ServiceError('unexpected_service_response', true,response); }
