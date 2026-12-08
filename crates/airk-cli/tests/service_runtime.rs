@@ -2370,12 +2370,9 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
         fs::create_dir(&second)?;
         let collision = airk_kernel::service_projects::registration(&second, &data, "fixture")?;
         let collision_binding = collision.binding;
-        let response = request(Method::Register { project: collision }).await?;
-        ensure!(
-            matches!(response, Response::Failure { .. }),
-            "conflicting storage accepted"
-        );
-        if crate::common::registry::unknown(&response) {
+        let response = request(Method::Register { project: collision }).await;
+        if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>())
+        {
             let Response::Projects { page } = request(Method::Projects {
                 after: None,
                 revision: None,
@@ -2393,6 +2390,11 @@ fn management_survives_restart_and_busy_registry_does_not_block_health(
                         .iter()
                         .all(|row| row.registration.binding != collision_binding),
                 "conflicting registration changed the owned roster"
+            );
+        } else {
+            ensure!(
+                matches!(response?, Response::Failure { .. }),
+                "conflicting storage accepted"
             );
         }
         let Response::RequestEpoch { namespace, epoch } = request(Method::RequestEpoch).await?

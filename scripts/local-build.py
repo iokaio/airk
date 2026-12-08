@@ -31,6 +31,7 @@ TARGETS = {("windows", "x86_64"): "x86_64-pc-windows-msvc",
 # generated checkout state is copied.
 SUPPORT_FILES = {
     "scripts/check-service-clients.py": "tools/check-service-clients.py",
+    "scripts/registry-settlements.json": "tools/registry-settlements.json",
     "scripts/arbiter-answer-eval/tool_names.py": "tools/arbiter-answer-eval/tool_names.py",
     "fixtures/split/catalog/public_tool_names.json": "fixtures/split/catalog/public_tool_names.json",
     "scripts/check-runtime-upgrade.py": "tools/check-runtime-upgrade.py",

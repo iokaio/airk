@@ -431,13 +431,8 @@ async fn retire_policy_index(
             key: resume_key.clone(),
         },
     )
-    .await?;
-    assert!(
-        matches!(response, ControlResponse::Failure { .. }),
-        "retired index admitted fresh policy work: {}",
-        serde_json::to_string(&response)?
-    );
-    if crate::common::registry::unknown(&response) {
+    .await;
+    if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>()) {
         let receipt = crate::common::registry::request(
             &f.control,
             ControlMethod::RequestReceipt {
@@ -455,6 +450,11 @@ async fn retire_policy_index(
                 ..
             }
         ));
+    } else {
+        assert!(
+            matches!(response?, ControlResponse::Failure { .. }),
+            "retired index admitted fresh policy work"
+        );
     }
     let response = crate::common::registry::request(
         &f.control,
@@ -462,13 +462,8 @@ async fn retire_policy_index(
             project: registration.clone(),
         },
     )
-    .await?;
-    assert!(
-        matches!(response, ControlResponse::Failure { .. }),
-        "registration bypassed retired policy: {}",
-        serde_json::to_string(&response)?
-    );
-    if crate::common::registry::unknown(&response) {
+    .await;
+    if matches!(&response, Err(error) if error.is::<crate::common::registry::OutcomeUnknown>()) {
         let roster = crate::common::registry::request(
             &f.control,
             ControlMethod::Projects {
@@ -487,6 +482,11 @@ async fn retire_policy_index(
                     .projects
                     .iter()
                     .all(|row| row.registration.binding != registration.binding)
+        );
+    } else {
+        assert!(
+            matches!(response?, ControlResponse::Failure { .. }),
+            "registration bypassed retired policy"
         );
     }
     Ok(())

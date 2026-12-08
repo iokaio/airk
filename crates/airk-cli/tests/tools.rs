@@ -2500,7 +2500,8 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         identity::{Incarnation, Sha256Digest},
         native_reads::NativeRead,
         service::{
-            ControlMethod as Method, ControlResponse as Response, JobKind, RequestKey, WindowLease,
+            ControlMethod as Method, ControlResponse as Response, JobKind, RequestKey,
+            ToolsCatalogDetail, WindowLease,
         },
         usage::ClientFamily,
     };
@@ -2551,18 +2552,25 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         kind: JobKind::Inspect,
         duplicate: true,
     };
+    let tools = Method::ToolsCatalog {
+        detail: ToolsCatalogDetail::List { schemas: true },
+    };
+    let catalog = serde_json::to_value(Response::ToolsCatalog {
+        document: r#"{"tools":[]}"#.into(),
+    })?;
     let section = "[profile:fixture]";
-    let settings_apply = Method::AgentSettingsApplyOwner {
-        request: SettingsApply {
-            expected_revision: "1111111111111111".into(),
-            section: section.into(),
-            changes: vec![SettingChange {
-                key: "hooks.facts.claimSources".into(),
-                value: Some(json!(false)),
-            }],
-            restore_all: false,
-            remove_section: false,
-        },
+    let settings_request = SettingsApply {
+        expected_revision: "1111111111111111".into(),
+        section: section.into(),
+        changes: vec![SettingChange {
+            key: "hooks.facts.claimSources".into(),
+            value: Some(json!(false)),
+        }],
+        restore_all: false,
+        remove_section: false,
+    };
+    let settings_read = Method::AgentSettings {
+        section: section.into(),
     };
     // The owner removes explicit defaults from the selected section, so this
     // view correctly exposes the inherited setting even after the change.
@@ -2596,14 +2604,19 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             Some((prepare, serde_json::to_value(&prepared)?)),
             Ok(serde_json::to_value(&prepared)?),
         ),
+        (tools.clone(), Some((tools, catalog.clone())), Ok(catalog)),
         (
-            settings_apply,
-            Some((
-                Method::AgentSettings {
-                    section: section.into(),
-                },
-                settings.clone(),
-            )),
+            Method::AgentSettingsApply {
+                request: settings_request.clone(),
+            },
+            Some((settings_read.clone(), settings.clone())),
+            Ok(settings.clone()),
+        ),
+        (
+            Method::AgentSettingsApplyOwner {
+                request: settings_request,
+            },
+            Some((settings_read, settings.clone())),
             Ok(settings),
         ),
         (
@@ -2627,7 +2640,17 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
         (
             Method::ClientRequestForget { nonce },
             None,
-            Err("fixture client request forget outcome unknown"),
+            Err("fixture registry outcome unknown"),
+        ),
+        (
+            Method::Connect { project },
+            None,
+            Err("fixture registry outcome unknown"),
+        ),
+        (
+            Method::AdminNativeOpen { deadline_ns: 500 },
+            None,
+            Err("fixture registry outcome unknown"),
         ),
     ] {
         let mut exchanges = VecDeque::from([(method.clone(), None)]);
@@ -2659,6 +2682,7 @@ async fn delayed_registry_replies_follow_operation_contracts() -> anyhow::Result
             Ok(expected) => assert_eq!(serde_json::to_value(reply?)?, expected),
             Err(expected) => {
                 let error = reply.err().expect("lost reply was treated as data");
+                assert!(error.is::<registry::OutcomeUnknown>(), "{error:#}");
                 assert!(error.to_string().starts_with(expected), "{error:#}");
                 assert!(error.to_string().contains(registry::UNKNOWN), "{error:#}");
             }

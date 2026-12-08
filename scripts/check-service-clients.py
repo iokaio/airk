@@ -393,15 +393,12 @@ def remaining(deadline, ceiling):
 
 
 REGISTRY_REPLY_UNKNOWN = {"status": "failure", "code": "registry_response_unknown_retry_with_key"}
-REGISTRY_OBSERVATIONS = frozenset({
-    "catalog_page", "catalog_detail", "catalog_context", "catalog_host_context",
-    "catalog_legacy_binding", "catalog_source_mutation_draft", "catalog_source_change_observation",
-    "catalog_pending_source_change", "catalog_policy_status", "catalog_policy_resume_receipt",
-    "catalog_index_retirement_evidence", "catalog_index_setup_draft", "catalog_index_setup_receipt",
-    "catalog_preview", "catalog_receipt", "request_epoch", "request_receipt", "job",
-    "configuration_result", "plan", "plan_items", "projects", "events", "maintenance",
-    "watch", "progress", "inspection", "console", "inactive_console", "logs",
-})
+def registry_settlements():
+    """Read the fixture table generated from the exhaustive Rust classification."""
+    table_path = Path(__file__).with_name("registry-settlements.json")
+    return json.loads(table_path.read_text(encoding="utf-8"))
+
+REGISTRY_SETTLEMENTS = registry_settlements()
 
 
 def settle_registration(invoke, operation, inputs, deadline):
@@ -460,26 +457,31 @@ def metadata_rpc(invoke, method, deadline=None, *, expected_failure=None):
     operation, inputs = ((method, None) if isinstance(method, str)
                          else next(iter(method.items()), (None, None)))
     exact = json.dumps(method)
+    rule = REGISTRY_SETTLEMENTS.get(operation)
     while True:
         remaining(deadline, 90)
         value = invoke(exact, deadline)
         remaining(deadline, 90)
         if value != REGISTRY_REPLY_UNKNOWN or expected_failure is not None:
             break
-        if operation in REGISTRY_OBSERVATIONS or operation in {
-                "enqueue", "configure_project", "plan_create", "retry", "client_request_submit"}:
+        if rule in {"Observe", "Keyed", "Idempotent"}:
             time.sleep(min(0.025, remaining(deadline, 90)))
             continue
-        if operation == "configure_watch":
-            observed = metadata_rpc(invoke, {"watch": {"project": inputs["project"]}}, deadline)
-            if (observed["status"] == "watch" and observed["project"] == inputs["project"]
-                    and observed["observation"]["enabled"] is inputs["enabled"]):
-                value = observed
-        elif operation in {"register", "pause"}:
-            value = settle_registration(invoke, operation, inputs, deadline)
-        elif operation in {"catalog_apply", "catalog_index_setup_apply"}:
-            value = settle_catalog_write(invoke, operation, inputs, deadline)
+        if rule == "Status":
+            if operation == "configure_watch":
+                observed = metadata_rpc(invoke, {"watch": {"project": inputs["project"]}}, deadline)
+                if (observed["status"] == "watch" and observed["project"] == inputs["project"]
+                        and observed["observation"]["enabled"] is inputs["enabled"]):
+                    value = observed
+            elif operation in {"register", "pause"}:
+                value = settle_registration(invoke, operation, inputs, deadline)
+            elif operation in {"catalog_apply", "catalog_index_setup_apply"}:
+                value = settle_catalog_write(invoke, operation, inputs, deadline)
+        # Payload-dependent operations use the private pipe. The CLI metadata
+        # relay refuses those methods and cannot settle their native replies.
         break
+    if value == REGISTRY_REPLY_UNKNOWN:
+        raise AssertionError(f"Native metadata outcome unknown for {operation}: {value['code']}")
     if (value.get("status") in ("failure", "incompatible")
             and (expected_failure is None or value != {"status": "failure", "code": expected_failure})):
         raise AssertionError(f"Native metadata refused: {value}")

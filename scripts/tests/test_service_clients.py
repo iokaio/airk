@@ -6,7 +6,9 @@ import copy
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import call, Mock, patch
@@ -1140,6 +1142,44 @@ class ServiceClientTests(unittest.TestCase):
         first = transport.call_args
         self.assertEqual(first.kwargs["input"], json.dumps(method))
         self.assertAlmostEqual(first.kwargs["timeout"], 1.0)
+
+    def test_registry_fixture_classifies_every_wire_method(self):
+        source = (Path(__file__).resolve().parents[2] /
+                  "crates/airk-core/src/service.rs").read_text(encoding="utf-8")
+        declaration = source.split("\npub enum ControlMethod {", 1)[1].split("\n}", 1)[0]
+        self.assertNotRegex(declaration, r"(?m)^    #\[serde\(rename")
+        variants = re.findall(r"(?m)^    ([A-Z][A-Za-z0-9]+)(?:,| \{|\()", declaration)
+        expected = {"_".join(re.findall(r"[A-Z][a-z0-9]*", variant)).lower()
+                    for variant in variants}
+        self.assertIn("admin_native_open", expected)
+        self.assertEqual(set(CLIENTS.REGISTRY_SETTLEMENTS), expected)
+        generator = Path(__file__).resolve().parents[1] / "dev/generate-registry-settlements.py"
+        result = subprocess.run([sys.executable, "-B", str(generator)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_registry_fixture_reobserves_reads_and_reuses_saved_keys_without_reopening(self):
+        unknown = CLIENTS.REGISTRY_REPLY_UNKNOWN
+        with patch.object(CLIENTS.time, "monotonic", return_value=0), \
+                patch.object(CLIENTS.time, "sleep"):
+            for method, answer in (
+                    ({"tools_catalog": {"detail": {"list": {"schemas": True}}}},
+                     {"status": "tools_catalog", "document": "{}"}),
+                    ({"client_request_prepare": {"caller": "caller", "key": "original",
+                                                 "request": {"enqueue": {"key": "original"}}}},
+                     {"status": "client_request_prepared", "nonce": "saved", "duplicate": True})):
+                with self.subTest(method=method):
+                    transport = unittest.mock.Mock(side_effect=[unknown, answer])
+                    self.assertEqual(CLIENTS.metadata_rpc(transport, method, deadline=1.0), answer)
+                    self.assertEqual([call.args for call in transport.call_args_list],
+                                     [(json.dumps(method), 1.0)] * 2)
+            for method in ({"connect": {"project": "original"}},
+                           {"admin_native_open": {"deadline_ns": 10}}):
+                with self.subTest(method=method):
+                    transport = unittest.mock.Mock(return_value=unknown)
+                    with self.assertRaisesRegex(AssertionError, "outcome unknown"):
+                        CLIENTS.metadata_rpc(transport, method, deadline=1.0)
+                    transport.assert_called_once_with(json.dumps(method), 1.0)
 
     def test_unknown_fixture_metadata_uses_the_original_scope_or_receipt(self):
         unknown = {"status": "failure", "code": "registry_response_unknown_retry_with_key"}

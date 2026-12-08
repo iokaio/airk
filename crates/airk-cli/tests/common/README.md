@@ -4,8 +4,17 @@
 existing deadline. Observation requests retain their original identity,
 revision and scope. Keyed journal operations retain the saved request or
 nonce. Unkeyed setup changes use an operation-specific status read. Reviewed
-catalog writes use their exact receipts. Tests of the wire outcome itself
-use a raw request.
+catalog writes use their exact receipts. Unsettled outcomes raise
+`OutcomeUnknown` so callers cannot inspect a missing reply as data. Tests of
+the wire outcome itself use a raw request.
+
+The exhaustive `settlement` match also supplies the [Python fixture helper](../../../../scripts/check-service-clients.py).
+Run `python scripts/dev/generate-registry-settlements.py --write` after
+changing the match. Python tests check the generated table and compare its
+method names with the wire enum in `airk-core`. Keep the match arms in the
+simple grouped variant form that the generator reads. Payload-dependent
+methods use the native pipe and cannot be settled by the Python CLI metadata
+relay.
 
 ## Windows I4 foreground fixture
 
